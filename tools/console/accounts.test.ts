@@ -290,6 +290,10 @@ test("a single available login shows its provider’s real hours, distinguishing
     await expect(hours).toHaveAttribute("aria-valuetext", "9 AM – 10 AM, 0 requests");
     const row = (name: string) => page.locator(".prov").filter({ has: page.getByRole("link", { name: "Open " + name + " in Providers" }) });
     await expect(page.getByRole("heading", { name: "Provider comparison" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Requests today.*Scale: 0–2/ })).toBeVisible();
+    await expect(row("Harbor").getByText("Harbor chat", { exact: true })).toBeVisible();
+    await expect(page.getByText("Shared desktop harness")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Desktop harness settings" })).toHaveAttribute("href", "settings.html#harnesses");
     await expect(page.locator("#serving")).toContainText("Not reported");
     await expect(row("Harbor").getByText("Limits not reported")).toBeHidden();
     await expect(row("Harbor").getByRole("button", { name: "Inspect Main login" })).toBeVisible();
@@ -304,6 +308,104 @@ test("a single available login shows its provider’s real hours, distinguishing
     await page.keyboard.press("Escape");
     await row("Pier").getByRole("link").click();
     await expect(page).toHaveURL(on.url + "/providers.html?provider=pier");
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("a refused Manager send fits the desk between the provider rows and the original draft", async () => {
+  const catalog = served(
+    provider("harbor", "Harbor", null, [["h", "Harbor Chat"]]),
+    provider("bay", "Bay", null, [["b", "Bay Chat"]]),
+    provider("dock", "Dock", null, [["d", "Dock Chat"]]),
+  );
+  const providers = catalog["/api/gateway"].providers.map(p => ({
+    ...p, models: p.models.map(m => ({ ...m, context_window: 131072 })),
+  }));
+  const on = stub({
+    ...catalog, "/api/gateway": { providers },
+    "/api/accounts": { accounts: [{
+      provider: "harbor", heads: [], display_name: "Primary", selector_key: "main", selected: true,
+      credential_present: true, available: true,
+    }] },
+    "/api/economics": { heads: [hourly(1, { key: "harbor" }), { key: "bay", buckets: [] }, { key: "dock", buckets: [] }] },
+    "/api/desktop/harnesses": { families: [], switches: [], default_harness: "sail", harnesses: [{ id: "sail", name: "Sail" }] },
+    "/api/manager": { state: "resumable", head: "door", session_id: "old" },
+    "POST /api/manager/start": () => Response.json({ reason: "refused", error: "The saved model is no longer available." }, { status: 409 }),
+  });
+  try {
+    for (const [width, height] of [[3840, 2050], [3600, 1760]] as const) {
+      const page = await browser.newPage({ viewport: { width, height } });
+      try {
+        await page.clock.setFixedTime(new Date(NOW));
+        await page.goto(on.url + "/accounts.html");
+        const ledger = page.getByRole("complementary", { name: "Provider comparison" });
+        await expect(ledger.getByRole("link", { name: "Open Dock in Providers" })).toBeVisible();
+        await page.evaluate(async () => { await document.fonts.ready; });
+        const draft = page.getByRole("textbox", { name: "Message" });
+        await draft.fill("Review the account limits");
+        const before = await draft.boundingBox();
+        await draft.press("Enter");
+        const sheet = page.getByRole("menu", { name: "Message not sent" });
+        const keep = sheet.getByRole("menuitem", { name: "Keep editing" });
+        await expect(keep).toBeFocused();
+        await sheet.evaluate(async el => { await Promise.all(el.getAnimations().map(a => a.finished)); });
+        await expect(sheet).toContainText("131,072 context tokens each");
+        const choices = sheet.getByRole("menuitem", { name: /^Send with / });
+        await expect(choices).toHaveCount(3);
+        await expect(choices.last()).toBeInViewport({ ratio: 1 });
+        const [summary, table, menu, last] = await Promise.all([
+          page.getByRole("complementary", { name: "Account summary" }).boundingBox(),
+          ledger.boundingBox(), sheet.boundingBox(), choices.last().boundingBox(),
+        ]);
+        const gutter = table!.y - summary!.y - summary!.height;
+        bunExpect(gutter).toBeGreaterThan(0);
+        bunExpect(Math.abs(menu!.y - table!.y - table!.height - gutter)).toBeLessThan(1);
+        // The last choice ends at the same inset as the draft starts. No slot for a phantom fourth model.
+        const right = menu!.x + menu!.width - last!.x - last!.width;
+        bunExpect(Math.abs(right - (before!.x - menu!.x))).toBeLessThan(1);
+        bunExpect(await draft.boundingBox()).toEqual(before);
+        await page.keyboard.press("End");
+        await expect(sheet.getByRole("menuitem", { name: "Send with Dock Chat" })).toBeFocused();
+        await page.keyboard.press("Home");
+        await page.keyboard.press("Enter");
+        await expect(draft).toBeFocused();
+        await expect(draft).toHaveValue("Review the account limits");
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    on.stop();
+  }
+}, 30_000);
+
+test("a narrow recovery menu can reach and send with the last model in a long catalog", async () => {
+  const models = Array.from({ length: 24 }, (_, i): [string, string] => [String(i), "Tide Chat " + i]);
+  models.push(["deep", "Tide Deep Water Forecast Extended Edition"]);
+  const on = stub({
+    ...served(provider("tide", "Tide", null, models)),
+    "/api/manager": { state: "resumable", head: "door", session_id: "old" },
+    "POST /api/manager/start": (_url: URL, body: unknown) => (body as { model?: string }).model === "claude-tide--deep"
+      ? { state: "live", session_id: "old", head: "door" }
+      : Response.json({ reason: "refused", error: "The saved model is gone." }, { status: 409 }),
+  });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto(on.url + "/accounts.html");
+    const draft = page.getByRole("textbox", { name: "Message" });
+    await draft.fill("Check the tide");
+    await draft.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Keep editing" })).toBeFocused();
+    await page.keyboard.press("End");
+    const last = page.getByRole("menuitem", { name: "Send with Tide Deep Water Forecast Extended Edition" });
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    bunExpect(await last.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+    await last.press("Enter");
+    await expect.poll(() => on.calls.filter(c => c.path === "/api/sessions/old/say").map(c => c.body)).toEqual([{ text: "Check the tide" }]);
+    await expect(draft).toHaveValue("");
   } finally {
     await page.close();
     on.stop();

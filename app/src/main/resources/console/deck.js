@@ -165,6 +165,7 @@ window.Deck = (() => {
     menu.classList.toggle('is-long', items.length > 12);
     menu.classList.toggle('for-composer', !!recovery);
     menu.classList.toggle('model-menu', items.some(it => it.color));
+    const accountDraft = !!recovery && !!$('#timeline');
     const list = recovery ? recoveryPanel(recovery) : menu;
     const largest = Math.max(0, ...items.map(it => it.capacity || 0));
     const common = largest && items.every(it => it.capacity === largest);
@@ -180,7 +181,7 @@ window.Deck = (() => {
       key.append(h('strong', '', recovery ? 'Send with a different model' : countLabel));
       if (largest) {
         const capacity = common ? fmt(largest) + ' context tokens' + (models.length > 1 ? ' each' : '') : 'Context window';
-        if (common) {
+        if (common && !accountDraft) {
           const scale = h('span', 'menu-window'), origin = h('span', '', '0');
           origin.setAttribute('aria-hidden', 'true');
           // A single span represents the shared size, not usage by any one model.
@@ -188,7 +189,12 @@ window.Deck = (() => {
           key.append(scale);
         } else key.append(h('span', '', capacity));
       } else if (recovery) key.append(h('span', '', countLabel));
-      list.append(key);
+      if (accountDraft) {
+        // A header spanning the grid would keep every empty auto-fit column open.
+        const options = h('div', 'recovery-options');
+        list.before(options);
+        options.append(key, list);
+      } else list.append(key);
     }
     for (const it of items) {
       if (it === '-') { list.append(h('hr')); continue; }
@@ -223,12 +229,14 @@ window.Deck = (() => {
     }
     menu.hidden = false;
     menu.scrollTop = 0;
-    const position = () => placeMenu(btn, place);
+    const position = () => placeMenu(btn, place, accountDraft);
     show(menu, position());
     btn.setAttribute('aria-expanded', 'true');
     const remove = layer(menu, () => closeMenu(), [btn]);
     addEventListener('resize', position);
-    menuOff = () => { remove(); removeEventListener('resize', position); };
+    const dock = accountDraft && new ResizeObserver(position);
+    if (dock) { dock.observe(menu); dock.observe(btn.closest('.comp-wrap')); }
+    menuOff = () => { remove(); removeEventListener('resize', position); if (dock) dock.disconnect(); };
     requestAnimationFrame(() => menu.querySelector('button')?.focus({ preventScroll: true }));
   }
 
@@ -251,7 +259,7 @@ window.Deck = (() => {
     return choices;
   }
 
-  function placeMenu(btn, place) {
+  function placeMenu(btn, place, accountDraft) {
     const r = btn.getBoundingClientRect(), g = px('--sp-1');
     const comp = btn.closest('.comp')?.getBoundingClientRect();
     const lens = place === 'start' && btn.closest('.lens')?.getBoundingClientRect();
@@ -262,7 +270,7 @@ window.Deck = (() => {
     const fieldY = current && menu.classList.contains('model-menu') && menu.scrollHeight <= menu.clientHeight
       ? r.top + r.height / 2 - current.offsetTop - current.offsetHeight / 2 : r.top;
     let x = comp ? comp.left : place === 'start' ? r.left : r.right - mw;
-    let y = place === 'up' ? (comp || r).top - (comp ? px('--sp-3') : g) - mh : r.bottom + g;
+    let y = place === 'up' ? (comp || r).top - (comp ? px(accountDraft ? '--ac-draft-gap' : '--sp-3') : g) - mh : r.bottom + g;
     // A wide inspector has room for choices beside the form. Keep its other fields in view.
     if (lens && lens.right + mw + g * 2 <= innerWidth) {
       x = lens.right + Math.min(laneGap, innerWidth - lens.right - mw - g);
@@ -274,6 +282,8 @@ window.Deck = (() => {
     x = Math.max(g, Math.min(innerWidth - mw - g, x));
     y = Math.max(g, Math.min(innerHeight - mh - g, y));
     menu.style.left = x + 'px'; menu.style.top = y + 'px';
+    // Give the ledger the room above the actual choices and draft, including wrapped lines.
+    if (accountDraft) document.body.style.setProperty('--ac-recovery-top', menu.style.top);
     return [r.left + r.width / 2 - x, (place === 'up' ? r.top : r.bottom) - y];
   }
 

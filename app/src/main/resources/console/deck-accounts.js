@@ -663,7 +663,7 @@
     kv.append(h('span', 'quiet', 'Live sessions'), sockets(a.sessions, sessions.length, STATE.serving.c), h('span', 'mono', fmt(a.sessions)));
     s.append(kv);
     if (!a.limits.length) {
-      const limits = h('div', 'kv');
+      const limits = h('div', 'kv limits-unread');
       limits.append(h('span', 'quiet', 'Usage limits'), unavailableReading('#limitsGlyph', 'Not reported'));
       s.append(limits);
     }
@@ -733,7 +733,7 @@
       slot.append(b);
       bars.append(slot);
       if (i % 3 === 0 && t.hours.length - i >= 3) {
-        const tick = h('span', '', hour(i));
+        const tick = h('span', i >= t.upTo ? 'future' : '', hour(i));
         tick.style.setProperty('--t', i / t.hours.length);
         hours.append(tick);
       }
@@ -826,8 +826,8 @@
     line.append($(icon).content.cloneNode(true), h('span', '', label));
     return line;
   }
-  function desktopLink() {
-    const link = h('a', 'quiet small', 'Desktop harnesses');
+  function desktopLink(name = 'Desktop harnesses') {
+    const link = h('a', 'quiet small', name);
     link.href = 'settings.html#harnesses';
     return link;
   }
@@ -844,9 +844,9 @@
     // The comparison bars share one visible maximum. An absent or incomplete read never contributes a zero.
     const totals = new Map(others.map(p => [p, todayOf(k => k === p.key)]));
     const busiest = Math.max(0, ...[...totals.values()].filter(t => t.reported && !t.missing).map(t => t.requests));
-    const head = h('div', 'provider-head'), requests = h('h2', '', 'Requests today'), desktop = h('h2', '', 'Desktop sessions');
-    requests.className = 'request-heading';
-    if (busiest) requests.append(h('span', 'traffic-scale mono', '0 – ' + fmt(busiest)));
+    const head = h('div', 'provider-head'), requests = h('h2', 'request-heading'), desktop = h('h2', '', 'Desktop sessions');
+    requests.append(h('span', '', 'Requests today'));
+    if (busiest) requests.append(h('span', 'traffic-scale mono', 'Scale: 0–' + fmt(busiest)));
     const harnesses = new Map(others.map(p => [p, DH.of(p.key, p.family)]));
     const first = harnesses.get(others[0]);
     const shared = !agy && others.length > 1 && first && [...harnesses.values()].every(dh =>
@@ -869,12 +869,13 @@
       emblem.setAttribute('aria-hidden', 'true');
       link.append(emblem, h('b', '', SPLICE.label(p)));
       link.insertAdjacentHTML('beforeend', Deck.ICON.open);
+      const glyph = p.desktopOnly && !p.unbuilt ? '#desktopGlyph' : '#modelGlyph';
+      cmd.append($(glyph).content.cloneNode(true));
+      cmd.classList.toggle('not-served', !!p.unbuilt || !p.served);
       if (p.unbuilt) cmd.append(lamp('stalled'));
       else if (!p.desktopOnly && p.models.length === 1 && p.served === 1) {
-        const model = h('span', 'sole-model');
-        model.append($('#modelGlyph').content.cloneNode(true), h('span', '', p.models[0][0]));
-        cmd.append(model);
-      } else if (!p.desktopOnly) cmd.append(sockets(p.served, p.total, 'var(--ink-quiet)'));
+        cmd.append(h('span', 'sole-model', p.models[0][0]));
+      } else if (!p.desktopOnly && p.served) cmd.append(sockets(p.served, p.total, 'var(--ink-quiet)'));
       cmd.append(h('span', 'served-total', served));
       hd.append(link, cmd);
       identity.append(hd);
@@ -946,14 +947,12 @@
     if (shared) {
       // One unchangeable harness for the entire comparison. Keep the narrow rail's
       // row-level links, but on the desk name the common setting just once.
-      const common = h('div', 'common-harness'), link = desktopLink();
-      const label = h('span', 'desktop-label', 'Desktop sessions');
-      label.prepend($('#desktopGlyph').content.cloneNode(true));
+      const common = h('div', 'common-harness'), link = desktopLink('Settings');
       const choice = h('span', 'desktop-choice');
-      choice.append(h('span', '', first.enabled ? first.name : 'Off'),
-        h('span', 'quiet small', 'for all listed providers'));
+      choice.append(h('span', 'quiet', 'Shared desktop harness'), h('span', '', first.enabled ? first.name : 'Off'));
+      link.setAttribute('aria-label', 'Desktop harness settings');
       link.insertAdjacentHTML('beforeend', Deck.ICON.open);
-      common.append(label, choice, link);
+      common.append($('#desktopGlyph').content.cloneNode(true), choice, link);
       title.append(common);
     }
   }

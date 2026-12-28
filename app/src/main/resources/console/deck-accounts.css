@@ -30,22 +30,35 @@
   --ac-read-gap: calc(4rem / 15);
   --ac-socket-corner: calc(2rem / 15);
   --ac-limit-label: 7rem;
+  --ac-draft-gap: var(--sp-3);
 }
 @media (min-width: 160rem) {
   :root {
     --ac-side: clamp(var(--rail-w), 19vw, 48rem);
     --ac-identity: clamp(54rem, 35%, 70rem);
     --ac-graph-h: calc(192rem / 15);
+    --ac-day-h: clamp(var(--ac-graph-h), calc((var(--viewport-h) - 64rem) / 4), 20rem);
+    --ac-dial-size: min(var(--ac-day-h), 16rem);
+    --ac-pad: var(--sp-6);
+    --ac-well: color-mix(in srgb, var(--opaque-glass) 68%, var(--ground));
+    --ac-recess: inset 0 var(--sp-2) var(--sp-3) calc(-1 * var(--sp-2)) var(--glass-shadow);
+    --ac-draft-gap: var(--hair);
+    --ac-recovery-cols: minmax(0, 1fr) minmax(0, 2fr);
+    --ac-model-min: var(--rail-w);
     --ac-access-min: 22rem;
     --ac-logins: minmax(0, 1.45fr);
     --ac-provider-cols: minmax(0, 1fr) minmax(0, 1.15fr) var(--ac-logins);
-    --ac-ledger-cols: minmax(0, 1fr) minmax(0, 1fr) var(--ac-logins) [requests] max-content var(--ac-logins) [spend] auto [after-spend];
+    --ac-ledger-cols: minmax(0, 0.8fr) minmax(0, 1fr) var(--ac-logins) [requests] max-content minmax(0, 1.65fr) [spend] minmax(max-content, 0.5fr) [after-spend];
     --ac-window-cols: var(--ac-limit-label) minmax(var(--meter-w), 11rem) auto;
     --ac-lane-min: calc(128rem / 15);
     --ac-tick-min: 10rem;
     --ac-summary-cols: minmax(0, 0.8fr) minmax(0, 1fr);
     --ac-grid-major: color-mix(in srgb, var(--ink) 34%, transparent);
   }
+}
+
+@media (min-width: 160rem) and (max-height: 120rem) {
+  :root { --ac-pad: var(--sp-5); }
 }
 
 /* Only the account field wears the desk material. Its inspector remains a sibling in the full field layer. */
@@ -174,6 +187,9 @@
 .day-chart .hour-slot i { width: min(var(--ac-bar-max), calc(100% - var(--focus-w))); justify-self: center; border-radius: var(--ac-bar-end) var(--ac-bar-end) 0 0; }
 .day-chart .hour-slot i:not(.is-unread) { background: var(--ink-quiet); }
 .day-chart .hour-slot i.is-unread:not(.future) { height: var(--sp-2); border: var(--hair) dashed var(--ink-faint); background: transparent; }
+.day-chart .hour-slot i.future { display: none; }
+.hour-slot:has(.future)::after { border-left-style: dashed; }
+.hour-labels .future { color: var(--ink-faint); }
 .day-chart.is-empty .bars { height: var(--sp-4); }
 .day-ruler { position: relative; height: var(--focus-w); background: var(--hairline); }
 .day-ruler::before, .day-ruler::after { content: ""; position: absolute; }
@@ -225,10 +241,16 @@
 
 /* the other providers' logins: each opens its glass, as an account's mark does, and a provider that signs in with a
    login takes another one from the foot of its part */
-.ledger-title, .provider-head, .sole-model, .provider-traffic .meter, .prov .cmd .sockets, .common-harness { display: none; }
+.ledger-title, .provider-head, .sole-model, .provider-traffic .meter, .prov .cmd :is(.sockets, .ico), .common-harness { display: none; }
 @media (width < 160rem) {
   .provider-access { order: 1; }
   .rail-r .harness { order: 1; }
+  .recovery-options { min-width: 0; padding-left: var(--sp-3); border-left: var(--hair) solid var(--hairline); }
+  .recovery-options .menu-actions { padding: 0; border: 0; }
+  .recovery-options .menu-label, .recovery-options .sub { min-width: 0; overflow-wrap: anywhere; }
+}
+@media (max-width: 48rem) {
+  .recovery-options { padding: var(--sp-2) 0 0; border-left: 0; border-top: var(--hair) solid var(--hairline); }
 }
 .provider-link { position: relative; display: inline-flex; gap: var(--sp-1); align-items: center; max-width: 100%; min-width: 0; color: var(--ink); text-decoration: none; border-radius: var(--r-inner); }
 .provider-link:hover b { text-decoration: underline; text-underline-offset: var(--underline-off); }
@@ -249,6 +271,9 @@
 .acct .account-glyph { order: -1; display: none; }
 .acct .missing-slash { display: none; }
 .unavailable-reading .ico { flex: none; }
+.limits-unread .unavailable-reading {
+  padding-inline: var(--sp-1); border: var(--hair) dashed var(--ink-faint); border-radius: var(--r-inner);
+}
 .rail-add { justify-self: start; margin-left: calc(var(--sp-4) * -1); }
 
 /* Add account glass: provider picker pills + Providers page link */
@@ -340,6 +365,12 @@
   .lane .figs { display: none; }
 }
 
+.comp-context .keys { color: var(--ink-quiet); }
+.comp-context .keys kbd {
+  color: var(--ink); font-weight: var(--w-med); border-radius: var(--sp-1);
+  padding-inline: var(--sp-1); background: var(--fill-hover); box-shadow: inset 0 0 0 var(--hair) var(--wire);
+}
+
 /* At the desk the side glass is a summary, not a viewport. The ledger continues directly below
    the time field, on the same grid. Long pools and provider lists scroll with the document. */
 @media (min-width: 160rem) {
@@ -354,6 +385,20 @@
   }
   .field { grid-area: time; padding: 0; min-height: 0; min-width: 0; z-index: auto; }
   .centre { margin: 0; border-radius: var(--r-rail); }
+  .head h1 { font-weight: var(--w-med); }
+
+  /* The draft keeps its position and measure when the recovery sheet opens. */
+  .deck-workspace .comp-wrap {
+    left: var(--edge); right: var(--edge); width: auto; transform: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .deck-workspace .comp {
+    padding: var(--sp-4) var(--sp-6); align-items: center; border-radius: var(--r-rail);
+  }
+  .deck-workspace .comp textarea { padding-inline: 0; }
+  .comp .send { width: var(--sp-6); height: var(--sp-6); }
+  .comp .send svg { width: var(--ico); height: var(--ico); }
+  .comp-context { padding-inline: var(--sp-6); }
 
   /* No return time to plot: keep the clock on today's real requests. Put the
      available share by the account it describes instead of listing it twice. */
@@ -362,13 +407,24 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: auto auto;
   }
-  .account-snapshot .field, .account-snapshot .rail-l { align-self: stretch; }
+  /* Share spare height between provider rows, never between the ledger and the unsent
+     message. More content than fits still extends the document rather than clipping rows. */
+  body.account-snapshot:has(.menu.for-composer:not([hidden])) {
+    min-height: var(--viewport-h); grid-template-rows: max-content auto;
+    padding-bottom: calc(var(--viewport-h) - var(--ac-recovery-top) + var(--gap));
+  }
+  .account-snapshot .field, .account-snapshot .rail-l, .account-snapshot .rail-r:has(.prov) { align-self: stretch; }
+  .account-snapshot .head { padding-top: var(--ac-pad); }
+  .account-snapshot .head-info { min-height: calc(var(--fs-title) * var(--lh-tight)); }
   .account-snapshot .field, .account-snapshot .centre { display: flex; flex-direction: column; }
   .account-snapshot .centre, .account-snapshot .timeline { flex: 1; }
   .account-snapshot .timeline {
     display: grid; grid-template-columns: var(--ac-summary-cols);
-    align-items: center; gap: var(--sp-6); padding-block: var(--sp-6);
-    margin-inline: var(--sp-6); padding-inline: 0; border-top: var(--hair) solid var(--hairline);
+    align-items: center; gap: var(--sp-6); padding: var(--ac-pad) var(--sp-6);
+  }
+  .account-snapshot .timeline, .account-snapshot .day-chart {
+    border-top: var(--hair) solid var(--hairline); border-radius: 0 0 var(--r-rail) var(--r-rail);
+    background: var(--ac-well); box-shadow: var(--ac-recess);
   }
   .account-snapshot .plot {
     display: grid; gap: var(--sp-4); min-width: 0; padding-left: var(--sp-6);
@@ -377,9 +433,12 @@
   .account-snapshot .axis-head, .account-snapshot #availability > h2,
   .account-snapshot #serving > :is(h2, .lede), .account-snapshot .mark .figs { display: none; }
   .account-snapshot #serving { gap: var(--sp-3); overflow-wrap: anywhere; }
-  .account-snapshot #serving .kv { padding: 0; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
-  .account-snapshot #serving .kv .mono { font-size: var(--fs-name); }
-  .account-snapshot #serving .unavailable-reading { font-size: var(--fs-body); }
+  .account-snapshot #serving .kv { padding: 0; min-height: var(--sp-6); gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
+  .account-snapshot #serving .kv .mono { font-size: var(--fs-figure); }
+  .account-snapshot #serving .limits-unread .unavailable-reading {
+    flex: 1; min-width: fit-content; min-height: var(--sp-6); justify-content: center;
+    font-size: var(--fs-body); padding: var(--sp-1) var(--sp-3); gap: var(--sp-2);
+  }
   .account-snapshot .timeline .lane { min-height: var(--sp-7); }
   .account-snapshot .timeline .mark { width: 100%; padding: 0; position: relative; gap: var(--sp-4); }
   .account-snapshot .timeline .mark::before { content: none; }
@@ -392,9 +451,11 @@
     top: calc(50% + var(--sp-4)); left: calc(var(--sp-7) - var(--sp-1)); width: var(--sp-3); height: var(--sp-3);
     outline-color: var(--opaque-glass);
   }
-  .account-snapshot .who .nm { font-size: var(--fs-title); }
-  .account-snapshot .rail-l { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .account-snapshot #today { gap: var(--sp-4); grid-template-rows: auto auto 1fr; }
+  .account-snapshot .rail-l { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--ac-pad) 0 0; }
+  .account-snapshot #today { gap: 0; grid-template-rows: auto auto 1fr; }
+  .account-snapshot .day-heading, .account-snapshot .day-total { padding-inline: var(--sp-6); }
+  .account-snapshot .day-total { margin-top: var(--sp-3); padding-bottom: var(--sp-5); }
+  .account-snapshot .day-figure .big { line-height: var(--lh-tight); }
   .account-snapshot .day-heading h2 { font-size: var(--fs-title); font-weight: var(--w-med); color: var(--ink); }
   .account-snapshot .day-figure, .account-snapshot .day-spend { font-size: var(--fs-name); }
   .account-snapshot .day-spend { padding-left: var(--sp-4); border-left: var(--hair) solid var(--hairline); }
@@ -412,9 +473,15 @@
     grid-area: values; display: flex; flex-direction: column; justify-content: space-between;
     text-align: right; margin-top: var(--sp-1); font-size: var(--fs-small); line-height: 1;
   }
-  .account-snapshot .day-chart { align-content: end; }
+  .account-snapshot .day-chart {
+    align-content: center; padding: var(--sp-4) var(--sp-6) var(--ac-pad);
+  }
+  .account-snapshot .day-chart .bars { height: var(--ac-day-h); }
   .account-snapshot .hour-labels span:nth-child(even) { display: block; }
-  .account-snapshot .day-chart .hour-peak { font-size: var(--fs-body); padding-bottom: var(--sp-1); }
+  .account-snapshot .hour-labels span:not(.future) { color: var(--ink); }
+  .account-snapshot .day-chart .hour-peak {
+    justify-content: start; gap: var(--sp-3); font-size: var(--fs-body); padding-bottom: var(--sp-1);
+  }
   .account-snapshot .day-chart.is-empty .bars { height: var(--sp-7); }
   .account-snapshot .day-chart.is-empty { align-content: center; }
 
@@ -427,13 +494,19 @@
   #availability .account-count {
     grid-column: auto; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-3);
   }
-  #availability .account-count + .account-count { align-self: end; padding-block: var(--sp-3); }
+  #availability .account-count + .account-count { align-self: end; padding-block: var(--sp-4); }
   #availability .account-count:last-child { align-self: start; border-top: var(--hair) solid var(--hairline); }
-  #availability .account-count:first-child .meter, #availability .account-count + .account-count .out-of { display: none; }
+  #availability .account-count:first-child .meter, #availability .account-count .meter.is-zero,
+  #availability .account-count + .account-count .out-of { display: none; }
   #availability .account-count + .account-count .meter {
-    grid-column: 1 / -1; order: 1; width: calc(100% - var(--sp-3)); justify-self: center;
-    height: var(--sp-1); overflow: visible;
+    grid-column: 1 / -1; order: 1; height: var(--sp-1); border-radius: var(--ac-socket-corner);
   }
+  .account-snapshot #availability .account-count:first-child { width: var(--ac-dial-size); }
+  .account-snapshot #availability .account-count .ico {
+    width: var(--sp-6); height: var(--sp-6); padding: var(--sp-2);
+    border-radius: 50%; background: var(--fill); color: var(--ink-quiet);
+  }
+  .account-snapshot #availability .account-count + .account-count .mono { font-size: var(--fs-figure); }
   #availability .account-count > svg { display: block; color: var(--c); }
   #availability .account-count .mono { font-size: var(--fs-name); }
   #availability .account-count:first-child {
@@ -532,28 +605,38 @@
   .back li { grid-template-areas: "light name state"; grid-template-columns: var(--lamp) minmax(0, 1fr) auto; gap: var(--sp-3); }
   .back .back-end { justify-content: flex-end; }
 
-  /* The count, rail and spend are separate, shared columns. A missing read
-     replaces all three; a real zero still has a socket at the rail's origin. */
-  .rail-r { display: grid; grid-template-columns: var(--ac-ledger-cols); gap: 0 var(--sp-6); }
+  /* The count, comparison plot and spend have shared columns. A missing read
+     replaces all three; zero keeps the baseline but draws no bar. */
+  .rail-r {
+    display: grid; grid-template-columns: var(--ac-ledger-cols); gap: 0 var(--sp-6);
+    grid-template-rows: max-content max-content; padding: var(--ac-pad) 0 0;
+  }
   .rail-r.with-harness:not(.shared-harness) { grid-template-columns: var(--ac-ledger-cols) minmax(0, 1fr); }
   .provider-head, .rail-r .prov {
     display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
-    column-gap: inherit; align-items: center;
+    column-gap: inherit; align-items: center; padding-inline: var(--sp-6);
   }
   .ledger-title {
     display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between;
-    flex-wrap: wrap; gap: var(--sp-4); padding-bottom: var(--sp-5);
+    flex-wrap: wrap; gap: var(--sp-4); padding: 0 var(--sp-6) var(--sp-5);
   }
-  .ledger-title h2 { margin: 0; font-size: var(--fs-title); font-weight: var(--w-reg); line-height: var(--lh-tight); }
+  .ledger-title h2 { margin: 0; font-size: var(--fs-title); font-weight: var(--w-med); line-height: var(--lh-tight); }
   .provider-head { padding-bottom: var(--sp-4); }
-  .provider-head h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); }
-  .provider-head .request-heading { grid-column: requests / spend; justify-content: space-between; }
-  .spend-heading { justify-self: end; }
-  .traffic-scale { font-size: var(--fs-small); color: var(--ink-quiet); }
+  .provider-head .request-heading {
+    grid-column: requests / spend; display: grid; grid-template-columns: subgrid; align-items: baseline;
+  }
+  .request-heading > :first-child, .spend-heading { text-align: right; }
+  .traffic-scale { font-size: var(--fs-body); font-weight: var(--w-reg); color: var(--ink-quiet); }
+  .provider-head h2:not(:first-child), .provider-name .hd .cmd, .provider-access, .provider-traffic,
+  .traffic-spend, .rail-r .prov:not(.harness-only) .harness {
+    border-left: var(--hair) solid var(--hairline); padding-left: var(--sp-5);
+  }
   .rail-r:not(.with-harness) .provider-head h2:last-child, .provider-head .shared-heading,
   .rail-r.shared-harness .harness { display: none; }
-  .rail-r .prov { border-top: var(--hair) solid var(--hairline); padding-block: var(--sp-6); }
-  .rail-r .prov:last-child { padding-bottom: 0; }
+  .rail-r .prov { border-top: var(--hair) solid var(--hairline); padding-block: var(--ac-pad); background: var(--ac-well); }
+  .rail-r .prov:first-of-type { box-shadow: var(--ac-recess); }
+  .rail-r .prov:last-child { border-radius: 0 0 var(--r-rail) var(--r-rail); }
+  .rail-r .prov:is(:hover, :focus-within) { background: var(--fill); }
   .provider-name, .provider-name .hd { display: contents; }
   .provider-link { width: fit-content; gap: var(--sp-3); border-radius: var(--r-rail); }
   .provider-link .emblem {
@@ -568,11 +651,21 @@
     background: var(--fill); border-radius: 50%; transition: background var(--dur-fast);
   }
   .provider-link:hover .ico, .provider-link:focus-visible .ico { background: var(--fill-on); }
-  .provider-name .hd .cmd { margin: 0; color: var(--ink-quiet); font-size: var(--fs-body); gap: var(--sp-3); }
+  .provider-name .hd .cmd {
+    margin: 0; min-height: var(--sp-6); color: var(--ink-quiet);
+    font: var(--fs-body) / var(--lh) var(--font-text); gap: var(--sp-3); flex-wrap: wrap;
+  }
+  .provider-name .hd .cmd > .ico {
+    display: block; flex: none; width: var(--sp-6); height: var(--sp-6); color: var(--ink);
+  }
+  .model-top { fill: var(--fill-on); }
+  .model-check { stroke: var(--prussian-text); stroke-width: var(--focus-w); }
+  .model-off, .not-served .model-check { display: none; }
+  .not-served .model-off { display: block; }
+  .not-served .model-top { fill: none; }
   .provider-name .hd .cmd .sockets { display: inline-flex; margin: 0; flex-wrap: wrap; }
   .prov .cmd .sockets .lamp:not(.ring) { border-radius: var(--ac-socket-corner); width: var(--sp-1); height: var(--sp-1); }
-  .sole-model { display: flex; align-items: center; gap: var(--sp-3); font-family: var(--font-text); font-size: var(--fs-name); }
-  .sole-model .ico { flex: none; }
+  .sole-model { display: block; color: var(--ink); font-size: var(--fs-name); }
   .sole-model + .served-total { display: none; }
 
   .provider-traffic {
@@ -584,15 +677,13 @@
   .traffic-unit { display: none; }
   .traffic-spend { margin: 0; font-size: var(--fs-name); }
   .provider-traffic .meter {
-    display: block; width: 100%; height: var(--sp-1); overflow: visible;
-    background: var(--track); border-radius: var(--ac-socket-corner);
+    display: block; width: 100%; height: var(--sp-3); background: transparent;
+    border-radius: 0 var(--ac-bar-end) var(--ac-bar-end) 0;
   }
-  .provider-traffic .meter i::after, .account-count .meter i::after {
-    content: ""; position: absolute; right: 0; top: 50%; translate: 50% calc(-1 * 50%);
-    width: var(--sp-3); aspect-ratio: 1; border-radius: 50%; background: inherit;
-    outline: var(--focus-w) solid var(--opaque-glass);
+  .provider-traffic .meter::before {
+    content: ""; position: absolute; inset: 50% 0 0; border-top: var(--hair) solid var(--wire);
   }
-  .provider-traffic .meter.is-zero i::after, .account-count .meter.is-zero i::after { border: var(--focus-w) solid var(--ink-faint); background: var(--opaque-glass); }
+  .provider-traffic .meter.is-zero { border-left: var(--focus-w) solid var(--ink-faint); }
   .provider-traffic.no-report .reading { grid-column: 1 / -1; }
   .provider-access { grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ac-access-min)), 1fr)); gap: var(--sp-4); align-items: center; }
   .provider-login + .provider-login { padding-top: 0; border: 0; }
@@ -608,7 +699,7 @@
   .provider-login .acct[data-id] { gap: var(--sp-3); margin: 0; padding: 0; width: fit-content; max-width: 100%; border-radius: var(--r-rail); }
   .provider-login .acct[data-id]:hover, .provider-login .acct.is-open { background: var(--fill); }
   .provider-login .acct.is-open > .ico:not(.account-glyph) { transform: scaleY(-1); }
-  .provider-access .ico, #serving .unavailable-reading .ico { flex: none; width: var(--sp-4); height: var(--sp-4); }
+  .provider-access .ico, #serving .limits-unread .unavailable-reading .ico { flex: none; width: var(--sp-4); height: var(--sp-4); }
   .provider-access .account-glyph, .unavailable-reading .ico {
     display: block; width: var(--sp-6); height: var(--sp-6); padding: var(--sp-2);
     border: var(--hair) dashed var(--ink-faint); border-radius: var(--r-inner);
@@ -624,12 +715,13 @@
   .rail-r .harness .st { gap: var(--sp-3); font-family: var(--font-text); font-size: var(--fs-name); font-weight: var(--w-med); color: var(--ink); }
   .harness-only .harness { grid-column-end: -1; }
 
-  .common-harness { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4); }
-  .common-harness .desktop-label, .common-harness .desktop-choice, .common-harness a { display: inline-flex; align-items: center; gap: var(--sp-3); }
-  .common-harness .desktop-label { color: var(--ink-quiet); }
-  .common-harness .desktop-choice { font-size: var(--fs-name); flex-wrap: wrap; }
+  .common-harness { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); }
+  .common-harness > .ico { width: var(--sp-5); height: var(--sp-5); color: var(--ink-quiet); }
+  .desktop-choice { display: grid; gap: var(--sp-1); line-height: var(--lh-tight); }
+  .desktop-choice > :last-child { font-size: var(--fs-name); font-weight: var(--w-med); }
   .common-harness a {
-    justify-self: end; background: var(--fill); color: var(--ink); padding-inline: var(--sp-4);
+    display: inline-flex; align-items: center; gap: var(--sp-2); margin-left: var(--sp-2);
+    background: var(--fill); color: var(--ink); padding-inline: var(--sp-4);
     min-height: var(--sp-6); font-size: var(--fs-body); font-weight: var(--w-med); text-decoration: none; border-radius: var(--r-btn);
   }
   .common-harness a:hover { background: var(--fill-hover); }
@@ -649,10 +741,4 @@
   .st-intro, .filter-empty { grid-column: 1 / -1; }
   .st-intro { max-width: var(--ac-st-max); }
   .st-step { align-content: start; }
-}
-@media (min-width: 160rem) and (max-height: 120rem) {
-  .rail-r .prov { padding-block: var(--sp-5); }
-  .account-snapshot .rail { padding-block: var(--sp-5); }
-  .account-snapshot .head { padding-top: var(--sp-5); }
-  .account-snapshot .timeline { padding-block: var(--sp-5); }
 }

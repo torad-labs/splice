@@ -177,17 +177,16 @@ window.Deck = (() => {
     if (models.length) {
       const key = h('div', 'menu-key');
       const countLabel = count(models.length, 'model');
-      key.append(h('strong', '', recovery ? 'Send with' : countLabel));
+      key.append(h('strong', '', recovery ? 'Send with a different model' : countLabel));
       if (largest) {
         const capacity = common ? fmt(largest) + ' context tokens' + (models.length > 1 ? ' each' : '') : 'Context window';
-        key.append(h('span', '', capacity));
         if (common) {
-          const scale = h('span', 'menu-window');
-          scale.setAttribute('aria-hidden', 'true');
-          scale.innerHTML = '<svg viewBox="0 0 80 8" preserveAspectRatio="none"><path vector-effect="non-scaling-stroke" d="M0 8V1H80V8M10 1v4M20 1v6M30 1v4M40 1v7M50 1v4M60 1v6M70 1v4"/></svg>';
-          scale.append(h('span', '', '0'), h('span', '', fmt(largest / 2)), h('span', '', fmt(largest)));
+          const scale = h('span', 'menu-window'), origin = h('span', '', '0');
+          origin.setAttribute('aria-hidden', 'true');
+          // A single span represents the shared size, not usage by any one model.
+          scale.append(origin, h('i'), h('span', '', capacity));
           key.append(scale);
-        }
+        } else key.append(h('span', '', capacity));
       } else if (recovery) key.append(h('span', '', countLabel));
       list.append(key);
     }
@@ -216,7 +215,7 @@ window.Deck = (() => {
       if (recovery && it.color) {
         const send = h('span', 'menu-send');
         send.setAttribute('aria-hidden', 'true');
-        send.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+        send.innerHTML = '<span>Send</span><svg class="ico" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>';
         b.append(send);
       }
       b.addEventListener('click', () => { closeMenu(false); it.run && it.run(); });
@@ -259,15 +258,18 @@ window.Deck = (() => {
     if (comp) menu.style.setProperty('--draft-w', comp.width + 'px');
     const mw = menu.offsetWidth, mh = menu.offsetHeight;
     const laneGap = px('--gap');
+    const current = menu.querySelector('[aria-current="true"]') || menu.querySelector('button');
+    const fieldY = current && menu.classList.contains('model-menu') && menu.scrollHeight <= menu.clientHeight
+      ? r.top + r.height / 2 - current.offsetTop - current.offsetHeight / 2 : r.top;
     let x = comp ? comp.left : place === 'start' ? r.left : r.right - mw;
-    let y = place === 'up' ? (comp || r).top - g - mh : r.bottom + g;
+    let y = place === 'up' ? (comp || r).top - (comp ? px('--sp-3') : g) - mh : r.bottom + g;
     // A wide inspector has room for choices beside the form. Keep its other fields in view.
     if (lens && lens.right + mw + g * 2 <= innerWidth) {
       x = lens.right + Math.min(laneGap, innerWidth - lens.right - mw - g);
-      y = r.top;
+      y = fieldY;
     } else if (lens && lens.left >= mw + g * 2) {
       x = lens.left - mw - Math.min(laneGap, lens.left - mw - g);
-      y = r.top;
+      y = fieldY;
     } else if (y + mh > innerHeight - g) y = r.top - g - mh;
     x = Math.max(g, Math.min(innerWidth - mw - g, x));
     y = Math.max(g, Math.min(innerHeight - mh - g, y));

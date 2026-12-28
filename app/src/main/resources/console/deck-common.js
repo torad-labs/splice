@@ -228,7 +228,7 @@ window.SPLICE = (() => {
           : offered ? { head: offered.key } : {});
         const s = await API.post('/api/manager/start', start);
         if (!s.ok) {
-          const failure = { state: 'stalled', said: 'The manager did not start: ' + why(s) };
+          const failure = { state: 'stalled', said: 'The manager did not start. ' + why(s) };
           // Only a refused start, never an unanswered send. The original message is still in the composer.
           if (s.status === 409 && ['head_unknown', 'refused', 'not_installed'].includes(s.body?.reason) && await read()) {
             failure.choices = launchable().flatMap(p => p.models.map(model => {

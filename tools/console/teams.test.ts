@@ -138,6 +138,7 @@ test("a lone seat has one week on the board: a quiet week, an unread week and a 
   const slot = { id: "lead", role: "Lead", lead: true, head: "door", model: "claude-east--shared" };
   const on = gatewayTeams({
     "/api/teams": { teams: ["quiet", "unknown", "active"].map(id => ({ ...TEAM, id, name: id, slots: [slot] })) },
+    "/api/sessions": { sessions: [session("solo", "Harbor review")] },
     "/api/teams/quiet/economics": { slots: [{ slot: "lead", week: week(0, 0) }] },
     "/api/teams/unknown/economics": { slots: [] },
     "/api/teams/active/economics": { slots: [{ slot: "lead", week: week(3, 0.04) }] },
@@ -153,6 +154,9 @@ test("a lone seat has one week on the board: a quiet week, an unread week and a 
     const active = page.locator('.band[data-team="active"]');
     await expect(active).toContainText("300");
     await expect(active).toContainText("$0.04");
+    await expect(active).not.toContainText("Share of all teams");
+    await expect(page.locator("#tmStatus")).toContainText("No team members running");
+    await expect(page.locator('[data-open="loose"]')).toContainText("Harbor review");
     const lead = quiet.getByRole("button", { name: /Stopped/ });
     await lead.click();
     await expect(lead).toHaveAttribute("aria-expanded", "true");

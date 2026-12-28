@@ -279,6 +279,9 @@ test("a single available login shows its provider’s real hours, distinguishing
     await page.goto(on.url + "/accounts.html");
     await expect(page.getByRole("heading", { name: "Requests today on Harbor" })).toBeVisible();
     await expect(page.locator("#today .big")).toHaveText("1");
+    await expect(page.locator("#today .day-figure")).toHaveText(/1\s*request$/);
+    await expect(page.locator("#today .hour-scale span")).toHaveText(["1", "0"]);
+    await expect(page.locator("#today")).toContainText("Peak hour");
     await expect(page.locator("#today")).toContainText("<$0.01 spent");
     const hours = page.getByRole("slider", { name: "Read requests by hour" });
     await hours.focus();
@@ -286,6 +289,10 @@ test("a single available login shows its provider’s real hours, distinguishing
     await hours.press("ArrowLeft");
     await expect(hours).toHaveAttribute("aria-valuetext", "9 AM – 10 AM, 0 requests");
     const row = (name: string) => page.locator(".prov").filter({ has: page.getByRole("link", { name: "Open " + name + " in Providers" }) });
+    await expect(page.getByRole("heading", { name: "Provider comparison" })).toBeVisible();
+    await expect(page.locator("#serving")).toContainText("Not reported");
+    await expect(row("Harbor").getByText("Limits not reported")).toBeHidden();
+    await expect(row("Harbor").getByRole("button", { name: "Inspect Main login" })).toBeVisible();
     await expect(row("Pier")).toContainText("Logins not reported");
     await expect(row("Pier")).toContainText("$0.00");
     await expect(row("Bay")).toContainText("Not priced");

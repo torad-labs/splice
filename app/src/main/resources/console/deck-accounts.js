@@ -21,7 +21,7 @@
   const STATE = Deck.STATES;
   const lamp = st => Deck.lamp(st);
   const clockOf = d => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(':00', '');
-  const whenOf = d => d.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + clockOf(d);
+  const whenOf = d => d.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + clockOf(d).replace(' ', '\u00a0');
   const stateWord = a => a.state === 'limit' ? (a.until ? 'back ' + whenOf(a.until) : 'at a limit') : STATE[a.state].word;
   const lim = (a, w) => a.limits.find(l => !l.model && l.window === w);
   const rawIdOf = r => r.selector_key || r.label;
@@ -718,7 +718,7 @@
     function rest() {
       show(peak < 0 ? t.upTo - 1 : peak);
       bars.querySelector('.is-reading').classList.remove('is-reading');
-      label.textContent = peak < 0 && !gaps ? 'No requests' : peak < 0 || gaps || t.requests === t.peak ? 'By hour' : 'Peak hour';
+      label.textContent = gaps ? 'By hour' : peak < 0 ? 'No requests' : 'Peak hour';
       selected.textContent = peak < 0 || gaps ? '' : period(peak) + (t.requests === t.peak ? '' : ' · ' + value(peak));
     }
     t.hours.forEach((v, i) => {
@@ -743,7 +743,13 @@
     dial.addEventListener('blur', rest);
     bars.addEventListener('pointerleave', () => { if (document.activeElement !== dial) rest(); });
     chart.classList.toggle('is-empty', peak < 0);
-    chart.append(caption, bars, dial, h('div', 'day-ruler'), hours);
+    chart.append(caption);
+    if (peak >= 0) {
+      const scale = h('div', 'hour-scale mono quiet');
+      scale.append(h('span', '', fmt(t.peak)), h('span', '', '0'));
+      chart.append(scale);
+    }
+    chart.append(bars, dial, h('div', 'day-ruler'), hours);
     rest();
     return chart;
   }
@@ -754,7 +760,10 @@
     head.append(h('h2', 'eyebrow', sc ? 'Requests today on ' + sc : 'Requests today'), range);
     const missing = econRead === null ? 'Today’s usage is still loading' : !t.reported ? 'Today’s usage could not be read' : t.missing;
     const total = h('div', 'day-total');
-    total.append(h('div', 'big', missing ? '—' : fmt(t.requests)));
+    const figure = h('div', 'day-figure');
+    figure.append(h('span', 'big', missing ? '—' : fmt(t.requests)));
+    if (!missing) figure.append(h('span', '', t.requests === 1 ? 'request' : 'requests'));
+    total.append(figure);
     if (missing) total.append(reading(missing));
     else {
       total.append(h('span', 'day-spend mono quiet', spend(t) + (t.unpriced ? '' : ' spent')));
@@ -776,7 +785,9 @@
       const glyph = state === 'serving' ? '#availabilityDial' : state === 'limit' ? '#limitLock' : '#accountGlyph';
       row.style.setProperty('--u', count / n);
       row.style.setProperty('--c', count ? STATE[state].c : 'var(--ink-faint)');
-      row.append($(glyph).content.cloneNode(true), h('span', 'quiet', label), Deck.meter(count / n, STATE[state].c), number);
+      const meter = Deck.meter(count / n, STATE[state].c);
+      meter.classList.toggle('is-zero', !count);
+      row.append($(glyph).content.cloneNode(true), h('span', 'quiet', label), meter, number);
       counts.append(row);
     }
   }
@@ -842,8 +853,10 @@
       dh.harness === first.harness && dh.enabled === first.enabled && !dh.family?.toggleable && !(dh.family?.choices.length > 1));
     if (shared) desktop.className = 'shared-heading';
     rail.classList.toggle('shared-harness', !!shared);
-    head.append(h('h2', '', 'Provider'), h('h2', '', 'Models served'), requests, h('h2', 'spend-heading', 'Spend today'), h('h2', '', 'Accounts & keys'), desktop);
-    rail.append(head);
+    const title = h('div', 'ledger-title');
+    title.append(h('h2', '', 'Provider comparison'));
+    head.append(h('h2', '', 'Provider'), h('h2', '', 'Models served'), h('h2', '', 'Accounts & keys'), requests, h('h2', 'spend-heading', 'Spend today'), desktop);
+    rail.append(title, head);
     for (const p of others) {
       const s = h('section', 'sec prov'); s.style.setProperty('--pc', p.color);
       const served = p.unbuilt ? 'Could not start' : p.desktopOnly ? 'Desktop only' : p.served ? Deck.count(p.served, 'model') + ' served' : 'Not served';
@@ -880,7 +893,7 @@
         traffic.append(line, bar, paid);
       }
       const access = h('div', 'provider-access'), mine = rows.filter(r => providerOfRow(r) === p);
-      s.append(identity, traffic, access);
+      s.append(identity, access, traffic);
       if (p.unbuilt) access.append(reading(p.unbuilt, 'stalled'));
       else if (!mine.length && p.status === 'needs_signin') access.append(reading('Not signed in' + (p.detail ? ' · ' + p.detail : ''), 'out'));
       else if (!mine.length && p.status === 'quota_full') access.append(reading(p.detail || 'At a limit', 'limit'));
@@ -899,7 +912,10 @@
         if (openId === a.id) row.classList.add('is-open');
         const login = h('div', 'provider-login');
         login.append(row);
-        if (!a.limits.length) login.append(unavailableReading('#limitsGlyph', 'Limits not reported'));
+        if (!a.limits.length) {
+          login.classList.toggle('in-summary', timeline.accounts.length === 1 && timeline.accounts[0].key === key);
+          login.append(unavailableReading('#limitsGlyph', 'Limits not reported'));
+        }
         for (const l of a.limits) {
           const box = h('div', 'lim' + (l.used >= 1 ? ' full' : ''));
           const top = h('div', 'top'); top.append(h('span', 'small quiet', l.window + (l.reset ? ' · ' + whenOf(l.reset) : '')), h('span', 'mono', pct(l.used)));
@@ -931,14 +947,14 @@
       // One unchangeable harness for the entire comparison. Keep the narrow rail's
       // row-level links, but on the desk name the common setting just once.
       const common = h('div', 'common-harness'), link = desktopLink();
-      const label = h('h2', '', 'Desktop sessions');
+      const label = h('span', 'desktop-label', 'Desktop sessions');
       label.prepend($('#desktopGlyph').content.cloneNode(true));
       const choice = h('span', 'desktop-choice');
-      choice.append(lamp(first.enabled ? 'ready' : 'idle'), h('span', '', first.enabled ? first.name : 'Off'),
+      choice.append(h('span', '', first.enabled ? first.name : 'Off'),
         h('span', 'quiet small', 'for all listed providers'));
       link.insertAdjacentHTML('beforeend', Deck.ICON.open);
       common.append(label, choice, link);
-      rail.append(common);
+      title.append(common);
     }
   }
 

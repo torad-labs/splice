@@ -197,6 +197,7 @@
     for (const [id, session] of S) {
       if (here.has(id) || session.ended) continue;
       const pending = pendingMoves.get(id);
+      events.push({ t: Date.now(), kind: 'left' });
       if (pending?.waiting) {
         pending.exchange = lastExchange(session, GONE.get(id));
         pending.last = ticksOf(id).at(-1) || pending.last;
@@ -977,12 +978,12 @@
         mark.append(Deck.lamp(st), Deck.fmt(c[st]) + ' ' + st);
         return mark;
       });
-      if (!c.total) {
+      if (!c.total && !handoff) {
         const empty = h('span', 'head-state');
         empty.append(Deck.lamp('idle'), '0 live sessions');
         states.push(empty);
       }
-      states.push(h('span', '', Deck.count(named, 'team')));
+      if (!handoff) states.push(h('span', '', Deck.count(named, 'team')));
       if (grouped) states.push(h('span', '', Deck.count(grouped, 'group')));
       Deck.put(sub, states);
     }
@@ -1071,12 +1072,19 @@
     sec4.append(h('h2', 'eyebrow', 'Providers'), fleet.provBox, fleet.provNone);
     const sec5 = h('section', 'sec');
     fleet.accBox = h('div', 'rl-prov-list');
-    fleet.accNone = h('p', 'rl-empty', 'Weekly usage not reported');
+    fleet.accNone = h('div', 'rl-empty rl-no-limit');
+    const unavailable = h('span', 'rl-unread-track');
+    unavailable.setAttribute('aria-hidden', 'true');
+    unavailable.append(glyph('M7 19 13 5m-2 14 6-14'));
+    const accountsLink = h('a', 'btn press', 'View accounts');
+    accountsLink.href = 'accounts.html';
+    accountsLink.insertAdjacentHTML('beforeend', ICON.open);
+    fleet.accNone.append(unavailable, h('span', '', 'Weekly usage not reported'), accountsLink);
     sec5.append(h('h2', 'eyebrow', 'Account headroom'), fleet.accBox, fleet.accNone);
     const sec6 = h('section', 'sec');
     fleet.sinceCap = h('p', 'inst-cap');
     sec6.append(h('h2', 'eyebrow', 'Since you last looked'), fleet.sinceCap);
-    [['finished', 'Finished'], ['started', 'Started'], ['asked', 'Asked you'], ['stuck', 'Got stuck']].forEach(([k, label]) => {
+    [['finished', 'Finished'], ['started', 'Started'], ['asked', 'Asked you'], ['stuck', 'Got stuck'], ['left', 'Disconnected']].forEach(([k, label]) => {
       const kv = kvRow(label);
       kv.el.classList.add('rl-event');
       kv.track = Deck.meter(0, k === 'stuck' || k === 'asked' ? 'var(--vermilion)' : 'var(--prussian)');
@@ -1092,9 +1100,10 @@
     sec7.append(ended, fleet.endList);
     fleet.current = [sec1, sec2, sec3, sec4];
     fleet.idle = h('section', 'sec rl-idle');
-    fleet.idle.append(h('h2', '', 'Fleet'), h('p', 'rl-empty', 'No live sessions'));
+    const idle = h('p', 'rl-empty', 'No live sessions');
+    idle.prepend(glyph('M3 4h18v14H3zM8 21h8M12 18v3M7 9l3 2-3 2m6 0h4'));
+    fleet.idle.append(h('h2', '', 'Fleet'), idle);
     for (const [section, path] of [
-      [fleet.idle, 'M3 4h18v13H3zM8 21h8m-4-4v4M7 10h10'],
       [sec5, 'M3 17a9 9 0 1 1 18 0M12 15l5-6M5 21h14'],
       [sec6, 'M4 5v5h5M4 10a8 8 0 1 1 1 7M12 8v5l3 2'],
       [sec7, 'M3 4h18v4H3zm2 4v12h14V8M10 12h4'],
@@ -1205,7 +1214,8 @@
         if (byProj.size > 1) b.append(Deck.meter(n / GONE.size, accent || 'var(--ink-faint)'), h('span', 'mono', Deck.fmt(n)));
         else {
           b.classList.add('rl-single');
-          b.append(h('span', 'mono', n === 1 && at ? Deck.clock(at) : ''));
+          nm.prepend(glyph('M3 4h18v16H3zM3 9h18M8 14h8'));
+          b.append(h('span', 'mono', n === 1 && at ? Deck.clock(at) : Deck.count(n, 'session')));
           b.insertAdjacentHTML('beforeend', ICON.open);
         }
         b.addEventListener('click', () => openEndedView(proj));
@@ -1265,7 +1275,7 @@
     let ids = t ? membersOf(t.id) : [];
     if (wide.matches) {
       const live = liveList();
-      setTxt($('#cvCount'), Deck.fmt(live.length) + ' live');
+      setTxt($('#cvCount'), Deck.count(live.length, 'open session'));
       // Keep the open session in sight, then its teammates and the rest in order of urgency.
       ids = [...new Set([s.id, ...ids, ...live.map(x => x.id).sort((a, b) => rankOf(a) - rankOf(b))])];
     }
@@ -1550,7 +1560,7 @@
       pin.style.setProperty('--x', String(duration ? (tick.t - start) / duration : 1));
       line.append(pin);
     }
-    rail.append(line, h('span', '', Deck.clock(start, true)), h('span', '', 'Now'));
+    rail.append(line, h('span', '', '5 min ago'), h('span', '', 'Now'));
     return rail;
   }
   function buildFacts() {
@@ -1567,7 +1577,10 @@
     sec2.hidden = !!s.ended;
     F.stateV = h('span', 'inst-v mono'); F.stateSlot = h('div', 'rl-history');
     F.stateCap = h('p', 'inst-cap');
+    F.age = Deck.meter(0, 'var(--ink)');
+    F.age.classList.add('rl-elapsed');
     sec2.append(inst('In this state', F.stateV, F.stateSlot, F.stateCap));
+    F.stateSlot.after(F.age);
     const sec3 = F.request = h('section', 'sec');
     F.reqV = h('span', 'inst-v mono');
     F.reqBar = h('div', 'rl-reqbar'); F.reqI = h('i'); F.reqBar.append(F.reqI);
@@ -1589,6 +1602,10 @@
     F.team = sessionFact('Team', 'M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 20a7 6 0 0 1 14 0M17 5a4 4 0 0 1 0 7m1 3q4 1 4 5');
     F.worktree = sessionFact('Worktree', 'M6 3v18m0-5q12 0 12-8m3-3a3 3 0 1 1-6 0 3 3 0 1 1 6 0');
     F.place = sessionFact('Folder', 'M2 5h7l3 3h10v11H2z');
+    F.turnMarks = h('span', 'rl-turns');
+    F.turnMarks.setAttribute('aria-hidden', 'true');
+    F.turns.el.insertBefore(F.turnMarks, F.turns.v);
+    F.team.el.classList.add('rl-membership');
     sec6.append(h('h2', 'eyebrow', 'Session details'), F.turns.el, F.started.el, F.team.el, F.worktree.el, F.place.el);
     const sec7 = h('section', 'sec');
     sec7.append(h('h2', 'eyebrow', 'Actions'));
@@ -1596,7 +1613,7 @@
     F.endBtn = rowBtn('End this session', 'Its conversation is kept', () => endSession(openId), true);
     if (!s.ended) acts.append(
       rowBtn('Move to team…', 'A team, or a new one', e => pickTeam(e.currentTarget, openId)),
-      rowBtn('Copy SendMessage line', 'Lets another session message it', () => copyLine(openId)),
+      rowBtn('Copy messaging command', 'For another session to reach this one', () => copyLine(openId)),
       F.endBtn,
     );
     else acts.append(h('p', 'faint small', 'Ended. Its conversation is kept.'));
@@ -1716,13 +1733,19 @@
     setTxt(F.account.v, loginNameOf(s) || 'Not reported');
     F.account.v.classList.toggle('rl-unknown', !s.account);
     const since = Math.max(s.since, s.startedAt || 0);
-    setTxt(F.stateV, Date.now() - since < 1000 ? 'Just now' : ago(Date.now() - since));
-    if (!F.stripDone || tickN % 5 === 0) {
+    const elapsed = Date.now() - since;
+    setTxt(F.stateV, elapsed < 1000 ? 'Just now' : ago(elapsed));
+    const firstMinute = elapsed < MIN;
+    if (firstMinute && elapsed !== F.elapsed) F.age.set(elapsed / MIN);
+    setHidden(F.age, !firstMinute);
+    F.elapsed = elapsed;
+    if (!F.stripDone || F.firstMinute !== firstMinute || tickN % 5 === 0) {
+      F.firstMinute = firstMinute;
       F.stripDone = true;
       const history = historySegments(histOf(s));
       Deck.stripInto(F.stateSlot, history);
-      setHidden(F.stateSlot, history.length < 2);
-      setTxt(F.stateCap, 'Since ' + Deck.clock(since, true) + (history.length < 2 ? '' : ' · minute marks · gaps unreported'));
+      setHidden(F.stateSlot, firstMinute || history.length < 2);
+      setTxt(F.stateCap, firstMinute ? 'First minute · 0 to 60 seconds' : 'Since ' + Deck.clock(since) + (history.length < 2 ? '' : ' · minute marks · gaps unreported'));
     }
     setHidden(F.request, !s.request);
     if (s.request) {
@@ -1743,10 +1766,10 @@
     const short = !trace && !!ticks.length;
     setHidden(F.callsRail, !short);
     if (short && wide.matches) {
-      const key = [Math.floor(t / 5000), s.startedAt, ...ticks.map(k => k.t)].join(':');
+      const key = [Math.floor(t / 5000), ...ticks.map(k => k.t)].join(':');
       if (key !== F.railKey) {
         F.railKey = key;
-        F.callsRail.replaceChildren(requestRail(ticks, t - span, t));
+        F.callsRail.replaceChildren(requestRail(ticks, t - 5 * MIN, t));
       }
     }
     setTxt(F.callsV, ticks.length ? Deck.count(ticks.length, 'request') : '');
@@ -1769,6 +1792,19 @@
       setTxt(F.ctxCap, win ? 'No recent input' : 'Context window not reported');
     }
     setTxt(F.turns.v, s.turns == null ? 'Not reported' : Deck.fmt(s.turns) + (s.row.turns_partial ? '+' : ''));
+    // One tick per turn in a short chat. For a longer one, mark whole groups and name the unit.
+    if (s.turns !== F.drawnTurns) {
+      F.drawnTurns = s.turns;
+      const perTick = Math.max(1, Math.ceil(s.turns / 16));
+      const marks = [];
+      for (let n = 0; n < s.turns; n += perTick) {
+        const mark = h('i');
+        mark.style.setProperty('--share', Math.min(1, (s.turns - n) / perTick));
+        marks.push(mark);
+      }
+      F.turnMarks.replaceChildren(...marks);
+      F.turnMarks.title = Deck.count(perTick, 'turn') + ' per mark';
+    }
     setTxt(F.started.v, s.startedAt ? agoText(Date.now() - s.startedAt) : 'Not reported');
     const t2 = teamOf(s.id);
     setTxt(F.team.v, t2 ? t2.name : 'Not in a team');
@@ -1846,6 +1882,7 @@
     title.insertAdjacentHTML('beforeend', ICON.chev);
     const figures = h('div', 'request-figures');
     const scale = Math.max(last.tokens || 0, last.output || 0);
+    if (scale) figures.append(h('div', 'request-axis', 'Token count · 0 to ' + Deck.fmt(scale)));
     for (const [label, value] of [['Input', last.tokens], ['Output', last.output]]) {
       const line = h('div', 'request-volume');
       const track = Deck.meter(value && scale ? value / scale : 0, 'var(--ink)');
@@ -1866,8 +1903,8 @@
     } else {
       dial.append(glyph('M5 5l14 14M4 10a8 8 0 0 0 10 10m6-6A8 8 0 0 0 10 4'));
     }
-    cache.append(dial, h('strong', '', 'Read from cache'),
-      h('span', 'mono', last.cached == null ? 'Not reported' : Deck.count(last.cached, 'token')));
+    cache.append(dial, h('strong', '', 'Read from cache'));
+    if (!measured || last.cached) cache.append(h('span', 'mono', last.cached == null ? 'Not reported' : Deck.count(last.cached, 'token')));
     figures.append(cache);
     detail.append(title, figures);
     return detail;
@@ -1882,7 +1919,7 @@
   // The track is the destination's full window; a hairline at the actual position keeps tiny inputs visible.
   function showWindow(slot, tokens, capacity) {
     const ratio = tokens != null && capacity ? tokens / capacity : null;
-    const text = capacity ? Deck.fmt(capacity) + ' context tokens' : 'Context unknown';
+    const text = capacity ? 'Capacity: ' + Deck.fmt(capacity) + ' context tokens' : 'Context unknown';
     const fit = ratio == null ? '' : ratio >= 1 ? ' · May need compaction' : ' · ' + windowShare(ratio) + ' of window';
     slot.append(h('span', 'sub', text + fit));
     if (ratio != null) {
@@ -2135,15 +2172,17 @@
       card.append(title);
       if (request.disconnected && detail.owner === 'ended' && !sending) {
         const steps = h('ol', 'move-steps');
-        const point = (path, label, at) => {
+        const point = (path, label, value) => {
           const step = h('li');
-          step.append(glyph(path), h('span', '', label), h('span', 'mono', Deck.clock(at, true)));
+          step.append(glyph(path), h('span', '', label), h('span', 'mono', value));
           return step;
         };
-        steps.append(point('M8 5v14M16 5v14', 'Wait until idle', request.waitedAt),
-          point('M4 4l16 16M12 5h8v8M5 10v9h10', status, request.disconnected));
+        const duration = request.disconnected - request.waitedAt;
+        steps.append(point('M8 5v14M16 5v14', 'Wait until idle', 'Waited ' + (duration < 1000 ? '<1 s' : ago(duration))),
+          point('M4 4l16 16M12 5h8v8M5 10v9h10', status, Deck.clock(request.disconnected, true)));
         card.append(steps);
       } else card.append(h('p', 'rl-task-tldr', sending ? 'Moving the session…' : status));
+      if (request.disconnected && detail.owner === 'ended') card.append(h('h3', 'move-change', 'Pending model change'));
       card.append(modelRoute(request.from, model, request.provider));
       if (request.last?.tokens != null) {
         const context = h('div', 'move-window');
@@ -2308,9 +2347,10 @@
       const s = S.get(openId);
       return { state: s.state, text: ['To ' + s.name, modelLabel(s) || 'direct', loginNameOf(s)].filter(Boolean).join(' · ') };
     }
+    if (document.body.classList.contains('is-handoff')) return { state: 'idle', text: 'To Splice Manager' };
     const c = counts();
     const named = teams.filter(x => !inferred(x)).length;
-    return { state: 'serving', text: 'To the manager · ' + Deck.count(c.total, 'live session') + (named ? ' in ' + named + (named === 1 ? ' team' : ' teams') : '') };
+    return { state: c.total ? 'serving' : 'idle', text: 'To the manager · ' + Deck.count(c.total, 'live session') + (named ? ' in ' + Deck.count(named, 'team') : '') };
   }
   function mentionList() {
     const out = teams.filter(t => t.members.length).map(t => {
@@ -2427,7 +2467,7 @@
     ],
     mentions: mentionList,
     context: contextLine,
-    placeholder: 'Message the open session, a @team or a @session. / for actions',
+    placeholder: 'Write a message, @mention a session or use / for actions',
     workingText: 'Sending',
     onSend,
     onStop: () => { if (openId) stopSession(openId); },

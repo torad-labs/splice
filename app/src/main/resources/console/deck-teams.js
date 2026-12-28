@@ -70,7 +70,7 @@
     archive: 'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
     empty: 'M3 14l3-9h12l3 9v5H3zM3 14h5l2 2h4l2-2h5',
     open: 'M5 12h14M13 6l6 6-6 6',
-    close: 'M6 6l12 12M18 6L6 18',
+    selected: 'M5 12l4 4L19 6',
     next: 'M9 6l6 6-6 6',
   };
   function glyph(key) {
@@ -113,7 +113,7 @@
       if (empty) for (let day = 0; day < WEEK_MS / DAY; day++) rail.append(h('i'));
       w.append(rail);
     } else {
-      head.append(h('span', '', 'Share of ' + scope));
+      if (metrics.every(([key]) => totals[key] != null)) head.append(h('span', '', 'Share of ' + scope));
       const figs = h('div', 'tc-figs');
       for (const [key, label, format] of metrics) {
         const value = total(members, key), partial = value != null && whole(members, key) == null;
@@ -138,11 +138,11 @@
     return button;
   }
   function goMark(action) {
-    const g = h('span', 'pt-go'), open = glyph('open'), close = glyph('close');
+    const g = h('span', 'pt-go'), open = glyph('open'), selected = glyph('selected');
     g.setAttribute('aria-hidden', 'true');
-    open.classList.add('go-open'); close.classList.add('go-close');
+    open.classList.add('go-open'); selected.classList.add('go-selected');
     if (action) g.append(h('span', 'go-action', action));
-    g.append(open, close);
+    g.append(open, selected);
     return g;
   }
   const clockNow = () => Deck.clock();
@@ -276,7 +276,8 @@
     const stopped = members && T.teams.every(t => t.members.every(m => m.state === 'stopped' && !m.startError));
     const st = $('#tmStatus'), state = readOk === false ? 'stalled' : working ? 'working' : stopped ? 'stopped' : 'idle';
     if (st._state !== state) { st._state = state; st.replaceChildren(memberLamp({ state }), h('span'), h('span', 'faint', '·'), h('span')); }
-    say(st.children[1], readOk === false ? 'Not answering' : working ? `${working} working` : stopped ? 'All stopped' : 'None working');
+    const activity = working ? Deck.count(working, 'member') + ' working' : stopped ? 'No team members running' : 'No team members working';
+    say(st.children[1], readOk === false ? 'Not answering' : activity);
     say(st.lastElementChild, clockNow());
   }
   function draw() {
@@ -790,7 +791,10 @@
       title.id = 'tmLensTitle';
       el.setAttribute('aria-labelledby', title.id);
       hd.append(title);
-      if (what.kind === 'member') hd.append(h('span', 'tm-belongs', what.t.name));
+      if (what.kind === 'member') {
+        hd.prepend(memberLamp(what.m));
+        hd.append(h('span', 'tm-belongs', what.t.name));
+      }
       const x = Deck.iconBtn('close', 'Close'); x.addEventListener('click', () => closeLens()); hd.append(x);
       const body = h('div'); el.append(hd, body);
       ({ member: memberLens, team: teamLens, messages: messagesLens, loose: looseLens, new: newLens, ended: endedLens })[what.kind](body, what);
@@ -909,7 +913,6 @@
       const r = h('div', 'lr'), f = h('div', 'figs span-all');
       if (m.state !== 'stopped') {
         const status = h('div', 'tm-state'), word = h('strong', '', m.word);
-        word.prepend(memberLamp(m));
         status.append(word);
         if (m.sinceMs > 0) {
           const hour = 60 * 60000;

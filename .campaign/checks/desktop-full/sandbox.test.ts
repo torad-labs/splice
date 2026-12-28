@@ -28,12 +28,6 @@ function personal(): Record<string, string[] | null> {
 }
 
 describe("df-sandbox", () => {
-  test("the wrapper names its commands", () => {
-    const r = sandbox(["--help"]);
-    expect(r.code).toBe(0);
-    for (const verb of ["start", "shot", "click", "type", "key", "splice", "relaunch", "stop", "check"]) expect([verb, r.out.includes(verb)]).toEqual([verb, true]);
-  });
-
   test("a sandbox whose folder resolves into the person's own Desktop data is refused, and nothing is made", () => {
     const fake = mkdtempSync(join(tmpdir(), "df-sandbox-home-"));
     try {

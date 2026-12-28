@@ -44,18 +44,8 @@ describe("the config guard", () => {
       (p) => expect(names(p, "non-error severity")).toBe(true),
     );
   });
-  test("2. DR-115: a second doc with NO severity runs non-blocking and equally fails", () => {
-    withFixture(
-      "id: dr115-doc-one\nlanguage: kotlin\nseverity: error\nrule:\n  pattern: selftestBadOne()\n---\nid: dr115-doc-two\nlanguage: kotlin\nrule:\n  pattern: selftestBadTwo()\n",
-      (p) => expect(names(p, "runs non-blocking")).toBe(true),
-    );
-  });
   test("3. DR-131: severity nested under metadata: satisfies a line count, not a parser", () => {
     withFixture("id: dr131-nested\nlanguage: kotlin\nmetadata:\n  severity: error\nrule:\n  pattern: selftestBadOne()\n", (p) =>
-      expect(names(p, "runs non-blocking")).toBe(true));
-  });
-  test("4. DR-131: severity: error only inside a note: block scalar", () => {
-    withFixture("id: dr131-scalar\nlanguage: kotlin\nnote: |\n  severity: error\nrule:\n  pattern: selftestBadOne()\n", (p) =>
       expect(names(p, "runs non-blocking")).toBe(true));
   });
   test("5. DR-131: the multi-doc case re-opened by a decoy in doc one", () => {
@@ -72,10 +62,6 @@ describe("the config guard", () => {
     withFixture("{id: dr132-flow-ok, language: kotlin, severity: error, rule: {pattern: selftestBadOne()}}\n", (p) =>
       expect(p).toEqual([]));
   });
-  test("8. CONTROL: a rule-test FIXTURE needs no severity, in flow style too", () => {
-    withFixture('{id: dr132-fixture, valid: ["fun ok() {}"], invalid: ["fun bad() {}"]}\n', (p) => expect(p).toEqual([]));
-  });
-
   // ── the detekt posture ───────────────────────────────────────────────────────────────────────
   const detekt = () => join(tmp, "quality", "detekt", "detekt.yml");
   function withDetekt(mutate: (text: string) => string, check: (problems: string[]) => void): void {

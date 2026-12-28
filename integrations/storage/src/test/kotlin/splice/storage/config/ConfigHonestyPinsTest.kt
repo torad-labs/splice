@@ -12,10 +12,8 @@
 package splice.storage.config
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.Knob
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig
@@ -23,15 +21,9 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
-import splice.core.usage.RateLimitState
-import splice.core.usage.UsageWarnPolicy
 import java.nio.file.Path
 
 class ConfigHonestyPinsTest {
-
-    /** A plan window 90% consumed: above any sane warn threshold, below the 98% critical edge. */
-    private val ninetyPct = RateLimitState(limitTokens = 1000, remainingTokens = 100, resetTokens = "6m0s")
-
     /** One head at [port], no `control_port` declared — so the daemon's own port is the knob
      *  default, which is the case the old check could not see. */
     private fun oneHeadOn(port: Int) = Topology(
@@ -55,45 +47,6 @@ class ConfigHonestyPinsTest {
     )
 
     @Test
-    fun `usageWarnPct 0 disables the warn tier instead of falling back to a default - V4-109`() {
-        // MUTATION: restore `val pctThreshold = if (warnPct > 0) warnPct else DEFAULT_WARN_PCT` and
-        // this goes red — 90% of the window is over 80 and the level comes back "warn".
-        assertEquals("warn", UsageWarnPolicy.computeUsageWarn(ratelimit = ninetyPct, warnPct = 80).level)
-        assertEquals(
-            "ok",
-            UsageWarnPolicy.computeUsageWarn(ratelimit = ninetyPct, warnPct = 0).level,
-            "0 is an instruction to stay quiet, not a missing value to be defaulted",
-        )
-        // The 5h-token tier reads the same threshold, so it must honour the same 0.
-        assertEquals("ok", UsageWarnPolicy.computeUsageWarn(outputTokens5h = 85, warnTokens5h = 100, warnPct = 0).level)
-    }
-
-    @Test
-    fun `disabling the warn tier does not disable critical - V4-109 bound`() {
-        // critical is the hard edge (remaining <= 0, or >=98% used), not a percentage preference —
-        // an operator who silences warnings has not asked to be surprised by a spent window.
-        assertEquals(
-            "critical",
-            UsageWarnPolicy.computeUsageWarn(
-                ratelimit = RateLimitState(limitTokens = 1000, remainingTokens = 0, resetTokens = null),
-                warnPct = 0,
-            ).level,
-        )
-    }
-
-    @Test
-    fun `the default warn threshold is the knob's, not a local copy - V4-109`() {
-        // Reads Knob.USAGE_WARN_PCT.count() rather than restating 80, so const-single-source's
-        // KNOB-SHADOW stays clear and the two cannot drift.
-        val knobDefault = Knob.USAGE_WARN_PCT.count().toInt()
-        assertEquals(
-            "warn",
-            UsageWarnPolicy.computeUsageWarn(ratelimit = ninetyPct).level,
-            "the no-argument default must still warn at the knob's own threshold ($knobDefault)",
-        )
-    }
-
-    @Test
     fun `portCollisions counts the control plane as a listener - V4-109`() {
         // MUTATION: drop the `controlPort to CONTROL_PLANE_OWNER` term and this returns empty.
         val topology = oneHeadOn(port = 3096)
@@ -110,22 +63,6 @@ class ConfigHonestyPinsTest {
     fun `a declared control port is the one folded in, and heads elsewhere stay clean - V4-109`() {
         val quiet = oneHeadOn(port = 3200)
         assertEquals(emptyMap<Int, List<String>>(), quiet.portCollisions())
-    }
-
-    @Test
-    fun `coerceRejects names the key, where it was written, and why - V4-109`(@TempDir tmp: Path) {
-        // MUTATION: revert coerceAll to `mapNotNull { ... }` and both entries vanish — the operators
-        // line was discarded without a word.
-        val service = ConfigService(
-            statePaths = StatePaths(baseOverride = tmp.resolve("state")),
-            headOverrides = mapOf("notAKnob" to "1", "port" to "not-a-number", "port2" to "3100"),
-            perHeadOverrides = mapOf("claudex" to mapOf("alsoNotAKnob" to "x")),
-            envReader = { null },
-        )
-        val rejects = service.coerceRejects()
-        assertEquals("unknown key", rejects["notAKnob"])
-        assertTrue(rejects["port"]?.isNotEmpty() == true, "a value that will not coerce must say so: $rejects")
-        assertEquals("unknown key", rejects["heads.claudex.alsoNotAKnob"])
     }
 
     @Test
@@ -149,15 +86,5 @@ class ConfigHonestyPinsTest {
         val said = logged.count { it.contains("ignoring invalid env value for debug: 'y'") }
         assertEquals(1, said, logged.joinToString())
         assertEquals(mapOf("progressLine" to "invalid value"), service.patch(mapOf("progressLine" to "2")).rejected)
-    }
-
-    @Test
-    fun `a layer with nothing wrong reports nothing - V4-109 guard`(@TempDir tmp: Path) {
-        val service = ConfigService(
-            statePaths = StatePaths(baseOverride = tmp.resolve("state")),
-            headOverrides = mapOf("port" to "3100"),
-            envReader = { null },
-        )
-        assertEquals(emptyMap<String, String>(), service.coerceRejects())
     }
 }

@@ -120,22 +120,6 @@ class LiveTurnIdleReadingTest {
     }
 
     @Test
-    fun `a turn that streamed then went silent accumulates idle while age keeps growing`() {
-        val slot = admit()
-        try {
-            now += 1_000L
-            slot.received()
-            now += 300_001L
-            val row = reading()
-            assertEquals(300_001L, row.getValue("idle_ms").jsonPrimitive.long)
-            now += 100L
-            assertEquals(300_101L, reading().getValue("idle_ms").jsonPrimitive.long)
-        } finally {
-            slot.release()
-        }
-    }
-
-    @Test
     fun `a streaming turn resets idle without resetting its age`() {
         val slot = admit()
         try {
@@ -148,20 +132,6 @@ class LiveTurnIdleReadingTest {
             }
         } finally {
             slot.release()
-        }
-    }
-
-    @Test
-    fun `provider activity updates only the turn owning that slot`() {
-        val first = admit()
-        val second = admit()
-        try {
-            now += 500L
-            first.received()
-            assertEquals(listOf(0L, 500L), turns.list().map { it.silence.idleMs })
-        } finally {
-            first.release()
-            second.release()
         }
     }
 

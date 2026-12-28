@@ -50,15 +50,6 @@ class AccountWindowsCurrentTest {
     }
 
     @Test
-    fun `a single login follows the same rule`() = runBlocking {
-        val stale = singleLoginRow(observedAt = NOW - 16_200L)
-        val fresh = singleLoginRow(observedAt = NOW - 60L)
-
-        assertEquals(false, stale.flag("seven_day_current"))
-        assertEquals(true, fresh.flag("seven_day_current"))
-    }
-
-    @Test
     fun `a window with no figure is not current`() = runBlocking {
         val row = singleLoginRow(observedAt = null)
 

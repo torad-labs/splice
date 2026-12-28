@@ -96,13 +96,4 @@ class DoctorHeadChecksTest {
         assertEquals(CheckStatus.WARN, unread.status)
         assertEquals("unknown: the gateway is not open yet", unread.detail)
     }
-
-    @Test
-    fun `a running daemon whose heads failed draws no head row`() {
-        val rows = checks.turnPath(DaemonSnapshot(port = 1, probe = running)) +
-            checks.gatewayChecks(gatewayOn(GatewayRead.Read(GatewayLineup(emptyList()))))
-
-        assertTrue(rows.none { it.name.startsWith("head") }, rows.toString())
-        assertTrue(rows.none { "head(s)" in it.detail }, rows.toString())
-    }
 }

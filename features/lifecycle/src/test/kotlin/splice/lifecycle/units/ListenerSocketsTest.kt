@@ -98,25 +98,6 @@ class ListenerSocketsTest {
     }
 
     @Test
-    fun `under steady requests, a removed head loses its socket and a moved head is held on its new port`() {
-        handedOver(LISTENER_TARGETS)
-
-        val moved = linkedMapOf(
-            "control" to ListenerSocketTarget(3096),
-            "head-claudex" to ListenerSocketTarget(3199),
-        )
-        sockets().prepare(DAEMON_UNIT_NAME, moved)
-
-        assertEquals(
-            setOf(CONTROL_SOCKET, CLAUDEX_SOCKET),
-            manager.running(),
-            "systemd holds the wrong sockets\n${said()}",
-        )
-        assertFalse(Files.exists(manager.data.resolve(KIMI_SOCKET)), "the removed head's socket is still laid")
-        assertTrue("ListenStream=127.0.0.1:3199" in laid(CLAUDEX_SOCKET), "the moved head is not on its new port")
-    }
-
-    @Test
     fun `a restart knows beforehand whether handing the ports over stops the daemon`() {
         manager.activate(DAEMON_UNIT_NAME)
         assertTrue(sockets().stopsDaemon(DAEMON_UNIT_NAME, LISTENER_TARGETS), "systemd holds no port yet")

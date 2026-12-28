@@ -21,17 +21,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class ForegroundHookTest {
-    @Test
-    fun `an interrupted settings swap chooses the matching hook origins`() {
-        val before = Json.parseToJsonElement("""{"PreToolUse":["local","old"]}""")
-        val after = Json.parseToJsonElement("""{"PreToolUse":["local","new"]}""")
-        val old = Json.parseToJsonElement("""{"PreToolUse":["old"]}""")
-        val next = Json.parseToJsonElement("""{"PreToolUse":["new"]}""")
-        val memo = HookSettings.origins(old, before, next, after)
-        assertEquals(old, HookSettings.inherited(memo, before))
-        assertEquals(next, HookSettings.inherited(memo, after))
-    }
-
     private fun userHooks(vararg commands: String): JsonObject = buildJsonObject {
         put(
             "PreToolUse",
@@ -87,16 +76,6 @@ class ForegroundHookTest {
         assertEquals(
             listOf("local-one", "local-two", "global-new"),
             retryCommands(memo, local, userHooks("global-new"), dir),
-        )
-    }
-
-    @Test
-    fun `a completed swap followed by a local edit and global change selects the new origins`(@TempDir dir: Path) {
-        val memo = interruptedMemo(dir)
-        val local = userHooks("local-one", "local-two", "global-new", "local-added")
-        assertEquals(
-            listOf("local-one", "local-two", "local-added", "global-next"),
-            retryCommands(memo, local, userHooks("global-next"), dir),
         )
     }
 

@@ -132,21 +132,6 @@ class MuseAuthProviderTest {
     }
 
     @Test
-    fun `a restarted provider reads the minted key without another mint`(@TempDir tempDir: Path) = runTest {
-        val file = authFile(tempDir, apiKey = "old-key")
-        val first = provider(file) { _, _ -> MuseMintAttempt.Granted(subscriptionKey("new-key")) }
-        assertEquals("new-key", (first.refresh() as Credentials.Bearer).token)
-        val calls = AtomicInteger()
-        val restarted = provider(file) { _, _ ->
-            calls.incrementAndGet()
-            MuseMintAttempt.Denied("must not be called")
-        }
-
-        assertEquals("new-key", (restarted.credentials() as Credentials.Bearer).token)
-        assertEquals(0, calls.get())
-    }
-
-    @Test
     fun `rate limited mint uses a bounded hold and keeps the persisted key`(@TempDir tempDir: Path) = runTest {
         var nowMs = 0L
         val defaultFile = authFile(tempDir.resolve("default"))

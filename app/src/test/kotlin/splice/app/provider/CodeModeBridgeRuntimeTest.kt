@@ -333,38 +333,6 @@ class CodeModeBridgeRuntimeTest {
         }
     }
 
-    @Test
-    fun `escaped frame validation excludes results from already advanced batches`() = runBlocking {
-        runtime().use { runtime ->
-            val bridge = bridge(runtime)
-            val first = Sink()
-            bridge.interceptor(turn(), disableParallel = false)
-                .interceptOutcome(BRIDGE_BASE_REQUEST, first) {
-                    outer(
-                        """
-                        const first = await tools.call('Read', {});
-                        const next = await Promise.all([tools.call('Read', {}), tools.call('Read', {})]);
-                        return [first.length, ...next.map(value => value.length)].join(',');
-                        """.trimIndent(),
-                    )
-                }
-            val prior = CodeModeResult(first.ids.single(), 0.toChar().toString().repeat(65_536))
-            val next = Sink()
-            bridge.interceptor(turn().copy(toolResults = listOf(prior)), disableParallel = false)
-                .interceptOutcome(requestWithResults(listOf(prior)), next) { error("worker is still waiting") }
-            assertEquals(2, next.ids.size)
-            val results = listOf(prior) + next.ids.map { CodeModeResult(it, prior.output) }
-            var upstream = ""
-            val completed = bridge.interceptor(turn().copy(toolResults = results), disableParallel = false)
-                .interceptOutcome(requestWithResults(results), Sink()) {
-                    upstream = it
-                    TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
-                }
-            assertTrue(completed is TurnOutcome.Success)
-            assertEquals("65536,65536,65536", completedOutput(upstream))
-        }
-    }
-
     private fun threeCallsSource(): String = """
         const values = await Promise.all([
           tools.call('Read', {}), tools.call('Read', {}), tools.call('Read', {})

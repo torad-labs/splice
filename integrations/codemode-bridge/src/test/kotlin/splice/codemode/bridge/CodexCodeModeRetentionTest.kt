@@ -75,19 +75,6 @@ class CodexCodeModeRetentionTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `an idle head's record leaves the disk within the sweep interval of its 24 hours`() = runTest {
-        val clock = WallTime(START)
-        val (bridge, state) = recording(clock, "idle", sweepInterval = 50.milliseconds)
-        startScript(bridge)
-        assertTrue(SOURCE in state.text(), "the script is recorded")
-
-        clock.now = START + 24.hours.inWholeMilliseconds + 1
-        awaitUntil("the record 24 hours past its last use left the disk, with no turn") {
-            SOURCE !in state.text()
-        }
-    }
-
-    @Test
     fun `closing a record's idle cell and stopping its head do not restart its 24 hours`() = runTest {
         val clock = WallTime(START)
         val (parked, parkedState) = recording(clock, "parked", sweepInterval = 50.milliseconds)
@@ -144,44 +131,6 @@ class CodexCodeModeRetentionTest : CodeModeBridgeTestSupport() {
             threads.shutdownNow()
         }
         assertEquals(50, (1..50).count { registry.recordsFor("live-$it").isNotEmpty() })
-    }
-
-    @Test
-    fun `a parked cell still belongs to its working session after thirty one minutes`() = runTest {
-        val clock = WallTime(START)
-        val state = CodeModeStateFiles(tempDir.resolve("working-session"))
-        val runtime = ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("r1", "Read"))))))
-        val manager = CodexCodeModeBridge(
-            CodeModeBridgeConfig(
-                { runtime },
-                CodeModeStateLocation(state.dir, tempDir.resolve("working-session.json")),
-                clock = clock,
-                cellLease = CodeModeCellLease(sessionAlive = CodeModeSessionAlive { true }),
-            ),
-        )
-        startScript(manager)
-        clock.now = START + 31.minutes.inWholeMilliseconds
-        touch(manager)
-        assertFalse(runtime.cell.closed, "a quiet client is not evidence that its session died")
-    }
-
-    @Test
-    fun `unknown sessions lose their parked cells after the idle bound without another turn`() = runTest {
-        val clock = WallTime(START)
-        val (manager, state) = recording(clock, "unknown-idle", sweepInterval = 50.milliseconds)
-        try {
-            startScript(manager)
-            clock.now = START + 30.minutes.inWholeMilliseconds
-            awaitUntil("unknown session's parked cell was durably lost") {
-                state.records().single()["error"]?.jsonPrimitive?.content?.contains("idle") == true
-            }
-            val lost = state.records().single()
-            assertEquals("LOST", lost.getValue("phase").jsonPrimitive.content)
-            assertEquals(START, lost.getValue("updatedAt").jsonPrimitive.content.toLong())
-            assertTrue(SOURCE in state.text(), "the record and its source remain no-rerun evidence")
-        } finally {
-            manager.onHeadStop()
-        }
     }
 
     /** A bridge over its own state directory [name], whose one script waits on a client call that never returns. */

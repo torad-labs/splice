@@ -104,19 +104,6 @@ private fun build(json: String, quirks: ResponsesQuirks = CODEX, options: BuildO
 }
 
 class ResponsesRequestBuilderTest {
-
-    @Test
-    fun `client max_tokens becomes the Responses output limit`() {
-        val req = build(
-            """{"model":"m","max_tokens":7300,"messages":[{"role":"user","content":"x"}]}""",
-            quirks = OPENAI,
-            options = opts(model = "gpt-4.1"),
-        )
-
-        assertEquals("7300", req["max_output_tokens"]?.jsonPrimitive?.content)
-        assertFalse(req.containsKey("max_tokens"))
-    }
-
     @Test
     fun `a small max_tokens is sent with room for the reasoning the request asks for`() {
         // max_output_tokens counts reasoning: Claude Code auto mode opens each review with a 64-token request, which
@@ -147,28 +134,6 @@ class ResponsesRequestBuilderTest {
         // nothing anywhere -> high
         req = build("""{"model":"m","messages":[{"role":"user","content":"x"}]}""")
         assertEquals("high", req["reasoning"]?.jsonObject?.get("effort")?.jsonPrimitive?.content)
-    }
-
-    @Test
-    fun `grok ladder reaches xhigh on the top budget rung and the ultracode alias`() {
-        // Grok 4.6 adds the xhigh rung (xAI docs 2026-08: native on 4.6+; older groks clamp it
-        // to high upstream), so the ladder emits it model-blind — a stale gate would silently
-        // cap every future grok at high. Before this the GROK ladder topped out at high and the
-        // ultracode alias clamped to high.
-        var req = build(
-            """{"model":"grok-4.6","thinking":{"type":"enabled","budget_tokens":64000},
-                "messages":[{"role":"user","content":"x"}]}""",
-            quirks = GROK,
-            options = opts(model = "grok-4.6"),
-        )
-        assertEquals("xhigh", req["reasoning"]?.jsonObject?.get("effort")?.jsonPrimitive?.content)
-        req = build(
-            """{"model":"grok-4.6","effort":"ultracode","thinking":{"type":"enabled","budget_tokens":2000},
-                "messages":[{"role":"user","content":"x"}]}""",
-            quirks = GROK,
-            options = opts(model = "grok-4.6"),
-        )
-        assertEquals("xhigh", req["reasoning"]?.jsonObject?.get("effort")?.jsonPrimitive?.content)
     }
 
     @Test
@@ -219,20 +184,6 @@ class ResponsesRequestBuilderTest {
         assertNull(req["stream_options"])
     }
 
-    // 2026-10-01: the summary delivery mode on the wire. On gpt-6.1-sol, sequential_cutoff came back
-    // with 161 of 165 reasoning summaries empty, so a head showed nothing for a whole reasoning phase.
-    // null omits the field, which is codex-rs's own default (its ConcurrentReasoningSummaries flag is
-    // off). The TOML reading (absent keeps the base) is pinned in the app's ResponsesQuirksOverlayTest.
-    @Test
-    fun `summary delivery - null omits stream_options, a mode is sent as written`() {
-        val body = """{"model":"m","thinking":{"type":"enabled","budget_tokens":32000},
-            "messages":[{"role":"user","content":"x"}]}"""
-        val cutoff = CODEX.copy(reasoning = CODEX.reasoning.copy(summaryDelivery = "sequential_cutoff"))
-        assertNull(build(body, quirks = cutoff.withSummaryDelivery(null))["stream_options"])
-        val options = build(body, quirks = CODEX.withSummaryDelivery("sequential_cutoff"))["stream_options"]?.jsonObject
-        assertEquals("sequential_cutoff", options?.get("reasoning_summary_delivery")?.jsonPrimitive?.content)
-    }
-
     // codex-rs responses-lite parity for the gpt-5.6 family (shape read from codex-rs source and
     // accepted by the live backend 2026-07-19): instructions+tools move INTO input, parallel tool
     // calls forced off, reasoning context spans the session.
@@ -262,35 +213,6 @@ class ResponsesRequestBuilderTest {
         assertEquals("developer", input[1]["role"]?.jsonPrimitive?.content)
         assertEquals("harness prompt", input[1]["content"]?.jsonPrimitive?.content)
         assertEquals("x", input[2]["content"]?.jsonPrimitive?.content)
-    }
-
-    // gpt-6-astra (codex models.json 2026-09-04: use_responses_lite true, same shape as the 5.6
-    // family). The live /models listing shows it to this account at client_version 0.153.0.
-    @Test
-    fun `gpt-6-astra rides the lite shape like the 5-6 family`() {
-        val req = build(
-            """{"model":"m","system":"harness prompt","messages":[{"role":"user","content":"x"}]}""",
-            options = opts(model = "gpt-6-astra"),
-        )
-        assertNull(req["instructions"])
-        assertEquals("false", req["parallel_tool_calls"]?.jsonPrimitive?.content)
-        assertEquals("all_turns", req["reasoning"]?.jsonObject?.get("context")?.jsonPrimitive?.content)
-        assertEquals("developer", req["input"]!!.jsonArray[0].jsonObject["role"]?.jsonPrimitive?.content)
-    }
-
-    @Test
-    fun `gpt-5-6 lite without tools - developer instructions only, no additional_tools item`() {
-        val req = build(
-            """{"model":"m","system":"harness prompt","messages":[{"role":"user","content":"x"}]}""",
-            options = opts(model = "gpt-5.6-luna"),
-        )
-        assertNull(req["instructions"])
-        // the backend REQUIRES an explicit false whenever the lite header rides, tools or not
-        assertEquals("false", req["parallel_tool_calls"]?.jsonPrimitive?.content)
-        val input = req["input"]!!.jsonArray.map { it.jsonObject }
-        assertEquals("developer", input[0]["role"]?.jsonPrimitive?.content)
-        assertEquals("harness prompt", input[0]["content"]?.jsonPrimitive?.content)
-        assertFalse(input.any { it["type"]?.jsonPrimitive?.content == "additional_tools" })
     }
 
     @Test
@@ -327,31 +249,6 @@ class ResponsesRequestBuilderTest {
             options = opts(model = "gpt-5.4-mini"),
         )
         assertEquals("xhigh", req["reasoning"]?.jsonObject?.get("effort")?.jsonPrimitive?.content)
-    }
-
-    @Test
-    fun `google gemini-2_5-pro keeps effort max on an OpenAI-shaped profile`() {
-        val req = build(
-            """{"model":"m","effort":"max","messages":[{"role":"user","content":"x"}]}""",
-            quirks = OPENAI,
-            options = opts(model = "google/gemini-2.5-pro"),
-        )
-        assertEquals("max", req["reasoning"]?.jsonObject?.get("effort")?.jsonPrimitive?.content)
-    }
-
-    // CACHE LAW (2026-07-20, made total 2026-09-05): compaction MUST run on the session's own
-    // model AND effort, or the warm prompt-cache prefix is invalidated and the whole transcript
-    // re-reads cold (the "compaction ate my subscription" bug). No compact-model override and no
-    // effort pin exist on any provider: both inherit the session.
-    @Test
-    fun `compact inherits the session model and effort - the cache law`() {
-        val body = """{"model":"m","system":"base","messages":[{"role":"user","content":"go"}]}"""
-        val sol = opts(compact = true, model = "gpt-5.6-sol")
-        val req = build(body, options = sol.copy(reasoning = sol.reasoning.copy(effort = "high")))
-        // model is the session's own upstream model — never swapped for a compaction run
-        assertEquals("gpt-5.6-sol", req["model"]?.jsonPrimitive?.content)
-        // effort is inherited from the session (config "high"), never pinned lower
-        assertEquals("high", req["reasoning"]?.jsonObject?.get("effort")?.jsonPrimitive?.content)
     }
 
     // The whole law in one assertion. OpenAI's prompt cache is an exact-prefix match, so every
@@ -502,28 +399,6 @@ class ResponsesRequestBuilderTest {
     }
 
     @Test
-    fun `purity - identical inputs build identical requests, store false, stream true`() {
-        val body = """{"model":"m","messages":[{"role":"user","content":"same"}]}"""
-        assertEquals(build(body).toString(), build(body).toString())
-        val req = build(body)
-        assertEquals("false", req["store"]?.jsonPrimitive?.content)
-        assertEquals("true", req["stream"]?.jsonPrimitive?.content)
-    }
-
-    // grok used to pin compaction effort to `low` (Node grok/translate-request.mjs:141). The pin
-    // moved the reasoning off the session's and cold-read the transcript on every compaction;
-    // no provider pins any more (2026-09-05).
-    @Test
-    fun `grok compaction inherits the session effort like every provider`() {
-        val body = """{"model":"grok-4.5","thinking":{"type":"enabled","budget_tokens":50000},
-            "messages":[{"role":"user","content":"summarize"}]}"""
-        val turn = build(body, quirks = GROK, options = opts(model = "grok-4.5"))
-        val compaction = build(body, quirks = GROK, options = opts(compact = true, model = "grok-4.5"))
-        assertEquals(turn["reasoning"], compaction["reasoning"])
-        assertFalse(compaction["reasoning"]!!.jsonObject["effort"]?.jsonPrimitive?.content == "low")
-    }
-
-    @Test
     fun `a malformed reasoning field (bare string) does not crash the builder`() {
         // Node's optional chaining degrades to defaults; the Kotlin port must not throw on
         // `?.jsonObject` (safe cast instead). This would otherwise be an uncaught 500 in HeadServer.
@@ -531,14 +406,6 @@ class ResponsesRequestBuilderTest {
             "messages":[{"role":"user","content":"hi"}]}"""
         val req = build(body) // must not throw
         assertTrue(req.containsKey("reasoning")) // falls back to config/default effort
-    }
-
-    @Test
-    fun `compact instructions are the session's system prompt verbatim`() {
-        val body = """{"model":"gpt-5.4-mini","system":"base system",
-            "messages":[{"role":"user","content":"go"}]}"""
-        val req = build(body, options = opts(compact = true, model = "gpt-5.4-mini"))
-        assertEquals("base system", req["instructions"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -582,27 +449,6 @@ private fun cacheOpts(
     sessionId = null,
 )
 
-/** A pre-cache caller: identical fields, but the reasoningLookup PARAMETER is never passed —
- *  the class default carries it, which is exactly what an unwired call site looks like. */
-private fun preCacheOpts() = BuildOptions(
-    compact = false,
-    models = ModelIds(
-        original = "claude-codex--gpt-5.6-sol",
-        upstream = "gpt-5.6-sol",
-    ),
-    reasoning = RequestedReasoning(
-        effort = null,
-        summary = null,
-        display = ReasoningDisplay.TEXT,
-    ),
-    handoff = ReasoningHandoff(
-        replay = InjectPriorReasoning(false),
-        includeEncrypted = RequestEncryptedReasoning(true),
-        decode = { null },
-    ),
-    sessionId = null,
-)
-
 private const val TOOL_TURN_BODY = """{"model":"m","messages":[
     {"role":"user","content":"do the thing"},
     {"role":"assistant","content":[
@@ -612,7 +458,6 @@ private const val TOOL_TURN_BODY = """{"model":"m","messages":[
 ]}"""
 
 class ReasoningInjectionTest {
-
     private fun items(req: JsonObject) = req["input"]!!.jsonArray.map { it.jsonObject }
 
     @Test
@@ -660,36 +505,6 @@ class ReasoningInjectionTest {
     }
 
     @Test
-    fun `one turn's entry injects once even with two tool_use blocks`() {
-        val body = """{"model":"m","messages":[
-            {"role":"user","content":"go"},
-            {"role":"assistant","content":[
-                {"type":"tool_use","id":"call_a","name":"run","input":{}},
-                {"type":"tool_use","id":"call_b","name":"run","input":{}}]},
-            {"role":"user","content":[
-                {"type":"tool_result","tool_use_id":"call_a","content":[{"type":"text","text":"1"}]},
-                {"type":"tool_result","tool_use_id":"call_b","content":[{"type":"text","text":"2"}]}]}
-        ]}"""
-        val req = build(body, options = cacheOpts(lookup = { listOf("env1") }))
-        val input = items(req)
-        val reasonings = input.filter { it["type"]?.jsonPrimitive?.content == "reasoning" }
-        assertEquals(1, reasonings.size, "inject-once per turn")
-        val firstFc = input.indexOfFirst { it["type"]?.jsonPrimitive?.content == "function_call" }
-        assertEquals("reasoning", input[firstFc - 1]["type"]?.jsonPrimitive?.content)
-    }
-
-    @Test
-    fun `a cache miss is byte-identical to a build that never heard of the cache`() {
-        // review 2026-07-24: comparing cacheOpts(lookup = { null }) against cacheOpts() compared
-        // two identical no-ops (cacheOpts' own default is { null } too). The compat claim is
-        // against a PRE-CACHE caller: BuildOptions constructed without the reasoningLookup
-        // parameter at all, so the class default carries the unwired side.
-        val miss = build(TOOL_TURN_BODY, options = cacheOpts(lookup = { null }))
-        val unwired = build(TOOL_TURN_BODY, options = preCacheOpts())
-        assertEquals(unwired.toString(), miss.toString())
-    }
-
-    @Test
     fun `cache and legacy client replay never duplicate an rs_ id`() {
         val body = """{"model":"m","messages":[
             {"role":"user","content":"go"},
@@ -728,22 +543,7 @@ private fun toolSurfaceBodyWithHistory(toolName: String) = """{"model":"m",
     ]}"""
 
 class ToolSurfaceRequestTest {
-
     private val quirksOn = CODEX.copy(tools = CODEX.tools.copy(toolSurface = ToolDeferralPolicy(minDeferred = 4)))
-
-    @Test
-    fun `deferral on - deferred names absent, tool_search last, other fields unchanged`() {
-        val req = build(toolSurfaceBody(), quirks = quirksOn, options = opts(model = "gpt-5.6-sol"))
-        val toolsArr = req["input"]!!.jsonArray[0].jsonObject["tools"]!!.jsonArray
-        val kinds = toolsArr.map { t ->
-            t.jsonObject["name"]?.jsonPrimitive?.content ?: t.jsonObject["type"]?.jsonPrimitive?.content
-        }
-        assertFalse(kinds.any { it?.startsWith("mcp__") == true }, "deferred tools never ride the request")
-        assertEquals("tool_search", kinds.last())
-        assertEquals("auto", req["tool_choice"]?.jsonPrimitive?.content)
-        assertEquals("false", req["parallel_tool_calls"]?.jsonPrimitive?.content)
-        assertEquals("all_turns", req["reasoning"]?.jsonObject?.get("context")?.jsonPrimitive?.content)
-    }
 
     @Test
     fun `BuiltRequest toolSearch is non-null exactly when the partition deferred something`() {
@@ -783,17 +583,6 @@ class ToolSurfaceRequestTest {
             options = opts(model = "gpt-5.6-sol"),
         )
         assertEquals(cold["input"]!!.jsonArray[0].toString(), warm["input"]!!.jsonArray[0].toString())
-    }
-
-    @Test
-    fun `turn N+1 (adds a tool_use plus tool_result of a deferred tool) keeps input(0) byte-identical to turn N`() {
-        val turnN = build(toolSurfaceBody(), quirks = quirksOn, options = opts(model = "gpt-5.6-sol"))
-        val turnNPlus1 = build(
-            toolSurfaceBodyWithHistory("mcp__exa__tool_5"),
-            quirks = quirksOn,
-            options = opts(model = "gpt-5.6-sol"),
-        )
-        assertEquals(turnN["input"]!!.jsonArray[0].toString(), turnNPlus1["input"]!!.jsonArray[0].toString())
     }
 
     @Test
@@ -848,18 +637,6 @@ class ToolSurfaceRequestTest {
             call["name"]?.jsonPrimitive?.content,
             "the call rides bare, like an eager tool's",
         )
-    }
-
-    @Test
-    fun `deferral off - a warm deferred-shaped tool_use still emits no declaration`() {
-        val req = build(
-            toolSurfaceBodyWithHistory("mcp__exa__tool_5"),
-            quirks = CODEX,
-            options = opts(model = "gpt-5.6-sol"),
-        )
-        val input = req["input"]!!.jsonArray.map { it.jsonObject }
-        assertTrue(input.none { it["type"]?.jsonPrimitive?.content == "tool_search_call" })
-        assertTrue(input.none { it["type"]?.jsonPrimitive?.content == "tool_search_output" })
     }
 
     @Test

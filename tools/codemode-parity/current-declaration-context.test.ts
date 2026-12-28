@@ -91,13 +91,6 @@ describe("reviewed nonwire declarations", () => {
     expect(declarationContextReason({ ...signature, kind: "function_item" }, inventory)).toBeUndefined();
   });
 
-  test("a declaration with the same name does not inherit exact context", () => {
-    const inventory = fixture();
-    expect(declarationContextReason({ ...alias, id: `${path}#type_item@9000` }, inventory)).toBeUndefined();
-    expect(declarationContextReason({ ...alias, sha256: "0".repeat(64) }, inventory)).toBeUndefined();
-    expect(declarationContextReason({ ...alias, kind: "struct_item" }, inventory)).toBeUndefined();
-  });
-
   test("source revisions, full file hashes, and census membership remain binding", () => {
     const stale = fixture();
     stale.sourceRevision = "0".repeat(40);

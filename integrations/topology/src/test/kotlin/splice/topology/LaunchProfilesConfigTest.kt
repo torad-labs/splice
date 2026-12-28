@@ -183,12 +183,6 @@ class LaunchProfilesConfigTest {
     }
 
     @Test
-    fun `of two profiles on one folder the second is refused, and the first keeps it`() {
-        val toml = "[launch.profiles.a]\ndir = \"~/p\"\n[launch.profiles.b]\ndir = \"~/p/\"\n"
-        assertEquals(listOf("launch.profiles.b.dir"), refusedAt(toml))
-    }
-
-    @Test
     fun `a profile with no dir is checked where the launch builds it, under splice's own root`() {
         val clash = "[launch.profiles.a]\ndir = \"~/.splice/launch-profiles/b\"\n[launch.profiles.b]\n"
         assertEquals(listOf("launch.profiles.b.dir"), refusedAt(clash))

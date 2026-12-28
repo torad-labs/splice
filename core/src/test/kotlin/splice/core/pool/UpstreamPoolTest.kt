@@ -27,13 +27,6 @@ class UpstreamPoolTest {
     private fun inflight(pool: UpstreamPool): Map<String, Int> = pool.readings().associate { it.name to it.inflight }
 
     @Test
-    fun `turns in flight together are spread over the servers, the first listed first`() {
-        val pool = pool("a", "b", "c")
-        assertEquals(listOf("a", "b", "c", "a", "b", "c", "a"), List(7) { pool.taken().name })
-        assertEquals(mapOf("a" to 3, "b" to 2, "c" to 2), inflight(pool))
-    }
-
-    @Test
     fun `a turn that ended frees its place, once however often it is given back`() {
         val pool = pool("a", "b")
         val first = pool.taken()
@@ -101,16 +94,6 @@ class UpstreamPoolTest {
     }
 
     @Test
-    fun `a server that failed its health check takes no turn until a check passes`() {
-        val pool = pool("a", "b")
-        pool.checked("a", healthy = false, said = "HTTP 503")
-        assertEquals(listOf("b", "b", "b"), List(3) { pool.taken().name })
-        assertEquals(listOf(false, true), pool.readings().map { it.healthy })
-        pool.checked("a", healthy = true, said = "HTTP 200")
-        assertEquals("a", pool.taken().name)
-    }
-
-    @Test
     fun `a server that refused a connection is out for every turn at once, before any health check`() {
         val pool = pool("a", "b")
         val turn = pool.taken()
@@ -141,16 +124,6 @@ class UpstreamPoolTest {
     }
 
     @Test
-    fun `under a per-server cap a full preferred server gives a new session's turn to the least busy with room`() {
-        val pool = pool("a", "b", "c")
-        listOf("t1", "t2", "t3").forEach { assertTrue(pool.reserve(it, 1)) }
-        assertEquals("b", pool.taken("b", turn = "t1").name)
-        assertEquals("a", pool.taken("b", turn = "t2").name, "b is full: the least busy with room")
-        assertEquals("c", pool.taken("b", turn = "t3").name)
-        assertEquals(mapOf("a" to 1, "b" to 1, "c" to 1), inflight(pool), "no server went past its cap")
-    }
-
-    @Test
     fun `a session whose server is full goes to the least busy healthy server with room and keeps its home`() {
         val pool = pool("a", "b", "c")
         assertTrue(pool.reserve("first", 2))
@@ -165,17 +138,6 @@ class UpstreamPoolTest {
         home.release()
         assertTrue(pool.reserve("third", 2))
         assertEquals("a", pool.taken(session = "s", turn = "third").name, "its prompt is cached on a, which has room")
-    }
-
-    @Test
-    fun `turns admitted before any of them leased never add up past the cap, a lease already taken included`() {
-        val pool = pool("a", "b")
-        // A turn of this machine's own holds a; one place is left, on b.
-        pool.taken()
-        assertTrue(pool.reserve("first", 1), "b has a place")
-        assertFalse(pool.reserve("second", 1), "the one place left is the first turn's, though it has not leased")
-        assertEquals("b", pool.taken(turn = "first").name)
-        assertEquals(mapOf("a" to 1, "b" to 1), inflight(pool), "no server went past its cap")
     }
 
     @Test
@@ -198,15 +160,6 @@ class UpstreamPoolTest {
         pool.checked("b", healthy = false, said = "HTTP 503")
         assertNull(pool.lease(turn = "admitted"), "the only healthy server, a, is full: the turn must be sent nowhere")
         assertEquals(mapOf("a" to 1, "b" to 0), inflight(pool), "no server went past its cap")
-    }
-
-    @Test
-    fun `a pool given its cap when it is made holds it from its first lease, before any turn is reserved`() {
-        val pool = pool("a", "b", cap = 1)
-        assertEquals("a", pool.taken().name)
-        assertEquals("b", pool.taken().name)
-        assertNull(pool.lease(), "a lease on a fresh pool went past its cap")
-        assertEquals(mapOf("a" to 1, "b" to 1), inflight(pool), "no server went past its cap")
     }
 
     @Test

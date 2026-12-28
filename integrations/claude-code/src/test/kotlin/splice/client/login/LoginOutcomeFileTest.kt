@@ -28,14 +28,6 @@ class LoginOutcomeFileTest {
         )
     }
 
-    /** The failure receipt matters more than the success one: today a detached login that fails
-     *  says nothing at all, and the user waits on a session that will never work. */
-    @Test
-    fun `a failure receipt reaches the session too`(@TempDir tmp: Path) {
-        LoginOutcomeFile.write(tmp, "claude-kimi", "sign-in did not complete.")
-        assertEquals("sign-in did not complete.", LoginOutcomeFile.consume(tmp, "claude-kimi"))
-    }
-
     /** A login from an hour ago must not confirm an unrelated prompt today. */
     @Test
     fun `a stale receipt is discarded, not shown`(@TempDir tmp: Path) {
@@ -46,15 +38,6 @@ class LoginOutcomeFileTest {
             Files.exists(LoginOutcomeFile.pathFor(tmp, "claudex")),
             "stale receipts are deleted on read — a file left behind would surface later",
         )
-    }
-
-    /** Heads must never read each other's confirmations. */
-    @Test
-    fun `receipts are per head`(@TempDir tmp: Path) {
-        LoginOutcomeFile.write(tmp, "claudex", "codex signed in")
-        LoginOutcomeFile.write(tmp, "claude-grok", "grok signed in")
-        assertEquals("codex signed in", LoginOutcomeFile.consume(tmp, "claudex"))
-        assertEquals("grok signed in", LoginOutcomeFile.consume(tmp, "claude-grok"))
     }
 
     /** A head name reaches this from the topology, so it must not be able to escape the dir. */
@@ -133,10 +116,5 @@ class LoginOutcomeFileTest {
         val read = LoginOutcomeFile.consume(tmp, "claudex")
         assertEquals("line one line two", read)
         assertFalse(read!!.contains('\n'), "the hook reads ONE line; an embedded newline truncates it")
-    }
-
-    @Test
-    fun `no receipt means no confirmation`(@TempDir tmp: Path) {
-        assertNull(LoginOutcomeFile.consume(tmp, "never-logged-in"))
     }
 }

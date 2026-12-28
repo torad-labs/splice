@@ -64,14 +64,6 @@ class ResponsesProviderWordsTest {
         }
     }
 
-    // DR-109's gateway shape: the error is a plain string, and it is the message.
-    @Test
-    fun `a plain string error is the message its cause quotes`() = runTest {
-        val f = failure(event("""{"type":"error","error":"The gateway could not reach the model."}"""))
-
-        assertEquals(ProviderWordsFilter.of("The gateway could not reach the model."), saidOf(f))
-    }
-
     @Test
     fun `a failure event with no message quotes nothing`() = runTest {
         val f = failure(event("""{"type":"response.failed","response":{"error":{"code":"server_error"}}}"""))

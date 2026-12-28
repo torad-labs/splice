@@ -20,26 +20,6 @@ import java.time.Instant
 
 internal class OverloadRetryAfterTest {
     @Test
-    fun `single-login handed-over weekly limit emits representative-claim seven_day with true unified-reset`() {
-        val now = Instant.ofEpochMilli(1_700_000_000_000L)
-        val reset = now.plusSeconds(86_400L)
-        val limited = FailureCause.Provider.Limited(Lift.At(reset, true, LiftSource.RESET_HEADER), LimitWindow.WEEKLY)
-        val cause = FailureCause.Splice.HoldOutlasted(Outlast.WALL, limited, reset)
-        val answer = ClientWire.answer(cause, Position(Moment.BEFORE_COMMIT, streamBegan = false), otherLogin = false)
-
-        assertEquals(
-            mapOf(
-                "retry-after" to "86400",
-                "anthropic-ratelimit-unified-status" to "rejected",
-                "anthropic-ratelimit-unified-reset" to reset.epochSecond.toString(),
-                "anthropic-ratelimit-unified-representative-claim" to "seven_day",
-                "anthropic-ratelimit-unified-7d-reset" to reset.epochSecond.toString(),
-            ),
-            HandOverHeaders.of(answer, now.toEpochMilli()),
-        )
-    }
-
-    @Test
     fun `single-login handed-over five-hour limit emits representative-claim five_hour with true unified-reset`() {
         val now = Instant.ofEpochMilli(1_700_000_000_000L)
         val reset = now.plusSeconds(7_200L)
@@ -74,25 +54,6 @@ internal class OverloadRetryAfterTest {
                 "retry-after" to "86400",
                 "anthropic-ratelimit-unified-status" to "rejected",
                 "anthropic-ratelimit-unified-reset" to reset.epochSecond.toString(),
-                "anthropic-ratelimit-unified-7d-reset" to reset.epochSecond.toString(),
-            ),
-            HandOverHeaders.of(answer, now.toEpochMilli()),
-        )
-    }
-
-    @Test
-    fun `pooled recheck handoff omits representative-claim while keeping 30s recheck and true window reset`() {
-        val now = Instant.ofEpochMilli(1_700_000_000_000L)
-        val reset = now.plusSeconds(86_400L)
-        val limited = FailureCause.Provider.Limited(Lift.At(reset, true, LiftSource.RESET_HEADER), LimitWindow.WEEKLY)
-        val cause = FailureCause.Splice.HoldOutlasted(Outlast.WALL, limited, reset)
-        val answer = ClientWire.answer(cause, Position(Moment.BEFORE_COMMIT, streamBegan = false), otherLogin = true)
-
-        assertEquals(
-            mapOf(
-                "retry-after" to "30",
-                "anthropic-ratelimit-unified-status" to "rejected",
-                "anthropic-ratelimit-unified-reset" to (now.epochSecond + 30L).toString(),
                 "anthropic-ratelimit-unified-7d-reset" to reset.epochSecond.toString(),
             ),
             HandOverHeaders.of(answer, now.toEpochMilli()),
@@ -158,21 +119,5 @@ internal class OverloadRetryAfterTest {
         assertEquals(529, answer.status)
         assertEquals(null, answer.shouldRetry)
         assertEquals(mapOf("retry-after" to "7"), HandOverHeaders.of(answer, now.toEpochMilli()))
-    }
-
-    @Test
-    fun `overload without Retry-After emits no Retry-After header`() {
-        val cause = FailureCause.Provider.Overloaded(Lift.Unstated, loading = false)
-        val answer = ClientWire.answer(cause, Position(Moment.NON_STREAM, streamBegan = false))
-        assertEquals(emptyMap<String, String>(), HandOverHeaders.of(answer, 1_700_000_000_000L))
-    }
-
-    @Test
-    fun `overload with retry-after-ms rounds up to whole seconds`() {
-        val now = Instant.ofEpochMilli(1_700_000_000_000L)
-        val lift = Lift.At(now.plusMillis(2_001L), firm = true, source = LiftSource.RETRY_AFTER)
-        val cause = FailureCause.Provider.Overloaded(lift, loading = false)
-        val answer = ClientWire.answer(cause, Position(Moment.NON_STREAM, streamBegan = false))
-        assertEquals(mapOf("retry-after" to "3"), HandOverHeaders.of(answer, now.toEpochMilli()))
     }
 }

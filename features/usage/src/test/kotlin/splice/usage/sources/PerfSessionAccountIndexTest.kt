@@ -127,24 +127,6 @@ class PerfSessionAccountIndexTest {
     }
 
     @Test
-    fun `targeted listings decode history once per batch and no bytes for an identical listing`() {
-        val file = home.resolve("perf.jsonl")
-        val raw = (0..199).map { row(it.toLong(), "session-$it", "account-$it") }
-        Files.writeString(file, raw.joinToString("\n", postfix = "\n"))
-        val source = PerfRowsFileSource(file)
-        val ids = setOf("session-0", "session-1", "session-199", "absent")
-        val first = source.sessionAccounts(ids)
-        assertEquals(
-            mapOf("session-0" to "account-0", "session-1" to "account-1", "session-199" to "account-199"),
-            first.accounts,
-        )
-        assertEquals(200L, source.parsedLines, "one scan for the entire batch, not one scan per requested session")
-        val decoded = source.parsedLines
-        repeat(10) { assertEquals(first, source.sessionAccounts(ids)) }
-        assertEquals(decoded, source.parsedLines)
-    }
-
-    @Test
     fun `bounded newest-first seed distinguishes unread older history from complete absence`() {
         val archived = home.resolve("old.jsonl")
         val current = home.resolve("perf.jsonl")

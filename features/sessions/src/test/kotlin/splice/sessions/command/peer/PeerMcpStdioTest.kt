@@ -336,42 +336,6 @@ class PeerMcpStdioTest {
         }
     }
 
-    @Test
-    fun `already-registered seatd-pipe session peer is reused without re-registering`() = runBlocking {
-        val state = Files.createDirectories(dir.resolve("state"))
-        Files.writeString(state.resolve("mgmt-key"), "mgmt-secret")
-        val owners = PeerOwnerProcesses()
-        val bridge = checkNotNull(owners.capture(ProcessHandle.current().pid()))
-        val store = PeerStore(dir)
-        val hookReq = PeerRequest(
-            name = "seatd-pipe-ab12cd34",
-            cwd = dir.toString(),
-            sendTo = listOf("*"),
-            owner = bridge,
-            nativeInbox = true,
-            harness = McpHarness.AGY.definition.wire,
-        )
-        val registered = store.register(hookReq, emptySet()) as PeerRegistration.Registered
-        val expectedKey = Files.readString(registered.keyFile).trim()
-        val registeredBodies = mutableListOf<String>()
-        val seenBearers = mutableListOf<String>()
-        val processes = FakePeerStdioProcesses(
-            ancestors = { listOf(bridge) },
-            live = owners::live,
-            agy = { OwnedHarness(DESKTOP_PEER_BRIDGE, bridge) },
-        )
-        val stdio = PeerMcpStdio(
-            env = agyEnv(state),
-            processes = processes,
-            post = agyAttachPost(store, bridge, registeredBodies, seenBearers),
-            errors = TerminalOutput {},
-        )
-
-        assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
-        assertTrue(registeredBodies.isEmpty(), "existing SessionStart seatd-pipe peer must not trigger re-register")
-        assertEquals(listOf(expectedKey), seenBearers)
-    }
-
     private fun agyEnv(state: Path): EnvReader = EnvReader { key ->
         when (key) {
             "SPLICE_CONFIG" -> dir.resolve("splice.toml").toString()

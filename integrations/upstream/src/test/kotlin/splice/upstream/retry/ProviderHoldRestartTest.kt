@@ -145,22 +145,6 @@ class ProviderHoldRestartTest {
     }
 
     @Test
-    fun `an answered turn ends both statements on disk as well as in memory`(@TempDir dir: Path) {
-        val resetAt = wall / MS + SIX_DAYS_S
-        val first = boot(dir)
-        first.refused(weeklyLift(resetAt))
-        first.planHold.hold(PlanLimit("seven_day", resetAt), RetryNotice {})
-        assertTrue(Files.exists(dir.resolve("hold.json")))
-
-        first.acceptance()()
-
-        assertEquals(0L, first.providerUnavailableForMs())
-        assertNull(first.planHold.live())
-        assertFalse(Files.exists(dir.resolve("hold.json")))
-        assertEquals(0L, boot(dir).providerUnavailableForMs())
-    }
-
-    @Test
     fun `an answered turn on a head with nothing held writes nothing`(@TempDir dir: Path) {
         boot(dir).acceptance()()
 

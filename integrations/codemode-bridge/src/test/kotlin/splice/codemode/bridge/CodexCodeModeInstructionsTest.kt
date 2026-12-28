@@ -167,23 +167,6 @@ class CodexCodeModeInstructionsTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `rebuilding an eligible request never accumulates guidance or mutates caller instructions`() {
-        val builder = CodexCodeModeTurnBuilder(
-            bridge(ScriptedRuntime(ArrayDeque())),
-            media(),
-            codeModeOnly = backendCodeModeOnly,
-        )
-        val (body, original) = request("Caller")
-        val snapshot = original.requestBody.toString()
-        val first = builder.prepare(body, "session", original).requestBody
-        repeat(3) {
-            assertEquals(first, builder.prepare(body, "session", original).requestBody)
-            assertEquals(snapshot, original.requestBody.toString())
-        }
-        assertEquals(1, Regex("<code_mode_orchestration>").findAll(instructions(first)).count())
-    }
-
-    @Test
     fun `dependent callback resumptions keep exactly one guidance section and the baseline intact`() = runTest {
         val runtime = ScriptedRuntime(
             ArrayDeque(

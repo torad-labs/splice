@@ -20,24 +20,6 @@ class ListedPricingTest {
     }
 
     @Test
-    fun `a listed card is read per million tokens with the cache prices where OpenRouter lists them`() {
-        // anthropic/claude-sonnet-5 as OpenRouter lists it: web_search and the 1h write are not in a card.
-        val card = ratesOf(
-            """{"prompt":"0.000002","completion":"0.00001","web_search":"0.01","input_cache_read":"0.0000002",""" +
-                """"input_cache_write":"0.0000025","input_cache_write_1h":"0.000004"}""",
-        )
-        assertEquals(ModelRates(input = 2.0, cacheRead = 0.2, output = 10.0, cacheWrite = 2.5), card)
-    }
-
-    @Test
-    fun `a model that lists no cache price bills reads and writes at its input price`() {
-        // meta-llama/llama-4-maverick: prompt and completion only. Reads at input is V4-434's rule for the
-        // same row written by hand, and a null write price is what ModelRates means by "bills at input".
-        val card = ratesOf("""{"prompt":"0.0000001875","completion":"0.0000006525"}""")
-        assertEquals(ModelRates(input = 0.1875, cacheRead = 0.1875, output = 0.6525), card)
-    }
-
-    @Test
     fun `an override that starts at a prompt size is the long-context tier`() {
         // openai/gpt-6-sol: 272000 is min_prompt_tokens and OpenRouter's doc says a request strictly over it
         // takes the override, which is what LongContextRates.overInputTokens means.

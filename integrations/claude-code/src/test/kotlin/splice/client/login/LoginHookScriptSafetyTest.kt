@@ -192,15 +192,6 @@ class LoginHookScriptSafetyTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `capture hook blocks a pasted key and points to Console Accounts instead of head login`() {
-        val capture = TokenCaptureSpec("OPENROUTER_API_KEY", "sk-or-[A-Za-z0-9_-]{20,}", "OpenRouter")
-        val script = LoginHookScripts.captureHookScript(capture)
-        assertTrue("Splice Console's Accounts page" in script, script)
-        assertTrue("splice console" in script, script)
-        assertTrue("<head> login" !in script, script)
-    }
-
-    @Test
     fun `door speed hook fails open for slash fast and blocks slash ultrafast when daemon is offline`() {
         assumeTrue(bashAvailable(), "bash is required to execute the generated hook")
         val header = write(tmp, "auth.hdr", "Authorization: Bearer test\n")

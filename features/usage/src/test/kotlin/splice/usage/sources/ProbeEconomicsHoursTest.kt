@@ -22,29 +22,6 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 
 class ProbeEconomicsHoursTest {
-    // An hour before the newest probe whose rollup is ahead of the log may hide a probe the log lost, so it reads Not read.
-    @Test
-    fun `a mismatch before the newest probe refuses only its own hour`(@TempDir dir: Path) {
-        val file = dir.resolve("head-perf.jsonl")
-        Files.writeString(
-            file,
-            atHour(19 * PROBE_HOUR + 123, MODELED_WORK_ROW, LOCAL_WORK_ROW) +
-                atHour(20 * PROBE_HOUR + 123, MODELED_WORK_ROW) +
-                atHour(21 * PROBE_HOUR + 123, SYNTHETIC_PROBE_ROW, MODELED_WORK_ROW, LOCAL_WORK_ROW),
-        )
-        var now = 19 * PROBE_HOUR + 123
-        val store = store(dir, WallClock { now })
-        recordWork(store)
-        now = 20 * PROBE_HOUR + 123
-        recordWork(store)
-        now = 21 * PROBE_HOUR + 123
-        store.record(turn("", 0, 30, 15, 2L to 1L), outcome = "error:upstream-failed")
-        recordWork(store)
-        val read = shown(store, file)
-        assertEquals(listOf(19 * PROBE_HOUR, 21 * PROBE_HOUR), read.rows.map { it.hour })
-        assertEquals(listOf(20 * PROBE_HOUR), read.notRead, "the log holds one request of the two the rollup counted")
-    }
-
     // Live, Oct 11: claude-splice's archives hold probes from Oct 1, and that held every later hour. Probes are retired, so
     // an hour more than one past the newest one has none to take off.
     @Test

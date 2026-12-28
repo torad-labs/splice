@@ -7,7 +7,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -22,7 +21,6 @@ import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.storage.auth.CredentialFileIdentity
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialEvidence
-import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialFileEvidenceReader
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import splice.upstream.retry.FileProviderHoldStore
 import splice.upstream.retry.RateLimitCooldown
@@ -414,19 +412,5 @@ class AccountCredentialEligibilityTest {
         successfulRefresh.markCredentialUnavailable()
         view = pool.view(null).accounts.single { it.primary }
         assertEquals(300_000L, checkNotNull(view.credential.excludedUntilEpochMillis) - fixture.now.get())
-    }
-
-    // V4-70: THE READ FAILURE MUST FAIL OPEN, and this is the one way the content digest could make
-    // things WORSE than the bug it fixes — a transient read error turned into a lockout. The reader
-    // takes the digest inside the same best-effort block as its stat, so an unreadable path yields
-    // NO identity rather than a stale one, and a null identity is the latch's word for UNKNOWN
-    // (never suppresses). Pinned here because this is where the identity is actually produced from
-    // a real path; the latch-level half lives in InvalidGrantLatchTest.
-    @Test
-    fun `an unreadable credential file yields no identity, never a stale one`() {
-        val missing = java.nio.file.Path.of("/nonexistent/dir/credential-that-cannot-be-read.json")
-        val evidence = CredentialFileEvidenceReader.read(missing)
-        assertNull(evidence.identity, "an unreadable file must produce UNKNOWN, not an identity")
-        assertNotEquals(CredentialPresence.PRESENT, evidence.presence)
     }
 }

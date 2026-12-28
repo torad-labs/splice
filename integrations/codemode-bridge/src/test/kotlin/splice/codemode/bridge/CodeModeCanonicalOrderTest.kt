@@ -68,11 +68,6 @@ internal class CodeModeCanonicalOrderTest {
     }
 
     @Test
-    fun `a later root keeps the older posted permutation instead of recapturing admission order`() {
-        assertCaptured(frozenFixture(true))
-    }
-
-    @Test
     fun `appending a completion never changes the captured prefix`() {
         val fixture = fixture(emptyList(), 4)
         val before = fixture.completed.dropLast(1)

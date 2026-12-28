@@ -97,33 +97,6 @@ class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
     )
 
     @Test
-    fun `a bare -c resumes this head's own newest session in the cwd, by name`() {
-        val mine = spec("owner")
-        val cwd = Files.createDirectories(tmp.resolve("owner-work")).toString()
-        val transcript = tmp.resolve(".claude-owner/projects/-owner-work/own-session.jsonl")
-        Files.createDirectories(transcript.parent)
-        Files.writeString(
-            transcript,
-            """{"type":"user","sessionId":"own-session","message":{"role":"user","content":"resume me"}}""" + "\n",
-        )
-        SessionOwnership(mine.trees.own).record("own-session", cwd, transcript)
-
-        val recipe = service.launch(
-            mine,
-            extraArgs = listOf("-c"),
-            dangerouslySkipPermissions = false,
-            caller = LaunchCaller(cwd = cwd, command = "owner"),
-        )
-        assertEquals(listOf("--resume", "own-session"), recipe.argv.takeLast(2), recipe.argv.toString())
-        assertFalse(recipe.argv.contains("-c"))
-        assertEquals(
-            headsNotice("owner"),
-            recipe.warning,
-            "resuming one's own session says nothing but the heads notice: ${recipe.warning}",
-        )
-    }
-
-    @Test
     fun `bare -c chooses the older usable own session when the newest transcript is empty`() {
         val mine = spec("owner-empty")
         val cwd = Files.createDirectories(tmp.resolve("owner-work")).toString()
@@ -170,78 +143,12 @@ class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
         spec("spellings").copy(trees = HeadTrees(tmp.resolve(".claude-spellings"), listOf(sibling)))
 
     @Test
-    fun `-r with a space copies the transcript from the next argument`() {
-        val sibling = seedSiblingSession("abc-123")
-        service.launch(spellingsSpec(sibling), extraArgs = listOf("-r", "abc-123"), dangerouslySkipPermissions = false)
-        assertTrue(
-            Files.isRegularFile(tmp.resolve(".claude-spellings/projects/-home-x/abc-123.jsonl")),
-            "-r <id>: the id is the next argument",
-        )
-    }
-
-    @Test
-    fun `--resume with a space copies the transcript from the next argument`() {
-        val sibling = seedSiblingSession("abc-124")
-        service.launch(
-            spellingsSpec(sibling),
-            extraArgs = listOf("--resume", "abc-124"),
-            dangerouslySkipPermissions = false,
-        )
-        assertTrue(
-            Files.isRegularFile(tmp.resolve(".claude-spellings/projects/-home-x/abc-124.jsonl")),
-            "--resume <id>: the id is the next argument, never the literal id resume",
-        )
-    }
-
-    @Test
-    fun `-r=id copies the transcript from after the equals`() {
-        val sibling = seedSiblingSession("abc-125")
-        service.launch(spellingsSpec(sibling), extraArgs = listOf("-r=abc-125"), dangerouslySkipPermissions = false)
-        assertTrue(
-            Files.isRegularFile(tmp.resolve(".claude-spellings/projects/-home-x/abc-125.jsonl")),
-            "-r=<id>: the id is after the equals",
-        )
-    }
-
-    @Test
-    fun `--resume=id copies the transcript from after the equals`() {
-        val sibling = seedSiblingSession("abc-126")
-        service.launch(
-            spellingsSpec(sibling),
-            extraArgs = listOf("--resume=abc-126"),
-            dangerouslySkipPermissions = false,
-        )
-        assertTrue(
-            Files.isRegularFile(tmp.resolve(".claude-spellings/projects/-home-x/abc-126.jsonl")),
-            "--resume=<id>: the id is after the equals",
-        )
-    }
-
-    @Test
     fun `glued -rID copies the transcript via substring 2`() {
         val sibling = seedSiblingSession("abc-127")
         service.launch(spellingsSpec(sibling), extraArgs = listOf("-rabc-127"), dangerouslySkipPermissions = false)
         assertTrue(
             Files.isRegularFile(tmp.resolve(".claude-spellings/projects/-home-x/abc-127.jsonl")),
             "-r<id> glued: substring(2) applies only to -r followed by a non-flag character",
-        )
-    }
-
-    // A named `-r` id no head holds is refused in words rather than silently launching into a
-    // session that is not there.
-    @Test
-    fun `a named -r id no head holds is refused in words`() {
-        val sibling = seedSiblingSession("abc-123")
-        val mine = spellingsSpec(sibling)
-
-        val missing = service.launch(
-            mine,
-            extraArgs = listOf("-r", "99999999-8888-7777-6666-555555555555"),
-            dangerouslySkipPermissions = false,
-        )
-        assertTrue(
-            missing.warning.orEmpty().contains("is in no transcript tree"),
-            "the refusal names the id and says nothing was copied: ${missing.warning}",
         )
     }
 

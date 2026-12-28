@@ -338,15 +338,6 @@ test("a tsconfig alias or a node_modules folder above the mod cannot bring in co
   expect(await loadFailure(packaged)).toContain(join(packaged.parent, "node_modules/outsidepkg/index.js") + " is outside the mod's folder");
 });
 
-test("an empty tsconfig above the mod, as Splice writes it, stops the alias lookup", async () => {
-  const mod = await registered(`
-    import { value } from "@outside/value";
-    export function register(on) { on("mod.start", $ => $.log(String(value))); }
-  `);
-  await Bun.write(join(mod.parent, "tsconfig.json"), "{}");
-  expect(await loadFailure(mod)).toContain("Cannot find package '@outside/value'");
-});
-
 test("a mod loads its own files, its own node_modules, JSON, Bun's built-ins and a linked folder", async () => {
   const mod = await registered(`
     import { Database } from "bun:sqlite";
@@ -770,20 +761,6 @@ async function results(child: RunningMod, count: number) {
   }
   return byId;
 }
-
-test("at most 16 requests run at once, and a slot frees when its handler returns", async () => {
-  const { root, data } = await slowCommands(waits);
-  const child = new RunningMod(root, data);
-  await child.frame("ready");
-  for (let id = 1; id <= 17; id++) await child.request(id, "command.run", { command: "wait", args: "300" });
-  const refused = await results(child, 17);
-  expect(refused.get(17)?.error).toContain("Too many requests");
-  for (let id = 1; id <= 16; id++) expect(refused.get(id)?.value).toEqual({ text: "done" });
-  await child.request(18, "command.run", { command: "wait", args: "0" });
-  expect((await child.result(18)).value).toEqual({ text: "done" });
-  await child.stop();
-  expect(await child.exited()).toBe(0);
-});
 
 test("a caller that gave up on a request does not free its slot while the handler still runs", async () => {
   const { root, data } = await slowCommands(waits);

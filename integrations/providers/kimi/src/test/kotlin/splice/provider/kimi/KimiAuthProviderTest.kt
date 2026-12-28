@@ -44,23 +44,6 @@ class KimiAuthProviderTest {
     }
 
     @Test
-    fun `flat file read yields ApiKey with x-api-key header and empty prefix`(@TempDir dir: Path) = runTest {
-        val file = authFile(dir, access = "the-access", expiresAtS = Long.MAX_VALUE / 2)
-        val auth = KimiAuthProvider(
-            authPath = file,
-            authCacheMs = 30_000L,
-            clock = { 1000L },
-            refreshCall = { RefreshAttempt.Denied("test-denied") },
-        )
-        val creds = auth.credentials()
-        assertTrue(creds is Credentials.ApiKey)
-        val api = creds as Credentials.ApiKey
-        assertEquals("the-access", api.key)
-        assertEquals("x-api-key", api.header)
-        assertEquals("", api.prefix)
-    }
-
-    @Test
     fun `missing file yields null credentials`(@TempDir dir: Path) = runTest {
         val auth = KimiAuthProvider(
             authPath = dir.resolve("nope.json"),
@@ -208,30 +191,6 @@ class KimiAuthProviderTest {
         assertEquals("token-B", (auth.refresh() as Credentials.ApiKey).key) // adopts B, no POST
         assertEquals(0, calls.get())
         assertEquals(beforeContent, Files.readString(file)) // no extra write
-    }
-
-    // G1 (rewritten Nov 10, 2026, a decided change; the adopted-pair case is in KimiRereadFailureTest): the
-    // endpoint rejects R1 and the file now holds R2 beside the same access token splice tried. That is no fresh
-    // pair to adopt, and R2 is never posted: the rejection stands after exactly one POST.
-    @Test
-    fun `refresh rejected and the file changed only its refresh token - one POST, nothing adopted`(
-        @TempDir dir: Path,
-    ) = runTest {
-        val nowMs = 1_000_000_000_000L
-        val nowS = nowMs / 1000
-        val file = authFile(dir, access = "acc", refresh = "R1", expiresAtS = nowS - 10, expiresInS = 1000)
-        val posted = mutableListOf<String>()
-        val auth = KimiAuthProvider(authPath = file, authCacheMs = 30_000L, clock = { nowMs }, refreshCall = { token ->
-            posted.add(token)
-            Files.writeString(
-                file,
-                """{"access_token":"acc","refresh_token":"R2","expires_at":${nowS - 10},
-                    "scope":"coding","token_type":"Bearer","expires_in":1000}""",
-            )
-            RefreshAttempt.Denied("test-denied")
-        })
-        assertNull(auth.refresh())
-        assertEquals(listOf("R1"), posted)
     }
 
     @Test

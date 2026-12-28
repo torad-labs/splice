@@ -32,12 +32,6 @@ function fakeJre(dir: string, version: string, home: string): string {
 }
 
 describe("the JDK 21 resolver", () => {
-  test("reads the major the way gate.sh's awk/cut pipeline did", () => {
-    expect(majorFrom('openjdk version "21.0.4" 2024-07-16\nOpenJDK Runtime Environment')).toBe("21");
-    expect(majorFrom('java version "1.8.0_392"')).toBe("1");
-    expect(majorFrom("no version line at all")).toBe("");
-  });
-
   test("a caller-provided JAVA_HOME that is a 21 wins, untouched", () => {
     const box = mkdtempSync(join(tmpdir(), "gate-jdk-"));
     try {

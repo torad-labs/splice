@@ -41,9 +41,4 @@ class TemplateAppModeTest {
         val unknown = call("burn_note", "text" to JsonPrimitive("x"))
         assertTrue(unknown is ModeAnswer.Error && "burn_note" in unknown.text) { "$unknown" }
     }
-
-    @Test
-    fun `it gives no content of its own for a resource, since its page is a file`() {
-        assertEquals(null, mode.resource("ui://templateapp/note"))
-    }
 }

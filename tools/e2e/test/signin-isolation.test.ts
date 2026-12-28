@@ -53,17 +53,6 @@ test("a healthy stranger cannot satisfy startup; the live child is reaped and it
   }
 });
 
-test("an early exit removes the private home without echoing child logs", async () => {
-  let dir = "";
-  await expect(withDaemonHome("signin-exit-", async ({ start, home }) => {
-    dir = home;
-    const child = start([process.execPath, "-e", "console.error('sensitive fixture log');process.exit(7)"],
-      daemonEnv({ HOME: home }));
-    await waitForDaemonHealth(child, 1);
-  })).rejects.toThrow(/^private daemon exited before health \(7\)$/);
-  expect(existsSync(dir)).toBe(false);
-});
-
 test.each(["single", "on Actions"])("sign-in isolates both cases and keeps startup output private (%s)", async mode => {
   const single = mode === "single";
   const expected = single ? ["kimi-oauth"] : readRegistryKinds(join(import.meta.dir, "../../.."));

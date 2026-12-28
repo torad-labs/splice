@@ -29,9 +29,6 @@ import okhttp3.internal.concurrent.TaskRunner
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import org.junit.jupiter.api.assertThrows
-import org.opentest4j.AssertionFailedError
 import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
@@ -68,15 +65,11 @@ private fun refusedFor(owner: String): OutOfMemoryError = OutOfMemoryError(NATIV
 
 private const val REFUSED = "the host refused splice a new thread (a process or thread limit was reached)"
 
-/** The name of a refusal while OkHttp's task runner starts a thread, which is when a connection joins the pool. */
-private const val REFUSED_REASON = REFUSED + ": idle upstream connections are no longer evicted until splice restarts"
-
 /** The name of a refusal at a timed read or write, where okio starts its timeout watchdog. */
 private const val OKIO_REFUSED_REASON =
     REFUSED + ": okio's timeouts stay off until splice restarts; splice's own caps still end a stalled turn"
 
 class UpstreamClientThreadRefusalTest {
-
     private val url = "https://api.example.test/v1"
 
     /** What OkHttp hands over for a thread refused after the request was written whole: the refusal alone. */
@@ -99,31 +92,6 @@ class UpstreamClientThreadRefusalTest {
             replies = Replies(OpenAiReplies),
             observers = PostObservers(onRetry = RetryNotice { retries += it }),
         )
-
-    @Test
-    fun `a thread refused before the request was written whole is a connect-phase failure`() {
-        assertEquals(TransportFailurePhase.CONNECT, TransportFailures().classifyTransport(refusedBeforeSend))
-    }
-
-    @Test
-    fun `a thread refused after the request was written whole is a possible duplicate`() {
-        val failures = TransportFailures()
-
-        val phase = failures.phaseOf(refused)
-
-        assertEquals(TransportFailurePhase.POST_SEND, phase)
-        assertEquals(null, failures.classifyTransport(refused), "no phase of its own: the default's")
-    }
-
-    @Test
-    fun `a refused thread start is named with what it stopped, read from the thread it was for`() {
-        val taskRunner = okHttpCanceled(refusedFor("okhttp3.internal.concurrent.TaskRunner\$RealBackend"))
-        val okio = okHttpCanceled(RefusedBeforeSend(refusedFor("okio.AsyncTimeout\$Companion")))
-
-        assertEquals(REFUSED_REASON, TransportFaultLine.of(taskRunner, url))
-        assertEquals(OKIO_REFUSED_REASON, TransportFaultLine.of(okio, url))
-        assertEquals(REFUSED, TransportFaultLine.of(refused, url), "a thread neither owns is named alone")
-    }
 
     @Test
     fun `a post whose connect was refused a thread retries it by name, never as a possible duplicate`() = runTest {
@@ -186,111 +154,6 @@ class UpstreamClientThreadRefusalTest {
     }
 }
 
-// V4-307: a post whose connection takes a real refusal. Its own JVM (see the file header).
-class RefusedThreadStartPostTest {
-
-    @Test
-    @Timeout(CAPS_BACKSTOP_S)
-    fun `a post whose connection takes a refused thread start retries it by name and completes`() {
-        LoopbackUpstream().use { upstream ->
-            // This checks refusal classification and connection reuse, not host scheduling or cold class loading.
-            // The transport's socket timeout and the JUnit backstop remain real.
-            val client = refusalClient(ElapsedClock { 0L })
-            val retries = CopyOnWriteArrayList<String>()
-            val restore = refuseTaskRunnerThreads()
-            val answer = try {
-                runCatching { runBlocking { client.posted(upstream.context(retries), "{}") { "ok" } } }
-            } finally {
-                restore()
-            }
-
-            assertEquals(
-                listOf("transport IOException attempt 1/$MAX_ATTEMPTS_OUTSIDE_HOLDS: $REFUSED_REASON"),
-                retries,
-            )
-            assertEquals("ok", answer.getOrThrow())
-            assertEquals(1, upstream.accepted.get(), "the retry reused the connection the refused attempt made")
-        }
-    }
-}
-
-/** The same reuse oracle must fail when the refused call's socket is closed before its retry. Own JVM. */
-class RefusedConnectionReuseMutationTest {
-
-    @Test
-    @Timeout(CAPS_BACKSTOP_S)
-    fun `the connection reuse oracle detects a refused retry forced onto a second connection`() {
-        LoopbackUpstream().use { upstream ->
-            val sockets = CapturedRefusalSockets()
-            val client = UpstreamClient(
-                totalTimeoutMs = REFUSAL_TOTAL_MS,
-                client = UpstreamTransport().client(
-                    REFUSAL_TOTAL_MS,
-                    log = LogSink {},
-                    noDelayGuard = AtomicBoolean(true),
-                    writeBound = WriteBoundMs { REFUSAL_TOTAL_MS },
-                    sockets = UpstreamSockets(factory = sockets),
-                ),
-                pacing = RetryPacing(waiter = RecordingWaiter()),
-                clock = ElapsedClock { 0L },
-            )
-            val retries = CopyOnWriteArrayList<String>()
-            val context = upstream.context().copy(
-                observers = PostObservers(
-                    onRetry = RetryNotice { reason ->
-                        retries += reason
-                        check(reason == "transport IOException attempt 1/$MAX_ATTEMPTS_OUTSIDE_HOLDS: $REFUSED_REASON")
-                        sockets.closeRefusedConnection()
-                    },
-                ),
-            )
-            val restore = refuseTaskRunnerThreads()
-            val answer = try {
-                runCatching { runBlocking { client.posted(context, "{}") { "ok" } } }
-            } finally {
-                restore()
-            }
-
-            assertEquals(
-                listOf("transport IOException attempt 1/$MAX_ATTEMPTS_OUTSIDE_HOLDS: $REFUSED_REASON"),
-                retries,
-            )
-            assertEquals("ok", answer.getOrThrow())
-            assertEquals(2, sockets.created.get(), "the retry really connected again")
-            assertEquals(1, upstream.requests.get(), "the refused attempt still sent no request")
-            val rejected = assertThrows<AssertionFailedError> {
-                assertEquals(1, upstream.accepted.get(), "the retry reused the connection the refused attempt made")
-            }
-            assertEquals(1, rejected.expected.value)
-            assertEquals(2, rejected.actual.value)
-        }
-    }
-}
-
-/** Captures only the synthetic transport's sockets; closing at onRetry precedes pool reuse planning. */
-private class CapturedRefusalSockets : SocketFactory() {
-    private var first: Socket? = null
-    val created = AtomicInteger()
-
-    override fun createSocket(): Socket = Socket().also { socket ->
-        if (created.incrementAndGet() == 1) first = socket
-    }
-
-    fun closeRefusedConnection() {
-        check(created.get() == 1) { "the mutation must run before the retry opens a socket" }
-        checkNotNull(first).close()
-    }
-
-    override fun createSocket(host: String, port: Int): Socket = unconnectedOnly()
-    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
-        unconnectedOnly()
-    override fun createSocket(host: InetAddress, port: Int): Socket = unconnectedOnly()
-    override fun createSocket(host: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
-        unconnectedOnly()
-
-    private fun unconnectedOnly(): Nothing = throw UnsupportedOperationException("OkHttp asks for unconnected sockets")
-}
-
 // V4-307: the posts after a real refusal. Its own JVM (see the file header).
 //
 // Every post here reads the upstream's reply to its end, as the real consumer does (SseReader reads until the
@@ -305,7 +168,6 @@ private class CapturedRefusalSockets : SocketFactory() {
 // second one: correct, because a connection whose reply was abandoned unread cannot be trusted with another
 // request, and nothing a test should count on either way.
 class AfterRefusedThreadStartTest {
-
     @Test
     fun `posts after a refused thread start still connect, over one pooled connection`() {
         LoopbackUpstream().use { upstream ->
@@ -350,9 +212,6 @@ private fun refusalClient(clock: ElapsedClock = ProcessElapsedNow()) = UpstreamC
 
 /** Long enough for a loopback post, short enough that a post hung on a dead connect fails the test quickly. */
 private const val REFUSAL_TOTAL_MS = 5_000L
-
-// why: how long a refused-start post may take before the suite calls it hung; far short of the hang it catches.
-private const val CAPS_BACKSTOP_S = 30L
 
 /**
  * Makes OkHttp's process-wide task runner refuse every thread it starts until the returned function

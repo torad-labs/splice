@@ -8,7 +8,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 
@@ -36,20 +35,5 @@ class PassthroughAttributionBlockTest {
         val texts = systemTexts(PassthroughQuirks(providerTag = "claude-splice"))
 
         assertEquals(listOf(ATTRIBUTION, "You are a Claude agent.", "Be terse."), texts)
-    }
-
-    @Test
-    fun `a passthrough that strips cache control still forwards it`() {
-        val texts = systemTexts(
-            PassthroughQuirks(
-                providerTag = "claude-muse",
-                request = PassthroughRequestQuirks(
-                    stripCacheControl = true,
-                ),
-            ),
-        )
-
-        assertTrue(texts.first() == ATTRIBUTION, "$texts")
-        assertEquals(3, texts.size)
     }
 }

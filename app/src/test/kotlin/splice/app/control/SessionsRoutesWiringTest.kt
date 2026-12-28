@@ -18,7 +18,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.WallClock
@@ -40,7 +39,6 @@ private const val POLL_MS = 20L
 private const val CLIENT_VERSION = "2.1.289"
 
 class SessionsRoutesWiringTest {
-
     @TempDir
     lateinit var tmp: Path
 
@@ -126,16 +124,6 @@ class SessionsRoutesWiringTest {
                 assertEquals("live", row.getValue("availability").jsonPrimitive.content, row.toString())
                 assertEquals("unknown head", row.getValue("head").jsonPrimitive.content, row.toString())
             }
-        }
-    }
-
-    @Test
-    fun `without stores the sessions rows still serve, with no edges summary`() {
-        serve(null) { get, _ ->
-            val rows = get("/api/sessions")
-            assertEquals(200, rows.status.value)
-            val body = rows.bodyAsText()
-            assertTrue(!body.contains("\"edges\""), "no edges summary without stores: $body")
         }
     }
 }

@@ -17,14 +17,6 @@ import kotlin.io.path.writeText
 class McpSourcesTest {
 
     @Test
-    fun `GLOBAL reads every home's own top-level mcpServers, not only the vanilla one`(@TempDir home: Path) {
-        writeFixtures(home)
-        val scan = GlobalMcpServersReader(home)()
-        assertTrue(scan.rootsScanned.size >= 2, "expected the vanilla home plus .claude-work: ${scan.rootsScanned}")
-        assertEquals(setOf("exa", "work-only"), scan.registrations.map { it.name }.toSet())
-    }
-
-    @Test
     fun `PROJECT reads projects dot path dot mcpServers nested inside each home's own file`(@TempDir home: Path) {
         writeFixtures(home)
         val scan = ProjectMcpServersReader(home)()

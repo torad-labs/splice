@@ -35,11 +35,6 @@ internal class WorkerArchive(
         }
     }
 
-    /** Capture before the first script constructs a runtime. */
-    fun pinAtBoot() {
-        check(runningClasspath().isNotBlank()) { "Worker archive classpath is required" }
-    }
-
     fun runningClasspath(): String = running
 
     /** Development directories stay intact; explicit archive fixtures pin the archive owning the worker. */

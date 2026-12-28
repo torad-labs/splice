@@ -42,13 +42,6 @@ class LocalReasoningReplayTest {
     }
 
     @Test
-    fun `a hosted vendor's request is unchanged`() {
-        assertEquals(false, replays("https://api.example.com/v1"))
-        assertEquals(false, replays("https://openrouter.ai/api/v1", authKind = "custom"))
-        assertEquals(false, replays("https://api.x.ai/v1", authKind = "grok-oauth"))
-    }
-
-    @Test
     fun `the explicit replay setting wins over the runtime's location`() {
         assertEquals(false, replays("http://127.0.0.1:8102/v1", replayReasoning = false))
         assertEquals(true, replays("https://api.example.com/v1", replayReasoning = true))

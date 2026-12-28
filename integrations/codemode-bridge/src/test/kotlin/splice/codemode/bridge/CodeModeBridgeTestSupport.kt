@@ -207,14 +207,6 @@ abstract class CodeModeBridgeTestSupport {
             """"source":{"type":"base64","media_type":"application/pdf","data":"AAAA"}}]}]}]}""",
     )
 
-    protected fun historicalImageResultBody() = parseBody(
-        """{"model":"gpt-6-astra","max_tokens":100,"tools":[{"name":"Read","input_schema":{"type":"object"}}],""" +
-            """"messages":[{"role":"user","content":[{"type":"tool_result",""" +
-            """"tool_use_id":"ordinary-history-id","content":[{"type":"image",""" +
-            """"source":{"type":"base64","media_type":"image/png","data":"${DARK_PNG}"}}]}]},""" +
-            """{"role":"user","content":"continue"}]}""",
-    )
-
     protected fun turn(
         resultId: String? = null,
         result: String = "",

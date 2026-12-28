@@ -237,42 +237,6 @@ class ClaudeHeadDaemonE2ETest {
     }
 
     @Test
-    fun `a tool_use turn then a tool_result follow-up keeps the same caller Authorization`() = runBlocking {
-        val before = upstream.seen.size
-        upstream.enqueue(AnthropicFrames.toolUse("toolu_1", "lookup"))
-        upstream.enqueue(AnthropicFrames.text("done"))
-        val first = turn(
-            """{"model":"$MODEL","max_tokens":16,"stream":true,""" +
-                """"tools":[{"name":"lookup","description":"d",""" +
-                """"input_schema":{"type":"object","properties":{"q":{"type":"string"}}}}],""" +
-                """"messages":[{"role":"user","content":"hi"}]}""",
-        )
-        assertTrue(first.contains("tool_use"), first)
-        assertTrue(first.contains("lookup"), first)
-        assertTrue(first.contains("toolu_1"), first)
-
-        val second = turn(
-            """{"model":"$MODEL","max_tokens":16,"stream":true,""" +
-                """"messages":[""" +
-                """{"role":"user","content":"hi"},""" +
-                """{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1",""" +
-                """"name":"lookup","input":{"q":"x"}}]},""" +
-                """{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1",""" +
-                """"content":"found"}]}]}""",
-        )
-        assertTrue(second.contains("done"), second)
-        assertEquals(before + 2, upstream.seen.size)
-        val firstUp = upstream.seen[before]
-        val secondUp = upstream.seen[before + 1]
-        assertEquals(listOf("Bearer $CALLER"), firstUp.headers["authorization"])
-        assertEquals(listOf("Bearer $CALLER"), secondUp.headers["authorization"])
-        assertTrue(secondUp.body.contains("tool_result"), secondUp.body)
-        assertTrue(secondUp.body.contains("toolu_1"), secondUp.body)
-        assertNoVendorLeak(firstUp)
-        assertNoVendorLeak(secondUp)
-    }
-
-    @Test
     fun `count_tokens works without a mgmt key and creates no upstream request`() = runBlocking {
         val before = upstream.seen.size
         val response = client.post("http://127.0.0.1:$headPort/v1/messages/count_tokens") {

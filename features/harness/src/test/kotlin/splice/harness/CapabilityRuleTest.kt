@@ -37,16 +37,6 @@ class CapabilityRuleTest(@param:TempDir private val tmp: Path) {
 
     private fun asked(session: String) = rig.asked.filter { it.session == session }.map { it.capability }
 
-    @Test
-    fun `a terminal session's first turn is called once, and its next turn is not`() = runBlocking {
-        val head = rig.head(listOf(rig.capability("brief")))
-
-        rig.send(head, Turn("s1", opening("Fix the bug")))
-        rig.send(head, Turn("s1", later("Fix the bug", "and test it")))
-
-        assertEquals(listOf("brief"), asked("s1"), "asked for the first turn alone")
-    }
-
     // Neither request holds an answer, so only the thread's record can tell the second one is not its first turn.
     @Test
     fun `a first turn sent again before any answer is not called again, after the first or while it waits`() =

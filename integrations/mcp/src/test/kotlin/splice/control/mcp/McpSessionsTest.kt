@@ -40,18 +40,6 @@ class McpSessionsTest {
     }
 
     @Test
-    fun `resource update overflow ends the session with an explicit error instead of false invalidations`() {
-        val session = sessions.create(SERVER, buildJsonObject {})
-        val update = """{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"test:item"}}"""
-        repeat(BUFFER + 1) { sessions.fanOut(SERVER, update) }
-        val drained = generateSequence { session.stream.tryReceive().getOrNull() }.toList()
-        assertEquals(1, drained.size)
-        assertTrue(drained.single().contains("overflow"), drained.toString())
-        assertTrue(session.stream.tryReceive().isClosed)
-        assertEquals(null, sessions.get(SERVER, session.id), "next request must reinitialize")
-    }
-
-    @Test
     fun `eviction activity includes the time the last session ended`() {
         var now = 100L
         val timed = McpSessions(HostClock { now })

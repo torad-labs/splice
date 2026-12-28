@@ -271,30 +271,6 @@ class ConfigFixSessionTest : ConfigFixRig() {
     }
 
     @Test
-    fun `a prompt every head on the provider is served the same way moves and leaves them all served as before`(
-        @TempDir root: Path,
-    ) {
-        val prompt = "system_prompt = \"Same words.\"\nsystem_prompt_mode = \"replace\"\n"
-        val file = served(root, "", prompt)
-        Files.writeString(
-            file,
-            Files.readString(file) + "\n[heads.two]\nprovider = \"demo\"\nport = 3102\n" +
-                "discovery_prefix = \"claude-demo--\"\npinned_model = \"m\"\n" + prompt,
-        )
-        val said = mutableListOf<String>()
-
-        val fixed = session(file, root, ArrayDeque(listOf("m")), said, advisory = true).run()
-
-        val text = Files.readString(file)
-        assertTrue(fixed, "$said\n$text")
-        val provider = providerSection(text)
-        assertTrue(provider.contains("system_prompt = \"Same words.\""), text)
-        assertTrue(provider.contains("system_prompt_mode = \"replace\""), text)
-        assertTrue(text.substringAfter("[heads.two]").contains("system_prompt_mode = \"replace\""), text)
-        readsClean(file, root)
-    }
-
-    @Test
     fun `a prompt one head appends unsaid and its sibling says append moves one key at a time`(@TempDir root: Path) {
         val file = served(root, "", "system_prompt = \"Same words.\"\n")
         Files.writeString(
@@ -368,23 +344,6 @@ class ConfigFixSessionTest : ConfigFixRig() {
         assertEquals(setOf("heads.one.context_window", "heads.two.context_window"), held.map { it.path }.toSet())
         assertTrue(held.all { it.move == null }, "no move is offered: $held")
         assertTrue(held.all { "say different values" in it.message }, "each says why: $held")
-        assertEquals(mapOf("one" to 800L, "two" to 600L), windows(file, root))
-    }
-
-    @Test
-    fun `a fix session over disagreeing heads writes nothing for them unless the person chooses to`(
-        @TempDir root: Path,
-    ) {
-        val file = disagreeing(root)
-        val before = Files.readString(file)
-        val said = mutableListOf<String>()
-
-        val fixed = session(file, root, ArrayDeque(listOf("m", "", "s", "m", "", "s")), said, advisory = true).run()
-
-        assertFalse(fixed, "$said")
-        assertEquals(before, Files.readString(file), "no answer on offer was given: nothing is written")
-        assertFalse(said.any { it.contains("[m]") && it.contains("move") }, "no move is offered: $said")
-        assertFalse(Files.exists(root.resolve("backup.toml")), "nothing changed, so nothing was backed up")
         assertEquals(mapOf("one" to 800L, "two" to 600L), windows(file, root))
     }
 

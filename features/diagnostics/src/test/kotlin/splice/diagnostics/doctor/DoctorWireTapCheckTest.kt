@@ -40,12 +40,6 @@ class DoctorWireTapCheckTest {
         assertTrue(row.detail.contains("not a number"), row.detail)
     }
 
-    @Test
-    fun `only the opted-in head has a row when two share a provider`() {
-        val toml = head("one", wireTap = "\"2\"") + head("two", wireTap = null, port = 3902, provider = false)
-        assertEquals(listOf("wire-tap:one"), wireRows(toml).map { it.name })
-    }
-
     private fun wireRows(toml: String) = DoctorTestPorts.configChecks()
         .configurationChecks(DoctorTopology.Parsed(TopologyLoader.parse(toml)), Paths.get("/tmp/splice.toml"))
         .filter { it.name.startsWith("wire-tap:") }

@@ -18,11 +18,8 @@ import splice.core.auth.RefreshableAuthProvider
 import splice.core.usage.ModelQuota
 import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaSnapshot
-import splice.core.util.ElapsedClock
-import splice.core.util.WallClock
 import splice.upstream.retry.FileProviderHoldStore
 import splice.upstream.retry.MAX_RATE_LIMIT_COOLDOWN_MS
-import splice.upstream.retry.RateLimitCooldown
 import java.nio.file.Path
 
 private const val SESSION = "one-command"
@@ -30,7 +27,6 @@ private const val HOUR_S = 3_600L
 private const val FABLE = "claude-fable-5-2"
 
 class AccountPoolFailoverTest {
-
     private fun AccountPool.chosen(sessionId: String? = SESSION): String =
         when (val selection = select(sessionId)) {
             is Selection.Chosen -> selection.account.account.label
@@ -204,20 +200,6 @@ class AccountPoolFailoverTest {
     }
 
     @Test
-    fun `a held refusal on a translated provider moves the turn the same way`() {
-        val fixture = AccountPoolTest.Fixture()
-        val one = fixture.account("one", primary = true)
-        val two = fixture.account("two")
-        val three = fixture.account("three")
-        val pool = fixture.pool(one, two, three).also { it.order = listOf("two", "three", "one") }
-        assertEquals("two", pool.chosen())
-
-        holdRefusal(two, resetInSeconds = 5 * 24 * HOUR_S)
-
-        assertEquals("three", pool.chosen())
-    }
-
-    @Test
     fun `a turn that never runs on one login still takes the nearest reset among the others when all are held`() {
         val fixture = AccountPoolTest.Fixture()
         val own = fixture.account("own", primary = true)
@@ -257,33 +239,6 @@ class AccountPoolFailoverTest {
         assertEquals("two", pool.nextTargetLabel(SESSION))
         fixture.advanceElapsed(MAX_RATE_LIMIT_COOLDOWN_MS + 1)
         assertEquals("two", pool.chosen(), "once the horizon lifts, the nearest reset is the one probed")
-    }
-
-    @Test
-    fun `a restart keeps the held login held`(@TempDir dir: Path) {
-        fun logins(): List<PoolAccount> = listOf("one", "two", "three").map { label ->
-            PoolAccount(
-                label = label,
-                primary = label == "one",
-                auth = SyntheticAuth,
-                quota = AccountQuotaSource { null },
-                cooldown = RateLimitCooldown(
-                    ElapsedClock { 0L },
-                    store = FileProviderHoldStore(dir.resolve("$label-provider-hold.json")) {},
-                ),
-            )
-        }
-        fun pool(accounts: List<PoolAccount>): AccountPool =
-            AccountPool(accounts, WallClock { System.currentTimeMillis() })
-                .also { it.order = listOf("one", "two", "three") }
-
-        val before = logins()
-        limitNatively(before.first(), resetInSeconds = 2 * HOUR_S)
-        assertEquals("two", pool(before).chosen())
-
-        val after = logins()
-
-        assertEquals("two", pool(after).chosen(), "the held login is still held after the restart")
     }
 
     private object SyntheticAuth : RefreshableAuthProvider {

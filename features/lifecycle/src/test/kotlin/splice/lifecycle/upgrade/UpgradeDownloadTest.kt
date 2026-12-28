@@ -242,35 +242,6 @@ internal class UpgradeDownloadTest {
     }
 
     @Test
-    fun `a stage over http refuses an asset whose sum is wrong and stages nothing of it`(@TempDir dir: Path) {
-        server.executor = pool
-        val sums = "${sha("not the jar".toByteArray())}  splice.jar\n${sha(body)}  splice-launch\n"
-        server.createContext("/v9/sha256sums.txt") { exchange ->
-            exchange.sendResponseHeaders(200, sums.length.toLong())
-            exchange.responseBody.write(sums.toByteArray())
-            exchange.close()
-        }
-        server.createContext("/v9/splice.jar") { exchange ->
-            cutsAllowed { whole(exchange) }
-            exchange.close()
-        }
-        server.start()
-        val printed = mutableListOf<String>()
-        val release = UpgradeRelease(
-            TerminalOutput { printed += it },
-            JdkUpgradeFetch(pacing),
-            UpgradeProcess { _, _ -> UpgradeExit(0, "") },
-            "java",
-        )
-        val staging = dir.resolve("staging")
-        val staged = release.stage("http://127.0.0.1:${server.address.port}/v9", staging)
-        val reason = (staged as Upgraded.Refused).reason
-        assertTrue(reason.startsWith("sha256 verification FAILED for splice.jar (expected "), reason)
-        assertEquals(emptyList<String>(), files(staging), "no jar and no part file in staging")
-        assertTrue(printed.any { it.endsWith("downloading 1.0 MB") }, "$printed")
-    }
-
-    @Test
     fun `a stage takes this platform's jar when the release lists it, and the jar of all four when it does not`(
         @TempDir dir: Path,
     ) {

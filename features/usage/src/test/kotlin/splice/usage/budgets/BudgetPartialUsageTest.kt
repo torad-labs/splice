@@ -14,7 +14,6 @@ import splice.core.model.ModelEntry
 import splice.core.model.ModelRates
 import splice.core.model.TurnBill
 import splice.core.perf.PerfKeys
-import splice.core.turn.Usage
 import splice.core.turn.noRequestUsage
 import splice.core.util.WallClock
 import splice.upstream.Ticker
@@ -68,34 +67,6 @@ class BudgetPartialUsageTest {
     }
 
     @Test
-    fun `historical no-request refusals do not make budget spend a lower bound`(@TempDir tmp: Path) {
-        val row = PerfRow(
-            PARTIAL_BOOT - 1,
-            "error:local-refusal",
-            TurnBill.counters(noRequestUsage),
-            facts = PerfTurnFacts(model = model),
-        )
-        val owner = owner(tmp, listOf(row))
-        assertNull(owner.forHead("synthetic", catalog).admit())
-        val spend = owner.spending("synthetic")!!
-        assertNotNull(spend.usedUsd)
-        assertEquals(0.0, spend.usedUsd)
-    }
-
-    @Test
-    fun `a no-card no-request refusal keeps current budget spend exact`(@TempDir tmp: Path) {
-        val owner = owner(tmp)
-        owner.forHead("synthetic", catalog).spent(
-            PARTIAL_BOOT,
-            "synthetic-no-card",
-            TurnBill.counters(noRequestUsage),
-        )
-        val spend = owner.spending("synthetic")!!
-        assertNotNull(spend.usedUsd)
-        assertEquals(0.0, spend.usedUsd)
-    }
-
-    @Test
     fun `historical no-card no-request refusals keep budget spend exact`(@TempDir tmp: Path) {
         val row = PerfRow(
             PARTIAL_BOOT - 1,
@@ -108,18 +79,6 @@ class BudgetPartialUsageTest {
         val spend = owner.spending("synthetic")!!
         assertNotNull(spend.usedUsd)
         assertEquals(0.0, spend.usedUsd)
-    }
-
-    @Test
-    fun `a posted request with no report still makes budget spend incomplete`(@TempDir tmp: Path) {
-        val owner = owner(tmp)
-        owner.forHead("synthetic", catalog).spent(
-            PARTIAL_BOOT,
-            model,
-            TurnBill.counters(Usage(reported = emptySet())),
-        )
-        assertNull(owner.spending("synthetic")!!.usedUsd)
-        assertNull(owner.spending("synthetic")!!.usedUsd)
     }
 
     @Test

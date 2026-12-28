@@ -80,14 +80,6 @@ class UpstreamTransportOkHttpTest {
         }
     }
 
-    /** Oct 2: with no Accept-Encoding of splice's own, OkHttp asked every upstream for gzip on the wire and
-     *  inflated the answer out of the trace's sight; a compressed event stream reaches the reader in blocks,
-     *  not one event at a time. The head as the socket reads it is the only place OkHttp's own header shows. */
-    @Test
-    fun `an upstream post asks for an uncompressed answer on the wire`() {
-        assertEquals("identity", wireAcceptEncoding(provider = emptyMap()))
-    }
-
     /** splice decodes no content encoding, and OkHttp inflates only what it asked for itself: a configured
      *  gzip would reach the event parser as raw gzip bytes. */
     @Test

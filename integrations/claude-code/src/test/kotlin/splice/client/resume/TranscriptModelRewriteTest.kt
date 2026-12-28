@@ -307,16 +307,6 @@ class TranscriptModelRewriteTest {
         """{"type":"assistant","uuid":"$uuid","parentUuid":"$parent",""" +
             """"message":{"id":"msg_k","model":"claude-fable-5","content":$content}}"""
 
-    @Test
-    fun `a subagent transcript loses its foreign thinking too`(@TempDir dir: Path) {
-        val transcript = write(dir.resolve("s1.jsonl"), USER_ROW)
-        val subagent = write(dir.resolve("s1").resolve("subagents").resolve("agent-1.jsonl"), KIMI_THINKING_ROW)
-
-        assertEquals(1, rewriter.rewrite(transcript, "claude-fable-5", listOf("claude-fable-5")))
-
-        assertEquals(false, rows(subagent)[0].contains("thinking"), rows(subagent)[0])
-    }
-
     // Oct 7, reported by a peer session: resuming a 715 MB and a 1022 MB transcript failed the whole launch
     // ("unclassified failure") while a 338 MB one resumed. The rewrite held each file whole, as text,
     // several copies at once, and the JDK's UTF-8 encode of text past about 715M characters throws

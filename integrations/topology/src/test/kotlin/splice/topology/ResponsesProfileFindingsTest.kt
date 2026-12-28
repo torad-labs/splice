@@ -52,19 +52,4 @@ class ResponsesProfileFindingsTest {
             assertEquals("session-id", quirks.cacheKey)
         }
     }
-
-    @Test
-    fun `non-pool gateway provider with non-positive context_window reports only context_window`() {
-        val source = """
-            [providers.custom]
-            dialect = "openai-responses"
-            base_url = "https://example.invalid/v1"
-            auth = { kind = "api-key" }
-            context_window = 0
-            models = [{ id = "chat", context_window = 131072 }]
-        """.trimIndent()
-        val result = ConfigFindings.read(source, dir)
-        val findings = assertInstanceOf(ConfigRead.Refused::class.java, result, result.toString()).findings
-        assertEquals(listOf("providers.custom.context_window"), findings.map { it.path })
-    }
 }

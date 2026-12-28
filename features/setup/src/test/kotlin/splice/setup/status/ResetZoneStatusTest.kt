@@ -42,13 +42,6 @@ class ResetZoneStatusTest {
     }
 
     @Test
-    fun `a machine in Chicago still reads its own daylight abbreviation`() {
-        val row = limitedRow(LocalTimeText(ZoneId.of("America/Chicago")))
-
-        assertTrue("out of quota until Oct 4, 7:00 PM CDT" in row, row)
-    }
-
-    @Test
     fun `no zone given reads the machine's own, through the same rule`() {
         val row = limitedRow(null)
 

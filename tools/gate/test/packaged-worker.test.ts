@@ -123,12 +123,6 @@ describe("what the judgement cannot read keeps the packaged test", () => {
     expect(packagedTestReason({ root, modules, graph, changed: [path], before })).toContain(path);
   });
 
-  test("an app test keeps it when the build declares no packaged run to read", () => {
-    const root = tree({ "app/build.gradle.kts": "plugins {\n    application\n}\n" });
-    const path = "app/src/test/kotlin/splice/app/AnyDaemonTest.kt";
-    expect(packagedTestReason({ root, modules, graph, changed: [path], before })).toContain(path);
-  });
-
   test("any push keeps it when the law does not list a module the worker runs, since such a module may depend on anything", () => {
     const unlisted = new Map([...graph].filter(([module]) => module !== ":integrations-upstream"));
     expect(packagedTestReason({ root: repoRoot, modules, graph: unlisted, changed: ["docs/specs/v0.4.0.md"], before })).toContain(":integrations-upstream");

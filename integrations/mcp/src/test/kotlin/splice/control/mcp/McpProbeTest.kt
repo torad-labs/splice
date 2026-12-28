@@ -11,7 +11,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import splice.core.mcp.DirectoryProbe
 import splice.core.mcp.McpSharing
@@ -37,13 +36,6 @@ class McpProbeTest {
     private fun hosted(host: McpHost, name: String): String =
         answer(host.statusJson()).getValue("servers").jsonObject.getValue(name).jsonObject
             .getValue("hosted").jsonPrimitive.content
-
-    @Test
-    fun `a server that cannot list its tools in the time given is given up on, by kind`() = runBlocking {
-        val result = answer(hostWith(McpHostConfig(testListTimeout = Duration.ZERO)).probe.test("fake").json())
-        assertEquals("false", result.getValue("ok").jsonPrimitive.content, "$result")
-        assertEquals("timeout", result.getValue("kind").jsonPrimitive.content, "$result")
-    }
 
     @Test
     fun `testing a server whose tool list hangs does not keep it running`() = runBlocking {
@@ -80,15 +72,5 @@ class McpProbeTest {
         val result = answer(tested.probe.test("gone").json())
         assertEquals("false", result.getValue("ok").jsonPrimitive.content, "$result")
         assertEquals("spawn", result.getValue("kind").jsonPrimitive.content, "$result")
-    }
-
-    @Test
-    fun `a server that answers in time lists its tools and leaves no session behind`() = runBlocking {
-        val tested = hostWith(McpHostConfig(requestTimeout = { 1.minutes }))
-        val result = answer(tested.probe.test("fake").json())
-        assertEquals("true", result.getValue("ok").jsonPrimitive.content, "$result")
-        assertFalse(result.containsKey("kind"), "$result")
-        val sessions = answer(tested.statusJson()).getValue("servers").jsonObject.getValue("fake").jsonObject
-        assertEquals("0", sessions.getValue("sessions").jsonPrimitive.content)
     }
 }

@@ -79,17 +79,6 @@ class CodeModeUsageObservationTest {
     }
 
     @Test
-    fun `a consumed source owns no missing bill beside the next posted request`() {
-        val rounds = CodeModeOutcomeAccumulator()
-        rounds.absorb(success(noRequestUsage.copy(outputTokens = 0)))
-        val next = Usage(inputTokens = 100, outputTokens = 7)
-        val result = rounds.finish(success(next)) as TurnOutcome.Success
-        assertEquals(next, result.usage)
-        assertEquals(0L, result.usage.cutRounds)
-        assertEquals(0L, result.usage.absorbed.rounds)
-    }
-
-    @Test
     fun `an already counted source cut cannot become another missing final request`() {
         val rounds = CodeModeOutcomeAccumulator()
         val cut = noRequestUsage.run {

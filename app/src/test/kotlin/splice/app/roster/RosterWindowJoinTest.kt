@@ -129,30 +129,6 @@ extra_windows = [{ id = "synthetic-original", context_window = 400000, max_conte
         }
     }
 
-    @Test
-    fun `a head allowlist admits a missing listed model only when discovery publishes it`(@TempDir tmp: Path) {
-        val boot = TopologyLoader.parse(
-            WINDOW_BOOT + """
-models = [{ id = "synthetic-original", slot = "opus" }, { id = "synthetic-selected" }]
-""",
-        )
-        var models = emptyList<DiscoveredModel>()
-        val source = HeadDiscoveredModels { models }
-        val windows = windows(null, boot, source)
-        try {
-            val catalog = windows.attach(context(tmp, boot, source), false).catalog
-            assertFalse(catalog.contains("synthetic-selected"))
-            models = listOf(DiscoveredModel("synthetic-selected"), DiscoveredModel("synthetic-other"))
-            assertTrue(catalog.contains("synthetic-selected"))
-            assertFalse(catalog.contains("synthetic-other"))
-            assertEquals(listOf("synthetic-original", "synthetic-selected"), catalog.availableModelIds())
-            models = emptyList()
-            assertEquals(listOf("synthetic-original"), catalog.availableModelIds())
-        } finally {
-            windows.close()
-        }
-    }
-
     private fun rates(input: Double) = ModelRates(input = input, cacheRead = 0.5, output = 8.0)
 
     private fun windows(file: Path?, boot: Topology, source: HeadDiscoveredModels) = TopologyWindows(

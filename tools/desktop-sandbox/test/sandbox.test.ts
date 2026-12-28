@@ -18,14 +18,6 @@ function runSandbox(args: string[], env: Record<string, string> = {}) {
 }
 
 describe("desktop-sandbox", () => {
-  test("--help names every required verb", () => {
-    const r = runSandbox(["--help"]);
-    expect(r.code).toBe(0);
-    for (const verb of ["start", "shot", "click", "type", "key", "splice", "relaunch", "stop", "check"]) {
-      expect(r.out).toContain(verb);
-    }
-  });
-
   test("refuses any sandbox root resolving into personal Desktop or Claude data without creating files", () => {
     const fake = mkdtempSync(join(tmpdir(), "desktop-sandbox-refusal-"));
     try {

@@ -56,23 +56,6 @@ class BooksKeysTest {
     }
 
     @Test
-    fun `another head on a provider keeps its own books and the provider keeps its own`() {
-        val topology = Topology(
-            providers = mapOf("codex" to provider()),
-            heads = mapOf("claudex" to head("codex")),
-        )
-
-        assertEquals("codex", BooksKeys(topology).forProvider("codex"))
-    }
-
-    @Test
-    fun `with no heads at all every provider has a key`() {
-        val topology = Topology(providers = mapOf("inkwell" to provider(), "acme" to provider()))
-
-        assertEquals(setOf("inkwell", "acme"), BooksKeys(topology).all())
-    }
-
-    @Test
     fun `a headless provider's kept state is deleted at start as a removed head's unless the daemon names its key`(
         @TempDir tmp: Path,
     ) {

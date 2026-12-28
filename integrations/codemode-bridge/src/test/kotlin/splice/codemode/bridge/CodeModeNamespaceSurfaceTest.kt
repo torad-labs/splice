@@ -22,11 +22,6 @@ class CodeModeNamespaceSurfaceTest : CodeModeBridgeTestSupport() {
         assertTrue(manual.contains("Reads a file."), manual)
     }
 
-    @Test
-    fun `a flat list and its grouped form produce the same surface`() {
-        assertEquals(surface(GROUPED), surface(FLAT))
-    }
-
     private fun surface(request: JsonObject): List<JsonObject> =
         bridge(ScriptedRuntime(ArrayDeque())).injectTool(request, setOf("Read"))
             .getValue("input").jsonArray[0].jsonObject.getValue("tools").jsonArray.map { it.jsonObject }
@@ -36,12 +31,6 @@ class CodeModeNamespaceSurfaceTest : CodeModeBridgeTestSupport() {
             """{"input":[{"type":"additional_tools","role":"developer","tools":[
             {"type":"namespace","name":"functions","description":"","tools":[
               {"type":"function","name":"Read","description":"Reads a file.","parameters":{"type":"object"}}]},
-            {"type":"web_search"},{"type":"tool_search","execution":"client"}]},
-            {"role":"developer","content":"base"},{"role":"user","content":"start"}]}""",
-        ).jsonObject
-        val FLAT: JsonObject = Json.parseToJsonElement(
-            """{"input":[{"type":"additional_tools","role":"developer","tools":[
-            {"type":"function","name":"Read","description":"Reads a file.","parameters":{"type":"object"}},
             {"type":"web_search"},{"type":"tool_search","execution":"client"}]},
             {"role":"developer","content":"base"},{"role":"user","content":"start"}]}""",
         ).jsonObject

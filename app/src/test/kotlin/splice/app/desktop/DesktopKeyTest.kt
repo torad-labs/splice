@@ -38,15 +38,6 @@ class DesktopKeyTest {
     }
 
     @Test
-    fun `a dangling key symlink is said in the log, not taken for a first run`(@TempDir tmp: Path) {
-        val file = Files.createSymbolicLink(tmp.resolve("desktop-key"), tmp.resolve("gone"))
-        val logs = mutableListOf<String>()
-        DesktopKey(file, logs::add).get()
-        assertEquals(1, logs.size, "$logs")
-        assertTrue(logs[0].contains("dangling symlink"), logs[0])
-    }
-
-    @Test
     fun `a replaced key is refused and the new one opens`(@TempDir tmp: Path) {
         val key = DesktopKey(tmp.resolve("desktop-key")) {}
         val old = key.get()

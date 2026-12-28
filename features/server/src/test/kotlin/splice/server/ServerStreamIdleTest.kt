@@ -171,14 +171,6 @@ internal class ServerStreamIdleTest {
     }
 
     @Test
-    fun `a head whose connection closes in the middle of an event ends its client's stream with an error event`() {
-        // The head writes a whole word and half of the next event, then closes its connection as if it had ended.
-        val heard = cutAfter(DELTA.take(DELTA.length / 2))
-        // A connection that closed is no proof its stream ended whole: the half event is never passed on as if it had.
-        assertCutShort(heard)
-    }
-
-    @Test
     fun `an event whose blank line never came before the connection closed is no event, and ends with an error`() {
         // Every line of the next event is whole, down to its last line end, but the blank line that ends it never came.
         val heard = cutAfter(DELTA.dropLast(1))

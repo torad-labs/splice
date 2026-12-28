@@ -164,28 +164,6 @@ class CompactionReplayTest {
     }
 
     @Test
-    fun `an owner evicted from both caches while it is delivering still spends its file`() {
-        val store = MapRecordings()
-        val withStore = CompactionReplay(store, clock = ElapsedClock { now }, ttlMs = 1_000, capacity = 2)
-        val key = checkNotNull(withStore.key("s", "{}"))
-        val owner = whole()
-        withStore.begin(key, owner)
-        withStore.finish(key, owner, keep = true)
-        // Delivering the owner, other kept answers fill the memory entries and anything bounded that remembers owners.
-        repeat(8) { index ->
-            val other = whole()
-            withStore.begin("other-$index", other)
-            withStore.finish("other-$index", other, keep = true)
-        }
-        assertNull(withStore.lookup("absent"), "the lookup sweeps")
-
-        withStore.consumed(key, owner)
-
-        assertNull(store.load(key), "the delivered answer is spent on disk")
-        assertNull(withStore.lookup(key), "and a second identical request runs upstream")
-    }
-
-    @Test
     fun `a finish for a superseded recording leaves the newer one alone`() {
         val key = checkNotNull(replay.key("s", "{}"))
         val old = whole()

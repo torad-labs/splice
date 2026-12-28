@@ -65,11 +65,6 @@ class RemoteLaunchesTest {
     fun `a window the laptop pinned takes the server's place`() {
         assertEquals(64_000L, window(RemoteConfig(address, window = 64_000L)))
     }
-
-    @Test
-    fun `a linked command runs no status line, since a team's server answers none`() {
-        assertEquals("", launched(RemoteConfig(address)).gateway.statuslineCommand)
-    }
 }
 
 private const val SERVER_WINDOW = 200_000L

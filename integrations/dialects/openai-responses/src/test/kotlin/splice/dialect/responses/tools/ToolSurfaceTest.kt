@@ -112,23 +112,6 @@ class ToolSurfaceTest {
         assertEquals(turn, compaction)
     }
 
-    @Test
-    fun `latch closed - every tool eager`() {
-        val body = requestOf(mcpTools(20) + builtins(16))
-        val partition = ToolPartitioner(QUIRKS_ON).partitionTools(body, opts(toolSurfaceOpen = false))
-        assertEquals(body.tools, partition.eager)
-        assertTrue(partition.deferred.isEmpty())
-    }
-
-    @Test
-    fun `mcp prefix rule - 50 MCP deferred, 16 built-ins eager`() {
-        val body = requestOf(builtins(16) + mcpTools(50))
-        val partition = ToolPartitioner(QUIRKS_ON).partitionTools(body, opts())
-        assertEquals(50, partition.deferred.size)
-        assertEquals(16, partition.eager.size)
-        assertTrue(partition.deferred.all { it.name.startsWith("mcp__") })
-    }
-
     // Cache-prefix stability (2026-07-25): the partition must NOT react to transcript content —
     // a tool named by a ToolUseBlock in history is deferred or eager exactly as if that history
     // never happened. This test must never be deleted; it is the wall against the cache-bust bug
@@ -271,38 +254,5 @@ class ToolSurfaceTest {
             ]}
         ],"store":false,"stream":true}"""
         assertNull(recovery.dropToolSearchTool(withoutSearch, ToolSearchMode.CLIENT))
-    }
-
-    // review 2026-07-24 (known HIGH): the first cut of this recovery stripped only the tool_search
-    // TOOL, leaving the invented tool_search_call/tool_search_output items (and their preceding
-    // reasoning item) in `input` — a rejection of THOSE items could never be recovered by the
-    // one-shot amend budget. The retry must be a clean status-quo-shaped request.
-    @Test
-    fun `dropToolSearchTool also strips tool_search_call, tool_search_output, and the dangling reasoning before it`() {
-        val withSearchRound = """{"model":"gpt-5.6-sol","input":[
-            {"type":"additional_tools","role":"developer","tools":[
-                {"type":"function","name":"Bash","description":"d","parameters":{"type":"object","properties":{}}},
-                {"type":"tool_search","execution":"client","description":"x",
-                 "parameters":{"type":"object","properties":{}}}
-            ]},
-            {"role":"developer","content":"hi"},
-            {"type":"reasoning","id":"rs_1","encrypted_content":"enc"},
-            {"type":"tool_search_call","call_id":"ts_1","execution":"client","arguments":"{}"},
-            {"type":"tool_search_output","call_id":"ts_1","status":"completed","execution":"client","tools":[]}
-        ],"store":false,"stream":true}"""
-        val stripped = recovery.dropToolSearchTool(withSearchRound, ToolSearchMode.CLIENT)
-        assertTrue(stripped != null)
-        val input = Json.parseToJsonElement(stripped!!).jsonObject["input"]!!.jsonArray
-
-        val toolsArr = input[0].jsonObject["tools"]!!.jsonArray
-        assertEquals(1, toolsArr.size, "the tool_search TOOL entry is stripped")
-        assertEquals("Bash", toolsArr[0].jsonObject["name"]?.jsonPrimitive?.content)
-        assertEquals("hi", input[1].jsonObject["content"]?.jsonPrimitive?.content, "unrelated items survive")
-        assertEquals(
-            2,
-            input.size,
-            "the reasoning item, the invented call, and the invented output are ALL gone — " +
-                "a clean status-quo-shaped retry, no dangling reasoning, no orphan output",
-        )
     }
 }

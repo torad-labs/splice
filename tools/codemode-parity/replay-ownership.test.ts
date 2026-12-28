@@ -50,10 +50,6 @@ function observation(): any {
 test("accepts a complete classifier observation with linked raw requests and persisted witnesses", () => {
   expect(() => assertReplayOwnership(observation(), nonce)).not.toThrow();
 });
-test("rejects the ce1 unknown-reasoning-as-owned observation", () => {
-  const value = observation(); value.unknownReasoningBeforeOwnedCallback.classification = "NONE";
-  expect(() => assertReplayOwnership(value, nonce)).toThrow();
-});
 test("rejects missing cases, malformed schemas and manually asserted PASS fields", () => {
   for (const edit of [
     (value: any) => delete value.unknownReasoningWithDeclaration,

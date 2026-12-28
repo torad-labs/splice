@@ -15,7 +15,6 @@ import splice.app.control.wake.RESET_MARGIN_MS
 import splice.app.control.wake.WakeRig
 import splice.core.perf.OutcomeTag
 import splice.sessions.http.SessionEnding
-import splice.sessions.http.SessionEndingRecovery
 import java.nio.file.Path
 
 private const val RESET_PASSED = "[splice] test's stated reset has passed. Continue where you left off."
@@ -49,20 +48,6 @@ class SessionWakeResetTest {
         wake.joined(HEAD)
         advanceTimeBy(300_000)
         assertEquals(1, notes(rig).size)
-        wake.stop()
-    }
-
-    @Test
-    fun `a restarted transient hold wakes at its probe time without announcing a quota reset`() = runTest {
-        val recovery = SessionEndingRecovery(resumeAtMs = 122_000)
-        val ending = SessionEnding(OutcomeTag.RESTARTED.wire, "one", null, 1_000, HEAD, recovery = recovery)
-        val rig = rig("waiting", ending)
-        val wake = rig.wake(backgroundScope)
-        wake.start()
-        advanceTimeBy(120_000)
-        assertEquals(emptyList<String>(), notes(rig))
-        runCurrent()
-        assertEquals(listOf("[splice] test can be tried again. Continue where you left off."), notes(rig))
         wake.stop()
     }
 

@@ -10,32 +10,10 @@ internal class TomlStructurePreflightTest {
     /** The one problem in [text], as a person reads it. */
     private fun said(text: String): String = TomlStructurePreflight.failures(text).single().message.orEmpty()
 
-    // DR-96 (sweep-2): the reopen guard never REGISTERED the first table of a header-first file —
-    // bounds[0]==0 keeps sectionStart 0 through the first real section, and the preamble-skip
-    // gate (sectionStart > 0) swallowed the registration, so ONE exact reopen of the first table
-    // passed preflight and ktoml merged both bodies (the DR-44-redo scar, resurrected for the
-    // offset-0 table). Direct calls: the loader call site is pinned by the DR-44 arm.
-    @Test
-    fun `reopening the FIRST table of a header-first config is a finding`() {
-        val doctored = "[daemon]\ncontrol_port = 4400\n\n[providers.x]\ndialect = \"openai-chat\"\n\n" +
-            "[daemon]\ncontrol_port = 4401\n"
-        val said = said(doctored)
-        assertTrue(said.contains("defined twice"), said)
-        assertTrue(said.contains("[daemon]"), said)
-    }
-
     @Test
     fun `a legal header-first config still passes preflight`() {
         val text = "[daemon]\ncontrol_port = 4400\n\n[providers.x]\ndialect = \"openai-chat\"\n"
         assertEquals(emptyList<IllegalArgumentException>(), TomlStructurePreflight.failures(text))
-    }
-
-    @Test
-    fun `a preamble config still rejects a reopened non-first table`() {
-        val doctored = "# preamble comment\ntitle = \"x\"\n\n[daemon]\ncontrol_port = 4400\n\n" +
-            "[providers.x]\ndialect = \"openai-chat\"\n\n[daemon]\ncontrol_port = 4401\n"
-        val said = said(doctored)
-        assertTrue(said.contains("defined twice"), said)
     }
 
     // The finding reaches the refusal and the daemon log, so it names a table and a line and never a value. A

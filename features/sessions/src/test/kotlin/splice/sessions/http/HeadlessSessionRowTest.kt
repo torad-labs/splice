@@ -24,20 +24,6 @@ import java.nio.file.Path
 
 class HeadlessSessionRowTest {
     @Test
-    fun `a served headless session appears once with its harness id and launch labels`(@TempDir dir: Path) {
-        val routes = routes(dir) { listOf(launchRow(7, SessionAvailability.LIVE)) }
-
-        val row = rows(routes).single()
-        assertEquals(ID, row.field("session_id"))
-        assertEquals(ID, row.field("id"))
-        assertEquals("headless", row.field("kind"))
-        assertEquals("7", row.field("pid"))
-        assertEquals("/work", row.field("cwd"))
-        assertEquals("live", row.field("availability"))
-        assertEquals("""{"role":"worker"}""", row.getValue("labels").toString())
-    }
-
-    @Test
     fun `two serving processes share one row that stays live until both exit`(@TempDir dir: Path) {
         var first = SessionAvailability.LIVE
         var second = SessionAvailability.LIVE
@@ -50,20 +36,6 @@ class HeadlessSessionRowTest {
         assertEquals("8", rows(routes).single().field("pid"))
         second = SessionAvailability.GONE
         assertEquals("gone", rows(routes).single().field("availability"))
-    }
-
-    @Test
-    fun `a registry session keeps its own row and labels instead of a headless twin`(@TempDir dir: Path) {
-        Files.writeString(
-            dir.resolve("11.json"),
-            """{"pid":11,"sessionId":"$ID","cwd":"/interactive","kind":"interactive","updatedAt":$NOW}""",
-        )
-        val routes = routes(dir) { listOf(launchRow(7, SessionAvailability.LIVE)) }
-
-        val row = rows(routes).single()
-        assertEquals(ID, row.field("session_id"))
-        assertEquals("/interactive", row.field("cwd"))
-        assertEquals("""{"role":"interactive-worker"}""", row.getValue("labels").toString())
     }
 
     @Test

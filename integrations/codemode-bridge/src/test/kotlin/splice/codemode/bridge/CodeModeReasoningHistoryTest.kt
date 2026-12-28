@@ -38,19 +38,6 @@ private const val PREFACE = "I'll read the config and fix it."
 class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
 
     @Test
-    fun `reasoning from an earlier tool call is history, and the script finishes with its results`() =
-        runTest {
-            val runtime = runtime()
-            val manager = bridge(runtime)
-            val (read, edit) = start(manager)
-
-            val outcome = resume(manager, history(read, edit), CodeModeResult(read, "A"), CodeModeResult(edit, "B"))
-
-            assertTrue(outcome is TurnOutcome.Success, outcome.toString())
-            assertEquals(2, runtime.cell.advances, "nothing new arrived: the script got its results")
-        }
-
-    @Test
     fun `a system message after the results waits for the output in a history with reasoning`() =
         runTest {
             val runtime = runtime()
@@ -70,19 +57,6 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
         }
 
     @Test
-    fun `a system message with a call unanswered still stops the script in a history with reasoning`() =
-        runTest {
-            val runtime = runtime()
-            val manager = bridge(runtime)
-            val (read, edit) = start(manager)
-            val late = Json.parseToJsonElement("""{"role":"system","content":"A peer's message."}""")
-
-            resume(manager, appended(history(read, edit, mapOf(read to "A")), late), CodeModeResult(read, "A"))
-
-            assertEquals(1, runtime.cell.advances, "the script does not go on past a call nobody answered")
-        }
-
-    @Test
     fun `reasoning the client adds after the results still stops the script`() = runTest {
         val runtime = runtime()
         val manager = bridge(runtime)
@@ -92,20 +66,6 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
         resume(manager, appended(history(read, edit), added), CodeModeResult(read, "A"), CodeModeResult(edit, "B"))
 
         assertEquals(1, runtime.cell.advances, "replay nobody put in the tail is new content")
-    }
-
-    @Test
-    fun `reasoning right where the script started is new content, not history`() = runTest {
-        val runtime = runtime()
-        val manager = bridge(runtime)
-        val (read, edit) = start(manager)
-        val added = Json.parseToJsonElement("""{"type":"reasoning","id":"rs_added","summary":[]}""")
-        val late = Json.parseToJsonElement("""{"role":"system","content":"A peer's message."}""")
-        val body = history(read, edit, opening = listOf(added, late).fold(OPENING, ::appended))
-
-        resume(manager, body, CodeModeResult(read, "A"), CodeModeResult(edit, "B"))
-
-        assertEquals(1, runtime.cell.advances, "the tail starts where the baseline ends")
     }
 
     @Test

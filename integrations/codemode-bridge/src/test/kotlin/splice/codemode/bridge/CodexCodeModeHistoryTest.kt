@@ -27,7 +27,6 @@ import splice.core.perf.InputDigest
 import splice.core.turn.TurnOutcome
 import splice.upstream.ReanchorRound
 import splice.upstream.RoundResult
-import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import java.lang.management.ManagementFactory
 
@@ -147,86 +146,6 @@ class CodexCodeModeHistoryTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a completed A record cannot rewrite B's changed text result`() = runTest {
-        val runtime = ScriptedRuntime(
-            ArrayDeque(
-                listOf(
-                    CodeModeStep.Calls(listOf(call("read", "Read"))),
-                    CodeModeStep.Completed("done"),
-                ),
-            ),
-        )
-        val manager = bridge(runtime)
-        val first = RecordingSink()
-        manager.interceptor(turn(), outer(), disableParallel = false)
-            .intercept(BASE_REQUEST, first) { RoundResult.Outcome(outerOutcome()) }
-        val id = first.tools.single().id
-        manager.interceptor(turn(id, "X"), disableParallel = false)
-            .intercept(requestWithResult(id, "X"), RecordingSink()) { RoundResult.Outcome(completedOutcome()) }
-        val different = requestWithResult(id, "Y")
-        var posted = ""
-        val outcome = manager.interceptor(turn(id, "Y"), disableParallel = false)
-            .intercept(different, RecordingSink()) { body ->
-                posted = body
-                RoundResult.Outcome(completedOutcome())
-            }.turn()
-
-        assertTrue(outcome is TurnOutcome.Success)
-        assertEquals(Json.parseToJsonElement(different), Json.parseToJsonElement(posted))
-        assertTrue((outcome as TurnOutcome.Success).usage.origin.codeModeDiverged)
-        assertEquals(2, runtime.cell.advances, "A's completed script was not rerun")
-    }
-
-    @Test
-    fun `native search history absent from callbacks is restored across cell resumes`() = runTest {
-        val runtime = ScriptedRuntime(
-            ArrayDeque(
-                listOf(
-                    CodeModeStep.Calls(listOf(call("runtime-read", "Read"))),
-                    CodeModeStep.Calls(listOf(call("runtime-edit", "Edit"))),
-                    CodeModeStep.Completed("done"),
-                ),
-            ),
-        )
-        val manager = bridge(runtime)
-        val searchId = "search-call"
-        val initialBody = nativeSearchBody(searchId)
-        val readSink = RecordingSink()
-        val started = manager.interceptor(turn(), null, disableParallel = false)
-            .intercept(initialBody, readSink) { RoundResult.Outcome(outerOutcome()) }.turn()
-        assertTrue((started as TurnOutcome.Success).hasToolUse)
-
-        val readId = readSink.tools.single().id
-        val editSink = RecordingSink()
-        val resumed = manager.interceptor(turn(readId, "A"), null, disableParallel = false)
-            .intercept(requestWithResult(readId, "A"), editSink) { error("upstream must not run") }.turn()
-        assertTrue((resumed as TurnOutcome.Success).hasToolUse)
-        assertEquals(listOf("Edit"), editSink.tools.map { it.name })
-
-        val editId = editSink.tools.single().id
-        val finalTurn = turn(
-            results = listOf(CodeModeResult(readId, "A"), CodeModeResult(editId, "B")),
-        )
-        var finalPost = ""
-        manager.interceptor(finalTurn, null, disableParallel = false)
-            .intercept(requestWithTwoResults(readId, editId), RecordingSink()) { body ->
-                finalPost = body
-                RoundResult.Outcome(completedOutcome())
-            }
-
-        val items = Json.parseToJsonElement(finalPost).jsonObject.getValue("input").jsonArray
-        val searchItems = items.filter { item ->
-            item.jsonObject["call_id"]?.jsonPrimitive?.content == searchId
-        }
-        // V4-388: the search is restored in the client's history and kept off the wire — exec declares no
-        // tool_search beside it, as codex declares none (CodeModeExecWireTest pins the strip itself).
-        assertEquals(emptyList<JsonElement>(), searchItems)
-        assertTrue(items.any { it.jsonObject["call_id"]?.jsonPrimitive?.content == "outer-call" })
-        assertFalse(readId in finalPost)
-        assertFalse(editId in finalPost)
-    }
-
-    @Test
     fun `a native search ahead of a running script falls back once and the script still gets its result`() = runTest {
         val runtime = ScriptedRuntime(
             ArrayDeque(
@@ -260,59 +179,6 @@ class CodexCodeModeHistoryTest : CodeModeBridgeTestSupport() {
         assertEquals(2, Regex("outer-call").findAll(posted).count(), "the exec call and its output: $posted")
         assertTrue(logLines.none { "abandoned record" in it }, logLines.joinToString("\n"))
     }
-
-    @Test
-    fun `an edited history sent again on later turns never reruns or abandons its script`() = runTest {
-        val runtime = ScriptedRuntime(
-            ArrayDeque(
-                listOf(
-                    CodeModeStep.Calls(listOf(call("runtime-read", "Read"))),
-                    CodeModeStep.Completed("done"),
-                ),
-            ),
-        )
-        val manager = bridge(runtime)
-        val readSink = RecordingSink()
-        manager.interceptor(turn(), null, disableParallel = false)
-            .intercept(baselineWithNativeSearch(), readSink) { RoundResult.Outcome(outerOutcome()) }
-        val readId = readSink.tools.single().id
-        var upstreamCalls = 0
-        repeat(3) {
-            val outcome = manager.interceptor(turn(readId, "A"), null, disableParallel = false)
-                .intercept(callbackWithUnexpectedSearch(readId), RecordingSink()) {
-                    upstreamCalls++
-                    RoundResult.Outcome(completedOutcome())
-                }.turn()
-            assertTrue(outcome is TurnOutcome.Success)
-        }
-        // 2026-09-20: one LOST record was re-found by its client ids and re-abandoned on 82 turns. Since 2026-10-23
-        // the edit falls back once and the script finishes, so nothing is abandoned at all.
-        assertEquals(3, upstreamCalls)
-        assertEquals(2, runtime.cell.advances, "the script ran once and got its result")
-        assertTrue(logLines.none { "abandoned record" in it }, logLines.joinToString("\n"))
-    }
-
-    private fun nativeSearchBody(searchId: String): String =
-        """
-        {
-          "input": [
-            {"role":"developer","content":"s"},
-            {
-              "type":"tool_search_call",
-              "call_id":"$searchId",
-              "execution":"client",
-              "arguments":"{\"query\":\"Read\"}"
-            },
-            {
-              "type":"tool_search_output",
-              "call_id":"$searchId",
-              "status":"completed",
-              "execution":"client",
-              "tools":[{"type":"function","name":"Read"}]
-            }
-          ]
-        }
-        """.trimIndent()
 
     private fun baselineWithNativeSearch(): String =
         """

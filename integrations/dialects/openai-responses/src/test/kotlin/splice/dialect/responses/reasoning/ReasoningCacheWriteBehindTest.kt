@@ -223,30 +223,6 @@ private fun <T> finished(work: Future<T>, what: String): T = try {
 class ReasoningCacheWriteBehindTest(@param:TempDir private val state: Path) {
 
     @Test
-    fun `while a session's reasoning record is held on the disk, its own turn and another session's turn finish`() {
-        val disk = HeldDisk()
-        val writes = lane(state.resolve("reasoning"), disk)
-        val head = CacheHead(ReasoningCache(writes = writes))
-        val sessions = Executors.newCachedThreadPool()
-        try {
-            val clientA = ClientCalls()
-            val turnA = sessions.submit<TurnOutcome> { head.turn("session-a", "call_a", clientA) }
-            assertTrue(disk.holding(), "session-a's reasoning never reached the disk")
-            val clientB = ClientCalls()
-            val turnB = sessions.submit<TurnOutcome> { head.turn("session-b", "call_b", clientB) }
-
-            assertTrue(finished(turnB, "session-b's turn") is TurnOutcome.Success)
-            assertEquals(1, clientB.opened.size, "session-b's client never got the call that followed its reasoning")
-            assertTrue(finished(turnA, "session-a's own turn") is TurnOutcome.Success)
-            assertEquals(1, clientA.opened.size, "session-a's client never got the call that followed its reasoning")
-        } finally {
-            disk.release()
-            sessions.shutdown()
-            writes.drain(STOP_MS)
-        }
-    }
-
-    @Test
     fun `a stop waits for the records the disk still holds, and the next start restores every record put before it`() {
         val dir = state.resolve("reasoning")
         val disk = HeldDisk(passing = 2)

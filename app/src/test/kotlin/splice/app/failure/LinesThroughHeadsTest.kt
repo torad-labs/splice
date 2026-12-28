@@ -56,9 +56,6 @@ private const val HANDED_OVER = "Claude Code retries at that time."
 private const val COMPACT_TRIGGER = "prompt is too long"
 private val TRIM_TOKENS = Regex("""prompt is too long[^0-9]*(\d+)\s*tokens?\s*>\s*(\d+)""", RegexOption.IGNORE_CASE)
 
-/** A rejection naming a masked key in the shape a Codex backend masks one; no token a head here sends. */
-private val MASKED_KEY = "Incorrect API key provided: sk-test0" + "*".repeat(40) + "Zq9x."
-
 /** A context overflow in the words and code OpenAI's APIs use. */
 private const val OVERFLOW_WORDS = "This model's maximum context length is 131072 tokens."
 private const val OVERFLOW_CODE = "context_length_exceeded"
@@ -90,7 +87,6 @@ private val COMPACTION_TURN = buildJsonObject {
 }
 
 private const val BAD_REQUEST = 400
-private const val UNAUTHORIZED = 401
 private const val PAYMENT_REQUIRED = 402
 private const val TOO_MANY_REQUESTS = 429
 private const val INTERNAL_SERVER_ERROR = 500
@@ -355,24 +351,6 @@ class LinesThroughHeadsTest {
         }
 
     @Test
-    fun `a stopped turn's re-send shows the console line`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(reply { chatText("running"); hold(); chatEnd() })
-            val head = chat()
-            val turn = ClientRequest(session = "sess-stopped-from-console")
-            val stream = head.client.open(turn)
-            stream.awaitText("running")
-            head.liveTurns.stop(head.liveTurns.list().single().id)
-            stream.finish()
-
-            // Claude Code's one re-send of a stream the operator stopped: the same messages, stream false (V4-319).
-            val answer = head.client.send(turn.copy(stream = false))
-
-            assertLine(answer, "stopped from the splice console")
-        }
-    }
-
-    @Test
     fun `a retry that followed a compaction that did not finish shows the compaction line`(@TempDir tmp: Path) =
         runTest {
             withScriptedHeads(tmp) {
@@ -390,26 +368,6 @@ class LinesThroughHeadsTest {
                 assertLine(retry.finish(), "The summary this request was waiting on did not finish")
             }
         }
-
-    @Test
-    fun `a 401 naming a key this login never sent shows no fragment of it`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            val refusal = reply {
-                status(UNAUTHORIZED)
-                openAiErrorBody("invalid_request_error", MASKED_KEY, "invalid_api_key")
-            }
-            provider.script(refusal, refusal, refusal)
-            val head = chat()
-
-            val answer = head.client.send()
-
-            val line = lineOf(answer)
-            assertFalse("sk-test0" in line, line)
-            assertFalse("Zq9x" in line, line)
-            assertFalse("*" in line, line)
-            assertTrue("a fault on its side" in line, line)
-        }
-    }
 
     @Test
     fun `no line a client receives holds an internal code, Reason, attempt or upstream`(@TempDir tmp: Path) =

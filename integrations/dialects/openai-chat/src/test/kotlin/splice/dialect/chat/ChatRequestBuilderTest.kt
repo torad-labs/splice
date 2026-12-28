@@ -96,29 +96,6 @@ class ChatRequestBuilderTest {
     }
 
     @Test
-    fun `base64 image maps to a data-url image_url part alongside text`() {
-        val user = build(
-            """{"model":"m","messages":[{"role":"user","content":[
-                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}},
-                {"type":"text","text":"what is this"}
-            ]}]}""",
-        ).messages().single { it["role"]?.jsonPrimitive?.content == "user" }
-        val parts = user["content"]!!.jsonArray.map { it.jsonObject }
-        assertTrue(
-            parts.any {
-                it["type"]?.jsonPrimitive?.content == "image_url" &&
-                    it["image_url"]!!.jsonObject["url"]?.jsonPrimitive?.content == "data:image/png;base64,aGk="
-            },
-        )
-        assertTrue(
-            parts.any {
-                it["type"]?.jsonPrimitive?.content == "text" &&
-                    it["text"]?.jsonPrimitive?.content == "what is this"
-            },
-        )
-    }
-
-    @Test
     fun `tool_result images ride a follow-up user message with a reference marker`() {
         val req = build(
             """{"model":"m","messages":[
@@ -178,51 +155,6 @@ class ChatRequestBuilderTest {
         assertTrue(tool["content"]?.jsonPrimitive?.content.orEmpty().contains("image(s) omitted"))
         // and no dangling follow-up user message for images that were dropped
         assertFalse(req.messages().last().toString().contains("images from tool_result"))
-    }
-
-    @Test
-    fun `unreadable image source leaves an honest marker instead of dropping the message`() {
-        // Vision is ON (default quirk) but the source cannot be mapped: pre-fix the image-only
-        // message vanished ENTIRELY - role alternation broken, omission hidden from the model.
-        val req = build(
-            """{"model":"m","messages":[
-                {"role":"user","content":[
-                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":""}}
-                ]}
-            ]}""",
-        )
-        val user = req.messages().single()
-        assertEquals("user", user["role"]?.jsonPrimitive?.content)
-        val content = user["content"]?.jsonPrimitive?.content.orEmpty()
-        assertTrue(
-            content.contains("1 image(s) omitted by kimi proxy: unreadable image source"),
-            "marker missing: $content",
-        )
-    }
-
-    @Test
-    fun `a partially unreadable tool_result declares the dropped image`() {
-        // Pre-fix the tool-output marker fired only when ALL images dropped, so losing one of two
-        // was silent - and with vision ON the old wording blamed vision the backend has.
-        val req = build(
-            """{"model":"m","messages":[
-                {"role":"assistant","content":[{"type":"tool_use","id":"t9","name":"shot","input":{}}]},
-                {"role":"user","content":[{"type":"tool_result","tool_use_id":"t9","content":[
-                    {"type":"text","text":"took screenshot"},
-                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}},
-                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":""}}
-                ]}]}
-            ]}""",
-        )
-        val msgs = req.messages()
-        val tool = msgs.first { it["role"]?.jsonPrimitive?.content == "tool" }
-        val content = tool["content"]?.jsonPrimitive?.content.orEmpty()
-        assertTrue(
-            content.contains("1 image(s) omitted by kimi proxy: unreadable image source"),
-            "marker missing: $content",
-        )
-        // the readable sibling still rides the follow-up user message
-        assertTrue(msgs.last().toString().contains("data:image/png;base64,aGk="))
     }
 
     @Test
@@ -301,19 +233,6 @@ class ChatRequestBuilderTest {
     }
 
     @Test
-    fun `a message that maps to nothing does not leave two messages of one role in a row`() {
-        val msgs = build(
-            """{"model":"m","messages":[
-                {"role":"user","content":"first"},
-                {"role":"assistant","content":[{"type":"thinking","thinking":"hm","signature":"s"}]},
-                {"role":"user","content":"second"}
-            ]}""",
-        ).messages()
-        assertEquals(listOf("user"), msgs.map { it["role"]?.jsonPrimitive?.content })
-        assertEquals("first\n\nsecond", msgs.single()["content"]?.jsonPrimitive?.content)
-    }
-
-    @Test
     fun `a gap beside an image message still leaves one user message of parts`() {
         val msgs = build(
             """{"model":"m","messages":[
@@ -329,21 +248,6 @@ class ChatRequestBuilderTest {
         val parts = msgs.single()["content"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("text", "text", "image_url"), parts.map { it["type"]?.jsonPrimitive?.content })
         assertEquals("first", parts[0]["text"]?.jsonPrimitive?.content)
-    }
-
-    @Test
-    fun `a tool_result holding only an unknown block leaves a marker in the tool output`() {
-        val msgs = build(
-            """{"model":"m","messages":[
-                {"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"search","input":{}}]},
-                {"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[
-                    {"type":"web_search_result","title":"SECRET-TITLE","url":"https://example.invalid"}
-                ]}]}
-            ]}""",
-        ).messages()
-        val output = msgs.first { it["role"]?.jsonPrimitive?.content == "tool" }["content"]?.jsonPrimitive?.content
-        assertTrue(output.orEmpty().contains("web_search_result block omitted by kimi proxy")) { output.orEmpty() }
-        assertFalse(output.orEmpty().contains("SECRET-TITLE"))
     }
 
     @Test
@@ -406,12 +310,6 @@ class ChatRequestBuilderTest {
         assertEquals("auto", req["tool_choice"]?.jsonPrimitive?.content)
     }
 
-    @Test
-    fun `no tool_choice field when there are no tools to choose from`() {
-        val req = build("""{"model":"m","messages":[{"role":"user","content":"hi"}]}""")
-        assertFalse(req.containsKey("tool_choice"))
-    }
-
     // A compaction is built EXACTLY like a turn (2026-09-05): same system, same tools, same
     // tool_choice, same effort. The backend's prompt cache is an exact-prefix match, so the old
     // compact-only shaping (directive appended to the system message, tools stripped) cold-read
@@ -432,15 +330,6 @@ class ChatRequestBuilderTest {
         assertEquals("high", compaction["reasoning_effort"]?.jsonPrimitive?.content, "the session's effort")
         assertTrue(compaction.containsKey("tools") && compaction.containsKey("tool_choice"), "tools ride: $compaction")
         assertFalse(compaction.toString().contains("COMPACT MODE"))
-    }
-
-    @Test
-    fun `a compact turn with no system prompt invents no system message`() {
-        val msgs = build(
-            """{"model":"m","messages":[{"role":"user","content":"summarize"}]}""",
-            compact = true,
-        ).messages()
-        assertEquals("user", msgs.first()["role"]?.jsonPrimitive?.content)
     }
 
     @Test

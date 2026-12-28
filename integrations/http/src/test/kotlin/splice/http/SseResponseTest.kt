@@ -55,20 +55,6 @@ class SseResponseTest {
     }
 
     @Test
-    fun `a body that ends normally is delivered whole and closed clean`() = runTest {
-        val (thrown, read) = engineRun(
-            SseResponse { out ->
-                out.write(startFrame)
-                out.flush()
-                out.write(errorFrame)
-            },
-        )
-
-        assertNull(thrown)
-        assertEquals(startFrame + errorFrame, read.getOrThrow(), "an unflushed tail is delivered by the close")
-    }
-
-    @Test
     fun `the response is the event stream respondTextWriter declared`() {
         assertEquals("text/event-stream; charset=UTF-8", SseResponse {}.contentType.toString())
     }

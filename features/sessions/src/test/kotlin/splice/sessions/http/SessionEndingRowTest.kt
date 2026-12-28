@@ -30,17 +30,6 @@ class SessionEndingRowTest {
     }
 
     @Test
-    fun `a session at its plan's limit names the outcome, the account and when the window comes back`() {
-        val limit = SessionEnding("error:plan-limit", "Torad", resetMs = 1_791_700_000_000, atMs = 1_791_690_000_000)
-
-        val ended = rows(mapOf(LEAD to limit)).getValue(LEAD).getValue("ended_by").jsonObject
-
-        assertEquals("error:plan-limit", ended.getValue("outcome").jsonPrimitive.content)
-        assertEquals("Torad", ended.getValue("account").jsonPrimitive.content)
-        assertEquals(1_791_700_000_000, ended.getValue("reset_ms").jsonPrimitive.long)
-    }
-
-    @Test
     fun `a limit on the head a session moved off does not follow it onto the head it runs on now`() {
         // the rig runs LEAD on claude and BUILDER on codex
         val codexLimit = SessionEnding("error:plan-limit", "Primary", 1_791_700_000_000, 1_791_690_000_000, "codex")

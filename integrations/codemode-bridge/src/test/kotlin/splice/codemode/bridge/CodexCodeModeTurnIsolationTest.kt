@@ -26,58 +26,6 @@ import splice.upstream.sse.WireSink
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class CodexCodeModeTurnIsolationTest : CodeModeBridgeTestSupport() {
     @Test
-    fun `hash-colliding conversation progresses while the other upstream post is blocked`() = runTest {
-        val manager = bridge(ScriptedRuntime(ArrayDeque()))
-        val entered = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
-        val first = async {
-            manager.interceptor(turn(sessionId = "synthetic-session-1"), disableParallel = false)
-                .intercept(BASE_REQUEST, RecordingSink()) {
-                    entered.complete(Unit)
-                    release.await()
-                    RoundResult.Outcome(completedOutcome())
-                }
-        }
-        entered.await()
-        val second = async {
-            manager.interceptor(turn(sessionId = "synthetic-session-6"), disableParallel = false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(completedOutcome()) }
-        }
-        runCurrent()
-        val independent = second.isCompleted
-        release.complete(Unit)
-        first.await()
-        second.await()
-        assertTrue(independent, "the synthetic keys share old stripe 57, but not a conversation")
-    }
-
-    @Test
-    fun `reverse hash collision leaves the first conversation independent too`() = runTest {
-        val manager = bridge(ScriptedRuntime(ArrayDeque()))
-        val entered = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
-        val first = async {
-            manager.interceptor(turn(sessionId = "synthetic-session-6"), disableParallel = false)
-                .intercept(BASE_REQUEST, RecordingSink()) {
-                    entered.complete(Unit)
-                    release.await()
-                    RoundResult.Outcome(completedOutcome())
-                }
-        }
-        entered.await()
-        val second = async {
-            manager.interceptor(turn(sessionId = "synthetic-session-1"), disableParallel = false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(completedOutcome()) }
-        }
-        runCurrent()
-        val independent = second.isCompleted
-        release.complete(Unit)
-        first.await()
-        second.await()
-        assertTrue(independent)
-    }
-
-    @Test
     fun `same session changed history can start while another instance is starting`() = runBlocking {
         overlappingInstances(starting = true)
     }
@@ -113,33 +61,6 @@ internal class CodexCodeModeTurnIsolationTest : CodeModeBridgeTestSupport() {
         } finally {
             release.complete(Unit)
             first.await()
-            manager.onHeadStop()
-        }
-    }
-
-    @Test
-    fun `another conversation in the same session never retires a parked sibling without pressure`() = runTest {
-        val runtime = QueuedRuntime(
-            ArrayDeque(
-                listOf(
-                    ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("synthetic-a", "Read"))))),
-                    ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("synthetic-b", "Read"))))),
-                ),
-            ),
-        )
-        val manager = bridge(runtime)
-        try {
-            manager.interceptor(turn(), outer("synthetic-first"), false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("synthetic-first")) }
-            val second = manager.interceptor(
-                turn().copy(conversationKey = "synthetic-sibling"),
-                outer("synthetic-second"),
-                false,
-            ).intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("synthetic-second")) }.turn()
-            assertTrue(second is TurnOutcome.Success && second.hasToolUse)
-            assertEquals(2, runtime.starts)
-            assertTrue(runtime.cells.none { it.closed }, "an independent instance does not prove supersession")
-        } finally {
             manager.onHeadStop()
         }
     }

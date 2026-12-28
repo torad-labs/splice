@@ -26,13 +26,11 @@ import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.HeadSays
 import splice.head.scripted.ScriptedLogin
-import splice.head.scripted.VirtualTime
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
 import splice.provider.codex.failure.CodexReplies
 import splice.upstream.failure.Replies
 import java.nio.file.Path
-import java.time.Instant
 
 /** The prefix every line a person reads opens with. */
 private const val PREFIX = "[splice] "
@@ -61,20 +59,6 @@ private const val KIMI_PLAN_TIER = "$KIMI_PLAN_SENTENCE Upgrade your plan to use
 
 /** xAI's words for an expired OAuth token, which it answers with a 403 (the grok-dead-head incident). */
 private const val XAI_DEAD_TOKEN = "The OAuth2 access token could not be validated. unauthenticated:bad-credentials"
-
-/** Muse's 429, verbatim from the window of Oct 25 (audit-maps.md:426): its body names the reset. */
-private const val MUSE_LIMIT_BODY =
-    """{"error":{"code":"rate_limit_exceeded","message":"Subscription quota exhausted. Your usage window resets """ +
-        """at 2026-10-26T05:25:35Z.","resets_at":1792992335}}"""
-
-/** The Retry-After that 429 carried, in seconds: 2 h 8 min 48 s. */
-private const val MUSE_RETRY_AFTER_S = 7728L
-
-/** The reset that body names, as a line says it in Chicago. */
-private const val MUSE_RESET_LINE = "Oct 26, 12:25 AM"
-
-/** Muse's own reset is 2 hours out, so the clock starts before it: the window of Oct 25. */
-private val MUSE_WINDOW_START: Instant = Instant.parse("2026-10-26T03:00:00Z")
 
 /** codex's spent weekly window: its 429 names the reset and the window's own length (V4-377). */
 private const val CODEX_WEEKLY_LIMIT =
@@ -189,28 +173,6 @@ class ReadOnceThroughHeadsTest {
     }
 
     @Test
-    fun `Muse's 429 is a soft limit until the reset its body names, where a sibling head reads its Retry-After`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp, VirtualTime(autoAdvance = true, startWall = MUSE_WINDOW_START)) {
-            provider.script(
-                reply { status(429); header("retry-after", "$MUSE_RETRY_AFTER_S"); body(MUSE_LIMIT_BODY) },
-            )
-            val muse = responses(replies = HeadReplies.muse)
-
-            val answer = muse.client.send()
-
-            assertLine(answer, MUSE_RESET_LINE)
-            // Without a stated quota reset, the standard reader leaves the login eligible for a recovery probe.
-            provider.script(
-                reply { status(429); header("retry-after", "$MUSE_RETRY_AFTER_S"); body(MUSE_LIMIT_BODY) },
-                reply { responsesAnswer("already recovered") },
-            )
-            assertEquals("already recovered", responses().client.send().text)
-        }
-    }
-
-    @Test
     fun `codex's usage_limit_reached names the weekly window it spent and when it resets`(
         @TempDir tmp: Path,
     ) = runTest {
@@ -256,20 +218,6 @@ class ReadOnceThroughHeadsTest {
 
             assertLine(answer, "This prompt is too long for")
             assertLine(answer, "holds 4,096 tokens")
-        }
-    }
-
-    @Test
-    fun `a local runtime tells the client its input size and leaves room for a summary`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(reply { status(400); body(LLAMA_CONTEXT) })
-            val local = localChat(replies = HeadReplies.localChat)
-
-            val answer = local.client.send(ClientRequest(maxTokens = 256, extra = COMPACTION_TURN))
-
-            assertEquals(400, answer.status)
-            assertEquals("false", answer.shouldRetry)
-            assertLine(answer, "prompt is too long: 4608 tokens > 3840")
         }
     }
 

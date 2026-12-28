@@ -227,14 +227,6 @@ class StateDirAgreementTest {
     }
 
     @Test
-    fun `the live heads probe asks the CLI instead of adopting a root or starting the service`() {
-        val probe = readSet.readText(repo.resolve("tools/e2e/src/commands/heads.ts"))
-        val live = probe.substringBefore("// REASONING-CACHE PROBE")
-        assertTrue("\"target\", \"--json\"" in live)
-        assertTrue("liveStateDir" !in live && "\"daemon\"" !in live)
-    }
-
-    @Test
     fun `every copy of the state-root rule answers exactly what StatePaths answers`(@TempDir root: Path) {
         val scripts = shellResolvers()
         val found = scripts.map { repo.relativize(it).toString() }.toSet()

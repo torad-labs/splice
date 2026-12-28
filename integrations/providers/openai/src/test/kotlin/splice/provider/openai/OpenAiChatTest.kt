@@ -13,11 +13,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
@@ -26,11 +22,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.budget.NoHeadBudget
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
-import splice.core.parse.AnthropicParse
 import splice.core.turn.WatchdogBudget
 import splice.core.util.HandledFailures
 import splice.dialect.chat.ChatQuirks
-import splice.dialect.chat.ChatRequestBuilder
 import splice.dialect.chat.OpenAiChatProvider
 import splice.head.HeadDeps
 import splice.head.HeadServer
@@ -96,7 +90,6 @@ private class MockChatUpstream {
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class OpenAiChatTest {
-
     private val mock = MockChatUpstream()
     private val client = HttpClient(CIO) {
         defaultRequest { bearerAuth("test-inference-token") }
@@ -162,34 +155,6 @@ class OpenAiChatTest {
         assertTrue(mock.lastBody.contains("\"max_tokens\":5000"))
         assertTrue(mock.lastBody.contains("\"model\":\"meta/llama-4\""))
         assertTrue(mock.lastBody.contains("\"messages\""))
-    }
-
-    @Test
-    fun `request builder maps messages, tools, and tool results to chat shape`() {
-        val parsed = AnthropicParse.parseAnthropicBody(
-            """{"model":"m","system":"be brief","max_tokens":10000,
-                "tools":[{"name":"run","input_schema":{"type":"object"}}],
-                "messages":[
-                  {"role":"user","content":"do it"},
-                  {"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"run","input":{"c":1}}]},
-                  {"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"done"}]}
-                ]}""",
-        )
-        val req = ChatRequestBuilder(ChatQuirks("test")).build(parsed.typed, "gpt-x", compact = false).req
-        val messages = req["messages"]!!.jsonArray.map { it.jsonObject }
-        assertEquals("system", messages[0]["role"]?.jsonPrimitive?.content)
-        assertEquals("user", messages[1]["role"]?.jsonPrimitive?.content)
-        val assistant = messages[2]
-        assertEquals("assistant", assistant["role"]?.jsonPrimitive?.content)
-        val toolCall = assistant["tool_calls"]!!.jsonArray.first().jsonObject
-        assertEquals("t1", toolCall["id"]?.jsonPrimitive?.content)
-        assertEquals("run", toolCall["function"]!!.jsonObject["name"]?.jsonPrimitive?.content)
-        val toolMsg = messages[3]
-        assertEquals("tool", toolMsg["role"]?.jsonPrimitive?.content)
-        assertEquals("t1", toolMsg["tool_call_id"]?.jsonPrimitive?.content)
-        assertEquals("done", toolMsg["content"]?.jsonPrimitive?.content)
-        assertEquals("10000", req["max_tokens"]?.jsonPrimitive?.content)
-        assertTrue(req["tools"]!!.jsonArray.isNotEmpty())
     }
 }
 

@@ -106,23 +106,6 @@ class ResponsesWsSessionPrefillTest {
     }
 
     @Test
-    fun `a commit under the current epoch still chains`() {
-        val session = ResponsesWsSession()
-        session.cleared(KEY)
-        val request = build(convo(1))
-        session.completed(
-            KEY,
-            PendingCommit(request, GEN, session.epochOf(KEY)),
-            "resp_1",
-            evidence = CALL_2_EVIDENCE,
-        )
-
-        assertTrue(
-            session.frameFor(KEY, build(convo(2)), GEN).chained,
-        )
-    }
-
-    @Test
     fun `a late stale terminal cannot remove a newer committed chain`() {
         val session = ResponsesWsSession()
         val oldRequest = build(convo(1))

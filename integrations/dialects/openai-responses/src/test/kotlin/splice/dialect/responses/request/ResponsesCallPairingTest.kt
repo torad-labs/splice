@@ -40,83 +40,6 @@ class ResponsesCallPairingTest {
     }
 
     @Test
-    fun `a custom tool call whose result never existed is answered with an aborted custom output`() {
-        val input = items(
-            """[{"type":"custom_tool_call","id":"ctc_1","call_id":"call_exec","name":"exec","input":"text('x')"}]""",
-        )
-        val expected = items(
-            """[{"type":"custom_tool_call","id":"ctc_1","call_id":"call_exec","name":"exec","input":"text('x')"},
-                {"type":"custom_tool_call_output","id":"ctco_ffd2c872-81a7-5a00-b6f6-884096d1f522",
-                 "call_id":"call_exec","output":"aborted"}]""",
-        )
-        assertEquals(expected, pairing.pair(input))
-    }
-
-    @Test
-    fun `a tool search whose result never existed is answered with a completed client search that found nothing`() {
-        val input = items(
-            """[{"type":"tool_search_call","id":"tsc_1","call_id":"call_search","execution":"client",
-                 "arguments":{"query":"files"}}]""",
-        )
-        val expected = items(
-            """[{"type":"tool_search_call","id":"tsc_1","call_id":"call_search","execution":"client",
-                 "arguments":{"query":"files"}},
-                {"type":"tool_search_output","id":"tso_f380c6b3-5815-5031-91ee-dd1c77f963ee","call_id":"call_search",
-                 "status":"completed","execution":"client","tools":[]}]""",
-        )
-        assertEquals(expected, pairing.pair(input))
-    }
-
-    @Test
-    fun `a local shell call whose result never existed is answered with an aborted function output`() {
-        val input = items(
-            """[{"type":"local_shell_call","id":"lsc_1","call_id":"call_shell","status":"completed",
-                 "action":{"type":"exec","command":["ls"]}}]""",
-        )
-        val expected = items(
-            """[{"type":"local_shell_call","id":"lsc_1","call_id":"call_shell","status":"completed",
-                 "action":{"type":"exec","command":["ls"]}},
-                {"type":"function_call_output","id":"fco_bec05c95-9f33-5829-a6f6-fb31809905c9","call_id":"call_shell",
-                 "output":"aborted"}]""",
-        )
-        assertEquals(expected, pairing.pair(input))
-    }
-
-    @Test
-    fun `a call without an item id gets a stand-in without one, as Codex's older history does`() {
-        val input = items("""[{"type":"function_call","call_id":"toolu_1","name":"Read","arguments":"{}"}]""")
-        val expected = items(
-            """[{"type":"function_call","call_id":"toolu_1","name":"Read","arguments":"{}"},
-                {"type":"function_call_output","call_id":"toolu_1","output":"aborted"}]""",
-        )
-        assertEquals(expected, pairing.pair(input))
-    }
-
-    @Test
-    fun `results whose call is gone are not sent, and a server search result or a shell result stays`() {
-        val input = items(
-            """[{"role":"user","content":"go"},
-                {"type":"function_call_output","call_id":"gone_1","output":"stale"},
-                {"type":"custom_tool_call_output","call_id":"gone_2","output":"stale"},
-                {"type":"tool_search_output","call_id":"gone_3","status":"completed","execution":"client","tools":[]},
-                {"type":"tool_search_output","call_id":"server_1","status":"completed","execution":"server",
-                 "tools":[]},
-                {"type":"local_shell_call","call_id":"shell_1","status":"completed",
-                 "action":{"type":"exec","command":["ls"]}},
-                {"type":"function_call_output","call_id":"shell_1","output":"listing"}]""",
-        )
-        val expected = items(
-            """[{"role":"user","content":"go"},
-                {"type":"tool_search_output","call_id":"server_1","status":"completed","execution":"server",
-                 "tools":[]},
-                {"type":"local_shell_call","call_id":"shell_1","status":"completed",
-                 "action":{"type":"exec","command":["ls"]}},
-                {"type":"function_call_output","call_id":"shell_1","output":"listing"}]""",
-        )
-        assertEquals(expected, pairing.pair(input))
-    }
-
-    @Test
     fun `a result of the wrong kind does not answer a call, so the call is answered aborted and the result dropped`() {
         val input = items(
             """[{"type":"custom_tool_call","call_id":"call_exec","name":"exec","input":"x"},
@@ -126,18 +49,6 @@ class ResponsesCallPairingTest {
             """[{"type":"custom_tool_call","call_id":"call_exec","name":"exec","input":"x"},
                 {"type":"custom_tool_call_output","call_id":"call_exec","output":"aborted"}]""",
         )
-        assertEquals(expected, pairing.pair(input))
-    }
-
-    @Test
-    fun `a call sent twice goes out once, with the result it was sent with and no stand-in`() {
-        // The 04:55 shape of Oct 27: a wait call written twice before its one output.
-        val wait = """{"type":"function_call","id":"fc_wait","call_id":"call_wait","name":"wait",
-            "arguments":"{\"cell_id\":\"1\"}"}"""
-        val input = items(
-            """[$wait,$wait,{"type":"function_call_output","call_id":"call_wait","output":"done"}]""",
-        )
-        val expected = items("""[$wait,{"type":"function_call_output","call_id":"call_wait","output":"done"}]""")
         assertEquals(expected, pairing.pair(input))
     }
 

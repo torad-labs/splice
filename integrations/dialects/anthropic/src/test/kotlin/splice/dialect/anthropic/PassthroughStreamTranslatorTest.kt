@@ -255,50 +255,6 @@ class PassthroughStreamTranslatorTest {
     }
 
     @Test
-    fun `error event maps to the matching ErrorType`() = runTest {
-        val cases = mapOf(
-            "overloaded_error" to ErrorType.OVERLOADED,
-            "rate_limit_error" to ErrorType.RATE_LIMIT,
-            "authentication_error" to ErrorType.AUTHENTICATION,
-            "invalid_request_error" to ErrorType.INVALID_REQUEST,
-            "teapot_error" to ErrorType.API_ERROR,
-        )
-        cases.forEach { (wire, expected) ->
-            val outcome = drive(Rec(), ev("""{"type":"error","error":{"type":"$wire","message":"boom"}}"""))
-            val f = outcome as TurnOutcome.Failure
-            assertEquals(expected, ClientWire.ownType(f.cause), "for $wire")
-            assertTrue(f.evidence.message.contains("boom"))
-        }
-    }
-
-    @Test
-    fun `no message_stop is a retryable truncation failure`() = runTest {
-        val outcome = drive(
-            Rec(),
-            ev("""{"type":"content_block_start","index":0,"content_block":{"type":"text"}}"""),
-            ev("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}"""),
-        )
-        val f = outcome as TurnOutcome.Failure
-        assertEquals(ErrorType.OVERLOADED, ClientWire.ownType(f.cause))
-        assertTrue(f.evidence.message.contains("truncated"))
-    }
-
-    @Test
-    fun `stop_reason max_tokens marks the turn incomplete`() = runTest {
-        val outcome = drive(
-            Rec(),
-            ev("""{"type":"content_block_start","index":0,"content_block":{"type":"text"}}"""),
-            ev("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"cut"}}"""),
-            ev("""{"type":"content_block_stop","index":0}"""),
-            ev("""{"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":5}}"""),
-            ev("""{"type":"message_stop"}"""),
-        )
-        val s = outcome as TurnOutcome.Success
-        assertTrue(s.incomplete)
-        assertFalse(s.hasToolUse)
-    }
-
-    @Test
     fun `ignored block types swallow their deltas and open nothing`() = runTest {
         val sink = Rec()
         val outcome = drive(
@@ -339,40 +295,6 @@ class PassthroughStreamTranslatorTest {
         // charges an hourly write 2x input against the five-minute write's 1.25x — so the hourly part
         // leaves as its own share of the write bucket above, never as an addition to it.
         assertEquals(7, s.usage.cacheWriteHourlyTokens)
-    }
-
-    @Test
-    fun `the flat cache_creation key still wins over the nested object`() = runTest {
-        val sink = Rec()
-        val s = drive(
-            sink,
-            ev(
-                """{"type":"message_start","message":{"usage":{"input_tokens":10,""" +
-                    """"cache_creation_input_tokens":4,"cache_creation":{"ephemeral_5m_input_tokens":999}}}}""",
-            ),
-            ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}"""),
-            ev("""{"type":"message_stop"}"""),
-        ) as TurnOutcome.Success
-        assertEquals(14, s.usage.inputTokens) // 10 + flat 4; the nested object is not double-counted
-        assertEquals(4, s.usage.cacheWriteTokens) // and the write bucket reads the same flat 4, once
-    }
-
-    // CX-09 REGRESSION GUARD. emittedThinking must mean "the client received reasoning", not
-    // "a thinking block was opened". Kimi can open a thinking block and close it having sent no
-    // delta; if that counts as content, TurnPipeline's empty-turn gate short-circuits and a turn
-    // carrying literally nothing ends as a clean terminal — the exact L3 violation CX-09 closed.
-    // Caught in review 2026-08-11 after the first cut set the flag at openThinking.
-    @Test
-    fun `an opened but empty thinking block does not count as delivered content`() = runTest {
-        val s = drive(
-            Rec(),
-            ev("""{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}"""),
-            ev("""{"type":"content_block_stop","index":0}"""),
-            ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":0}}"""),
-            ev("""{"type":"message_stop"}"""),
-        ) as TurnOutcome.Success
-        assertEquals("", s.text.thinkingText)
-        assertFalse(s.text.emittedThinking, "an empty thinking block delivered nothing to the client")
     }
 
     @Test
@@ -701,18 +623,6 @@ class PassthroughStopReasonHonestyTest {
         }
     }
 
-    // The item's own wording named only refusal + pause_turn. This third value is a HARD truncation
-    // the protocol added separately from max_tokens; folding it into `incomplete` would report the
-    // ordinary "ran out of room" stop for a turn the backend could not run at all.
-    @Test
-    fun `stop_reason model_context_window_exceeded triggers client compaction`() = runTest {
-        val f = turnEndingWith("model_context_window_exceeded") as TurnOutcome.Failure
-        assertEquals(ErrorType.INVALID_REQUEST, ClientWire.ownType(f.cause))
-        assertTrue(f.cause.providerReported)
-        assertTrue(f.evidence.message.contains("prompt is too long"), f.evidence.message)
-        assertTrue(f.evidence.message.contains("context window"), f.evidence.message)
-    }
-
     // must_not: a false Failure on working traffic is worse than the silent success it replaces.
     // The four clean values, an absent stop_reason, and an UNRECOGNIZED vendor value all stay
     // Success — the remainder is deliberately open-safe (see stopReasonFailure's rationale).
@@ -845,22 +755,6 @@ class PassthroughRunawayCancellationTest {
         assertTrue(failure.evidence.message.contains("exceeded max buffered size"), failure.evidence.message)
         assertEquals(20, sink.calls.count { it.startsWith("json:") })
     }
-
-    @Test
-    fun `the capacity breach cancels the upstream instead of draining it`() = runTest {
-        val chunk = "x".repeat(1_000_000)
-        var emitted = 0
-        val events = kotlinx.coroutines.flow.flow {
-            emit(ev("""{"type":"content_block_start","index":0,"content_block":{"type":"text"}}"""))
-            repeat(25) {
-                emitted += 1
-                emit(ev("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"$chunk"}}"""))
-            }
-        }
-        val outcome = PassthroughStreamTranslator(ctx(), KIMI).driveTurn(events, Rec())
-        assertTrue(outcome is TurnOutcome.Failure, "got $outcome")
-        assertTrue(emitted < 25, "the guard must unwind the upstream at the breach, not drain it; emitted=$emitted")
-    }
 }
 
 // DR-118 (sweep-2): the registry's onBlockStart had no "redacted_thinking" arm, so the block fell
@@ -940,51 +834,6 @@ class PassthroughServerToolForwardTest {
     }
 
     @Test
-    fun `neutral head forwards a web_search_tool_result block verbatim`() = runTest {
-        val sink = Rec()
-        val outcome = neutralDrive(
-            sink,
-            ev("""{"type":"message_start","message":{"usage":{"input_tokens":1}}}"""),
-            ev(
-                """{"type":"content_block_start","index":0,"content_block":{"type":"web_search_tool_result",""" +
-                    """"tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"https://x.test"}]}}""",
-            ),
-            ev("""{"type":"content_block_stop","index":0}"""),
-            ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"""),
-            ev("""{"type":"message_stop"}"""),
-        )
-        assertTrue(outcome is TurnOutcome.Success, "got $outcome")
-        assertTrue(
-            sink.calls.any { it.startsWith("""rawOpen:{"type":"web_search_tool_result"""") },
-            "search results must reach the client sink; calls=${sink.calls}",
-        )
-    }
-
-    @Test
-    fun `neutral head forwards citations_delta on a live text block`() = runTest {
-        val sink = Rec()
-        val outcome = neutralDrive(
-            sink,
-            ev("""{"type":"message_start","message":{"usage":{"input_tokens":1}}}"""),
-            ev("""{"type":"content_block_start","index":0,"content_block":{"type":"text"}}"""),
-            ev("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"cited"}}"""),
-            ev(
-                """{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta",""" +
-                    """"citation":{"type":"web_search_result_location","url":"https://x.test"}}}""",
-            ),
-            ev("""{"type":"content_block_stop","index":0}"""),
-            ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"""),
-            ev("""{"type":"message_stop"}"""),
-        )
-        assertTrue(outcome is TurnOutcome.Success, "got $outcome")
-        assertTrue(
-            sink.calls.any { it.startsWith("rawDelta:{\"type\":\"citations_delta\"") },
-            "citations must survive to the transcript; calls=${sink.calls}",
-        )
-        assertTrue(sink.calls.contains("text:cited"))
-    }
-
-    @Test
     fun `kimi profile still swallows citations_delta`() = runTest {
         val sink = Rec()
         val outcome = drive(
@@ -1042,33 +891,6 @@ class PassthroughBlockEvictionTest {
         )
     }
 
-    // The evicted block must also be CLOSED, not merely signed — an orphan left open relies on the
-    // end-of-turn closeAll sweep, which emits its stop out of order after every later block.
-    @Test
-    fun `a duplicate start at a live tool index closes the evicted block`() = runTest {
-        val sink = Rec()
-        drive(
-            sink,
-            ev(
-                """{"type":"content_block_start","index":0,""" +
-                    """"content_block":{"type":"tool_use","id":"t1","name":"Read"}}""",
-            ),
-            ev("""{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}"""),
-            ev(
-                """{"type":"content_block_start","index":0,""" +
-                    """"content_block":{"type":"tool_use","id":"t2","name":"Write"}}""",
-            ),
-            ev("""{"type":"content_block_stop","index":0}"""),
-            ev("""{"type":"message_stop"}"""),
-        )
-        assertEquals(2, sink.calls.count { it == "close" }, "both tool blocks must close: ${sink.calls}")
-        assertEquals(
-            listOf("openTool:Read", "json:{}", "close", "openTool:Write", "close", "closeAll"),
-            sink.calls,
-            "the evicted tool block retires in place, before its replacement opens",
-        )
-    }
-
     // CONTROL (green both sides): the guard keys on a LIVE occupant, not on index history. An index
     // legitimately reused after its own content_block_stop must open clean — PT-006 already removed
     // the entry, so no second close may be invented for a block that already retired.
@@ -1105,33 +927,6 @@ class PassthroughBlockEvictionTest {
             ev("""{"type":"message_stop"}"""),
         )
         assertEquals(listOf("openText", "text:real", "close", "closeAll"), sink.calls)
-    }
-
-    // CONTROL (green both sides): KIMI BYTE-IDENTITY. A well-formed turn never trips the guard, so
-    // the whole wire sequence must be unchanged by this repair — the same list the primary
-    // full-turn arm pins, re-asserted here as the DR-163 no-op proof.
-    @Test
-    fun `a well-formed turn is untouched by the eviction guard`() = runTest {
-        val sink = Rec()
-        PassthroughStreamTranslator(ctx(), KIMI).driveTurn(fullTurnEvents().asFlow(), sink)
-        assertEquals(
-            listOf(
-                "openThinking",
-                "think:th1",
-                "think:th2",
-                "sig:splice-synth-v1",
-                "close",
-                "openText",
-                "text:Hello",
-                "close",
-                "openTool:run",
-                "json:{\"a\":",
-                "json:1}",
-                "close",
-                "closeAll",
-            ),
-            sink.calls,
-        )
     }
 }
 

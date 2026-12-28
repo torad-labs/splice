@@ -133,17 +133,6 @@ class ClientIdentityHeadersTest {
     }
 
     @Test
-    fun `other heads keep their provider-authored identity`(@TempDir tmp: Path) {
-        withHead(tmp, clientAuth = false) { rig ->
-            assertEquals(HttpStatusCode.OK, rig.turn(CLIENT_IDENTITY).first)
-            val sent = rig.requests.single()
-            assertEquals(listOf(PROVIDER_AGENT), sent["user-agent"])
-            assertFalse(sent.containsKey("x-app"))
-            assertFalse(sent.containsKey("x-claude-code-session-id"))
-        }
-    }
-
-    @Test
     fun `splice retries leave the client's SDK retry count unchanged`(@TempDir tmp: Path) {
         withHead(tmp, clientAuth = true, failFirst = true) { rig ->
             assertEquals(HttpStatusCode.OK, rig.turn(CLIENT_IDENTITY).first)

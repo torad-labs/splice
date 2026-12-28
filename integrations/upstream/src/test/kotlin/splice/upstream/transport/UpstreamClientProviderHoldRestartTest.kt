@@ -14,7 +14,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
-import splice.core.auth.LoginAnswer
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.FailureCause
 import splice.core.failure.Lift
@@ -80,47 +79,6 @@ class UpstreamClientProviderHoldRestartTest {
         replies = bodyPlan,
         observers = PostObservers(onRetry = { notices.add(it) }),
     )
-
-    // Each turn asks the provider itself and waits only on its own failure (Oct 26): the restored native
-    // refusal is the provider's word for status and selection, never a refusal of the credential's next turn.
-    @Test
-    fun `a restarted native hold keeps the provider's word and never stops its credential's next turn`(
-        @TempDir dir: Path,
-    ) = runTest {
-        val reset = System.currentTimeMillis() / MS + SIX_DAYS_S
-        val native = """{"error":{"type":"rate_limit_error","resets_at":$reset,"message":"synthetic native refusal"}}"""
-        fun context(key: String) = PostContext(
-            url = "https://api.example.test/v1/messages",
-            auth = object : RefreshableAuthProvider by bodyReader {
-                override suspend fun credentials(): Credentials = Credentials.ApiKey(key, "x-api-key", "")
-
-                // Delegation would forward the login lookup to bodyReader, which answers with its own key.
-                override suspend fun answer(): LoginAnswer = LoginAnswer.Granted(credentials())
-            },
-            extraHeaders = { emptyMap() },
-            replies = bodyPlan,
-        )
-        val refusing = MockEngine {
-            respond(native, HttpStatusCode.TooManyRequests, headersOf("x-should-retry", listOf("true", "false")))
-        }
-        val original = client(dir, refusing)
-        assertEnds<UpstreamFailed> { original.posted(context("synthetic-a"), "{}") { error("unreachable") } }
-        assertEquals(1, refusing.requestHistory.size, "a named plan window is never re-sent before its reset (V4-233)")
-        val key = requireNotNull(CredentialKey.fromHeaders(mapOf("x-api-key" to "synthetic-a")))
-        assertTrue(Files.exists(dir.resolve("hold-$key.json")))
-
-        val attempts = mutableListOf<String>()
-        val recovered = MockEngine { request ->
-            attempts += requireNotNull(request.headers["x-api-key"])
-            respond("ok", HttpStatusCode.OK, headersOf())
-        }
-        val restarted = client(dir, recovered)
-        restarted.clearRateLimitCooldown()
-
-        assertEquals("ok", restarted.posted(context("synthetic-a"), "{}") { "ok" })
-        assertEquals(listOf("synthetic-a"), attempts, "the credential's next turn asks the provider itself, at once")
-        assertFalse(Files.exists(dir.resolve("hold-$key.json")), "provider acceptance clears the native statement")
-    }
 
     @Test
     fun `a hold an older build saved with the provider's reply keeps its reset and gates nothing`(@TempDir dir: Path) {

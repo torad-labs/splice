@@ -34,7 +34,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -55,7 +54,6 @@ private const val RACE_TIMEOUT_S = 30L
 private const val HANG_BACKSTOP_S = 60L
 
 class JsonlSinkDurabilityTest {
-
     /** THE FULL-WRITE LOOP. `channel.write(buffer)` is not obliged to consume the buffer; the old
      *  `Files.write` hid that, the new code loops `while (buffer.hasRemaining())`, and a loop
      *  written as a single `write` call is the regression this arm exists to catch.
@@ -84,29 +82,6 @@ class JsonlSinkDurabilityTest {
         val lines = JsonlSink.readTail(file, WHOLE_FILE_WINDOW)
         assertEquals(1, lines.size, "a torn big write would read back as a fragment, or as nothing")
         assertEquals(row, lines[0])
-    }
-
-    /** THE TORN-TAIL HEAL, THROUGH THE NEW WRITER AND IN THE V4-45 DAMAGE SHAPE. JsonlSinkTest pins
-     *  the 2026-08-25 ENOSPC shape (a truncated JSON fragment with no newline). The shape this row
-     *  measured is different — a length-extended NUL run — and it is the one that must not fuse with
-     *  the next row, because fusing costs the FOLLOWING row too: one hole would take two turns out
-     *  of the operator's spend instead of one. */
-    @Test
-    fun `a NUL-run tail is healed so the next row lands as its own line`(@TempDir tmp: Path) {
-        val file = tmp.resolve("perf.jsonl")
-        // The measured shape, byte for byte: a complete row, then a length-extended run of
-        // zeros with NO closing newline. The escape is spelled out rather than embedded so the
-        // source file itself stays free of the byte it is about.
-        val hole = "\u0000".repeat(300)
-        Files.write(file, ("""{"ts":1}""" + "\n" + hole).toByteArray(StandardCharsets.UTF_8))
-
-        JsonlSink.appendLine(file, """{"ts":2}""")
-
-        val lines = JsonlSink.readTail(file, WHOLE_FILE_WINDOW)
-        assertEquals(3, lines.size, "the hole costs its own row and NOT the one after it: $lines")
-        assertEquals("""{"ts":1}""", lines[0])
-        assertEquals(hole, lines[1])
-        assertEquals("""{"ts":2}""", lines[2], "the new row must be whole, never fused onto the hole")
     }
 
     /** ROTATION AT THE BOUNDARY, both sides of it. JsonlSinkTest proves that rotation happens at

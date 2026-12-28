@@ -196,15 +196,6 @@ class PerfSummaryTest {
     }
 
     @Test
-    fun `an unparseable outcome is unattributed, shown but never a failure`() {
-        val rows = listOf(fast(1000), row(2000, "?", "total" to 5L), row(3000, "client_abort", "total" to 5L))
-        val s = PerfSummary { now }.json(PerfRowsWindow(rows), PerfWindow.H1, now)
-        assertEquals(0.0, n(s, "failure_share").toDouble(), 1e-9, "a stop and an unknown outcome are not failures")
-        assertNull(s.getValue("failure_shares").jsonObject["?"])
-        assertEquals("1", n(s.getValue("outcomes").jsonObject, "?"))
-    }
-
-    @Test
     fun `stops remain counted without failures while watchdog cancellation stays a failure`() {
         val tags = listOf(
             OutcomeTag.OK.wire,

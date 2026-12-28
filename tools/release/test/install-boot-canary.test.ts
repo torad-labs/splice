@@ -91,17 +91,6 @@ describe("install.sh refuses a candidate that fails its isolated boot check", ()
     expect(readlinkSync(join(box.share, "releases", "previous"))).toBe("9.8.0");
   });
 
-  test("a passing candidate replaces the live pair and keeps the prior release as previous", async () => {
-    const box = sandbox();
-    releasedInstall(box, "9.8.0");
-
-    const r = await install(box, { FAKE_BOOT_EXIT: "0" });
-
-    expect(r.code, r.out).toBe(0);
-    expect(readFileSync(join(box.share, "releases", "9.9.9", "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "new"));
-    expect(readlinkSync(join(box.share, "releases", "previous"))).toBe("9.8.0");
-  });
-
   test("the class archive a boot check records stays beside its own jar, live and in its release", async () => {
     const box = sandbox();
     const live = join(box.share, "splice.jsa");

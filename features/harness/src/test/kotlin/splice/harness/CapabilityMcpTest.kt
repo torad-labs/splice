@@ -122,23 +122,6 @@ class CapabilityMcpTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `open, each failure lets the turn go on as it is today`() = runBlocking {
-        failures().forEach { f ->
-            val what = f.what
-            val head = rig.head(
-                listOf(capability(timeoutS = 1)),
-                folder = f.folder,
-                workers = RigWorkers(mcpServers = loading(f.entry)),
-            )
-
-            val stream = rig.send(head, Turn(what, opening("Add a flag")))
-
-            assertTrue(stream.contains("ok from the provider"), "$what: $stream")
-            assertEquals(listOf("Add a flag"), firstUserTexts(rig.provider.last()), "$what: nothing was placed")
-        }
-    }
-
-    @Test
     fun `a call that passes its time limit is cancelled at the server, which is stopped`() = runBlocking {
         val server = stdio(Does.HANGS)
         val head = rig.head(

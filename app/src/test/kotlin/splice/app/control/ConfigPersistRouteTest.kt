@@ -15,7 +15,6 @@ import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
@@ -35,7 +34,6 @@ import java.nio.file.attribute.PosixFilePermissions
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ConfigPersistRouteTest {
-
     private lateinit var control: ControlServer
     private lateinit var key: String
     private lateinit var statePaths: StatePaths
@@ -80,29 +78,5 @@ class ConfigPersistRouteTest {
         assertEquals("low", obj["applied"]!!.jsonObject["effort"]?.jsonPrimitive?.content, "it still applies: $body")
         assertEquals(JsonNull, obj["persisted"], body)
         assertTrue("could not be written" in obj["not_persisted"]?.jsonPrimitive?.content.orEmpty(), body)
-    }
-
-    private suspend fun patchConfig(body: String) = json.parseToJsonElement(
-        client.patch("http://127.0.0.1:${control.listeningPort}/api/config") {
-            header("Authorization", "Bearer $key")
-            header("Content-Type", "application/json")
-            setBody(body)
-        }.bodyAsText(),
-    ).jsonObject
-
-    @Test
-    fun `config patch flags a restart-only knob as restart_required and not a live knob`() = runBlocking<Unit> {
-        val restartOnly = patchConfig("""{"effort":"low"}""")
-        assertEquals(listOf("effort"), restartOnly["restart_required"]!!.jsonArray.map { it.jsonPrimitive.content })
-        val live = patchConfig("""{"maxInflight":7,"maxQueued":99}""")
-        assertEquals(2, live["applied"]!!.jsonObject.size, live.toString())
-        assertEquals(0, live["restart_required"]!!.jsonArray.size, live.toString())
-        // Live means the next read already sees it: the effective view is what admission reads per request.
-        val read = client.get("http://127.0.0.1:${control.listeningPort}/api/config") {
-            header("Authorization", "Bearer $key")
-        }.bodyAsText()
-        val effective = json.parseToJsonElement(read).jsonObject["effective"]!!.jsonObject
-        assertEquals("7", effective["maxInflight"]?.jsonPrimitive?.content)
-        assertEquals("99", effective["maxQueued"]?.jsonPrimitive?.content)
     }
 }

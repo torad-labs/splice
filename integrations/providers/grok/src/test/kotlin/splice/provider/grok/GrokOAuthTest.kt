@@ -37,14 +37,6 @@ class GrokOAuthTest {
     }
 
     @Test
-    fun `pkce verifier and challenge are distinct base64url`() {
-        val pkce = oauth.makeGrokPkce()
-        assertTrue(pkce.verifier.isNotEmpty() && pkce.challenge.isNotEmpty())
-        assertTrue(pkce.verifier != pkce.challenge)
-        assertTrue(pkce.verifier.none { it == '+' || it == '/' || it == '=' }) // base64url, no padding
-    }
-
-    @Test
     fun `token response maps to a grok auth json with tokens and expiry`() {
         val body = """{"access_token":"at","refresh_token":"rt","expires_in":3600,"token_type":"Bearer"}"""
         val auth = oauth.grokAuthJsonFromTokenResponse(

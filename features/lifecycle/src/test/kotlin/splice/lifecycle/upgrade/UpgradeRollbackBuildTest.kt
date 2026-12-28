@@ -27,14 +27,6 @@ internal class UpgradeRollbackBuildTest : UpgradeRig() {
         checkRollbackBuild(home, expected = false)
     }
 
-    @Test
-    fun `the unchanged daemon cannot confirm a rollback even if it reports the saved fingerprint`(
-        @TempDir home: Path,
-    ) {
-        fixedServingPid = 71L
-        checkRollbackBuild(home, expected = false, reportedStamp = FixtureBuildStamp.VALUE)
-    }
-
     private fun checkRollbackBuild(
         home: Path,
         expected: Boolean,

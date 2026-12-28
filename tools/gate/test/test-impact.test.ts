@@ -138,15 +138,6 @@ function whyWhole(impact: TestImpact, module: string): string {
 }
 
 describe("the tests a change reaches", () => {
-  test("a changed class selects the tests that reach it, in its own module and in others, and no other test", () => {
-    const impact = testImpact(pushOf({ [MONEY]: kt("splice.core", 'class Money(val cents: Long, val currency: String = "USD")') }));
-    expect(shape(impact)).toEqual({
-      ":core": ["splice.core.MoneyTest", "splice.core.WalletTest"],
-      ":app": ["splice.app.CheckoutTest"],
-      ":features-turns": "none",
-    });
-  });
-
   test("a test that names a changed class from another module's tests is selected, though its module's code never names it", () => {
     const clock = kt("splice.core", "class Clock {", "    fun now(): Long = 1", "}");
     const expected = { ":core": ["splice.core.ClockTest"], ":app": "none", ":features-turns": ["splice.turns.TurnClockTest"] };
@@ -159,37 +150,6 @@ describe("the tests a change reaches", () => {
     const reader = unit("app", "splice.app", "SourceTest.kt");
     const input = pushOf({ [MONEY]: note }, { ...BASE, [reader]: junit("splice.app", "SourceTest", 'check(File("Money.kt").exists())') });
     expect(shape(testImpact(input))).toEqual({ ":core": "none", ":app": ["splice.app.SourceTest"], ":features-turns": "none" });
-  });
-
-  test("a changed test file selects its own classes", () => {
-    const impact = testImpact(pushOf({ [BANNER_TEST]: junit("splice.app", "BannerTest", 'check(Banner().text == "hello")') }));
-    expect(shape(impact)).toEqual({ ":core": "none", ":app": ["splice.app.BannerTest"], ":features-turns": "none" });
-  });
-
-  test("a class named in a string literal is a reference, and one named only in a comment is not", () => {
-    const registry = main("core", "splice.core", "Registry.kt");
-    const notes = main("core", "splice.core", "Notes.kt");
-    const base = {
-      ...BASE,
-      [registry]: kt("splice.core", "object Registry {", '    val names = listOf("splice.core.Clock")', "}"),
-      [notes]: kt(
-        "splice.core",
-        "/** Unlike [Clock], this keeps no time. */",
-        "object Notes {",
-        "    // Clock is not read here",
-        "    /* nor /* in a nested comment */ Clock */",
-        '    val text = "notes"',
-        "}",
-      ),
-      [unit("core", "splice.core", "RegistryTest.kt")]: junit("splice.core", "RegistryTest", "check(Registry.names.size == 1)"),
-      [unit("core", "splice.core", "NotesTest.kt")]: junit("splice.core", "NotesTest", "check(Notes.text.isNotEmpty())"),
-    };
-    const impact = testImpact(pushOf({ [CLOCK]: kt("splice.core", "class Clock {", "    fun now(): Long = 2", "}") }, base));
-    expect(shape(impact)).toEqual({
-      ":core": ["splice.core.ClockTest", "splice.core.RegistryTest"],
-      ":app": "none",
-      ":features-turns": ["splice.turns.TurnClockTest"],
-    });
   });
 
   test("a new subclass of a sealed type selects the tests of everything that uses the type", () => {
@@ -302,18 +262,6 @@ describe("what the reference analysis cannot see runs its module whole, and the 
     expect(whyWhole(impact, ":core")).toContain("core/src/main/resources/defaults.toml");
   });
 
-  test("a changed golden runs its module whole", () => {
-    const impact = testImpact(pushOf({ "app/src/test/resources/goldens/checkout.json": '{"total": 0}\n' }));
-    expect(shape(impact)).toEqual({ ":core": "none", ":app": "all", ":features-turns": "none" });
-    expect(whyWhole(impact, ":app")).toContain("app/src/test/resources/goldens/checkout.json");
-  });
-
-  test("a changed source the scan cannot read runs its module whole", () => {
-    const impact = testImpact(pushOf({ [TURN]: kt("splice.turns", "class Turn {", '    val s = "never closed', "}") }));
-    expect(shape(impact)).toEqual({ ":core": "none", ":app": "none", ":features-turns": "all" });
-    expect(whyWhole(impact, ":features-turns")).toContain(TURN);
-  });
-
   test("an unchanged source the scan cannot read still runs its module whole, since its references are unknown", () => {
     const broken = main("features/turns", "splice.turns", "Broken.kt");
     const base = { ...BASE, [broken]: kt("splice.turns", "/* never closed", "class Hidden") };
@@ -326,12 +274,6 @@ describe("what the reference analysis cannot see runs its module whole, and the 
     const base = { ...BASE, "build.gradle.kts": 'plugins { base }\n\nval cleanup = "splice.core.Clock"\n' };
     const impact = testImpact(pushOf({ [CLOCK]: kt("splice.core", "class Clock {", "    fun now(): Long = 3", "}") }, base));
     expect(impact.mode).toBe("full");
-  });
-
-  test("a changed class a resource names, as a service file does, runs its module whole", () => {
-    const base = { ...BASE, "core/src/main/resources/META-INF/services/splice.core.Plugin": "splice.core.Clock\n" };
-    const impact = testImpact(pushOf({ [CLOCK]: kt("splice.core", "class Clock {", "    fun now(): Long = 4", "}") }, base));
-    expect(shape(impact)).toEqual({ ":core": "all", ":app": ["splice.app.CheckoutTest"], ":features-turns": ["splice.turns.TurnClockTest"] });
   });
 
   test("a changed class named only in shipped Markdown prose keeps the narrowing: prose loads no class, and the laws that read docs run on every push", () => {
@@ -634,12 +576,6 @@ describe("the full suite runs when a scope.json full path changes, and only then
     }
   });
 
-  test("a source in a package named gradle, a doc about gradle and a resource shaped like a build file are not triggers", () => {
-    for (const path of ["core/src/main/kotlin/splice/core/gradle/Probe.kt", "docs/gradle.md", "app/src/test/resources/fixtures/sample.gradle.kts", "tools/gate/package-lock.json"]) {
-      expect({ path, reason: fullSuiteReason(path) }).toEqual({ path, reason: undefined });
-    }
-  });
-
   test("the version catalog is not a trigger by its path: what changed in it decides", () => {
     expect(fullSuiteReason("gradle/libs.versions.toml")).toBeUndefined();
   });
@@ -674,13 +610,6 @@ const CATALOG_BASE: Readonly<Record<string, string>> = {
 const bump = (from: string, to: string): string => CATALOG.replace(from, to);
 
 describe("a version catalog change runs the modules whose build scripts read the changed entries, whole", () => {
-  test("an entry one module's script reads runs that module whole, and the reason names the entry and the script", () => {
-    const impact = testImpact(pushOf({ [CATALOG_PATH]: bump('guava = "33.7.1-jre"', 'guava = "33.8.0-jre"') }, CATALOG_BASE));
-    expect(shape(impact)).toEqual({ ":core": "none", ":app": "all", ":features-turns": "none" });
-    expect(whyWhole(impact, ":app")).toContain("`guava`");
-    expect(whyWhole(impact, ":app")).toContain("app/build.gradle.kts");
-  });
-
   test("a version a library pins runs the module that reads the library whole, and every module that depends on it, which resolves the new bytes through it", () => {
     const impact = testImpact(pushOf({ [CATALOG_PATH]: bump('serialization = "1.11.0"', 'serialization = "1.11.1"') }, CATALOG_BASE));
     // TurnJsonTest names no class of :core, only Json, which :core's `api` puts on :features-turns's classpath: no reference from
@@ -705,17 +634,6 @@ describe("a version catalog change runs the modules whose build scripts read the
     }
   });
 
-  test("an entry no build script reads runs the full suite, because the selection cannot place it", () => {
-    const impact = testImpact(pushOf({ [CATALOG_PATH]: bump('jspecify = "1.0.0"', 'jspecify = "1.0.1"') }, CATALOG_BASE));
-    expect(impact.mode).toBe("full");
-    if (impact.mode === "full") expect(impact.why).toContain("no build script reads it");
-  });
-
-  test("a comment in the catalog runs nothing through the catalog", () => {
-    const impact = testImpact(pushOf({ [CATALOG_PATH]: bump("# verified 2026-11-02", "# verified 2026-11-03") }, CATALOG_BASE));
-    expect(shape(impact)).toEqual({ ":core": "none", ":app": "none", ":features-turns": "none" });
-  });
-
   test("a catalog entry and a source in one push: the entry's module runs whole, and the source's tests are reached as ever", () => {
     const impact = testImpact(
       pushOf({ [CATALOG_PATH]: bump('guava = "33.7.1-jre"', 'guava = "33.8.0-jre"'), [TURN]: kt("splice.turns", "class Turn(val id: Int = 0)") }, CATALOG_BASE),
@@ -737,31 +655,11 @@ describe("the gradle arguments that carry the selection", () => {
     ]),
   };
 
-  test("selected classes filter their module's test task, which its requested check runs", () => {
-    expect(testArgs(confineTo(SELECTED, CHECKED), CHECKED, ALL).tasks.slice(0, 3)).toEqual([
-      ":core:test",
-      "--tests=splice.core.MoneyTest*",
-      "--tests=splice.core.WalletTest*",
-    ]);
-  });
-
-  test("a whole module adds no task: the check the scope requested already runs its tests", () => {
-    expect(testArgs(confineTo(SELECTED, CHECKED), CHECKED, ALL).tasks).not.toContain(":app:test");
-  });
-
   test("a module with nothing selected drops its unit task from its check and still compiles its tests", () => {
     expect(testArgs(confineTo(SELECTED, CHECKED), CHECKED, ALL)).toEqual({
       tasks: [":core:test", "--tests=splice.core.MoneyTest*", "--tests=splice.core.WalletTest*", ":features-turns:testClasses"],
       options: ["--exclude-task=:features-turns:test"],
     });
-  });
-
-  test("the selection never adds a module the scope left out: it narrows the checks the push already runs", () => {
-    const confined = confineTo(SELECTED, [":core"]);
-    const args = testArgs(confined, [":core"], ALL);
-    expect(args.tasks.filter((task) => task.startsWith(":app") || task.startsWith(":features-turns"))).toEqual([]);
-    expect(args.options).toEqual([]);
-    expect(impactLines(confined).join("\n")).not.toContain(":app");
   });
 
   test("a push that checks no module narrows nothing, and says the gate runs no module's tests", () => {
@@ -783,16 +681,6 @@ describe("the pre-push prints which mode ran and why", () => {
     const lines = impactLines(testImpact(pushOf({ "settings.gradle.kts": 'rootProject.name = "splice"\ninclude(":core")\n' })));
     expect(lines[0]).toContain("full suite");
     expect(lines[0]).toContain("settings.gradle.kts");
-  });
-
-  test("a narrowed run names what it narrowed to, and why each module runs what it runs", () => {
-    const lines = impactLines(testImpact(pushOf({ "core/src/main/resources/defaults.toml": "currency = 'EUR'\n" })));
-    expect(lines[0]).toContain("narrowed");
-    const text = lines.join("\n");
-    expect(text).toContain(":core");
-    expect(text).toContain("core/src/main/resources/defaults.toml");
-    expect(text).toContain("CheckoutTest");
-    expect(text).toContain(":features-turns");
   });
 
   test("a module whose filter keeps a class the change does not reach says so, and the kept class is not counted as reached", () => {

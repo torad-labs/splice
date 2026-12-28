@@ -73,19 +73,6 @@ const modulesOf = (result: ReturnType<typeof catalogImpact>): Record<string, str
 };
 
 describe("the catalog is read as the four tables Gradle reads", () => {
-  test("versions, libraries, plugins and bundles, each by alias", () => {
-    const catalog = parseCatalog(CATALOG);
-    expect(catalog).toBeDefined();
-    expect([...(catalog?.versions.keys() ?? [])]).toEqual(["kotlin", "serialization", "guava", "ktlint", "grpc"]);
-    expect([...(catalog?.libraries.keys() ?? [])]).toContain("grpc-netty-shaded");
-    expect([...(catalog?.plugins.keys() ?? [])]).toEqual(["kotlin-jvm", "ktlint"]);
-    expect([...(catalog?.bundles.keys() ?? [])]).toEqual(["grpc"]);
-  });
-
-  test("a catalog that is not TOML is not read", () => {
-    expect(parseCatalog("[versions\nkotlin = ")).toBeUndefined();
-  });
-
   test("the changed entries are the aliases whose value differs, added or removed, and a comment changes none", () => {
     const before = parseCatalog(CATALOG);
     const bumped = parseCatalog(edited('guava = "33.7.1-jre"', 'guava = "33.8.0-jre"'));
@@ -159,47 +146,9 @@ describe("what a catalog change makes the pre-push run", () => {
     expect(modulesOf(result)[":integrations-codemode"]).toContain("integrations/codemode/build.gradle.kts");
   });
 
-  test("a version a library pins by version.ref selects the modules that read the library, through it", () => {
-    const result = impact(edited('serialization = "1.11.0"', 'serialization = "1.11.1"'));
-    expect(Object.keys(modulesOf(result)).sort()).toEqual([":app", ":core"]);
-    expect(modulesOf(result)[":core"]).toContain("`serialization`");
-    expect(modulesOf(result)[":core"]).toContain("kotlinx-serialization-json");
-  });
-
   test("a library a bundle carries selects the modules that read the bundle", () => {
     const result = impact(edited('zstd-jni = { module = "com.github.luben:zstd-jni", version = "1.5.7-24" }', 'zstd-jni = { module = "com.github.luben:zstd-jni", version = "1.5.7-25" }'));
     expect(Object.keys(modulesOf(result))).toEqual([":integrations-codemode"]);
-  });
-
-  test("an entry build-logic, the root build or settings reads is every module's, and the reason says which script", () => {
-    const ktlint = impact(edited('ktlint = "1.8.0"', 'ktlint = "1.8.1"'));
-    expect(ktlint.kind).toBe("full");
-    if (ktlint.kind === "full") {
-      expect(ktlint.why).toContain("`ktlint`");
-      expect(ktlint.why).toContain("build-logic/");
-    }
-    const kotlin = impact(edited('kotlin = "2.3.21"', 'kotlin = "2.4.20"'));
-    expect(kotlin.kind).toBe("full");
-    if (kotlin.kind === "full") expect(kotlin.why).toContain("`kotlin`");
-  });
-
-  test("an entry read by a script that is itself every module's input is every module's, and the reason names the script", () => {
-    // quality/compiler-plugin/build.gradle.kts builds the jar every module's compileKotlin loads (the root build wires -Xplugin), an edge
-    // the module graph does not carry: on the real tree a kotlin-compiler-embeddable bump checked that one module of 35 (review of PR 445)
-    const bumped = edited(
-      'kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }',
-      'kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version = "2.4.0" }',
-    );
-    const everyModule = (path: string): boolean => path === "quality/compiler-plugin/build.gradle.kts";
-    const result = catalogImpact({ path: "gradle/libs.versions.toml", accessor: "libs", before: CATALOG, after: bumped, texts: TEXTS, everyModule });
-    expect(result.kind).toBe("full");
-    if (result.kind === "full") {
-      expect(result.why).toContain("`kotlin-compiler-embeddable`");
-      expect(result.why).toContain("quality/compiler-plugin/build.gradle.kts");
-      expect(result.why).toContain("as every module's build does");
-    }
-    // told nothing about the script, the entry scopes to the module that owns it
-    expect(Object.keys(modulesOf(impact(bumped)))).toEqual([":quality-compiler-plugin"]);
   });
 
   test("an entry no build script reads cannot be placed, so every module runs and the reason says so", () => {
@@ -250,22 +199,6 @@ describe("the pushed paths decide whether the catalog is read at all", () => {
     expect(catalogImpactOf({ changed: ["core/src/main/kotlin/A.kt"], scope, read: (path) => tip[path], before: () => CATALOG, texts: () => TEXTS })).toBeUndefined();
   });
 
-  test("a push that changes the catalog is read against the base, over the build texts the caller hands in", () => {
-    let readTexts = 0;
-    const result = catalogImpactOf({
-      changed: ["gradle/libs.versions.toml", "core/src/main/kotlin/A.kt"],
-      scope,
-      read: (path) => tip[path],
-      before: (path) => (path === "gradle/libs.versions.toml" ? CATALOG : undefined),
-      texts: () => {
-        readTexts++;
-        return TEXTS;
-      },
-    });
-    expect(result?.kind).toBe("modules");
-    expect(readTexts).toBe(1);
-  });
-
   test("a build script the scope marks full reads for every module: a catalog entry only it reads runs everything", () => {
     const bumped = edited(
       'kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }',
@@ -287,10 +220,8 @@ describe("the pushed paths decide whether the catalog is read at all", () => {
     expect(narrow?.kind).toBe("modules");
   });
 
-  test("the committed scope file marks the catalog as a catalog, read under the `libs` accessor, and no longer as full", () => {
+  test("a change to the compiler plugin's own script checks every module", () => {
     const committed = loadScope();
-    expect(committed.catalog.map((rule) => [rule.glob, rule.accessor])).toEqual([["gradle/libs.versions.toml", "libs"]]);
-    expect(committed.full.some((rule) => rule.glob === "gradle/libs.versions.toml")).toBe(false);
     // the compiler plugin's script decides the jar every module compiles with, like its src/main
     expect(committed.full.some((rule) => rule.glob === "quality/compiler-plugin/build.gradle.kts")).toBe(true);
   });

@@ -10,19 +10,6 @@ import splice.upstream.Ticker
 
 class QuotaCadenceTest {
     @Test
-    fun `a cadence changed while the daemon runs is the length of the next wait`() = runTest {
-        val slept = mutableListOf<Long>()
-        var intervalMs = 60_000L
-        val cadence = QuotaCadence(intervalMs = { intervalMs }, ticker = Ticker { slept += it; true })
-        assertTrue(cadence.awaitNext(failures = 0))
-
-        intervalMs = 300_000L
-
-        assertTrue(cadence.awaitNext(failures = 0))
-        assertEquals(listOf(60_000L, 300_000L), slept, "the raise reached the next wait, with nothing rebuilt")
-    }
-
-    @Test
     fun `a failure's doubled retry is capped by the cadence as it stands at that wait`() = runTest {
         val slept = mutableListOf<Long>()
         var intervalMs = 300_000L

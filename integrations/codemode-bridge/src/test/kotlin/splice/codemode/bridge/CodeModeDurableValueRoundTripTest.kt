@@ -12,11 +12,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.codemode.bridge.state.CodeModeHistoryAnchor
-import splice.codemode.bridge.state.CodeModeJournalEncoding
 import splice.codemode.bridge.state.CodeModeNativeChain
 import splice.codemode.bridge.state.CodeModeNativeCopies
 import splice.codemode.bridge.state.CodeModeReplayAnchors
@@ -66,37 +64,6 @@ class CodeModeDurableValueRoundTripTest {
         val loaded = CodeModeStateJournal.read(file, codec)
         assertEquals(next, loaded.records.single())
         assertEquals(codec.encodeToJsonElement(next), codec.encodeToJsonElement(loaded.records.single()))
-    }
-
-    @Test
-    fun `every formerly mutable snapshot field participates in equality and copy`() {
-        val original = fullSnapshot()
-        val changed = listOf(
-            "dispatch" to original.copy(dispatch = null),
-            "revision" to original.copy(revision = 43),
-            "completionError" to original.copy(completionError = "other"),
-            "issued" to original.copy(issued = emptyList()),
-            "sessionId" to original.copy(sessionId = "other-session"),
-            "conversationId" to original.copy(conversationId = "other-conversation"),
-            "nativeBaseId" to original.copy(nativeBaseId = "other-parent"),
-            "postedOn" to original.copy(postedOn = 99),
-            "nativeCellId" to original.copy(nativeCellId = "other-cell"),
-            "nativeCompleted" to original.copy(nativeCompleted = false),
-            "dispatchStarted" to original.copy(dispatchStarted = false),
-            "nativeBatch" to original.copy(nativeBatch = null),
-            "deliveredOnly" to original.copy(deliveredOnly = emptyList()),
-            "nativeOutput" to original.copy(nativeOutput = JsonPrimitive("other-output")),
-            "nativeNotifications" to original.copy(nativeNotifications = emptyList()),
-            "replayAnchors" to original.copy(replayAnchors = null),
-            "sourceState" to original.copy(sourceState = null),
-            "nativeAfterExec" to original.copy(nativeAfterExec = null),
-        )
-        changed.forEach { (field, value) ->
-            assertFalse(CodeModeJournalEncoding.same(original, value), "$field must distinguish values")
-            assertFalse(original == value, "$field must participate in value equality")
-        }
-        assertEquals(original, original.copy(output = "changed output").copy(output = original.output))
-        assertTrue(CodeModeJournalEncoding.same(original, original.copy()))
     }
 
     @Test

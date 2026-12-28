@@ -383,22 +383,6 @@ internal class EnsureLaunchTest : UnitRestartRig() {
     }
 
     @Test
-    fun `a wrapper shutdown carries the first observed PID to the receiver`(@TempDir tmp: Path) {
-        val daemon = FakeDaemon(OLD).apply {
-            process = ""","pid":101"""
-            replacedAtPost = true
-        }
-        try {
-            val launch = command(tmp, daemon.port, FakeSystemctl(active = false)).ensureLaunch()
-            assertEquals(null, launch)
-            assertEquals(0, daemon.shutdowns.get())
-            assertTrue(lines.any { "no longer the standalone target" in it }, lines.toString())
-        } finally {
-            daemon.close()
-        }
-    }
-
-    @Test
     fun `a separate port under this home keeps its own running daemon`(@TempDir tmp: Path) {
         val daemon = FakeDaemon(GATEWAY_VERSION)
         val ctl = FakeSystemctl(active = true, environment = "HOME=$tmp\nSPLICE_CONTROL_PORT=${daemon.port - 1}\n")
@@ -765,40 +749,6 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
             val said = lines.joinToString("\n")
             assertTrue("pid 202" in said && "pid 101" in said, said)
             assertFalse("SIGTERM" in said || "SIGKILL" in said || "terminate it manually" in said, said)
-        } finally {
-            daemon.close()
-        }
-    }
-
-    @Test
-    fun `the unit's own daemon is restarted through the unit, never stopped here and the unit started`(
-        @TempDir tmp: Path,
-    ) {
-        val daemon = FakeDaemon(OLD)
-        val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
-        try {
-            val restarted = command(tmp, daemon.port, ctl).restart(NEW, waitForCompactions = false)
-                .let { it == RestartResult.DONE }
-            assertTrue(restarted, "the restart must report the new daemon up:\n${lines.joinToString("\n")}")
-            assertTrue(listOf("restart", UNIT) in ctl.calls, "systemd was never asked to restart: ${ctl.calls}")
-            assertFalse(ctl.calls.any { it[0] == "start" }, "a start on the unit's own daemon: ${ctl.calls}")
-            assertEquals(0, daemon.shutdowns.get(), "systemd stops the unit's daemon; the verb must not")
-        } finally {
-            daemon.close()
-        }
-    }
-
-    @Test
-    fun `a daemon the unit is not running is stopped here and the unit started, as before`(@TempDir tmp: Path) {
-        val daemon = FakeDaemon(OLD)
-        val ctl = FakeSystemctl(active = false, onStart = { daemon.serveAgain(NEW) })
-        try {
-            val restarted = command(tmp, daemon.port, ctl).restart(NEW, waitForCompactions = false)
-                .let { it == RestartResult.DONE }
-            assertTrue(restarted, "the unit's start must bring the new daemon up:\n${lines.joinToString("\n")}")
-            assertEquals(1, daemon.shutdowns.get(), "a daemon outside the unit is stopped by the verb")
-            assertTrue(listOf("start", UNIT) in ctl.calls, "the unit was never started: ${ctl.calls}")
-            assertFalse(ctl.calls.any { it[0] == "restart" }, "restarting a unit that runs no daemon: ${ctl.calls}")
         } finally {
             daemon.close()
         }

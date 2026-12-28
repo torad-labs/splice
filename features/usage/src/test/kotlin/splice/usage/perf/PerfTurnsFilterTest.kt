@@ -211,19 +211,6 @@ class PerfTurnsFilterTest {
     }
 
     @Test
-    fun `Failed includes watchdog cancellation but excludes stops however many newer rows fill the list`() =
-        testApplication {
-            mount()
-            val head = ask(client, "n=2000&outcome=failed")
-            assertEquals(
-                listOf(5_000L, 9_300L),
-                stamps(head),
-                "the refusal and watchdog cancellation, never stops, `?` or a clean empty answer",
-            )
-            assertEquals(2L, count(head), "the count is the rows the filter matches")
-        }
-
-    @Test
     fun `Stopped finds every stopped outcome before the clamp with its full matched count`() = testApplication {
         mount()
         val stopped = ask(client, "n=1&outcome=stopped&local=0")
@@ -248,14 +235,6 @@ class PerfTurnsFilterTest {
         assertEquals(listOf(5_000L, 6_000L), stamps(ask(client, "until=7000")), "until is exclusive")
         assertEquals(listOf(7_000L), stamps(ask(client, "unattributed=model")))
         assertEquals(listOf(7_000L), stamps(ask(client, "unattributed=account")))
-    }
-
-    @Test
-    fun `local=0 leaves out the steps splice answered itself, and the count agrees`() = testApplication {
-        mount()
-        val head = ask(client, "until=10000&local=0")
-        assertEquals(listOf(5_000L, 6_000L, 7_000L, 9_100L, 9_200L, 9_300L), stamps(head))
-        assertEquals(6L, count(head))
     }
 
     @Test

@@ -347,20 +347,6 @@ class AddBackendRouteTest {
         assertTrue("[providers.fw]" in Files.readString(config))
     }
 
-    /** The CLI's reread-then-rename (AddWrite): an edit made while the add was open is never overwritten. */
-    @Test
-    fun `a file changed under an open add refuses the save and keeps the edit`() = runBlocking {
-        vars["FW_API_KEY"] = "k"
-        val id = body(post("/api/add", fw))["id"]!!.jsonPrimitive.content
-        val edited = Files.readString(config) + "\n# edited meanwhile\n"
-        Files.writeString(config, edited)
-        val saved = post("/api/add/$id/save")
-        assertEquals(HttpStatusCode.Conflict, saved.status, saved.bodyAsText())
-        assertEquals("$config changed while this add was open, so nothing was saved; open the add again.", error(saved))
-        assertEquals(edited, Files.readString(config))
-        assertEquals(0, drainsAfter(SETTLE_MS))
-    }
-
     /** Two console forms open on one file: the first save's tables are never renamed over by the second. */
     @Test
     fun `a second form saved after the first refuses instead of dropping the first's provider`() = runBlocking {

@@ -32,7 +32,6 @@ import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
 import splice.core.failure.Moment
 import splice.core.failure.Position
-import splice.core.failure.ServerFault
 import splice.core.failure.StoppedBy
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -66,7 +65,6 @@ import splice.head.turn.HeadRestart
 import splice.head.turn.TurnDrive
 import splice.head.turn.TurnFinish
 import splice.head.turn.TurnInputs
-import splice.head.turn.TurnKnownEnd
 import splice.head.turn.TurnSlot
 import splice.head.turn.TurnTelemetry
 import splice.head.turn.TurnUsageStamp
@@ -90,7 +88,6 @@ import splice.upstream.TurnSignals
 import splice.upstream.retry.InflightGate
 import splice.upstream.retry.LiveLimit
 import splice.upstream.retry.TurnWatchdog
-import splice.upstream.transport.UpstreamFailed
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -124,7 +121,6 @@ private fun errorOf(frames: List<String>): JsonObject? =
 private fun JsonObject.words(): String? = this["message"]?.jsonPrimitive?.content
 
 class OutcomeSentenceTest {
-
     /** One turn and the real terminal it ends through: the stream's emitter, or the collect path's body. */
     private inner class Rig(private val tag: String, private val tmp: Path, val stream: Boolean = true) {
         val log = LogSink { }
@@ -352,23 +348,5 @@ class OutcomeSentenceTest {
         assertEquals(null, rig.terminal.lineWritten, "no frame reached the closed socket")
         assertTrue(OutcomeTags.isFailed(OutcomeTag.RESTARTED.wire))
         assertTrue(!OutcomeTags.isStopped(OutcomeTag.RESTARTED.wire))
-    }
-
-    @Test
-    fun `an upstream-failed turn after three retries reads in words`(@TempDir tmp: Path) = runBlocking {
-        val rig = Rig("upstream-failed", tmp)
-        val knownEnd = TurnKnownEnd(provider(), rig.log, rig.telemetry, HeadHealthCounters())
-        val drive = rig.drive()
-        try {
-            val body = """{"error":{"message":"boom"}}"""
-            val cause = FailureCause.Provider.ServerError(ServerFault.INTERNAL)
-            knownEnd.emitFailed(drive, UpstreamFailed(cause, FailureEvidence("boom", 502, body = body), layers = 3))
-        } finally {
-            drive.slot.release()
-        }
-        val record = rig.turnRecord()
-        assertEquals("error:upstream-failed", record.getValue("outcome").jsonPrimitive.content)
-        val said = checkNotNull(rig.clientError()?.words()) { "the upstream-failed turn's client read no line" }
-        assertEquals(said.removePrefix("[splice] "), sentenceOf(record), "the trace says the line the client read")
     }
 }

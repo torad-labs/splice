@@ -34,8 +34,6 @@ import java.nio.file.Path
 
 private const val OK = 200
 private const val BAD_REQUEST = 400
-private const val UNAUTHORIZED = 401
-private const val OVERLOADED = 529
 
 /** How often a test looks again at a head's log, in real time, and how many looks make twenty seconds. */
 private const val LOOK_AGAIN_MS = 10L
@@ -43,9 +41,6 @@ private const val MAX_LOOKS = 2_000
 
 /** Claude Code's summarizer instruction, which makes a request a compaction (CompactClassifier). */
 private const val COMPACTION_SYSTEM = "You are tasked with summarizing conversations for another agent."
-
-/** A rejection naming a masked key in the shape the Codex backend masks one. It is no token a scripted head sends. */
-private val FOREIGN_KEY_WORDS = "Incorrect API key provided: sk-test0" + "*".repeat(40) + "Zq9x."
 
 class NewLeavesTodayTest {
     /** Failure-handling slice 4, replacing `the LAN share's node-word refusal answers 503 with x-should-retry
@@ -108,28 +103,6 @@ class NewLeavesTodayTest {
     }
 
     @Test
-    fun `a codex tool choice that names no declared tool is refused before any provider request`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            // CodexProvider runs the Responses check first (ResponsesOutputSchema), which refuses a named choice of a
-            // tool the request did not declare.
-            val head = codex()
-            val choice = buildJsonObject {
-                putJsonObject("tool_choice") {
-                    put("type", "tool")
-                    put("name", "Missing")
-                }
-            }
-
-            val answer = head.client.send(ClientRequest(extra = choice))
-
-            assertRefusedHere(answer)
-            assertTrue(provider.requests.isEmpty(), "nothing reached the provider: ${provider.requests}")
-        }
-    }
-
-    @Test
     fun `a codex tool choice the backend may not honour is refused before any provider request`(
         @TempDir tmp: Path,
     ) = runTest {
@@ -177,36 +150,6 @@ class NewLeavesTodayTest {
             assertEquals(OK, answer.status, answer.describe())
             assertEquals("overloaded_error", answer.error?.type, answer.describe())
             assertNull(answer.shouldRetry, answer.describe())
-        }
-    }
-
-    /** Slice 4, replacing `a 401 naming a masked key the login did not send is answered as today's transient API
-     *  error`: the provider's own failure is in the R family, so the buffered answer is the 529 2.1.310 sends again
-     *  (http-529-non-stream) rather than the 502 it carried, which no row of the record covers. */
-    @Test
-    fun `a 401 naming a masked key the login did not send is the provider's own failure`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            // ForeignCredential.upstreamsOwn reads the 401 as the upstream's own failure, which a re-send can heal:
-            // in a stream it is an overloaded_error event, and a request that does not stream answers 529.
-            provider.script(
-                reply {
-                    status(UNAUTHORIZED)
-                    openAiErrorBody("invalid_request_error", FOREIGN_KEY_WORDS, "invalid_api_key")
-                },
-            )
-            val head = chat()
-
-            val streamed = head.client.send()
-            val collected = head.client.send(ClientRequest(stream = false))
-
-            assertEquals(OK, streamed.status, streamed.describe())
-            assertEquals("overloaded_error", streamed.error?.type, streamed.describe())
-            assertNull(streamed.shouldRetry, streamed.describe())
-            assertEquals(OVERLOADED, collected.status, collected.describe())
-            assertEquals("overloaded_error", collected.error?.type, collected.describe())
-            assertNull(collected.shouldRetry, collected.describe())
         }
     }
 

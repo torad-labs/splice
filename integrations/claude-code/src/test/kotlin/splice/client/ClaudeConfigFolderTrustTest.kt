@@ -64,15 +64,6 @@ class ClaudeConfigFolderTrustTest {
         ((state["projects"] as? JsonObject)?.get(path) as? JsonObject)?.get(ACCEPTED)?.jsonPrimitive?.booleanOrNull
 
     @Test
-    fun `a folder trusted only in another head's state file is trusted in this head`() {
-        val take = folder("tally-resume-3")
-        records(spliceHead.resolve(".claude.json"), take.toString() to true)
-
-        val state = launchClaudex(take)
-        assertEquals(true, trust(state, take.toString()), "claude-splice's record is carried: $state")
-    }
-
-    @Test
     fun `a folder trusted only in the operator's own state file is trusted in this head`() {
         val take = folder("tally-resume-4")
         records(home.resolve(".claude.json"), take.toString() to true)

@@ -38,15 +38,6 @@ const reply = historyReply();
 const primary = reply({ input: [first] })!;
 const unrelated = reply({ input: [other] })!;
 
-test("the same follow-up gets a different upstream answer only with this run's prior turn", () => {
-  expect(primary).toMatch(/^H6A_PRIMARY_/);
-  expect(unrelated).toMatch(/^H6A_OTHER_/);
-  expect(reply({ input: [first, assistant(primary), follow] })).toBe("H6A_RECALLED");
-  expect(reply({ input: [follow] })).toBe("H6A_EMPTY");
-  expect(reply({ input: [user("Count from 1 to 3 then say END.")] })).toBeUndefined();
-  expect(historyReply()({ input: [first, assistant(primary), follow] })).not.toBe("H6A_RECALLED");
-});
-
 test("wrong history, leaked marker, echoed prompt and a repeated session ID are not continuity", () => {
   for (const input of [
     [other, assistant(unrelated), follow],

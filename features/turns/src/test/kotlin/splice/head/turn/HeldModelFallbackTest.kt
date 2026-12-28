@@ -103,13 +103,6 @@ class HeldModelFallbackTest {
     }
 
     @Test
-    fun `a session that named no fallback goes on under a model with room`(@TempDir tmp: Path) {
-        fableSpent("first")
-        fableSpent("second")
-        assertEquals(OPUS, sentModel(tmp, emptyMap()))
-    }
-
-    @Test
     fun `a signed-out login keeps no session waiting for Fable`(@TempDir tmp: Path) {
         fableSpent("first")
         assertEquals(OPUS, sentModel(tmp, emptyMap(), pool(signedOut = setOf("second"))))

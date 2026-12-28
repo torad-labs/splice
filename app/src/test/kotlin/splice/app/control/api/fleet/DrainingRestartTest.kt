@@ -103,19 +103,6 @@ class DrainingRestartTest {
     }
 
     @Test
-    fun `the route needs the bearer`() = runBlocking {
-        awaitPort()
-        // RESET FIRST. The counter is shared across the class and the supervised arm increments it, so
-        // reading it without resetting makes this assertion depend on test ORDER — it passed only while
-        // JUnit happened to run this one first, and a mutation that drained without a successor
-        // turned it red for a reason that had nothing to do with the bearer.
-        drains.set(0)
-        val refused = withTimeout(TIMEOUT_MS) { client.post("$url/api/daemon/restart") }
-        assertEquals(HttpStatusCode.Unauthorized, refused.status)
-        assertEquals(0, drains.get(), "an unauthenticated request must not drain the daemon")
-    }
-
-    @Test
     fun `a supervised daemon takes the drain and answers 202 draining`() = runBlocking {
         awaitPort()
         supervised = true

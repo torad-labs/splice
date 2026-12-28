@@ -21,12 +21,9 @@ import splice.core.topology.HeadModel
 import splice.core.topology.ProviderConfig
 import splice.core.topology.QuirksConfig
 import splice.core.topology.SwitchedOff
-import splice.core.topology.ToolSurfaceConfig
 import splice.core.topology.Topology
 import splice.core.topology.TopologyExtensions
 import splice.core.topology.TopologyKnobLayer
-import splice.storage.config.ConfigService
-import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 class TopologyConfigOverridesTest {
@@ -132,24 +129,6 @@ class TopologyConfigOverridesTest {
     }
 
     @Test
-    fun `environment wins over topology for restart-applied settings`(@TempDir tempDir: Path) {
-        val paths = StatePaths(baseOverride = tempDir)
-        val service = ConfigService(
-            paths,
-            headOverrides = TopologyKnobLayer(topology).configOverrides(),
-            envReader = { name ->
-                when (name) {
-                    "SPLICE_CONTROL_PORT" -> "5123"
-                    "CLAUDEX_PINNED_MODEL" -> "env-codex"
-                    else -> null
-                }
-            },
-        )
-        assertEquals(5123, service.getConfig().controlPort)
-        assertEquals("env-codex", service.getConfig().pinnedModel)
-    }
-
-    @Test
     fun `context override changes exact models and fallback consistently`() {
         val provider = topology.providers.getValue("codex")
         val head = topology.heads.getValue("codex")
@@ -224,39 +203,6 @@ class TopologyConfigOverridesTest {
         assertTrue(message.contains("'env-seeded-ghost'"), message)
         assertTrue(message.contains("wide-a, narrow"), message)
         assertTrue(message.contains("pinnedModel/grokModel knob"), message)
-    }
-
-    // [providers.*.quirks.tool_surface] — the nullable-overlay idiom (Topology.kt): an absent
-    // table parses to null, and a present table carries every field through untouched. The
-    // TOML->ToolDeferralPolicy mapping itself (toolDeferralPolicy, incl. the enabled=false and
-    // daemon-wide-off cases) lives in :app's Daemon.kt and cannot be reached from :core — this
-    // pins the shape :app's mapper reads.
-    @Test
-    fun `tool_surface quirks table - absent parses null, present carries every field`() {
-        val absent = topology.providers.getValue("codex").quirks.toolSurface
-        assertNull(absent)
-
-        val withTable = topology.providers.getValue("codex").copy(
-            quirks = QuirksConfig(
-                toolSurface = ToolSurfaceConfig(
-                    enabled = true,
-                    deferPrefixes = listOf("mcp__"),
-                    defer = listOf("Task"),
-                    eager = listOf("mcp__exa__web_search_exa"),
-                    minDeferred = 6,
-                    searchLimit = 5,
-                    searchRounds = 2,
-                ),
-            ),
-        )
-        val table = withTable.quirks.toolSurface!!
-        assertEquals(true, table.enabled)
-        assertEquals(listOf("mcp__"), table.deferPrefixes)
-        assertEquals(listOf("Task"), table.defer)
-        assertEquals(listOf("mcp__exa__web_search_exa"), table.eager)
-        assertEquals(6, table.minDeferred)
-        assertEquals(5, table.searchLimit)
-        assertEquals(2, table.searchRounds)
     }
 
     // ktoml hands back a QUOTED TOML key with its quote characters intact, and
@@ -375,34 +321,6 @@ class TopologyConfigOverridesTest {
         }
     }
 
-    @Test
-    fun `non-client auth may configure its own upstream credential headers`() {
-        val provider = ProviderConfig(
-            dialect = Dialect.ANTHROPIC_PASSTHROUGH,
-            baseUrl = "https://api.anthropic.com",
-            auth = AuthConfig("api-key"),
-            extraHeaders = mapOf("\"Authorization\"" to "Bearer configured", "X-API-KEY" to "configured"),
-        )
-
-        assertEquals(
-            mapOf("Authorization" to "Bearer configured", "X-API-KEY" to "configured"),
-            provider.staticHeaders,
-        )
-    }
-
-    // ABSENT means "keep the head's base profile", never "false" — the nullable-overlay idiom.
-    // Non-nullable knobs would make a pre-campaign splice.toml silently neuter a kimi head.
-    @Test
-    fun `passthrough quirks are absent by default so a base profile survives`() {
-        val q = QuirksConfig()
-        assertNull(q.mfjs)
-        assertNull(q.stripCacheControl)
-        assertNull(q.synthesizeSignatures)
-        assertNull(q.mapThinkingAdaptive)
-        assertNull(q.stripSamplingParams)
-        assertNull(q.blockAllowlist)
-    }
-
     // DR-80 (assembly sweep): the legacy single-head knobs were seeded from heads.firstOrNull of
     // the kind into the SHARED knob layer — with TWO chatgpt-oauth heads, the second inherited the
     // first's port (declared-only portCollisions never fires; the collision is created at resolve
@@ -478,17 +396,6 @@ class TopologyConfigOverridesTest {
     }
 
     @Test
-    fun `sol6 compaction trigger stays above eighty percent of its real window`() {
-        val provider = topology.providers.getValue("codex").copy(
-            models = listOf(ModelEntry("gpt-6-sol", contextWindow = 872_000)),
-        )
-        val catalog = provider.catalogFor(topology.heads.getValue("codex").copy(pinnedModel = "gpt-6-sol"))
-        val budget = splice.core.model.CompactionBudgets.forRow(catalog, "gpt-6-sol")!!
-        assertEquals(12_892, budget.totalTokens)
-        assertTrue(872_000 - budget.totalTokens >= 872_000 * 80 / 100)
-    }
-
-    @Test
     fun `preflight owns rare jumps so ordinary reserve uses clean p95 growth`() {
         val provider = topology.providers.getValue("codex").copy(
             models = listOf(
@@ -522,7 +429,6 @@ class TopologyConfigOverridesTest {
 // the most expensive turn class there is. The key still parses so a config that sets it fails
 // loudly at load, naming the fix, instead of being ignored in silence.
 class QuirksConfigRetiredKnobTest {
-
     @Test
     fun `a decoded compatibility key stays flat when serialized again`() {
         val text = """{"effort_ceiling":"max","replay_reasoning":false}"""

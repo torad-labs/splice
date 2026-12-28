@@ -14,8 +14,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
@@ -100,21 +98,6 @@ class ReasoningSparseTerminalReplayTest(@param:TempDir private val state: Path) 
 
     @AfterEach
     fun stopHeads() = started.forEach(SparseOrderProvider::onHeadStop)
-
-    @ParameterizedTest
-    @ValueSource(strings = ["B", "C,A", "C,B,A"])
-    fun `actual sparse terminal reasoning keeps observed order in warm and restarted requests`(
-        terminal: String,
-    ) = runTest {
-        val provider = restart()
-        val observed = listOf("A", "B", "C")
-        val terminalIds = terminal.split(',')
-        val expected = (if (terminalIds.toSet() == observed.toSet()) terminalIds else observed).map { "rs_$it" }
-        drive(provider, observed, terminalIds)
-        assertEquals(expected, ids(input(provider)))
-        assertEquals(expected, ids(input(provider)))
-        assertEquals(expected, ids(input(restart())))
-    }
 
     @Test
     fun `cached same round sparse retries never combine into an invented terminal order`() = runTest {

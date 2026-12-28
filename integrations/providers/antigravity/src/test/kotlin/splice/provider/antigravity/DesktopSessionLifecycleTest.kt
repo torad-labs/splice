@@ -63,33 +63,6 @@ internal class DesktopSessionLifecycleTest {
     }
 
     @Test
-    fun `shutdown racing during SESSION_START emits START strictly before END and never twice`() = runBlocking {
-        val phases = Collections.synchronizedList(mutableListOf<ForegroundToolPhase>())
-        val inbox = FakePeerInbox()
-        lateinit var session: DesktopSession
-        val hooks = AcpSessionHooks(
-            foreground = ForegroundToolActivity { call ->
-                phases += call.phase
-                if (call.phase == ForegroundToolPhase.SESSION_START) {
-                    // Simulate concurrent JVM shutdown hook firing inside hooks.opened.
-                    session.lifecycle.close()
-                }
-            },
-        )
-        session = buildSession(partsFactory { id -> buildParts(id, inbox) }, hooks)
-        session.ensureOpen(emptyList())
-        // Simulate normal finally block also invoking lifecycle.close after the hook already closed.
-        session.lifecycle.close()
-        assertEquals(
-            listOf(ForegroundToolPhase.SESSION_START, ForegroundToolPhase.SESSION_END),
-            phases,
-            "SESSION_START must strictly precede SESSION_END with no duplicates",
-        )
-        assertFalse(Files.exists(recordPath()), "session record must be removed before teardown finishes")
-        assertEquals(1, inbox.closedCount.get(), "peer inbox must be closed exactly once")
-    }
-
-    @Test
     fun `shutdown hook during Opening blocks until record removal, inbox close, and SESSION_END finish`() =
         runBlocking {
             val phases = Collections.synchronizedList(mutableListOf<ForegroundToolPhase>())

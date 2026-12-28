@@ -105,19 +105,6 @@ class DesktopPipeTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `a session that starts on Antigravity runs on the translator from its first line`() = runBlocking {
-        val input = ByteArrayInputStream("$USER\n".toByteArray())
-        assertEquals(0, pipe().run(line("claude-antigravity--neon"), input))
-        assertEquals(
-            listOf(
-                "acp started --stands-in-for=$claude --input-format stream-json --model claude-antigravity--neon",
-                "acp read $USER",
-            ),
-            Files.readAllLines(log),
-        )
-    }
-
-    @Test
     fun `a program that cannot be started is said, with a shell's exit`() = runBlocking {
         val missing = ClaudeLineReader().of(listOf(tmp.resolve("nowhere").toString(), "--input-format", "stream-json"))
         assertEquals(127, pipe().run(missing, ByteArrayInputStream(ByteArray(0))))

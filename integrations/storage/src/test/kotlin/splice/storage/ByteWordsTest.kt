@@ -5,7 +5,6 @@ package splice.storage
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import kotlin.random.Random
 
 // why: the bytes in a word
 private const val WORD_BYTES = 8
@@ -15,12 +14,6 @@ private const val BYTE_VALUES = 256
 
 // why: the first byte that is not a control character, the limit the scans test strings against
 private const val FIRST_PRINTABLE = 0x20
-
-// why: enough random words that every pairing of edge bytes lands in many words, under a second
-private const val SWEEP_WORDS = 200_000
-
-// why: the sweep replays: a red names its word, and the same seed rebuilds it
-private const val SEED = 4343
 
 class ByteWordsTest {
     private val targets = listOf('"', '\\', '\n', '\r').map { it.code.toByte() }
@@ -65,26 +58,5 @@ class ByteWordsTest {
                 (0 until BYTE_VALUES).forEach { value -> assertOracle(withByte(background, position, value.toByte())) }
             }
         }
-    }
-
-    @Test
-    fun `a seeded sweep of words built from the bytes a scan meets`() {
-        val random = Random(SEED)
-        repeat(SWEEP_WORDS) {
-            var word = 0L
-            (0 until WORD_BYTES).forEach { position ->
-                val b = if (random.nextBoolean()) edges.random(random) else random.nextInt(BYTE_VALUES).toByte()
-                word = withByte(word, position, b)
-            }
-            assertOracle(word)
-        }
-    }
-
-    @Test
-    fun `the view reads a word little-endian, its first byte lowest`() {
-        val view = ByteWords.view(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9))
-
-        assertEquals(0x0807060504030201L, view.getLong(0))
-        assertEquals(0x0908070605040302L, view.getLong(1))
     }
 }

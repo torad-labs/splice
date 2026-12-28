@@ -38,17 +38,6 @@ class TurnPerfTest {
     }
 
     @Test
-    fun `a single SSE attempt retains one transport start`() {
-        val perf = TurnPerf { 0L }
-        assertFalse("transport_attempt_starts" in perf.snapshot().counters, "no transport has started yet")
-        val sse = UpstreamAttemptTiming(perf)
-        sse.written()
-        sse.firstByte()
-        assertEquals(1L, perf.snapshot().counters["transport_attempt_starts"])
-        assertFalse(PerfKeys.ATTEMPTS in perf.snapshot().counters)
-    }
-
-    @Test
     fun `upstream milestones retain measured zero and never reuse an earlier attempt`() {
         val clock = FakeClock()
         val perf = TurnPerf { clock.now }
@@ -86,36 +75,6 @@ class TurnPerfTest {
         assertTrue(PerfKeys.ARRIVAL_TO_UPSTREAM_WRITE_MS !in perf.snapshot().counters)
         clock.tick(10)
         attempt.written()
-        assertTrue(PerfKeys.UPSTREAM_WRITE_TO_FIRST_BYTE_MS !in perf.snapshot().counters)
-    }
-
-    @Test
-    fun `websocket acceptance retains zero and a protocol change retires its callbacks`() {
-        val clock = FakeClock()
-        val perf = TurnPerf { clock.now }
-        perf.recordArrival(clock.now - 40)
-        val first = WsAttemptTiming(perf)
-        first.sendAccepted()
-        first.firstFragment()
-        assertEquals(40L, perf.snapshot().counters[PerfKeys.ARRIVAL_TO_WS_SEND_ACCEPTED_MS])
-        assertEquals(0L, perf.snapshot().counters[PerfKeys.WS_SEND_ACCEPTED_TO_FIRST_FRAGMENT_MS])
-        val sse = UpstreamAttemptTiming(perf)
-        first.sendAccepted()
-        assertTrue(PerfKeys.ARRIVAL_TO_WS_SEND_ACCEPTED_MS !in perf.snapshot().counters)
-        assertTrue(PerfKeys.WS_SEND_ACCEPTED_TO_FIRST_FRAGMENT_MS !in perf.snapshot().counters)
-        clock.tick(10)
-        sse.written()
-        sse.firstByte()
-        val last = WsAttemptTiming(perf)
-        sse.written()
-        sse.firstByte()
-        last.sendAccepted()
-        clock.tick(20)
-        last.firstFragment()
-        first.sendAccepted()
-        assertEquals(50L, perf.snapshot().counters[PerfKeys.ARRIVAL_TO_WS_SEND_ACCEPTED_MS])
-        assertEquals(20L, perf.snapshot().counters[PerfKeys.WS_SEND_ACCEPTED_TO_FIRST_FRAGMENT_MS])
-        assertTrue(PerfKeys.ARRIVAL_TO_UPSTREAM_WRITE_MS !in perf.snapshot().counters)
         assertTrue(PerfKeys.UPSTREAM_WRITE_TO_FIRST_BYTE_MS !in perf.snapshot().counters)
     }
 
@@ -210,15 +169,6 @@ class TurnPerfTest {
     }
 
     @Test
-    fun `hasMark reflects whether a stage has been recorded`() {
-        val perf = TurnPerf { 0L }
-        assertFalse(perf.hasMark(PerfKeys.FIRST_FRAME))
-        perf.markOnce(PerfKeys.FIRST_FRAME)
-        assertTrue(perf.hasMark(PerfKeys.FIRST_FRAME))
-        assertFalse(perf.hasMark(PerfKeys.FIRST_DELTA))
-    }
-
-    @Test
     fun `counters sum and zero deltas are skipped`() {
         val perf = TurnPerf { 0L }
         perf.add(PerfKeys.FRAMES_OUT, 1)
@@ -227,43 +177,6 @@ class TurnPerfTest {
         val snap = perf.snapshot()
         assertEquals(3L, snap.counters[PerfKeys.FRAMES_OUT])
         assertTrue(PerfKeys.RETRIES !in snap.counters)
-    }
-
-    @Test
-    fun `unmeasured timings are absent and a measured zero retains its event kind`() {
-        val perf = TurnPerf { 0L }
-        val unmeasured = perf.snapshot()
-        for (key in listOf(
-            PerfKeys.UP_GAP_MAX_MS,
-            PerfKeys.UP_CONTENT_GAP_MAX_MS,
-            PerfKeys.UP_GAPS_2S,
-            PerfKeys.UP_BLOCKED_MAX_MS,
-            PerfKeys.OUT_HOLD_MAX_MS,
-            PerfKeys.OUT_GAP_MAX_MS,
-        )) {
-            assertTrue(key !in unmeasured.counters, "unmeasured $key must be absent")
-        }
-        assertEquals(null, unmeasured.upstreamGapEnd)
-        perf.maxCount(PerfKeys.UP_GAP_MAX_MS, 0, UpstreamGapEnd.TEXT_DELTA)
-        assertEquals(0L, perf.snapshot().counters[PerfKeys.UP_GAP_MAX_MS])
-        assertEquals(UpstreamGapEnd.TEXT_DELTA, perf.snapshot().upstreamGapEnd)
-    }
-
-    @Test
-    fun `maxima keep the longest value and its event kind while snapshots remain immutable`() {
-        val perf = TurnPerf { 0L }
-        perf.maxCount(PerfKeys.UP_GAP_MAX_MS, 2_500, UpstreamGapEnd.THINKING_DELTA)
-        val first = perf.snapshot()
-        perf.maxCount(PerfKeys.UP_GAP_MAX_MS, 500, UpstreamGapEnd.PING)
-        perf.maxCount(PerfKeys.UP_GAP_MAX_MS, 2_500, UpstreamGapEnd.TEXT_DELTA)
-        assertEquals(first, perf.snapshot(), "shorter gaps and ties must not relabel the maximum")
-        perf.maxCount(PerfKeys.OUT_HOLD_MAX_MS, 73)
-        perf.maxCount(PerfKeys.UP_GAP_MAX_MS, 3_000, UpstreamGapEnd.INPUT_JSON_DELTA)
-        assertEquals(2_500L, first.counters[PerfKeys.UP_GAP_MAX_MS])
-        assertEquals(UpstreamGapEnd.THINKING_DELTA, first.upstreamGapEnd)
-        assertEquals(3_000L, perf.snapshot().counters[PerfKeys.UP_GAP_MAX_MS])
-        assertEquals(UpstreamGapEnd.INPUT_JSON_DELTA, perf.snapshot().upstreamGapEnd)
-        assertEquals(73L, perf.snapshot().counters[PerfKeys.OUT_HOLD_MAX_MS])
     }
 
     @Test

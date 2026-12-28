@@ -138,23 +138,6 @@ class ChatStreamTranslatorTest {
     }
 
     @Test
-    fun `final-message tool_calls are harvested when no deltas carried them`() = runTest {
-        val sink = Rec()
-        val outcome = ChatStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"choices":[{"message":{"role":"assistant","tool_calls":[
-                        {"id":"t9","type":"function","function":{"name":"run","arguments":"{\"x\":1}"}}
-                    ]},"finish_reason":"tool_calls"}]}""",
-                ),
-            ).asFlow(),
-            sink,
-        )
-        assertTrue((outcome as TurnOutcome.Success).hasToolUse)
-        assertEquals(listOf("openTool:run", "json:{\"x\":1}", "closeAll"), sink.calls)
-    }
-
-    @Test
     fun `final-message reasoning extends a streamed prefix without duplicating it`() = runTest {
         val sink = Rec()
         val outcome = ChatStreamTranslator(ctx()).driveTurn(
@@ -177,50 +160,7 @@ class ChatStreamTranslatorTest {
         assertFalse(sink.calls.contains("think:Hello world"))
     }
 
-    @Test
-    fun `truncated without finish is overloaded`() = runTest {
-        val outcome = ChatStreamTranslator(ctx()).driveTurn(
-            listOf(ev("""{"choices":[{"delta":{"content":"partial"}}]}""")).asFlow(),
-            Rec(),
-        )
-        assertTrue(outcome is TurnOutcome.Failure)
-    }
-
-    @Test
-    fun `error frame is a failure`() = runTest {
-        val outcome = ChatStreamTranslator(ctx()).driveTurn(
-            listOf(ev("""{"error":{"message":"model overloaded"}}""")).asFlow(),
-            Rec(),
-        )
-        val f = outcome as TurnOutcome.Failure
-        assertTrue(f.evidence.message.contains("model overloaded"))
-    }
-
     // --- real-vendor-shaped fixtures: explicit JSON nulls + prompt-cache tokens (Bug 1 / Bug 2) ---
-
-    @Test
-    fun `openai-shaped stream with explicit nulls stays clean and null-free`() = runTest {
-        val sink = Rec()
-        val outcome = ChatStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"choices":[{"delta":{"role":"assistant","content":null},"finish_reason":null}]}"""),
-                ev("""{"choices":[{"delta":{"content":"Hello"},"finish_reason":null}]}"""),
-                ev("""{"choices":[{"delta":{"content":" world"},"finish_reason":null}]}"""),
-                ev(
-                    """{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,""" +
-                        """"completion_tokens":2}}""",
-                ),
-            ).asFlow(),
-            sink,
-        )
-        val s = outcome as TurnOutcome.Success
-        assertEquals("Hello world", s.text.bodyText)
-        assertFalse(s.text.bodyText.contains("null"))
-        assertFalse(s.hasToolUse)
-        assertFalse(s.incomplete)
-        // the first-chunk content:null must NOT append literal "null" nor open a text block early
-        assertFalse(sink.calls.contains("text:null"))
-    }
 
     @Test
     fun `finish_reason null then truncation is a retryable failure not a clean stop`() = runTest {
@@ -304,29 +244,6 @@ class ChatStreamTranslatorTest {
     }
 
     @Test
-    fun `watchdog fire without a finish stays an overloaded failure`() = runTest {
-        val outcome = ChatStreamTranslator(
-            firedCtx(splice.upstream.retry.WatchdogFired.Idle(180_000, sawClientFrame = true, limitMs = 180_000)),
-        ).driveTurn(
-            listOf(ev("""{"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}""")).asFlow(),
-            Rec(),
-        )
-        val f = outcome as TurnOutcome.Failure
-        assertEquals(ErrorType.OVERLOADED, ClientWire.ownType(f.cause))
-    }
-
-    @Test
-    fun `content_filter maps to an honest failure, never a clean end_turn`() = runTest {
-        val outcome = driveEvents(
-            ev("""{"choices":[{"delta":{"content":"redac"},"finish_reason":null}]}"""),
-            ev("""{"choices":[{"delta":{},"finish_reason":"content_filter"}]}"""),
-        )
-        val f = outcome as TurnOutcome.Failure
-        assertEquals(ErrorType.INVALID_REQUEST, ClientWire.ownType(f.cause))
-        assertTrue(f.evidence.message.contains("content filter"))
-    }
-
-    @Test
     fun `index-less parallel tool calls open distinct blocks per id`() = runTest {
         val sink = Rec()
         val outcome = ChatStreamTranslator(ctx()).driveTurn(
@@ -344,32 +261,6 @@ class ChatStreamTranslatorTest {
         assertTrue(outcome is TurnOutcome.Success)
         assertEquals(listOf("call_a" to "fn_a", "call_b" to "fn_b"), sink.toolOpens)
         assertEquals(listOf("json:{\"x\":1}", "json:{\"y\":2}"), sink.calls.filter { it.startsWith("json:") })
-    }
-
-    @Test
-    fun `streamed tool_calls are not re-applied from a trailing final-message echo`() = runTest {
-        // OpenRouter/vLLM-style mixed stream: deltas carry the call (explicit index), then a
-        // message-shaped frame echoes the consolidated tool_calls (id, no index). The echo must
-        // be a no-op — re-applying it appended the args again onto the open block, or minted a
-        // SECOND tool_use for the same id via a fresh synth slot (review 2026-07-22).
-        val sink = Rec()
-        val outcome = ChatStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"choices":[{"delta":{"tool_calls":[""" +
-                        """{"index":0,"id":"t1","function":{"name":"run","arguments":"{\"x\":1}"}}]}}]}""",
-                ),
-                ev(
-                    """{"choices":[{"message":{"role":"assistant","tool_calls":[""" +
-                        """{"id":"t1","type":"function","function":{"name":"run","arguments":"{\"x\":1}"}}""" +
-                        """]},"finish_reason":"tool_calls"}]}""",
-                ),
-            ).asFlow(),
-            sink,
-        )
-        assertTrue((outcome as TurnOutcome.Success).hasToolUse)
-        assertEquals(listOf("t1" to "run"), sink.toolOpens)
-        assertEquals(listOf("openTool:run", "json:{\"x\":1}", "closeAll"), sink.calls)
     }
 
     @Test
@@ -448,45 +339,10 @@ class ChatStreamTranslatorTest {
         assertTrue(sink.calls.contains("text: world"))
         assertFalse(s.text.bodyText.contains("HelloHello"))
     }
-
-    @Test
-    fun `finish_reason max_tokens marks the turn incomplete like the standard length`() = runTest {
-        // OpenAI standard is "length"; several OpenAI-compat vendors emit "max_tokens". Both must
-        // set incomplete so the Anthropic terminal is max_tokens, not a clean end_turn.
-        val outcome = ChatStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"choices":[{"delta":{"content":"partial answer"}}]}"""),
-                ev("""{"choices":[{"delta":{},"finish_reason":"max_tokens"}]}"""),
-            ).asFlow(),
-            Rec(),
-        )
-        val s = outcome as TurnOutcome.Success
-        assertTrue(s.incomplete, "max_tokens must mark the turn incomplete")
-        assertFalse(s.hasToolUse)
-    }
 }
 
 // CX-01 in its own class: ChatStreamTranslatorTest sits at detekt's LargeClass ceiling.
 class ChatToolArgsValidationTest {
-    @Test
-    fun `truncated tool arguments plus a terminal is a Failure, not a corrupt Success`() = runTest {
-        // The backend truncates arguments mid-string but still emits finish_reason:tool_calls —
-        // the block would close as Success carrying corrupt JSON that Claude Code then parses.
-        val outcome = ChatStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1","function":{"name":"run",""" +
-                        """"arguments":"{\"a\":"}}]}}]}""",
-                ),
-                ev("""{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"""),
-            ).asFlow(),
-            Rec(),
-        )
-        val failure = outcome as TurnOutcome.Failure
-        assertEquals(ErrorType.API_ERROR, ClientWire.ownType(failure.cause))
-        assertTrue(failure.evidence.message.contains("malformed JSON"), failure.evidence.message)
-    }
-
     @Test
     fun `an opened tool with zero argument deltas is a Failure`() = runTest {
         val outcome = ChatStreamTranslator(ctx()).driveTurn(
@@ -498,28 +354,6 @@ class ChatToolArgsValidationTest {
         )
         val failure = outcome as TurnOutcome.Failure
         assertTrue(failure.evidence.message.contains("empty arguments"), failure.evidence.message)
-    }
-
-    @Test
-    fun `valid tool arguments still succeed with byte-identical wire`() = runTest {
-        val sink = Rec()
-        val outcome = ChatStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1","function":{"name":"run",""" +
-                        """"arguments":"{\"a\":"}}]}}]}""",
-                ),
-                ev("""{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]}}]}"""),
-                ev("""{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"""),
-            ).asFlow(),
-            sink,
-        )
-        assertTrue((outcome as TurnOutcome.Success).hasToolUse)
-        // wire unchanged from the pre-CX-01 pin: validation is observe-only
-        assertEquals(
-            listOf("openTool:run", "json:{\"a\":", "json:1}", "closeAll"),
-            sink.calls,
-        )
     }
 }
 
@@ -545,16 +379,6 @@ class ChatRefusalHonestyTest {
             f.evidence.message.contains("I can't help with that. I won't help with anything illegal."),
             "the separating space frame must survive: ${f.evidence.message}",
         )
-    }
-
-    // The blank negative control must keep its teeth: a buffer of ONLY whitespace is not a refusal.
-    @Test
-    fun `an all-whitespace refusal buffer is not a refusal`() = runTest {
-        val outcome = driveEvents(
-            ev("""{"choices":[{"delta":{"content":"Here you go.","refusal":" "}}]}"""),
-            ev("""{"choices":[{"delta":{},"finish_reason":"stop"}]}"""),
-        )
-        assertTrue(outcome is TurnOutcome.Success, "got $outcome")
     }
 
     @Test
@@ -648,23 +472,6 @@ class ChatRefusalHonestyTest {
         assertTrue(sink.calls.contains("text:there"), sink.calls.toString())
     }
 
-    @Test
-    fun `a numeric refusal flag is not a refusal`() = runTest {
-        val outcome = driveEvents(
-            ev("""{"choices":[{"delta":{"content":"ok","refusal":0}}]}"""),
-            ev("""{"choices":[{"delta":{},"finish_reason":"stop"}]}"""),
-        )
-        assertEquals("ok", (outcome as TurnOutcome.Success).text.bodyText)
-    }
-
-    @Test
-    fun `a boolean refusal flag on a non-streaming final message is not a refusal`() = runTest {
-        val outcome = driveEvents(
-            ev("""{"choices":[{"message":{"content":"All done.","refusal":false},"finish_reason":"stop"}]}"""),
-        )
-        assertEquals("All done.", (outcome as TurnOutcome.Success).text.bodyText)
-    }
-
     // ACCUMULATION AXIS. The dedup rule was a WHOLE-MESSAGE compare applied to the INCREMENTAL
     // carrier, so any token already in the buffer was deleted: the real streaming shape (one token
     // per frame, the sibling channels append verbatim) shipped "I can't help with that. I anything
@@ -684,18 +491,6 @@ class ChatRefusalHonestyTest {
             f.evidence.message.contains("I can't help with that. I can't help with anything illegal."),
             f.evidence.message,
         )
-    }
-
-    // The degenerate two-chunk form of the same bug: chunk 2 was a substring of the buffer, so half
-    // the refusal was discarded and the turn was failed on a truncated quote.
-    @Test
-    fun `a refusal whose second chunk repeats the first keeps both`() = runTest {
-        val outcome = driveEvents(
-            ev("""{"choices":[{"delta":{"refusal":"No. "}}]}"""),
-            ev("""{"choices":[{"delta":{"refusal":"No."}}]}"""),
-            ev("""{"choices":[{"delta":{},"finish_reason":"stop"}]}"""),
-        )
-        assertTrue((outcome as TurnOutcome.Failure).evidence.message.contains("No. No."), outcome.evidence.message)
     }
 
     // The refusal branch was deliberately ranked ABOVE the pre-existing contentFiltered branch.

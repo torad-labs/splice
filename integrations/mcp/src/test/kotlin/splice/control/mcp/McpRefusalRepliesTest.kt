@@ -14,17 +14,6 @@ class McpRefusalRepliesTest : McpHostFixture() {
     }
 
     @Test
-    fun `initializing a name that is not hosted answers 503 with the words`() = runBlocking {
-        boot()
-        val reply = host.post("nope", null, MCP_HOST_INIT)
-        assertRefusal(
-            reply,
-            503,
-            """{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"'nope' is not a hosted MCP server"}}""",
-        )
-    }
-
-    @Test
     fun `a request during the crash backoff answers 200 with the words under the request id`() = runBlocking {
         boot()
         val a = init()

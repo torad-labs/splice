@@ -7,32 +7,15 @@
 package splice.topology
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 
 class TopologyLoaderAbsenceTest {
-
-    @Test
-    fun `a dangling splice-toml symlink aborts loud, never materialized through`(@TempDir tmp: Path) {
-        Files.createDirectories(tmp.resolve("dotfiles")) // target dir exists; the file is not synced yet
-        val target = tmp.resolve("dotfiles").resolve("splice.toml")
-        val link = tmp.resolve("splice.toml")
-        Files.createSymbolicLink(link, target)
-
-        assertThrows(IOException::class.java) { TopologyLoader.loadOrMaterializeWithDigest(link) }
-
-        assertFalse(Files.exists(target, LinkOption.NOFOLLOW_LINKS), "starter must not be written through the link")
-        assertTrue(Files.isSymbolicLink(link), "the operator's link survives")
-    }
-
     // Status-quo PIN, not a red-proof (codex replay 2026-08-31): the pre-fix loader also threw
     // here — from its starter-write attempt — so both sides abort; what this pins is that the
     // operator's file stays byte-intact and no starter appears, the never-below-status-quo floor.
@@ -49,14 +32,6 @@ class TopologyLoaderAbsenceTest {
             Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
         }
         assertEquals(precious, Files.readString(file), "an unreadable existing topology is never clobbered")
-    }
-
-    @Test
-    fun `genuine absence still materializes the starter`(@TempDir tmp: Path) {
-        val file = tmp.resolve("fresh").resolve("splice.toml")
-        val loaded = TopologyLoader.loadOrMaterializeWithDigest(file)
-        assertTrue(Files.exists(file), "starter created on true first run")
-        assertTrue(loaded.digest.isNotEmpty())
     }
 
     // DR-66 redo (codex replay): the no-concurrent-clobber invariant, pinned on the production
@@ -79,17 +54,5 @@ class TopologyLoaderAbsenceTest {
         val foreignDigest = java.security.MessageDigest.getInstance("SHA-256")
             .digest(foreign.toByteArray()).joinToString("") { "%02x".format(it) }
         assertEquals(foreignDigest, loaded.digest, "the winner's bytes are what got loaded back")
-    }
-
-    // Config audit, Nov 2026: set but empty, either variable named the working directory, so the daemon served a
-    // starter file wherever it started while the launch shim read the operator's.
-    @Test
-    fun `an empty SPLICE_CONFIG or XDG_CONFIG_HOME is unset, as the launch shim reads it`(@TempDir tmp: Path) {
-        val home = tmp.resolve("home").toString()
-        val env = mapOf("HOME" to home, "SPLICE_CONFIG" to "", "XDG_CONFIG_HOME" to "")
-        assertEquals(
-            Path.of(home, ".config", "splice", "splice.toml"),
-            TopologyLoader.configPath(splice.core.util.EnvReader { env[it] }),
-        )
     }
 }

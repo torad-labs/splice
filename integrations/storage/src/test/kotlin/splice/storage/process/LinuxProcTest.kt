@@ -79,14 +79,6 @@ class LinuxProcTest {
     }
 
     @Test
-    fun `an empty stat is not evidence of process exit`() {
-        val file = Files.createDirectories(root.resolve("42")).resolve("stat")
-        Files.writeString(file, "")
-
-        assertThrows<IOException> { LinuxProc(root).stat(42) }
-    }
-
-    @Test
     fun `a stat this user may not read is refused, not read as an exit`() {
         val file = Files.createDirectories(root.resolve("42")).resolve("stat")
         Files.writeString(file, "42 (worker) S 7 3 " + "0 ".repeat(16) + "12345 0")

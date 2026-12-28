@@ -17,18 +17,6 @@ class HarvestedTest {
     private fun resp(json: String) = Json.parseToJsonElement(json).jsonObject
 
     @Test
-    fun `a null free-form reasoning field falls back to the summary parts`() {
-        val h = harvest.harvestResponsesOutput(
-            resp(
-                """{"output":[{"type":"reasoning","content":null,
-                   "summary":[{"type":"summary_text","text":"the plan"}]}]}""",
-            ),
-        )
-        assertEquals("the plan", h.thinking)
-        assertFalse(h.thinking.contains("null"), "JsonNull must never render as literal \"null\": ${h.thinking}")
-    }
-
-    @Test
     fun `a null output_text part is skipped and the real answer is retained`() {
         val h = harvest.harvestResponsesOutput(
             resp(

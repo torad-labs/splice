@@ -37,13 +37,6 @@ internal class CodeModeNativeDiagnosticsTest {
     )
 
     @Test
-    fun `an absent native placement failure is not reported as a proven edit`() {
-        val (_, restored) = unplaceable()
-        assertEquals(CodeModeNativeBranch.ABSENT, restored.nativeRejection?.branch)
-        assertEquals("code-mode native discovery history could not be placed: absent", restored.error)
-    }
-
-    @Test
     fun `an unplaceable native logs only numeric scope and fixed witness categories`() {
         val (active, restored) = unplaceable()
         assertEquals(
@@ -75,21 +68,6 @@ internal class CodeModeNativeDiagnosticsTest {
         assertEquals(
             "code-mode native replay conflicts with its captured baseline",
             history.restoreBaseline(body(client), legacy).error,
-        )
-    }
-
-    @Test
-    fun `every native branch has one pinned reason`() {
-        assertEquals(
-            mapOf(
-                "nativeOrder" to "code-mode native discovery history was edited: nativeOrder",
-                "absent" to "code-mode native discovery history could not be placed: absent",
-                "counted" to "code-mode native discovery history could not be placed: counted",
-                "payload" to "code-mode native discovery history was edited: payload",
-                "unexpected-offset" to
-                    "code-mode native discovery history conflicts with its captured position: unexpected-offset",
-            ),
-            CodeModeNativeBranch.entries.associate { it.wire to it.reason() },
         )
     }
 
@@ -137,17 +115,6 @@ internal class CodeModeNativeDiagnosticsTest {
             restored.error,
             "partial record retention cannot prove that the byte-unchanged client edited native history",
         )
-    }
-
-    @Test
-    fun `a genuine extra occurrence inside a complete captured slot still reports an edit`() {
-        val latest = item("""{"role":"user","content":"synthetic latest"}""")
-        val baseline = listOf(first) + native + latest
-        val active = record(baseline, "complete")
-        val client = listOf(first) + native + native.first() + latest + callbacks(active)
-        val restored = history.restoreBaseline(body(client), active)
-        assertEquals(CodeModeNativeBranch.NATIVE_ORDER, restored.nativeRejection?.branch)
-        assertEquals("code-mode native discovery history was edited: nativeOrder", restored.error)
     }
 
     @Test

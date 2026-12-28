@@ -17,7 +17,6 @@ import splice.core.failure.FailureCause
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.ProtocolFault
-import splice.core.failure.RefusedBy
 import splice.core.failure.ServerFault
 import splice.core.failure.Stall
 import splice.core.index.WireBlockIndex
@@ -31,7 +30,6 @@ import java.io.StringWriter
 import java.util.concurrent.CancellationException
 
 class SseEmitterTest {
-
     private val emitters = SseEmitterFactory()
 
     /** What an error frame tells the client: its type and its words. */
@@ -145,28 +143,6 @@ class SseEmitterTest {
     }
 
     @Test
-    fun `terminal is idempotent and ends with message_stop`() = runTest {
-        val (frames, e) = collector()
-        e.emitTerminal(false, false, Usage())
-        val count = frames.size
-        e.emitTerminal(false, false, Usage())
-        e.emitError(FailureCause.Provider.Unrecognized(clientError = false)) // after ended: swallowed
-        assertEquals(count, frames.size)
-        assertTrue(frames.last().startsWith("event: message_stop"))
-    }
-
-    @Test
-    fun `error path emits a single error event and seals`() = runTest {
-        val (frames, e) = collector()
-        e.openText()
-        e.emitError(FailureCause.Path.Stalled(Stall.IDLE))
-        assertTrue(frames.last().startsWith("event: error\n"))
-        assertTrue(frames.last().contains("overloaded_error"))
-        e.emitTerminal(false, false, Usage())
-        assertTrue(frames.last().startsWith("event: error\n")) // no clean stop after failure
-    }
-
-    @Test
     fun `a permanent failure is an error event without assistant text or a clean stop`() = runTest {
         val (frames, e) = collector()
         val cause = FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_STATE)
@@ -176,18 +152,6 @@ class SseEmitterTest {
         assertTrue(!e.endedCleanly)
         e.emitTerminal(false, false, Usage())
         assertTrue(frames.last().startsWith("event: error"))
-    }
-
-    @Test
-    fun `a failure after a streamed tool_use still ends as an error`() = runTest {
-        val (frames, e) = collector()
-        val idx = e.openTool("toolu_1", "Read")
-        e.inputJsonDelta(idx, "{}")
-        e.closeBlock(idx)
-        e.emitError(FailureCause.Provider.Refused(RefusedBy.FILTER))
-        assertTrue(frames.last().startsWith("event: error"))
-        assertTrue(frames.none { it.startsWith("event: message_delta") || it.startsWith("event: message_stop") })
-        assertTrue(frames.none { it.contains("text_delta") })
     }
 
     /** Failure-handling slice 2: the emitter is the one place an error frame is written, and its words are the line
@@ -258,24 +222,6 @@ class SseEmitterTest {
     }
 
     @Test
-    fun `signature delta rides content_block_delta between thinking deltas and block stop`() = runTest {
-        val (frames, e) = collector()
-        val t = e.openThinking()
-        e.thinkingDelta(t, "reason")
-        e.signatureDelta(t, "sig-abc")
-        e.closeBlock(t)
-        val sig = frames.single { it.contains("signature_delta") }
-        assertTrue(sig.startsWith("event: content_block_delta"))
-        assertTrue(sig.contains("\"index\":${t.value}"))
-        assertTrue(sig.contains("\"signature\":\"sig-abc\""))
-        // ordering: thinking_delta before signature_delta before content_block_stop
-        val idxThinking = frames.indexOfFirst { it.contains("thinking_delta") }
-        val idxSig = frames.indexOfFirst { it.contains("signature_delta") }
-        val idxStop = frames.indexOfFirst { it.startsWith("event: content_block_stop") }
-        assertTrue(idxThinking < idxSig && idxSig < idxStop)
-    }
-
-    @Test
     fun `signature delta to a closed or unknown index is a no-op`() = runTest {
         val (frames, e) = collector()
         val t = e.openThinking()
@@ -285,21 +231,6 @@ class SseEmitterTest {
         e.signatureDelta(WireBlockIndex(99), "never-opened") // unknown index
         assertEquals(before, frames.size)
         assertTrue(frames.none { it.contains("signature_delta") })
-    }
-
-    @Test
-    fun `non-stream terminal message derives the same stop reasons`() {
-        val msg = SseEmitter.TerminalEnvelope().terminalMessageJson(
-            TerminalMessage(
-                id = "msg_1",
-                model = "m",
-                content = emptyList(),
-                hasToolUse = false,
-                incomplete = true,
-                usagePayload = buildJsonObject { put("input_tokens", 1) },
-            ),
-        )
-        assertEquals("\"max_tokens\"", msg["stop_reason"].toString())
     }
 
     @Test

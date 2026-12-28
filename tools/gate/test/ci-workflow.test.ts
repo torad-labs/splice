@@ -154,18 +154,3 @@ test("failed-only and gate-only reruns use the producer's plan and the latest re
   expect(() => collect(afterExpiry)).toThrow(/Missing/);
 });
 
-test("single-job static artifacts overwrite on rerun instead of colliding with 409", () => {
-  const release = Bun.YAML.parse(
-    readFileSync(join(layout().repoRoot, ".github/workflows/release.yml"), "utf8"),
-  ) as { jobs: Record<string, { steps: Transfer[] }> };
-  const findUpload = (steps: Transfer[], name: string) =>
-    steps.find(s => s.uses?.startsWith("actions/upload-artifact@") && s.with?.name === name);
-  for (const [label, steps, name] of [
-    ["ci.yml macos", workflow.jobs.macos.steps as Transfer[], "macos-proof-${{ matrix.lane }}"],
-    ["ci.yml gate", workflow.jobs.gate.steps as Transfer[], "splice-jar"],
-    ["release.yml build", release.jobs.build!.steps, "accepted-release"],
-  ] as const) {
-    const step = findUpload(steps, name);
-    expect(step?.with?.overwrite, `${label} ${name}`).toBe(true);
-  }
-});

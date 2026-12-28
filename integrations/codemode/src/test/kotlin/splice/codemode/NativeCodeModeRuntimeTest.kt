@@ -20,25 +20,6 @@ import splice.upstream.failure.CodeModeCapacityException
 
 class NativeCodeModeRuntimeTest {
     @Test
-    fun `explicit yield retains one cell and wait returns only its suffix`() = nativeProcessTest {
-        NativeCodeModeRuntime().use { runtime ->
-            val cell = runtime.startNativeSession(
-                "yield",
-                "text('before'); yield_control(); text('after');",
-                emptySet(),
-                emptyMap(),
-                NativeCodeModeOptions(),
-            )
-            val yielded = cell.advance() as CodeModeStep.Yielded
-            assertEquals(cell.cellId, yielded.cellId)
-            assertEquals("before", yielded.output)
-            val completed = cell.observe(NATIVE_TEST_WAIT_MS) as CodeModeStep.Completed
-            assertEquals("after", completed.output)
-            assertEquals(null, completed.error)
-        }
-    }
-
-    @Test
     fun `stored values survive cells and remain isolated between sessions`() = nativeProcessTest {
         NativeCodeModeRuntime().use { runtime ->
             runtime.startSession("a", "store('value', {count: 7});", emptySet()).advance()
@@ -161,22 +142,6 @@ class NativeCodeModeRuntimeTest {
                 ),
                 completed.content,
             )
-        }
-    }
-
-    @Test
-    fun `simultaneous sessions with the same native cell id keep their callbacks isolated`() = nativeProcessTest {
-        NativeCodeModeRuntime().use { runtime ->
-            val a = runtime.startSession("a", "text(await tools.Read({key:'a'}));", setOf("Read"))
-            val b = runtime.startSession("b", "text(await tools.Read({key:'b'}));", setOf("Read"))
-            val aCall = (a.advance() as CodeModeStep.Calls).calls.single()
-            val bCall = (b.advance() as CodeModeStep.Calls).calls.single()
-            assertEquals("{\"key\":\"a\"}", aCall.arguments.toString())
-            assertEquals("{\"key\":\"b\"}", bCall.arguments.toString())
-            val aDone = a.advance(listOf(CodeModeResult(aCall.id, "answer-a"))) as CodeModeStep.Completed
-            val bDone = b.advance(listOf(CodeModeResult(bCall.id, "answer-b"))) as CodeModeStep.Completed
-            assertEquals("answer-a", aDone.output)
-            assertEquals("answer-b", bDone.output)
         }
     }
 

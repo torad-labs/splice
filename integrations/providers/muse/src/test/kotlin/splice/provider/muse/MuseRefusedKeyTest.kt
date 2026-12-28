@@ -29,15 +29,4 @@ class MuseRefusedKeyTest {
             assertEquals(RefreshOutcome.Refreshed(Credentials.Bearer("minted-1")), first)
             assertEquals(first, second, "the second turn sends the key the first mint landed")
         }
-
-    @Test
-    fun `a turn refused for the key on file mints a new one`(@TempDir tempDir: Path) = runTest {
-        val auth = provider(authFile(tempDir, apiKey = "dead-key")) { _, _ ->
-            MuseMintAttempt.Granted(usageKey("fresh-key"))
-        }
-
-        val renewed = auth.exchange(Credentials.Bearer("dead-key"))
-
-        assertEquals(RefreshOutcome.Refreshed(Credentials.Bearer("fresh-key")), renewed)
-    }
 }

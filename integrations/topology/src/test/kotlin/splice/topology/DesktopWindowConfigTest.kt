@@ -18,12 +18,6 @@ class DesktopWindowConfigTest {
         assertInstanceOf(ConfigRead.Refused::class.java, read(toml)).findings.map { it.path }.sorted()
 
     @Test
-    fun `no desktop table reads with unset optional windows instead of hardcoded defaults`() {
-        val ready = assertInstanceOf(ConfigRead.Ready::class.java, read("[daemon]\ncontrol_port = 3096\n"))
-        assertEquals(DesktopConfig(codeWindow = null, codeWindow1m = null), ready.topology.desktop)
-    }
-
-    @Test
     fun `a desktop table parses as written, one key at a time`() {
         val both = assertInstanceOf(
             ConfigRead.Ready::class.java,

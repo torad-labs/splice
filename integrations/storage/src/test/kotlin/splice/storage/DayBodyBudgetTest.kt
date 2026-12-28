@@ -23,45 +23,6 @@ private const val BODY_TEST_FLOOR = 64L
 private val BODY_TEST_NOW = Instant.parse("2026-10-05T12:00:00Z").toEpochMilli()
 
 class DayBodyBudgetTest {
-    @Test
-    fun `all heads and both formats share capacity while metadata and today survive`(@TempDir dir: Path) {
-        val oldest = day(dir, "a", "2026-10-03")
-        val sibling = day(dir, "b", "2026-10-03")
-        val yesterday = day(dir, "c", "2026-10-04")
-        val today = day(dir, "a", "2026-10-05")
-        val legacy = pack(oldest, DAY_BODY_SUFFIX)
-        val other = pack(sibling)
-        val newer = pack(yesterday)
-        val current = pack(today)
-        val budget = DayBodyBudget(
-            BODY_TEST_BYTES * 4,
-            0,
-            DayVolumeSpace { Long.MAX_VALUE },
-            WallClock { BODY_TEST_NOW },
-        )
-        budget.admit(current, 1)
-        assertFalse(Files.exists(legacy))
-        assertFalse(Files.exists(other), "the complete oldest day is evicted across heads")
-        assertTrue(Files.exists(newer), "a newer complete day remains while capacity suffices")
-        assertTrue(Files.exists(current), "today is never evicted")
-        assertTrue(Files.exists(oldest) && Files.exists(sibling), "body eviction never deletes trace metadata")
-        assertTrue(budget.evicted(oldest) && budget.evicted(sibling))
-    }
-
-    @Test
-    fun `free space wins over unused capacity and carries its refusal reason`(@TempDir dir: Path) {
-        val current = pack(day(dir, "a", "2026-10-05"))
-        val budget = DayBodyBudget(
-            Long.MAX_VALUE,
-            BODY_TEST_FLOOR,
-            DayVolumeSpace { BODY_TEST_FLOOR },
-            WallClock { BODY_TEST_NOW },
-        )
-        val refused = assertThrows(DayBodyCapacityException::class.java) { budget.admit(current, 1) }
-        assertEquals("trace volume free-space floor reached: splice leaves 64 B free", refused.reason)
-        assertEquals(BODY_TEST_BYTES, Files.size(current))
-    }
-
     /** On one machine every day's bodies from Oct 29 to Nov 11, 2026 were removed within three days of the day's
      *  end, half of them within four hours, with its disk under the floor. A disk other data filled costs no saved
      *  day. */

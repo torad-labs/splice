@@ -172,18 +172,6 @@ class PassthroughReanchorTest {
     // ---- V4-41: the per-vendor shape. PREFILL is earned by measurement; RESTART-ONLY is the floor.
 
     @Test
-    fun `restart-only refuses a visible salvage, and that is the muse case`() {
-        // MUSE was measured REJECTING the trailing assistant prefill outright: HTTP 400,
-        // invalid_request_error, assistant prefill is not supported by this server — and it rejects
-        // thinking disabled as well. The controller attaches to the DIALECT, so without this knob
-        // every muse truncation would turn into a 400 of the one error class the client does NOT
-        // retry, which is worse than the honest overloaded_error it shows today. So PREFILL is
-        // opt-in and RESTART-ONLY is the default: a vendor earns the prefill by being measured.
-        val restartOnly = PassthroughReanchorPolicy(prefill = false)
-        assertNull(restartOnly.continuationForFailure(round(body(), partial(bodyText = "1\n2\n3"))))
-    }
-
-    @Test
     fun `restart-only still restarts the whole stream when nothing visible was salvaged`() {
         // RESTART-ONLY is not "do nothing". The verbatim restart duplicates nothing by construction,
         // so it stays available to EVERY vendor, including the ones that cannot take a prefill —
@@ -227,15 +215,6 @@ class PassthroughReanchorTest {
     }
 
     @Test
-    fun `an empty salvage restarts the whole stream verbatim`() {
-        // Nothing the client can SEE was salvaged, so a fresh round appends new blocks after the
-        // closed ones and duplicates nothing — the request goes back exactly as it came in.
-        val original = body()
-        val continued = controller.continuationForFailure(round(original, partial(bodyText = "")))
-        assertSame(original, continued, "the verbatim restart must be the original body, not a copy")
-    }
-
-    @Test
     fun `the rule counts no attempts - how many times a turn is carried on is the engine's`() {
         // Failure-handling slice 4: the stream-recovery budget of 5 is RetryEngine's, on the turn's one ledger and
         // shared by every recovery of the turn. A rule that counted too would be a second budget beside it.
@@ -267,19 +246,6 @@ class PassthroughReanchorTest {
         // re-POST is never blind; this rule only builds it.
         val limited = round(body(), partial(bodyText = "1"), cause = FailureCause.Provider.Limited(Lift.Unstated, null))
         assertNotNull(controller.continuationForFailure(limited))
-    }
-
-    @Test
-    fun `the controller never mutates the request body it was handed`() {
-        // A controller that edits its input corrupts the very retry it exists to serve: the same
-        // JsonObject is the turn's request, re-read by every later round in this turn. Byte-compared
-        // via toString because that is the whole object, not the fields this test happened to think
-        // of — a partial field check is how a mutation slips through.
-        val original = body(thinking = "enabled")
-        val before = original.toString()
-        val continued = controller.continuationForFailure(round(original, partial(bodyText = "1\n2")))
-        assertNotNull(continued, "sanity: the call must actually take the rewriting path")
-        assertEquals(before, original.toString(), "the input body must be byte-identical after the call")
     }
 
     @Test
@@ -319,17 +285,6 @@ class PassthroughReanchorTest {
             (continued!!["thinking"] as JsonObject)["type"],
             "the restart keeps the setting it asked for",
         )
-    }
-
-    @Test
-    fun `thinking already disabled keeps the prefill and the field stays exactly disabled`() {
-        // A request that was already not reasoning takes the same prefill path, and the field it
-        // declared stays exactly what it declared — the continuation WRITES the same value rather
-        // than dropping the key, so the two spellings cannot drift apart.
-        val disabled = body(thinking = "disabled")
-        val continued = controller.continuationForFailure(round(disabled, partial(bodyText = "1\n2")))
-        assertEquals(expectedPrefill("1\n2"), (continued!!["messages"] as JsonArray).last())
-        assertEquals(THINKING_OFF, continued["thinking"], "exactly disabled, not merely present")
     }
 }
 

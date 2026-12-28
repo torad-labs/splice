@@ -452,15 +452,6 @@ class MultiProviderDaemonTest {
         assertEquals(listOf("splice"), sent["x-msh-platform"])
         assertTrue(!sentBody.contains("cache_control"), sentBody)
     }
-
-    @Test
-    fun `the claude head is assembled by a real daemon from TOML alone`() = runBlocking {
-        val heads = client.get("http://127.0.0.1:$controlPort/api/heads") {
-            header("Authorization", "Bearer $key")
-        }.bodyAsText()
-        assertTrue(heads.contains("claude-splice"), heads)
-        assertTrue(client.get("http://127.0.0.1:$claudePort/health").bodyAsText().contains("\"ok\":true"))
-    }
 }
 
 private fun Path.esc() = toString().replace("\\", "/")

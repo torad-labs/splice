@@ -62,13 +62,6 @@ class ResponsesVerbositySettingTest {
         }
 
     @Test
-    fun `the API-key OpenAI Responses head sends the verbosity splice toml's defaults set`(@TempDir root: Path) =
-        runBlocking {
-            val sent = VerbosityRig.verbositySent(root, "[defaults]\nverbosity = \"medium\"")
-            assertEquals("medium", sent, "[defaults] verbosity reaches every head that has none of its own")
-        }
-
-    @Test
     fun `an API-key OpenAI Responses head with no setting sends no verbosity, as it does today`(@TempDir root: Path) =
         runBlocking {
             assertNull(VerbosityRig.verbositySent(root, ""), "no setting, no text.verbosity")

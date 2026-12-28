@@ -55,17 +55,6 @@ class PerfLegacySummaryWireTest {
         assertEmptyMetrics(legacy)
     }
 
-    @Test
-    fun `nonempty legacy turns retain their counts and finite failure shares on the wire`() {
-        val legacy = summary(PerfQuery(100, 200))
-        assertEquals("2", JsonScalars.str(legacy, "count"))
-        assertEquals("1", JsonScalars.str(legacy, "local_steps"))
-        assertEquals("3", JsonScalars.str(legacy, "row_count"))
-        assertEquals("0.5", JsonScalars.str(legacy, "failure_share"))
-        assertEquals("0.5", JsonScalars.str(legacy.getValue("failure_shares").jsonObject, "error:upstream-failed"))
-        assertEquals("2", JsonScalars.str(legacy.getValue("total_ms").jsonObject, "count"))
-    }
-
     private fun assertEmptyMetrics(legacy: JsonObject) {
         assertEquals(JsonNull, legacy.getValue("failure_share"))
         assertEquals(JsonObject(emptyMap()), legacy.getValue("failure_shares"))

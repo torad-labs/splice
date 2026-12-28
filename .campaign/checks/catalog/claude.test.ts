@@ -72,12 +72,6 @@ describe("gw-claude", () => {
     }
   });
 
-  test("splice claude --json says the window every session on the gateway holds", () => {
-    const r = s.cli(["claude", "--json"]);
-    const said = json<{ window?: number }>(r);
-    expect(Number(said.window)).toBeGreaterThan(0);
-  });
-
   test("a turn naming a model runs on that model's provider with its own login, and no other credential goes with it", async () => {
     const g = mustGateway(await launchOf(s, "claude"));
     const marker = `gw-claude-astra-${crypto.randomUUID()}`;

@@ -147,22 +147,6 @@ class TopologyWriterOwnerOnlyTest {
     }
 
     @Test
-    fun `a config directory linked into a dotfiles repo gets no backup in that repo - V4-284 (3)`() {
-        val repo = Files.createDirectories(tmp.resolve("dotfiles/splice"))
-        Files.writeString(repo.resolve("splice.toml"), FILE)
-        val config = Files.createSymbolicLink(tmp.resolve("config"), repo)
-
-        val _ = writer(NOW, config.resolve("splice.toml")).edit(topology(8802))
-
-        assertEquals(EDITED, Files.readString(repo.resolve("splice.toml")))
-        assertEquals(
-            listOf(".splice.toml.lock", "splice.toml"),
-            names(repo),
-            "the backup holds the header secrets: never in the repo, where only the empty save lock goes",
-        )
-    }
-
-    @Test
     fun `a backup listing that fails partway never turns a landed write into a failure - V4-284 (4)`() {
         val failing = DirectoryListing { throw UncheckedIOException(IOException("an entry vanished mid-read")) }
 

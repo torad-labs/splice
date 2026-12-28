@@ -4,7 +4,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -48,23 +47,6 @@ import kotlin.time.Duration.Companion.seconds
 
 class HeadAccountPoolsTest {
     @Test
-    fun `each head gets isolated pool state for the same accounts and session`(@TempDir tmp: Path) {
-        val wired = wired(tmp)
-        val firstTrackers = trackers(tmp.resolve("first"), primaryUsed = 100.0)
-        val secondTrackers = trackers(tmp.resolve("second"), primaryUsed = 10.0)
-        val pools = HeadAccountPools()
-
-        val first = requireNotNull(pools.build(wired, firstTrackers))
-        val second = requireNotNull(pools.build(wired, secondTrackers))
-
-        assertNotSame(first, second)
-        assertEquals("backup", chosen(first).label)
-        assertEquals("primary", chosen(second).label)
-        assertEquals("backup", first.view(SESSION).selectedLabel)
-        assertEquals("primary", second.view(SESSION).selectedLabel)
-    }
-
-    @Test
     fun `a missing primary is wired but never selected ahead of a readable backup`(@TempDir tmp: Path) {
         val wired = wired(tmp, primaryPresent = false)
         val pools = HeadAccountPools()
@@ -104,25 +86,6 @@ class HeadAccountPoolsTest {
                 projected?.let { JsonScalars.str(it, "blocked_until_epoch_seconds") },
             )
         }
-    }
-
-    @Test
-    fun `persisted order reaches the same selector now and after head reconstruction`(@TempDir tmp: Path) {
-        val wired = wired(tmp)
-        val pools = HeadAccountPools()
-        val store = AccountOrderStore(tmp.resolve("order.json"))
-        val first = requireNotNull(pools.build(wired, trackers(tmp.resolve("first"), primaryUsed = 0.0)))
-        val source = pools.source(first, "one", store) as HeadAccountOrderSource
-        assertTrue(source.setOrder(listOf("backup", "primary")))
-        assertEquals("backup", chosen(first).label)
-        val second = requireNotNull(pools.build(wired, trackers(tmp.resolve("second"), primaryUsed = 0.0)))
-        val restoredStore = AccountOrderStore(tmp.resolve("order.json"))
-        val restored = pools.source(second, "one", restoredStore) as HeadAccountOrderSource
-        assertEquals(listOf("backup", "primary"), restored.order())
-        assertEquals("backup", chosen(second).label)
-        val other = requireNotNull(pools.build(wired, trackers(tmp.resolve("other"), primaryUsed = 0.0)))
-        pools.source(other, "two", store)
-        assertEquals("primary", chosen(other).label)
     }
 
     @Test

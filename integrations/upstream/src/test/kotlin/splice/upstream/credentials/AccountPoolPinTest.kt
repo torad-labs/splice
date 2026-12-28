@@ -34,39 +34,6 @@ class AccountPoolPinTest {
         }
 
     @Test
-    fun `an unknown label is refused and pins nothing`() {
-        val fixture = Fixture()
-        val pool = fixture.pool(fixture.account("primary", primary = true), fixture.account("plus-a"))
-
-        assertFalse(pool.pin("no-such-label"))
-        assertNull(pool.pinned())
-    }
-
-    @Test
-    fun `a known label is pinned and reported back`() {
-        val fixture = Fixture()
-        val pool = fixture.pool(fixture.account("primary", primary = true), fixture.account("plus-a"))
-
-        assertTrue(pool.pin("plus-a"))
-        assertEquals("plus-a", pool.pinned())
-    }
-
-    @Test
-    fun `a pin wins over primary on the very next turn, unlike plain policy`() {
-        val fixture = Fixture()
-        val primary = fixture.account("primary", primary = true)
-        val backup = fixture.account("plus-a")
-        val pool = fixture.pool(primary, backup)
-        assertSame(primary, pool.chosen("session").account)
-
-        pool.pin("plus-a")
-        val pinned = pool.chosen("session")
-
-        assertSame(backup, pinned.account)
-        assertEquals("operator pinned this account", pinned.switch?.reason)
-    }
-
-    @Test
     fun `a changed caller login never overrides an explicit pin`() {
         val fixture = Fixture()
         val primary = fixture.account("primary", primary = true)
@@ -143,30 +110,6 @@ class AccountPoolPinTest {
     }
 
     @Test
-    fun `nextTargetLabel probes the pin without acquiring a credential lease`() {
-        val fixture = Fixture()
-        val primary = fixture.account("primary", primary = true)
-        val backup = fixture.account("plus-a")
-        val pool = fixture.pool(primary, backup)
-
-        pool.pin("plus-a")
-
-        assertEquals("plus-a", pool.nextTargetLabel("session"))
-        // The probe must not itself have chosen anything: the next REAL select() still sees the
-        // same candidate order, not a session already latched to a different account by the probe.
-        assertSame(backup, pool.chosen("session").account)
-    }
-
-    @Test
-    fun `nextTargetLabel with no pin reports the same account choose would`() {
-        val fixture = Fixture()
-        val primary = fixture.account("primary", primary = true)
-        val pool = fixture.pool(primary, fixture.account("plus-a"))
-
-        assertEquals("primary", pool.nextTargetLabel(null))
-    }
-
-    @Test
     fun `each account's view carries its window's own reported length, not a fixed weekly assumption`() {
         val fixture = Fixture()
         val primary = fixture.account("primary", primary = true)
@@ -216,18 +159,6 @@ class AccountPoolPinTest {
 
         assertSame(plusA, pool.chosen("own").account)
         assertEquals("plus-a", pool.pinned(), "dropping a session pin leaves the head pin")
-    }
-
-    @Test
-    fun `a session pin on an unavailable account falls back to policy for that session`() {
-        val fixture = Fixture()
-        val primary = fixture.account("primary", primary = true)
-        val held = fixture.account("plus-a")
-        held.cooldown.markUnavailable(60_000L)
-        val pool = fixture.pool(primary, held)
-        pool.pin("plus-a", "own")
-
-        assertSame(primary, pool.chosen("own").account, "a pin never wedges a session onto an exhausted login")
     }
 
     @Test

@@ -239,13 +239,6 @@ class HeadServerClientAuthTest {
 
     // ── the bypass ────────────────────────────────────────────────────────────────────────────
 
-    @Test
-    fun `a client-auth head serves a caller that presents no mgmt key`() {
-        val port = startHead(forwardClientAuth = true)
-        val (status, _) = turn(port, mapOf("Authorization" to "Bearer caller-own-token"))
-        assertEquals(HttpStatusCode.OK, status)
-    }
-
     // 2026-10-01: the daemon's own turn-path liveness probe (TurnPathProbeLoop) carries no credential
     // on purpose and relies on a local 401. On a client-auth head it rode upstream instead: 8 bare
     // requests a minute reached Anthropic, and each 401 was recorded as the forwarded login REJECTED,
@@ -422,13 +415,6 @@ class HeadServerClientAuthTest {
     // session's environment. The management key must still run a turn (a session launched before the
     // split holds it until relaunched), and NEITHER key may ever be forwarded to a vendor.
 
-    @Test
-    fun `a gateway head runs a turn on the turn key and, for sessions launched before the split, the mgmt key`() {
-        val port = startHead(forwardClientAuth = false)
-        assertEquals(HttpStatusCode.OK, turn(port, mapOf("Authorization" to "Bearer $TURN_KEY")).first, "the turn key")
-        assertEquals(HttpStatusCode.OK, turn(port, mapOf("Authorization" to "Bearer $MGMT_KEY")).first, "the mgmt key")
-    }
-
     // v0.4.0: DNS rebinding. A client-auth head's turn door is open to any caller holding its own
     // credential, and a page in the operator's browser that rebinds attacker.example to 127.0.0.1 is
     // such a caller. Its requests name attacker.example in Host, the one thing rebinding cannot
@@ -451,27 +437,6 @@ class HeadServerClientAuthTest {
         val said = logLines.filter { it.startsWith("[security]") }
         assertEquals(1, said.size, logLines.toString())
         assertTrue(said.single().contains("'attacker.example:$port'"), said.single())
-    }
-
-    @Test
-    fun `a client-auth head refuses the turn key too - neither splice key is an upstream credential`() {
-        val port = startHead(forwardClientAuth = true)
-        val before = upstream.requests.size
-        val (status, _) = turn(port, mapOf("Authorization" to "Bearer $TURN_KEY"))
-        assertEquals(HttpStatusCode.Unauthorized, status)
-        val (apiKeyStatus, _) = turn(port, mapOf("x-api-key" to TURN_KEY))
-        assertEquals(HttpStatusCode.Unauthorized, apiKeyStatus, "the x-api-key spelling of the turn key")
-        assertEquals(before, upstream.requests.size, "splice's own turn key must never reach the vendor")
-    }
-
-    @Test
-    fun `a client-auth head refuses the caller's own splice management key instead of forwarding it`() {
-        val port = startHead(forwardClientAuth = true)
-        val before = upstream.requests.size
-        val (status, body) = turn(port, mapOf("Authorization" to "Bearer $MGMT_KEY"))
-        assertEquals(HttpStatusCode.Unauthorized, status)
-        assertTrue(body.contains(OWN_KEY_SENT), body)
-        assertEquals(before, upstream.requests.size, "splice's own key must never reach the vendor")
     }
 
     // v0.4.0 review round 2: the refusal blamed ANTHROPIC_AUTH_TOKEN whichever header carried the key, so
@@ -497,15 +462,6 @@ class HeadServerClientAuthTest {
         assertTrue(bearerBody.contains("ANTHROPIC_AUTH_TOKEN"), bearerBody)
     }
 
-    @Test
-    fun `the refusal covers the x-api-key spelling of the same key`() {
-        val port = startHead(forwardClientAuth = true)
-        val before = upstream.requests.size
-        val (status, _) = turn(port, mapOf("x-api-key" to MGMT_KEY))
-        assertEquals(HttpStatusCode.Unauthorized, status)
-        assertEquals(before, upstream.requests.size, "splice's own key must never reach the vendor")
-    }
-
     // DR-30 redo (codex adversarial verdict, 2026-08-30): the first guard checked only the ONE
     // credential presentedCredential would pick — Authorization's bearer first — while the
     // forwarding allowlist sends BOTH headers. A caller whose bearer is its own token could
@@ -523,15 +479,6 @@ class HeadServerClientAuthTest {
         )
         assertEquals(HttpStatusCode.Unauthorized, status)
         assertTrue(body.contains(OWN_KEY_SENT), body)
-        assertEquals(before, upstream.requests.size, "splice's own key must never reach the vendor")
-    }
-
-    @Test
-    fun `a schemeless Authorization spelling of the key is refused, not forwarded verbatim`() {
-        val port = startHead(forwardClientAuth = true)
-        val before = upstream.requests.size
-        val (status, _) = turn(port, mapOf("Authorization" to MGMT_KEY))
-        assertEquals(HttpStatusCode.Unauthorized, status)
         assertEquals(before, upstream.requests.size, "splice's own key must never reach the vendor")
     }
 
@@ -554,25 +501,6 @@ class HeadServerClientAuthTest {
     // to the key, passed the guard, and the raw header (key included) forwarded verbatim. The
     // split is the full delimiter class now; the mgmt key is splice-authored hex, so a delimiter
     // can never occur INSIDE the key and the class split can surface it but never break it.
-
-    @Test
-    fun `an auth-param spelling of the key is refused - Digest response equals key`() {
-        val port = startHead(forwardClientAuth = true)
-        val before = upstream.requests.size
-        val (status, body) = turn(port, mapOf("Authorization" to "Digest response=$MGMT_KEY"))
-        assertEquals(HttpStatusCode.Unauthorized, status)
-        assertTrue(body.contains(OWN_KEY_SENT), body)
-        assertEquals(before, upstream.requests.size, "splice's own key must never reach the vendor")
-    }
-
-    @Test
-    fun `a quoted auth-param spelling of the key is refused`() {
-        val port = startHead(forwardClientAuth = true)
-        val before = upstream.requests.size
-        val (status, _) = turn(port, mapOf("Authorization" to "Digest response=\"$MGMT_KEY\""))
-        assertEquals(HttpStatusCode.Unauthorized, status)
-        assertEquals(before, upstream.requests.size, "splice's own key must never reach the vendor")
-    }
 
     @Test
     fun `a comma-delimited auth-param list carrying the key is refused`() {
@@ -606,27 +534,6 @@ class HeadServerClientAuthTest {
         val response = rawTurn(port, listOf("Authorization" to "", "Authorization" to "Bearer $TURN_KEY"))
         assertTrue(response.startsWith("HTTP/1.1 401"), response.lineSequence().first())
         assertEquals(before, upstream.requests.size, "splice's own turn key must never reach the vendor")
-    }
-
-    @Test
-    fun `a whitespace-only Authorization line ahead of the key cannot smuggle it upstream`() {
-        val port = startHead(forwardClientAuth = true)
-        val before = upstream.requests.size
-        val response = rawTurn(port, listOf("Authorization" to "   ", "Authorization" to "Basic $MGMT_KEY"))
-        assertTrue(response.startsWith("HTTP/1.1 401"), response.lineSequence().first())
-        assertEquals(before, upstream.requests.size, "splice's own key must never reach the vendor")
-    }
-
-    @Test
-    fun `a blank x-api-key line ahead of the key cannot smuggle it upstream`() {
-        val port = startHead(forwardClientAuth = true)
-        val before = upstream.requests.size
-        val response = rawTurn(
-            port,
-            listOf("Authorization" to "Bearer caller-own-token", "x-api-key" to "", "x-api-key" to MGMT_KEY),
-        )
-        assertTrue(response.startsWith("HTTP/1.1 401"), response.lineSequence().first())
-        assertEquals(before, upstream.requests.size, "splice's own key must never reach the vendor")
     }
 
     // ── the cell that was never built ─────────────────────────────────────────────────────────

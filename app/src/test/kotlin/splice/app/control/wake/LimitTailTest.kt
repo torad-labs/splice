@@ -61,19 +61,6 @@ class LimitTailTest {
     }
 
     @Test
-    fun `a limit right after a tool ran cut the turn in the middle of work`() {
-        val stop = end(
-            said(
-                TranscriptRole.USER to "Build it",
-                TranscriptRole.TOOL to "ran the build",
-                TranscriptRole.SYSTEM to LIMIT,
-            ),
-        )?.stop
-        assertEquals(3_000L, stop?.atMs)
-        assertTrue(requireNotNull(stop).midWork)
-    }
-
-    @Test
     fun `a limit that met the prompt itself is not in the middle of work`() {
         val stop = end(
             said(

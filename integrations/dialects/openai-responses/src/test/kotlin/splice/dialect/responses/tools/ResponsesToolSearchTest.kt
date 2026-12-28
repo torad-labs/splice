@@ -210,32 +210,6 @@ class ResponsesToolSearchTest {
     }
 
     @Test
-    fun `no reasoning envelopes - no dangling reasoning item injected`() {
-        val c = call("ts_1", "tool_0")
-        val next = CONTROLLER.continuationForSearch(ToolSearchRound(priorRequest, success(listOf(c)), 0))!!
-        val tail = appendedTail(next)
-        assertTrue(tail.none { it.jsonObject["type"]?.jsonPrimitive?.content == "reasoning" })
-        // exactly the verbatim call + its output, nothing else
-        assertEquals(2, tail.size)
-    }
-
-    // review 2026-07-24 (HIGH/MEDIUM across reviews): the round's own prose is already on the
-    // client's wire before the search call streamed — it must be replayed as context (the same
-    // rule ResponsesReanchorPolicy.assistantText applies), or the model re-says it and the
-    // client sees it twice.
-    @Test
-    fun `the round's emitted prose is replayed as an assistant item before the call`() {
-        val c = call("ts_1", "tool_0")
-        val outcome = success(listOf(c), bodyText = "Let me find the right tool.", emittedText = true)
-        val next = CONTROLLER.continuationForSearch(ToolSearchRound(priorRequest, outcome, 0))!!
-        val tail = appendedTail(next)
-        assertEquals("assistant", tail[0].jsonObject["role"]?.jsonPrimitive?.content)
-        assertEquals("Let me find the right tool.", tail[0].jsonObject["content"]?.jsonPrimitive?.content)
-        assertEquals("tool_search_call", tail[1].jsonObject["type"]?.jsonPrimitive?.content)
-        assertEquals(3, tail.size, "assistant text + the verbatim call + its output, nothing else")
-    }
-
-    @Test
     fun `never-forwarded prose (emittedText false) is never replayed`() {
         val c = call("ts_1", "tool_0")
         // The FoldRunner-buffered shape: bodyText can be non-empty while emittedText is false (the

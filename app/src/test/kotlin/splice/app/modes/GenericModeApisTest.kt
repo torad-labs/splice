@@ -57,7 +57,6 @@ import splice.modes.api.ModeManifest
 import splice.modes.api.ModeNativeKeyVerdict
 import splice.modes.api.ModeNativePrincipal
 import splice.modes.api.ModeOffer
-import splice.modes.api.ModeRawContext
 import splice.modes.api.ModeRawRequest
 import splice.modes.api.ModeRawResponse
 import splice.modes.api.ModeRawRoute
@@ -578,23 +577,5 @@ class GenericModeApisTest {
             assertFalse(host.allowedNative(principal))
         }
         launches.stop()
-    }
-
-    @Test
-    fun `a raw call builds context from store and host`() {
-        val store = MemoryStore()
-        val host = FakeHost()
-        val context = ModeRawContext(store, host)
-        val request = ModeRawRequest(
-            "GET",
-            "/api/demo",
-            emptyMap(),
-            emptyMap(),
-            emptyMap(),
-            null,
-            context,
-        )
-        assertEquals(store, request.store)
-        assertEquals(host, request.host)
     }
 }

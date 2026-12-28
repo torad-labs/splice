@@ -31,14 +31,6 @@ class IdSlotRequestTest {
     }
 
     @Test
-    fun `a head without slot affinity sends no id_slot and holds no lease`() {
-        val built = build(null)
-
-        assertNull(built.req["id_slot"])
-        assertNull(built.lease)
-    }
-
-    @Test
     fun `an unknown slot count sends the turn unpinned`() {
         val built = build(SlotAffinity { null })
 

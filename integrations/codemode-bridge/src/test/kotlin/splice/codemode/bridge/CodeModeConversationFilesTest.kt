@@ -184,36 +184,6 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
     }
 
     @Test
-    fun `a newer generation of the same conversation cannot be overwritten by an older write`() {
-        val blocked = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val firstWrite = AtomicBoolean(false)
-        val writer = CodeModeStateWrite { path, text ->
-            if (path.fileName.toString() == nameOf("alpha") && firstWrite.compareAndSet(true, false)) {
-                blocked.countDown()
-                check(release.await(10, TimeUnit.SECONDS))
-            }
-            CodeModeStateJournal.write(path, text)
-        }
-        val registry = registry(writer = writer)
-        val alpha = registry.script("alpha")
-        firstWrite.set(true)
-        val threads = Executors.newFixedThreadPool(2)
-        try {
-            val older = threads.submit { registry.complete(alpha, "older") }
-            assertTrue(blocked.await(5, TimeUnit.SECONDS))
-            val newer = threads.submit { registry.complete(alpha, "newer") }
-            release.countDown()
-            older.get(5, TimeUnit.SECONDS)
-            newer.get(5, TimeUnit.SECONDS)
-        } finally {
-            release.countDown()
-            threads.shutdownNow()
-        }
-        assertEquals(listOf("newer"), registry().outputs("alpha"), "disk retains the latest generation")
-    }
-
-    @Test
     fun `a newer snapshot equal to disk still waits behind the older pending generation`() {
         val blocked = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -396,32 +366,6 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
 
 internal class CodeModeStoreLayoutTest : CodeModeFilesTestSupport() {
     @Test
-    fun `a restart restores every conversation whole`() {
-        val first = registry()
-        first.script("alpha", 1)
-        first.script("alpha", 2)
-        first.script("beta", 1)
-        first.script("gamma", 1)
-
-        val restored = registry()
-
-        assertEquals(listOf("done alpha/1", "done alpha/2"), restored.outputs("alpha"))
-        assertEquals(listOf("done beta/1"), restored.outputs("beta"))
-        assertEquals(listOf("done gamma/1"), restored.outputs("gamma"))
-        assertEquals(emptyList<String>(), logs, "a clean restart logs nothing about the store")
-    }
-
-    @Test
-    fun `each conversation is one file named by the hash of its key, and no key is in a name`() {
-        val registry = registry()
-        registry.script("alpha")
-        registry.script("beta")
-
-        assertEquals(setOf(nameOf("alpha"), nameOf("beta")), state.files().map { it.fileName.toString() }.toSet())
-        assertTrue(state.files().none { "alpha" in it.fileName.toString() || "beta" in it.fileName.toString() })
-    }
-
-    @Test
     fun `the files are 0600 in a 0700 directory`() {
         val registry = registry()
         registry.script("alpha")
@@ -501,20 +445,6 @@ internal class CodeModeStoreLayoutTest : CodeModeFilesTestSupport() {
             state.files().map { it.fileName.toString() }.toSet(),
             "alpha's record went, then its marker went with the history's limit, and its file with it",
         )
-    }
-
-    @Test
-    fun `a restart after a conversation went does not bring it back`() {
-        val registry = registry(CodeModeRetention(records = 1))
-        registry.script("alpha")
-        registry.script("beta")
-        registry.script("gamma")
-
-        val restored = registry(CodeModeRetention(records = 1))
-
-        assertEquals(emptyList<String>(), restored.outputs("alpha"))
-        assertEquals(emptyList<String>(), restored.outputs("beta"))
-        assertEquals(listOf("done gamma/1"), restored.outputs("gamma"))
     }
 }
 

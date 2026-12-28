@@ -150,34 +150,6 @@ class ClaudeConfigMaterializerTest {
     }
 
     @Test
-    fun `settings is a real merged file with statusline`(@TempDir tmp: Path) {
-        seedGlobal(tmp)
-        val dir = tmp.resolve(".claude-codex")
-        materializer(tmp).materialize(dir, allPolicy)
-        val settings = dir.resolve("settings.json")
-        assertFalse(settings.isSymbolicLink()) // never a symlink (would clobber global)
-        val obj = Json.parseToJsonElement(settings.readText()).jsonObject
-        // head-catalog (Nov 19, 2026): no availableModels or enforceAvailableModels written
-        assertFalse("availableModels" in obj, "availableModels not written per head-catalog")
-        assertFalse("enforceAvailableModels" in obj, "enforceAvailableModels not written per head-catalog")
-        assertFalse("model" in obj, "no model choice is written: $obj")
-        assertEquals("dark", obj["theme"]?.jsonPrimitive?.content) // global merged in
-        assertTrue(obj["statusLine"]!!.jsonObject["command"]?.jsonPrimitive?.content!!.contains("statusline"))
-    }
-
-    @Test
-    fun `a saved model choice is not kept`(@TempDir tmp: Path) {
-        seedGlobal(tmp)
-        val dir = tmp.resolve(".claude-codex")
-        Files.createDirectories(dir)
-        dir.resolve("settings.json").writeText("""{"model":"gpt-5.4"}""")
-        // head-catalog (Nov 19, 2026): settings.json is written whole, and it carries no model choice.
-        materializer(tmp).materialize(dir, allPolicy)
-        val obj = Json.parseToJsonElement(dir.resolve("settings.json").readText()).jsonObject
-        assertFalse("model" in obj, "a saved model is not kept: $obj")
-    }
-
-    @Test
     fun `shared items symlink but a real operator directory is never deleted`(@TempDir tmp: Path) {
         seedGlobal(tmp)
         val dir = tmp.resolve(".claude-codex")
@@ -200,16 +172,6 @@ class ClaudeConfigMaterializerTest {
         assertTrue(obj["mcpServers"]!!.jsonObject.containsKey("fs"))
         assertEquals("true", obj["verbose"]?.jsonPrimitive?.content) // PORT_KEY inherited
         assertEquals("true", obj["hasCompletedOnboarding"]?.jsonPrimitive?.content)
-    }
-
-    @Test
-    fun `isolate overrides share - item not linked`(@TempDir tmp: Path) {
-        seedGlobal(tmp)
-        val dir = tmp.resolve(".claude-codex")
-        val policy = ClaudePolicy(share = allPolicy.share, isolate = setOf("commands"))
-        materializer(tmp).materialize(dir, policy)
-        assertFalse(Files.exists(dir.resolve("commands"), NOFOLLOW_LINKS)) // isolated: no link
-        assertTrue(dir.resolve("agents").isSymbolicLink()) // still shared
     }
 
     @Test

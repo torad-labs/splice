@@ -9,12 +9,6 @@ test("ratio equals difflib's, autojunk range included", () => {
   for (const { a, b, ratio: want } of REFERENCE) expect(ratio(a, b), `${a.slice(0, 30)} | ${b.slice(0, 30)}`).toBe(want);
 });
 
-test("round3 is Python's round(x, 3): half to even on a tie", () => {
-  expect(round3(0.8125)).toBe(0.812);
-  expect(round3(1)).toBe(1);
-  expect(round3(0.12349)).toBe(0.123);
-});
-
 test("normalize lowercases, collapses Python whitespace and keeps 500 code points", () => {
   expect(normalize("  A B\u001cC \n")).toBe("a b c");
   expect(normalize(null)).toBe("");

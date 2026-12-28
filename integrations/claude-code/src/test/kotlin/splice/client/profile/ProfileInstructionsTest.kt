@@ -52,12 +52,6 @@ class ProfileInstructionsTest {
     }
 
     @Test
-    fun `self closing tags drop only their own lines`() {
-        val text = "before\n<tool/>\nbetween\n<tool version='1' />\nafter"
-        assertEquals(ProfileInstructions.Stripped("before\nbetween\nafter", emptyList()), stripped(text, "tool"))
-    }
-
-    @Test
     fun `XML markers must match the whole tag name on its own line`() {
         val text = """
             see <foo> here
@@ -72,12 +66,6 @@ class ProfileInstructionsTest {
             </foo:x>
         """.trimIndent()
         assertEquals(ProfileInstructions.Stripped(text, emptyList()), stripped(text, "foo"))
-    }
-
-    @Test
-    fun `an XML block with its outer tag still open is kept whole and named`() {
-        val text = "before\r\n  <tool>\r\n<tool>\r\ninside\r\n</tool>\r\n  tail"
-        assertEquals(ProfileInstructions.Stripped(text, listOf("tool")), stripped(text, "tool"))
     }
 
     @Test

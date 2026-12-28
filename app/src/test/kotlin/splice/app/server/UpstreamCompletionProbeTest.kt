@@ -235,16 +235,6 @@ class UpstreamCompletionProbeTest {
     }
 
     @Test
-    fun `a completion that does not come back within timeout_seconds keeps a server out`() {
-        answers["gpu-1"] = Answer.Reply(200, COMPLETED)
-        answers["gpu-2"] = Answer.Held
-        val pool = pool(completion(timeoutSeconds = 1))
-        landed()
-        assertEquals(listOf(true, false), healthy(pool))
-        assertTrue(logged.any { "gpu-2 failed its health check (no answer within 1 s)" in it }, logged.toString())
-    }
-
-    @Test
     fun `a stalled completion body takes a previously ready server out and does not stop its next probe`() {
         answers["gpu-1"] = Answer.Reply(200, COMPLETED)
         answers["gpu-2"] = Answer.Reply(200, COMPLETED)

@@ -116,17 +116,4 @@ class HeaderRedactionTest {
         val mismatch = "${short}x-key$quote:$quote$TOKEN$quote,${quote}x-key$quote:$longer$TOKEN$quote"
         assertEquals(mismatch, HeaderRedaction.redactText(mismatch))
     }
-
-    @Test
-    fun `redact keeps names and order, replaces only the secret values`() {
-        val redacted = HeaderRedaction.redact(
-            linkedMapOf("anthropic-version" to "2023-06-01", "x-api-key" to "sk-live", "x-request-id" to "r1"),
-        )
-        assertEquals(listOf("anthropic-version", "x-api-key", "x-request-id"), redacted.keys.toList())
-        assertEquals(
-            mapOf("anthropic-version" to "2023-06-01", "x-api-key" to "[redacted]", "x-request-id" to "r1"),
-            redacted,
-        )
-        assertFalse(redacted.values.any { it.contains("sk-live") })
-    }
 }

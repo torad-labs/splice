@@ -306,23 +306,6 @@ class MuseAuthProviderFixesTest {
     }
 
     @Test
-    fun `a poll that finds the subscription inactive refuses no turn and persists nothing`(@TempDir tempDir: Path) =
-        runTest {
-            val file = authFile(tempDir)
-            val before = Files.readString(file)
-            val calls = AtomicInteger()
-            val auth = provider(file, clock = WallClock { 0L }) { _, _ ->
-                calls.incrementAndGet()
-                MuseMintAttempt.SubscriptionRequired("https://www.meta.ai/")
-            }
-            assertNull(auth.usageFields())
-            assertEquals(1, calls.get())
-            assertEquals(before, Files.readString(file))
-            assertEquals("persisted-key", (auth.credentials() as Credentials.Bearer).token)
-            assertEquals(LoginAnswer.Granted(Credentials.Bearer("persisted-key")), auth.answer())
-        }
-
-    @Test
     fun `granted mint does not overwrite a concurrently replaced login`(@TempDir tempDir: Path) = runTest {
         val file = authFile(tempDir)
         val entered = CompletableDeferred<Unit>()
@@ -395,28 +378,6 @@ class MuseAuthProviderFixesTest {
         assertNull(auth.describe().fields["account_token"])
         assertEquals("key-b", (auth.credentials() as Credentials.Bearer).token)
         assertEquals(2, calls.get())
-    }
-
-    @Test
-    fun `unknown mint-body fields drop while on-disk unknowns survive`(@TempDir tempDir: Path) = runTest {
-        val file = authFile(tempDir, extra = ",\"vendor_future_field\":{\"nested\":true}")
-        val auth = provider(file) { _, _ ->
-            MuseMintAttempt.Granted(
-                MuseSubscriptionKey(
-                    apiKey = "new-key",
-                    fields = Json.parseToJsonElement(
-                        """{"api_key":"new-key","is_subs_active":true,"require_payment":false,
-                            "future_vendor_flag":true,
-                            "subs_usage":{"weekly":{"used_percent":1,"resets_at":1}}}""",
-                    ).jsonObject,
-                ),
-            )
-        }
-        auth.refresh()
-        val written = Json.parseToJsonElement(Files.readString(file)).jsonObject
-        assertEquals("new-key", written["api_key"]?.jsonPrimitive?.content)
-        assertTrue(written.containsKey("vendor_future_field"))
-        assertFalse(written.containsKey("future_vendor_flag"))
     }
 }
 

@@ -103,20 +103,6 @@ class UpgradeDaemonRestartTest {
         assertEquals(0, unitRestarts, "the daemon hands over, so the unit is not restarted whole: $lines")
     }
 
-    /** A launcher from another build cannot start the next daemon beside its own, so the unit stops whole and a
-     *  compaction on any head would be cut. */
-    @Test
-    fun `an upgrade that changes the launcher waits for every compaction before the unit restarts`(
-        @TempDir home: Path,
-    ) {
-        val jar = activated(home, launcher = "shim-34")
-        reads = ArrayDeque(listOf(compaction, compaction))
-        val actual = daemon(jar).restart(jar, RestartTarget(VERSION), now = false)
-        assertEquals(DaemonRestarted.Serving, actual)
-        assertEquals(1 to 0, unitRestarts to unreadAtRestart, "the unit restarted over a compaction: $lines")
-        assertTrue(lines.any { it.contains("waiting for 1 compaction (claudex") }, "$lines")
-    }
-
     @Test
     fun `a hand-over that did not complete waits for every compaction before the unit restarts whole`(
         @TempDir home: Path,

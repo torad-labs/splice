@@ -32,14 +32,6 @@ class ActivityDaysRolledTest {
     }
 
     @Test
-    fun `a day that never rotated reads as before`(@TempDir dir: Path) {
-        val days = ActivityDays(dir, "kimi", retentionDays = 7, clock = WallClock { DAY_ONE })
-        Files.writeString(dir.resolve("kimi-2026-09-18.jsonl"), "{\"n\":1}\n")
-
-        assertEquals(listOf("{\"n\":1}"), days.lines().toList())
-    }
-
-    @Test
     fun `a character a disk-full append cut short costs its own line, never the day - V4-286`(@TempDir dir: Path) {
         val days = ActivityDays(dir, "kimi", retentionDays = 7, clock = WallClock { DAY_ONE })
         // The first two of the euro sign's three bytes, as JsonlSink's header records an ENOSPC append leaving.

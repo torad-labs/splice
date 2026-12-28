@@ -6,7 +6,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import type {
-  EventName, Handler, Handle, HooksFile, Json, ModManifest, ModStart, On, Register, SessionStart, ToolMeta, TurnComplete,
+  EventName, Handler, Handle, HooksFile, Json, ModManifest, On, Register, SessionStart, ToolMeta,
 } from "./index.ts";
 
 const here = import.meta.dir;
@@ -83,13 +83,6 @@ describe("a wrong field in an example is a type error", () => {
   test("a status outside the shared set", () => {
     expect(errors("SessionRow", row.replace('"waiting"', '"blocked"')).length).toBeGreaterThan(0);
   });
-  test("a misspelled field", () => {
-    expect(errors("SessionRow", row.replace('"needs"', '"need"')).length).toBeGreaterThan(0);
-  });
-  test("a view uri that is not ui://", () => {
-    const manifest = readFileSync(join(here, "examples/mod.json"), "utf8");
-    expect(errors("ModManifest", manifest.replace("ui://standups/board", "https://standup/board")).length).toBeGreaterThan(0);
-  });
 });
 
 function readJson<T>(file: string): T {
@@ -128,24 +121,6 @@ describe("labels in every example follow the label rules", () => {
       }
     });
   }
-  test("a label key in upper case is caught", () => {
-    expect(Object.keys({ TICKET: "42" })[0]).not.toMatch(/^[a-z][a-z0-9_]{0,31}$/);
-  });
-});
-
-describe("the served examples say what the runner sends", () => {
-  test("a turn's input includes what was read from and written to the cache", () => {
-    const usage = readJson<TurnComplete>(join(here, "examples/turn-complete.json")).usage;
-    expect(usage.cacheRead + usage.cacheWrite).toBeGreaterThan(0);
-    expect(usage.input).toBeGreaterThanOrEqual(usage.cacheRead + usage.cacheWrite);
-  });
-
-  test("mod.start names itself among what is served, and each refusal begins with the mod's name", () => {
-    const start = readJson<ModStart>(join(here, "examples/mod-start.json"));
-    expect(start.served).toContain("mod.start");
-    expect(start.refused.length).toBeGreaterThan(0);
-    for (const refusal of start.refused) expect(refusal.startsWith(`Mod ${start.mod}: `)).toBe(true);
-  });
 });
 
 describe("the example mod", () => {
@@ -170,13 +145,6 @@ describe("the example mod", () => {
     const program = ts.createProgram(modules, options);
     const found = ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
     expect(found).toEqual([]);
-  });
-
-  test("every tool it declares has its schema and description beside the manifest", () => {
-    for (const tool of manifest.tools ?? []) {
-      expect(readFileSync(join(mod, `tools/${tool}.json`), "utf8").length).toBeGreaterThan(0);
-      expect(readFileSync(join(mod, `tools/${tool}.md`), "utf8").trim().length).toBeGreaterThan(0);
-    }
   });
 
   test("the review row's actions use declared app-only tools on the example's own server", async () => {

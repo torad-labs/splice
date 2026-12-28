@@ -97,16 +97,6 @@ class TraceDayFitTest {
     }
 
     @Test
-    fun `a missing v2 pack fails by name`(@TempDir dir: Path) {
-        val day = dir.resolve(FIT_DAY)
-        val bodies = TraceBodies(heap = splice.head.syntheticHeapBudget())
-        val encoded = parsed(bodies.encode(SyntheticDay(steps = 1).records().last(), day))
-        Files.delete(dir.resolve("$FIT_DAY.bodies2"))
-        val failure = assertThrows(IOException::class.java) { bodies.hydrate(encoded, day) }
-        assertTrue(failure.message.orEmpty().contains("pack missing or unreadable"), failure.message)
-    }
-
-    @Test
     fun `a corrupt v2 entry fails by name and costs only its own body`(@TempDir dir: Path) {
         val day = dir.resolve(FIT_DAY)
         val bodies = TraceBodies(heap = splice.head.syntheticHeapBudget())

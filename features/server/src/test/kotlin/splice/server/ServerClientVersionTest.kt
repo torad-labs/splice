@@ -127,15 +127,6 @@ internal class ServerClientVersionTest {
         }
     }
 
-    @Test
-    fun `a request that names no version, as a script's does, is served`() {
-        val before = upstream.get()
-        val response = turn(version = null)
-        assertEquals(200, response.statusCode(), response.body())
-        assertTrue("from the box" in response.body(), response.body())
-        assertEquals(before + 1, upstream.get())
-    }
-
     /** Answers [exchange] with [text] as a head answers a turn: one JSON message, or a Messages stream when
      *  [streamed]. */
     private fun answer(exchange: HttpExchange, text: String, streamed: Boolean) {

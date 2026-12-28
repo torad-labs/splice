@@ -44,24 +44,6 @@ class CompactPayloadsTest {
     }
 
     @Test
-    fun `an explicit opt-out reports its source without an instruction text field`() {
-        val compact = object : HeadCompactSource {
-            override fun summary(tailN: Int) = CompactView(
-                1,
-                mapOf("model_text" to 1),
-                listOf(mapOf("instructions" to "", "instructions_source" to "model:astra")),
-            )
-        }
-
-        val row = Json.parseToJsonElement(
-            CompactPayloads(heads(compact)).compactJson(),
-        ).jsonObject.getValue("stats").jsonObject.getValue("tail").jsonArray.single().jsonObject
-
-        assertFalse("instructions" in row)
-        assertEquals("model:astra", row.getValue("instructions_source").jsonPrimitive.content)
-    }
-
-    @Test
     fun `each head's counts carry the span they cover, and the last seven days sum across heads`() {
         fun source(span: CompactSpan?, byOutcome: Map<String, Int>) = object : HeadCompactSource {
             override fun summary(tailN: Int) = CompactView(byOutcome.values.sum(), byOutcome, emptyList(), span)

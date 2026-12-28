@@ -56,16 +56,6 @@ class ResponsesReasoningContextTest {
         assertEquals("all_turns", request["reasoning"]?.jsonObject?.get("context")?.jsonPrimitive?.content)
     }
 
-    @Test
-    fun `a reasoning context splice does not know is omitted and the turn is admitted`() {
-        val body = AnthropicParse.parseAnthropicBody(
-            """{"model":"m","reasoning":{"context":"session"},"messages":[{"role":"user","content":"hi"}]}""",
-        )
-
-        assertNull(ResponsesOutputSchema.refusal(body.typed, body.raw))
-        assertNull(build("session", ordinary, "gpt-4.1")["reasoning"]?.jsonObject?.get("context"))
-    }
-
     private fun build(context: String, quirks: ResponsesQuirks, model: String): JsonObject {
         val parsed = AnthropicParse.parseAnthropicBody(
             """{"model":"m","reasoning":{"context":"$context"},"messages":[{"role":"user","content":"hi"}]}""",

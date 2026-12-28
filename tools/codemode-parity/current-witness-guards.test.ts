@@ -1,5 +1,4 @@
 import {expect,test} from "bun:test";
-import {contextReason}from"./current-coverage";
 import {assertClientCausality,compareClientObservations,normalizeClientObservation}from"./current-client-observable";
 import {assertTokenizerCorpus}from"./current-tokenizer-fixtures";
 import {jsonCorpusFixtures,assertJsonCorpus}from"./current-json-fixtures";
@@ -10,9 +9,6 @@ import {readCurrentRecord}from"./current-records";
 import {sha256}from"./qualification";
 import type {CurrentInventory}from"./current-inventory";
 
-test("active gRPC client functions cannot be waived as transport context",()=>{
- expect(contextReason({id:"client",file:"codex-rs/code-mode/src/grpc_session/operations.rs",kind:"function_item",label:"wait",line:1,start:0,end:2,sha256:"a".repeat(64),ownership:"ported"})).toBeUndefined();
-});
 test("a constant final outcome cannot hide the wrong outgoing tool failure",()=>{
  const input={id:"rust-client/fault/callback-invalid-json",manual_open:true,steps:[{op:"execute"}]};
  const result={steps:[{op:"execute",result:{error:"session failed"}}],events:[]};

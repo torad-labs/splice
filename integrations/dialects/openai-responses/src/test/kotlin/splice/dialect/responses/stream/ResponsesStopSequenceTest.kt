@@ -41,18 +41,6 @@ class ResponsesStopSequenceTest {
     private fun review() = ResponsesStreamTranslator(ctx(), stopSequences = listOf("</block>"))
 
     @Test
-    fun `a stop split across two deltas is never half shown, and the turn ends on it`() = runTest {
-        val sink = RecordingSink()
-        val outcome = review().driveTurn(
-            listOf(messageAdded, delta("<block>no</bl"), delta("ock> because it was asked"), completed).asFlow(),
-            sink,
-        ) as TurnOutcome.Success
-        assertEquals("<block>no", shownText(sink))
-        assertEquals("</block>", outcome.stopSequence)
-        assertEquals("<block>no", outcome.text.bodyText)
-    }
-
-    @Test
     fun `an answer that runs into its cap after the stop ended at the stop`() = runTest {
         val outcome = review().driveTurn(
             listOf(

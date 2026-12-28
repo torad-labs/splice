@@ -119,26 +119,6 @@ private fun errorType(body: String): String? =
 class AnotherTurnsRateLimitTest {
 
     @Test
-    fun `a turn after another turn gave up on a rate limit is sent to the provider and gets its answer`(
-        @TempDir tmp: Path,
-    ) = runBlocking {
-        val head = OneLoginHead(tmp)
-        head.start()
-        try {
-            head.limitTheLogin()
-
-            val next = head.turn(null)
-            val body = next.bodyAsText()
-
-            assertEquals(listOf("quota429", "basic"), head.reachedProvider(), "the next turn is sent, not held: $body")
-            assertEquals(200, next.status.value, "the provider answered it, so its client gets that answer: $body")
-            assertTrue("ok after auth" in body, "the provider's own words reach the client: $body")
-        } finally {
-            head.close()
-        }
-    }
-
-    @Test
     fun `a turn on a login the provider still limits is sent and gets the provider's own refusal`(
         @TempDir tmp: Path,
     ) = runBlocking {

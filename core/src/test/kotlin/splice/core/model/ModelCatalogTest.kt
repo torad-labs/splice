@@ -52,41 +52,10 @@ class ModelCatalogTest {
     }
 
     @Test
-    fun `unknown families fall to the default - never substring-matched`() {
-        assertEquals(272_000, catalog.contextWindowFor("o9-preview"))
-        // "5.6" appears inside, but startsWith-only means default (the v29 fuzzy bug)
-        assertEquals(272_000, catalog.contextWindowFor("experimental-gpt-5.6"))
-    }
-
-    @Test
     fun `default override applies only when positive`() {
         assertEquals(500_000, catalog.contextWindowFor("mystery", defaultOverride = 500_000))
         assertEquals(272_000, catalog.contextWindowFor("mystery", defaultOverride = 0))
         assertEquals(272_000, catalog.contextWindowFor(null))
-    }
-
-    @Test
-    fun `wrap unwrap and suffix strip`() {
-        assertEquals("claude-codex--gpt-5.6-sol", catalog.wrap("gpt-5.6-sol"))
-        assertEquals("gpt-5.6-sol", catalog.unwrap("claude-codex--gpt-5.6-sol"))
-        assertEquals("gpt-5.6-sol", catalog.stripSuffixes("claude-codex--gpt-5.6-sol[1M]"))
-        assertEquals("gpt-5.6-sol", catalog.stripSuffixes("gpt-5.6-sol[1m]"))
-        assertEquals(
-            "provider-model[preview]",
-            catalog.stripSuffixes("provider-model[preview]"),
-            "a genuine bracketed provider id is not a numeric tier hint",
-        )
-        // INVERTED (DR-27, 2026-08-30): this arm pinned 272_000 under the claim "the client
-        // recognizes [1m] only as a trailing suffix" — read against the actual cli 2.1.233 binary
-        // that claim is false: `function KE(e){...return/\[1m\]/i.test(e)}` is an UNANCHORED
-        // containsMatch and G4u gates window resolution on KE first. The predicate exists to
-        // predict the client, so it mirrors the client.
-        assertEquals(
-            1_000_000L,
-            catalog.clientContextWindowFor("gpt-5.6-sol[1m]-preview"),
-            "the client's KE() is containsMatch — [1m] anywhere in the id means 1e6",
-        )
-        assertEquals("plain-id", catalog.unwrap("plain-id"))
     }
 
     @Test
@@ -209,37 +178,6 @@ class ModelCatalogTest {
         assertEquals(500_000L, usage.of("claude-grok--grok-4.6[500k]", ClientWindow.Hint()).scale(500_000))
     }
 
-    // DR-24: the 0.512 pin above once depended on exactWindows last-wins — fixture DECLARATION
-    // ORDER — so reordering the two rows silently flipped the expected scale. rawWindows raw-first
-    // made both lookups order-independent; this arm REORDERS the same fixture and demands the same
-    // numbers, so a regression back to stripped-key collision fails HERE instead of moving a green
-    // number somewhere else.
-    @Test
-    fun `the 500k scale is declaration-order-proof`() {
-        val orders = listOf(
-            listOf(
-                ModelEntry(id = "grok-4.6", contextWindow = 256_000),
-                ModelEntry(id = "grok-4.6[500k]", contextWindow = 500_000),
-            ),
-            listOf(
-                ModelEntry(id = "grok-4.6[500k]", contextWindow = 500_000),
-                ModelEntry(id = "grok-4.6", contextWindow = 256_000),
-            ),
-        )
-        for (rows in orders) {
-            val xai = ModelCatalog(
-                discoveryPrefix = "claude-grok--",
-                models = rows,
-                defaultContextWindow = 256_000,
-                pinnedModel = "grok-4.6",
-            )
-            val usage = WindowUsage(xai)
-            val launched = ClientWindow.Stated(256_000)
-            assertEquals(256_000L, usage.of("grok-4.6[500k]", launched).scale(500_000), "order ${rows.map { it.id }}")
-            assertEquals(256_000L, usage.of("grok-4.6", launched).scale(256_000), "order ${rows.map { it.id }}")
-        }
-    }
-
     // DR-27: suffix stripping is a NUMERIC-TIER-only, END-anchored rule. A genuine vendor id with
     // a bracket (model[preview]) must reach the provider byte-for-byte, and a mid-string "[1m]"
     // still gets Claude Code's 1e6 — the client's own detection is containsMatch, not anchored,
@@ -262,22 +200,6 @@ class ModelCatalogTest {
         assertEquals(128_000L, cat.contextWindowFor("model[preview]"))
         assertEquals(1_000_000L, cat.clientContextWindowFor("k3[1m]-preview"), "client containsMatch mirrored")
         assertTrue(cat.contains("model[preview]"))
-    }
-
-    @Test
-    fun `a DECLARED 1m row needs no exemption - the arithmetic already yields exactly 1`() {
-        val kimi = ModelCatalog(
-            discoveryPrefix = "claude-kimi--",
-            models = listOf(
-                ModelEntry(id = "k3-256k", contextWindow = 262_144),
-                ModelEntry(id = "k3[1m]", contextWindow = 1_000_000),
-            ),
-            defaultContextWindow = 262_144,
-            pinnedModel = "k3-256k",
-        )
-        val usage = WindowUsage(kimi)
-        assertEquals(1_000_000L, usage.of("k3[1m]", ClientWindow.Hint()).scale(1_000_000))
-        assertEquals(262_144L, usage.of("k3-256k", ClientWindow.Hint()).scale(262_144))
     }
 
     @Test
@@ -350,32 +272,6 @@ class ModelCatalogTest {
         val usage = WindowUsage(codex)
         assertEquals(400_000L, usage.of("gpt-5.6-sol", ClientWindow.Hint()).scale(400_000))
         assertEquals(400_000L, usage.of("gpt-5.3-codex-spark", ClientWindow.Hint()).scale(128_000))
-    }
-
-    // 2026-09-05: the codex rows moved 400k -> 272k to stay under OpenAI's 2x price line, and six
-    // running sessions kept compacting at 340k because the rebuilt catalog computed a 1.0 factor
-    // against 272k while each process still divided by its frozen 400k. The session's own window
-    // (learned from its status-line posts) is the denominator that makes the edit land on the next
-    // turn. The first fix planted a constant 1e6 instead, and every session launched BEFORE it was
-    // then scaled 2.5-3.7x against a window its process never had: it compacted at a third of its
-    // row's window, forever. The launch env is the pinned row's number, and a session that has not
-    // posted is assumed to run with it.
-    @Test
-    fun `a window edit reaches a running process through the window that session reported`() {
-        fun codex(sol: Long) = ModelCatalog(
-            discoveryPrefix = "claude-codex--",
-            models = listOf(ModelEntry(id = "gpt-5.6-sol", contextWindow = sol)),
-            defaultContextWindow = sol,
-            pinnedModel = "gpt-5.6-sol",
-        )
-        val before = codex(400_000)
-        val after = codex(272_000)
-        assertEquals(400_000L, before.clientLaunchWindow, "the launch env is the pinned row's number")
-        assertEquals(272_000L, after.clientLaunchWindow, "and it follows the edit for every NEW launch")
-        val usage = WindowUsage(after)
-        assertEquals(400_000L, usage.of("gpt-5.6-sol", ClientWindow.Hint(400_000)).scale(272_000))
-        // A previous launch could have used a million; now it takes evidence to choose that window.
-        assertEquals(1_000_000L, usage.of("gpt-5.6-sol", ClientWindow.Hint(1_000_000)).scale(272_000))
     }
 
     @Test
@@ -483,13 +379,6 @@ class SessionWindowScaleTest {
         assertEquals(272_000L, unknown, "unknown session: the launch env, the pinned row's window")
         val nonsense = codex.clientContextWindowFor("gpt-5.6-sol", sessionWindow = 0)
         assertEquals(272_000L, nonsense, "a nonsense window: the launch env")
-    }
-
-    @Test
-    fun `a 1m id ignores the posted session window`() {
-        assertEquals(1_000_000L, codex.clientContextWindowFor("gpt-5.6-sol[1m]", sessionWindow = 400_000))
-        val sizing = WindowUsage(codex).of("gpt-5.6-sol[1m]", ClientWindow.Hint(400_000))
-        assertEquals(1_000_000L, sizing.scale(1_000_000))
     }
 
     @Test

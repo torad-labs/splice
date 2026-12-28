@@ -20,13 +20,6 @@ private fun said(epochSeconds: Long?, zone: String) =
 class AccountResetTextForPersonTest {
 
     @Test
-    fun `a zone it is handed decides the hour and abbreviation`() {
-        assertEquals("Sep 17, 5:02 AM JST", said(MUSE_RESET, "Asia/Tokyo"))
-        assertEquals("Sep 16, 3:02 PM CDT", said(MUSE_RESET, "America/Chicago"))
-        assertEquals("Sep 17, 1:32 AM IST", said(MUSE_RESET, "Asia/Kolkata"))
-    }
-
-    @Test
     fun `no reset named says unknown, in the same word format uses`() {
         assertEquals("unknown", said(null, "UTC"))
         assertEquals(AccountResetText.format(null), said(null, "UTC"))

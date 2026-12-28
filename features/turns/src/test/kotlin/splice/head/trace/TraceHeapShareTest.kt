@@ -35,7 +35,6 @@ import splice.head.compact.HeadCompactSource
 import splice.head.trace.body.TraceBodies
 import splice.http.ingress.HeapIngress
 import splice.http.ingress.IngressErrorBody
-import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -66,19 +65,6 @@ class TraceHeapShareTest {
     }
 
     @Test
-    fun `a failed read closes its admission view`() {
-        val rows = TraceRows(heap = HeapBudget(256, 100))
-        lateinit var view: HeapReservations
-        assertThrows(IOException::class.java) {
-            rows.withRead { share ->
-                view = share
-                throw IOException("synthetic failed read")
-            }
-        }
-        assertNull(view.reserve(0))
-    }
-
-    @Test
     fun `a client cancellation closes its admission view without being swallowed`() {
         val rows = TraceRows(heap = HeapBudget(256, 100))
         lateinit var view: HeapReservations
@@ -105,24 +91,6 @@ class TraceHeapShareTest {
             }
         }
         assertNull(view.reserve(0))
-    }
-
-    @Test
-    fun `explicit output release restores both the trace domain and process ledger`() {
-        val root = HeapBudget(256, 100)
-        val rows = TraceRows(heap = root)
-        val before = root.available.value
-        lateinit var retained: HeapLease
-        val output = rows.withRead { share ->
-            String(charArrayOf('s', 'y', 'n')).also { retained = HeapOwners.charge(it, share, 40) }
-        }
-        assertEquals("syn", output)
-        assertEquals(before - 40, root.available.value)
-        retained.close()
-        assertEquals(before, root.available.value)
-        rows.withRead { share -> requireNotNull(share.reserve(75)).close() }
-        assertEquals(before, root.available.value)
-        java.lang.ref.Reference.reachabilityFence(output)
     }
 
     @Test

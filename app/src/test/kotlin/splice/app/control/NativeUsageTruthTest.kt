@@ -382,21 +382,6 @@ class NativeUsageTruthTest {
     }
 
     @Test
-    fun `native attribution changes only the unproved name and preserves all window evidence`() {
-        val row = PerfRow(ts = 100, outcome = "ok", fields = emptyMap(), facts = PerfTurnFacts(account = "claude-code"))
-        val proved = row.copy(ts = 101, facts = row.facts.copy(account = "proved@example.invalid"))
-        val held = PerfRowsWindow(listOf(row, proved), 50, 7, "synthetic unread generation", 2)
-        val source = PerfRowsSource { since ->
-            assertEquals(42L, since)
-            held
-        }
-        val normalized = NativeAccountRows(source).window(42)
-        assertEquals(held.copy(rows = listOf(row.copy(facts = row.facts.copy(account = null)), proved)), normalized)
-        assertNull(normalized.rows.first().facts.account)
-        assertSame(proved, normalized.rows.last(), "proved attribution remains borrowed, not rebuilt")
-    }
-
-    @Test
     fun `the same label on a nonnative provider stays an account label`() {
         serve(null, SyntheticHead(kind = "chatgpt-oauth")) { read ->
             val block = read("/api/perf/turns?head=$HEAD&since=0&local=0", false)

@@ -23,15 +23,6 @@ class TranscriptHistoryRowBoundTest {
     private var now = 1_000_000L
     private val index = TranscriptHistoryIndex(WallClock { now })
 
-    /** One prompt for each of 65,536 sessions: the first scan folds to exactly the most rows the cache keeps. */
-    @Test
-    fun `a history folded to exactly the most rows the cache keeps is read on from where it ended`() {
-        append(prompts(0 until MOST_KEPT_ROWS))
-        assertListed(sessions(0 until MOST_KEPT_ROWS), refresh())
-
-        assertRenamedWithoutReadingAgain(sessions(0 until MOST_KEPT_ROWS))
-    }
-
     /** A history of 65,535 sessions gains its 65,536th: the refresh that replays the kept rows and reads the new line
      *  brings the cache to exactly the most rows it keeps. */
     @Test

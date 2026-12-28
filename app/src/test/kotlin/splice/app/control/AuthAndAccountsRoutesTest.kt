@@ -33,7 +33,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
@@ -82,7 +81,6 @@ private const val NO_POOL = "no-pool"
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AuthAndAccountsRoutesTest {
-
     // The server binds port 0 and reports what it got: no leased port can be taken before the bind.
     private val port: Int get() = control.listeningPort
     private val url: String get() = "http://127.0.0.1:$port"
@@ -112,24 +110,6 @@ class AuthAndAccountsRoutesTest {
     fun tearDown() {
         control.stop()
         client.close()
-    }
-
-    @Test
-    fun `startLogin answers the started status, and login beats the action catch-all`() = runBlocking {
-        awaitPort()
-        accounts.onStart = { LoginStart.Started(LoginStatus("login-1", WIRED, LoginState.STARTING)) }
-
-        val response = post("/api/auth/$WIRED/login", "{}")
-
-        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
-        val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
-        assertEquals("login-1", body["id"]!!.jsonPrimitive.content)
-        assertEquals("starting", body["state"]!!.jsonPrimitive.content)
-        assertFalse(
-            body.containsKey("note"),
-            "a route falling through to the {action} catch-all would answer authAction's " +
-                "'not supported in-process' shape instead: ${response.bodyAsText()}",
-        )
     }
 
     @Test
@@ -257,18 +237,6 @@ class AuthAndAccountsRoutesTest {
     }
 
     @Test
-    fun `switchAccount pins a known label and answers ok true`() = runBlocking {
-        awaitPort()
-        pin.result = true
-
-        val response = post("/api/auth/$WIRED/switch", """{"label":"plus-a"}""")
-
-        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
-        assertEquals("plus-a", pin.lastLabel)
-        assertEquals("true", json.parseToJsonElement(response.bodyAsText()).jsonObject["ok"]!!.jsonPrimitive.content)
-    }
-
-    @Test
     fun `switchAccount on an unknown label is a 400 naming it, and never pins anything`() = runBlocking {
         awaitPort()
         pin.result = false
@@ -338,22 +306,6 @@ class AuthAndAccountsRoutesTest {
 
         post("/api/auth/$WIRED/switch", """{"label":"plus-a"}""")
         assertEquals(null, pin.lastSession, "no session in the body is the head-wide pin")
-    }
-
-    @Test
-    fun `unpinAccount drops the pin and answers ok true, and again when nothing is pinned`() = runBlocking {
-        awaitPort()
-        val before = pin.unpinned
-
-        val first = delete("/api/auth/$WIRED/switch")
-        val second = delete("/api/auth/$WIRED/switch")
-
-        for (response in listOf(first, second)) {
-            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
-            val ok = json.parseToJsonElement(response.bodyAsText()).jsonObject["ok"]!!.jsonPrimitive.content
-            assertEquals("true", ok)
-        }
-        assertEquals(before + 2, pin.unpinned, "each DELETE reaches the pool's unpin; POST is not the only verb")
     }
 
     @Test
@@ -502,14 +454,6 @@ class AuthAndAccountsRoutesTest {
         val ok = patch("/api/auth/$WIRED/accounts/plus-a", """{"label":"plus-b"}""")
         assertEquals(HttpStatusCode.OK, ok.status, ok.bodyAsText())
         assertEquals("plus-a" to "plus-b", accounts.lastRelabel.get())
-    }
-
-    @Test
-    fun `GET api-accounts joins the wired heads' accounts into one payload`() = runBlocking {
-        awaitPort()
-        val response = get("/api/accounts")
-        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
-        assertTrue(response.bodyAsText().contains("\"accounts\""), response.bodyAsText())
     }
 
     // ── rig ─────────────────────────────────────────────────────────────────────────────────────

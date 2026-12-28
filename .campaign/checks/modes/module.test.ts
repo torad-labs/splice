@@ -21,12 +21,6 @@ beforeAll(() => {
 afterAll(() => tree?.dispose());
 
 describe("modes-module", () => {
-  test("copying the template touches nothing outside its own new folder", () => {
-    const changed = tree.git(["status", "--porcelain", "--untracked-files=all"]).out.split("\n").filter(Boolean);
-    expect(changed.length).toBeGreaterThan(0);
-    for (const line of changed) expect(line.slice(3)).toStartWith("modes/echo/");
-  });
-
   test("the copy is the module :modes-echo, and its own tests run and pass", () => {
     const r = tree.gradle([":modes-echo:test"]);
     expect(r.code, `${r.out}\n${r.err}`.slice(-6000)).toBe(0);

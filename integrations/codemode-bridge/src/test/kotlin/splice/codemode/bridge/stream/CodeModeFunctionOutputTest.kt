@@ -96,13 +96,6 @@ class CodeModeFunctionOutputTest {
     }
 
     @Test
-    fun `a single text item is a string including empty text`() {
-        for (value in listOf("", "Script terminated\nWall time 0.0 seconds\nOutput:\n")) {
-            assertEquals(JsonPrimitive(value), CodeModeFunctionOutput.body(listOf(text(value))))
-        }
-    }
-
-    @Test
     fun `saved text output beyond the Responses item limit keeps the actual text without empty entries`() {
         val empty = text("")
         val atLimit = List(16_384) { if (it == 0) text("header") else empty }

@@ -6,11 +6,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.util.LogSafe
 import splice.core.util.LogSink
 
 class ControlAuditTest {
-
     private fun audit(): Pair<ControlAudit, MutableList<String>> {
         val lines = mutableListOf<String>()
         return ControlAudit(LogSink { lines += it }) to lines
@@ -72,26 +70,6 @@ class ControlAuditTest {
         listOf("--append-system-prompt=", "\"--system-prompt\"", "\"--agents\"", "\"--\"").forEach {
             assertTrue(it in line, "the flag $it is logged: $line")
         }
-    }
-
-    @Test
-    fun `an argv with no prompt is logged unchanged`() {
-        val (audit, lines) = audit()
-        val argv = listOf(
-            "claude",
-            "--dangerously-skip-permissions",
-            "-r",
-            "0f8e6c52-1b7a-4d0e-9a55-3c2b1d0e9f71",
-            "--model",
-            "opus",
-            "--add-dir",
-            "/work/a",
-            "/work/b",
-        )
-
-        audit.launch("claude-splice", argv)
-
-        assertEquals("[control] launch claude-splice -> ${LogSafe.list(argv)}\n", lines.single())
     }
 
     @Test

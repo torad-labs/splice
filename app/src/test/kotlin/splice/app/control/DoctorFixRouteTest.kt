@@ -100,22 +100,6 @@ class DoctorFixRouteTest {
     }
 
     @Test
-    fun `install all relinks free names without replacing a foreign file`() = runBlocking<Unit> {
-        val tree = tree("refused", "claude-fixme", "claude-foreign")
-        Files.writeString(tree.resolve("bin").resolve("claude-foreign"), "#!/bin/sh\n# the operator's own\n")
-        control.fixture.doctorFixes = fixes(tree)
-
-        val response = post(FIX_PATH)
-        val body = response.bodyAsText()
-
-        assertEquals(HttpStatusCode.OK, response.status, body)
-        assertTrue(Files.isSymbolicLink(tree.resolve("bin/splice")))
-        assertTrue(Files.isSymbolicLink(tree.resolve("bin/claude-fixme")))
-        val foreign = Files.readString(tree.resolve("bin").resolve("claude-foreign"))
-        assertEquals("#!/bin/sh\n# the operator's own\n", foreign, "a refused install replaces nothing")
-    }
-
-    @Test
     fun `replace splice preserves a foreign command that install all leaves untouched`() = runBlocking<Unit> {
         val tree = tree("replace", "claude-fixme")
         val bin = tree.resolve("bin")

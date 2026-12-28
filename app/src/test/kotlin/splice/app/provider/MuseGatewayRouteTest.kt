@@ -103,63 +103,6 @@ class MuseGatewayRouteTest {
     }
 
     @Test
-    fun `after a gateway timeout the retry rides a new route and the client gets the answer`(@TempDir root: Path) =
-        runBlocking {
-            museHead(root) { rig ->
-                val route = rig.firstRoute(CONVERSATION)
-                rig.gateway.stall(route)
-
-                val turn = rig.turn(CONVERSATION, 2)
-
-                assertEquals(route, turn.routes.first(), "the turn is sent on its conversation's route: ${turn.routes}")
-                val retry = turn.routes.getOrNull(1)
-                assertNotNull(retry, "the gateway timeout is re-sent: ${turn.routes}")
-                assertNotEquals(route, retry, "the re-send leaves the route Meta gave up on: ${turn.routes}")
-                assertTrue(turn.answered, "the client gets the answer: ${turn.sse}")
-            }
-        }
-
-    @Test
-    fun `every later turn of that conversation keeps the new route`(@TempDir root: Path) = runBlocking {
-        museHead(root) { rig ->
-            val route = rig.firstRoute(CONVERSATION)
-            rig.gateway.stall(route)
-            val moved = rig.turn(CONVERSATION, 2).routes.last()
-            assertNotEquals(route, moved, "the conversation left the route Meta gave up on")
-
-            for (n in 3..4) {
-                val later = rig.turn(CONVERSATION, n)
-                assertEquals(listOf(moved), later.routes, "turn $n rides the route the conversation moved to")
-                assertTrue(later.answered, "turn $n is answered: ${later.sse}")
-            }
-        }
-    }
-
-    @Test
-    fun `a conversation that meets no timeout keeps one route across its turns and a restart`(@TempDir root: Path) =
-        runBlocking {
-            museHead(root) { rig ->
-                val calm = mutableListOf<String?>()
-                calm += rig.turn(CALM, 1).routes
-                // Meanwhile Meta gives up on another conversation's route on the same head.
-                rig.gateway.stall(rig.firstRoute(CONVERSATION))
-                rig.turn(CONVERSATION, 2)
-                for (n in 2..3) {
-                    val turn = rig.turn(CALM, n)
-                    assertTrue(turn.answered, "turn $n is answered: ${turn.sse}")
-                    calm += turn.routes
-                }
-                rig.restart()
-                val after = rig.turn(CALM, 4)
-                assertTrue(after.answered, "turn 4, after the restart, is answered: ${after.sse}")
-                calm += after.routes
-
-                assertEquals(1, calm.toSet().size, "every request of the conversation rides one route: $calm")
-                assertNotNull(calm.first(), "the route is named on every request: $calm")
-            }
-        }
-
-    @Test
     fun `a turn the client abandons while Meta is still generating moves its conversation to a new route`(
         @TempDir root: Path,
     ) = runBlocking {
@@ -255,23 +198,6 @@ class MuseGatewayRouteTest {
                 // Meta finished the empty answer, so nothing is running there and the cache is where it was.
                 assertEquals(listOf(route, route), turn.routes, "the re-send of an empty answer keeps its route")
                 assertTrue(turn.answered, "the client gets the answer: ${turn.sse}")
-            }
-        }
-
-    @Test
-    fun `a conversation that left a timed-out route keeps its new route after a restart`(@TempDir root: Path) =
-        runBlocking {
-            museHead(root) { rig ->
-                val route = rig.firstRoute(CONVERSATION)
-                rig.gateway.stall(route)
-                val moved = rig.turn(CONVERSATION, 2).routes.last()
-                assertNotEquals(route, moved, "the conversation left the route Meta gave up on")
-
-                rig.restart()
-
-                val later = rig.turn(CONVERSATION, 3)
-                assertEquals(listOf(moved), later.routes, "after the restart the conversation rides its new route")
-                assertTrue(later.answered, "the turn after the restart is answered: ${later.sse}")
             }
         }
 

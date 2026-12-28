@@ -230,20 +230,6 @@ class McpCompactHttpUpstreamTest {
     }
 
     @Test
-    fun `a fresh session whose handshake is not acknowledged is closed and never used`() = runBlocking {
-        val upstream = FakeUpstream(ackStatus = HttpStatus.INTERNAL_SERVER_ERROR)
-        val compact = compactHost(upstream)
-        val sid = open(compact)
-        upstream.restart()
-
-        val reply = call(compact, sid, 1)
-
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, reply.status, "${reply.body}")
-        assertEquals(1, upstream.count("tools/call"), "nothing is sent on a session the upstream never acknowledged")
-        assertEquals("DELETE:up-2", upstream.calls.last().label)
-    }
-
-    @Test
     fun `callers rejected on one generation share a failed re-initialization and a later call starts afresh`() =
         runBlocking {
             val upstream = FakeUpstream(

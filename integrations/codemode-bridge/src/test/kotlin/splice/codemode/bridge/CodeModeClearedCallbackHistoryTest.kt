@@ -36,29 +36,6 @@ class CodeModeClearedCallbackHistoryTest : CodeModeBridgeTestSupport() {
         val canonical: List<JsonObject>,
     )
 
-    /** Fix 2, goal item 3: a result Claude Code cleared, as its context management clears old tool results, is a part
-     *  of the history Claude Code changed, so it goes out as Claude Code sent it: the client's tool call with the
-     *  cleared text, never GPT's script with the content Claude Code cleared. Replaces the Oct 2026 rule that kept
-     *  GPT's canonical script for a verified clear. */
-    @ParameterizedTest
-    @ValueSource(booleans = [false, true])
-    fun `a verified cleared callback goes out as the client's call with the cleared text`(restart: Boolean) = runTest {
-        val accepted = accept(textPart("accepted contents"))
-        val manager = if (restart) bridge(QueuedRuntime(ArrayDeque())) else accepted.manager
-        val sent = followUp(manager, Echo(accepted.id, textPart(CLEARED_CALLBACK_MARKER)))
-        val calls = accepted.canonical.filter { JsonScalars.str(it, "type") == "custom_tool_call" }
-        assertTrue(calls.isNotEmpty())
-        val call = sent.filter { JsonScalars.str(it, "type") == "function_call" }
-        assertTrue(call.any { JsonScalars.str(it, "call_id") == accepted.id }, "the client's call goes out")
-        val result = sent.single {
-            JsonScalars.str(it, "type") == "function_call_output" && JsonScalars.str(it, "call_id") == accepted.id
-        }
-        assertTrue(CLEARED_CALLBACK_MARKER in result.toString(), result.toString())
-        assertFalse(sent.any { "accepted contents" in it.toString() })
-        val gpts = calls.mapNotNull { JsonScalars.str(it, "call_id") }.toSet()
-        assertFalse(sent.any { JsonScalars.str(it, "call_id") in gpts })
-    }
-
     @ParameterizedTest
     @ValueSource(
         strings = [

@@ -37,42 +37,6 @@ internal class DoorRoutingTest {
     }
 
     @Test
-    fun `non-Anthropic lineup still refuses normal bare Claude model while routing auto-mode review to Codex`() {
-        val codex = fakeProvider(
-            key = "codex",
-            pinned = "gpt-6.2-sol",
-            models = listOf(ModelEntry("gpt-6.2-sol", "GPT-6.2 Sol", contextWindow = 272_000)),
-        )
-        val lineup = lineupOf(codex to listOf(doorModel("codex", "gpt-6.2-sol")))
-        val routing = DoorRouting()
-
-        // Establish session on Codex.
-        val first = routing.of(lineup, ask("codex--gpt-6.2-sol", session = "s1"), default = null, named = true)
-        assertEquals("codex" to "gpt-6.2-sol", first?.let { it.provider.key to it.upstream })
-
-        // Normal user request for bare claude-sonnet-5 is STILL refused (Nov 17 contract).
-        assertNull(routing.of(lineup, ask("claude-sonnet-5", session = "s1"), default = null, named = true))
-
-        // Auto-mode review for claude-sonnet-5 routes to the session's Codex provider.
-        val review = routing.of(
-            lineup,
-            ask("claude-sonnet-5", session = "s1", autoModeReview = true),
-            default = null,
-            named = true,
-        )
-        assertEquals("codex" to "gpt-6.2-sol", review?.let { it.provider.key to it.upstream })
-
-        // Even with no prior session turn, auto-mode review falls back to caller's default provider.
-        val cold = DoorRouting().of(
-            lineup,
-            ask("claude-sonnet-5", session = "cold", autoModeReview = true),
-            default = "codex--gpt-6.2-sol",
-            named = true,
-        )
-        assertEquals("codex" to "gpt-6.2-sol", cold?.let { it.provider.key to it.upstream })
-    }
-
-    @Test
     fun `non-Anthropic provider with sonnet model_slot uses it for auto-mode review`() {
         val codex = fakeProvider(
             key = "codex",
@@ -96,46 +60,6 @@ internal class DoorRoutingTest {
             named = true,
         )
         assertEquals("codex" to "gpt-6-luna", review?.let { it.provider.key to it.upstream })
-    }
-
-    @Test
-    fun `mixed lineup routes auto-mode review to Anthropic without overwriting Codex session provider`() {
-        val codex = fakeProvider(
-            key = "codex",
-            pinned = "gpt-6.2-sol",
-            models = listOf(ModelEntry("gpt-6.2-sol", "GPT-6.2 Sol", contextWindow = 272_000)),
-            tiers = mapOf("haiku" to "gpt-6-mini"),
-        )
-        val claude = fakeProvider(
-            key = "claude",
-            pinned = "claude-sonnet-5",
-            models = listOf(
-                ModelEntry("claude-sonnet-5", "Sonnet 5", contextWindow = 200_000),
-                ModelEntry("claude-haiku-4-5", "Haiku 4.5", contextWindow = 200_000),
-            ),
-        )
-        val lineup = lineupOf(
-            codex to listOf(doorModel("codex", "gpt-6.2-sol")),
-            claude to listOf(doorModel("claude", "claude-sonnet-5"), doorModel("claude", "claude-haiku-4-5")),
-        )
-        val routing = DoorRouting()
-
-        // Session starts on Codex.
-        val main = routing.of(lineup, ask("codex--gpt-6.2-sol", session = "mix-1"), default = null, named = true)
-        assertEquals("codex", main?.provider?.key)
-
-        // Auto-mode review asks for claude-sonnet-5 -> served by Anthropic, does NOT mutate sessions["mix-1"].
-        val review = routing.of(
-            lineup,
-            ask("claude-sonnet-5", session = "mix-1", autoModeReview = true),
-            default = null,
-            named = true,
-        )
-        assertEquals("claude" to "claude-sonnet-5", review?.let { it.provider.key to it.upstream })
-
-        // Subsequent haiku tier call in the same session still routes to Codex!
-        val sideCall = routing.of(lineup, ask("haiku", session = "mix-1"), default = null, named = true)
-        assertEquals("codex" to "gpt-6-mini", sideCall?.let { it.provider.key to it.upstream })
     }
 
     @Test

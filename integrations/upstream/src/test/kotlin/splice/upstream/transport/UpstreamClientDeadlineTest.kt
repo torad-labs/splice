@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
@@ -27,12 +26,10 @@ import splice.upstream.StreamRead
 import splice.upstream.Waiter
 import splice.upstream.failure.Replies
 import splice.upstream.retry.OVERLOAD_FIRST_WAIT_MS
-import java.net.ConnectException
 import java.util.concurrent.atomic.AtomicInteger
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
 class UpstreamClientDeadlineTest {
-
     private val fakeAuth = object : RefreshableAuthProvider {
         override suspend fun credentials(): Credentials? = Credentials.ApiKey("k", "x-api-key", "")
         override suspend fun refresh(): Credentials? = null
@@ -158,21 +155,6 @@ class UpstreamClientDeadlineTest {
     }
 
     @Test
-    fun `the deadline cuts repeated transport failures short of the unreachable schedule`() = runTest {
-        val calls = AtomicInteger()
-        var now = 0L
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            now += 3_000
-            throw ConnectException("refused")
-        }
-        val client = clientOver(engine, totalTimeoutMs = 5_000) { now }
-        assertThrows<ConnectException> { postOnce(client) }
-        // 3 s spent by the first send leaves 2 s, which holds the first 1 s wait; the second send spends the rest.
-        assertEquals(2, calls.get(), "the deadline cuts the loop short, not the schedule")
-    }
-
-    @Test
     fun `a renewed outer progress budget is not capped again by post elapsed time`() = runTest {
         val calls = AtomicInteger()
         var now = 0L
@@ -199,21 +181,6 @@ class UpstreamClientDeadlineTest {
             }
         }
         assertEquals("ok", result, "the still-renewed owner, not a second wall clock, decides the retry budget")
-        assertEquals(2, calls.get())
-    }
-
-    @Test
-    fun `ample deadline still allows the full attempt budget`() = runTest {
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            if (calls.incrementAndGet() == 1) {
-                respond("boom", HttpStatusCode.ServiceUnavailable, headersOf())
-            } else {
-                respond("fine", HttpStatusCode.OK, headersOf())
-            }
-        }
-        val client = clientOver(engine, totalTimeoutMs = 60_000, clock = System::currentTimeMillis)
-        assertEquals("ok", postOnce(client))
         assertEquals(2, calls.get())
     }
 

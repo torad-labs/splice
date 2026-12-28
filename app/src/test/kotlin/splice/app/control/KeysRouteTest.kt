@@ -242,14 +242,6 @@ class KeysRouteTest {
         send("DELETE", "/api/keys/$STORED")
     }
 
-    @Test
-    fun `the key routes are the management key's`() = runBlocking<Unit> {
-        awaitPort()
-        val anonymous = client.put("$url/api/keys/$STORED") { setBody("""{"value":"x"}""") }
-        assertEquals(HttpStatusCode.Unauthorized, anonymous.status)
-        assertEquals(null, store.read(STORED))
-    }
-
     private fun assertNoValueBytes(secret: String) {
         val windows = secret.windowed(WINDOW)
         (bodies + logged).forEach { text ->

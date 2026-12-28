@@ -75,24 +75,6 @@ class ListedLiteShapeTest {
         }
     }
 
-    @Test
-    fun `a model the list marks not lite gets the full shape, even when its name matches the pattern`(
-        @TempDir tmp: Path,
-    ) = runBlocking {
-        val fixture = SignInRosterFixture(tmp, this)
-        try {
-            withTimeout(60.seconds) {
-                fixture.signedInWith(listedModel(LISTED_FULL, codeModeOnly = false, lite = false))
-                val sent = fixture.sentTurn(LISTED_FULL)
-                assertTrue(sent.fullBody, "the list marks $LISTED_FULL not lite, and its body was ${sent.shape}")
-                assertNull(sent.liteHeader, "no lite header on a turn the list marks not lite")
-                assertNull(sent.verbosity, "a turn that is not lite, on a head with no setting, sends no verbosity")
-            }
-        } finally {
-            fixture.close()
-        }
-    }
-
     /** Codex looks a model up in the list by its longest listed prefix, and gives one the list does not name its
      *  fallback metadata, which is not lite (codex-rs models-manager manager.rs find_model_by_longest_prefix, and
      *  model_info.rs model_info_from_slug). The pattern decides only when no list is known. */

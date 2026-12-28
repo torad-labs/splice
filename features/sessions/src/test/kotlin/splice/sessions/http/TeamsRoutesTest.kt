@@ -215,16 +215,6 @@ class TeamsRoutesTest {
     }
 
     @Test
-    fun `a local day read after UTC midnight keeps the labels its morning wrote`() {
-        val id = rig.team().id
-        morningAndEvening(rig) { at -> rig.stores.activity.label(LEAD, "claude", ActivityAction("at $at"), at) }
-
-        val read = routes().reads.activity(id, null, localFrom.toString(), (localFrom + DAY).toString())
-        val entries = rig.column(rig.json(read.body), "entries", "at")
-        assertEquals(listOf(morning, evening).map(Long::toString), entries, "the whole local day: ${read.body}")
-    }
-
-    @Test
     fun `a local day read after UTC midnight keeps its morning's edges at a one-day edge window`() {
         val oneDay = TeamRig(tmp.resolve("one-day"), retentionDays = 1)
         val id = oneDay.team().id

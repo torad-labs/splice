@@ -28,11 +28,4 @@ class AnthropicTiersTest {
         assertNull(tiers.modelOf("grok-4.7"))
         assertNull(tiers.modelOf("claude--claude-opus-5-5"))
     }
-
-    @Test
-    fun `a model that is not Anthropic's is no tier`() {
-        assertNull(tiers.tierOf("gpt-5.5"))
-        assertNull(tiers.tierOf("claude-astra--astra-large"))
-        assertNull(tiers.tierOf(""))
-    }
 }

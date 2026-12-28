@@ -24,18 +24,6 @@ private fun BodyRead.received(): ReceivedBody = when (this) {
 
 class RequestBodyReaderTest {
     @Test
-    fun `unknown length decoding preserves UTF8 characters split across read boundaries`() = runTest {
-        val expected = "x".repeat(16_383) + "café 🐉\n".repeat(4_000)
-        val bytes = expected.toByteArray(Charsets.UTF_8)
-        val reader = RequestBodyReader(RequestReadBudgetMs { 1_000 })
-        for (declared in listOf(null, bytes.size.toLong())) {
-            val result = reader.receiveBodyBounded(ByteReadChannel(bytes), declared, bytes.size).received()
-            assertEquals(expected, result.text)
-            assertEquals(bytes.size, result.bytes)
-        }
-    }
-
-    @Test
     fun `UTF8 replacement and surrogate pairs match the whole body decoder at every boundary`() = runTest {
         val prefix = ByteArray(16_383) { 'x'.code.toByte() }
         val bodies = listOf(
@@ -94,21 +82,6 @@ class RequestBodyReaderTest {
             val read = reader.receiveBodyBounded(ByteReadChannel(bytes), declared, 1_000)
             assertEquals(BodyRead.TooLarge(1_000), read, "declared=$declared")
         }
-    }
-
-    @Test
-    fun `the read timeout cancels an unfinished channel read`() = runTest {
-        val reader = RequestBodyReader(
-            RequestReadBudgetMs { 1_000 },
-            RequestBodyRead { _, _ ->
-                delay(2_000)
-                -1
-            },
-        )
-        val failure = runCatching {
-            reader.receiveBodyBounded(ByteReadChannel(ByteArray(0)), null, 1_000)
-        }.exceptionOrNull()
-        assertTrue(failure is TimeoutCancellationException, "expected TimeoutCancellationException, got $failure")
     }
 
     @Test

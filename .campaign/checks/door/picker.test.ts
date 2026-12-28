@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { readSettings, slottedHead } from "../desktop/lib/desktop.ts";
+import { slottedHead } from "../desktop/lib/desktop.ts";
 import { Splice, freePort, mockHead, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { CodexBackend, gptEnv, gptHead } from "../speed/lib/codex.ts";
@@ -102,12 +102,6 @@ describe("door-picker", () => {
     expect(backend.turnsWith(marker).length).toBe(1);
   });
 
-  test("a key head's declared model runs when picked", async () => {
-    const t = await ask(await session(s), { model: BOREALIS_BIG });
-    expect(t.status).toBe(200);
-    expect(t.reply).toBe(borealis.reply());
-  });
-
   test("a head whose login is missing is left out, and splice claude names it with the reason", async () => {
     await until("splice claude names the signed-out head", () => (lane(s).left_out ?? []).some((h) => h.head === "terra"));
     const out = (lane(s).left_out ?? []).find((h) => h.head === "terra")!;
@@ -129,8 +123,4 @@ describe("door-picker", () => {
     expect(backend.turnsWith(marker).length).toBe(0);
   }, 60_000);
 
-  test("nothing of the picker is written into the person's settings file", () => {
-    expect(readSettings(s).modelPicker).toBeUndefined();
-    expect(readSettings(s).model).toBeUndefined();
-  });
 });

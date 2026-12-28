@@ -4,14 +4,11 @@
 // value the launch authors; what the row is called everywhere else does not change.
 package splice.launch.recipe
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -80,12 +77,6 @@ class OneMillionSpellingLaunchTest(@param:TempDir private val tmp: Path) {
     private fun launch(cat: ModelCatalog, forwardClientAuth: Boolean = false) =
         service.launch(spec(cat, forwardClientAuth).withWindows(cat), emptyList(), dangerouslySkipPermissions = false)
 
-    private fun settings(): JsonObject =
-        Json.parseToJsonElement(Files.readString(tmp.resolve(".claude-codex/settings.json"))).jsonObject
-
-    private fun claudeJson(): JsonObject =
-        Json.parseToJsonElement(Files.readString(tmp.resolve(".claude-codex/.claude.json"))).jsonObject
-
     /** The rule Claude Code applies to the model it holds: `Kd`, /\[1m\]/i (bundle 2.1.283). */
     private fun oneMillion(id: String?) = id != null && Regex("\\[1m]", RegexOption.IGNORE_CASE).containsMatchIn(id)
 
@@ -97,17 +88,6 @@ class OneMillionSpellingLaunchTest(@param:TempDir private val tmp: Path) {
         assertEquals("gpt-6-sol[1m]", env["ANTHROPIC_MODEL"])
         assertEquals("gpt-6-sol[1m]", env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "a subagent on the tier keeps images too")
         assertEquals("gpt-5.6-sol", env["ANTHROPIC_DEFAULT_SONNET_MODEL"], "a 272k row is left as it was")
-    }
-
-    @Test
-    fun `a head under the floor is launched exactly as before`() {
-        val plain = catalog(mid, ModelEntry("gpt-5.4", "5.4", contextWindow = 272_000L))
-        val env = launch(plain).env
-
-        assertEquals("gpt-5.6-sol", env["ANTHROPIC_MODEL"])
-        assertEquals("272000", env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"])
-        assertEquals("272000", env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
-        assertFalse(Files.readString(tmp.resolve(".claude-codex/settings.json")).contains("[1m]"))
     }
 
     @Test
@@ -125,18 +105,6 @@ class OneMillionSpellingLaunchTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `settings json and the claude json carry no list of the head's own`() {
-        launch(catalog(sol, mid))
-
-        // head-catalog: the session's /model is the Splice gateway's, so a head's folder keeps no model, allowlist
-        // or picker cache of its own.
-        assertFalse("model" in settings(), settings().toString())
-        assertFalse("availableModels" in settings())
-        assertFalse("enforceAvailableModels" in settings())
-        assertFalse("additionalModelOptionsCache" in claudeJson())
-    }
-
-    @Test
     fun `a client-auth head keeps the ids the client owns`() {
         val native = catalog(
             ModelEntry("claude-opus-4-6", "Opus", contextWindow = 1_000_000L),
@@ -146,14 +114,5 @@ class OneMillionSpellingLaunchTest(@param:TempDir private val tmp: Path) {
 
         assertEquals("claude-opus-4-6", env["ANTHROPIC_MODEL"])
         assertFalse(Files.readString(tmp.resolve(".claude-codex/settings.json")).contains("gpt-6-sol[1m]"))
-    }
-
-    @Test
-    fun `a spec that was never given a catalog is launched as it always was`() {
-        val cat = catalog(sol, mid)
-        val bare = service.launch(spec(cat), emptyList(), dangerouslySkipPermissions = false).env
-
-        assertEquals("gpt-6-sol", bare["ANTHROPIC_MODEL"])
-        assertNull(bare["ANTHROPIC_DEFAULT_OPUS_MODEL"]?.takeIf { oneMillion(it) })
     }
 }

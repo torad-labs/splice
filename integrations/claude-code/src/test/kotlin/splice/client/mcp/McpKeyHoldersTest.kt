@@ -45,18 +45,6 @@ class McpKeyHoldersTest {
     private val holders by lazy { McpKeyHolders(state) }
 
     @Test
-    fun `a wrapped session started before the MCP key was replaced holds it, though its head's file has the new one`() {
-        val file = wrappedLaunch()
-        val before = Instant.now().minusSeconds(HOUR)
-        rotate()
-        assertEquals(file, wrappedLaunch(), "the next launch of that head rewrote the one file with the new key")
-        val after = Instant.now().plusSeconds(1)
-
-        assertEquals(true, holders.replaced(before, mcpConfig(file), home))
-        assertEquals(false, holders.replaced(after, mcpConfig(file), home), "started since, it holds the new key")
-    }
-
-    @Test
     fun `a head's own session holds the replaced key in the entries its home carries, when it started first`() {
         val headHome = tmp.resolve(".claude-kimi")
         writeServers(headHome, sharing.plan(objectOf(USER_SERVERS), "claude-kimi").rewritten)

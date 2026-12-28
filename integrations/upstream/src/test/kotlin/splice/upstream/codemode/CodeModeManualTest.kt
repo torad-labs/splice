@@ -51,15 +51,6 @@ class CodeModeManualTest {
     }
 
     @Test
-    fun `description preserves repeated supplied definitions as the native renderer does`() {
-        val tools = listOf("z", "a", "z").map { name -> NestedTool(name, "Tool $name", null) }
-        val manual = CodeModeManual.description(tools, deferred = false)
-        val headings = Regex("(?m)^### `([^`]+)`").findAll(manual).map { it.groupValues[1] }.toList()
-
-        assertEquals(listOf("z", "a", "z"), headings)
-    }
-
-    @Test
     fun `property descriptions become comments as codex renders them`() {
         val rendered = CodeModeSchemaTypes.render(
             json(

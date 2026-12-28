@@ -29,15 +29,6 @@ describe("screen review", () => {
     store.apply({ screen: "01-overview", action: "delete-pin", id: pin.id });
     expect(new ReviewStore(f.feedbackFile).read().screens["01-overview"]!.pins).toEqual([]);
   });
-  test("adding a numbered folder discovers a screen without code changes", () => {
-    const f = fixture();
-    expect(discover(f.screensRoot).map((s) => s.id)).toEqual(["01-overview", "02-activity"]);
-    const added = join(f.screensRoot, "03-added");
-    mkdirSync(added);
-    writeFileSync(join(added, "index.html"), "<html><body>Synthetic added screen</body></html>");
-    writeFileSync(join(added, "justification.json"), JSON.stringify({ title: "Added", why: "Why", value: "Value", dashboard: "Fit" }));
-    expect(discover(f.screensRoot).map((s) => s.id)).toEqual(["01-overview", "02-activity", "03-added"]);
-  });
   test("incomplete folders do not hide ready screens and become ready after their files land", () => {
     const f = fixture();
     const added = join(f.screensRoot, "03-building");

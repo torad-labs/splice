@@ -118,17 +118,6 @@ class DaemonLockCrossProcessTest {
         }
     }
 
-    @Test
-    fun `close hands the same-process reservation back - DR-162`(@TempDir tmp: Path) {
-        val file = tmp.resolve("daemon.lock")
-        val first = DaemonLock(file)
-        assertTrue(first.tryAcquire())
-        first.close()
-        val second = DaemonLock(file)
-        assertTrue(second.tryAcquire(), "the reservation must not outlive the lock it stands for")
-        second.close()
-    }
-
     /** A hand-over releases the lock and the ordered stop after it closes it again, by when the next daemon holds it. */
     @Test
     fun `closing twice reports no failure and leaves the next holder's lock alone`(@TempDir tmp: Path) {

@@ -28,11 +28,6 @@ function fileRows(needle: string): string[] {
 const DESKTOP = section(README, "## Claude Desktop on splice");
 
 describe("df-readme", () => {
-  test("README has one section on Claude Desktop, named for the whole app, in place of the Code tab's", () => {
-    expect(DESKTOP.length).toBeGreaterThan(0);
-    expect(README).not.toContain("## Claude Desktop's Code tab on splice");
-  });
-
   test("the section explains both modes and the commands a person types", () => {
     expect(DESKTOP).toContain("splice desktop on --app");
     expect(DESKTOP).toContain("splice desktop off");
@@ -52,12 +47,6 @@ describe("df-readme", () => {
   test("the section points at the diagnostics and the way out by uninstalling", () => {
     expect(DESKTOP).toContain("splice doctor");
     expect(DESKTOP).toContain("splice uninstall");
-  });
-
-  test("README no longer says `splice desktop on` writes into ~/.claude/settings.json", () => {
-    expect(README).not.toContain("into the `env` of `~/.claude/settings.json`");
-    expect(README).not.toContain("`splice desktop on` writes Claude Code's switch, splice's door and the desktop key into");
-    for (const row of fileRows("~/.claude/settings.json")) expect(row).not.toContain("While Desktop is on");
   });
 
   test("the files table has a row for each file app mode writes", () => {

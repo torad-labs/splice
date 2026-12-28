@@ -2,9 +2,7 @@
 // its system prompt, its logs) and in Add provider, and the Models page and its files are gone.
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { browser, CONSOLE, daemon, lens, open, world, type Daemon } from "./lib/deck.ts";
+import { browser, daemon, lens, open, world, type Daemon } from "./lib/deck.ts";
 
 let b: Browser;
 let d: Daemon;
@@ -23,6 +21,3 @@ test("a command's glass on Providers holds its context window, system prompt and
   }
 }, 60_000);
 
-test("the Models page and its own files are gone", () => {
-  for (const f of ["models.html", "models.js", "models.css"]) expect(existsSync(join(CONSOLE, f)), f).toBe(false);
-});

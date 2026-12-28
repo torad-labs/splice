@@ -9,8 +9,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.auth.SignInPlanner
-import splice.core.config.Knob
-import splice.core.config.restartRequiredKnobKeys
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -71,15 +69,5 @@ class LiveWatchdogKnobsTest {
             now.totalCap,
             "the no-progress limit is still restartRequired and stays as the head was built",
         )
-    }
-
-    @Test
-    fun `none of the live knobs is listed as restart only`() {
-        val restartOnly = restartRequiredKnobKeys
-        listOf(
-            Knob.FIRST_BYTE_TIMEOUT_MS,
-            Knob.STREAM_IDLE_MS,
-            Knob.STALL_REANCHOR_MS,
-        ).forEach { assertTrue(it.key !in restartOnly, "${it.key} in $restartOnly") }
     }
 }

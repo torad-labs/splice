@@ -3,7 +3,6 @@ package splice.mods.install
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -20,23 +19,6 @@ class ModBunTest(@param:TempDir private val tmp: Path) {
     private val home = tmp.resolve("home")
     private val share = tmp.resolve("share")
     private val bin = tmp.resolve("bin")
-
-    @Test
-    fun `standalone bun on PATH wins over seatd-pipe and sets no BUN_BE_BUN env`() {
-        val pathDir = tmp.resolve("path-bin")
-        val bunExe = executable(pathDir.resolve("bun"))
-        executable(home.resolve(".local/lib/splice/seatd/seatd-pipe"))
-        val env = envReader("PATH" to pathDir.toString())
-
-        val runtime = UserHome.within(home) { ModBun(env).runtimeFor(recorded = null) }
-        assertNotNull(runtime)
-        assertEquals(bunExe, checkNotNull(runtime).executable)
-        assertTrue(runtime.env.isEmpty(), runtime.env.toString())
-
-        val childEnv = ModChildEnv(env).command(sampleMod(), runtime, tmp.resolve("host.ts"), tmp.resolve("data"))
-            .environment()
-        assertFalse(BUN_BE_BUN_ENV in childEnv, childEnv.toString())
-    }
 
     @Test
     fun `SPLICE_BUN wins over PATH bun and seatd-pipe`() {

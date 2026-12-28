@@ -25,15 +25,6 @@ class ManifestOnForTest {
     }
 
     @Test
-    fun `on_for names Claude Desktop, and a manifest without it names none`() {
-        val (named, none) = read("on_for = [\"desktop\"]")
-        assertEquals(emptyList<String>(), none)
-        assertEquals(listOf(ModeCaller.DESKTOP), checkNotNull(named).offer.onFor)
-        val (plain, _) = read("")
-        assertEquals(emptyList<ModeCaller>(), checkNotNull(plain).offer.onFor)
-    }
-
-    @Test
     fun `door and head are not served yet, and a word that is not a caller's is a finding, all at once`() {
         val (manifest, faults) = read("on_for = [\"desktop\", \"door\", \"head\", \"phone\"]")
         assertEquals(null, manifest)

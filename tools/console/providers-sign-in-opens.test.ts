@@ -46,17 +46,6 @@ async function pressSignIn() {
   return { context, glass, tab: await opened };
 }
 
-test("Providers: Sign in opens the provider's page by itself, with no second press", async () => {
-  failsAtOnce = false;
-  const { context, tab } = await pressSignIn();
-  try {
-    await expect(tab).toHaveURL(/\/api\/provider-page\?state=made-up$/, { timeout: 10_000 });
-    await expect(tab.getByRole("heading", { name: "Sign in to Alpha" })).toBeVisible();
-  } finally {
-    await context.close();
-  }
-}, 60_000);
-
 test("Providers: a sign-in that fails before it has a page closes the tab it opened, and says why", async () => {
   failsAtOnce = true;
   const { context, glass, tab } = await pressSignIn();

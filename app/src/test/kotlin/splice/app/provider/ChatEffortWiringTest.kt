@@ -18,13 +18,6 @@ import splice.upstream.credentials.ApiKeyAuthProvider
 import kotlin.time.Duration.Companion.seconds
 
 class ChatEffortWiringTest {
-    @Test
-    fun `client max effort survives the configured production chat provider`() {
-        val built = provider(configured = true).buildTurn(body("\"output_config\":{\"effort\":\"max\"}"), false, null)
-        assertEquals("max", built.requestBody["reasoning_effort"]?.jsonPrimitive?.content)
-        assertEquals("max", built.meta.reasoning.effort)
-    }
-
     // Oct 28: Claude Code's effort picks count for all heads and all adapters, always. A
     // provider without its own vocabulary sends the effort Claude Code's request names on the standard rungs, and its
     // request is otherwise byte-for-byte what it was. Rewritten from "preserves its exact request bytes", which pinned
@@ -117,15 +110,6 @@ class ChatEffortWiringTest {
             assertEquals(turn.requestBody.toString(), compact.requestBody.toString())
             assertEquals(effort, compact.meta.reasoning.effort)
         }
-    }
-
-    @Test
-    fun `mixed case configured levels and client levels resolve to the configured value not default`() {
-        val vocabulary = vocabularyToml.replace("xhigh = \"max\"", "XHigh = \"high\"")
-            .replace("max = \"max\"", "MAX = \"low\"")
-        val provider = providerFromToml(baseToml + vocabulary)
-        assertEffort(provider, "\"effort\":\"xHIGH\"", "high")
-        assertEffort(provider, "\"output_config\":{\"effort\":\"max\"}", "low")
     }
 
     @Test

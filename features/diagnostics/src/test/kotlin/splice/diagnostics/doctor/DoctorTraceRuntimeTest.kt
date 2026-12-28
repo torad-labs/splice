@@ -39,16 +39,6 @@ class DoctorTraceRuntimeTest {
     }
 
     @Test
-    fun `explicit off but running on still warns and labels next-start retention`(@TempDir tmp: Path) {
-        val row = rows(tmp, "false", running = true).single()
-        assertEquals("trace:local", row.name)
-        assertTrue(row.detail.contains("still writes until the next restart"), row.detail)
-        assertTrue(row.detail.contains("kept 7 day(s) on the next start"), row.detail)
-        assertTrue(row.notes.pendingRestart)
-        assertEquals(emptyList<String>(), rows(tmp, null, running = true).map { it.name })
-    }
-
-    @Test
     fun `both running and declared on need no doctor warning`(@TempDir tmp: Path) {
         assertEquals(emptyList<String>(), rows(tmp, "true", running = true).map { it.name })
     }

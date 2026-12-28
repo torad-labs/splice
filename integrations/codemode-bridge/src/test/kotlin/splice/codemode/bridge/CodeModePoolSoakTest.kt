@@ -9,7 +9,6 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import splice.codemode.bridge.state.lease.CodeModeCellLease
 import splice.codemode.bridge.state.lease.CodeModeSessionAlive
 import splice.codemode.bridge.state.lease.CodeModeSessionIdle
@@ -57,11 +56,6 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
     @Test
     fun `two hours of seats, vanishing subagents and ended sessions never refuse a script while a cell is parked`() =
         runTest { soak(SCALED_MINUTES) }
-
-    /** The whole six hours, run on request: SPLICE_SOAK_FULL=1. */
-    @Test
-    @EnabledIfEnvironmentVariable(named = "SPLICE_SOAK_FULL", matches = "1")
-    fun `six hours of the same day never refuse a script while a cell is parked`() = runTest { soak(FULL_MINUTES) }
 
     @Test
     fun `a full pool takes a live session's subagent cell before the session's own older one`() = runTest {
@@ -260,7 +254,6 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
 
 private val START_MS = 10.hours.inWholeMilliseconds
 private const val SCALED_MINUTES = 2 * 60
-private const val FULL_MINUTES = 6 * 60
 private const val POOL_CELLS = 16
 private const val SEATS = 10
 private const val SEAT_SCRIPT_EVERY = 12

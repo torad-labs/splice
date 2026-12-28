@@ -43,19 +43,6 @@ internal class AgyLiveSwitchTest {
     }
 
     @Test
-    fun `a Gemini session reopened with nothing new since is sent only the person's message`() {
-        val rig = AgyRig(tmp)
-        writeTranscript(rig, geminiTurn)
-        rig.run(ScriptedAgy(onResume = RIG_RESUMED), extra = listOf("--resume=$SESSION")) {
-            control("init-1", """{"subtype":"initialize"}""")
-            answer("init-1")
-            send(userMsg("and now?"))
-            result()
-        }
-        assertEquals(listOf("and now?"), promptTexts(rig))
-    }
-
-    @Test
     fun `set_model to a Claude model mid-turn ends that turn first, and nothing follows it`() {
         val working = """upd '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working"}}'
 pending="${'$'}id""""

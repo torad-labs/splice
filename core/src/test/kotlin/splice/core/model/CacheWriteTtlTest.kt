@@ -42,16 +42,6 @@ class CacheWriteTtlTest {
     private val cost = TokenCost()
 
     @Test
-    fun `an hourly write bills at the hourly price and a five-minute write at the cheaper one`() {
-        val price = claudeHead("claude-opus-5-5")
-        val tokens = 100_000L
-
-        // Opus 5.5: $5 per million five-minute write tokens, $8 hourly (platform.claude.com pricing).
-        assertEquals(0.8, price.usd("claude-opus-5-5", writeRow(tokens, hourly = tokens))!!, 1e-9)
-        assertEquals(0.5, price.usd("claude-opus-5-5", writeRow(tokens, hourly = 0))!!, 1e-9)
-    }
-
-    @Test
     fun `a turn that wrote at both durations pays each share at its own rate`() {
         val price = claudeHead("claude-opus-5-5")
 

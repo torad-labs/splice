@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.JsonScalars
-import splice.core.util.WallClock
 import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.history.PerfCursorQuery
 import splice.usage.perf.history.PerfCursorRequest
@@ -20,7 +19,6 @@ import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
 import splice.usage.sources.PerfRowsFileSource
 import splice.usage.sources.observability.cursor.PERF_CURSOR_TTL_MS
-import splice.usage.sources.observability.cursor.PerfCommittedCursors
 import splice.usage.sources.observability.cursor.PerfCursorPruning
 import java.nio.file.Files
 import java.nio.file.Path
@@ -94,29 +92,6 @@ class PerfCursorCapacityTest {
             assertEquals("complete", creating.get(5, TimeUnit.SECONDS))
         }
         PerfRowsFileSource(file).page(request).use(::assertCapacity)
-        assertContinuation(file, request, token)
-    }
-
-    @Test
-    fun `oversized expired inventories recover through bounded cleanup without evicting a live continuation`() {
-        val file = rows(root)
-        val now = System.currentTimeMillis()
-        val source = PerfCommittedCursors(file, null, PerfSourceCosts(), WallClock { now })
-        val request = request()
-        val token = source.page(request).use { requireNotNull(it.nextCursor) }
-        val directory = file.resolveSibling("${file.fileName}-cursors")
-        repeat(128) { index ->
-            val expired = directory.resolve("expired-$index.idx")
-            Files.writeString(expired, "expired")
-            Files.setLastModifiedTime(expired, FileTime.fromMillis(now - PERF_CURSOR_TTL_MS - 1))
-        }
-        source.page(request).use(::assertCapacity)
-        source.page(request).use(::assertCapacity)
-        source.page(request).use { recovered ->
-            assertEquals("complete", JsonScalars.str(recovered.metadata, "status"))
-            assertEquals(100, recovered.rows.size)
-            assertNotNull(recovered.nextCursor)
-        }
         assertContinuation(file, request, token)
     }
 

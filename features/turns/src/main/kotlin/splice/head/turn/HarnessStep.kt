@@ -81,7 +81,7 @@ internal class HarnessStep(
         return kept
     }
 
-    /** The head hands over: as [stop], but a turn held on a tool that still answers then goes on waiting for it. */
+    /** The head hands over: pre-turn waits end but a turn held on an admitted model call keeps waiting. */
     fun retire(): Set<InflightGate.Slot> {
         val kept = held.toSet()
         harness?.retire()
@@ -159,6 +159,10 @@ internal class HarnessStep(
                     Placing(next, placing.chars + text.length, placing.unplaced)
                 }
             }
+
+        override fun toolStarted() {
+            drive.signals.agentTool.markStarted()
+        }
 
         override fun folder(session: String?): Path? = folders(session)
 

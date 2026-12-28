@@ -59,7 +59,7 @@ internal class AgentCalls(
         stops.stop()
     }
 
-    /** The head hands over: the work of every call stops, but for the tools that still answer then. */
+    /** The head hands over: only tools that support new calls after retirement can start more work. */
     fun retire() {
         stops.retire()
     }
@@ -70,7 +70,7 @@ internal class AgentCalls(
 
     /** Waits, at most [withinMs], for the calls made beside the client's whose turns have ended. */
     suspend fun finish(withinMs: Long) {
-        besides.finish(withinMs)
+        if (!besides.finish(withinMs)) stops.expire()
     }
 
     suspend fun around(request: HarnessRequest, turn: HarnessTurn): AgentEnd {

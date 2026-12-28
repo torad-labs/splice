@@ -4,9 +4,12 @@
 // fails closed or its worker may refuse and did.
 package splice.harness.threads
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonElement
 import splice.core.capability.Capability
 import splice.core.util.ElapsedClock
@@ -23,6 +26,7 @@ import splice.harness.hook.HookRuns
 import splice.harness.workers.WorkerEnd
 import splice.harness.workers.WorkerPosted
 import splice.head.port.Held
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** What a held turn waits for. */
 internal fun interface HeldWork<T> {
@@ -35,6 +39,7 @@ internal class AgentAnswers(
     private val stops: AgentStops,
     private val log: LogSink,
     private val clock: ElapsedClock,
+    private val scope: CoroutineScope,
     private val hooks: HookRuns? = null,
 ) {
     private val results = AgentResults(head, log)
@@ -72,8 +77,8 @@ internal class AgentAnswers(
     }
 
     /** Each call's work, all at once, each within its own time limit, each speaking through its own of [voices]; every
-     *  one stopped when the head stops, and when it hands over, each that cannot answer after that. [posted] hears each
-     *  worker's request sent. */
+     *  one stopped when the head stops, but allowed to finish over a handover. [posted] hears each request sent
+     *  or settled without dispatch, so an unstarted call never delays delivery of the client's own tools. */
     suspend fun settle(
         asked: List<ModelCall>,
         on: CallFor,
@@ -81,7 +86,15 @@ internal class AgentAnswers(
         posted: WorkerPosted = WorkerPosted { },
     ): List<Settled> = coroutineScope {
         asked.zip(voices).map { (call, voice) ->
-            async { stops.raced(call.tool.outlivesHandOver) { settled(call, on, voice, posted) } }
+            async {
+                val reported = AtomicBoolean()
+                val sent = WorkerPosted { if (reported.compareAndSet(false, true)) posted.posted() }
+                try {
+                    stops.raced(call.tool) { settled(call, on, voice, sent) }
+                } finally {
+                    sent.posted()
+                }
+            }
         }.awaitAll()
     }
 
@@ -96,6 +109,8 @@ internal class AgentAnswers(
             is HookRuns.ToolBefore.Refused -> return Settled.Refused(before.reason)
             is HookRuns.ToolBefore.Go -> asked.copy(input = before.input)
         }
+        currentCoroutineContext().ensureActive()
+        on.turn.toolStarted()
         val raw = runTool(effective, on, voice, posted)
         return applyAfter(session, effective, raw)
     }
@@ -139,13 +154,21 @@ internal class AgentAnswers(
     private fun settledText(raw: Settled): Pair<String, Boolean>? = when (raw) {
         is Settled.Text -> raw.text to false
         is Settled.Error -> raw.text to true
-        is Settled.Refused, is Settled.Failed, Settled.Stopped -> null
+        is Settled.Refused, is Settled.Failed, is Settled.Stopped -> null
     }
 
-    /** A port's tool answers in the daemon's own thread pool; its answer is the call's result. */
+    /** A mode may block in synchronous I/O even after cancellation. As for in-process hooks, cancel its job on
+     *  exit but wait from outside it so a deadline can still reach the client before the engine closes. */
     private suspend fun ported(tool: AgentTool.OfPort, input: JsonElement, posted: WorkerPosted): Settled {
-        posted.posted()
-        val answer = tool.answer(input)
+        val work = scope.async {
+            posted.posted()
+            tool.answer(input)
+        }
+        val answer = try {
+            work.await()
+        } finally {
+            work.cancel()
+        }
         return if (answer.error) Settled.Error(answer.text) else Settled.Text(answer.text)
     }
 

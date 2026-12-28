@@ -27,8 +27,8 @@ internal sealed class Settled {
     /** A worker that may refuse refused the turn, with its own [reason]. */
     data class Refused(val reason: String) : Settled()
 
-    /** The head stopped while it worked: the turn goes on as today, whatever the capability's `on_failure`. */
-    data object Stopped : Settled()
+    /** A lifecycle interruption is not a worker failure: the call may not even have started. */
+    data class Stopped(val reason: String) : Settled()
 }
 
 /** What one message's calls come to: their results in the order they were made, or the refusal that ends the turn. */
@@ -62,9 +62,9 @@ internal class AgentResults(private val head: String, private val log: LogSink) 
                 log("[$head] capability $name refused the turn the model called it in: ${end.reason}\n")
             }
             is Settled.Failed -> failed(asked, end.why)
-            Settled.Stopped -> {
-                log("[$head] capability $name stopped: $DRAIN_STOPPED; the model is told\n")
-                Answer.Block(wire.result(asked.id, "The capability $name failed: $DRAIN_STOPPED.", error = true))
+            is Settled.Stopped -> {
+                log("[$head] capability $name: ${end.reason}\n")
+                Answer.Block(wire.result(asked.id, "$name: ${end.reason}", error = true))
             }
         }
     }
@@ -88,6 +88,3 @@ internal class AgentResults(private val head: String, private val log: LogSink) 
         data class Refusal(val why: Decline) : Answer()
     }
 }
-
-/** why: what the model and the log are told of a call whose work the head's stop ended. */
-private const val DRAIN_STOPPED = "splice stopped its work while the head drained"

@@ -20,8 +20,7 @@ public interface TurnHarness {
     /** The head stops: every held turn stops waiting and goes on as today, and no turn is held from now on. */
     public fun stop()
 
-    /** The head hands over to the next daemon and finishes the answers it keeps: as [stop], but the calls the model
-     *  makes of a tool that still answers then go on, for the turns kept and for the requests the next daemon takes. */
+    /** The head hands over: existing model tool calls drain. Only tools with a handover protocol accept new calls. */
     public fun retire()
 
     /** Waits, at most [withinMs], until the calls still worked for turns that have ended are done and kept. */
@@ -41,6 +40,9 @@ public interface HarnessTurn : TurnHolding {
 
     /** False where the turn cannot be held (a request that does not stream). */
     public val holdable: Boolean
+
+    /** A model tool may have effects even if this turn never receives its result. */
+    public fun toolStarted() {}
 
     /** The folder session [session] works in, or null when the session is unknown. */
     public fun folder(session: String?): Path?

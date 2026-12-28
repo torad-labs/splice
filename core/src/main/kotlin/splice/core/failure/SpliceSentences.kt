@@ -79,7 +79,13 @@ internal class SpliceSentences(private val spoken: Spoken) {
         StoppedBy.RESTART -> Said("splice restarted during this turn", next = Next.Resend(SEND_AGAIN))
         StoppedBy.CONSOLE -> Said("This turn was stopped from the splice console")
         StoppedBy.HEAD_STOPPING -> Said("$head is shutting down", next = Next.Resend(SEND_AGAIN))
+        StoppedBy.TOOL_HANDOVER -> toolInterrupted("The handover deadline expired before this turn finished")
+        StoppedBy.TOOL_STOP -> toolInterrupted("$head stopped before this turn finished")
+        StoppedBy.TOOL_UNANSWERED -> toolInterrupted("The model returned no answer after a tool call")
     }
+
+    private fun toolInterrupted(what: String): Said =
+        Said(what, next = Next.Then("A tool may have made changes, so check its status before repeating the call."))
 
     private fun protocol(fault: ProtocolFault, head: String): Said = when (fault) {
         ProtocolFault.CODE_MODE_START -> Said("$head's code-mode runtime did not start", next = Next.Resend(SEND_AGAIN))

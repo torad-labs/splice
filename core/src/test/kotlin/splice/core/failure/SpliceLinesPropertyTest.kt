@@ -314,7 +314,7 @@ private val RESENDABLE_PROVIDER: Set<KClass<out FailureCause>> = setOf(
 
 private fun resendableSplice(cause: FailureCause.Splice): Boolean = when (cause) {
     is FailureCause.Splice.Declined -> cause.why == Decline.HeapBusy || cause.why == Decline.ReadTimeout
-    is FailureCause.Splice.Stopped -> cause.by != StoppedBy.CONSOLE
+    is FailureCause.Splice.Stopped -> cause.by == StoppedBy.RESTART || cause.by == StoppedBy.HEAD_STOPPING
     is FailureCause.Splice.Protocol -> cause.fault == ProtocolFault.CODE_MODE_START
     is FailureCause.Splice.NoLogin -> false
     is FailureCause.Splice.AtCapacity, is FailureCause.Splice.TurnBudgetSpent, is FailureCause.Splice.HoldOutlasted,

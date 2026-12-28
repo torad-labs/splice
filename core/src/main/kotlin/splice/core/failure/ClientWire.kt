@@ -300,11 +300,8 @@ private object OwnTypes {
         is FailureCause.Splice.Internal -> internal(cause.escaped)
     }
 
-    /** The console's stop is the operator's verdict on this request; a restart's and a stopping head's are not. */
-    private fun stopped(by: StoppedBy): ErrorType = when (by) {
-        StoppedBy.CONSOLE -> ErrorType.INVALID_REQUEST
-        StoppedBy.RESTART, StoppedBy.HEAD_STOPPING -> ErrorType.OVERLOADED
-    }
+    private fun stopped(by: StoppedBy): ErrorType =
+        if (by.resendable) ErrorType.OVERLOADED else ErrorType.INVALID_REQUEST
 
     /** An exception that escaped the turn's own handling answers api_error; any other unattributed failure is
      *  offered back to the client as an overload, since retry default is total. */

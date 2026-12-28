@@ -137,8 +137,9 @@ internal class DetachedCompaction(
                             }) {
                                 Cancellables.withCleanup({ drive.channel.flushQuietly() }) {
                                     Cancellables.withCleanup({ completed = true }) {
-                                        sealedDrive.driveSealingCancellation(drive)
-                                        // Read once the seal settled the terminal: a thrown drive leaves null.
+                                        // A head-owned cut writes a collected reply too. Give followers the same
+                                        // error, not a missing answer that suggests a retry after a tool effect.
+                                        sealedDrive.driveSealingCancellation(drive, seal = false)
                                         answer = held(drive)
                                     }
                                 }

@@ -111,9 +111,11 @@ GNOME Shell extension in this folder is loaded, it lends Desktop the keyboard fo
 without raising or moving anything, and returns it afterwards or at the person's first key.
 
 When the extension is not loaded (for example before a log-out), `splice-cowork` falls back to
-`org.gnome.Mutter.RemoteDesktop` (`remote-keyboard.js`) to switch focus to Desktop during a pause in typing, verify
-`ACTIVE` via AT-SPI, paste, and return focus to the previous window. If the screen is locked, it sends no keys and waits
-until unlocked.
+`org.gnome.Mutter.RemoteDesktop` (`remote-keyboard.js`) to switch focus to Desktop, verify `ACTIVE` via AT-SPI, paste,
+and return focus to the previous window. Around that focus borrow, `key-hold.ts` holds evdev keyboards exclusively
+(`EVIOCGRAB`) and replays caught keys in order through `/dev/uinput` once the previous window is active again. Known
+limit: `key-hold.ts` holds keyboards only; a mouse click during the borrow (about 0.1 to 1.5 s) still goes to Claude's
+window. If the screen is locked, it sends no keys and waits until unlocked.
 
 ```bash
 cp -r "tools/cowork/keyboard-lender@torad.ai" ~/.local/share/gnome-shell/extensions/

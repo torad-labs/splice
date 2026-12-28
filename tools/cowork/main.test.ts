@@ -158,6 +158,10 @@ test("a card answer is for the card it names, until that is answered or closed",
   expect(at(posted, pressed(card))).toBe(false);
   expect(at(posted, closed)).toBe(false);
   expect([took(press, [pressed(card)] as never), took(press, [closed] as never)]).toEqual([true, false]);
+  // While a turn runs, the press is logged in Desktop's own words first, and the row that names the card comes later.
+  const chose = (label: string, more = {}) => [{ type: "user", message: { content: `Chose "${label}" on the decision card asking "Which?"` }, ...more }] as never;
+  const marked: Act = { ...press, options: ["A (Recommended)", "B"] };
+  expect([took(press, chose("A")), took(marked, chose("A")), took(press, chose("B")), took(press, chose("A", { isReplay: true }))]).toEqual([true, true, false, false]);
 });
 
 test("a line still being written, or cut off at the front, is left out", () => {

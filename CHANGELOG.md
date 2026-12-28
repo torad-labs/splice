@@ -2,7 +2,15 @@
 
 ## Unreleased
 
+### Changed
+- **`desktoppeers.jar` now carries the Linux Cowork command,** the program that puts signed Torad Code replies into
+  Claude Desktop chats. One file installs and updates both. Splice doesn't run it and gives chats no way to reach it.
+
 ### Fixed
+- **What a person sends to a Cowork chat from Torad Code no longer waits for an idle computer.** It goes in while they
+  use it, in a pause between two keys, and keeps a draft of theirs. On GNOME Wayland the new Keyboard lender extension
+  lets it go in while another window is in use. `--now` works for answers and Stop too, and an answer pressed while
+  a turn runs is confirmed.
 - **`splice desktop on` works with an Antigravity-only account.** It refused with "no provider is in the door"
   while `splice desktop` listed the Gemini models. It now takes a Gemini model as Desktop's starting model too.
 - **A managed Desktop file that only turns features on no longer blocks `splice desktop on`,** such as one holding

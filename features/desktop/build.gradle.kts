@@ -48,6 +48,17 @@ kotlin.target.compilations.named("desktopPeers") {
 tasks.register<Jar>("desktopPeersJar") {
     archiveFileName.set("desktoppeers.jar")
     from(desktopPeers.output)
+    // Carried, never run by the daemon: whoever holds the pinned key unpacks and starts it (tools/cowork/README.md).
+    from(rootProject.layout.projectDirectory.dir("tools/cowork")) {
+        include("*.js", "main.ts", "link.sh", "keyboard-lender@torad.ai/*")
+        into("cowork")
+    }
+}
+val desktopPeersJar = tasks.named<Jar>("desktopPeersJar")
+tasks.named<Test>("test") {
+    val archive = desktopPeersJar.flatMap { it.archiveFile }
+    inputs.file(archive).withPropertyName("desktopPeersJar")
+    jvmArgumentProviders.add { listOf("-Dsplice.desktopPeersJar=" + archive.get().asFile) }
 }
 
 // Test the same sources without exposing the archive's service descriptor to other Desktop tests.

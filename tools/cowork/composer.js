@@ -10,7 +10,9 @@ const [pid, session, action, id, since, pause] = ARGV;
 // What this step is given on stdin. `text`: the words the box holds, or is to hold. `act`: what the request is tied to.
 // `log`: the file and offset its later rows are read from. `at`: the address, where it isn't the chat's own.
 const given = readInput();
-const { text = "", act, log, at = "app://localhost/cowork/" + session } = given;
+const { text = "", over: draft, act, log, at = "app://localhost/cowork/" + session } = given;
+/** The person's own words or press: it goes in while they use the computer, over a draft of theirs. */
+const own = pause !== "wake";
 /** The person said to send it whatever stands there. */
 const atOnce = pause === "now";
 const DRAFT = 16, INTERRUPTED = 75, HERE = 10, EDITED = 11, OVER = 13, NOT_SHOWN = 14, WAITS = 15;
@@ -102,7 +104,10 @@ function caretAtEnd(entry) {
 const menuItem = (app, name) => find(app, node => node.get_role() === A.Role.MENU_ITEM && showing(node) && nameOf(node).split(" ")[0] === name);
 
 const input = () => idleMillis() <= Date.now() - Number(since);
-const activity = () => !atOnce && input();
+const activity = () => !own && input();
+
+/** A dialog holds back other sessions' mail, and a press, since what is pressed can't be reached behind one. */
+const dialogHolds = app => atOnce || (own && !act) ? "" : dialogs(app);
 
 // The whole application, not just the page: a native permission sheet can be a sibling window of the chat.
 function dialogs(node) {
@@ -124,8 +129,7 @@ const askedHere = app => inPage(app, node => isPermission(node) || isField(node)
 
 /** What stands in the way of words in this chat. Words sent while it asks something would answer it. */
 function inTheWay(app) {
-  if (atOnce) return "";
-  const reason = dialogs(app);
+  const reason = dialogHolds(app);
   if (reason) return reason;
   const asked = askedHere(app);
   if (!asked.length || (act?.kind === "reply" && !asked.some(isPermission))) return "";
@@ -147,8 +151,7 @@ function idleMillis() {
 }
 
 function threshold(app) {
-  if (atOnce) return 0;
-  if (Number(pause)) return Number(pause);
+  if (own) return 0;
   // Mutter exposes the seat idle time, not a reliable foreground window.
   if (GLib.getenv("WAYLAND_DISPLAY")) return 60000;
   const active = node => children(node).some(n => n.get_role() === A.Role.FRAME && state(n, A.StateType.ACTIVE));
@@ -171,7 +174,7 @@ function perform(app, editor) {
   if (action === "submit") {
     if (!send || !holds(entry, text) || !enabled(send)) return false;
     // A question is in the log before it is on screen, and words sent then would answer it.
-    if (inTheWay(app) || activity() || (!atOnce && !act?.request && openRequests(logged()).length)) { outcome = INTERRUPTED; return true; }
+    if (inTheWay(app) || activity() || (!act?.request && openRequests(logged()).length)) { outcome = INTERRUPTED; return true; }
     if (isOver()) { outcome = OVER; return true; }
     if (!isHere(documentUri(entry)) || !isHere(documentUri(send)) || !holds(entry, text)) throw Error("The conversation or draft changed");
     click(send);
@@ -179,6 +182,7 @@ function perform(app, editor) {
   }
   if (action === "ready") return true;
   if (action === "menu") {
+    if (!text && !isEmpty(entry)) { outcome = EDITED; return true; }
     if (!holds(entry, text)) return false;
     contextMenu(entry, true);
     return true;
@@ -276,7 +280,7 @@ function openThread(app) {
 
 let steady = { key: "", from: 0 };
 function press(app) {
-  const reason = dialogs(app);
+  const reason = dialogHolds(app);
   if (reason) { outcome = picked.size ? 1 : INTERRUPTED; return true; }
   const node = nextPress(app);
   if (node === undefined) { openThread(app); return false; }
@@ -312,10 +316,16 @@ let scheduled = false;
 let undo = "open";
 let opened = 0;
 
-function hold(reason) {
+/** Says what it waits for, and goes on once that is over. */
+function waitFor(reason) {
   if (expiry) { GLib.source_remove(expiry); expiry = 0; }
   if (waiting !== reason && action !== "look") print(JSON.stringify({ session, id, status: "waiting", reason }));
   waiting = reason;
+  return false;
+}
+/** The same, but a step that has his window for it ends, and frees it meanwhile. */
+function hold(reason) {
+  waitFor(reason);
   if (action !== "ready" && action !== "look") return false;
   outcome = WAITS;
   return true;
@@ -323,42 +333,60 @@ function hold(reason) {
 
 const hasFile = app => inPage(app, node => isButton(node) && node.get_attributes().class?.includes("cds-attachment-corner")).length > 0;
 
-/** Whether he types in this very box now: a key between two steps would take the place of his own draft. */
-const typesHere = (app, entry) => state(entry, A.StateType.FOCUSED) && idleMillis() < 1000 &&
-  children(app).some(node => node.get_role() === A.Role.FRAME && state(node, A.StateType.ACTIVE));
+/** What stands in the box that has Desktop's own focus, whatever chat it is in. */
+function focusedText(node) {
+  if (node.get_role_name() === "entry" && state(node, A.StateType.FOCUSED)) return lines(node).join("\n");
+  for (const child of children(node)) {
+    const found = focusedText(child);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+/**
+ * Whether he types in Desktop now: his next keys would go into the chat that opens, or take the place of his draft. Read
+ * from the box itself, for half a second while keys are pressed: on Wayland Desktop's window reads as active behind
+ * another one too.
+ */
+let typed;
+function typesThere(app) {
+  if (idleMillis() >= 1000) return "no";
+  const text = focusedText(app), now = Date.now();
+  typed ??= { text, since: now, changed: 0 };
+  if (text !== typed.text) Object.assign(typed, { text, changed: now });
+  later(250);
+  if (now - typed.changed < 1000) return "yes";
+  return now - typed.since < 500 ? "look again" : "no";
+}
 
-/** Takes his draft out to the clipboard. A key of his that got in between is undone, and the draft left where it is. */
-let cutting = "Select";
-let cutOpened = false;
-let his;
-function cut(app, entry) {
-  const now = lines(entry).join("\n");
-  his ??= now;
-  if (cutting === "") return isEmpty(entry);
-  if (cutting === "Undo" && now === his) { outcome = INTERRUPTED; return true; }
-  if (!cutOpened) {
-    if (cutting === "Cut" && now !== his) cutting = "Undo";
+/** Pastes over his draft, which stays Desktop's to undo. Cut would leave it as what Desktop pastes from then on. */
+let choice = "Select";
+let choosing = false;
+function pasteOver(app, entry) {
+  if (!choosing) {
+    // He wrote on meanwhile: nothing was touched yet, so it begins again with what stands there now.
+    if (choice === "Select" && lines(entry).join("\n") !== draft) { outcome = EDITED; return true; }
     contextMenu(entry, true);
-    cutOpened = true;
+    choosing = true;
     later(200);
     return false;
   }
-  const items = menuItem(app, cutting).filter(enabled);
+  const items = menuItem(app, choice).filter(enabled);
   if (items.length !== 1) return false;
   click(items[0]);
-  if (cutting !== "Undo") cutting = cutting === "Select" ? "Cut" : "";
-  cutOpened = false;
+  choosing = false;
+  if (choice === "Paste") pasted = true;
+  choice = "Paste";
   later(200);
   return false;
 }
 
-/** Undoes what was pasted, piece by piece, while the box holds nothing but that. */
+/** Undoes what was pasted, piece by piece, while the box holds nothing but that, up to the draft that stood there. */
 function withdraw(app) {
   const reason = dialogs(app);
   if (reason) return hold(reason);
   const editor = composer(app);
   if (!editor) return false;
-  if (isEmpty(editor.entry)) return true;
+  if (isEmpty(editor.entry) || lines(editor.entry).join("\n") === draft) return true;
   // Enter, deletion and edits are indistinguishable here. Reconcile the original audit offset instead of treating a
   // missing paste as undone.
   const now = lines(editor.entry).join("\n");
@@ -373,7 +401,7 @@ function withdraw(app) {
   if (undo === "menu") {
     const items = menuItem(app, "Undo");
     if (items.length !== 1) return false;
-    if (!isHere(documentUri(editor.entry)) || (!atOnce && idleMillis() <= Date.now() - opened)) { outcome = EDITED; return true; }
+    if (!isHere(documentUri(editor.entry)) || (!own && idleMillis() <= Date.now() - opened)) { outcome = EDITED; return true; }
     click(items[0]);
     undo = now;
     later(400);
@@ -384,6 +412,13 @@ function withdraw(app) {
 }
 
 function check() {
+  if (action === "gap" || action === "rest") {
+    // The keyboard is lent between two keys of his, and his next one ends that. In Desktop itself nothing can, and it
+    // would take the place of his draft: there it takes a longer pause.
+    if (idleMillis() >= (action === "gap" ? 500 : 2000)) return true;
+    later(100);
+    return hold("The person is typing");
+  }
   const app = children(desktop).find(node => node.get_process_id() === Number(pid));
   if (!app) return false;
   if (action === "back") { back(app); return true; }
@@ -403,7 +438,12 @@ function check() {
       });
       return hold("Desktop is in use");
     }
-    const reason = atOnce ? "" : dialogs(app);
+    if (own && !atOnce) {
+      const types = typesThere(app);
+      if (types === "yes") return hold("The person is typing in Desktop");
+      if (types === "look again") return false;
+    }
+    const reason = dialogHolds(app);
     if (reason) return hold(reason);
     if (!children(app).some(frame => children(frame).length)) return false;
     const pages = [];
@@ -423,12 +463,16 @@ function check() {
   if (editor && action === "ready" && (!isEmpty(editor.entry) || (editor.send && enabled(editor.send)))) {
     // A file can't be taken out and put back, and it would go with the words.
     if (hasFile(app)) return hold("This chat has a draft with a file");
-    if (!atOnce) return hold("This chat has a draft");
-    if (typesHere(app, editor.entry)) return hold("The person is typing in this chat");
+    // Of more lines only the last ones can be read, and the rest would be lost.
+    if (!own || lines(editor.entry).length > 100) return hold("This chat has a draft");
+    const types = typesThere(app);
+    if (types === "yes") return waitFor("The person is typing in this chat");
+    if (types === "look again") return false;
+    print(JSON.stringify({ draft: lines(editor.entry).join("\n") }));
     outcome = DRAFT;
     return true;
   }
-  if (editor && action === "cut") return cut(app, editor.entry);
+  if (editor && action === "over") return pasteOver(app, editor.entry);
   return editor ? perform(app, editor) : false;
 }
 
@@ -437,7 +481,11 @@ function schedule() {
   scheduled = true;
   GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
     scheduled = false;
-    try { if (check()) loop.quit(); } catch (err) { failure = err; loop.quit(); }
+    try { if (check()) loop.quit(); } catch (err) {
+      // The page went on to another while it was read.
+      if (/accessible\/\d+ does not exist/.test(err.message)) later(100);
+      else { failure = err; loop.quit(); }
+    }
     return GLib.SOURCE_REMOVE;
   });
 }
@@ -447,9 +495,12 @@ function later(ms) {
 /** Gives it another while to show: something it did moved the page on. */
 function extend() {
   if (expiry) GLib.source_remove(expiry);
-  expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 8000, () => {
+  // Paste does nothing once the lent keyboard went back to him, which his first key does.
+  const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste", "over"].includes(action);
+  expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, lent ? 2000 : 8000, () => {
     expiry = 0;
-    if (action === "press" && !pressedAny) outcome = NOT_SHOWN;
+    if (lent) outcome = INTERRUPTED;
+    else if (action === "press" && !pressedAny) outcome = NOT_SHOWN;
     else failure = Error(["submit", "menu", "paste"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
       action === "press" ? "Desktop did not go on after the first press." :
       "No matching reply box. Open Claude (Splice) with --force-renderer-accessibility and try again.");

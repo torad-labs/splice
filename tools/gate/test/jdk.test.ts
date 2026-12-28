@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../src/commands/run.ts";
-import { javaMajor, jdkRoots, majorFrom, resolveJdk21 } from "../src/lib/jdk.ts";
+import { javaMajor, jdkEnvironment, jdkRoots, majorFrom, resolveJdk21 } from "../src/lib/jdk.ts";
 
 /** A JDK: a `java` launcher that reports `version` and, under -XshowSettings, a java.home of `home`, beside a `javac`. */
 function fakeJava(dir: string, version: string, home: string): string {
@@ -219,6 +219,23 @@ describe("the JDK 21 resolver", () => {
       rmSync(box, { recursive: true, force: true });
     }
   });
+});
+
+test("the selected JDK also runs child java commands and launcher overrides", () => {
+  const box = mkdtempSync(join(tmpdir(), "gate-jdk-child-"));
+  try {
+    const selected = join(box, "selected");
+    fakeJava(selected, "21.0.4", selected);
+    const stale = fakeJava(join(box, "stale"), "17.0.2", "/seventeen");
+    const env = jdkEnvironment(selected, { PATH: join(box, "stale", "bin"), JAVA_HOME: "/seventeen", SPLICE_JAVA: stale });
+    for (const command of ["java -version", '"$SPLICE_JAVA" -version']) {
+      const child = Bun.spawnSync(["/bin/sh", "-c", command], { env, stdout: "pipe", stderr: "pipe" });
+      expect(child.exitCode).toBe(0);
+      expect(majorFrom(child.stderr.toString())).toBe("21");
+    }
+  } finally {
+    rmSync(box, { recursive: true, force: true });
+  }
 });
 
 describe("`gate run --java-home-only`", () => {

@@ -32,7 +32,7 @@ export interface LaneOwner {
 export interface LaneOptions {
   /** The process whose life is the push's: `git push`, which runs the hook and then sends. The hook's parent when absent. */
   readonly owner?: LaneOwner;
-  /** Whether a queued push's process still runs. Read from /proc when absent. */
+  /** Whether a queued push's process still runs. Read from the OS when absent. */
   readonly alive?: (owner: LaneOwner) => boolean;
   /** How often a waiting push looks at the lane again. */
   readonly pollMs?: number;
@@ -75,8 +75,23 @@ interface Entry extends LanePush {
   readonly since: number;
 }
 
+/** macOS has no /proc. Read the same local time and executable spelling for all callers. */
+function darwinField(pid: number, field: "comm" | "lstart"): string | undefined {
+  const result = spawnSync("/bin/ps", ["-o", field + "=", "-p", String(pid)], {
+    encoding: "utf8",
+    env: { LC_ALL: "C", TZ: "UTC" },
+  });
+  if (result.status !== 0) return undefined;
+  return result.stdout.trim() || undefined;
+}
+
 /** The process [pid] as the lane tells it apart, or undefined when it does not run or cannot be read. */
 export function ownerOf(pid: number): LaneOwner | undefined {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return undefined;
+  if (process.platform === "darwin") {
+    const start = darwinField(pid, "lstart");
+    return start === undefined ? undefined : { pid, start: start.replaceAll(/[^a-zA-Z0-9]/g, "") };
+  }
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     // The fields after the command name, which is in parentheses and may hold spaces: state is the first, start time the 20th.
@@ -92,6 +107,7 @@ export function ownerOf(pid: number): LaneOwner | undefined {
 function gitParent(): LaneOwner | undefined {
   const owner = ownerOf(process.ppid);
   if (owner === undefined) return undefined;
+  if (process.platform === "darwin") return darwinField(owner.pid, "comm")?.split("/").at(-1) === "git" ? owner : undefined;
   try {
     return readFileSync(`/proc/${owner.pid}/comm`, "utf8").trim() === "git" ? owner : undefined;
   } catch (err) {

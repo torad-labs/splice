@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isoSeconds, liveHolder, lockPath, NO_TASKS_EXIT, runUnderSlot, SLOT_TIMEOUT_EXIT } from "../src/lib/slot.ts";
 import { takeExclusive } from "../src/lib/flock.ts";
 import { isErrno } from "../src/lib/handled-error.ts";
@@ -538,7 +538,8 @@ try {
       );
       const lock = join(fake.dir, ".gradle-slot.lock");
       const wrapper = wrapperProcess(fake, `group-${signal}`);
-      await waitForFile(join(fake.dir, "child-pid"), "started its background child");
+      // The marker can precede the exec that finishes setting up signal handling.
+      await waitForExec(join(fake.dir, "child-pid"), "sleep");
       const child = Number.parseInt(readFileSync(join(fake.dir, "child-pid"), "utf8"), 10);
       expect(alive(child)).toBe(true);
       process.kill(wrapper.pid, signal);
@@ -710,7 +711,7 @@ try {
       const pid = existsSync(pidFile) ? Number.parseInt(readFileSync(pidFile, "utf8"), 10) : Number.NaN;
       if (Number.isInteger(pid)) {
         const ps = Bun.spawnSync(["ps", "-o", "comm=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
-        if (ps.stdout.toString().trim() === comm) return;
+        if (ps.exitCode === 0 && basename(ps.stdout.toString().trim()) === comm) return;
       }
       if (Date.now() > deadline) throw new Error(`the fake gradle never became ${comm} — ${pidFile} after ${ms}ms`);
       await Bun.sleep(5);
@@ -815,11 +816,11 @@ try {
     // does on a signal may depend on bash parsing a command substitution at that moment.
     const fake = fakeBuildRoot(
       'terminating() { touch "$DIR/terminating"; sleep 1; exit 143; }\ntrap terminating TERM\n' +
-        'touch "$DIR/started"\nsleep 5 &\nwait $!\n',
+        'sleep 5 &\necho $! >"$DIR/started"\nwait $!\n',
     );
     const lock = join(fake.dir, ".gradle-slot.lock");
     const wrapper = wrapperProcess(fake, "shutting-down");
-    await waitForFile(join(fake.dir, "started"), "started");
+    await waitForExec(join(fake.dir, "started"), "sleep");
     process.kill(wrapper.pid, "SIGTERM");
     await waitForFile(join(fake.dir, "terminating"), "received the forwarded SIGTERM");
 

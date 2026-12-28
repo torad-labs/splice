@@ -29,6 +29,7 @@ import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.sessions.peerhost.PeerMailbox
+import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -127,17 +128,24 @@ class DesktopPeerDirectDeliveryTest {
 
         val recoveredReceipts = CopyOnWriteArrayList<Triple<String, String, DeliveryStatus>>()
         val wakes = CopyOnWriteArrayList<String>()
+        val helperReady = AtomicBoolean(false)
         val second = DesktopPeerDirectDelivery(
             steer = { null },
             mail = { fx.mailbox },
             wake = CoworkWakeRunner { _, msgId, _ ->
+                // Simulate helper finishing startup after startRecovery() already enqueued the message.
+                helperReady.set(true)
                 wakes += msgId
                 WakeOutcome.Delivered
             },
             log = LogSink {},
             store = fx.store,
             receiptFor = RecoveredReceiptFactory { _, msgId, addr ->
-                DesktopPeerReceipt { status, _ -> recoveredReceipts += Triple(msgId, addr, status) }
+                if (!helperReady.get()) {
+                    null
+                } else {
+                    DesktopPeerReceipt { status, _ -> recoveredReceipts += Triple(msgId, addr, status) }
+                }
             },
             timing = fastTiming,
         )
@@ -465,6 +473,48 @@ class DesktopPeerDirectDeliveryTest {
             delivery.close()
         }
     }
+
+    @Test
+    fun `startup discovery registers every unarchived Desktop project chat and skips archived ones`() =
+        testApplication {
+            val root = tempDir.resolve("fx-discovery")
+            val xdg = root.resolve("xdg")
+            val acctDir = Files.createDirectories(
+                xdg.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/01234567/89abcdef"),
+            )
+            val spacesJson = """{"spaces":[{"id":"sp-live","name":"Torad Code"},""" +
+                """{"id":"sp-arch","name":"Old","archivedAt":1700000000}]}"""
+            Files.writeString(acctDir.resolve("spaces.json"), spacesJson)
+            fun writeChat(shortId: String, spaceId: String, title: String, archived: Boolean): String {
+                val localId = "local_$shortId-0000-0000-0000-000000000000"
+                val file = acctDir.resolve("$localId.json")
+                Files.createDirectories(acctDir.resolve("$shortId/host-cwd"))
+                Files.writeString(
+                    file,
+                    """{"sessionId":"$localId","spaceId":"$spaceId","title":"$title",""" +
+                        """"hostLoopMode":true,"isArchived":$archived}""",
+                )
+                val suffix = UUID.nameUUIDFromBytes("$file:\"$spaceId\"".toByteArray())
+                    .toString().replace("-", "").take(28)
+                return "dp-$suffix"
+            }
+
+            val livePeer = writeChat("11111111", "sp-live", "Projects thread", archived = false)
+            val archivedPeer = writeChat("22222222", "sp-live", "Done thread", archived = true)
+            val archivedSpacePeer = writeChat("33333333", "sp-arch", "Old space chat", archived = false)
+
+            val store = PeerStore(root.resolve("settings"))
+            val discovery = DesktopProjectChatDiscovery(
+                EnvReader { key -> if (key == "XDG_CONFIG_HOME") xdg.toString() else null },
+                LogSink {},
+            )
+            assertEquals(1, discovery.registerUnarchived(store))
+            assertEquals(0, discovery.registerUnarchived(store), "second pass must be idempotent")
+            assertTrue(store.get(livePeer) != null, "unarchived project chat must be registered")
+            assertEquals("project-torad-code-projects-thread-11111111", store.labels[livePeer]?.displayName)
+            assertEquals(null, store.get(archivedPeer), "archived chat must not be registered")
+            assertEquals(null, store.get(archivedSpacePeer), "chat in archived space must not be registered")
+        }
 
     private fun desktopSteer(fx: PeerFixture, nowMs: AtomicLong): DesktopSteer {
         val paths = SignedSteerPaths(fx.stateDir, fx.xdg)

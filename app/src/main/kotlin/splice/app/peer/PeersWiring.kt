@@ -33,6 +33,7 @@ import splice.sessions.peercontrol.StandInPlaces
 import splice.sessions.peerhost.PeerMailbox
 import splice.sessions.peerhost.PeerPlaces
 import splice.sessions.peerhost.PeerSupervisor
+import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
 import splice.sessions.registry.SessionSource
 import splice.storage.process.LinuxProc
 import splice.topology.TopologyLoader
@@ -98,7 +99,10 @@ internal class PeersWiring(
         val seatd = SeatdPeerBridge(runner) { seats }
         val io = ProcessDispatchers().io()
         val supervisor = PeerSupervisor(store, places, env, io, log, seatd = seatd, seats = seats)
-        scope.launch { supervisor.run() }
+        scope.launch {
+            DesktopProjectChatDiscovery(env, log).registerUnarchived(store)
+            supervisor.run()
+        }
         val standIns = if (shareEnabled) standInPlaces(runtimeDir, stateDir, scope) else null
         val mail = PeerMailbox(store, stateDir, log)
         return PeerServices(supervisor, mail, seats = seats, shareEnabled = shareEnabled, standIns = standIns)

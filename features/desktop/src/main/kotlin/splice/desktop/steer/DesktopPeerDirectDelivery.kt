@@ -159,7 +159,13 @@ public class DesktopPeerDirectDelivery(
         val text = JsonScalars.str(item, "text") ?: return null
         val at = JsonScalars.long(item, "at") ?: 0L
         val senderAddress = JsonScalars.str(from, "address")?.takeIf(String::isNotBlank)
-        val receipt = senderAddress?.let { receiptFor?.create(peer, msgId, it) }
+        val receipt = senderAddress?.let { addr ->
+            receiptFor?.let { factory ->
+                DesktopPeerReceipt { status, detail ->
+                    factory.create(peer, msgId, addr)?.send(status, detail)
+                }
+            }
+        }
         return DeliveryTask(peer, msgId, senderName, text, receipt, auditOffset = 0L, minTimestampMs = at)
     }
 

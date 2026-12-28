@@ -134,6 +134,67 @@ test("a team's band carries its week, its lead's login and today's messages on t
   }
 }, 30_000);
 
+test("a lone seat has one week on the board: a quiet week, an unread week and a small API value stay distinct", async () => {
+  const slot = { id: "lead", role: "Lead", lead: true, head: "door", model: "claude-east--shared" };
+  const on = gatewayTeams({
+    "/api/teams": { teams: ["quiet", "unknown", "active"].map(id => ({ ...TEAM, id, name: id, slots: [slot] })) },
+    "/api/sessions": { sessions: [session("solo", "Harbor review")] },
+    "/api/teams/quiet/economics": { slots: [{ slot: "lead", week: week(0, 0) }] },
+    "/api/teams/unknown/economics": { slots: [] },
+    "/api/teams/active/economics": { slots: [{ slot: "lead", week: week(3, 0.04) }] },
+  });
+  const page = await browser.newPage({ viewport: { width: 3840, height: 2050 } });
+  try {
+    await page.goto(on.url + "/teams.html");
+    const quiet = page.locator('.band[data-team="quiet"]'), unknown = page.locator('.band[data-team="unknown"]');
+    await expect(quiet).toContainText("No requests");
+    await expect(quiet).not.toContainText("$0");
+    await expect(unknown).toContainText("Usage unavailable");
+    await expect(unknown).not.toContainText("No requests");
+    const active = page.locator('.band[data-team="active"]');
+    await expect(active).toContainText("300");
+    await expect(active).toContainText("$0.04");
+    await expect(active).not.toContainText("Share of all teams");
+    await expect(page.locator("#tmStatus")).toContainText("No team members running");
+    await expect(page.locator('[data-open="loose"]')).toContainText("Harbor review");
+    const lead = quiet.getByRole("button", { name: /Stopped/ });
+    await lead.click();
+    await expect(lead).toHaveAttribute("aria-expanded", "true");
+    await expect(glass(page).getByRole("button", { name: "Start", exact: true })).toBeVisible();
+    await expect(page.getByText("No requests", { exact: true })).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(lead).toBeFocused();
+    await expect(lead).toHaveAttribute("aria-expanded", "false");
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("changing the builder count by keyboard redraws only the draft and leaves the model unpicked", async () => {
+  const on = gatewayTeams();
+  const page = await browser.newPage({ viewport: { width: 3840, height: 2050 } });
+  try {
+    await page.goto(on.url + "/teams.html");
+    const create = page.locator('[data-open="new"]');
+    await create.click();
+    const editor = glass(page);
+    const builders = editor.getByRole("radiogroup", { name: "Builders" });
+    await builders.getByRole("radio", { name: "2" }).press("ArrowRight");
+    await expect(builders.getByRole("radio", { name: "3" })).toBeChecked();
+    await expect(editor.getByText("Builder 3", { exact: true })).toBeVisible();
+    await expect(create).not.toContainText("Builder 3");
+    await builders.getByRole("radio", { name: "1" }).click();
+    await expect(editor.getByText("Builder 1", { exact: true })).toBeVisible();
+    await expect(editor.getByText("Builder 2", { exact: true })).toHaveCount(0);
+    await expect(editor.getByRole("button", { name: "Choose a model" })).toBeVisible();
+    await expect(editor.getByRole("button", { name: "Create and start" })).toBeDisabled();
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
 test("a member's glass changes its role, model, login and instructions through the team's routes", async () => {
   const page = await at();
   try {

@@ -14,7 +14,6 @@
   --ac-st-tool-min: 15.5rem;
   --ac-st-step-s: 1.7rem;
   --ac-add-pill-h: 2.4rem;
-  --ac-edge-tint: 42%;
   --ac-pill-tint: 16%;
   --ac-code-pad-y: 0.12rem;
   --ac-code-pad-x: 0.42rem;
@@ -28,28 +27,38 @@
   --ac-bar-end: calc(4rem / 15);
   --ac-bar-max: calc(24rem / 15);
   --ac-count-cols: auto minmax(0, 1fr) auto;
-  --ac-quarters: repeat(4, minmax(0, 1fr));
   --ac-read-gap: calc(4rem / 15);
   --ac-socket-corner: calc(2rem / 15);
   --ac-limit-label: 7rem;
+  --ac-draft-gap: var(--sp-3);
 }
 @media (min-width: 160rem) {
   :root {
     --ac-side: clamp(var(--rail-w), 19vw, 48rem);
     --ac-identity: clamp(54rem, 35%, 70rem);
     --ac-graph-h: calc(192rem / 15);
+    --ac-day-h: clamp(var(--ac-graph-h), calc((var(--viewport-h) - 64rem) / 4), 20rem);
+    --ac-dial-size: min(var(--ac-day-h), 16rem);
+    --ac-pad: var(--sp-6);
+    --ac-well: color-mix(in srgb, var(--opaque-glass) 68%, var(--ground));
+    --ac-recess: inset 0 var(--sp-2) var(--sp-3) calc(-1 * var(--sp-2)) var(--glass-shadow);
+    --ac-draft-gap: var(--hair);
+    --ac-recovery-cols: minmax(0, 1fr) minmax(0, 2fr);
+    --ac-model-min: var(--rail-w);
     --ac-access-min: 22rem;
-    --ac-provider-cols: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.45fr);
+    --ac-logins: minmax(0, 1.45fr);
+    --ac-provider-cols: minmax(0, 1fr) minmax(0, 1.15fr) var(--ac-logins);
+    --ac-ledger-cols: minmax(0, 0.8fr) minmax(0, 1fr) var(--ac-logins) [requests] max-content minmax(0, 1.65fr) [spend] minmax(max-content, 0.5fr) [after-spend];
     --ac-window-cols: var(--ac-limit-label) minmax(var(--meter-w), 11rem) auto;
     --ac-lane-min: calc(128rem / 15);
     --ac-tick-min: 10rem;
-    --ac-summary: clamp(65rem, 36vw, 100rem);
     --ac-summary-cols: minmax(0, 0.8fr) minmax(0, 1fr);
     --ac-grid-major: color-mix(in srgb, var(--ink) 34%, transparent);
   }
-  :root:has(.lanes > .lane:only-child):not(:has(.lanes .figs)) {
-    --ac-identity: clamp(32rem, 28%, 44rem);
-  }
+}
+
+@media (min-width: 160rem) and (max-height: 120rem) {
+  :root { --ac-pad: var(--sp-5); }
 }
 
 /* Only the account field wears the desk material. Its inspector remains a sibling in the full field layer. */
@@ -78,6 +87,7 @@
 .head-info, .scope { display: flex; align-items: center; gap: var(--sp-2); }
 .head-info { flex-wrap: wrap; column-gap: var(--sp-4); margin-top: var(--sp-3); }
 .head-info .sub { margin: 0; font-size: var(--fs-small); }
+.head-info .sub:empty, .current-reading, .mark > .account-glyph { display: none; }
 .scope { font-size: var(--fs-small); font-weight: var(--w-med); }
 /* header actions: status + prominent Add account button in top-right */
 .head-acts { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-3); flex-wrap: wrap; flex-shrink: 0; }
@@ -90,7 +100,7 @@
 .prov-mixer { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); padding-bottom: var(--sp-3); }
 .pm-pill { position: relative; display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--ac-pill-h); padding: 0 var(--sp-3); border: var(--hair) solid var(--hairline); border-radius: var(--r-btn); background: var(--pt-rest); color: var(--ink-quiet); font: inherit; font-size: var(--fs-small); font-weight: var(--w-med); white-space: nowrap; cursor: pointer; overflow: hidden; transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast); }
 .pm-pill:hover { background: var(--fill-hover); color: var(--ink); }
-.pm-pill.is-on { background: var(--fill-on); color: var(--ink); border-color: color-mix(in srgb, var(--pc, var(--ink-quiet)) var(--ac-edge-tint), transparent); }
+.pm-pill.is-on { background: var(--fill-on); color: var(--ink); border-color: var(--ink-quiet); }
 .pm-pill .pdot { flex: none; width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--pc, var(--ink-quiet)); }
 .pm-pill .pm-n { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); }
 .pm-pill.is-on .pm-n { color: var(--ink-quiet); }
@@ -119,13 +129,14 @@
 .who .st { font-family: var(--font-data); font-size: var(--fs-small); color: var(--c); }
 .lane[data-state="limit"] .who .st { color: var(--vermilion-text); }
 .wide-window { display: none; }
-.prov-tag { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); border-radius: var(--r-btn); background: color-mix(in srgb, var(--pc) var(--ac-pill-tint), transparent); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); overflow-wrap: anywhere; }
+.prov-tag { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); border-radius: var(--r-btn); background: var(--fill); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); overflow-wrap: anywhere; }
 .prov-tag i { flex: none; width: var(--ac-tag-dot); height: var(--ac-tag-dot); border-radius: 50%; background: var(--pc); }
 .mark:hover .nm, .lane.is-open .nm { text-decoration: underline; text-decoration-color: var(--ink-faint); text-underline-offset: var(--underline-off); }
 .figs { display: grid; gap: var(--sp-1); align-content: center; }
 .fig { display: grid; }
 .fig .lbl { width: var(--lbl-w); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); overflow-wrap: anywhere; }
 .fig .row { display: flex; align-items: center; gap: var(--sp-2); }
+.fig .meter i { background: var(--ink-quiet); }
 .fig .pct { font-family: var(--font-data); font-size: var(--fs-small); min-width: var(--pct-w); text-align: right; }
 .fig.full .pct { color: var(--vermilion); }
 
@@ -149,23 +160,48 @@
 /* The request histogram distinguishes known hours with no requests, gaps and hours still to come. */
 .rail { overflow-wrap: anywhere; }
 .rail .eyebrow { color: var(--ink-quiet); }
-.rail .lim .top, .rail .kv { gap: var(--sp-2); }
-.rail .lim .top .mono { flex: none; }
-.rail .kv { align-items: center; }
+.lim .top, .rail .kv { gap: var(--sp-2); }
+.lim .top .mono { flex: none; }
+.rail .kv { align-items: center; flex-wrap: wrap; }
 .reading, .sockets { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .sockets { margin-left: auto; gap: var(--ac-read-gap); }
 .sockets .lamp:not(.ring) { width: var(--dot-s); height: var(--dot-s); }
-.day-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-4); }
-.day-chart { display: grid; gap: var(--sp-2); }
-#serving .sockets .lamp.ring { border-radius: var(--ac-socket-corner); box-shadow: none; border: var(--hair) dashed var(--ink-faint); }
+.day-heading, .day-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-4); }
+.day-heading { justify-content: space-between; }
+.day-figure { display: inline-flex; align-items: baseline; gap: var(--sp-1); }
+.day-spend { font-size: var(--fs-small); }
+.hour-scale { display: none; }
+.day-chart { position: relative; display: grid; gap: var(--sp-1); }
+.hour-dial { position: absolute; clip-path: inset(50%); pointer-events: none; height: var(--hair); width: var(--hair); margin: 0; }
+.day-chart:has(.hour-dial:focus-visible) .bars { outline: var(--focus-w) solid var(--focus-ring); outline-offset: var(--focus-w); }
+#serving .sockets .lamp.ring { box-shadow: none; border: var(--focus-w) solid var(--ink-faint); }
 .hour-peak { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--sp-1); }
-.day-chart .bars { column-gap: var(--ac-read-gap); }
-.day-chart:not(.is-empty) .bars { border-block: var(--hair) solid var(--wire); }
-.day-chart .bars i[title]:hover { opacity: 1; }
-.day-chart .bars i { max-width: var(--ac-bar-max); width: 100%; justify-self: center; border-radius: var(--ac-bar-end) var(--ac-bar-end) 0 0; }
-.day-chart .bars i.is-unread:not(.future) { height: var(--meter-h); border: var(--hair) solid var(--ink-faint); background: transparent; }
+.day-chart .bars { grid-template-columns: repeat(var(--ac-hours), minmax(0, 1fr)); column-gap: 0; border-top: var(--hair) solid var(--hairline); }
+.hour-slot { display: grid; position: relative; height: 100%; align-items: end; }
+.hour-slot:not(:has(.future)) { cursor: crosshair; }
+.hour-slot::after { content: ""; position: absolute; left: 0; bottom: 0; height: var(--sp-1); border-left: var(--hair) solid var(--wire); }
+.hour-slot:nth-child(3n + 1)::after { height: 100%; border-color: var(--hairline); }
+.hour-slot.this-hour { background: var(--fill); }
+.hour-slot.is-reading { background: var(--fill-on); }
+.hour-slot.is-reading i { opacity: 1; }
+.day-chart .hour-slot i { width: min(var(--ac-bar-max), calc(100% - var(--focus-w))); justify-self: center; border-radius: var(--ac-bar-end) var(--ac-bar-end) 0 0; }
+.day-chart .hour-slot i:not(.is-unread) { background: var(--ink-quiet); }
+.day-chart .hour-slot i.is-unread:not(.future) { height: var(--sp-2); border: var(--hair) dashed var(--ink-faint); background: transparent; }
+.day-chart .hour-slot i.future { display: none; }
+.hour-slot:has(.future)::after { border-left-style: dashed; }
+.hour-labels .future { color: var(--ink-faint); }
 .day-chart.is-empty .bars { height: var(--sp-4); }
-.hour-labels { font-size: var(--fs-micro); color: var(--ink-quiet); display: grid; grid-template-columns: var(--ac-quarters); }
+.day-ruler { position: relative; height: var(--focus-w); background: var(--hairline); }
+.day-ruler::before, .day-ruler::after { content: ""; position: absolute; }
+.day-ruler::before { inset-block: 0; width: calc(var(--elapsed) * 100%); background: var(--ink-faint); }
+.day-ruler::after {
+  left: calc(var(--elapsed) * 100%); top: 50%; translate: calc(-1 * 50%) calc(-1 * 50%);
+  width: var(--dot-s); aspect-ratio: 1; border-radius: 50%; background: var(--verdigris); outline: var(--focus-w) solid var(--opaque-glass);
+}
+.hour-labels { position: relative; height: calc(var(--fs-micro) * var(--lh)); font-size: var(--fs-micro); color: var(--ink-quiet); }
+.hour-labels span { position: absolute; left: calc(var(--t) * 100%); white-space: nowrap; }
+.hour-labels span:nth-child(even) { display: none; }
+.account-count > svg { display: none; }
 .account-counts { display: grid; grid-template-columns: var(--ac-count-cols); gap: var(--sp-3) var(--sp-2); }
 .account-count { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; font-size: var(--fs-small); }
 .account-count .meter { width: 100%; }
@@ -200,17 +236,32 @@
 .kick-lamp { display: inline-block; }
 .kick-lamp, .status-lamp.ring { --c: var(--ink-faint); }
 .status-lamp { --c: var(--verdigris); }
-.rail-l:not(:has(#serving > *)), .rail-r:not(:has(> *)) { display: none; }
+.rail-l:not(:has(#today > *)), .rail-r:not(:has(> *)) { display: none; }
 .status.is-off .status-lamp { --c: var(--vermilion); }
 
 /* the other providers' logins: each opens its glass, as an account's mark does, and a provider that signs in with a
    login takes another one from the foot of its part */
-.provider-head, .sole-model, .provider-traffic .meter, .provider-traffic.no-report, .prov .cmd .sockets { display: none; }
+.ledger-title, .provider-head, .sole-model, .provider-traffic .meter, .prov .cmd :is(.sockets, .ico), .common-harness { display: none; }
+@media (width < 160rem) {
+  .provider-access { order: 1; }
+  .rail-r .harness { order: 1; }
+  .recovery-options { min-width: 0; padding-left: var(--sp-3); border-left: var(--hair) solid var(--hairline); }
+  .recovery-options .menu-actions { padding: 0; border: 0; }
+  .recovery-options .menu-label, .recovery-options .sub { min-width: 0; overflow-wrap: anywhere; }
+}
+@media (max-width: 48rem) {
+  .recovery-options { padding: var(--sp-2) 0 0; border-left: 0; border-top: var(--hair) solid var(--hairline); }
+}
+.provider-link { position: relative; display: inline-flex; gap: var(--sp-1); align-items: center; max-width: 100%; min-width: 0; color: var(--ink); text-decoration: none; border-radius: var(--r-inner); }
+.provider-link:hover b { text-decoration: underline; text-underline-offset: var(--underline-off); }
+.provider-link .ico { flex: none; color: var(--ink-quiet); }
+.provider-login .acct > .ico:not(.account-glyph) { display: none; }
 .prov .hd { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
 .prov .hd .cmd { display: flex; align-items: center; gap: var(--sp-2); color: var(--ink-quiet); }
 .provider-access, .provider-login { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-2); }
 .provider-login + .provider-login { border-top: var(--hair) solid var(--hairline); padding-top: var(--sp-2); }
 .traffic-total b { font-weight: var(--w-med); color: var(--ink); }
+.provider-traffic { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; font-size: var(--fs-small); color: var(--ink-quiet); }
 .traffic-spend { margin-left: var(--sp-2); }
 .rail-r .acct { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
 .rail-r .acct > span:first-child, .rail-r .acct .st { white-space: normal; overflow: visible; }
@@ -220,13 +271,16 @@
 .acct .account-glyph { order: -1; display: none; }
 .acct .missing-slash { display: none; }
 .unavailable-reading .ico { flex: none; }
+.limits-unread .unavailable-reading {
+  padding-inline: var(--sp-1); border: var(--hair) dashed var(--ink-faint); border-radius: var(--r-inner);
+}
 .rail-add { justify-self: start; margin-left: calc(var(--sp-4) * -1); }
 
 /* Add account glass: provider picker pills + Providers page link */
 .lens .add-pick { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .lens .add-pill { position: relative; display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--ac-add-pill-h); padding: 0 var(--sp-3); border: var(--hair) solid var(--hairline); border-radius: var(--r-btn); background: var(--fill); color: var(--ink-quiet); font: inherit; font-size: var(--fs-small); font-weight: var(--w-med); cursor: pointer; overflow: hidden; transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast); }
 .lens .add-pill:hover { background: var(--fill-hover); color: var(--ink); }
-.lens .add-pill[aria-pressed="true"] { background: var(--fill-on); color: var(--ink); border-color: color-mix(in srgb, var(--pc, var(--ink-quiet)) var(--ac-edge-tint), transparent); }
+.lens .add-pill[aria-pressed="true"] { background: var(--fill-on); color: var(--ink); border-color: var(--ink-quiet); }
 .lens .add-pill i { flex: none; width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--pc, var(--ink-quiet)); }
 .lens .add-foot { padding-top: var(--sp-3); border-top: var(--hair) solid var(--hairline); font-size: var(--fs-small); color: var(--ink-quiet); display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
 .lens .add-foot a { color: var(--ink); text-decoration: underline; text-underline-offset: var(--underline-off); }
@@ -311,6 +365,12 @@
   .lane .figs { display: none; }
 }
 
+.comp-context .keys { color: var(--ink-quiet); }
+.comp-context .keys kbd {
+  color: var(--ink); font-weight: var(--w-med); border-radius: var(--sp-1);
+  padding-inline: var(--sp-1); background: var(--fill-hover); box-shadow: inset 0 0 0 var(--hair) var(--wire);
+}
+
 /* At the desk the side glass is a summary, not a viewport. The ledger continues directly below
    the time field, on the same grid. Long pools and provider lists scroll with the document. */
 @media (min-width: 160rem) {
@@ -325,28 +385,138 @@
   }
   .field { grid-area: time; padding: 0; min-height: 0; min-width: 0; z-index: auto; }
   .centre { margin: 0; border-radius: var(--r-rail); }
+  .head h1 { font-weight: var(--w-med); }
 
-  /* A single unmetered login needs a short calendar, not a full-height side rail.
-     Give the day its own column and use the entire lower row for provider comparison. */
-  body.deck-workspace:not(.locked):has(.lanes > .lane:only-child):not(:has(.lanes .figs)):has(.rail-r .prov + .prov) {
-    grid-template-areas: "summary time" "ledger ledger";
-    grid-template-columns: var(--ac-summary) minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    & .rail-l {
-      align-self: stretch; display: grid; grid-template-columns: var(--ac-summary-cols);
-      grid-template-areas: "serving today" "counts today"; row-gap: var(--sp-4);
-    }
-    & .rail-l .sec, & .account-counts { gap: var(--sp-3); }
-    & #serving { grid-area: serving; }
-    & #availability { grid-area: counts; padding-top: var(--sp-4); }
-    & #today {
-      grid-area: today; padding: 0 0 0 var(--sp-6); border-top: 0;
-      border-left: var(--hair) solid var(--hairline); align-content: space-between;
-    }
-    & .field { align-self: stretch; }
-    & .field, & .centre, & .timeline, & .plot { display: flex; flex-direction: column; }
-    & .centre, & .timeline, & .plot, & .lanes { flex: 1; }
+  /* The draft keeps its position and measure when the recovery sheet opens. */
+  .deck-workspace .comp-wrap {
+    left: var(--edge); right: var(--edge); width: auto; transform: none;
+    grid-template-columns: minmax(0, 1fr);
   }
+  .deck-workspace .comp {
+    padding: var(--sp-4) var(--sp-6); align-items: center; border-radius: var(--r-rail);
+  }
+  .deck-workspace .comp textarea { padding-inline: 0; }
+  .comp .send { width: var(--sp-6); height: var(--sp-6); }
+  .comp .send svg { width: var(--ico); height: var(--ico); }
+  .comp-context { padding-inline: var(--sp-6); }
+
+  /* No return time to plot: keep the clock on today's real requests. Put the
+     available share by the account it describes instead of listing it twice. */
+  body.account-snapshot {
+    grid-template-areas: "time summary" "ledger ledger";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+  /* Share spare height between provider rows, never between the ledger and the unsent
+     message. More content than fits still extends the document rather than clipping rows. */
+  body.account-snapshot:has(.menu.for-composer:not([hidden])) {
+    min-height: var(--viewport-h); grid-template-rows: max-content auto;
+    padding-bottom: calc(var(--viewport-h) - var(--ac-recovery-top) + var(--gap));
+  }
+  .account-snapshot .field, .account-snapshot .rail-l, .account-snapshot .rail-r:has(.prov) { align-self: stretch; }
+  .account-snapshot .head { padding-top: var(--ac-pad); }
+  .account-snapshot .head-info { min-height: calc(var(--fs-title) * var(--lh-tight)); }
+  .account-snapshot .field, .account-snapshot .centre { display: flex; flex-direction: column; }
+  .account-snapshot .centre, .account-snapshot .timeline { flex: 1; }
+  .account-snapshot .timeline {
+    display: grid; grid-template-columns: var(--ac-summary-cols);
+    align-items: center; gap: var(--sp-6); padding: var(--ac-pad) var(--sp-6);
+  }
+  .account-snapshot .timeline, .account-snapshot .day-chart {
+    border-top: var(--hair) solid var(--hairline); border-radius: 0 0 var(--r-rail) var(--r-rail);
+    background: var(--ac-well); box-shadow: var(--ac-recess);
+  }
+  .account-snapshot .plot {
+    display: grid; gap: var(--sp-4); min-width: 0; padding-left: var(--sp-6);
+    border-left: var(--hair) solid var(--hairline); align-self: stretch; align-content: center;
+  }
+  .account-snapshot .axis-head, .account-snapshot #availability > h2,
+  .account-snapshot #serving > :is(h2, .lede), .account-snapshot .mark .figs { display: none; }
+  .account-snapshot #serving { gap: var(--sp-3); overflow-wrap: anywhere; }
+  .account-snapshot #serving .kv { padding: 0; min-height: var(--sp-6); gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
+  .account-snapshot #serving .kv .mono { font-size: var(--fs-figure); }
+  .account-snapshot #serving .limits-unread .unavailable-reading {
+    flex: 1; min-width: fit-content; min-height: var(--sp-6); justify-content: center;
+    font-size: var(--fs-body); padding: var(--sp-1) var(--sp-3); gap: var(--sp-2);
+  }
+  .account-snapshot .timeline .lane { min-height: var(--sp-7); }
+  .account-snapshot .timeline .mark { width: 100%; padding: 0; position: relative; gap: var(--sp-4); }
+  .account-snapshot .timeline .mark::before { content: none; }
+  .account-snapshot .mark > .account-glyph {
+    display: block; width: var(--sp-7); height: var(--sp-7); padding: var(--sp-3);
+    background: var(--tint-in); border: var(--hair) solid var(--c); border-radius: 50%;
+  }
+  .account-snapshot .mark .missing-slash { display: none; }
+  .account-snapshot .timeline .mark > .lamp {
+    top: calc(50% + var(--sp-4)); left: calc(var(--sp-7) - var(--sp-1)); width: var(--sp-3); height: var(--sp-3);
+    outline-color: var(--opaque-glass);
+  }
+  .account-snapshot .rail-l { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--ac-pad) 0 0; }
+  .account-snapshot #today { gap: 0; grid-template-rows: auto auto 1fr; }
+  .account-snapshot .day-heading, .account-snapshot .day-total { padding-inline: var(--sp-6); }
+  .account-snapshot .day-total { margin-top: var(--sp-3); padding-bottom: var(--sp-5); }
+  .account-snapshot .day-figure .big { line-height: var(--lh-tight); }
+  .account-snapshot .day-heading h2 { font-size: var(--fs-title); font-weight: var(--w-med); color: var(--ink); }
+  .account-snapshot .day-figure, .account-snapshot .day-spend { font-size: var(--fs-name); }
+  .account-snapshot .day-spend { padding-left: var(--sp-4); border-left: var(--hair) solid var(--hairline); }
+  #serving .sockets .lamp, .session-reading .sockets .lamp { width: var(--sp-3); height: var(--sp-3); }
+  #serving .sockets, .session-reading .sockets { flex-wrap: wrap; gap: var(--sp-1); }
+  .day-chart:has(.hour-scale) {
+    grid-template-areas: "caption caption" "values plot" ". time" ". labels";
+    grid-template-columns: auto minmax(0, 1fr); column-gap: var(--sp-3);
+  }
+  .day-chart:has(.hour-scale) .hour-peak { grid-area: caption; }
+  .day-chart:has(.hour-scale) .bars { grid-area: plot; }
+  .day-chart:has(.hour-scale) .day-ruler { grid-area: time; }
+  .day-chart:has(.hour-scale) .hour-labels { grid-area: labels; }
+  .hour-scale {
+    grid-area: values; display: flex; flex-direction: column; justify-content: space-between;
+    text-align: right; margin-top: var(--sp-1); font-size: var(--fs-small); line-height: 1;
+  }
+  .account-snapshot .day-chart {
+    align-content: center; padding: var(--sp-4) var(--sp-6) var(--ac-pad);
+  }
+  .account-snapshot .day-chart .bars { height: var(--ac-day-h); }
+  .account-snapshot .hour-labels span:nth-child(even) { display: block; }
+  .account-snapshot .hour-labels span:not(.future) { color: var(--ink); }
+  .account-snapshot .day-chart .hour-peak {
+    justify-content: start; gap: var(--sp-3); font-size: var(--fs-body); padding-bottom: var(--sp-1);
+  }
+  .account-snapshot .day-chart.is-empty .bars { height: var(--sp-7); }
+  .account-snapshot .day-chart.is-empty { align-content: center; }
+
+  /* The dial's numerator counts only usable logins. A zero count beside a
+     lock or signed-out socket doesn't light a warning. */
+  #availability .account-counts {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "share limit" "share out"; gap: 0 var(--sp-5);
+  }
+  #availability .account-count {
+    grid-column: auto; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-3);
+  }
+  #availability .account-count + .account-count { align-self: end; padding-block: var(--sp-4); }
+  #availability .account-count:last-child { align-self: start; border-top: var(--hair) solid var(--hairline); }
+  #availability .account-count:first-child .meter, #availability .account-count .meter.is-zero,
+  #availability .account-count + .account-count .out-of { display: none; }
+  #availability .account-count + .account-count .meter {
+    grid-column: 1 / -1; order: 1; height: var(--sp-1); border-radius: var(--ac-socket-corner);
+  }
+  .account-snapshot #availability .account-count:first-child { width: var(--ac-dial-size); }
+  .account-snapshot #availability .account-count .ico {
+    width: var(--sp-6); height: var(--sp-6); padding: var(--sp-2);
+    border-radius: 50%; background: var(--fill); color: var(--ink-quiet);
+  }
+  .account-snapshot #availability .account-count + .account-count .mono { font-size: var(--fs-figure); }
+  #availability .account-count > svg { display: block; color: var(--c); }
+  #availability .account-count .mono { font-size: var(--fs-name); }
+  #availability .account-count:first-child {
+    position: relative; grid-area: share; align-self: center; width: var(--ac-graph-h); aspect-ratio: 1;
+    grid-template-columns: minmax(0, 1fr); place-items: center; align-content: center; gap: var(--sp-1);
+  }
+  #availability .account-count:first-child .mono { order: -1; font-size: var(--fs-big); line-height: var(--lh-tight); }
+  #availability .out-of { font-size: var(--fs-body); color: var(--ink-quiet); }
+  .access-dial { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--track); stroke-width: var(--wire-w); }
+  .access-dial path { stroke: var(--c); stroke-dasharray: var(--u) 1; }
   .rail { position: relative; inset: auto; width: auto; min-width: 0; overflow: visible; padding: var(--sp-6); z-index: var(--z-field); }
   .rail-l { grid-area: summary; gap: var(--sp-6); }
   .rail-r { grid-area: ledger; }
@@ -364,7 +534,14 @@
   .mk.day, .laneline { background: var(--ac-grid-major); }
   .mk.now { width: var(--focus-w); background: var(--mark-now); }
   .axis-head { padding-block: var(--sp-4); align-items: center; border-block: var(--hair) solid var(--hairline); }
-  .axis-head h2 { display: block; width: var(--ac-identity); font-size: var(--fs-body); color: var(--ink-quiet); font-family: var(--font-text); letter-spacing: normal; text-transform: none; font-weight: var(--w-med); }
+  .axis-head h2 { display: block; font-size: var(--fs-body); color: var(--ink-quiet); font-family: var(--font-text); letter-spacing: normal; text-transform: none; font-weight: var(--w-med); }
+  .axis-head > h2 { width: var(--ac-identity); }
+  .is-present :is(.scale, .marks, .laneline) { display: none; }
+  .is-present .current-reading { flex: 1; margin-left: auto; display: grid; grid-template-columns: var(--ac-summary-cols); gap: var(--sp-4); align-items: center; overflow-wrap: anywhere; }
+  .is-present .lane > .current-reading { margin-left: var(--sp-6); }
+  .is-present .session-reading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); }
+  .is-present .session-reading .sockets { margin: 0; }
+  .is-present .mark > .lamp { left: var(--ac-station); top: calc(50% + var(--sp-3)); width: var(--sp-3); height: var(--sp-3); outline-color: var(--opaque-glass); }
   .scale { height: calc(var(--fs-body) * var(--lh)); }
   .scale span { font-size: var(--fs-small); }
   .lanes { counter-reset: ac-position; }
@@ -396,14 +573,27 @@
   .fig .row { display: grid; grid-template-columns: var(--ac-window-cols); }
   .fig .lbl { width: var(--ac-limit-label); text-transform: none; font-size: var(--fs-small); }
   .fig .meter { width: 100%; }
-  .mark { flex-wrap: wrap; }
-  .lane-tools { margin-left: auto; flex-wrap: wrap; }
+  body:not(.account-snapshot) .timeline .mark {
+    display: grid; grid-template-areas: "place name windows tools";
+    grid-template-columns: var(--ac-station) minmax(0, 1fr) calc(var(--ac-graph-h) + var(--sp-7)) var(--ac-logins);
+  }
+  .mark::before { grid-area: place; }
+  .mark .who { grid-area: name; }
+  .mark:not(:has(.figs, [data-act="signin"])) .who { grid-column-end: windows-end; }
+  .mark .figs, .mark > [data-act="signin"] { grid-area: windows; }
+  .mark > [data-act="signin"] { justify-self: start; }
+  .lane-tools { grid-area: tools; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+  .lane-sv { max-width: 100%; }
+  .account-snapshot .mark { flex-wrap: wrap; }
   .lane-tools .inspect { display: inline-flex; }
   .lane .lane-tools [data-act="use"], .lane .lane-tools [data-act="menu"] { opacity: 1; }
   .lane-tools .btn.icon[data-act="menu"] { border: var(--hair) solid var(--wire); }
   .lane[data-state="serving"] .who .st { color: var(--verdigris-text); }
 
   .rail-l .sec { gap: var(--sp-4); }
+  .rail-l .kv .mono { font-size: var(--fs-body); }
+  .rail-l .day-chart .hour-peak { gap: var(--sp-1) var(--sp-3); }
+  .rail-l .day-chart .bars { margin-top: var(--sp-1); }
   .rail-l .sec + .sec { padding-top: var(--sp-6); }
   .rail-l h2, .provider-head h2 { margin: 0; font: var(--w-med) var(--fs-name) / var(--lh-tight) var(--font-text); letter-spacing: normal; text-transform: none; color: var(--ink); }
   .rail-l .lede { font-size: var(--fs-figure); }
@@ -411,81 +601,144 @@
   .day-chart .bars { height: var(--ac-graph-h); }
   .day-chart.is-empty .bars { height: var(--sp-4); }
   .hour-labels { font-size: var(--fs-small); }
-  .account-counts { gap: var(--sp-4); }
   .account-count { font-size: var(--fs-body); }
-  .account-count .meter { height: var(--sp-1); }
   .back li { grid-template-areas: "light name state"; grid-template-columns: var(--lamp) minmax(0, 1fr) auto; gap: var(--sp-3); }
   .back .back-end { justify-content: flex-end; }
 
-  /* A provider is one row: served models, a bar on the common request scale, real login
-     sockets with their limit meters, then the selected Desktop harness. */
-  .rail-r { display: grid; grid-template-columns: var(--ac-provider-cols); gap: 0 var(--sp-6); }
-  .rail-r.with-harness { grid-template-columns: var(--ac-provider-cols) minmax(0, 1fr); }
-  .provider-head, .rail-r .prov { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; column-gap: inherit; align-items: start; }
-  .provider-head { padding-bottom: var(--sp-5); align-items: center; }
-  .provider-head h2 { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2); }
-  .provider-head a { display: inline-flex; align-items: center; gap: var(--sp-1); text-underline-offset: var(--underline-off); }
-  .provider-head a:hover { color: var(--ink); }
-  .traffic-scale { font-size: var(--fs-body); color: var(--ink-quiet); }
-  .rail-r:not(.with-harness) .provider-head h2:last-child, .rail-r.shared-harness .harness-acts { display: none; }
-  .rail-r .prov { border-top: var(--hair) solid var(--hairline); padding-block: var(--sp-6); }
-  .rail-r .prov:last-child { padding-bottom: 0; }
-  .provider-name, .provider-traffic, .rail-r .harness { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-3); }
-  .provider-name .hd { display: grid; grid-template-columns: var(--ac-station) minmax(0, 1fr); grid-template-areas: "light name" ". served"; gap: var(--sp-3); }
-  .provider-name:has(.sole-model) .hd { grid-template-columns: var(--ac-station) minmax(0, 1fr) auto; grid-template-areas: "light name served"; }
-  .provider-name .hd > .emblem {
-    grid-area: light; display: grid; place-items: center;
-    width: var(--ac-station); height: var(--ac-station);
+  /* The count, comparison plot and spend have shared columns. A missing read
+     replaces all three; zero keeps the baseline but draws no bar. */
+  .rail-r {
+    display: grid; grid-template-columns: var(--ac-ledger-cols); gap: 0 var(--sp-6);
+    grid-template-rows: max-content max-content; padding: var(--ac-pad) 0 0;
+  }
+  .rail-r.with-harness:not(.shared-harness) { grid-template-columns: var(--ac-ledger-cols) minmax(0, 1fr); }
+  .provider-head, .rail-r .prov {
+    display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
+    column-gap: inherit; align-items: center; padding-inline: var(--sp-6);
+  }
+  .ledger-title {
+    display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: var(--sp-4); padding: 0 var(--sp-6) var(--sp-5);
+  }
+  .ledger-title h2 { margin: 0; font-size: var(--fs-title); font-weight: var(--w-med); line-height: var(--lh-tight); }
+  .provider-head { padding-bottom: var(--sp-4); }
+  .provider-head .request-heading {
+    grid-column: requests / spend; display: grid; grid-template-columns: subgrid; align-items: baseline;
+  }
+  .request-heading > :first-child, .spend-heading { text-align: right; }
+  .traffic-scale { font-size: var(--fs-body); font-weight: var(--w-reg); color: var(--ink-quiet); }
+  .provider-head h2:not(:first-child), .provider-name .hd .cmd, .provider-access, .provider-traffic,
+  .traffic-spend, .rail-r .prov:not(.harness-only) .harness {
+    border-left: var(--hair) solid var(--hairline); padding-left: var(--sp-5);
+  }
+  .rail-r:not(.with-harness) .provider-head h2:last-child, .provider-head .shared-heading,
+  .rail-r.shared-harness .harness { display: none; }
+  .rail-r .prov { border-top: var(--hair) solid var(--hairline); padding-block: var(--ac-pad); background: var(--ac-well); }
+  .rail-r .prov:first-of-type { box-shadow: var(--ac-recess); }
+  .rail-r .prov:last-child { border-radius: 0 0 var(--r-rail) var(--r-rail); }
+  .rail-r .prov:is(:hover, :focus-within) { background: var(--fill); }
+  .provider-name, .provider-name .hd { display: contents; }
+  .provider-link { width: fit-content; gap: var(--sp-3); border-radius: var(--r-rail); }
+  .provider-link .emblem {
+    display: grid; place-items: center; width: var(--ac-station); height: var(--ac-station);
     background: color-mix(in srgb, var(--pc) var(--ac-pill-tint), transparent);
     border: var(--hair) solid var(--pc); color: var(--ink); font-size: var(--fs-name); font-weight: var(--w-med);
   }
   .emblem::before { content: attr(data-initial); }
-  .provider-name .hd b { grid-area: name; font-size: var(--fs-figure); }
-  .provider-name .hd .cmd { grid-area: served; margin: 0; font-size: var(--fs-small); }
-  .prov .cmd .sockets { display: inline-flex; margin: 0; }
-  .prov .cmd .sockets .lamp:not(.ring) { border-radius: var(--ac-socket-corner); width: var(--sp-2); height: var(--sp-2); }
-  .sole-model { display: block; padding-left: calc(var(--ac-station) + var(--sp-3)); font-size: var(--fs-body); }
-  .provider-name .hd, .provider-access > .reading, .provider-traffic > .reading, .provider-access > .acct, .traffic-total { min-height: var(--btn-h); align-items: center; }
-  .traffic-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-2); }
+  .provider-link b { font-size: var(--fs-figure); }
+  .provider-link .ico, .provider-login .acct > .ico:not(.account-glyph) {
+    display: block; width: var(--sp-5); height: var(--sp-5);
+    background: var(--fill); border-radius: 50%; transition: background var(--dur-fast);
+  }
+  .provider-link:hover .ico, .provider-link:focus-visible .ico { background: var(--fill-on); }
+  .provider-name .hd .cmd {
+    margin: 0; min-height: var(--sp-6); color: var(--ink-quiet);
+    font: var(--fs-body) / var(--lh) var(--font-text); gap: var(--sp-3); flex-wrap: wrap;
+  }
+  .provider-name .hd .cmd > .ico {
+    display: block; flex: none; width: var(--sp-6); height: var(--sp-6); color: var(--ink);
+  }
+  .model-top { fill: var(--fill-on); }
+  .model-check { stroke: var(--prussian-text); stroke-width: var(--focus-w); }
+  .model-off, .not-served .model-check { display: none; }
+  .not-served .model-off { display: block; }
+  .not-served .model-top { fill: none; }
+  .provider-name .hd .cmd .sockets { display: inline-flex; margin: 0; flex-wrap: wrap; }
+  .prov .cmd .sockets .lamp:not(.ring) { border-radius: var(--ac-socket-corner); width: var(--sp-1); height: var(--sp-1); }
+  .sole-model { display: block; color: var(--ink); font-size: var(--fs-name); }
+  .sole-model + .served-total { display: none; }
+
+  .provider-traffic {
+    display: grid; grid-column: requests / after-spend; grid-template-columns: subgrid;
+    align-items: center; min-height: var(--sp-6); color: var(--ink); font-size: var(--fs-body);
+  }
+  .traffic-total, .traffic-spend { text-align: right; }
   .traffic-total b { font-size: var(--fs-figure); }
   .traffic-unit { display: none; }
-  .traffic-spend { margin: 0; }
-  .provider-traffic .meter { display: block; width: 100%; height: var(--sp-2); margin-top: var(--sp-1); }
-  .provider-traffic .meter i { background: var(--prussian); }
-  .provider-traffic.no-report { display: grid; }
-  .provider-access { grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ac-access-min)), 1fr)); gap: var(--sp-4); }
+  .traffic-spend { margin: 0; font-size: var(--fs-name); }
+  .provider-traffic .meter {
+    display: block; width: 100%; height: var(--sp-3); background: transparent;
+    border-radius: 0 var(--ac-bar-end) var(--ac-bar-end) 0;
+  }
+  .provider-traffic .meter::before {
+    content: ""; position: absolute; inset: 50% 0 0; border-top: var(--hair) solid var(--wire);
+  }
+  .provider-traffic .meter.is-zero { border-left: var(--focus-w) solid var(--ink-faint); }
+  .provider-traffic.no-report .reading { grid-column: 1 / -1; }
+  .provider-access { grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ac-access-min)), 1fr)); gap: var(--sp-4); align-items: center; }
   .provider-login + .provider-login { padding-top: 0; border: 0; }
   .provider-login { gap: var(--sp-3); }
+  .account-snapshot .provider-login.in-summary .unavailable-reading { display: none; }
+  .provider-login:only-child:not(.in-summary):has(.unavailable-reading) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ac-access-min)), 1fr)); align-items: center; gap: var(--sp-4);
+  }
   .provider-login .acct { justify-content: start; }
+  .provider-login .lim .top, #serving .lim .top { gap: var(--sp-3); }
   .provider-login .acct > span:first-child { font-size: var(--fs-name); font-weight: var(--w-med); }
-  .provider-login .acct .st { margin-left: var(--sp-3); }
-  .provider-login .acct .account-glyph { display: block; }
-  .provider-access .ico { width: var(--sp-4); height: var(--sp-4); flex: none; }
-  .provider-access .unavailable-reading { font-size: var(--fs-body); }
-  .provider-access > .unavailable-reading { font-size: var(--fs-name); }
-  .provider-access > .reading, .provider-traffic > .reading { color: var(--ink-quiet); }
+  .provider-login .acct .st { gap: var(--sp-1); }
+  .provider-login .acct[data-id] { gap: var(--sp-3); margin: 0; padding: 0; width: fit-content; max-width: 100%; border-radius: var(--r-rail); }
+  .provider-login .acct[data-id]:hover, .provider-login .acct.is-open { background: var(--fill); }
+  .provider-login .acct.is-open > .ico:not(.account-glyph) { transform: scaleY(-1); }
+  .provider-access .ico, #serving .limits-unread .unavailable-reading .ico { flex: none; width: var(--sp-4); height: var(--sp-4); }
+  .provider-access .account-glyph, .unavailable-reading .ico {
+    display: block; width: var(--sp-6); height: var(--sp-6); padding: var(--sp-2);
+    border: var(--hair) dashed var(--ink-faint); border-radius: var(--r-inner);
+  }
+  #serving .unavailable-reading .ico { border: 0; padding: 0; }
+  .provider-login .acct .account-glyph { background: var(--fill); border: var(--hair) solid var(--wire); }
+  .provider-access .unavailable-reading { font-size: var(--fs-body); gap: var(--sp-3); }
+  .provider-access > .reading, .provider-traffic > .reading { color: var(--ink-quiet); font-size: var(--fs-body); }
   .provider-access .rail-add { grid-column: 1 / -1; }
-  .rail-r .harness { border: 0; padding: 0; }
+  .provider-access .rail-add, .rail-r .harness-acts .btn { margin: 0; border: var(--hair) solid var(--wire); }
+  .rail-r .harness { border: 0; padding: 0; gap: var(--sp-3); }
   .rail-r .harness .acct > span:first-child { display: none; }
-  .rail-r .harness .st { font-family: var(--font-text); font-size: var(--fs-name); font-weight: var(--w-med); min-height: var(--btn-h); color: var(--ink); }
+  .rail-r .harness .st { gap: var(--sp-3); font-family: var(--font-text); font-size: var(--fs-name); font-weight: var(--w-med); color: var(--ink); }
   .harness-only .harness { grid-column-end: -1; }
+
+  .common-harness { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); }
+  .common-harness > .ico { width: var(--sp-5); height: var(--sp-5); color: var(--ink-quiet); }
+  .desktop-choice { display: grid; gap: var(--sp-1); line-height: var(--lh-tight); }
+  .desktop-choice > :last-child { font-size: var(--fs-name); font-weight: var(--w-med); }
+  .common-harness a {
+    display: inline-flex; align-items: center; gap: var(--sp-2); margin-left: var(--sp-2);
+    background: var(--fill); color: var(--ink); padding-inline: var(--sp-4);
+    min-height: var(--sp-6); font-size: var(--fs-body); font-weight: var(--w-med); text-decoration: none; border-radius: var(--r-btn);
+  }
+  .common-harness a:hover { background: var(--fill-hover); }
 
   /* With at most one provider row, spread the serving account, its day and its availability
      below the timeline instead of leaving the whole lower field to an empty ledger. */
-  body.deck-workspace:not(:has(.rail-r .prov + .prov)) {
+  body.deck-workspace:not(.account-snapshot):not(:has(.rail-r .prov + .prov)) {
     grid-template-areas: "time" "summary" "ledger";
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
   }
-  body:where(:not(:has(.rail-r .prov + .prov))) .rail-l { display: grid; grid-template-columns: var(--ac-provider-cols); align-items: start; }
-  body:where(:not(:has(.rail-r .prov + .prov))) .rail-l:has(#availability[hidden]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  body:where(:not(:has(.rail-r .prov + .prov))) .rail-l .sec + .sec { padding: 0 0 0 var(--sp-6); border-top: 0; border-left: var(--hair) solid var(--hairline); }
+  body:where(:not(.account-snapshot):not(:has(.rail-r .prov + .prov))) .rail-l { display: grid; grid-template-columns: var(--ac-provider-cols); align-items: start; }
+  body:where(:not(.account-snapshot):not(:has(.rail-r .prov + .prov))) .rail-l:has(#availability[hidden]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  body:where(:not(.account-snapshot):not(:has(.rail-r .prov + .prov))) .rail-l .sec + .sec { padding: 0 0 0 var(--sp-6); border-top: 0; border-left: var(--hair) solid var(--hairline); }
   .rail-r:has(> .reading) { grid-template-columns: auto; justify-self: start; padding: var(--sp-3) var(--sp-5); }
   .starter { max-width: none; padding: 0 var(--sp-6) var(--sp-5); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .st-intro, .filter-empty { grid-column: 1 / -1; }
   .st-intro { max-width: var(--ac-st-max); }
   .st-step { align-content: start; }
-}
-@media (min-width: 160rem) and (max-height: 120rem) {
-  .rail-r .prov { padding-block: var(--sp-5); }
 }

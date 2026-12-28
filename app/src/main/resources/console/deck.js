@@ -73,8 +73,10 @@ window.Deck = (() => {
   /** a count with its noun, singular for one: count(1, 'request') is '1 request', count(3, 'request') '3 requests' */
   const count = (n, one, many = one + 's') => fmt(n) + ' ' + (Math.round(n) === 1 ? one : many);
   /** the time of day in the viewer's own zone, with the zone named as the approved pages write it ('2:01 PM CT') */
-  const clock = (ts = Date.now()) => {
-    const at = new Date(ts), time = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const clock = (ts = Date.now(), seconds = false) => {
+    const at = new Date(ts), time = at.toLocaleTimeString('en-US', {
+      hour: 'numeric', minute: '2-digit', second: seconds ? '2-digit' : undefined,
+    });
     const zone = o => (new Intl.DateTimeFormat('en-US', { timeZoneName: o }).formatToParts(at).find(p => p.type === 'timeZoneName') || {}).value || '';
     const z = zone('shortGeneric');
     return time + ' ' + (z && !z.includes(' ') ? z : zone('short'));
@@ -163,6 +165,7 @@ window.Deck = (() => {
     menu.classList.toggle('is-long', items.length > 12);
     menu.classList.toggle('for-composer', !!recovery);
     menu.classList.toggle('model-menu', items.some(it => it.color));
+    const accountDraft = !!recovery && !!$('#timeline');
     const list = recovery ? recoveryPanel(recovery) : menu;
     const largest = Math.max(0, ...items.map(it => it.capacity || 0));
     const common = largest && items.every(it => it.capacity === largest);
@@ -171,22 +174,42 @@ window.Deck = (() => {
       menu.removeAttribute('aria-describedby');
     }
     // A list of identical, full bars suggests a limit has been hit. Give a shared window once.
-    if (largest) {
+    const models = items.filter(it => it.color);
+    if (models.length) {
       const key = h('div', 'menu-key');
-      const capacity = common ? fmt(largest) + ' context tokens' + (items.length > 1 ? ' each' : '') : 'Context window';
-      key.append(h('strong', '', count(items.length, 'model')), h('span', '', capacity));
-      list.append(key);
+      const countLabel = count(models.length, 'model');
+      key.append(h('strong', '', recovery ? 'Send with a different model' : countLabel));
+      if (largest) {
+        const capacity = common ? fmt(largest) + ' context tokens' + (models.length > 1 ? ' each' : '') : 'Context window';
+        if (common && !accountDraft) {
+          const scale = h('span', 'menu-window'), origin = h('span', '', '0');
+          origin.setAttribute('aria-hidden', 'true');
+          // A single span represents the shared size, not usage by any one model.
+          scale.append(origin, h('i'), h('span', '', capacity));
+          key.append(scale);
+        } else key.append(h('span', '', capacity));
+      } else if (recovery) key.append(h('span', '', countLabel));
+      if (accountDraft) {
+        // A header spanning the grid would keep every empty auto-fit column open.
+        const options = h('div', 'recovery-options');
+        list.before(options);
+        options.append(key, list);
+      } else list.append(key);
     }
     for (const it of items) {
       if (it === '-') { list.append(h('hr')); continue; }
       const b = h('button', 'press' + (it.danger ? ' danger' : '')); b.type = 'button'; b.setAttribute('role', 'menuitem');
       const ic = h('span'); if (it.checked) ic.innerHTML = ICON.check;
       const label = h('span', 'menu-label', it.label);
-      if (it.color) label.prepend(lamp(null, it.color));
+      if (it.color) {
+        label.prepend(lamp(null, it.color));
+        if (recovery) b.setAttribute('aria-label', ['Send with ' + it.label, it.sub].filter(Boolean).join(' · '));
+        else ic.classList.add('menu-choice');
+      }
       const sub = h('span', 'sub', it.sub || '');
       if (it.capacity && !common) {
         sub.append(h('span', 'menu-capacity', fmt(it.capacity) + ' tokens'));
-        const scale = meter(it.capacity / largest, it.color);
+        const scale = meter(it.capacity / largest, 'var(--ink)');
         scale.setAttribute('aria-hidden', 'true');
         sub.append(scale);
         sub.title = fmt(it.capacity) + ' context tokens, compared with ' + fmt(largest) + ' maximum in this list';
@@ -198,7 +221,7 @@ window.Deck = (() => {
       if (recovery && it.color) {
         const send = h('span', 'menu-send');
         send.setAttribute('aria-hidden', 'true');
-        send.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+        send.innerHTML = '<span>Send</span><svg class="ico" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>';
         b.append(send);
       }
       b.addEventListener('click', () => { closeMenu(false); it.run && it.run(); });
@@ -206,12 +229,14 @@ window.Deck = (() => {
     }
     menu.hidden = false;
     menu.scrollTop = 0;
-    const position = () => placeMenu(btn, place);
+    const position = () => placeMenu(btn, place, accountDraft);
     show(menu, position());
     btn.setAttribute('aria-expanded', 'true');
     const remove = layer(menu, () => closeMenu(), [btn]);
     addEventListener('resize', position);
-    menuOff = () => { remove(); removeEventListener('resize', position); };
+    const dock = accountDraft && new ResizeObserver(position);
+    if (dock) { dock.observe(menu); dock.observe(btn.closest('.comp-wrap')); }
+    menuOff = () => { remove(); removeEventListener('resize', position); if (dock) dock.disconnect(); };
     requestAnimationFrame(() => menu.querySelector('button')?.focus({ preventScroll: true }));
   }
 
@@ -223,6 +248,7 @@ window.Deck = (() => {
     menu.setAttribute('aria-labelledby', title.id);
     const keep = h('button', 'btn press', 'Keep editing');
     keep.type = 'button'; keep.setAttribute('role', 'menuitem');
+    keep.insertAdjacentHTML('afterbegin', '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16 12-12q2-2 4 0t0 4L8 20l-5 1zM14 6l4 4"/></svg>');
     keep.addEventListener('click', () => { closeMenu(false); edit(); });
     const detail = h('span', '', reason);
     detail.id = 'draftReason';
@@ -233,26 +259,31 @@ window.Deck = (() => {
     return choices;
   }
 
-  function placeMenu(btn, place) {
+  function placeMenu(btn, place, accountDraft) {
     const r = btn.getBoundingClientRect(), g = px('--sp-1');
     const comp = btn.closest('.comp')?.getBoundingClientRect();
     const lens = place === 'start' && btn.closest('.lens')?.getBoundingClientRect();
     if (comp) menu.style.setProperty('--draft-w', comp.width + 'px');
     const mw = menu.offsetWidth, mh = menu.offsetHeight;
     const laneGap = px('--gap');
+    const current = menu.querySelector('[aria-current="true"]') || menu.querySelector('button');
+    const fieldY = current && menu.classList.contains('model-menu') && menu.scrollHeight <= menu.clientHeight
+      ? r.top + r.height / 2 - current.offsetTop - current.offsetHeight / 2 : r.top;
     let x = comp ? comp.left : place === 'start' ? r.left : r.right - mw;
-    let y = place === 'up' ? (comp || r).top - g - mh : r.bottom + g;
+    let y = place === 'up' ? (comp || r).top - (comp ? px(accountDraft ? '--ac-draft-gap' : '--sp-3') : g) - mh : r.bottom + g;
     // A wide inspector has room for choices beside the form. Keep its other fields in view.
     if (lens && lens.right + mw + g * 2 <= innerWidth) {
       x = lens.right + Math.min(laneGap, innerWidth - lens.right - mw - g);
-      y = r.top;
+      y = fieldY;
     } else if (lens && lens.left >= mw + g * 2) {
       x = lens.left - mw - Math.min(laneGap, lens.left - mw - g);
-      y = r.top;
+      y = fieldY;
     } else if (y + mh > innerHeight - g) y = r.top - g - mh;
     x = Math.max(g, Math.min(innerWidth - mw - g, x));
     y = Math.max(g, Math.min(innerHeight - mh - g, y));
     menu.style.left = x + 'px'; menu.style.top = y + 'px';
+    // Give the ledger the room above the actual choices and draft, including wrapped lines.
+    if (accountDraft) document.body.style.setProperty('--ac-recovery-top', menu.style.top);
     return [r.left + r.width / 2 - x, (place === 'up' ? r.top : r.bottom) - y];
   }
 
@@ -294,7 +325,7 @@ window.Deck = (() => {
         if (y + lh > bottom) y = Math.max(navB, bottom - lh);
         el.style.left = (x - f.left) + 'px'; el.style.top = (y - f.top) + 'px';
         if (!quiet) show(el, [m.left + m.width / 2 - x, m.top + m.height / 2 - y]);
-        if (!sameAnchor) off = layer(el, () => this.close(), [anchor]);
+        if (!sameAnchor) off = layer(el, () => this.close(), [anchor, opts?.keep]);
       },
       close() { if (!forEl) return; const a = forEl; forEl = null; off && off(); off = null; hide(el).then(() => a.focus && a.focus({ preventScroll: true })); },
     };

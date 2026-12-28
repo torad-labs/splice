@@ -18,7 +18,7 @@
         <h1 id="heading">When each account is usable again</h1>
         <div class="head-info">
           <span class="scope"><span class="lamp kick-lamp"></span><span id="kick">Accounts</span></span>
-          <p class="sub" id="sub">Click an account to inspect its limits and sessions.</p>
+          <p class="sub" id="sub"></p>
         </div>
       </div>
       <div class="head-acts">
@@ -34,6 +34,7 @@
       <div class="axis-head">
         <h2 class="eyebrow">Account</h2>
         <div class="scale" id="scale"></div>
+        <div class="current-reading"><h2>Live sessions</h2><h2>Next window reset</h2></div>
       </div>
       <div class="plot">
         <div class="marks" id="marks" aria-hidden="true"></div>
@@ -43,7 +44,7 @@
     <section class="starter" id="starter" aria-label="Get started" hidden></section>
   </section>
 </main>
-<aside class="glass rail rail-l" data-lens aria-label="Serving now">
+<aside class="glass rail rail-l" data-lens aria-label="Account summary">
   <section class="sec" id="serving"></section>
   <section class="sec" id="today"></section>
   <section class="sec" id="availability" hidden>
@@ -53,9 +54,33 @@
     <ul class="back" id="backList"></ul>
   </section>
 </aside>
-<aside class="glass rail rail-r" data-lens aria-label="Other providers">
+<aside class="glass rail rail-r" data-lens aria-label="Provider comparison">
   <!-- the other providers, drawn by deck-accounts.js -->
 </aside>
+<template id="availabilityDial">
+  <svg class="access-dial" viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="10"/>
+    <path pathLength="1" d="M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20"/>
+  </svg>
+</template>
+<template id="limitLock">
+  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>
+  </svg>
+</template>
+<template id="modelGlyph">
+  <svg class="ico model-glyph" viewBox="0 0 24 24" aria-hidden="true">
+    <path class="model-top" d="m12 2 9 5-9 5-9-5Z"/>
+    <path d="m3 7 9 5 9-5m-9 5v10l-9-5V7l9-5 9 5v6"/>
+    <path class="model-check" d="m15 18 2 2 5-5"/>
+    <path class="model-off" d="m16 16 5 5m0-5-5 5"/>
+  </svg>
+</template>
+<template id="desktopGlyph">
+  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="2" y="4" width="20" height="14" rx="3"/><path d="M12 18v3M8 21h8"/>
+  </svg>
+</template>
 <template id="accountGlyph">
   <svg class="ico account-glyph" viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/>

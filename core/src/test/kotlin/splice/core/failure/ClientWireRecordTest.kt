@@ -136,7 +136,7 @@ private object Section11 {
     private fun splice(cause: FailureCause.Splice): Fam? = when (cause) {
         is FailureCause.Splice.NoLogin -> Fam.LOGIN
         is FailureCause.Splice.Declined -> declined(cause.why)
-        is FailureCause.Splice.Stopped -> permanent(cause.by == StoppedBy.CONSOLE)
+        is FailureCause.Splice.Stopped -> permanent(cause.by !in listOf(StoppedBy.RESTART, StoppedBy.HEAD_STOPPING))
         is FailureCause.Splice.Protocol -> permanent(cause.fault != ProtocolFault.CODE_MODE_START)
         is FailureCause.Splice.HoldOutlasted -> outlasted(cause)
         // A failure inside splice the same request earns again is permanent, whatever its words (V4-81's base_url).

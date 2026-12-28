@@ -7,6 +7,7 @@ import splice.core.failure.FailureEvidence
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.Recovery.AskAgain
+import splice.core.failure.StoppedBy
 import splice.core.failure.WaitLine
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
@@ -48,9 +49,8 @@ internal class EmptyAnswerRetry(
     private val perf: TurnPerf?,
     /** The turn's steps: whether an empty round is asked again, and how, is the engine's answer. */
     private val steps: RoundSteps,
-    private val reanchor: ReanchorPolicy? = null,
-    /** Failure-handling slice 2: where the re-send is told, as an empty answer the turn asks again for. */
-    private val recovering: Recovering = Recovering {},
+    private val reanchor: ReanchorPolicy?,
+    private val signals: RunnerSignals,
 ) {
     private val rounds = RoundSplice()
 
@@ -63,6 +63,7 @@ internal class EmptyAnswerRetry(
             val framesBefore = contentFrames()
             val result = direct(sent)
             val empty = emptied(result)?.takeIf { contentFrames() == framesBefore } ?: return billed(spent, result)
+            if (signals.agentTool.started) return billed(spent, afterTool(empty))
             val carried = continuation(sent, empty)
             // Reasoning alone is the model's finished silence unless the rule carries it on: never re-sent identically.
             if (carried == null && empty.shape.endedInReasoning) return billed(spent, result)
@@ -80,11 +81,21 @@ internal class EmptyAnswerRetry(
         val again = (step as? RetryStep.Again)?.takeIf { it.how == How.SAME || it.how == How.CONTINUE_REASONING }
             ?: return null
         steps.take(again, cause, NOTHING_SHOWN)
-        recovering(WaitLine(cause, AskAgain))
+        signals.recovering(WaitLine(cause, AskAgain))
         val next = carried?.takeIf { again.how == How.CONTINUE_REASONING }
         perf?.add(if (next != null) PerfKeys.EMPTY_CONTINUES else PerfKeys.EMPTY_RETRIES, 1)
         return next?.let { RoundBody.Tree(it) } ?: sent
     }
+
+    /** [post] only has the original request, not the intercepted round with the tool's result. */
+    private fun afterTool(empty: TurnOutcome.Success): RoundResult = RoundResult.Outcome(
+        TurnOutcome.Failure(
+            cause = FailureCause.Splice.Stopped(StoppedBy.TOOL_UNANSWERED),
+            at = NOTHING_SHOWN,
+            evidence = FailureEvidence("splice: no answer after a tool call"),
+            salvagedUsage = empty.usage,
+        ),
+    )
 
     /** The request that carries on from [empty], when the turn's rule has one and [body] is the tree it extends. */
     private fun continuation(body: RoundBody, empty: TurnOutcome.Success): JsonObject? {

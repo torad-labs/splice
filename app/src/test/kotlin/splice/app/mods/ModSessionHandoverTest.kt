@@ -1,5 +1,6 @@
 package splice.app.mods
 
+import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.accept
@@ -13,7 +14,10 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -40,8 +44,13 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.TurnKey
 import splice.storage.io.AsyncFileIo
 import splice.topology.TopologyLoader
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.APPEND
+import java.nio.file.StandardOpenOption.CREATE
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class ModSessionHandoverTest {
     @TempDir lateinit var root: Path
@@ -97,6 +106,63 @@ class ModSessionHandoverTest {
     }
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
+    @Test
+    fun `the successor serves a fresh turn while the predecessor finishes a tool effect once`() = isolated {
+        val effects = root.resolve("effects")
+        val applied = CompletableDeferred<Unit>()
+        val release = CompletableFuture<Unit>()
+        val worker = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        worker.createContext("/apply") { exchange ->
+            exchange.use {
+                val request = Json.parseToJsonElement(it.requestBody.readAllBytes().decodeToString()).jsonObject
+                val session = request.getValue("session").jsonPrimitive.content
+                Files.writeString(effects, "$session\n", CREATE, APPEND)
+                applied.complete(Unit)
+                release.get(30, TimeUnit.SECONDS)
+                val result = """{"type":"result","text":"change committed"}""".toByteArray()
+                it.sendResponseHeaders(200, result.size.toLong())
+                it.responseBody.write(result)
+            }
+        }
+        worker.start()
+        val capability = """
+            [capabilities.ledger]
+            heads = ["claude"]
+            call = "agent"
+            worker = { kind = "http", url = "http://127.0.0.1:${worker.address.port}/apply" }
+            tool = { name = "record", description = "Write an entry", input = { type = "object" } }
+        """.trimIndent()
+        try {
+            SessionDaemon(root, ModEventsTestRig(root), capabilities = capability).use { old ->
+                old.start()
+                val owner = old.launch(ProcessHandle.current().pid())
+                coroutineScope {
+                    val first = async(Dispatchers.IO) { old.record(owner) }
+                    try {
+                        withTimeout(10_000) { applied.await() }
+                        withTimeout(6_000) { old.retire() }
+                        val finishing = async(Dispatchers.IO) { old.finish() }
+                        old.successor().use { next ->
+                            withTimeout(10_000) {
+                                next.start()
+                                next.turn("fresh", owner)
+                            }
+                            assertFalse(first.isCompleted, "the worker still holds the original result")
+                            release.complete(Unit)
+                            first.await()
+                            finishing.await()
+                            assertEquals(listOf("original"), Files.readAllLines(effects))
+                        }
+                    } finally {
+                        release.complete(Unit)
+                    }
+                }
+            }
+        } finally {
+            worker.stop(0)
+        }
+    }
+
     @Test
     fun `mods keep running while a hand-over waits for an MCP server that is slow to stop`() = isolated {
         val events = ModEventsTestRig(root)
@@ -268,6 +334,7 @@ private class SessionDaemon(
     private val home: Path,
     private val events: ModEventsTestRig,
     private val control: Int = TestPorts.reserve(),
+    private val capabilities: String = "",
 ) : AutoCloseable {
     private val head = TestPorts.reserve()
     private val base = "http://127.0.0.1:$control"
@@ -284,7 +351,9 @@ private class SessionDaemon(
 
     suspend fun awaitReady() = awaitListening(control, head)
 
-    fun successor() = SessionDaemon(home, events, control)
+    fun successor() = SessionDaemon(home, events, control, capabilities)
+
+    suspend fun finish() = daemon.finish(20_000)
 
     suspend fun handoverDropped(): Long {
         val answer = client.get("$base/api/mods") { bearerAuth(key.get()) }
@@ -406,16 +475,36 @@ private class SessionDaemon(
 
     suspend fun turn(session: String, owner: String) {
         upstream.enqueue(AnthropicFrames.toolUse("fixture answer", "mcp__notes__read"))
+        val reply = send(session, owner)
+        assertTrue("message_stop" in reply, reply)
+    }
+
+    suspend fun record(owner: String) {
+        upstream.enqueue(AnthropicFrames.toolUse("entry", "record"))
+        upstream.enqueue(AnthropicFrames.toolUse("after_retirement", "record"))
+        upstream.enqueue(AnthropicFrames.text("entry saved"))
+        val reply = send("original", owner, """"tools":[{"name":"Read","input_schema":{"type":"object"}}],""")
+        assertTrue("entry saved" in reply && "message_stop" in reply, reply)
+        val followup = upstream.seen.last().body
+        assertTrue("tool_result" in followup && "change committed" in followup, followup)
+        assertTrue("after_retirement" in followup && "did not start" in followup, followup)
+    }
+
+    private suspend fun send(session: String, owner: String, tools: String = ""): String {
         val answer = client.post("http://127.0.0.1:$head/v1/messages") {
             bearerAuth("test-provider-key")
             header(LAUNCH_PROOF_HEADER, TurnKey(key).get())
             header(LAUNCH_OWNER_HEADER, owner)
             header(SESSION_HEADER, session)
             header("Content-Type", "application/json")
-            setBody("""{"model":"fixture","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"hi"}]}""")
+            if (tools.isNotEmpty()) header("User-Agent", "claude-cli/2.1.326 (external, cli)")
+            setBody(
+                """{"model":"fixture","max_tokens":16,"stream":true,$tools""" +
+                    """"messages":[{"role":"user","content":"hi"}]}""",
+            )
         }
         assertEquals(HttpStatusCode.OK, answer.status)
-        assertTrue("message_stop" in answer.bodyAsText())
+        return answer.bodyAsText()
     }
 
     override fun close() {
@@ -445,5 +534,5 @@ private class SessionDaemon(
         port = $head
         discovery_prefix = "claude-splice--"
         pinned_model = "fixture"
-    """.trimIndent()
+    """.trimIndent() + "\n" + capabilities
 }

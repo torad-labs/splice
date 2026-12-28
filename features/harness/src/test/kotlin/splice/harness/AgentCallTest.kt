@@ -3,10 +3,13 @@
 // carried, what the worker was asked and what the provider was sent.
 package splice.harness
 
+import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -24,6 +27,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import splice.core.capability.Capability
 import splice.core.capability.CapabilityCaller
 import splice.core.capability.CapabilityCalling
@@ -36,7 +41,12 @@ import splice.harness.agent.AgentSession
 import splice.harness.agent.AgentToolAnswer
 import splice.harness.agent.AgentToolPort
 import splice.head.scripted.SessionPolicy
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.APPEND
+import java.nio.file.StandardOpenOption.CREATE
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class AgentCallTest(@param:TempDir private val tmp: Path) {
@@ -285,6 +295,172 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `an empty follow-up cannot replay a hidden tool that already changed something`() = runBlocking {
+        val port = SlowTool()
+        val old = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        rig.messages = { body -> if (TOOL_RESULT in body) stream(stop = "") else stream(call()) }
+        val first = async(Dispatchers.IO) { rig.send(old, Turn("s1", opening("Fix the bug"))) }
+        withTimeout(FINISH_MS) { port.started.await() }
+        old.retire()
+        port.release.complete(Unit)
+
+        val reply = first.await()
+        assertTrue("invalid_request_error" in reply && "no answer after a tool call" in reply, reply)
+        assertEquals(listOf("s1"), Files.readAllLines(tmp.resolve("mode-effects")))
+    }
+
+    @Test
+    fun `the non-stream client and its waiting duplicate get the same non-retryable deadline error`() = runBlocking {
+        val port = SlowTool(acceptsNew = false)
+        val old = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        model()
+        val request = Turn("s1", opening("Fix the bug"), stream = false)
+        val first = async(Dispatchers.IO) { rig.response(old, request) }
+        withTimeout(FINISH_MS) { port.started.await() }
+        val follower = async(Dispatchers.IO) { rig.response(old, request) }
+        rig.awaitUntil("the second client follows the first") {
+            rig.logs.any { "collect non-stream retry matches" in it }
+        }
+        old.retire()
+        withTimeout(FINISH_MS) { old.finish(1) }
+
+        for (response in listOf(first.await(), follower.await())) {
+            val body = response.bodyAsText()
+            assertEquals(400, response.status.value, body)
+            assertTrue("invalid_request_error" in body && "handover deadline" in body, body)
+        }
+        assertEquals(listOf("s1"), Files.readAllLines(tmp.resolve("mode-effects")))
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a mode call in progress finishes across handover even without support for new calls`(
+        acceptsNew: Boolean,
+    ) = runBlocking {
+        val port = SlowTool(acceptsNew)
+        val old = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        rig.messages = { body ->
+            when {
+                "toolu_later" in body -> stream(text(ANSWER))
+                TOOL_RESULT in body -> stream(call("toolu_later"))
+                else -> stream(call())
+            }
+        }
+        val first = async(Dispatchers.IO) { rig.send(old, Turn("s1", opening("Fix the bug"))) }
+        withTimeout(FINISH_MS) { port.started.await() }
+        old.retire()
+        val finishing = async(start = CoroutineStart.UNDISPATCHED) { old.finish(FINISH_MS) }
+        port.release.complete(Unit)
+
+        val reply = first.await()
+        finishing.await()
+        assertTrue(ANSWER in reply, reply)
+        val results = rig.lastMessages().flatMap { it.getValue("content").jsonArray }
+            .map(::block).filter { it.string("type") == "tool_result" }
+        assertEquals("the project's answer", results.first().string("content"))
+        assertEquals(acceptsNew, results.last().string("content") == "the project's answer", results.toString())
+        val expected = if (acceptsNew) listOf("s1", "s1") else listOf("s1")
+        assertEquals(expected, Files.readAllLines(tmp.resolve("mode-effects")))
+    }
+
+    @Test
+    fun `the handover deadline seals a tool turn while its synchronous handler still blocks`() = runBlocking {
+        val unblock = CompletableFuture<Unit>()
+        val port = SlowTool(acceptsNew = false, block = unblock)
+        val old = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        model()
+        val first = async(Dispatchers.IO) { rig.send(old, Turn("s1", opening("Fix the bug"))) }
+        withTimeout(FINISH_MS) { port.started.await() }
+        val reply = try {
+            old.retire()
+            withTimeout(5_000) {
+                old.finish(1)
+                first.await()
+            }
+        } finally {
+            unblock.complete(Unit)
+        }
+        assertTrue("invalid_request_error" in reply && "handover deadline" in reply, reply)
+        assertTrue("may have made changes" in reply, reply)
+        assertFalse("overloaded_error" in reply || "message_stop" in reply, reply)
+        assertFalse(rig.provider.any { TOOL_RESULT in it }, rig.provider.toString())
+        assertEquals(listOf("s1"), Files.readAllLines(tmp.resolve("mode-effects")))
+    }
+
+    @Test
+    fun `an explicit head stop ends a held call and tells the model its effects are uncertain`() = runBlocking {
+        val port = SlowTool(acceptsNew = true)
+        val head = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        model()
+        val turn = async(Dispatchers.IO) { rig.send(head, Turn("s1", opening("Fix the bug"))) }
+        withTimeout(FINISH_MS) { port.started.await() }
+        withTimeout(FINISH_MS) { head.stop() }
+
+        val reply = turn.await()
+        assertTrue(ANSWER in reply, reply)
+        val result = rig.lastMessages().last().getValue("content").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(true), result["is_error"])
+        assertTrue("head stopped waiting" in result.string("content"), result.toString())
+        assertTrue("may have taken effect" in result.string("content"), result.toString())
+    }
+
+    @Test
+    fun `identical client calls in two sessions keep separate pending results through retirement`() = runBlocking {
+        val slow = SlowTool()
+        val port = object : AgentToolPort by slow {
+            override suspend fun answer(tool: String, input: JsonObject, session: AgentSession) =
+                if (session.id == "s1") slow.answer(tool, input, session) else AgentToolAnswer("unrelated", false)
+        }
+        val old = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        rig.messages = { body -> if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(call(), read()) }
+        rig.send(old, Turn("s1", opening("Fix the bug")))
+        rig.send(old, Turn("s2", opening("Fix the bug")))
+        val following = async(Dispatchers.IO) { rig.send(old, Turn("s1", besideHeld())) }
+        try {
+            rig.awaitUntil("the first session waits on its own tool") {
+                following.isCompleted || old.heldSayings.now().any { it.session == "s1" }
+            }
+            old.retire()
+        } finally {
+            slow.release.complete(Unit)
+        }
+        assertTrue(ANSWER in following.await())
+        old.finish(FINISH_MS)
+        val result = rig.lastMessages().last().getValue("content").jsonArray.map(::block).first()
+        assertEquals("the project's answer", result.string("content"))
+    }
+
+    @Test
+    fun `a gated call cannot delay the client's own tool behind another admitted call`() = runBlocking {
+        val port = SlowTool(name = "local")
+        val old = rig.head(listOf(advisor()), workers = RigWorkers(tools = port))
+        val applied = CompletableDeferred<Unit>()
+        val release = CompletableFuture<Unit>()
+        rig.reply = {
+            applied.complete(Unit)
+            release.get(FINISH_MS, TimeUnit.MILLISECONDS)
+            result("done")
+        }
+        rig.messages = { body ->
+            if (TOOL_RESULT in body) stream(call(), call("toolu_local", "local"), read()) else stream(call("initial"))
+        }
+
+        val reply = async(Dispatchers.IO) { rig.send(old, Turn("s1", opening("Fix the bug"))) }
+        try {
+            withTimeout(FINISH_MS) { applied.await() }
+            old.retire()
+            release.complete(Unit)
+            withTimeout(FINISH_MS) { port.started.await() }
+            val sent = withTimeout(5_000) { reply.await() }
+            assertTrue(READ_ID in sent && "message_stop" in sent, sent)
+        } finally {
+            release.complete(Unit)
+            port.release.complete(Unit)
+        }
+        old.finish(FINISH_MS)
+    }
+
+    @Test
     fun `a result still under way when splice restarts reaches the request the next daemon takes`() = runBlocking {
         val port = SlowTool()
         val before = ProcessBuilder("/bin/sleep", "60").start()
@@ -312,6 +488,32 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `a call beside the client's that outlasts handover leaves an uncertain result for the next daemon`() =
+        runBlocking {
+            val port = SlowTool(acceptsNew = false)
+            val before = ProcessBuilder("/bin/sleep", "60").start()
+            try {
+                val old = rig.head(emptyList(), workers = RigWorkers(tools = port, daemon = before.toHandle()))
+                rig.messages = { body -> if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(call(), read()) }
+                rig.send(old, Turn("s1", opening("Fix the bug")))
+                withTimeout(FINISH_MS) { port.started.await() }
+                old.retire()
+                withTimeout(FINISH_MS) { old.finish(1) }
+
+                val next = rig.head(emptyList(), workers = RigWorkers(tools = port))
+                val reply = withTimeout(FINISH_MS) { rig.send(next, Turn("s1", besideHeld())) }
+                assertTrue(ANSWER in reply, reply)
+                val result = rig.lastMessages().last().getValue("content").jsonArray.map(::block).first()
+                assertEquals(JsonPrimitive(true), result["is_error"])
+                assertTrue("handover deadline" in result.string("content"), result.toString())
+                assertTrue("may have taken effect" in result.string("content"), result.toString())
+                assertEquals(listOf("s1"), Files.readAllLines(tmp.resolve("mode-effects")))
+            } finally {
+                before.destroyForcibly()
+            }
+        }
+
+    @Test
     fun `a result whose daemon died says so instead of holding the next request`() = runBlocking {
         val port = SlowTool()
         val before = ProcessBuilder("/bin/sleep", "60").start()
@@ -320,11 +522,12 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
         rig.send(old, Turn("s1", opening("Fix the bug")))
         before.destroyForcibly().waitFor()
 
-        val next = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        val next = rig.head(listOf(rig.capability("another-tool")))
         rig.send(next, Turn("s1", besideHeld()))
 
         val result = rig.lastMessages().last().getValue("content").jsonArray.map(::block).first()
         assertTrue("lost when splice restarted" in result.string("content"), result.toString())
+        assertTrue("may have taken effect" in result.string("content"), result.toString())
         assertTrue(port.release.complete(Unit))
     }
 
@@ -371,18 +574,25 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
         }
 
     /** A project's tool that answers once let go, on whichever daemon it was called. */
-    private class SlowTool : AgentToolPort {
+    private inner class SlowTool(
+        private val acceptsNew: Boolean = true,
+        private val block: CompletableFuture<Unit>? = null,
+        private val name: String = TOOL,
+    ) : AgentToolPort {
         val offers = AtomicInteger()
+        val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
 
         override suspend fun offer(session: AgentSession): AgentOffer {
             offers.incrementAndGet()
-            val tool = AgentOfferedTool(TOOL, "Local", INPUT, TOOL, requestScoped = true, outlivesHandOver = true)
+            val tool = AgentOfferedTool(name, "Local", INPUT, name, requestScoped = true, outlivesHandOver = acceptsNew)
             return AgentOffer(listOf(tool))
         }
 
         override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer {
-            release.await()
+            Files.writeString(tmp.resolve("mode-effects"), "${session.id}\n", CREATE, APPEND)
+            started.complete(Unit)
+            if (block == null) release.await() else block.get(FINISH_MS, TimeUnit.MILLISECONDS)
             return AgentToolAnswer("the project's answer", error = false)
         }
     }
@@ -438,9 +648,9 @@ private fun thinking() = Streamed(
     ),
 )
 
-private fun call(id: String = CALL_ID) = Streamed(
+private fun call(id: String = CALL_ID, name: String = TOOL) = Streamed(
     block = "",
-    start = """{"type":"tool_use","id":"$id","name":"$TOOL","input":{}}""",
+    start = """{"type":"tool_use","id":"$id","name":"$name","input":{}}""",
     deltas = listOf("""{"type":"input_json_delta","partial_json":${JsonPrimitive(QUESTION.toString())}}"""),
 )
 

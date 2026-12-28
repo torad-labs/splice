@@ -48,7 +48,7 @@ public data class AgentOfferedTool(
     val source: AgentToolPort? = null,
     /** A request-scoped declaration must be authorized again, not restored from history. */
     val requestScoped: Boolean = false,
-    /** Its source still answers once this daemon has handed over to the next one, so its work is not stopped then. */
+    /** Its source accepts new calls from retained turns after handover. Calls already running always drain. */
     val outlivesHandOver: Boolean = false,
 )
 

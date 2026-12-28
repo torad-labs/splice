@@ -61,7 +61,7 @@ public class HeadHarness(
         val records = ThreadRecords(inputs.recordsDir, log, RecordUpkeep(scope, clock, log))
         val stops = AgentStops()
         val hooks = HookRuns(head, inputs.hooks, http, mcp, scope, log)
-        val answers = AgentAnswers(head, calls, stops, log, clock, hooks)
+        val answers = AgentAnswers(head, calls, stops, log, clock, scope, hooks)
         val kept = AgentRecords(inputs.recordsDir?.resolve(KEPT_DIR), log, RecordUpkeep(scope, clock, log))
         val besides =
             AgentBeside(inputs.capabilities, inputs.tools, kept, answers, scope, CallOwners(daemon), log)

@@ -32,7 +32,7 @@ internal class RoundRunners(
 
     /** The one empty-answer recovery tells the turn it is recovering through the same signal as the other runners. */
     fun emptyRetry(perf: TurnPerf?, reanchor: ReanchorPolicy?): EmptyAnswerRetry =
-        EmptyAnswerRetry(perf, steps, reanchor, signals.recovering)
+        EmptyAnswerRetry(perf, steps, reanchor, signals)
 
     /** The runner for a fold-eligible turn. */
     fun fold(emitter: WireSink, post: PostRoundToSink, reanchor: ReanchorPolicy?): FoldRunner =

@@ -138,6 +138,16 @@ internal fun interface Recovering {
     suspend operator fun invoke(wait: WaitLine)
 }
 
+/** Once an agent tool starts, even a hidden round with no visible reply may already have had an effect. */
+internal class AgentToolProgress {
+    @Volatile var started = false
+        private set
+
+    fun markStarted() {
+        started = true
+    }
+}
+
 /** Shared per-loop collaborators for the round runners: liveness gates + the health hook for
  *  absorbed failures (one construction site in TurnDriveFactory.assembleDrive — the policies never
  *  drift apart). */
@@ -155,4 +165,5 @@ internal data class RunnerSignals(
     /** Failure-handling slice 2: where a runner tells the turn it is recovering a failed round. A no-op by default,
      *  like the hooks above, so a turn built without a wire tells nobody. */
     val recovering: Recovering = Recovering {},
+    val agentTool: AgentToolProgress = AgentToolProgress(),
 )

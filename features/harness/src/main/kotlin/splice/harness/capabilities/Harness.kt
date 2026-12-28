@@ -66,7 +66,7 @@ internal class Harness(
         agent.stop()
     }
 
-    /** The head hands over: as on a [stop], but the calls of a tool that still answers then go on. */
+    /** Release pre-turn waits as on a [stop], but let model tool calls already in progress finish. */
     override fun retire() {
         stopping.set(true)
         waits.values.forEach { it.complete(HEAD_STOPPING) }

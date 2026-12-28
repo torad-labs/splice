@@ -18,19 +18,17 @@ internal sealed class AgentTool {
     /** What a turn held on it is recorded and logged as: the capability's name, or the port tool's label. */
     abstract val label: String
 
-    /** Whether its work goes on once this daemon has handed over to the next one. */
-    abstract val outlivesHandOver: Boolean
+    /** Only a source with its own handover protocol can accept a new call after retirement. */
+    val acceptsAfterHandOver: Boolean get() = this is OfPort && offered.outlivesHandOver
 
     class OfCapability(val capability: Capability) : AgentTool() {
         override val name: String get() = capability.name
         override val label: String get() = capability.name
-        override val outlivesHandOver: Boolean get() = false
     }
 
     class OfPort(val offered: AgentOfferedTool, val port: AgentToolPort, val session: AgentSession) : AgentTool() {
         override val name: String get() = offered.name
         override val label: String get() = offered.label
-        override val outlivesHandOver: Boolean get() = offered.outlivesHandOver
 
         suspend fun answer(input: JsonElement): AgentToolAnswer = withContext(ProcessDispatchers().io()) {
             val source = offered.source ?: port

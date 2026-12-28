@@ -44,24 +44,26 @@ public class DesktopProjectChatDiscovery(
 
     private data class DiscoveredChat(val name: String, val label: String, val cwd: Path)
 
-    public suspend fun registerUnarchived(store: PeerStore): Int {
-        val found = profiles().flatMap(::scanProfile).distinctBy { it.name }
-        var added = 0
-        for (chat in found) {
-            if (store.get(chat.name) != null) continue
-            val request = PeerRequest(
-                name = chat.name,
-                cwd = chat.cwd.toString(),
-                sendTo = listOf("*"),
-                label = PeerLabel(displayName = chat.label),
-            )
-            store.register(request, emptySet())
-            added++
-        }
-        if (added > 0) {
-            log("[peers] registered ${LogSafe.str(added.toString())} unarchived Desktop project chat(s) from disk\n")
-        }
-        return added
+    /**
+     * Looks up a single unarchived Desktop project chat matching [peerName] on disk and registers it in [store].
+     * Returns true if registered (or already present), false when no unarchived chat has that name.
+     */
+    public suspend fun registerIfPresent(store: PeerStore, peerName: String): Boolean {
+        if (!peerName.startsWith("dp-")) return false
+        if (store.get(peerName) != null) return true
+        val match = profiles().asSequence()
+            .flatMap { scanProfile(it).asSequence() }
+            .firstOrNull { it.name == peerName }
+            ?: return false
+        val request = PeerRequest(
+            name = match.name,
+            cwd = match.cwd.toString(),
+            sendTo = listOf("*"),
+            label = PeerLabel(displayName = match.label),
+        )
+        store.register(request, emptySet())
+        log("[peers] registered Desktop project chat ${LogSafe.str(match.name)} on demand\n")
+        return true
     }
 
     private fun profiles(): List<Path> {

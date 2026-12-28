@@ -49,6 +49,7 @@ import splice.sessions.peercontrol.TailnetPeerSends
 import splice.sessions.peercontrol.TailnetStandIns
 import splice.sessions.peerhost.PeerMcpLaunch
 import splice.sessions.peerhost.StdioMgmtKey
+import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
 import splice.share.server.SharePeers
 
 internal class PeersMount(
@@ -57,10 +58,11 @@ internal class PeersMount(
     policies: splice.control.mcp.McpPolicyLookup? = null,
     /** Where a send to `<peer>@<machine>` goes: the other machine's share listener; tests name a stand-in. */
     tailnet: TailnetPeerSends = ShareTailnetSends(parts),
+    desktopDiscovery: DesktopProjectChatDiscovery? = null,
 ) {
     private val rate = PeerSendRate()
     private val limits = PeerLimits(parts.store)
-    private val sending = PeerSendRoute(parts, rate, limits, tailnet)
+    private val sending = PeerSendRoute(parts, rate, limits, tailnet, desktopDiscovery)
     private val manage = PeerManagementRoutes(parts, rate, limits, sending.rows)
     private val registration = PeerRegisterRoute(parts)
     private val webhooks = PeerWebhookRoutes(parts)

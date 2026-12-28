@@ -71,7 +71,8 @@ internal class PeersWiring(
         // The seats come from the subscription the services hold once the daemon starts them, else from `seatd list`.
         val seatd = SeatdPeerBridge(ProcessSeatdCommandRunner(env)) { services.services().seats }
         val parts = PeerParts(store, sessions, outbox, services, log, seatd = seatd, desktopDelivery = desktopDelivery)
-        return PeersMount(parts, guard, policies)
+        val discovery = DesktopProjectChatDiscovery(env, log)
+        return PeersMount(parts, guard, policies, desktopDiscovery = discovery)
             .also { it.startStandIns() }
     }
 
@@ -99,10 +100,7 @@ internal class PeersWiring(
         val seatd = SeatdPeerBridge(runner) { seats }
         val io = ProcessDispatchers().io()
         val supervisor = PeerSupervisor(store, places, env, io, log, seatd = seatd, seats = seats)
-        scope.launch {
-            DesktopProjectChatDiscovery(env, log).registerUnarchived(store)
-            supervisor.run()
-        }
+        scope.launch { supervisor.run() }
         val standIns = if (shareEnabled) standInPlaces(runtimeDir, stateDir, scope) else null
         val mail = PeerMailbox(store, stateDir, log)
         return PeerServices(supervisor, mail, seats = seats, shareEnabled = shareEnabled, standIns = standIns)

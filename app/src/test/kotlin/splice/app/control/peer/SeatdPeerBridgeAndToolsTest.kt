@@ -227,6 +227,60 @@ class SeatdPeerBridgeAndToolsTest {
     }
 
     @Test
+    fun `Desktop aliases share one registered quiet journal and the canonical id keeps the live inbox`(
+        @TempDir dir: Path,
+    ) = testApplication {
+        val store = PeerStore(dir.resolve("settings"))
+        val key = MgmtKey(StatePaths(baseOverride = dir.resolve("control")))
+        val processes = PeerOwnerProcesses()
+        val owner = checkNotNull(processes.capture(ProcessHandle.current().pid()))
+        val caller = checkNotNull(processes.capture(ProcessHandle.current().parent().orElseThrow().pid()))
+        val oldId = "cc-${owner.pid}"
+        store.register(
+            PeerRequest("coordinator", dir.toString(), listOf(oldId), caller, true, "claude-code"),
+            emptySet(),
+        )
+        store.register(
+            PeerRequest("agy-live", dir.toString(), listOf("*"), owner, true, "antigravity"),
+            emptySet(),
+        )
+        val seats = PIPE_LIST_JSON.replace("7788", owner.pid.toString())
+        val bridge = SeatdPeerBridge(FakeSeatdRunner { SeatdExecResult(0, seats, "") })
+        val lead = socketRecord("lead", "coordinator", caller.pid, "/tmp/lead.sock")
+        val worker = socketRecord("session", "engineer", owner.pid, "/tmp/desktop.sock")
+        val records = listOf(
+            lead.copy(process = lead.process.copy(procStart = caller.procStart)),
+            worker.copy(process = worker.process.copy(procStart = owner.procStart)),
+        )
+        val outbox = RecordingOutbox()
+        val mount = mountOf(dir, store, key, MountDeps(bridge, records, outbox))
+        application { routing { mount.register(this) } }
+        val sender = Files.readString(store.keyFile("coordinator")).trim()
+        val receiver = Files.readString(store.keyFile("agy-live")).trim()
+        val listed = mcpTool(client, sender, "list_peers")
+        val row = listed.getValue("peers").jsonArray.single().jsonObject
+        assertEquals("agy-live", JsonScalars.str(row, "peerId"))
+        assertEquals("local_pipe_99", JsonScalars.str(row, "sessionId"))
+        assertEquals(true, row.getValue("quietUpdates").jsonPrimitive.booleanOrNull)
+        assertTrue(JsonScalars.str(listed, "coordination").orEmpty().contains("post_peer_update"))
+        val names = listOf(oldId, "repo-claude-pipe", "local_pipe_99", "engineer", "session", "agy-live")
+        names.forEachIndexed { i, to ->
+            val body = """{"to":"$to","task":"job","revision":"$i","text":"phase $i"}"""
+            val result = mcpTool(client, sender, "post_peer_update", body)
+            assertEquals("agy-live", JsonScalars.str(result, "to"), result.toString())
+            assertEquals(false, result.getValue("woke").jsonPrimitive.booleanOrNull)
+        }
+        val updates = mcpTool(client, receiver, "read_peer_updates").getValue("updates").jsonArray
+        assertEquals(names.size.toLong(), JsonScalars.long(updates.single().jsonObject, "updates"))
+        assertTrue(outbox.sent.isEmpty())
+        val action = """{"to":"agy-live","text":"continue","id":"resume-work"}"""
+        val receipt = mcpTool(client, sender, "send_peer_message", action)
+        assertEquals("accepted", JsonScalars.str(receipt, "status"), receipt.toString())
+        assertTrue(JsonScalars.str(receipt, "coordination").orEmpty().contains("read_peer_updates"))
+        assertEquals("/tmp/desktop.sock", outbox.sent.single().first.process.messagingSocketPath)
+    }
+
+    @Test
     fun `progress honors reachability and a replacement never inherits the previous session's records`(
         @TempDir dir: Path,
     ) = testApplication {

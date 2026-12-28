@@ -286,7 +286,7 @@ public class PeerSendRoute(
         sending: Sending,
         resolution: HarnessPeerResolution,
     ): PeerAnswer {
-        val snap = store.snapshot
+        val snap = parts.routingSnapshot()
         val config = snap.resolve(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
         val refusal = refusal(config, target, sending, resolution.seat, snap)
         if (refusal != null) return refusal

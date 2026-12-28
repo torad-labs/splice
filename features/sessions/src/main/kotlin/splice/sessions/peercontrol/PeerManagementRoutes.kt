@@ -46,7 +46,11 @@ public class PeerManagementRoutes(
             local.flatMap { entry -> listOf("name", "seat", "displayName").mapNotNull { JsonScalars.str(entry, it) } },
         )
         val others = remote.listed(names).map(remote::row)
-        PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("peers", JsonArray(local + others)) }).send(call)
+        val body = buildJsonObject {
+            put("peers", JsonArray(local + others))
+            put("coordination", PEER_GUIDE)
+        }
+        PeerReplies.ok(HttpStatusCode.OK, body).send(call)
     }
 
     /** Every registered peer, then every live seatd seat no peer matched, each as GET /api/peers describes it. With
@@ -56,7 +60,7 @@ public class PeerManagementRoutes(
         val liveSeats = parts.seatd?.listSeats()?.filter { it.alive }.orEmpty()
         val records = parts.registry.read()
         val matchedSeats = mutableSetOf<String>()
-        val snap = store.snapshot
+        val snap = parts.routingSnapshot()
         val registered = snap.peers.values.sortedBy { it.name }.map { config ->
             val seat = parts.registeredSeat(snap, config, liveSeats)
             seat?.let { matchedSeats += it.seat }
@@ -192,6 +196,7 @@ public class PeerManagementRoutes(
         return buildJsonObject {
             put("name", config.name)
             put("peerId", config.name)
+            put("quietUpdates", true)
             put("displayName", displayName)
             seatName?.let { put("seat", it) }
             put("transport", transport)

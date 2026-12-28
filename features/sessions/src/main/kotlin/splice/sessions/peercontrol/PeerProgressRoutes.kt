@@ -24,24 +24,35 @@ private const val SEND_ALTERNATIVE = "For immediate delivery use send_peer_messa
 internal class PeerProgressRoutes(private val parts: PeerParts) {
     private val lock = Mutex()
 
-    suspend fun post(principal: PeerPrincipal, body: JsonObject?): PeerAnswer = access(principal) { snap, caller, log ->
-        val to = PeerReplies.string(body, "to")?.trim()
+    suspend fun post(principal: PeerPrincipal, body: JsonObject?): PeerAnswer {
+        val to = PeerReplies.string(body, "to")?.trim().orEmpty()
         val update = parseUpdate(body)
-        val target = to?.let { resolve(snap, it) }
-        when {
-            target == null -> PeerReplies.unavailable(
-                HttpStatusCode.NotFound,
-                "Use a local peerId from list_peers. $SEND_ALTERNATIVE",
-            )
-            !allowed(snap, caller, target) -> PeerReplies.refuse(
-                HttpStatusCode.Forbidden,
-                "the target is outside this peer's sendTo",
-            )
-            update == null -> PeerReplies.refuse(
-                HttpStatusCode.BadRequest,
-                "Use a task ID, a nonnegative revision and a summary up to $SUMMARY_BYTES bytes. $SEND_ALTERNATIVE",
-            )
-            else -> save(log, caller, target, update)
+        // Seat discovery can suspend. Never hold the journal lock across it or pin a stale caller generation.
+        val seats = parts.seatd?.listSeats().orEmpty()
+        val records = parts.registry.read()
+        return access(principal) { current, caller, log ->
+            val snap = parts.directory.routing(current)
+            val aliases = snap.peers.values.associateWith { parts.directory.aliases(snap, it, seats, records) }
+            val target = snap.peers[to] ?: aliases.keys.singleOrNull {
+                it.sessionId == to || to in aliases.getValue(it)
+            }
+            val permitted = target != null &&
+                parts.store.mayReach(caller, target.name, target.sessionId, aliases.getValue(target))
+            when {
+                target == null -> PeerReplies.unavailable(
+                    HttpStatusCode.NotFound,
+                    "Choose a local peerId marked quietUpdates in list_peers. $SEND_ALTERNATIVE",
+                )
+                !permitted -> PeerReplies.refuse(
+                    HttpStatusCode.Forbidden,
+                    "the target is outside this peer's sendTo",
+                )
+                update == null -> PeerReplies.refuse(
+                    HttpStatusCode.BadRequest,
+                    "Use a task ID, a nonnegative revision and a summary up to $SUMMARY_BYTES bytes. $SEND_ALTERNATIVE",
+                )
+                else -> save(log, caller, target, update)
+            }
         }
     }
 
@@ -111,18 +122,6 @@ internal class PeerProgressRoutes(private val parts: PeerParts) {
 
     private fun records(log: PeerProgress, owner: PeerConfig): List<JsonObject> =
         log.records(owner.name).filter { JsonScalars.str(it, "toSession") == owner.sessionId }
-
-    private fun resolve(snap: PeerSnapshot, to: String): PeerConfig? =
-        snap.peers[to] ?: snap.peers.values.singleOrNull {
-            val label = snap.labels[it.name]
-            it.sessionId == to || label?.seat == to || label?.displayName == to
-        }
-
-    private fun allowed(snap: PeerSnapshot, caller: PeerConfig, target: PeerConfig): Boolean {
-        val label = snap.labels[target.name]
-        val aliases = listOfNotNull(label?.seat, label?.displayName)
-        return parts.store.mayReach(caller, target.name, target.sessionId, aliases)
-    }
 
     private fun interface ProgressOperation {
         fun apply(snap: PeerSnapshot, caller: PeerConfig, log: PeerProgress): PeerAnswer

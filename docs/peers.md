@@ -104,6 +104,10 @@ kept. Every id the journal's two files hold counts.
 
 ## Quiet progress and status lookups
 
+Use the `peerId` on a local row with `quietUpdates: true`. Splice joins an existing Gemini registration to its direct Desktop launcher after checking the live process identity. A seat name, its Desktop host session, `cc-<launcher pid>` and the registered peer ID resolve to the same quiet journal. A new registration starts with its own journal. Recheck the current listing after a restart. A discovered seat without a registration can still have an immediate socket.
+
+The directory, ordinary send receipts and MCP session lookups include a short `coordination` hint. A client with a cached tool list can use the CLI below when it next works. Discovery never sends a message, changes the conversation prefix or starts a turn.
+
 Use `list_peers` for activity or `read_peer_session` with `statusOnly: true` for process and activity details. These lookups use seatd records. They have no effect on the running session.
 
 A registered peer can leave an informational update for a local registered peer. The receiver can read it while working or later. For example, from a bound worker and then from its coordinator, run

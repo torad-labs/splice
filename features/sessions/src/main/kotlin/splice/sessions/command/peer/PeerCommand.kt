@@ -121,6 +121,7 @@ internal class PeerCommand(
         // The peers are printed a line each as they are read, which leaves the call no line of its own to print.
         return ask.managed(ControlRequest("GET", "/api/peers"), JSON_SWITCH in parsed.switches) { reply ->
             PeerLines(out).peers(reply)
+            JsonScalars.str(reply, "coordination")?.let { err.line(it) }
             null
         }
     }

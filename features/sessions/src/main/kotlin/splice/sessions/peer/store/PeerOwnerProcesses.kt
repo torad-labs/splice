@@ -22,6 +22,9 @@ private val PLAIN_SHELL_PROGRAMS: Set<String> = setOf("sh", "bash", "zsh", "fish
 /** Short-lived pipe/helper utilities that must never hold a peer slot after their parent harness dies. */
 private val ORPHAN_HELPER_PROGRAMS: Set<String> = setOf("cat", "sleep", "tail", "tee")
 
+// The seatd installer keeps each running launcher at seatd-pipe.<short commit> across upgrades.
+private val VERSIONED_PIPE = Regex("""seatd-pipe\.[0-9a-f]{8}""")
+
 private val DESKTOP_PROGRAM_FLAG: List<String> = listOf("--program", "desktop")
 
 /** Linux `/proc/<pid>/stat` process state characters for dead or zombie processes. */
@@ -96,6 +99,15 @@ public class PeerOwnerProcesses(
         return "--agy" in flags || "--acp" in flags || flags.windowed(2).any { it == DESKTOP_PROGRAM_FLAG }
     }
 
+    /** Older Desktop sessions registered agy itself. Only its live direct launcher can own its native inbox. */
+    internal fun desktopParent(child: NativeProcess): NativeProcess? {
+        val parent = ProcessHandle.of(child.pid).flatMap { it.parent() }.orElse(null) ?: return null
+        val bridge = "seatd-pipe"
+        val desktop = program(parent.pid()) == bridge && isBridge(parent.pid(), bridge, listOf(bridge))
+        if (!desktop) return null
+        return if (program(child.pid) == "agy" && live(child)) capture(parent.pid()) else null
+    }
+
     /** The nearest actual ancestor with a recognized executable; an unknown shell remains an unowned registration. */
     public fun ancestor(programs: Set<String>): NativeProcess? =
         generateSequence(caller.parent().orElse(null)) { it.parent().orElse(null) }
@@ -155,6 +167,7 @@ public class PeerOwnerProcesses(
         return when {
             versions?.fileName?.toString() == "versions" && versions.parent?.fileName?.toString() == "claude" ->
                 "claude"
+            exeName != null && VERSIONED_PIPE.matches(exeName) -> "seatd-pipe"
             aliases != null ->
                 ProcInvokedName(proc).read(pid)?.takeIf { it in aliases } ?: exeName
             else -> exeName

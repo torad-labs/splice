@@ -78,16 +78,16 @@ public class PeerMcpTools(
 internal object PeerMcpWire {
     public val tools: JsonArray = JsonArray(
         listOf(
-            tool("list_peers", "List reachable peers and activity. Read FYIs with read_peer_updates."),
+            tool("list_peers", "List peers and activity. For quietUpdates use post_peer_update and read_peer_updates."),
             tool(
                 "send_peer_message",
-                "Send peer data immediately for work, questions, blockers, handoffs and any needed response.",
+                "Send work, questions, blockers and handoffs immediately. Use post_peer_update for optional FYIs.",
                 required = listOf("to", "text"),
                 optional = mapOf("id" to JSON_SCHEMA_STRING),
             ),
             tool(
                 "post_peer_update",
-                "Record FYI progress for a local peer without waking it. Use increasing revisions per task. " +
+                "Record FYIs without waking a local peer. Use to=peerId and increasing revisions per task. " +
                     "Use send_peer_message whenever work or a reply is needed.",
                 required = listOf("to", "task", "revision", "text"),
             ),
@@ -148,6 +148,7 @@ internal object PeerMcpWire {
         return buildJsonObject {
             put("name", peer.name)
             put("peerId", peer.name)
+            put("quietUpdates", true)
             put("displayName", display)
             seatName?.let { put("seat", it) }
             seat?.activity?.let { put("activity", it) }

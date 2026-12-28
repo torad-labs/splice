@@ -40,6 +40,11 @@ internal const val UNAVAILABLE_STATUS: String = "unavailable"
 // The same for a send from here and one from another machine.
 private const val SEND_TEXT_MAX_BYTES: Int = 32_768
 
+/** Delivers a peer message directly to a Desktop project chat (`dp-...`) once its inbox accepted it. */
+public fun interface DesktopProjectDelivery {
+    public fun deliver(peer: String, msgId: String, senderName: String, text: String)
+}
+
 /** Shared view of the peer store and the optional local services. */
 public data class PeerParts(
     public val store: PeerStore,
@@ -49,6 +54,7 @@ public data class PeerParts(
     public val log: LogSink,
     private val catalog: HarnessCatalog? = null,
     public val seatd: SeatdPeerBridge? = null,
+    public val desktopDelivery: DesktopProjectDelivery? = null,
 ) {
     internal val directory = PeerSeatDirectory()
     internal fun routingSnapshot(): PeerSnapshot = directory.routing(store.snapshot)
@@ -65,6 +71,12 @@ public data class PeerParts(
     internal val harnesses: HarnessCatalog get() = catalog ?: services.services().harnesses
     internal val helpers: PeerHelpers? get() = services.services().helpers
     internal val mail: PeerMail? get() = services.services().mail
+
+    internal fun deliverToDesktop(outcome: SendOutcome, targetName: String?, senderName: String, text: String) {
+        val submitted = outcome as? SendOutcome.Submitted ?: return
+        val peer = targetName?.takeIf { it.startsWith("dp-") } ?: return
+        desktopDelivery?.deliver(peer, submitted.msgId, senderName, text)
+    }
 }
 
 /** One route's answer: its status, its JSON body, and the `Retry-After` seconds a 429 carries. */

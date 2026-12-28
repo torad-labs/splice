@@ -80,6 +80,21 @@ internal class JournalScan(private val live: Path, private val rolled: Path) {
         return 0L
     }
 
+    /** The seq of the message with [id], or null when neither file holds it. */
+    fun seqOfMessage(id: String): Long? {
+        var found: Long? = null
+        for (file in listOf(live, rolled)) {
+            each(file) { seq, record ->
+                if (found == null && isMessageWithId(record, id)) found = seq
+            }
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun isMessageWithId(record: JsonObject, id: String): Boolean =
+        JournalLines.isKind(record, PEER_KIND_MESSAGE) && JsonScalars.str(record, PEER_KEY_ID) == id
+
     /** `pushed` or `failed` for the newest webhook record in the tail of either file, or null when there is none. */
     fun lastWebhookOutcome(): String? {
         for (file in listOf(live, rolled)) {

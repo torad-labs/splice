@@ -79,12 +79,18 @@ public class PeerMailbox(
     override fun inbox(name: String, after: Long, limit: Int, kinds: Set<String>): InboxPage {
         val journal = journal(name)
         val page = journal.read(after, limit, kinds)
-        return InboxPage(page.items, page.next, journal.unread())
+        return InboxPage(page.items, page.next, journal.unread(), journal.readCursor())
     }
 
     override fun counts(name: String): InboxCounts = journal(name).counts().let { InboxCounts(it.total, it.unread) }
 
     override fun ack(name: String, through: Long): Long = journal(name).ackThrough(through)
+
+    override fun readCursor(name: String): Long = journal(name).readCursor()
+
+    override fun seqOfMessage(name: String, msgId: String): Long? = journal(name).seqOfMessage(msgId)
+
+    override fun ackMessage(name: String, msgId: String): Long? = journal(name).ackMessage(msgId)
 
     override fun sent(name: String, msgId: String): JsonObject? {
         val record = PeerOutboxLog(dir(name)).find(msgId) ?: return null

@@ -132,14 +132,18 @@ function parseLine(line: string): any | undefined {
   }
 }
 
-/** The mail itself, under the name of the session that sent it. */
-export function mailed(peer: string | undefined, id: string) {
-  if (!peer) throw Error("Use a Project chat with a Splice peer inbox for wake.");
+function peerStateDir(peer: string) {
   const current = join(homedir(), ".splice/state");
   const legacy = join(homedir(), ".claude-codex/state");
   const root = process.env.SPLICE_STATE_DIR?.trim() || process.env.CLAUDEX_STATE_DIR?.trim() ||
     (existsSync(join(current, "mgmt-key")) ? current : legacy);
-  const dir = join(root, "peers", peer);
+  return join(root, "peers", peer);
+}
+
+/** The mail itself, under the name of the session that sent it. */
+export function mailed(peer: string | undefined, id: string) {
+  if (!peer) throw Error("Use a Project chat with a Splice peer inbox for wake.");
+  const dir = peerStateDir(peer);
   const mails = new Set<string>();
   for (const file of ["journal.jsonl", "journal.1.jsonl"]) {
     const path = join(dir, file);
@@ -152,6 +156,26 @@ export function mailed(peer: string | undefined, id: string) {
   }
   if (mails.size !== 1) throw Error("Use the unique --id of authenticated mail sent to this Project inbox.");
   return [...mails][0]!;
+}
+
+/** Marks the delivered mail read in the peer inbox so the chat does not fetch it a second time. */
+export function markRead(peer: string | undefined, id: string) {
+  if (!peer) return;
+  const dir = peerStateDir(peer);
+  let seq: number | undefined;
+  for (const file of ["journal.jsonl", "journal.1.jsonl"]) {
+    const path = join(dir, file);
+    if (!existsSync(path)) continue;
+    for (const line of readFileSync(path, "utf8").split("\n").slice(0, -1)) {
+      const item = parseLine(line);
+      if (item?.kind === "message" && item.id === id && Number.isSafeInteger(item.seq)) seq = item.seq;
+    }
+    if (seq !== undefined) break;
+  }
+  if (seq === undefined) return;
+  const cursor = join(dir, "read.cursor");
+  const held = existsSync(cursor) ? Number(readFileSync(cursor, "utf8").trim()) : 0;
+  if (!Number.isSafeInteger(held) || seq > held) writeFileSync(cursor, String(seq), { mode: 0o600 });
 }
 
 /** The rows Desktop logged from an offset on. */
@@ -307,8 +331,14 @@ async function main() {
   if (existsSync(record)) {
     const old = JSON.parse(readFileSync(record, "utf8"));
     if (old.hash !== hash) throw Error("This ID already names another message. Use a new ID.");
-    if (old.status === "delivered") return report({ uuid: old.uuid, status: old.status });
-    return confirm(chat.audit, seen(old.start), report);
+    if (old.status === "delivered") {
+      if (action === "wake") markRead(chat.peer, id);
+      return report({ uuid: old.uuid, status: old.status });
+    }
+    return confirm(chat.audit, seen(old.start), event => {
+      if (action === "wake" && event.status === "delivered") markRead(chat.peer, id);
+      report(event);
+    });
   }
   const pid = currentPid(join(profile, "SingletonLock"));
   if (!pid || !existsSync("/proc/" + pid) || realpathSync("/proc/" + pid + "/exe") !== realpathSync(desktop))
@@ -500,6 +530,7 @@ async function main() {
   const { start } = JSON.parse(readFileSync(record, "utf8"));
   await confirm(chat.audit, seen(start), event => {
     writeFileSync(record, JSON.stringify({ hash, start, ...event }));
+    if (action === "wake" && event.status === "delivered") markRead(chat.peer, id);
     report(event);
   });
 }

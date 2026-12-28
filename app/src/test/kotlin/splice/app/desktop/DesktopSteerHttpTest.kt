@@ -22,6 +22,7 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -56,10 +57,15 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.desktop.ProviderLogin
 import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.steer.CoworkWakeRunner
+import splice.desktop.steer.DesktopPeerDirectDelivery
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
 import splice.desktop.steer.SignedSteerPaths
 import splice.head.GatewayTurn
+import splice.sessions.peer.journal.PeerJournal
+import splice.sessions.peer.store.PeerStore
+import splice.sessions.peerhost.PeerMailbox
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
@@ -71,6 +77,8 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 
 internal class DesktopSteerHttpTest {
     @TempDir
@@ -121,6 +129,7 @@ internal class DesktopSteerHttpTest {
                     val pollJson = Json.parseToJsonElement(pollResp.bodyAsText()).jsonObject
                     assertEquals(id1, pollJson["id"]?.jsonPrimitive?.content)
                     assertEquals(text1, pollJson["text"]?.jsonPrimitive?.content)
+                    assertEquals(true, pollJson["asUser"]?.jsonPrimitive?.boolean)
                 }
 
                 // Mod reports `entered` receipt; GET /api/desktop/steer/{id} reflects `entered`.
@@ -291,6 +300,111 @@ internal class DesktopSteerHttpTest {
                 assertEquals(beforeMtime, Files.getLastModifiedTime(registerTs))
             }
         }
+
+    @Test
+    fun `peer message to dp- chat delivers with asUser false, marks mail read on entered, and wakes when idle`() =
+        UserHome.within(tempDir.resolve("home-peer")) {
+            testApplication {
+                val fixture = desktopPeerFixture(tempDir.resolve("state-peer"), tempDir.resolve("xdg-peer"))
+                val rig = steerRig(fixture.stateDir, generateEd25519(), xdgConfigHome = fixture.xdg)
+                routing { rig.routes.register(this) }
+
+                val wakes = CopyOnWriteArrayList<Pair<String, String>>()
+                val delivery = DesktopPeerDirectDelivery(
+                    steer = { rig.steer },
+                    mail = { fixture.mailbox },
+                    wake = CoworkWakeRunner { peer, msgId ->
+                        wakes += peer to msgId
+                        true
+                    },
+                    log = LogSink {},
+                )
+                try {
+                    val deliveredId = coroutineScope {
+                        val heldPoll = async {
+                            client.get("/hooks/steer/next?session=${fixture.cliId}&timeout_ms=5000") {
+                                header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                            }
+                        }
+                        while (!rig.steer.isListening(fixture.cliId)) yield()
+                        delivery.deliver(fixture.dpPeer, "msg-busy", "eli", "Please review PR #42")
+
+                        val pollResp = heldPoll.await()
+                        assertEquals(HttpStatusCode.OK, pollResp.status, pollResp.bodyAsText())
+                        val pollJson = Json.parseToJsonElement(pollResp.bodyAsText()).jsonObject
+                        assertEquals(false, pollJson["asUser"]?.jsonPrimitive?.boolean)
+                        assertEquals(
+                            "Message from the session eli:\n\nPlease review PR #42",
+                            pollJson["text"]?.jsonPrimitive?.content,
+                        )
+                        requireNotNull(pollJson["id"]?.jsonPrimitive?.content)
+                    }
+                    assertTrue(wakes.isEmpty())
+
+                    val receipt = client.post("/hooks/steer/receipt") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"id":"$deliveredId","status":"entered"}""")
+                    }
+                    assertEquals(HttpStatusCode.OK, receipt.status)
+                    withTimeout(5_000L) { while (fixture.mailbox.readCursor(fixture.dpPeer) < 1L) yield() }
+                    assertEquals(1L, fixture.mailbox.counts(fixture.dpPeer).unread)
+
+                    delivery.deliver(fixture.dpPeer, "msg-idle", "eli", "Wake up")
+                    withTimeout(5_000L) { while (fixture.mailbox.readCursor(fixture.dpPeer) < 2L) yield() }
+                    assertEquals(listOf(fixture.dpPeer to "msg-idle"), wakes.toList())
+                    assertEquals(0L, fixture.mailbox.counts(fixture.dpPeer).unread)
+                    assertEquals(0L, PeerJournal(fixture.peerDir, LogSink {}).unread())
+                } finally {
+                    delivery.close()
+                }
+            }
+        }
+
+    private data class DesktopPeerFixture(
+        val stateDir: Path,
+        val xdg: Path,
+        val cliId: String,
+        val dpPeer: String,
+        val peerDir: Path,
+        val mailbox: PeerMailbox,
+    )
+
+    private fun desktopPeerFixture(stateDir: Path, xdg: Path): DesktopPeerFixture {
+        val orgDir = xdg.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/acct1/org1")
+        Files.createDirectories(orgDir)
+        val localId = "local_${UUID.randomUUID()}"
+        val cliId = UUID.randomUUID().toString()
+        val spaceId = "space-123"
+        val chatFile = orgDir.resolve("$localId.json")
+        Files.writeString(chatFile, """{"sessionId":"$localId","cliSessionId":"$cliId","spaceId":"$spaceId"}""")
+        val dpSuffix = UUID.nameUUIDFromBytes("$chatFile:\"$spaceId\"".toByteArray())
+            .toString().replace("-", "").take(28)
+        val dpPeer = "dp-$dpSuffix"
+        val peerDir = Files.createDirectories(stateDir.resolve("peers/$dpPeer"))
+        val msg1 = buildJsonObject {
+            put("seq", 1)
+            put("at", 1)
+            put("kind", "message")
+            put("id", "msg-busy")
+            put("auth", "token")
+            put("from", buildJsonObject { put("name", "eli"); put("check", "registered") })
+            put("text", "Please review PR #42")
+        }
+        val msg2 = buildJsonObject {
+            put("seq", 2)
+            put("at", 2)
+            put("kind", "message")
+            put("id", "msg-idle")
+            put("auth", "token")
+            put("from", buildJsonObject { put("name", "eli"); put("check", "registered") })
+            put("text", "Wake up")
+        }
+        Files.writeString(peerDir.resolve("journal.jsonl"), "$msg1\n$msg2\n")
+        val mailbox = PeerMailbox(PeerStore(tempDir.resolve("settings-peer")), stateDir, LogSink {})
+        assertEquals(2L, mailbox.counts(dpPeer).unread)
+        return DesktopPeerFixture(stateDir, xdg, cliId, dpPeer, peerDir, mailbox)
+    }
 
     private data class SteerRig(
         val routes: DesktopRoutes,

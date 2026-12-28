@@ -14,6 +14,7 @@ import java.security.PublicKey
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
+import java.util.UUID
 
 internal const val SIGNED_STEER_VERSION: String = "splice-cowork/v1"
 
@@ -23,6 +24,7 @@ internal const val STEER_ID_PATTERN: String = "^[\\w.-]{1,96}$"
 
 private const val CLAUDE_PROFILE_DIR: String = "Claude-3p"
 private const val SESSION_WALK_DEPTH: Int = 3
+private const val DP_SUFFIX_LENGTH: Int = 28
 
 /** Default locations for the pinned Torad Code Ed25519 public key and Desktop session metadata. */
 public class SignedSteerPaths(
@@ -45,10 +47,17 @@ public class SignedSteerPaths(
         xdgConfigHome.resolve(CLAUDE_PROFILE_DIR),
     )
 
-    /** Returns [target] plus any matching CLI session UUID resolved from Desktop's local session record. */
+    /** Returns [target] plus any matching local/CLI session IDs resolved from Desktop's local session records. */
     public fun resolveAliases(target: String): Set<String> {
         val out = linkedSetOf(target)
-        if (!target.startsWith("local_")) return out
+        when {
+            target.startsWith("local_") -> addLocalAliases(target, out)
+            target.startsWith("dp-") -> addDesktopPeerAliases(target, out)
+        }
+        return out
+    }
+
+    private fun addLocalAliases(target: String, out: MutableSet<String>) {
         val filename = "$target.json"
         for (profile in desktopProfiles()) {
             val sessionsRoot = profile.resolve("local-agent-mode-sessions")
@@ -56,7 +65,38 @@ public class SignedSteerPaths(
             val cliId = findCliSessionId(sessionsRoot, filename)
             if (cliId != null) out += cliId
         }
-        return out
+    }
+
+    private fun addDesktopPeerAliases(peer: String, out: MutableSet<String>) {
+        for (profile in desktopProfiles()) {
+            val sessionsRoot = profile.resolve("local-agent-mode-sessions")
+            if (!Files.isDirectory(sessionsRoot, LinkOption.NOFOLLOW_LINKS)) continue
+            findDesktopPeerIds(sessionsRoot, peer, out)
+        }
+    }
+
+    private fun findDesktopPeerIds(sessionsRoot: Path, peer: String, out: MutableSet<String>) {
+        Files.walk(sessionsRoot, SESSION_WALK_DEPTH).use { stream ->
+            stream.toList()
+                .filter { path ->
+                    val name = path.fileName?.toString().orEmpty()
+                    name.startsWith("local_") && name.endsWith(".json") &&
+                        Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+                }
+                .forEach { path -> matchDesktopPeerFile(path, peer, out) }
+        }
+    }
+
+    private fun matchDesktopPeerFile(path: Path, peer: String, out: MutableSet<String>) {
+        val obj = JsonScalars.strictObjectOrNull(Json, Files.readString(path)) ?: return
+        val spaceId = obj["spaceId"] ?: return
+        val suffix = UUID.nameUUIDFromBytes("$path:$spaceId".toByteArray())
+            .toString()
+            .replace("-", "")
+            .take(DP_SUFFIX_LENGTH)
+        if ("dp-$suffix" != peer) return
+        JsonScalars.str(obj, "sessionId")?.takeIf(String::isNotBlank)?.let(out::add)
+        JsonScalars.str(obj, "cliSessionId")?.takeIf(String::isNotBlank)?.let(out::add)
     }
 
     private fun findCliSessionId(sessionsRoot: Path, filename: String): String? =

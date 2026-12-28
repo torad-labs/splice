@@ -20,7 +20,7 @@ private const val MAX_INBOX_LIMIT = 200
 private val INBOX_KINDS = setOf("message", "receipt", "webhook", "codex")
 
 /** A valid inbox query (spec 3.3). */
-private data class InboxQuery(val after: Long, val limit: Int, val kinds: Set<String>)
+private data class InboxQuery(val after: Long, val limit: Int, val kinds: Set<String>, val unreadOnly: Boolean = false)
 
 /** The peer-key read routes (spec 3.3). The principal decides whose journal; no route takes a peer name. */
 public class PeerSelfRoutes(private val parts: PeerParts) {
@@ -51,13 +51,19 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
             )
             mail == null -> PeerReplies.refuse(HttpStatusCode.ServiceUnavailable, PEER_MAIL_UNWIRED)
             else -> {
-                val page = mail.inbox(principal.name, query.after, query.limit, query.kinds)
+                val effectiveAfter = if (query.unreadOnly) {
+                    maxOf(query.after, mail.readCursor(principal.name))
+                } else {
+                    query.after
+                }
+                val page = mail.inbox(principal.name, effectiveAfter, query.limit, query.kinds)
                 PeerReplies.ok(
                     HttpStatusCode.OK,
                     buildJsonObject {
                         put("items", JsonArray(page.items))
                         put("next", page.next)
                         put("unread", page.unread)
+                        put("read", page.read)
                     },
                 )
             }
@@ -114,8 +120,13 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
         val after = bounded(query["after"], 0L, 0L..Long.MAX_VALUE)
         val limit = bounded(query["limit"], DEFAULT_INBOX_LIMIT.toLong(), 1L..MAX_INBOX_LIMIT.toLong())
         val kinds = query["kinds"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: INBOX_KINDS
+        val unreadOnly = query["unread"] == "true" || query["unread"] == "1"
         val known = kinds.isNotEmpty() && INBOX_KINDS.containsAll(kinds)
-        return if (after == null || limit == null) null else InboxQuery(after, limit.toInt(), kinds).takeIf { known }
+        return if (after == null || limit == null) {
+            null
+        } else {
+            InboxQuery(after, limit.toInt(), kinds, unreadOnly).takeIf { known }
+        }
     }
 
     /** [absent] when the parameter is missing; null when it is there but not a whole number in [range]. */

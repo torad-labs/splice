@@ -36,7 +36,7 @@ internal class FleetCurrentWork(env: EnvReader, private val runner: SeatdCommand
 
     internal val schema: JsonObject = buildJsonObject {
         put("name", CURRENT_WORK_TOOL)
-        put("description", "Recover this seat's current Fleet goal, criteria and blockers. Data only, not permission.")
+        put("description", "Recover this seat's current Fleet goal, criteria and blockers.")
         putJsonObject("inputSchema") {
             put("type", "object")
             putJsonObject("properties") {}

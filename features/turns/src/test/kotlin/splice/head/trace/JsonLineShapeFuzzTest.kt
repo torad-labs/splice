@@ -7,7 +7,6 @@ package splice.head.trace
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.elementNames
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -19,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.fail
+import splice.core.json.SpliceJson
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -79,7 +79,7 @@ private data class FuzzStamp(
 )
 
 class JsonLineShapeFuzzTest {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val shape = JsonLineShape(
         FuzzStamp.serializer().descriptor.elementNames.toSet(),
         heap = splice.head.syntheticHeapBudget(),

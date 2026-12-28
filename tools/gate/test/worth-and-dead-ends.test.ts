@@ -15,6 +15,7 @@ const put = (file: string, text: string): void => {
 
 function gate(...args: string[]): { code: number; out: string } {
   const ran = Bun.spawnSync([process.execPath, join(repo, "tools/gate/index.ts"), ...args], { cwd: repo });
+  if (ran.exitCode === null) throw new Error(`Gate process ended without an exit code (signal ${ran.signalCode}).`);
   return { code: ran.exitCode, out: ran.stdout.toString() + ran.stderr.toString() };
 }
 

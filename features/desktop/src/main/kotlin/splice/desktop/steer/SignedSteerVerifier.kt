@@ -37,15 +37,17 @@ public class SignedSteerPaths(
         xdgConfigHome.resolve(CLAUDE_PROFILE_DIR).resolve("splice-wake").resolve(STEER_PUBLIC_KEY_NAME),
     )
 
+    /** True when at least one pinned `torad-code.pub` key file exists on disk. */
+    public fun hasPublicKey(): Boolean = keyPaths().any { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+
     public fun desktopProfiles(): List<Path> = listOf(
         xdgConfigHome.resolve("claude-splice").resolve(CLAUDE_PROFILE_DIR),
         xdgConfigHome.resolve(CLAUDE_PROFILE_DIR),
     )
 
     /** Returns [target] plus any matching CLI session UUID resolved from Desktop's local session record. */
-    public fun resolveAliases(target: String, explicitSessionId: String? = null): Set<String> {
+    public fun resolveAliases(target: String): Set<String> {
         val out = linkedSetOf(target)
-        if (!explicitSessionId.isNullOrBlank()) out += explicitSessionId
         if (!target.startsWith("local_")) return out
         val filename = "$target.json"
         for (profile in desktopProfiles()) {

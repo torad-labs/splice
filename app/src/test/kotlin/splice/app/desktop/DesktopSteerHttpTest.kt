@@ -1,9 +1,10 @@
-// End-to-end HTTP tests for Desktop mid-turn signed steering (`/api/desktop/steer` + `/hooks/steer/next` + mod lay):
+// End-to-end HTTP tests for Desktop mid-turn signed steering:
 // - Ed25519 `splice-cowork/v1` signature verification, one-time ID idempotency and conflict rejection.
-// - Held long-poll `/hooks/steer/next` wakes immediately when a signed message arrives, supersedes older waiters on
-//   mod reload, and delivers each verified message at most once across mod reload and daemon restart.
-// - `DesktopSteerMod` lays the mod files and enables `splice-steer@local-desktop-app-uploads` while preserving
-//   existing plugins and skipping rewrites when unchanged.
+// - Delivery states (`handed`, `entered`, `missed`, `not_active`, `unknown`) via `/api/desktop/steer`,
+//   `/api/desktop/steer/{id}`, `/hooks/steer/next`, `/hooks/steer/receipt`, and `/hooks/steer/idle`.
+// - No pending queue when nobody is listening (grace wait catches brief poll gaps; otherwise `not_active`).
+// - No plaintext message text stored in `desktop-steer.json` (digests only).
+// - `DesktopSteerMod` gates on `torad-code.pub`, respects explicit `false`, and leaves unreadable JSON untouched.
 package splice.app.desktop
 
 import io.ktor.client.request.get
@@ -58,7 +59,6 @@ import splice.desktop.setup.DesktopAppLibrary
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
 import splice.desktop.steer.SignedSteerPaths
-import splice.desktop.steer.SignedSteerVerifier
 import splice.head.GatewayTurn
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -79,7 +79,7 @@ internal class DesktopSteerHttpTest {
     private val listSerializer = ListSerializer(String.serializer())
 
     @Test
-    fun `signed steer wakes held long-poll immediately and enforces once-only delivery across reload and restart`() =
+    fun `signed steer hands to live mod, records entered receipt, and stores only digests on disk`() =
         UserHome.within(tempDir.resolve("home-1")) {
             testApplication {
                 val keys = generateEd25519()
@@ -89,10 +89,9 @@ internal class DesktopSteerHttpTest {
 
                 val target = "cli-session-alpha"
                 val id1 = "steer-001"
-                val text1 = "Stop refactoring and ship the fix."
+                val text1 = "SECRET-STEER-BODY-NEVER-PERSISTED"
                 val sig1 = sign(keys, target, id1, text1)
 
-                // Invalid signature is rejected with 403.
                 val bad = client.post("/api/desktop/steer") {
                     header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
                     contentType(ContentType.Application.Json)
@@ -100,7 +99,6 @@ internal class DesktopSteerHttpTest {
                 }
                 assertEquals(HttpStatusCode.Forbidden, bad.status)
 
-                // Start a held long-poll from the mod for `target`.
                 coroutineScope {
                     val heldPoll = async {
                         client.get("/hooks/steer/next?session=$target&timeout_ms=5000") {
@@ -109,7 +107,6 @@ internal class DesktopSteerHttpTest {
                     }
                     while (!rig.steer.isListening(target)) yield()
 
-                    // Submitting a valid signed message wakes the held long-poll immediately (`active: true`).
                     val sent = client.post("/api/desktop/steer") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
                         contentType(ContentType.Application.Json)
@@ -117,8 +114,7 @@ internal class DesktopSteerHttpTest {
                     }
                     assertEquals(HttpStatusCode.OK, sent.status, sent.bodyAsText())
                     val sentJson = Json.parseToJsonElement(sent.bodyAsText()).jsonObject
-                    assertEquals("queued", sentJson["status"]?.jsonPrimitive?.content)
-                    assertTrue(sentJson["active"]?.jsonPrimitive?.boolean == true)
+                    assertEquals("handed", sentJson["delivery"]?.jsonPrimitive?.content)
 
                     val pollResp = heldPoll.await()
                     assertEquals(HttpStatusCode.OK, pollResp.status, pollResp.bodyAsText())
@@ -127,18 +123,40 @@ internal class DesktopSteerHttpTest {
                     assertEquals(text1, pollJson["text"]?.jsonPrimitive?.content)
                 }
 
-                // Re-submitting the same ID + payload returns duplicate (`delivered: true`), never re-delivered.
+                // Mod reports `entered` receipt; GET /api/desktop/steer/{id} reflects `entered`.
+                val receipt = client.post("/hooks/steer/receipt") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"id":"$id1","status":"entered"}""")
+                }
+                assertEquals(HttpStatusCode.OK, receipt.status)
+
+                val statusResp = client.get("/api/desktop/steer/$id1") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                }
+                assertEquals(HttpStatusCode.OK, statusResp.status)
+                assertEquals(
+                    "entered",
+                    Json.parseToJsonElement(statusResp.bodyAsText()).jsonObject["delivery"]?.jsonPrimitive?.content,
+                )
+
+                // Persisted state file never stores plaintext message text.
+                val onDisk = Files.readString(StatePaths(baseOverride = stateDir).desktopSteerFile)
+                assertFalse(text1 in onDisk)
+                assertTrue(id1 in onDisk)
+
+                // Re-submitting same ID returns duplicate (`entered`); different text returns 409.
                 val dup = client.post("/api/desktop/steer") {
                     header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
                     contentType(ContentType.Application.Json)
                     setBody(steerPayload(target, id1, text1, sig1))
                 }
                 assertEquals(HttpStatusCode.OK, dup.status)
-                val dupJson = Json.parseToJsonElement(dup.bodyAsText()).jsonObject
-                assertEquals("duplicate", dupJson["status"]?.jsonPrimitive?.content)
-                assertTrue(dupJson["delivered"]?.jsonPrimitive?.boolean == true)
+                assertEquals(
+                    "entered",
+                    Json.parseToJsonElement(dup.bodyAsText()).jsonObject["delivery"]?.jsonPrimitive?.content,
+                )
 
-                // Same ID + different text is rejected with 409 Conflict.
                 val conflict = client.post("/api/desktop/steer") {
                     header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
                     contentType(ContentType.Application.Json)
@@ -149,106 +167,104 @@ internal class DesktopSteerHttpTest {
         }
 
     @Test
-    fun `signed steer supersedes stale waiter on reload and persists across restart`() =
-        UserHome.within(tempDir.resolve("home-reload")) {
+    fun `idle cancels waiter immediately and not_active leaves nothing pending for later polls`() =
+        UserHome.within(tempDir.resolve("home-idle")) {
             testApplication {
                 val keys = generateEd25519()
-                val stateDir = tempDir.resolve("state-reload")
+                val stateDir = tempDir.resolve("state-idle")
                 val rig = steerRig(stateDir, keys)
                 routing { rig.routes.register(this) }
 
-                val target = "cli-session-reload"
+                val target = "cli-session-idle"
 
-                // A second waiter supersedes an older waiter (mod reload) without losing messages.
+                // Held waiter is immediately cancelled when mod posts /hooks/steer/idle on turn.complete.
                 coroutineScope {
-                    val stalePoll = async {
+                    val held = async {
                         client.get("/hooks/steer/next?session=$target&timeout_ms=5000") {
                             header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                         }
                     }
                     while (!rig.steer.isListening(target)) yield()
-                    val freshPoll = async {
-                        client.get("/hooks/steer/next?session=$target&timeout_ms=200") {
-                            header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
-                        }
+                    val idleResp = client.post("/hooks/steer/idle?session=$target") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                     }
-                    assertEquals(HttpStatusCode.NoContent, stalePoll.await().status)
-                    assertEquals(HttpStatusCode.NoContent, freshPoll.await().status)
+                    assertEquals(HttpStatusCode.NoContent, idleResp.status)
+                    assertEquals(HttpStatusCode.NoContent, held.await().status)
                 }
 
-                // Queue a message while no mod is connected (`active: false`), then simulate Splice restart.
-                val id2 = "steer-002"
-                val text2 = "Run the build next."
-                val queuedOffline = client.post("/api/desktop/steer") {
+                // Submitting while nobody listens returns `not_active` and keeps NO pending copy.
+                val id2 = "steer-not-active"
+                val text2 = "Fall back to window route."
+                val sent = client.post("/api/desktop/steer") {
                     header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
                     contentType(ContentType.Application.Json)
                     setBody(steerPayload(target, id2, text2, sign(keys, target, id2, text2)))
                 }
-                assertEquals(HttpStatusCode.OK, queuedOffline.status)
-                val queuedOfflineJson = Json.parseToJsonElement(queuedOffline.bodyAsText()).jsonObject
-                assertFalse(queuedOfflineJson["active"]!!.jsonPrimitive.boolean)
-
-                // Reloading DesktopSteer from disk preserves pending id2 and delivers it once.
-                val reloadedPaths = SignedSteerPaths(stateDir, tempDir.resolve("xdg-none"))
-                val reloaded = DesktopSteer(
-                    StatePaths(baseOverride = stateDir).desktopSteerFile,
-                    SignedSteerVerifier(reloadedPaths.keyPaths()),
-                    reloadedPaths,
+                assertEquals(HttpStatusCode.OK, sent.status)
+                assertEquals(
+                    "not_active",
+                    Json.parseToJsonElement(sent.bodyAsText()).jsonObject["delivery"]?.jsonPrimitive?.content,
                 )
-                assertEquals(null, reloaded.takeNext("other-session", timeoutMs = 60L))
-                val afterRestart = reloaded.takeNext(target, timeoutMs = 200L)
-                assertEquals(id2, afterRestart?.id)
-                assertEquals(text2, afterRestart?.text)
-                assertEquals(null, reloaded.takeNext(target, timeoutMs = 60L))
+
+                // A later poll on the next turn must NOT pick up the `not_active` message.
+                val laterPoll = client.get("/hooks/steer/next?session=$target&timeout_ms=100") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                }
+                assertEquals(HttpStatusCode.NoContent, laterPoll.status)
             }
         }
 
     @Test
-    fun `DesktopSteerMod lays plugin files and enables splice-steer without clobbering existing plugins`() =
+    fun `DesktopSteerMod gates on torad-code pub, respects explicit false, and leaves broken JSON untouched`() =
         UserHome.within(tempDir.resolve("home-mod")) {
             testApplication {
+                val stateNoKey = tempDir.resolve("state-nokey")
+                val xdgNoKey = tempDir.resolve("xdg-nokey")
+                val orgNoKey = xdgNoKey.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/acct1/org1")
+                Files.createDirectories(orgNoKey.resolve("cowork_plugins"))
+                val rigNoKey = steerRig(stateNoKey, keys = null, xdgConfigHome = xdgNoKey, controlPort = 3096)
+                routing { rigNoKey.routes.register(this) }
+                val noKeyResp = client.get("/api/desktop") {
+                    header(HttpHeaders.Authorization, "Bearer ${rigNoKey.mgmtToken}")
+                }
+                assertEquals(HttpStatusCode.OK, noKeyResp.status)
+                assertFalse(
+                    Files.exists(
+                        orgNoKey.resolve("cowork_plugins/uploads/local-desktop-app-uploads/splice-steer"),
+                    ),
+                )
+
+                // With torad-code.pub present: respects explicit false and leaves broken JSON untouched.
                 val stateDir = tempDir.resolve("state-mod")
                 val xdg = tempDir.resolve("xdg-mod")
-                val orgDir = xdg.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/acct1/org1")
-                Files.createDirectories(orgDir.resolve("cowork_plugins"))
+                val orgDisabled = xdg.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/acct1/org-disabled")
+                val orgBroken = xdg.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/acct1/org-broken")
+                Files.createDirectories(orgDisabled.resolve("cowork_plugins"))
+                Files.createDirectories(orgBroken.resolve("cowork_plugins"))
                 Files.writeString(
-                    orgDir.resolve("cowork_plugins/installed_plugins.json"),
-                    """{"version":2,"plugins":{"other@local":""" +
-                        """[{"scope":"user","installPath":"/tmp/other","version":"1.0.0"}]}}""",
+                    orgDisabled.resolve("cowork_settings.json"),
+                    """{"enabledPlugins":{"splice-steer@local-desktop-app-uploads":false,"other@local":true}}""",
                 )
-                Files.writeString(
-                    orgDir.resolve("cowork_settings.json"),
-                    """{"enabledPlugins":{"other@local":true}}""",
-                )
+                val brokenText = "{not valid json"
+                Files.writeString(orgBroken.resolve("cowork_settings.json"), brokenText)
+                Files.writeString(orgBroken.resolve("cowork_plugins/installed_plugins.json"), brokenText)
 
-                val rig = steerRig(stateDir, generateEd25519(), xdgConfigHome = xdg, controlPort = 3096)
-                routing { rig.routes.register(this) }
-                val stateResp = client.get("/api/desktop") {
-                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
-                }
-                assertEquals(HttpStatusCode.OK, stateResp.status)
+                steerRig(stateDir, keys = generateEd25519(), xdgConfigHome = xdg, controlPort = 3096)
 
-                val registerTs = orgDir.resolve(
+                val disabledEnabled = Json.parseToJsonElement(
+                    Files.readString(orgDisabled.resolve("cowork_settings.json")),
+                ).jsonObject["enabledPlugins"]!!.jsonObject
+                assertFalse(disabledEnabled["splice-steer@local-desktop-app-uploads"]!!.jsonPrimitive.boolean)
+                assertTrue(disabledEnabled["other@local"]!!.jsonPrimitive.boolean)
+
+                assertEquals(brokenText, Files.readString(orgBroken.resolve("cowork_settings.json")))
+                assertEquals(brokenText, Files.readString(orgBroken.resolve("cowork_plugins/installed_plugins.json")))
+
+                // Idempotent lay leaves register.ts mtime untouched.
+                val registerTs = orgDisabled.resolve(
                     "cowork_plugins/uploads/local-desktop-app-uploads/splice-steer/hooks/register.ts",
                 )
                 assertTrue(Files.isRegularFile(registerTs))
-                val script = Files.readString(registerTs)
-                assertTrue(script.contains("http://127.0.0.1:3096/hooks/steer"))
-                assertTrue(script.contains("asUser: true, wait: false"))
-
-                val installed = Json.parseToJsonElement(
-                    Files.readString(orgDir.resolve("cowork_plugins/installed_plugins.json")),
-                ).jsonObject["plugins"]!!.jsonObject
-                assertTrue("other@local" in installed)
-                assertTrue("splice-steer@local-desktop-app-uploads" in installed)
-
-                val enabled = Json.parseToJsonElement(
-                    Files.readString(orgDir.resolve("cowork_settings.json")),
-                ).jsonObject["enabledPlugins"]!!.jsonObject
-                assertTrue(enabled["other@local"]!!.jsonPrimitive.boolean)
-                assertTrue(enabled["splice-steer@local-desktop-app-uploads"]!!.jsonPrimitive.boolean)
-
-                // Second lay with same port leaves register.ts mtime untouched (avoids unnecessary mod reload).
                 val beforeMtime = Files.getLastModifiedTime(registerTs)
                 DesktopSteerMod(StatePaths(baseOverride = stateDir), SignedSteerPaths(stateDir, xdg)).lay(3096)
                 assertEquals(beforeMtime, Files.getLastModifiedTime(registerTs))
@@ -264,15 +280,17 @@ internal class DesktopSteerHttpTest {
 
     private suspend fun steerRig(
         stateDir: Path,
-        keys: KeyPair,
+        keys: KeyPair?,
         xdgConfigHome: Path? = null,
         controlPort: Int = 0,
     ): SteerRig {
         Files.createDirectories(stateDir)
-        val pubPem = "-----BEGIN PUBLIC KEY-----\n" +
-            Base64.getEncoder().encodeToString(keys.public.encoded) +
-            "\n-----END PUBLIC KEY-----\n"
-        Files.writeString(stateDir.resolve("torad-code.pub"), pubPem)
+        if (keys != null) {
+            val pubPem = "-----BEGIN PUBLIC KEY-----\n" +
+                Base64.getEncoder().encodeToString(keys.public.encoded) +
+                "\n-----END PUBLIC KEY-----\n"
+            Files.writeString(stateDir.resolve("torad-code.pub"), pubPem)
+        }
 
         val env = EnvReader { name -> if (name == "XDG_CONFIG_HOME") xdgConfigHome?.toString() else null }
         val statePaths = StatePaths(baseOverride = stateDir, envReader = env)

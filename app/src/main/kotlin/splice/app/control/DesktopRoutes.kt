@@ -61,6 +61,7 @@ import splice.desktop.REMOTE_DOOR_PATH
 import splice.desktop.harness.DesktopHarnessRoutes
 import splice.desktop.harness.HarnessTargetSource
 import splice.desktop.setup.DesktopAct
+import splice.desktop.steer.SteerDelivery
 import splice.desktop.steer.SteerSubmission
 import splice.http.JsonBody
 import splice.http.JsonReply
@@ -104,7 +105,10 @@ internal class DesktopRoutes(
         route.post("/api/desktop/rotate-key") { guard.guarded(call) { act(call) { it.switch.rotate() } } }
         route.post("/api/desktop/publish") { guard.guarded(call) { publish(call) } }
         route.post("/api/desktop/steer") { guard.guarded(call) { steer(call) } }
+        route.get("/api/desktop/steer/{id}") { guard.guarded(call) { steerStatus(call) } }
         route.get("/hooks/steer/next") { guard.guarded(call, Door.SESSION) { steerNext(call) } }
+        route.post("/hooks/steer/receipt") { guard.guarded(call, Door.SESSION) { steerReceipt(call) } }
+        route.post("/hooks/steer/idle") { guard.guarded(call, Door.SESSION) { steerIdle(call) } }
         route.get("/api/desktop/policy") { guard.guarded(call) { policy.read(call) } }
         route.patch("/api/desktop/policy") { guard.guarded(call) { policy.patch(call) } }
         route.get("/api/desktop/harnesses") { guard.guarded(call) { harnesses.read(call) } }
@@ -173,29 +177,37 @@ internal class DesktopRoutes(
             ControlBodies.errorJson(NOT_OPEN),
         ).send(call)
         val body = jsonBody.parse(call)
-        val target = JsonScalars.str(body, "target").orEmpty()
+        val target = JsonScalars.str(body, KEY_TARGET).orEmpty()
         val id = JsonScalars.str(body, "id").orEmpty()
         val text = JsonScalars.str(body, "text").orEmpty()
         val signature = JsonScalars.str(body, "signature").orEmpty()
-        val sessionId = JsonScalars.str(body, "session_id")?.ifBlank { null }
-        when (val result = steer.submit(target, id, text, signature, sessionId)) {
-            is SteerSubmission.Queued -> JsonReply(
+        when (val result = steer.submit(target, id, text, signature)) {
+            is SteerSubmission.Handed -> JsonReply(
                 HttpStatusCode.OK,
                 buildJsonObject {
-                    put("status", "queued")
+                    put(KEY_STATUS, SteerDelivery.HANDED.wire)
+                    put(KEY_DELIVERY, SteerDelivery.HANDED.wire)
                     put("id", result.id)
-                    put("target", result.target)
-                    put("active", result.active)
+                    put(KEY_TARGET, result.target)
                     put("aliases", JsonArray(result.aliases.map(::JsonPrimitive)))
+                }.toString(),
+            ).send(call)
+            is SteerSubmission.NotActive -> JsonReply(
+                HttpStatusCode.OK,
+                buildJsonObject {
+                    put(KEY_STATUS, SteerDelivery.NOT_ACTIVE.wire)
+                    put(KEY_DELIVERY, SteerDelivery.NOT_ACTIVE.wire)
+                    put("id", result.id)
+                    put(KEY_TARGET, result.target)
                 }.toString(),
             ).send(call)
             is SteerSubmission.Duplicate -> JsonReply(
                 HttpStatusCode.OK,
                 buildJsonObject {
-                    put("status", "duplicate")
+                    put(KEY_STATUS, "duplicate")
+                    put(KEY_DELIVERY, result.delivery.wire)
                     put("id", result.id)
-                    put("target", result.target)
-                    put("delivered", result.delivered)
+                    put(KEY_TARGET, result.target)
                 }.toString(),
             ).send(call)
             is SteerSubmission.IdConflict -> JsonReply(
@@ -213,6 +225,27 @@ internal class DesktopRoutes(
                 ),
             ).send(call)
         }
+    }
+
+    private suspend fun steerStatus(call: ApplicationCall) {
+        val desktop = opened(call) ?: return
+        val steer = desktop.steer ?: return JsonReply(
+            HttpStatusCode.ServiceUnavailable,
+            ControlBodies.errorJson(NOT_OPEN),
+        ).send(call)
+        val id = call.parameters["id"]?.trim().orEmpty()
+        val found = steer.status(id)
+        if (found == null) {
+            return JsonReply(HttpStatusCode.NotFound, ControlBodies.errorJson("unknown steer id")).send(call)
+        }
+        JsonReply(
+            HttpStatusCode.OK,
+            buildJsonObject {
+                put("id", found.id)
+                put(KEY_TARGET, found.target)
+                put(KEY_DELIVERY, found.delivery.wire)
+            }.toString(),
+        ).send(call)
     }
 
     private suspend fun steerNext(call: ApplicationCall) {
@@ -241,6 +274,44 @@ internal class DesktopRoutes(
                 put("text", delivered.text)
             }.toString(),
         ).send(call)
+    }
+
+    private suspend fun steerReceipt(call: ApplicationCall) {
+        val desktop = opened(call) ?: return
+        val steer = desktop.steer ?: return JsonReply(
+            HttpStatusCode.ServiceUnavailable,
+            ControlBodies.errorJson(NOT_OPEN),
+        ).send(call)
+        val body = jsonBody.parse(call)
+        val id = JsonScalars.str(body, "id").orEmpty()
+        val rawStatus = JsonScalars.str(body, KEY_STATUS).orEmpty()
+        val delivery = when (rawStatus) {
+            SteerDelivery.ENTERED.wire -> SteerDelivery.ENTERED
+            SteerDelivery.MISSED.wire -> SteerDelivery.MISSED
+            SteerDelivery.UNKNOWN.wire -> SteerDelivery.UNKNOWN
+            else -> return JsonReply(
+                HttpStatusCode.BadRequest,
+                ControlBodies.errorJson("status must be entered, missed, or unknown"),
+            ).send(call)
+        }
+        if (!steer.recordReceipt(id, delivery)) {
+            return JsonReply(HttpStatusCode.NotFound, ControlBodies.errorJson("unknown steer id")).send(call)
+        }
+        JsonReply(HttpStatusCode.OK, buildJsonObject { put("ok", true) }.toString()).send(call)
+    }
+
+    private suspend fun steerIdle(call: ApplicationCall) {
+        val desktop = opened(call) ?: return
+        val steer = desktop.steer ?: return JsonReply(
+            HttpStatusCode.ServiceUnavailable,
+            ControlBodies.errorJson(NOT_OPEN),
+        ).send(call)
+        val session = call.request.queryParameters["session"]?.trim().orEmpty()
+        if (session.isEmpty()) {
+            return JsonReply(HttpStatusCode.BadRequest, ControlBodies.errorJson("session is required")).send(call)
+        }
+        steer.markIdle(session)
+        JsonReply(HttpStatusCode.NoContent, "").send(call)
     }
 
     /** [doing] done, answered with what changed and the state after it ([of]'s), or refused with nothing changed. */
@@ -310,3 +381,6 @@ private const val NO_DOOR = "no door is open here; `splice desktop` says whether
 private const val STEER_POLL_MIN_MS = 50L
 private const val STEER_POLL_MAX_MS = 30_000L
 private const val STEER_POLL_DEFAULT_MS = 25_000L
+private const val KEY_TARGET = "target"
+private const val KEY_STATUS = "status"
+private const val KEY_DELIVERY = "delivery"

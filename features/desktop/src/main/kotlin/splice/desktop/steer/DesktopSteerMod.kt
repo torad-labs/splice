@@ -10,6 +10,7 @@ import splice.client.mcp.CLAUDE_PLUGIN_DIR
 import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.core.util.LogSink
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
@@ -31,22 +32,31 @@ private const val KEY_VERSION: String = "version"
 private const val KEY_ENABLED_PLUGINS: String = "enabledPlugins"
 private const val KEY_INSTALLED_AT: String = "installedAt"
 
+private sealed class JsonFileRead {
+    data object Missing : JsonFileRead()
+    data class Valid(val value: JsonObject) : JsonFileRead()
+    data class Unreadable(val reason: String) : JsonFileRead()
+}
+
 /**
  * Lays the `splice-steer` Claude Code mod into each Desktop profile's `cowork_plugins` directory and enables it in
- * `installed_plugins.json` and `cowork_settings.json`.
+ * `installed_plugins.json` and `cowork_settings.json` — only when a pinned `torad-code.pub` key exists on disk.
  *
- * Files that already match are left untouched so running sessions are never unnecessarily reloaded.
+ * Files that already match are left untouched so running sessions are never unnecessarily reloaded. Unreadable or
+ * malformed config files are logged and left untouched, and an explicit `false` in `enabledPlugins` is respected.
  */
 public class DesktopSteerMod(
     private val paths: StatePaths,
     private val steerPaths: SignedSteerPaths,
+    private val log: LogSink = LogSink {},
 ) {
     private val prettyJson = SpliceJson.pretty
     private val compactJson = SpliceJson.ignoreUnknown
     private val skippedAccountDirs = setOf("skills-plugin", "plugin-cache", "plugin-command")
 
-    /** Installs/refreshes the `splice-steer` mod in every Desktop profile org directory found on disk. */
+    /** Installs/refreshes the `splice-steer` mod when `torad-code.pub` is present on disk. */
     public fun lay(port: Int) {
+        if (!steerPaths.hasPublicKey()) return
         val values = mapOf(
             "@mailbox@" to "http://127.0.0.1:$port/hooks/steer",
             "@auth_file@" to TurnKey(MgmtKey(paths)).headerFile().toAbsolutePath().toString(),
@@ -99,10 +109,25 @@ public class DesktopSteerMod(
         }
 
     private fun registerInstalledPlugin(file: Path, installPath: String) {
-        val existing = readJsonObject(file)
+        val read = readJsonFile(file)
+        if (read is JsonFileRead.Unreadable) {
+            log("[desktop-steer] leaving unreadable $file untouched (${read.reason})\n")
+            return
+        }
+        val existing = (read as? JsonFileRead.Valid)?.value
         val existingPlugins = (existing?.get(KEY_PLUGINS) as? JsonObject) ?: JsonObject(emptyMap())
         val currentEntry = (existingPlugins[STEER_MOD_PLUGIN_ID] as? JsonArray)?.firstOrNull() as? JsonObject
         if (isCurrentEntry(currentEntry, installPath)) return
+        val updated = buildInstalledPluginsDoc(existing, existingPlugins, currentEntry, installPath)
+        writeIfChanged(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
+    }
+
+    private fun buildInstalledPluginsDoc(
+        existing: JsonObject?,
+        existingPlugins: JsonObject,
+        currentEntry: JsonObject?,
+        installPath: String,
+    ): JsonObject {
         val now = Instant.now().toString()
         val entry = buildJsonObject {
             put("scope", "user")
@@ -116,12 +141,11 @@ public class DesktopSteerMod(
                 put(STEER_MOD_PLUGIN_ID, buildJsonArray { add(entry) })
             },
         )
-        val updated = buildJsonObject {
+        return buildJsonObject {
             existing?.forEach { (k, v) -> if (k != KEY_PLUGINS && k != KEY_VERSION) put(k, v) }
             put(KEY_VERSION, 2)
             put(KEY_PLUGINS, updatedPlugins)
         }
-        writeIfChanged(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
     }
 
     private fun isCurrentEntry(entry: JsonObject?, installPath: String): Boolean {
@@ -131,9 +155,17 @@ public class DesktopSteerMod(
     }
 
     private fun enablePlugin(file: Path) {
-        val existing = readJsonObject(file)
+        val existing = when (val read = readJsonFile(file)) {
+            JsonFileRead.Missing -> null
+            is JsonFileRead.Valid -> read.value
+            is JsonFileRead.Unreadable -> {
+                log("[desktop-steer] leaving unreadable $file untouched (${read.reason})\n")
+                return
+            }
+        }
         val existingEnabled = (existing?.get(KEY_ENABLED_PLUGINS) as? JsonObject) ?: JsonObject(emptyMap())
-        if (isJsonTrue(existingEnabled[STEER_MOD_PLUGIN_ID] as? JsonPrimitive)) return
+        // Respect both an existing `true` and an explicit user-configured `false`.
+        if (STEER_MOD_PLUGIN_ID in existingEnabled) return
         val updatedEnabled = JsonObject(
             existingEnabled.toMutableMap().apply {
                 put(STEER_MOD_PLUGIN_ID, JsonPrimitive(true))
@@ -146,12 +178,12 @@ public class DesktopSteerMod(
         writeIfChanged(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
     }
 
-    private fun isJsonTrue(primitive: JsonPrimitive?): Boolean =
-        primitive != null && !primitive.isString && primitive.content == "true"
-
-    private fun readJsonObject(file: Path): JsonObject? {
-        val text = PathProbe.text(file) ?: return null
-        return JsonScalars.strictObjectOrNull(compactJson, text)
+    private fun readJsonFile(file: Path): JsonFileRead {
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return JsonFileRead.Missing
+        val text = PathProbe.text(file) ?: return JsonFileRead.Unreadable("could not read file")
+        val parsed = JsonScalars.strictObjectOrNull(compactJson, text)
+            ?: return JsonFileRead.Unreadable("not a valid JSON object")
+        return JsonFileRead.Valid(parsed)
     }
 
     private fun writeIfChanged(file: Path, text: String) {

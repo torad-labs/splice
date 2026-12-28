@@ -304,8 +304,8 @@ public class StatePaths(
      *  made in the console and the whole map they come to, owner-only, for any Desktop session launcher to read. */
     public val desktopHarnessesFile: Path = stateDir.resolve("desktop-harnesses.json")
 
-    /** Mid-turn signed steering state for Desktop project chats: accepted one-time IDs, pending messages, and
-     *  anchored rewrites so every subsequent turn, subagent and compaction request stays byte-for-byte stable. */
+    /** Signed mid-turn steering mailbox state for Desktop project chats: accepted one-time IDs, payload digests, and
+     *  delivery states (`handed`, `entered`, `missed`, `not_active`, `unknown`) with no message text or keys. */
     public val desktopSteerFile: Path = stateDir.resolve("desktop-steer.json")
 
     /** The model catalog: every model a signed-in, configured provider's own list publishes, credential-free,

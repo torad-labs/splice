@@ -241,7 +241,7 @@ internal class DaemonDesktop(
             steerPaths,
         )
         if (controlPort > 0) {
-            withContext(io) { DesktopSteerMod(statePaths, steerPaths).lay(controlPort) }
+            withContext(io) { DesktopSteerMod(statePaths, steerPaths, log).lay(controlPort) }
         }
         val doorway = DesktopDoor(
             callers,

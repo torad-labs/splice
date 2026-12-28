@@ -125,7 +125,7 @@ if (mode === "check") {
   System.exit(0);
 }
 
-if (mode !== "lend" && mode !== "restore") {
+if (mode !== "lend" && mode !== "restore" && mode !== "guard-restore") {
   printerr("unknown mode: " + mode);
   System.exit(2);
 }
@@ -146,6 +146,31 @@ if (mode === "restore") {
     System.exit(0);
   }
   if (targetPid <= 0 && (!(claudePid > 0) || !isPidActive(claudePid))) {
+    print("active");
+    System.exit(0);
+  }
+}
+
+if (mode === "guard-restore") {
+  if (!(claudePid > 0)) {
+    print("active");
+    System.exit(0);
+  }
+  const watchMs = Number(ARGV[3]) || 4000;
+  const deadline = GLib.get_monotonic_time() + watchMs * 1000;
+  let raised = false;
+  while (GLib.get_monotonic_time() < deadline) {
+    if (isScreenLocked()) {
+      print("locked");
+      System.exit(0);
+    }
+    if (isPidActive(claudePid)) {
+      raised = true;
+      break;
+    }
+    GLib.usleep(15_000);
+  }
+  if (!raised) {
     print("active");
     System.exit(0);
   }
@@ -243,7 +268,7 @@ try {
   [sessPath] = rdCall("/org/gnome/Mutter/RemoteDesktop", "org.gnome.Mutter.RemoteDesktop", "CreateSession").deepUnpack();
   rdCall(sessPath, "org.gnome.Mutter.RemoteDesktop.Session", "Start");
 
-  if (mode === "restore" && targetPid <= 0) {
+  if ((mode === "restore" || mode === "guard-restore") && targetPid <= 0) {
     altTab(1);
     GLib.usleep(40_000);
     cleanup();
@@ -277,7 +302,7 @@ try {
 
   // Let Mutter's IdleMonitor settle past our own Alt+Tab key-up so callers only treat later input as the person's.
   GLib.usleep(20_000);
-  if (mode === "restore") {
+  if (mode === "restore" || mode === "guard-restore") {
     cleanup();
     print("returned " + Date.now());
     System.exit(0);

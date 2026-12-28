@@ -461,8 +461,9 @@ function withdraw(app) {
 
 function check() {
   if (action === "gap" || action === "rest") {
-    // Borrow the keyboard only after 2 seconds without a key press so burst typing in another window stays untouched.
-    if (idleMillis() >= 2000) return true;
+    // Borrow the keyboard only after a real pause (4s when another window is active, 2s in Desktop) so burst typing
+    // in another window stays untouched.
+    if (idleMillis() >= (action === "gap" ? 4000 : 2000)) return true;
     later(100);
     return hold("The person is typing");
   }

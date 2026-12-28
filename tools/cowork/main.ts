@@ -328,6 +328,32 @@ function restoreRemoteKeyboard(origPid: number, claudePid: number): number {
   return match ? Number(match[1]) : 0;
 }
 
+function startRemoteFocusGuard(origPid: number, claudePid: number): { stop: () => Promise<number> } {
+  const child = spawn("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "guard-restore", String(origPid), String(claudePid), "4000"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  let out = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => { out += chunk; });
+  const done = new Promise<number>(resolve => {
+    child.once("exit", () => {
+      const match = out.trim().match(/^returned\s+(\d+)$/);
+      resolve(match ? Number(match[1]) : 0);
+    });
+    child.once("error", () => resolve(0));
+  });
+  let stopped = false;
+  return {
+    async stop() {
+      if (!stopped) {
+        stopped = true;
+        if (child.exitCode === null) child.kill("SIGTERM");
+      }
+      return done;
+    },
+  };
+}
+
 async function lendRemoteKeyboard(pid: number): Promise<{ state: "lent" | "active" | "locked" | "unavailable"; at: number; release: () => Promise<number> }> {
   const child = spawn("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "lend", String(pid)], { stdio: ["pipe", "pipe", "ignore"] });
   const noop = async () => 0;
@@ -589,10 +615,19 @@ async function main() {
     let clipboard: Lent | undefined;
     let sent = false;
     let focusRestore: { mode: "lender" } | { mode: "remote"; origPid: number } | undefined;
-    const restoreFocus = (keep = false) => {
+    let focusGuard: { stop: () => Promise<number> } | undefined;
+    const stopFocusGuard = async () => {
+      const guard = focusGuard;
+      if (!guard) return;
+      focusGuard = undefined;
+      const returnedAt = await guard.stop();
+      if (returnedAt > idleSince) idleSince = returnedAt;
+    };
+    const restoreFocus = async () => {
+      await stopFocusGuard();
       const pending = focusRestore;
       if (!pending) return;
-      if (!keep) focusRestore = undefined;
+      focusRestore = undefined;
       if (pending.mode === "lender") {
         lender("Back", pid);
       } else {
@@ -636,15 +671,15 @@ async function main() {
       idleSince = Date.now();
       if (place !== "here") {
         switched = true;
+        if (focusRestore?.mode === "remote") focusGuard = startRemoteFocusGuard(focusRestore.origPid, pid);
         // A unit of its own: where Desktop closed just now, this start is the Desktop, and outlives whoever asked for it.
         run(["systemd-run", "--user", "--quiet", "--collect", "-p", "ExitType=cgroup", "-p", "SuccessExitStatus=SIGKILL",
           "--setenv=XDG_CONFIG_HOME=" + (isolated ? join(config, "claude-splice") : config), ...(isolated ? ["--setenv=CLAUDE_SPLICE_DESKTOP=1"] : []), "--",
           "/bin/sh", join(import.meta.dir, "link.sh"), join(profile, "SingletonLock"), join(tmpdir(), "eli-desktop-link-" + userInfo().uid),
           desktop, ...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, at.replace("app://localhost/", "claude://claude.ai/")]);
-        // Return focus immediately after claude:// raises Desktop so navigation and ready() happen in the background.
-        if (focusRestore) {
+        if (focusRestore?.mode === "lender") {
           await Bun.sleep(150);
-          restoreFocus(focusRestore.mode === "remote");
+          await restoreFocus();
         }
       }
       const press = act && act.kind !== "reply";
@@ -652,14 +687,15 @@ async function main() {
         const ready = ui("ready");
         if (ready === "interrupted") { interruptedBy(); continue; }
         if (ready === "waits") {
-          if (pause === "now") { restoreFocus(); release(); await Bun.sleep(300); continue; }
+          if (pause === "now") { await restoreFocus(); release(); await Bun.sleep(300); continue; }
           if (switched) ui("back");
           switched = false;
-          restoreFocus();
+          await restoreFocus();
           release();
           await untilWorthALook();
           continue;
         }
+        await stopFocusGuard();
         clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
         if (draft !== undefined) writeFileSync(record + ".draft", draft, { mode: 0o600 });
         writeFileSync(typing, "", { mode: 0o600 });
@@ -711,7 +747,7 @@ async function main() {
       }
       await clipboard?.back();
       if (switched && start !== undefined) try { ui("back"); } catch (error) { console.error((error as Error).message); }
-      restoreFocus();
+      await restoreFocus();
       release();
     }
   }

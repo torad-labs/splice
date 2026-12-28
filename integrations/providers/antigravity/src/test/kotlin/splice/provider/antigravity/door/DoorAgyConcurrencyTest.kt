@@ -725,7 +725,13 @@ private object DoorTestFixtures {
             curl -sS -X POST "${'$'}mcp_url" -H "Authorization: ${'$'}mcp_auth" -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_price","arguments":{"symbol":"NVDA"}}}' > "${'$'}res1" &
             p1=${'$'}!
             curl -sS "http://127.0.0.1:$gatePort/wait" > /dev/null
-            curl -sS -X POST "${'$'}mcp_url" -H "Authorization: ${'$'}mcp_auth" -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"lookup_price","arguments":{"symbol":"AMD"}}}' > "${'$'}res2" &
+            # Written to the socket before the signal: a background curl may not have started when the 40 ms batch ends.
+            body='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"lookup_price","arguments":{"symbol":"AMD"}}}'
+            address=${'$'}{mcp_url#http://}
+            host=${'$'}{address%%/*}
+            exec 3<>"/dev/tcp/${'$'}{host%:*}/${'$'}{host#*:}"
+            printf 'POST /%s HTTP/1.0\r\nHost: %s\r\nAuthorization: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' "${'$'}{address#*/}" "${'$'}host" "${'$'}mcp_auth" "${'$'}{#body}" "${'$'}body" >&3
+            sed '1,/^.${'$'}/d' <&3 > "${'$'}res2" &
             p2=${'$'}!
             curl -sS "http://127.0.0.1:$gatePort/signal/call2-sent" > /dev/null
             wait "${'$'}p1" "${'$'}p2"

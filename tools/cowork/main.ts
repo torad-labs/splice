@@ -514,7 +514,7 @@ async function main() {
     if (!process.env.WAYLAND_DISPLAY) return steps();
     const extElsewhere = lender("Elsewhere", pid);
     if (extElsewhere !== null) {
-      ui(extElsewhere ? "gap" : "rest");
+      ui(extElsewhere ? "gap-press" : "rest");
       const lent = extElsewhere && lender("Lend", pid) === true;
       try { return steps(); } catch (error) {
         throw lent ? error : Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
@@ -528,7 +528,7 @@ async function main() {
         await Bun.sleep(2000);
         continue;
       }
-      ui(state === "elsewhere" ? "gap" : "rest");
+      ui(state === "elsewhere" ? (switched ? "gap-after" : "gap") : "rest");
       if (state !== "elsewhere") {
         try { return steps(); } catch (error) {
           throw Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
@@ -564,7 +564,10 @@ async function main() {
 
   /** Clears any stray or partial words from the box so a retry starts clean, preserving any prior user draft. */
   const clearBox = async (clipboard?: Lent) => {
-    await withKeyboard(() => ui("clear", ""));
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const how = await withKeyboard(() => ui("clear", ""));
+      if (how === "done") break;
+    }
     if (draft !== undefined && clipboard) {
       const saved = draft;
       draft = undefined;
@@ -642,9 +645,11 @@ async function main() {
       const place = ui("look");
       if (place === "waits") continue;
       if (process.env.WAYLAND_DISPLAY && place !== "here") {
+        const isPress = Boolean(act && act.kind !== "reply");
+        const gapStep = isPress ? "gap-press" : "gap";
         const extElsewhere = lender("Elsewhere", pid);
         if (extElsewhere === true) {
-          ui("gap");
+          ui("gap-press");
           if (lender("Lend", pid)) focusRestore = { mode: "lender" };
         } else if (extElsewhere === null) {
           const state = remoteKeyboardCheck(pid);
@@ -664,7 +669,7 @@ async function main() {
             }
             const origPid = typeof prior === "number" && prior !== pid ? prior : 0;
             focusRestore = { mode: "remote", origPid };
-            ui("gap");
+            ui(gapStep);
           }
         }
       }
@@ -702,13 +707,13 @@ async function main() {
         const typed = await type(clipboard).catch(async error => {
           // Nothing was sent: what went in is taken out again.
           if (await withdraw() === "edited") await clearBox(clipboard);
-          unlinkSync(typing);
+          if (existsSync(typing)) unlinkSync(typing);
           throw error;
         });
         if (typed !== "done") {
           interruptedBy();
           if (await withdraw() === "edited") await clearBox(clipboard);
-          unlinkSync(typing);
+          if (existsSync(typing)) unlinkSync(typing);
           continue;
         }
       }
@@ -718,7 +723,10 @@ async function main() {
       const ended = ui(press ? "press" : "submit");
       if (ended === "interrupted" || ended === "edited" || ended === "gone" || ended === "not shown") {
         if (!press) {
-          if (seen(start)()) break;
+          if (seen(start)()) {
+            await clearBox(clipboard).catch(error => console.error((error as Error).message));
+            break;
+          }
           if (await withdraw() === "edited") await clearBox(clipboard);
         }
         unlinkSync(record);

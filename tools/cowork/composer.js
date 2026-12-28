@@ -203,7 +203,7 @@ function clearBox(app, entry) {
     later(60);
     return false;
   }
-  clearStep = "done";
+  clearStep = "select";
   later(80);
   return false;
 }
@@ -460,12 +460,14 @@ function withdraw(app) {
 }
 
 function check() {
-  if (action === "gap" || action === "rest") {
-    // Borrow the keyboard only after a real pause (4s when another window is active, 2s in Desktop) so burst typing
-    // in another window stays untouched.
-    if (idleMillis() >= (action === "gap" ? 4000 : 2000)) return true;
+  if (action === "gap" || action === "gap-after" || action === "gap-press" || action === "rest") {
+    if (atOnce && action !== "rest") return true;
+    const idle = idleMillis();
+    if (action === "gap-after" && Number(since) > 0 && idle > Date.now() - Number(since)) return true;
+    const needed = action === "gap-press" ? 500 : action === "rest" ? 2000 : 10000;
+    if (idle >= needed) return true;
     later(100);
-    return hold("The person is typing");
+    return hold(action === "gap" || action === "gap-after" ? "It goes in at the next pause in typing" : "The person is typing");
   }
   const app = children(desktop).find(node => node.get_process_id() === Number(pid));
   if (!app) return false;

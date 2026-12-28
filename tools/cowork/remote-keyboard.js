@@ -181,6 +181,64 @@ const heldKeys = new Set();
 let lent = false;
 let returned = false;
 let cleaned = false;
+let activeWatchId = 0;
+let activeWatchSub = 0;
+
+function stopActiveWatch() {
+  if (activeWatchSub) {
+    bus.signal_unsubscribe(activeWatchSub);
+    activeWatchSub = 0;
+  }
+  if (activeWatchId) {
+    const id = activeWatchId;
+    activeWatchId = 0;
+    try {
+      bus.call_sync(
+        "org.gnome.Mutter.IdleMonitor",
+        "/org/gnome/Mutter/IdleMonitor/Core",
+        "org.gnome.Mutter.IdleMonitor",
+        "RemoveWatch",
+        new GLib.Variant("(u)", [id]),
+        null,
+        Gio.DBusCallFlags.NONE,
+        1000,
+        null,
+      );
+    } catch (err) {
+      if (!(err instanceof GLib.Error)) throw err;
+    }
+  }
+}
+
+function startActiveWatch(onActive) {
+  try {
+    const [id] = bus.call_sync(
+      "org.gnome.Mutter.IdleMonitor",
+      "/org/gnome/Mutter/IdleMonitor/Core",
+      "org.gnome.Mutter.IdleMonitor",
+      "AddUserActiveWatch",
+      null,
+      null,
+      Gio.DBusCallFlags.NONE,
+      1000,
+      null,
+    ).deepUnpack();
+    activeWatchId = id;
+    activeWatchSub = bus.signal_subscribe(
+      "org.gnome.Mutter.IdleMonitor",
+      "org.gnome.Mutter.IdleMonitor",
+      "WatchFired",
+      "/org/gnome/Mutter/IdleMonitor/Core",
+      null,
+      Gio.DBusSignalFlags.NONE,
+      (_conn, _sender, _path, _iface, _signal, params) => {
+        if (params.deepUnpack()[0] === activeWatchId) onActive();
+      },
+    );
+  } catch (err) {
+    if (!(err instanceof GLib.Error)) throw err;
+  }
+}
 
 function rdCall(path, iface, method, params = null) {
   return bus.call_sync(
@@ -236,6 +294,7 @@ function altTab(count) {
 function cleanup() {
   if (cleaned) return;
   cleaned = true;
+  stopActiveWatch();
   releaseAllHeldKeys();
   if (sessPath && lent && !returned) {
     returned = true;
@@ -307,6 +366,11 @@ try {
     print("returned " + Date.now());
     System.exit(0);
   }
+  startActiveWatch(() => {
+    cleanup();
+    print("returned " + Date.now());
+    loop.quit();
+  });
   print("lent " + Date.now());
   const stdin = new Gio.DataInputStream({ base_stream: new GioUnix.InputStream({ fd: 0, close_fd: false }) });
   stdin.read_line_async(GLib.PRIORITY_DEFAULT, null, (_src, res) => {

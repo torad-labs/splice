@@ -67,6 +67,32 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
     }
 
     @Test
+    fun `code-pipe repairs a missing installation only after consent and prints just the executable`() {
+        val fixture = SeatdRehearsal(EnvReader { null }).release(bundledVersion, "#!/bin/sh\nprintf 'repaired\\n'\n")
+        val pin = Files.writeString(home.resolve("pin.json"), fixture.pin)
+        val choice = Files.createDirectories(home.resolve("state")).resolve("seatd.json")
+        val command = listOf("splice.app.MainKt", "desktop", "code-pipe")
+        mirror({ fixture.archive }, ConcurrentLinkedQueue()) { url ->
+            Files.writeString(choice, """{"choice":"declined"}""")
+            val declined = startInstaller(pin, url, command)
+            val help = declined.inputStream.bufferedReader().readText()
+            assertEquals(1, declined.waitFor(), help)
+            assertTrue("splice doctor" in help && "setup --update" in help)
+            val pipe = share.resolve("seatd/$bundledVersion/seatd-pipe")
+            assertTrue(Files.notExists(pipe))
+
+            Files.writeString(choice, """{"choice":"opted_in"}""")
+            val repair = startInstaller(pin, url, command, separateErrors = true)
+            val stdout = repair.inputStream.bufferedReader().readLines()
+            assertEquals(0, repair.waitFor(), repair.errorStream.bufferedReader().readText())
+            assertEquals(1, stdout.size)
+            val resolved = Path.of(stdout.single())
+            assertTrue(Files.isSameFile(pipe, resolved))
+            assertEquals("repaired", run(resolved, "--agy"))
+        }
+    }
+
+    @Test
     fun `same-version aftercare switches already-laid launchers only after verification`() {
         val version = bundledVersion
         val old = laidOriginal(version)
@@ -241,11 +267,12 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
         url: String,
         command: List<String>,
         classpath: String = System.getProperty("java.class.path"),
+        separateErrors: Boolean = false,
     ): Process {
         val java = Path.of(System.getProperty("java.home"), "bin/java").toString()
         return ProcessBuilder(
             listOf(java, "-Duser.home=$home", "-Dsplice.seatdPinFile=$pin") + listOf("-cp", classpath) + command,
-        ).redirectErrorStream(true).apply {
+        ).redirectErrorStream(!separateErrors).apply {
             environment().clear()
             environment().putAll(
                 mapOf(

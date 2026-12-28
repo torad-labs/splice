@@ -27,7 +27,7 @@ The bundled [`splice-peer` skill](#bundled-splice-skills-and-splice-plugin) teac
 | --- | --- | --- | --- |
 | A Claude Code session on any splice head, the door, or plain `claude` | Its session name | A `seatd` seat row when it runs in a seat | Automatically, through the shared `~/.claude/sessions` registry |
 | Claude Code that splice launches, or that Claude Desktop's Code tab runs through the managed wrapper | Its session name | `cc-<pid>`, labelled with its seat name when it runs in a seat | Registered by splice against the Claude Code process, at launch or, in Desktop's Code tab, at the first use of a `splice-peers` tool, which splice adds to its MCP servers |
-| An Antigravity (`agy`) session in Claude Desktop's Code tab | Its session name | `agy-<session id prefix or pid>` | Registered by `splice desktop acp` against the bridge process |
+| An Antigravity (`agy`) session in Claude Desktop's Code tab | Its session name | `agy-<session id prefix or pid>` | Runs under `seatd-pipe --agy` in the managed launcher |
 | A named peer (a bot, a script, another agent harness) | The name you registered | The same name | `splice peer register <name>` or `splice peer attach` |
 | A native Codex conversation | `codex-<thread id>` | The same name, transport `codex` | `splice peer codex attach`, usually from Codex's hooks |
 | A live `seatd` seat with no registration | Its session name, if Claude Code registered it | The seat name, `source: "seatd"` | Discovered from `seatd list` on each listing |
@@ -246,7 +246,7 @@ Sessions that bind by rule tell splice where they started from a hook:
 | Client | Hook | Route |
 | --- | --- | --- |
 | Claude Code on the door | `splice-door-start-hook.sh` (SessionStart `startup`), staged at each door launch under `~/.splice/state/door-login/` | `POST /hooks/resume/door` |
-| A Claude Desktop Code-tab session on Antigravity (ACP) | Sent by the ACP bridge when a session starts; foreground tool activity also goes to `POST /hooks/foreground/door` | `POST /hooks/resume/door` |
+| A local ACP harness (`splice desktop acp --harness <id>`) | Sent by the ACP bridge when a session starts; foreground tool activity also goes to `POST /hooks/foreground/door` | `POST /hooks/resume/door` |
 
 The console's Teams page shows teams grouped by project. Other team routes (archive, restore, end, slot start/stop, chat, activity) are in the [CLI reference](cli-reference.md#local-daemon-control-and-console).
 
@@ -456,7 +456,7 @@ A harness is the program a session runs in. splice keeps one validated catalog o
 | --- | --- | --- | --- | --- |
 | Claude Code (Splice) | `claude-code` | `claude` | Claude Code started through splice's gateway, on the model the session picked | `native-cc-socks`, auto-subscribed |
 | Codex CLI | `codex` | `codex` | OpenAI's Codex CLI, started by a session launcher that reads splice's harness map | `codex-app-server`, auto-subscribed |
-| Antigravity | `antigravity` | `agy` | Google's `agy`, started through `splice desktop acp` in place of Claude Code | `acp`, auto-subscribed |
+| Antigravity | `antigravity` | `agy` | Google's `agy`, via `seatd-pipe --agy` in Code and ACP on the gateway | `acp`, auto-subscribed |
 
 To list another **local** ACP program, declare it in `splice.toml`, not through the console. Omit the optional `.peer` table if the program should not register when launched:
 
@@ -488,7 +488,7 @@ An invalid harness is off, with the reason listed. A catalog entry routes no mod
 
 ### Harness peers
 
-Splice registers the Claude Code it launches as `cc-<pid>` against that process (labelled with its seat when it runs in one), attaches native Codex threads through their hooks, and uses the Desktop ACP bridge's inbox for Antigravity (`agy-…`). Claude Code in Claude Desktop's Code tab, run through the managed wrapper, is registered the same way. To register the local ACP harness in the example above, run `splice desktop acp --harness local-agent` with the `.peer` table in place.
+Splice registers the Claude Code it launches as `cc-<pid>` against that process (labelled with its seat when it runs in one), attaches native Codex threads through their hooks, and uses the managed launcher for Gemini Code (`agy-…`). Claude Code in Claude Desktop's Code tab, run through the managed wrapper, is registered the same way. To register the local ACP harness in the example above, run `splice desktop acp --harness local-agent` with the `.peer` table in place.
 
 When a Claude Code or Antigravity session sends through Splice, the recipient sees the session's own address, so a reply lands in that conversation, and receipts come back to a hidden return socket that `peer_status` and `splice peer status` read. Inside such a session, `splice peer send <to> <text>` acts as its peer without `--as`, because the session's process owns the registration.
 
@@ -498,7 +498,7 @@ Outside a turn, use `splice peer list --json` to find registrations, `splice pee
 
 ### Session MCP tools
 
-Inside a harness, the built-in `splice-peers` MCP server gives the session six tools. Splice supplies it on the Claude Code it launches (as `--mcp-config`), on Claude Desktop's managed Code-tab launches, on Antigravity sessions started through `splice desktop acp`, and through MCP sync to Codex and `agy`, whose synced config gains a `splice-peers` entry. For another launcher, use the stdio command `splice peer mcp`.
+Inside a harness, the built-in `splice-peers` MCP server gives the session six tools. Splice supplies it on the Claude Code it launches (as `--mcp-config`), on Claude Desktop's managed Code-tab launches, on auto-subscribed local `splice desktop acp --harness <id>` sessions, and through MCP sync to Codex and `agy`, whose synced config gains a `splice-peers` entry. For another launcher, use the stdio command `splice peer mcp`.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |

@@ -47,7 +47,7 @@ internal class DesktopLaunchEnv(
     private val sideBySide = env(CLAUDE_SPLICE_DESKTOP_ENV) == "1"
 
     /** The environment splice reads for this launch: the side-by-side variables absent, the state folder named. */
-    private val here: EnvReader = run {
+    val here: EnvReader = run {
         val session = if (sideBySide) EnvReader { if (it in SIDE_BY_SIDE_ENV) null else env(it) } else env
         state?.let { dir -> EnvReader { if (it == STATE_DIR_ENV) dir else session(it) } } ?: session
     }

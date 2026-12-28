@@ -1,4 +1,4 @@
-// NEW: desktop-antigravity peer inbox port (docs/specs/desktop-antigravity.md). Lets `splice desktop acp` open an
+// NEW: desktop-antigravity peer inbox port (docs/specs/desktop-antigravity.md). Lets a local ACP harness open an
 // owner-only peer UDS inbox when a Desktop session starts, advertise it in `<config>/sessions/<pid>.json`, and feed
 // cross-session messages directly into DesktopSession and agy's `session/prompt`.
 package splice.provider.antigravity.peer
@@ -64,7 +64,7 @@ public class DesktopPeerMessage(
     }
 }
 
-/** A live in-process peer inbox bound to a Desktop Antigravity session. */
+/** A live in-process peer inbox bound to a local ACP session. */
 public interface DesktopPeerInbox : AutoCloseable {
     /** Absolute path of the bound UDS socket advertised as `messagingSocketPath`, or null if unavailable. */
     public val socketPath: String?
@@ -88,7 +88,7 @@ public interface DesktopPeerInbox : AutoCloseable {
     }
 }
 
-/** Opens a [DesktopPeerInbox] for one Desktop Antigravity session once its session id and config folder are known. */
+/** Opens a [DesktopPeerInbox] for one local ACP session once its session id and config folder are known. */
 public fun interface DesktopPeerInboxFactory {
     public fun open(
         configDir: Path,

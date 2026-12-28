@@ -1,6 +1,6 @@
 // NEW: desktop-antigravity. This splice as a command another program can run: the Java running it and its jar, or
 // its class path where it runs from a build. The programs laid for Claude Desktop bake it in (DesktopPrograms), and
-// `splice desktop launch` starts `splice desktop acp` and runs itself again with it.
+// `splice desktop launch` uses it to run itself again.
 package splice.desktop.setup
 
 import splice.daemonclient.DaemonFiles

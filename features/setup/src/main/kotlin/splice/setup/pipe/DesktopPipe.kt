@@ -2,7 +2,7 @@
 // stream-json Code tab session in, so a live model switch can change the program under it (PipeSession). Desktop
 // changes a running session's model with a `set_model` on the standard input of the process it started, and starts
 // no new one, so the pipe reads Desktop's lines itself and passes each on. The program's standard output is Desktop's
-// own, never read here, so the pipe adds nothing to what Desktop sees.
+// own. Only a switch that cannot be forwarded gets an error frame from the pipe itself.
 package splice.setup.pipe
 
 import kotlinx.coroutines.CoroutineDispatcher
@@ -31,7 +31,7 @@ internal class DesktopPipe(
      *  program's exit code, or a shell's 127 when a program could not be started. */
     suspend fun run(first: ClaudeLine, input: InputStream): Int = coroutineScope {
         val heard = Channel<Heard>(Channel.UNLIMITED)
-        val session = PipeSession(legs, io, graceMs, err, heard, this)
+        val session = PipeSession(legs, io, graceMs, err, heard, this, System.out)
         if (!session.open(first)) return@coroutineScope NOT_STARTED_EXIT
         // Desktop stopping the wrapper stops the session's program, rather than leaving it running alone.
         val stop = Executors.defaultThreadFactory().newThread(session::destroy)

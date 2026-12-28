@@ -56,5 +56,5 @@ internal class AntigravityCatalog {
 }
 
 /** The selector prefix of every Antigravity model, `claude-antigravity--<model>`: a session Desktop starts on one runs
- *  on agy (`splice desktop acp`), never on Claude Code. */
+ *  on seatd-pipe --agy in Code, and agy ACP on the gateway. */
 public const val ANTIGRAVITY_MODEL_PREFIX: String = "claude-antigravity--"

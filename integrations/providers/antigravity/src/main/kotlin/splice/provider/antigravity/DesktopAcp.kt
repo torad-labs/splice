@@ -1,8 +1,6 @@
-// NEW: desktop-antigravity (docs/specs/desktop-antigravity.md, decision 3). `splice desktop acp`: the program Claude
-// Desktop's launcher runs in place of `claude` for a `claude-antigravity--` model. It reads Desktop's stream-json on
-// its standard input and writes Desktop's stream-json on its standard output, and runs the session on Google's own
-// `agy acp`, started unmodified in the project's folder (`--add-dir` passed on, `--dangerously-skip-permissions` when
-// Desktop starts in `bypassPermissions`). It keeps the transcript and the session record a `claude` keeps, under
+// Stream-json bridge for an explicitly configured local ACP harness. It has no default program: the
+// Code tab uses seatd's native agy translator, and gateway chats use AntigravityDoorEngine.
+// It keeps the transcript and the session record a `claude` keeps, under
 // CLAUDE_CONFIG_DIR when Desktop sets it and `~/.claude` otherwise.
 package splice.provider.antigravity
 
@@ -46,7 +44,7 @@ public class DesktopAcp(
     private val io: CoroutineDispatcher,
     private val log: LogSink,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
-    private val agy: List<String> = agyCommand,
+    private val agy: List<String>,
 ) {
     /** Runs the session, Desktop's lines read from [input] and the session's written to [output], until Desktop
      *  closes [input] or switches to a non-Antigravity model; the exit code. */

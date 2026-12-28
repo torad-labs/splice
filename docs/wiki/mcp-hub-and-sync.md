@@ -283,7 +283,7 @@ A server you have in several places is still one in a session:
 | Session | What happens |
 | --- | --- |
 | Code tab, on Claude Code | Desktop hands its servers to Claude Code, which keeps one server for a name and one tool for each of its names. Desktop's copy answers, also over one your project declares under the same name; exclude the server from Desktop if a project's must win |
-| Code tab, on Gemini | `agy` starts the servers in its own `mcp_config.json`. `seatd` and `splice desktop acp` don't hand it another by such a name |
+| Code tab, on Gemini | `agy` starts the servers in its own `mcp_config.json`. `seatd-pipe --agy` doesn't hand it another by such a name |
 | Chat, on Gemini | The chat brings Desktop's servers, and splice runs `agy` without its own |
 
 This runs at `splice desktop on`, each time the daemon publishes the Desktop configuration, and at `splice mcp sync --to claude`. Desktop reads the file only when it starts. `splice desktop` and `splice doctor` list the servers in it, and say so when they changed since Desktop last started: quit the whole app and reopen it. See [Claude Desktop](claude-desktop.md).
@@ -306,7 +306,7 @@ Standard output carries only JSON-RPC. Everything else goes to standard error, w
 | Harness | How `splice-peers` gets there |
 | --- | --- |
 | Claude Code | Every Claude Code that splice launches gets it in its `--mcp-config` word. Sync does not write it into Claude's files |
-| agy | `splice mcp sync --to agy` adds a `splice-peers` entry to `~/.gemini/config/mcp_config.json`. Sessions started through `splice desktop acp` (Desktop's `claude-antigravity--` models, and a locally declared ACP harness named with `--harness <id>`) get it handed to them inline over ACP, so Desktop's agy sessions have it with no sync |
+| agy | `splice mcp sync --to agy` adds a `splice-peers` entry to `~/.gemini/config/mcp_config.json`. Desktop Code uses the managed launcher and `seatd-pipe --agy`. Separately, an auto-subscribed local `splice desktop acp --harness <id>` receives the entry inline over ACP |
 | Codex | `splice mcp sync --to codex` writes a `[mcp_servers.splice-peers]` table, through Codex's config API or directly into `config.toml` |
 
 The parity is deliberate: agy and Codex get the same server with the same six tools as Claude Code. Sync writes it only for a harness whose built-in definition has peer auto-subscribe on, which it is for all three. A call from a process that no live auto-subscribed harness owns still lists the tools, and each call returns an error result `{"status":"unavailable","reason":…}` rather than failing the session. The reason says whether the control plane was unreachable, stopped answering, or no harness owns the session.

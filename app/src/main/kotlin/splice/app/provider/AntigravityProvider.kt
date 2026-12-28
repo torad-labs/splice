@@ -1,10 +1,9 @@
 // NEW: desktop-antigravity (docs/specs/desktop-antigravity.md, decision 1 + door chat).
 // Antigravity as a provider only Claude Desktop runs: its catalog is what `agy acp` offers the
 // account signed in to it (AgyModels), published with every other provider's so Desktop's picker
-// lists its models with their reasoning levels. Code-tab sessions run `agy acp` directly through
-// `splice desktop acp`; Desktop Chat turns arriving at `/door/v1/messages` run through
-// [AntigravityDoorEngine] (unmodified `agy acp` + virtual loopback MCP bridge for Desktop Chat's
-// tools, never Claude Code CLI).
+// lists its models with their reasoning levels. Code starts seatd-pipe --agy instead of Claude Code.
+// Authenticated gateway turns (Chat, Cowork and Projects) use [AntigravityDoorEngine] with agy ACP
+// and a virtual loopback MCP bridge, even when the host loop itself runs Claude Code.
 package splice.app.provider
 
 import io.ktor.server.application.ApplicationCall

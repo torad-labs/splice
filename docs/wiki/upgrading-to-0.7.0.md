@@ -342,13 +342,13 @@ Other parts of the Desktop setup:
 **What changed.** With Google's `agy` installed and signed in, the daemon asks it at start which models it offers. Desktop's picker then lists them as `claude-antigravity--*` rows in Chat and the Code tab, each with agy's own reasoning levels. These rows exist only in Desktop: they never appear in the terminal's `/model`, the LAN or team door, or a starting model.
 
 - **Chat** on a Gemini model runs through the door on a pool of `agy acp` sessions, and Desktop's Chat tools reach agy through a local bridge.
-- **The Code tab** on a Gemini model runs Google's unmodified `agy acp` through `seatd`, not on Claude Code. The bridge translates streaming replies, tool cards, permission prompts and Stop. It writes transcripts in Claude Code's format for Desktop's session history.
+- **The Code tab** on a Gemini model runs Google's unmodified `agy` through `seatd-pipe --agy`, not through ACP or Claude Code. The bridge translates streaming replies, tool cards, permission prompts and Stop. It writes transcripts in Claude Code's format for Desktop's session history.
 - **Live `set_model`**: with the managed `processWrapper` in place, `seatd` can switch a running Code-tab session between Claude Code, Gemini and Codex CLI (if selected for GPT) on the same session ID. The handoff loses context: messages, text and tool calls carry over, but thinking and tool results don't.
 - **Subagents**: when agy delegates, Desktop draws a **Task** card and a subagent pane.
 - **Autocomplete** lists your Claude Code skills and slash commands from `~/.claude` (or `CLAUDE_CONFIG_DIR`) and the project's `.claude` and `.agents` folders.
 - **Harness routing**: Settings → **Desktop harnesses** chooses which program each Desktop family runs on. GPT runs on Claude Code through Splice by default, with Codex CLI as an opt-in entry in the map, and Antigravity can be switched on or off. `[harnesses.<id>]` declares an extra local ACP harness for the map only.
 
-The Code-tab bridge does not read Google's sign-in store or send the Code tab's system prompt to agy. It reads limited local Gemini session and settings data for features such as history and MCP. Chat's system text goes to agy as the opening instructions. `desktop-sandbox` is a contributor tool under `tools/`, not a `splice` verb.
+The Code-tab bridge leaves Google sign-in to agy. It reads limited local Gemini session and settings data for features such as history and MCP. Chat's system text goes to agy as the opening instructions. `desktop-sandbox` is a contributor tool under `tools/`, not a `splice` verb.
 
 **Who is affected.** Desktop users with `agy` installed and signed in see the rows after the upgrade.
 

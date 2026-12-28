@@ -25,6 +25,7 @@ import splice.core.util.HandledFailures
 import splice.desktop.catalog.DesktopCodeWindows
 import splice.desktop.steer.DesktopSteerMod
 import splice.desktop.steer.SignedSteerPaths
+import splice.launch.install.GeminiCode
 import splice.sessions.peerhost.PeerMcpLaunch
 import splice.storage.config.InstallPaths
 import splice.storage.config.MgmtKey
@@ -180,8 +181,10 @@ public class DesktopPrograms(
     /** The launcher for [variables]; with a [group], each seatd-pipe exec also names it. Without one the launcher is
      *  the template as it is, byte for byte, so an install that sets no group runs exactly what it ran before. */
     private fun launcher(variables: Map<String, String>, group: String?): String {
-        if (group == null) return DesktopShell.script(LAUNCH_TEMPLATE, "/bin/sh", variables)
-        val script = DesktopShell.script(LAUNCH_TEMPLATE, "/bin/sh", variables + (SEAT_GROUP_VARIABLE to group))
+        val code = GeminiCode(installPaths)
+        val header = variables + code.variables + listOfNotNull(group?.let { SEAT_GROUP_VARIABLE to it })
+        val script = DesktopShell.script(LAUNCH_TEMPLATE, "/bin/sh", header, code.route)
+        if (group == null) return script
         val execs = script.split(PIPE_PROGRAM).size - 1
         check(execs == PIPE_EXECS) { "$LAUNCH_TEMPLATE has $execs seatd-pipe execs, not $PIPE_EXECS" }
         return script.replace(PIPE_PROGRAM, "$PIPE_PROGRAM--group \"\${$SEAT_GROUP_VARIABLE}\" ")

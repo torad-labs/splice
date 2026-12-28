@@ -1,7 +1,8 @@
 # Gemini in Claude Desktop through Antigravity (`desktop-antigravity`)
 
-Spec & implementation record (originally drafted Nov 21, 2026; updated Nov 29, 2026 to cover both the Code-tab ACP
-translator and the Desktop Chat HTTP door path).
+The same Gemini selector has two transports. Desktop Code needs agy's native subagents and runs
+`seatd-pipe --agy`. Gateway requests from Chat, Cowork and Projects run on Splice's ACP pool.
+These are not fallback paths for one another.
 
 ## What a person gets
 
@@ -11,11 +12,12 @@ Google's own `agy` (via `seatd-pipe --agy` in the managed launcher, which drives
 since seatd 0.3.0). It has streaming replies, tool cards, permission prompts,
 Stop and history, keeps the running-session record any tool that lists Claude sessions reads, and takes turns from
 Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through Splice's HTTP door
-(`AntigravityDoorEngine`), backed by a pooled unmodified `agy acp` session in an empty scratch folder with built-in
+(`AntigravityDoorEngine`), backed by a pooled unmodified `agy acp` session in a private scratch folder with built-in
 `agy` shell/filesystem tools denied.
 
-Without seatd, Code starts Claude Code directly. Authenticated Desktop requests can still reach agy through
-the gateway, but a model change does not replace the running client with the native translator.
+Without seatd, ordinary Code models still start Claude Code directly. For Gemini the launcher searches
+again and can repair the companion with a saved opt-in or `SPLICE_SEATD=yes`. Otherwise it shows the
+setup steps. Neither a missing executable nor a native launcher setting changes Code into a gateway chat.
 
 In Desktop Chat, if Google rate limits a generation, Splice shows one signed progress notice while agy
 retries. A retry in progress never starts another prompt. Only after agy reports a terminal rate limit
@@ -27,18 +29,16 @@ standalone quota warning only when a matching terminal rate limit confirms it wa
 
 Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
 
-- **agy owns its ACP session and tool decisions.**
+- **agy owns its session and tool decisions.**
   - **Code-tab translator:** for a Gemini row, the managed launcher runs `seatd-pipe --agy` *instead of*
-    `claude`. The separate `splice desktop launch` command uses `splice desktop acp` for this role.
+    `claude`. The separate `splice desktop launch` command makes the same choice, including on `set_model`.
   - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt` via `DesktopDoor.desktopOnlyRoute`):**
     accepts requests authenticated with Desktop’s key (`DesktopCaller`), including project Chat’s host loop.
     Claude Code headers and file tools also occur in Desktop and cannot identify the caller. Terminal, unkeyed
     network and team callers do not gain access.
-- **agy is Google's binary, unmodified, and `~/.gemini` is never touched.** `agy` signs in by itself and splice never
-  reads or writes `~/.gemini`. System-prompt handling is path-specific:
-  - **Code-tab ACP translator (`splice desktop acp`):** Desktop's Code-tab system prompt is **never** sent. The only
-    text splice appends to `agy`'s system prompt (via ACP `_meta.antigravity.systemPrompt.append` on `session/new` only,
-    never `session/resume`) is the bounded local skill index (see "Local skills").
+- **Google's unmodified binary handles sign-in.** Instruction delivery is transport-specific:
+  - **Code:** seatd owns the stream-JSON conversation, hooks and subagent events. It does not use
+    the local ACP harness bridge.
   - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt`):** delivers Desktop's and the project's
     `system` instructions once on a fresh session as conversation `<SYSTEM_MESSAGE>` steps through a private
     `.agents/hooks.json` `PreInvocation` hook served in-memory over the session's authenticated loopback bridge
@@ -48,18 +48,9 @@ Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
     opening prefix. All built-in `agy`
     shell/filesystem permissions are denied by `DoorToolPermission`; only one-time (`allow_once`) calls to registered
     Desktop Chat tools (`mcp_chat_<tool>`) on the session's virtual loopback MCP bridge are allowed.
-- **The translator names itself** in `clientInfo` as `splice` (or `seatd` in the `seatd` bridge), never as `zed`.
-
-Prompts reach a Code-tab Gemini session through the user typing, Desktop's own paths (`send_message`, dispatch,
-Code-tab scheduled tasks), and Splice's local peer messaging (`splice peer` / `PeerNoteSocket` via `splice desktop acp`'s
-in-process UDS inbox and ACP `session/prompt`, framed as `<cross-session-message>`). Inbound peer delivery was approved
-on Nov 23, 2026 (reversing the Nov 21 note that kept inbound Splice peer delivery out) so `agy` sessions can both send
-nand receive `splice peer` messages natively while preserving the boundaries above. These Code-tab peer messages never traverse HTTP
-`/door/v1/messages` or `DoorAgyRequest.kt`. Every inbound peer connection is checked against `SO_PEERCRED` same-user
-ownership and constant-time `peerToken` validation when an `auth` line is sent (see section 3 and `docs/peers.md`,
-"Trust boundary"), and every inbound peer message stays wrapped in a defused `<cross-session-message>` envelope so it is
-explicitly distinguished from direct human prompts and carries peer-message rather than human-operator authority. A
-Gemini session may also orchestrate other models.
+- **Peer messages:** Code's native session and managed peer tools handle delivery. They are not prompts
+  sent to the gateway's `/door/v1/messages`. See [peer messaging](../peers.md) for the trust boundary
+  and the separate inbox protocol for explicitly configured local ACP harnesses.
 
 ## Wiring
 
@@ -69,11 +60,11 @@ Desktop --stream-json--> <state>/desktop-launch --> seatd-pipe --program desktop
 
 The managed `processWrapper` names `<state>/desktop-launch` and `parentSettingsBehavior` is `"merge"`
 (`splice desktop wrapper` shows both). [The wrapper](../../features/desktop/src/main/resources/desktop-launch.sh)
-passes the harness map to the installed companion. For an enabled Antigravity family, the
-[pinned companion's default profile](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/feature-daemon/src/features/harnesses/default-profiles.json#L189-L200)
-and [local plan](https://github.com/torad-labs/seatd/blob/v0.3.0/packages/pipe-plan/src/pipe-local-defaults.json)
-route `claude-antigravity--` to its own `--agy` translator. Without the companion the wrapper runs the original
-command; it does **not** call `splice desktop launch` or switch to Splice's translator.
+passes the harness map to the installed companion. The [enabled v1 fixture](../../app/src/test/resources/contracts/desktop-harnesses.v1.json)
+is byte-checked against `DesktopHarnesses.save` and consumed by seatd. The enabled `claude-antigravity--`
+switch names the built-in Antigravity harness, not an ACP command. The companion owns the native
+`--agy` mapping. `GeminiCodeRouteLawTest` guards the launchers against rebuilding an implicit ACP command.
+The shared shell prelude bypasses translation for `CLAUDE_CODE_ENTRYPOINT=local-agent` (the project host).
 
 ### 1. The catalog: Antigravity is one more login provider
 
@@ -109,22 +100,29 @@ side: `app/.../provider/AntigravityProvider.kt` (`AntigravityJoin`, `Antigravity
 
 ### 2. The separate Splice launcher
 
-For launchers that explicitly call `splice desktop launch` (`DesktopLaunch`, `app/.../desktop/pipe/`), when the command line has
-`--model=claude-antigravity--*` (or `--model claude-antigravity--*`), the session runs on `splice desktop acp
---stands-in-for=<claude> <Desktop's arguments>` instead of Claude Code, so those turns use ACP directly.
+For launchers that explicitly call `splice desktop launch`, `DesktopLaunch` and `PipeLegs` start
+`seatd-pipe --agy --stands-in-for=<claude> <Desktop's arguments>` for a Gemini Code selection.
+Both spellings of `--model` take priority over `ANTHROPIC_MODEL`. Only a Claude leg receives Splice's
+gateway key. A project host stays on that leg regardless of model.
 On Linux, a launch that carries the
 no-new-privileges bit (Desktop after an in-app restart) first runs itself again as a transient user service,
 `systemd-run --user --pipe --wait --quiet --collect --same-dir`, passing the environment by name only (`-E NAME`) and
 relaying TERM, INT and HUP (and QUIT where the Java runtime gives it up) to it (`PrivilegeEscape`, `EscapedLaunch`).
 
-### 3. The translator is a `claude`
+### 3. Code's native translator and the separate local ACP command
 
 The translator plays the role of `claude` for Desktop. It reads and writes the same stream-json and writes the same
 transcript and session files, so a tool that knows Claude sessions finds a Gemini one the same way. The separate
 [Gemini shim](../../features/launch/src/main/kotlin/splice/launch/install/GeminiShim.kt) for launchers that swap
-`claude` by name also runs `seatd-pipe --agy` when installed, otherwise Claude Code.
+`claude` by name also uses `seatd-pipe --agy` for Gemini Code, never a gateway fallback.
 
-When a session opens, `splice desktop acp` binds an owner-only peer Unix domain socket (`DesktopPeerSocketFactory`,
+#### Local ACP harnesses only
+
+`splice desktop acp --harness <local-id>` requires an explicit command in `splice.toml`. There is no
+implicit agy program. The following protocol describes that bridge, not the native Gemini Code transport.
+Peer registration and the ACP inbox depend on the local harness's `peer` configuration.
+
+With the ACP inbox enabled, `splice desktop acp` binds an owner-only peer Unix domain socket (`DesktopPeerSocketFactory`,
 matching Splice's `PeerWire` / `PeerNoteSocket` contract: 0700 socket folder, 0600 socket, 0600
 `<pid>.<sha256(socket)>.key` holding `peerToken`, `SO_PEERCRED` same-user check) and advertises
 `messagingSocketPath`, `pidDomain`, `procStart` and `peerProtocol: 1` in `<config>/sessions/<pid>.json`. Every
@@ -148,10 +146,8 @@ end (2 s at most), and the session record, key file and socket are removed. A lo
 entry; auto-retiring on exit) and injects `SPLICE_PEER_NAME` and `SPLICE_PEER_KEY_FILE` into `agy`'s environment so
 `agy` can run `splice peer send` without `--as`. Nothing touches `~/.gemini` and `agy` runs unmodified.
 
-The translator starts `agy acp` (`--add-dir` passed on;
-`--dangerously-skip-permissions` when Desktop's mode is `bypassPermissions`) and sends it ACP `initialize` at once,
-before Desktop writes anything, to learn what agy offers (images in prompts, `systemPrompt.append`). It speaks
-stream-json to Desktop and ACP to agy:
+The translator starts the configured command with its declared arguments and sends ACP `initialize`.
+The mapping below uses an agy-compatible agent as the example:
 
 | Desktop | agy |
 |---|---|
@@ -173,18 +169,21 @@ Like `claude`, it writes `~/.claude/projects/<cwd>/<id>.jsonl` and `~/.claude/se
 reads.
 
 The ACP client is `AcpConnection` in `integrations/providers/antigravity` (step 1). The translator's mapping goes in
-that module beside it, and its `splice desktop acp` subcommand in `app/.../desktop/acp/`.
+that module beside it, with the `--harness` command in `features/setup/.../acp/`.
 
 ### 4. Desktop Chat through the HTTP door (`AntigravityDoorEngine`)
 
-Claude Desktop Chat (unlike the Code tab and Cowork, which launch Claude Code through `processWrapper`) talks directly
-to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desktop's key (`DesktopCaller`).
+Chat, Cowork and Projects use `/door/v1/messages` and `/door/v1/messages/count_tokens` with Desktop's
+key (`DesktopCaller`). The project host may run Claude Code but is not the Code tab.
 
 - **Gating (`DesktopDoor.desktopOnlyRoute`):** both messages and token counts require a Desktop caller, including
   on the share listener. Desktop project Chat and Code can send `claude-cli/`, `x-app: cli` and tools such as
-  `Bash`, `Read` and `Edit`. Those are not credentials. Team Server Mode never routes desktop-only providers.
+  `Bash`, `Read` and `Edit`. Those are not credentials. Only an explicit `claude-desktop-3p` or
+  `claude-desktop` Code entrypoint in the CLI User-Agent gets the managed-launcher diagnostic instead
+  of ACP. Team Server Mode never routes desktop-only providers.
 - **Session pool and prompt handling (`AntigravityDoorEngine`, `DoorAgySession`, `DoorAgyRequestParser`):** keeps
-  unmodified `agy acp` processes in empty scratch directories. The default pool target is eight sessions with
+  unmodified `agy acp` processes in private scratch directories. `AgyFolders` creates `.seatd-no-mirror`
+  before spawning agy, including on catalog probes and reuse of a resume path. The pool targets eight sessions with
   a ten-minute idle timeout. A process waiting for a Desktop tool result keeps its mailbox and is exempt from
   idle eviction. Another chat may temporarily borrow its slot. Only after the child exits can a completed
   conversation publish its private native session ID for another owner.
@@ -224,12 +223,13 @@ gives the session's stdout straight to the program, so it can give that same std
 reading it. An HTTP turn routes to the selected model but does not replace the running client process.
 
 - **The launch pipe (splice):** it keeps the session's first line (`initialize`). When it relays a
-  `set_model` to a `claude-antigravity--` model, it ends `claude`, starts the translator with the same session id,
+  `set_model` to a `claude-antigravity--` model, it resolves seatd first. If missing it answers the switch
+  with a control error and keeps Claude running. Otherwise it ends `claude`, starts `seatd-pipe --agy` on the same id,
   replays the kept `initialize`, then the `set_model`. A `set_model` back to any other model does the reverse:
   it ends the translator and starts `claude --resume <session id>`. The session id comes from Desktop's `--session-id`
   or `--resume`, else from the running program's `<config>/sessions/<pid>.json`. Claude Code is only told its input
   ended, so it finishes its turn; the translator is given the `set_model`, which cancels its turn and ends it.
-- **The translator (splice):** started mid-session, it answers the replayed `initialize` (Desktop ignores an answer
+- **The native translator (seatd):** started mid-session, it answers the replayed `initialize` (Desktop ignores an answer
   to a request it already had answered) and the `set_model`. It opens an agy session and gives it the conversation
   so far, read from the session's Claude transcript. That handoff is lossy: Claude's reasoning and tool details
   don't carry over, as T3 Code documents for its own switch.
@@ -303,7 +303,7 @@ It [uses the body captured at discovery](https://github.com/torad-labs/seatd/blo
 not the latest edit at invocation. And after removing duplicate installations it [checks project links against
 the project alone](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-skill-roots.policy.ts#L189-L207),
 so a project alias into a personal toolkit's subfolder can be refused. The rules below describe
-`splice desktop acp`, including local `--harness` sessions, which can run without the companion.
+`splice desktop acp --harness <local-id>`, which can run without the companion.
 
 - **Where they come from** (`ClaudeSkillCatalog`, in this order, and the first one with a given name, or with a
   real folder already taken, wins): the person's own folders first, `<CLAUDE_CONFIG_DIR or ~/.claude>/skills`,
@@ -394,9 +394,9 @@ so a project alias into a personal toolkit's subfolder can be refused. The rules
 2. The Code-tab translator, its `claude` shim and the launcher line. A Gemini Code-tab session works end to end.
    **Built.**
 3. The live switch (decision 5): the launch pipe's swap and the translator's mid-session start. **Built** in
-   `splice desktop launch`, with no program outside splice.
-4. Desktop's in-app tools for Gemini, so a Gemini session can orchestrate: the translator passes Desktop's MCP servers
-   to agy in `session/new`, and `AntigravityDoorEngine` bridges Desktop Chat's tools over a virtual loopback MCP server
+   `splice desktop launch`, using seatd for the Gemini leg.
+4. Desktop's in-app tools for Gemini, so a Gemini session can orchestrate: seatd handles Code's tools,
+   and `AntigravityDoorEngine` bridges Desktop Chat's tools over a virtual loopback MCP server
    for Desktop Chat HTTP turns. **Built.**
 
 ## The live test
@@ -413,7 +413,7 @@ so a project alias into a personal toolkit's subfolder can be refused. The rules
 - A live switch to Gemini and back keeps the conversation.
 - In a packaged Code-tab session with the pinned companion, compare a project link to a test document outside
   the checkout with a relative link inside it and a personal toolkit link. Check the menu and `reload_skills`,
-  then invoke each with arguments. Inspect the ACP index and prompts: only the menu names the outside path, the
+  then invoke each with arguments. Inspect the native translator's index and prompts: only the menu names the outside path, the
   outside body is absent, the arguments survive, and both permitted links expand with their real base directories.
 
 Builds and tests run through the checkout's Gradle runner ([local runs](../local-runs.md)). The live test runs on the machine with Desktop.

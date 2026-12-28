@@ -152,12 +152,15 @@ function parseLine(line: string): any | undefined {
   }
 }
 
-function peerStateDir(peer: string) {
+function spliceStateDir() {
   const current = join(homedir(), ".splice/state");
   const legacy = join(homedir(), ".claude-codex/state");
-  const root = process.env.SPLICE_STATE_DIR?.trim() || process.env.CLAUDEX_STATE_DIR?.trim() ||
+  return process.env.SPLICE_STATE_DIR?.trim() || process.env.CLAUDEX_STATE_DIR?.trim() ||
     (existsSync(join(current, "mgmt-key")) ? current : legacy);
-  return join(root, "peers", peer);
+}
+
+function peerStateDir(peer: string) {
+  return join(spliceStateDir(), "peers", peer);
 }
 
 /** Match DesktopProjectMail: only a token-authenticated, registered envelope can supply the sender ID. */
@@ -186,7 +189,7 @@ function projectMail(peer: string | undefined, id: string) {
   const [text, formats] = [...mails][0]!;
   const steerId = "peer-" + digest(peer + "\0" + id).slice(0, 32);
   const entered = () => {
-    const entry = readRecord(join(dir, "../..", "desktop-steer.json"))?.accepted?.[steerId];
+    const entry = readRecord(join(spliceStateDir(), "desktop-steer.json"))?.accepted?.[steerId];
     return entry?.target === peer && entry.delivery === "entered" &&
       formats.some(words => digest(peer + "\0" + words.trim()) === entry.digest);
   };
@@ -316,7 +319,38 @@ async function lock(path: string): Promise<() => void> {
   return () => void holder.stdin.end();
 }
 
-const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now"];
+const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now", "phone-background"];
+
+/** Only an ordinary bridge signature authorizes steer. Never turn a card or prompt answer into a new prompt. */
+type Bridge = { target: string; id: string; text: string; signature: string };
+type Delivery = "not_active" | "handed" | "entered" | "missed" | "unknown";
+
+class SteerConflict extends Error {}
+class SteerUnavailable extends Error {}
+
+async function steer(message: Bridge, statusOnly: boolean): Promise<Delivery> {
+  const port = Number(process.env.SPLICE_CONTROL_PORT || process.env.CONTROL_PROXY_PORT || 3096);
+  const url = "http://127.0.0.1:" + port + "/api/desktop/steer";
+  const key = readFileSync(join(spliceStateDir(), "mgmt-key"), "utf8").trim();
+  const response = await fetch(statusOnly ? url + "/" + encodeURIComponent(message.id) : url, {
+    method: statusOnly ? "GET" : "POST",
+    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: statusOnly ? undefined : JSON.stringify(message),
+    redirect: "error",
+    signal: AbortSignal.timeout(5000),
+  });
+  if (response.status === 409) throw new SteerConflict("This ID already names another message. Use a new ID.");
+  if (!statusOnly && [401, 403, 404, 503].includes(response.status)) {
+    throw new SteerUnavailable("Waiting for the signed reply service (HTTP " + response.status + ")");
+  }
+  if (!response.ok) throw Error("Splice returned HTTP " + response.status + " for the signed reply.");
+  const { id, target, delivery } = await response.json() as { id: string; target: string; delivery: Delivery };
+  if (id !== message.id || target !== message.target ||
+      !["not_active", "handed", "entered", "missed", "unknown"].includes(delivery)) {
+    throw Error("Splice did not identify this signed reply.");
+  }
+  return delivery;
+}
 
 /** Asks the GNOME extension. Null where the extension isn't on the bus. */
 function lender(method: "Elsewhere" | "Lend" | "Back", pid: number): boolean | null {
@@ -559,9 +593,11 @@ async function main() {
   const { profile, isolated, chat } = resolveDesktopChat(config, target);
   const state = join(profile, "splice-wake");
   mkdirSync(state, { mode: 0o700, recursive: true });
-  const act = action === "act" ? bridgeAct(state, target, id, await Bun.stdin.text()) : undefined;
+  const input = action === "wake" ? "" : await Bun.stdin.text();
+  const act = action === "act" ? bridgeAct(state, target, id, input) : undefined;
   const mail = action === "wake" ? projectMail(chat.peer, id) : undefined;
-  const given = act?.kind === "reply" ? act.text : action === "bridge" ? bridgeReply(state, target, id, await Bun.stdin.text()) : mail?.text ?? "";
+  const given = act?.kind === "reply" ? act.text : action === "bridge" ? bridgeReply(state, target, id, input) : mail?.text ?? "";
+  const bridge: Bridge | undefined = action === "bridge" ? { target, id, text: given, signature: JSON.parse(input).signature } : undefined;
   const text = desktopText(given);
   if (!ink(text) && (!act || act.kind === "reply")) throw Error("Supply non-empty reply text on stdin.");
   const record = join(state, digest(chat.id + ":" + id));
@@ -602,9 +638,13 @@ async function main() {
       Date.now() - statSync(record).mtimeMs >= confirmationMs && !look() ? words : undefined;
   };
   if (existsSync(record) && !interrupted()) return follow();
-  const pid = currentPid(join(profile, "SingletonLock"));
-  if (!pid || !existsSync("/proc/" + pid) || realpathSync("/proc/" + pid + "/exe") !== realpathSync(desktop))
-    throw Error("Cowork wake is not active. Start Claude (Splice) with renderer accessibility and retry this ID.");
+  const phone = action !== "wake";
+  const desktopPid = () => {
+    const candidate = currentPid(join(profile, "SingletonLock"));
+    return candidate && existsSync("/proc/" + candidate) && realpathSync("/proc/" + candidate + "/exe") === realpathSync(desktop) ? candidate : 0;
+  };
+  let pid = phone ? 0 : desktopPid();
+  if (!phone && !pid) throw Error("Cowork wake is not active. Start Claude (Splice) with renderer accessibility and retry this ID.");
   if (act?.kind === "card" && !chat.cards) throw Error("This chat is in no project, so it has no decision cards.");
   const at = act?.kind === "card" ? chat.cards! : "app://localhost/cowork/" + chat.id;
 
@@ -622,37 +662,32 @@ async function main() {
     from = statSync(chat.audit).size;
   }
   const shared = { at, act, log: { path: chat.audit, from } };
-  // What the person sent goes in while they use the computer, and waits only for what it would answer or lose. `--now`:
-  // they said not to wait for that either. Other sessions' mail waits until nobody uses it.
+  // Both signed modes are background-only, even with --now. Only a wake can use the idle window.
   const pause = options.includes("--now") ? "now" : action === "wake" ? "wake" : "own";
   let idleSince = 0;
   /** Runs one step in the window, and says how it ended. */
-  let draft: string | undefined;
-  const ui = (step: string, words = text, over = draft): "done" | "here" | "edited" | "interrupted" | "gone" | "not shown" | "waits" | "draft" => {
+  const ui = (step: string, over?: string) => {
     const result = spawnSync("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
-      input: JSON.stringify({ ...shared, text: words, over }), encoding: "utf8", // What it waits for here, for as long as it does, is said as it comes; a step that only looks says it once.
+      input: JSON.stringify({ ...shared, text, over }), encoding: "utf8", // What it waits for here, for as long as it does, is said as it comes; a step that only looks says it once.
       stdio: ["pipe", step === "ready" ? "pipe" : "inherit", "pipe"],
     });
     if (result.error) throw result.error;
     for (const line of (result.stdout ?? "").split("\n").filter(Boolean)) {
-      const row = JSON.parse(line);
-      if (row.draft === undefined) says(row.reason);
-      else draft = row.draft;
+      says(JSON.parse(line).reason);
     }
     // The accessibility library writes notes of its own there.
     const said = result.stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
     if (said) console.error(said);
-    const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 16: "draft", 75: "interrupted" } as const)[result.status!];
+    const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 17: "pending", 75: "interrupted" } as const)[result.status!];
     if (!ended) throw Error("Desktop could not complete the " + step + " step.");
     return ended;
   };
-  const uiAsync = (step: string, words = text, over = draft, signal?: AbortSignal): Promise<"done" | "here" | "edited" | "interrupted" | "gone" | "not shown" | "waits" | "draft"> => {
+  const uiAsync = (step: string, words: string, over?: string, signal?: AbortSignal): Promise<ReturnType<typeof ui>> => {
     if (signal?.aborted) return Promise.resolve("interrupted");
     return new Promise((resolve, reject) => {
       const child = spawn("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
-        stdio: ["pipe", step === "ready" ? "pipe" : "inherit", "pipe"],
+        stdio: ["pipe", "inherit", "pipe"],
       });
-      let stdout = "";
       let stderr = "";
       let aborted = false;
       const onAbort = () => {
@@ -664,31 +699,104 @@ async function main() {
         }
       };
       signal?.addEventListener("abort", onAbort, { once: true });
-      child.stdout?.setEncoding("utf8");
-      child.stdout?.on("data", (chunk: string) => { stdout += chunk; });
       child.stderr!.setEncoding("utf8");
       child.stderr!.on("data", (chunk: string) => { stderr += chunk; });
       child.once("error", err => { signal?.removeEventListener("abort", onAbort); reject(err); });
       child.once("exit", code => {
         signal?.removeEventListener("abort", onAbort);
         if (aborted) return resolve("interrupted");
-        for (const line of stdout.split("\n").filter(Boolean)) {
-          const row = JSON.parse(line);
-          if (row.draft === undefined) says(row.reason);
-          else draft = row.draft;
-        }
         const said = stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
         if (said) console.error(said);
-        const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 16: "draft", 75: "interrupted" } as const)[code!];
+        const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 17: "pending", 75: "interrupted" } as const)[code!];
         if (!ended) return reject(Error("Desktop could not complete the " + step + " step."));
         resolve(ended);
       });
       child.stdin!.end(JSON.stringify({ ...shared, text: words, over }));
     });
   };
-  const interruptedBy = () => says(action === "wake" ? "Desktop activity or a prompt interrupted submission" : "Something in Desktop interrupted it, and it goes in again");
+  const interruptedBy = () => says("Desktop activity or a prompt interrupted submission");
 
-  const canHoldKeys = Boolean(process.env.WAYLAND_DISPLAY) && keyHoldAvailable();
+  // Opening a claude:// link can steal focus before the first accessibility action.
+  // Never enter the link, clipboard, keyboard or draft-recovery paths for a signed request.
+  let missed = false;
+  let nextSteer = 0;
+  // Long waits mustn't reparse a large chat on every accessibility recheck.
+  let checkedThrough = -1;
+  let open: boolean | "behind" = true;
+  let running = false;
+  let prompt = false;
+  const phoneRoute = (): "steer" | "visible" | "waits" | "gone" => {
+    const size = statSync(chat.audit).size;
+    if (checkedThrough !== size) {
+      checkedThrough = size;
+      if (act) open = stands(act, chat.audit);
+      else {
+        const log = rowsOf(readFileSync(chat.audit, "utf8"));
+        running = Boolean(runningTurn(log));
+        prompt = openRequests(log).length > 0;
+      }
+    }
+    if (!open) return "gone";
+    if (open === "behind") {
+      says("Queued behind the prompt this chat shows first");
+      return "waits";
+    }
+    if (bridge) {
+      if (prompt) {
+        says("Waiting for the open prompt in this chat to be answered");
+        return "waits";
+      }
+      if (!missed && Date.now() >= nextSteer && running && bridge.text.trim() === text &&
+          existsSync(join(spliceStateDir(), "mgmt-key"))) return "steer";
+    }
+    pid = desktopPid();
+    if (!pid) {
+      says("Waiting for Desktop to run; the request stays queued without opening a window");
+      return "waits";
+    }
+    const ready = ui("ready");
+    if (ready === "gone") return "gone";
+    return ready === "done" ? "visible" : "waits";
+  };
+
+  // Only a definite miss releases the request for another route. A timeout after POST, a disappearing
+  // button or Enter clearing the box can all mean success. Keep the original receipt and check its audit.
+  const awaitPhone = async (offset: number, message?: Bridge) => {
+    const found = seen(offset);
+    let delivery: Delivery | undefined;
+    while (!ending) {
+      if (message && delivery !== "entered" && delivery !== "unknown") {
+        try {
+          delivery = await steer(message, delivery === "handed");
+        } catch (error) {
+          if (error instanceof SteerConflict) {
+            unlinkSync(record);
+            throw error;
+          }
+          if (error instanceof SteerUnavailable || (!delivery && (error as NodeJS.ErrnoException).code === "ECONNREFUSED")) {
+            says(error instanceof SteerUnavailable ? error.message : "Waiting for Splice to accept the signed reply");
+            nextSteer = Date.now() + 5000;
+            return false;
+          }
+          says("Signed reply unconfirmed: " + (error as Error).message + " Waiting for Desktop's log; not sending it again.");
+          delivery = "unknown";
+        }
+        if (delivery === "unknown") says("Waiting for Desktop's log; Splice could not confirm the signed reply");
+        if (delivery === "not_active" || delivery === "missed") {
+          missed = delivery === "missed";
+          nextSteer = Date.now() + 5000;
+          return false;
+        }
+      }
+      if (found()) return true;
+      if (delivery !== "unknown") says(delivery === "handed" ? "Splice has the reply; waiting for the chat to take it" :
+        "Waiting for Desktop's log to confirm the original action; not sending it again");
+      await Bun.sleep(1000);
+    }
+    throw Error("Action unconfirmed. Keep the original signed request and ID.");
+  };
+
+  const canHoldKeys = !phone && Boolean(process.env.WAYLAND_DISPLAY) && keyHoldAvailable();
   let borrowTimeouts = 0;
   let holdBackoffPending = false;
   const noteHoldTimeout = () => {
@@ -766,43 +874,24 @@ async function main() {
     }
   };
 
-  /** Whether the box may still hold other words than his draft. */
-  let mixed = false;
-  /** Takes out again what went in. */
-  const withdraw = async (words = text) => {
-    mixed = true;
-    const how = await withKeyboard(signal => uiAsync("withdraw", words, draft, signal));
-    mixed = how === "edited";
-    return how;
-  };
+  const withdraw = () => withKeyboard(signal => uiAsync("withdraw", text, undefined, signal));
 
-  /** Clears any stray or partial words from the box so a retry starts clean, preserving any prior user draft. */
-  const clearBox = async (clipboard?: Lent) => {
+  async function clearBox() {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const how = await withKeyboard(signal => uiAsync("clear", "", draft, signal));
+      const how = await withKeyboard(signal => uiAsync("clear", "", undefined, signal));
       if (how === "done") break;
     }
-    if (draft !== undefined && clipboard) {
-      const saved = draft;
-      draft = undefined;
-      try {
-        await type(clipboard, saved);
-      } finally {
-        draft = saved;
-      }
-    }
-    mixed = false;
-  };
+  }
 
   /** Pastes the words, piece by piece. "edited": the box held unexpected text and will be cleared and retried. */
-  async function type(clipboard: Lent, words = text, replacing = draft) {
+  async function type(clipboard: Lent, replacing?: string) {
     let inBox = "";
-    for (const piece of pieces(words)) {
+    for (const piece of pieces(text)) {
       await clipboard.put(piece);
       const before = inBox;
       inBox += piece;
       const how = await withKeyboard(signal => {
-        if (replacing !== undefined && !before) return uiAsync("over", inBox, replacing, signal);
+        if (replacing !== undefined && !before) return uiAsync("wake-resume", inBox, replacing, signal);
         return uiAsync("paste-piece", inBox, before, signal);
       });
       if (how !== "done") return how;
@@ -833,11 +922,10 @@ async function main() {
       if (ending) throw Error("Ended before Send.");
     }
     // Waits with the window free: an answer to what holds this one up may have to go in first.
-    ui("before");
+    if (!phone) ui("before");
     const release = await lock(join(state, "composer.lock"));
     let start: number | undefined;
     let clipboard: Lent | undefined;
-    let sent = false;
     let focusRestore: { mode: "lender" } | { mode: "remote"; origPid: number } | undefined;
     let focusGuard: { wait: (ms: number) => Promise<number>; stop: () => Promise<number> } | undefined;
     const stopFocusGuard = async () => {
@@ -859,17 +947,21 @@ async function main() {
         if (returnedAt > idleSince) idleSince = returnedAt;
       }
     };
-    draft = undefined;
     try {
       // Another run of this same request was ahead of this one.
       const resume = existsSync(record) ? interrupted() : undefined;
       if (existsSync(record) && !resume) break;
       if (mail?.entered()) return delivered({ status: "delivered" });
-      const place = ui("look");
+      const route = phone ? phoneRoute() : "wake";
+      if (route === "gone") return report({ status: "gone" });
+      if (route === "waits") {
+        release();
+        await Bun.sleep(1000);
+        continue;
+      }
+      const place = route === "wake" ? ui("look") : "here";
       if (place === "waits") continue;
       if (process.env.WAYLAND_DISPLAY && place !== "here") {
-        const isPress = Boolean(act && act.kind !== "reply");
-        const gapStep = isPress ? "gap-press" : "gap";
         const extElsewhere = lender("Elsewhere", pid);
         if (extElsewhere === true) {
           ui("gap-press");
@@ -892,7 +984,7 @@ async function main() {
             }
             const origPid = typeof prior === "number" && prior !== pid ? prior : 0;
             focusRestore = { mode: "remote", origPid };
-            if (!canHoldKeys) ui(gapStep);
+            if (!canHoldKeys) ui("gap");
           }
         }
       }
@@ -933,11 +1025,10 @@ async function main() {
         }
       }
       const press = act && act.kind !== "reply";
-      if (!press) {
-        const ready = ui("ready", text, resume);
+      if (route === "wake") {
+        const ready = ui("ready", resume);
         if (ready === "interrupted") { interruptedBy(); continue; }
         if (ready === "waits") {
-          if (pause === "now") { await restoreFocus(); release(); await Bun.sleep(300); continue; }
           if (switched) ui("back");
           switched = false;
           await restoreFocus();
@@ -947,40 +1038,58 @@ async function main() {
         }
         await stopFocusGuard();
         clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
-        if (draft !== undefined) writeFileSync(record + ".draft", draft, { mode: 0o600 });
         writeFileSync(typing, "", { mode: 0o600 });
-        const typed = await type(clipboard, text, ready === "here" ? resume : draft).catch(async error => {
+        const typed = ready === "here" && resume === text ? "done" : await type(clipboard, ready === "here" ? resume : undefined).catch(async error => {
           // Nothing was sent: what went in is taken out again.
-          if (await withdraw() === "edited") await clearBox(clipboard);
+          if (await withdraw() === "edited") await clearBox();
           if (existsSync(typing)) unlinkSync(typing);
           throw error;
         });
         if (typed !== "done") {
           interruptedBy();
-          if (await withdraw() === "edited") await clearBox(clipboard);
+          if (await withdraw() === "edited") await clearBox();
           if (existsSync(typing)) unlinkSync(typing);
           continue;
         }
       }
       const entered = mail?.entered();
       if (entered || (resume && !interrupted())) {
-        if (await withdraw() === "edited") await clearBox(clipboard);
+        await withdraw();
         if (existsSync(typing)) unlinkSync(typing);
         if (entered) return delivered({ status: "delivered" });
         break;
       }
       start = statSync(chat.audit).size;
-      if (resume) unlinkSync(record);
-      writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: "wx" });
-      if (!press) unlinkSync(typing);
+      writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: resume ? "w" : "wx" });
+      if (route === "steer") {
+        release();
+        if (await awaitPhone(start, bridge)) break;
+        unlinkSync(record);
+        continue;
+      }
+      if (route === "wake") unlinkSync(typing);
       const ended = ui(press ? "press" : "submit");
+      if (route === "visible" && ended === "pending") {
+        release();
+        await awaitPhone(start);
+        break;
+      }
+      if (route === "visible" && ended !== "done") {
+        // No action was taken. If the target moved, keep waiting without changing the new page.
+        unlinkSync(record);
+        if (ended === "gone") return report({ status: "gone" });
+        says("Waiting for the matching control in the open chat");
+        release();
+        await Bun.sleep(1000);
+        continue;
+      }
       if (ended === "interrupted" || ended === "edited" || ended === "gone" || ended === "not shown") {
         if (!press) {
           if (seen(start)()) {
-            await clearBox(clipboard).catch(error => console.error((error as Error).message));
+            await clearBox().catch(error => console.error((error as Error).message));
             break;
           }
-          if (await withdraw() === "edited") await clearBox(clipboard);
+          if (await withdraw() === "edited") await clearBox();
         }
         unlinkSync(record);
         if (ended === "gone") return report({ status: "gone" });
@@ -988,25 +1097,9 @@ async function main() {
         interruptedBy();
         continue;
       }
-      sent = true;
-      if (mail) writeFileSync(record, JSON.stringify({ hash, start, sent }));
+      if (mail) writeFileSync(record, JSON.stringify({ hash, start, sent: true }));
       break;
     } finally {
-      if (draft !== undefined) {
-        // His own words go back where they stood. Until they are there, they are kept beside the receipt.
-        const his = draft;
-        try {
-          if (mixed) throw Error("The box was changed meanwhile.");
-          if (sent) {
-            draft = undefined;
-            for (let how = await type(clipboard!, his); how !== "done"; how = await type(clipboard!, his)) {
-              if (how === "edited") throw Error("The person began to write something else.");
-              await withdraw(his);
-            }
-          }
-          unlinkSync(record + ".draft");
-        } catch (error) { console.error(`${(error as Error).message} The person's draft is kept in ${record}.draft.`); }
-      }
       await clipboard?.back();
       if (switched && start !== undefined) try { ui("back"); } catch (error) { console.error((error as Error).message); }
       await restoreFocus();

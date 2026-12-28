@@ -40,6 +40,7 @@ import splice.desktop.catalog.PublishedCatalog
 import splice.desktop.catalog.SelectorAliases
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
+import splice.provider.antigravity.door.doorLimitWaits
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.storage.speed.SessionSpeeds
@@ -50,6 +51,8 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * What a person writes in a Desktop chat reaches `agy` as they wrote it, and what `agy` writes reaches Desktop as it
@@ -168,6 +171,50 @@ class DesktopGeminiTransportTest {
     }
 
     @Test
+    fun `a reply Google keeps limiting goes on after each wait, then ends with the limit`() =
+        chat(tempDir, waits = listOf(20.milliseconds, 40.milliseconds)) { desktop, agy ->
+            val reply = desktop.send(listOf("Check the build"))
+            agy.givesUp(0, 0, BROKEN, limited = true)
+            for (turn in 1..2) {
+                assertTrue("limiting requests" in reply.notice())
+                assertTrue(agy.given(turn).single().startsWith("Continue the interrupted turn"))
+                agy.givesUp(turn, 0, BROKEN, limited = true)
+            }
+            assertEquals("", reply.rest())
+            // Inside a reply this is the limit's own kind, which Claude Code shows and does not send again.
+            assertEquals("rate_limit_error", reply.kind)
+            assertTrue("limit" in reply.failure, reply.failure)
+        }
+
+    @Test
+    fun `a reply asked for whole ends at once when Google limits it, as one Claude Code does not send again`() =
+        chat { desktop, agy ->
+            // Nothing can tell this reader the turn is waiting. Its read gives up before the first wait would end.
+            val reply = desktop.send(listOf("Check the build"), stream = false)
+            agy.givesUp(0, 0, BROKEN, limited = true)
+            assertEquals("", reply.rest())
+            assertEquals(400, reply.status)
+            assertEquals("invalid_request_error", reply.kind)
+            assertTrue("limit" in reply.failure, reply.failure)
+        }
+
+    @Test
+    fun `a failure that comes back when Claude Code sends the turn again ends the turn`() = chat { desktop, agy ->
+        // Claude Code asks for a failed reply again whole, and again for each overloaded answer to that.
+        val first = desktop.send(listOf("Which build is live?"), stream = false)
+        // Each agy that is started for this chat reads the same answer to its first prompt.
+        agy.givesUp(0, 0, "Internal error")
+        assertEquals("", first.rest())
+        assertEquals(529, first.status)
+        assertEquals("overloaded_error", first.kind)
+
+        val again = desktop.send(listOf("Which build is live?"), stream = false)
+        assertEquals("", again.rest())
+        assertEquals(400, again.status)
+        assertEquals("invalid_request_error", again.kind)
+    }
+
+    @Test
     fun `a quoted quota warning is ordinary text without a terminal rate limit`() = chat { desktop, agy ->
         val reply = desktop.send(listOf("Quote the warning twice."))
         agy.says(0, 0, BANNER)
@@ -257,9 +304,13 @@ class DesktopGeminiTransportTest {
         assertEquals("Last word received", reply.rest())
     }
 
-    private fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk)
+    private fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk = talk)
 
-    private fun chat(dir: Path, talk: (Desktop, Agy) -> Unit) = UserHome.within(dir.resolve("home")) {
+    private fun chat(
+        dir: Path,
+        waits: List<Duration> = doorLimitWaits,
+        talk: (Desktop, Agy) -> Unit,
+    ) = UserHome.within(dir.resolve("home")) {
         runBlocking {
             val log = LogSink {}
             val state = StatePaths(baseOverride = dir.resolve("state"))
@@ -267,7 +318,8 @@ class DesktopGeminiTransportTest {
             val records = DesktopRecords(state.desktopFile, log).also { kept -> kept.update { it.copy(on = true) } }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")))
-            val gemini = AntigravityJoin(ConfigService(state), log, command = listOf(agy.program.toString(), "acp"))
+            val command = listOf(agy.program.toString(), "acp")
+            val gemini = AntigravityJoin(ConfigService(state), log, command = command, limitWaits = waits)
             val published = PublishedCatalog(CatalogFile(state.modelCatalogFile, log), Dispatchers.IO)
             val none = ServingProviders { emptyList() }
             val providers = DesktopProviders(none, gemini, SelectorAliases(emptyList()), published)
@@ -291,7 +343,12 @@ class DesktopGeminiTransportTest {
     /** Desktop's end of the wire. */
     private class Desktop(private val port: Int, private val key: String) {
         /** Sends the chat so far: what the person said and what was answered, in turn. */
-        fun send(said: List<String>, system: String? = null, blocks: List<String>? = null): Reply {
+        fun send(
+            said: List<String>,
+            system: String? = null,
+            blocks: List<String>? = null,
+            stream: Boolean = true,
+        ): Reply {
             val body = buildJsonObject {
                 if (system != null) put("system", system)
                 if (blocks != null) {
@@ -306,7 +363,7 @@ class DesktopGeminiTransportTest {
                 }
                 put("model", MODEL)
                 put("max_tokens", 1024)
-                put("stream", true)
+                put("stream", stream)
                 putJsonArray("messages") {
                     said.forEachIndexed { at, text ->
                         addJsonObject {
@@ -339,14 +396,28 @@ class DesktopGeminiTransportTest {
         /** What Desktop was told went wrong; empty when nothing did. */
         var failure: String = ""
             private set
-        private val lines by lazy { http.inputStream.bufferedReader().lineSequence().iterator() }
+
+        /** The kind of failure Desktop was told of. Claude Code sends an overloaded turn again by itself. */
+        var kind: String = ""
+            private set
+
+        /** The status the reply came with. */
+        val status: Int get() = http.responseCode
+        private val lines by lazy {
+            val refused = http.responseCode >= HttpURLConnection.HTTP_BAD_REQUEST
+            val body = if (refused) http.errorStream else http.inputStream
+            body.bufferedReader().lineSequence().iterator()
+        }
 
         /** Reads on until [length] characters of the reply are here, or it is over. */
         fun until(length: Int): String {
             while (shown.length < length && lines.hasNext()) {
                 val event = lines.next().removePrefix("data: ").takeIf { it.startsWith("{") } ?: continue
                 val told = Json.parseToJsonElement(event).jsonObject
-                (told["error"] as? JsonObject)?.let { failure = it.getValue("message").jsonPrimitive.content }
+                (told["error"] as? JsonObject)?.let {
+                    failure = it.getValue("message").jsonPrimitive.content
+                    kind = it.getValue("type").jsonPrimitive.content
+                }
                 val delta = told["delta"] as? JsonObject
                 delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
             }

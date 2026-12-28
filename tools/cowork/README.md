@@ -1,8 +1,9 @@
 # Reach a Cowork chat on Linux
 
 Run from the same graphical login as Claude (Splice). Install Bun, GJS with
-AT-SPI and GioUnix, flock, ss, awk, a systemd user manager, and either GNOME Mutter with busctl (Wayland) or
-xprintidle and xclip (X11).
+AT-SPI and GioUnix, and flock. Agent mail (`wake`) also uses ss, awk, a systemd
+user manager, and either GNOME Mutter with busctl (Wayland) or xprintidle and
+xclip (X11).
 Use Desktop's English interface. On GNOME, Desktop shows its page to
 accessibility tools a few seconds after one first looks. If yours does not, pass
 `--force-renderer-accessibility` on its next full launch. The command only
@@ -25,33 +26,34 @@ Project inbox entry and includes its sender and ID. In managed mode the daemon
 returns the final receipt before advancing the inbox cursor. Check the original
 ID with `splice peer status` for the waiting reason or final result.
 
-Desktop opens the chat, records a user turn and may incur model usage.
-When Claude is in front or the foreground is unknown (including GNOME
-Wayland), a wake waits for one minute without input. On X11 with another
-application visibly active, it waits five seconds, and it leaves drafts alone.
-A signed request is the person's own and never waits for that: it goes in while
-they use the computer, in a pause between two keys (half a second; two seconds
-where they type in Desktop itself). A text draft is pasted over, and put back after
-Send. It is kept in `<receipt>.draft` until it is back. The command checks for
-prompts before Send, and uses Desktop's Back action afterwards if it switched
-chats. Desktop controls whether the previous scroll position is preserved. A
-message can go in while Claude responds; Desktop queues it. It waits while the
-chat asks something, since words sent then would be the answer.
+## Phone replies and options
 
-Any text goes in: links, code, one word of thousands of characters. Long text goes
-in piece by piece, each checked as it lands, because Desktop turns a longer paste
-into an attached file. Desktop keeps some spaces and invisible characters its own
-way, so those aren't compared.
-While a chat isn't free, it looks again when the chat's log moves on, you open it,
-or five minutes pass. SIGTERM to its process group takes back what it typed first.
-If input interrupts a paste, the command undoes only an unchanged paste and
-waits. If you edited it, it leaves your draft alone.
+Signed `bridge` and `act` requests never switch windows, open links, borrow a
+keyboard or clipboard, or replace a draft. This includes `--now`. An idle seat
+is not proof of where the next key will go.
 
-On GNOME the clipboard comes back in every format it had, images and rich text
-included, unless you copied something meanwhile. A small helper stays to serve
-it until you copy something else, and gives it back also when the command is
-killed. X11 puts back plain text only: save rich content first or use
-`--replace-clipboard` to discard it. Clipboard managers can retain a copy.
+* For ordinary signed words in a running turn, `bridge` first uses Splice's
+  loopback `POST /api/desktop/steer` with the original signature and ID. It
+  needs the local management key in Splice's state directory
+  (`SPLICE_STATE_DIR` for a custom directory) and the control port
+  (`SPLICE_CONTROL_PORT`, default 3096). A prompt awaiting an answer holds
+  ordinary words. Neither a handoff nor the service's `entered` state is a
+  Desktop delivery receipt. An uncertain handoff waits for the original chat
+  audit instead of trying a second route.
+* For presses, the requested document must already be showing in Desktop. It
+  can be behind another application. The command uses the matching accessibility
+  button, not a keystroke. If the chat or thread isn't open, the command waits
+  for it rather than bringing Desktop forward.
+* An answer tied to a card or question has a different signature and cannot
+  become an ordinary prompt. For these answers, or when no service took a
+  reply, the only window route is direct AT-SPI text insertion into an empty,
+  unfocused reply box, followed by Send after the text is checked. Desktop
+  builds without EditableText cannot take text this way. Ordinary replies can
+  then go through the service on a later running turn. For a tied answer on
+  such a build, answer in Desktop or choose an offered option; once the request
+  closes the queued action reports `gone`.
+* If the box changes after insertion (including Enter), the command never
+  clears it or inserts the answer again. It waits for evidence in the chat log.
 
 Read newline-delimited JSON on stdout. While something holds a request back, as
 a question in the chat, a draft with a file, a dialog in front of a press or, for
@@ -65,8 +67,20 @@ Receipts under the profile's splice-wake directory store a digest, audit offset
 and message UUID, not reply text. If a send is unconfirmed, inspect the chat
 and any unsent draft before using a new ID.
 
-While pasted words are in the box unsent, `<receipt>.typing` stands beside the
-receipts: ending the command then would leave them there.
+## Agent mail only
+
+A `wake` may open the chat, record a user turn and incur model usage. When
+Desktop is in front or the foreground is unknown (including GNOME Wayland),
+it waits for one minute without seat activity. On X11 with another application
+visibly active it waits five seconds. It leaves existing drafts alone and uses
+Desktop's Back action if it switched chats. A prompt holds mail until answered.
+
+A wake pastes long messages in pieces because Desktop can turn a longer paste
+into an attachment. While words are in the box unsent, `<receipt>.typing`
+stands beside the receipts. On GNOME the clipboard comes back in every format
+unless you copied something meanwhile. X11 puts back plain text only: save rich
+content first or use `--replace-clipboard` to discard it. Clipboard managers
+can retain a copy.
 
 ## Presses: stop, answer a prompt, answer a decision card
 
@@ -100,8 +114,9 @@ answered in 10 seconds. The link stays queued and Desktop takes it once it
 answers. Anything that hands Desktop a link should run this script (feature
 `link`) with the same gate, `eli-desktop-link-<uid>` in the temporary folder.
 
-## GNOME Wayland: the Keyboard lender
+## GNOME Wayland: the Keyboard lender (agent mail only)
 
+Neither phone command uses the extension, RemoteDesktop or key-hold.
 Desktop's Paste does nothing unless its window has the keyboard, and on Wayland no program can take that. When the
 GNOME Shell extension in this folder is loaded, it lends Desktop the keyboard for the paste (about half a second)
 without raising or moving anything, and returns it afterwards or at the person's first key.
@@ -109,9 +124,10 @@ without raising or moving anything, and returns it afterwards or at the person's
 When the extension is not loaded (for example before a log-out), `splice-cowork` falls back to
 `org.gnome.Mutter.RemoteDesktop` (`remote-keyboard.js`) to switch focus to Desktop, verify `ACTIVE` via AT-SPI, paste,
 and return focus to the previous window. Around that focus borrow, `key-hold.ts` holds evdev keyboards exclusively
-(`EVIOCGRAB`) and replays caught keys in order through `/dev/uinput` once the previous window is active again. Known
-limit: `key-hold.ts` holds keyboards only; a mouse click during the borrow (about 0.1 to 1.5 s) still goes to Claude's
-window. If the screen is locked, it sends no keys and waits until unlocked.
+(`EVIOCGRAB`) and can replay keys through `/dev/uinput`. Restoration is best
+effort: an Alt+Tab or a matching application PID does not prove the original
+window regained focus. If the hold reaches its hard timeout, buffered keys are
+discarded, not replayed. Mouse input isn't held. If the screen is locked, it sends no keys and waits until unlocked.
 
 ```bash
 cp -r "tools/cowork/keyboard-lender@torad.ai" ~/.local/share/gnome-shell/extensions/
@@ -124,12 +140,9 @@ any program of the same user can call, and it lends the keyboard to a Claude win
 ## Send now
 
 `--now` on `bridge` (feature `bridge-now`) or `act` (feature `act-now`) goes in at
-once: it waits for no open dialog or half-given answer.
-A question or a request for permission in the chat still holds words, since they
-would be its answer; one that comes up before Send takes them out again.
-A draft with a file still waits, since the file would go with the words, and one
-the person is typing right now waits for a second without a key. With the ID of a
-request that still waits, it goes in that one's place, once.
+once when a background route is available. It does not override the matching
+chat, prompt, dialog, focus or draft checks. `phone-background` in
+`splice-cowork features` identifies this behavior.
 
 ## Signed Torad Code replies
 

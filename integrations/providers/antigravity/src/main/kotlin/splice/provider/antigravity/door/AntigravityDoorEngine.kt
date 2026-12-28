@@ -16,6 +16,7 @@ import splice.provider.antigravity.AgentStarted
 import splice.provider.antigravity.AgyKeyring
 import splice.provider.antigravity.agyCommand
 import java.nio.file.Path
+import kotlin.time.Duration
 
 /** Writes and flushes one Door HTTP response while handover drain stays open for it. */
 public fun interface DoorResponseWriter<T> {
@@ -34,6 +35,10 @@ public interface DoorAgySink {
     public val localTools: Map<String, DoorToolHandler> get() = emptyMap()
 
     public suspend fun onThinking(text: String)
+
+    /** The caller reads this turn as it arrives and so sees each [onNotice]. Only a live turn waits out a rate
+     *  limit: a collected one would wait in silence until its client gave up and sent it again. */
+    public val live: Boolean get() = true
 
     /** Gateway progress, separate from model output and conversation history. */
     public suspend fun onNotice(text: String) {}
@@ -58,8 +63,13 @@ public sealed class DoorAgyTurnResult {
     ) : DoorAgyTurnResult()
 
     /** [signedOut]: the turn failed because agy is signed in to no Google account, which the person fixes with
-     *  `agy acp --login`. */
-    public data class Failed(val message: String, val signedOut: Boolean = false) : DoorAgyTurnResult()
+     *  `agy acp --login`. [limited]: Google was still limiting requests after every wait the turn gets, or at
+     *  once for a turn that is not [DoorAgySink.live]. */
+    public data class Failed(
+        val message: String,
+        val signedOut: Boolean = false,
+        val limited: Boolean = false,
+    ) : DoorAgyTurnResult()
 }
 
 /** Pooled `agy acp` turn engine for Claude Desktop Chat requests through Splice's door. */
@@ -74,6 +84,7 @@ public class AntigravityDoorEngine(
     private val resumeDir: Path? = null,
     home: Path? = null,
     private val started: AgentStarted = AgentStarted {},
+    private val limitWaits: List<Duration> = doorLimitWaits,
 ) : AutoCloseable {
     private val poolLock = Any()
     private val receipts = DoorReceiptRecovery(resumeDir)
@@ -162,7 +173,7 @@ public class AntigravityDoorEngine(
     /** Titles, reviews and compaction have no claim on the chat's mailbox, workspace or resume record. */
     private suspend fun <T> serveAuxiliary(ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
         if (synchronized(poolLock) { closed }) return respond(failed("antigravity door engine is closed"))
-        return DoorAgySession(agy, scope, io, log, ask.tools, clock, keyring = keyring).use {
+        return DoorAgySession(agy, scope, io, log, ask.tools, clock, keyring = keyring, limitWaits = limitWaits).use {
             respond(it.dispatch(ask))
         }
     }
@@ -206,7 +217,7 @@ public class AntigravityDoorEngine(
                 AcquireStep.Closed -> return AcquireResult.Closed
                 AcquireStep.NeedCreate ->
                     candidate = DoorAgySession(
-                        agy, scope, io, log, ask.tools, clock, resumeDir, keyring, receipts, started,
+                        agy, scope, io, log, ask.tools, clock, resumeDir, keyring, receipts, started, limitWaits,
                     )
                 is AcquireStep.Wait -> {
                     candidate = null

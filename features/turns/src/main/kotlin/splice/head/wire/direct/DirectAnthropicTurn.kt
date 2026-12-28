@@ -21,18 +21,22 @@ import splice.core.failure.HeadVoice
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.RequestFacts
+import splice.core.failure.TurnVoice
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelTierSuffix
 import splice.core.model.UsageSizing
 import splice.core.parse.AnthropicParse
+import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
+import splice.core.util.MonoClock
 import splice.core.wire.ErrorEnvelope
 import splice.core.wire.SHOULD_RETRY_HEADER
 import splice.head.ClientWindowWitness
 import splice.head.GatewayTurn
 import splice.head.GatewayTurns
 import splice.head.compact.CompactClassifier
+import splice.head.hold.ResendLedger
 import splice.head.wire.CollectingTerminal
 import splice.head.wire.NATIVE_CLIENT_PING_MS
 import splice.head.wire.SseEmitterFactory
@@ -49,26 +53,26 @@ import java.io.Writer
 public class DirectAnthropicTurn(
     private val catalog: ModelCatalog,
     private val voice: HeadVoice,
+    clock: ElapsedClock = ElapsedClock(MonoClock::nowMs),
 ) {
+    // A failure Claude Code answers by sending the turn again reaches a fresh agy session with the whole chat
+    // replayed. One that comes back on that re-send ends the turn, as on a head (ResendLedger).
+    private val resends = ResendLedger(clock)
     private val emitters = SseEmitterFactory()
     private val wiring = TurnWiring()
     private val clientWindow = ClientWindowWitness()
 
-    /** [model]'s turn served on [call], its counts scaled to [turn]'s windows: the one its session holds and the one
-     *  its gateway read off the request. */
-    public suspend fun serve(
-        call: ApplicationCall,
-        model: String,
-        stream: Boolean,
-        turn: GatewayTurn,
-        drive: DirectTurnDrive,
-    ) {
-        val usagePayload = wiring.usagePayloadBuilder(model, sizing(call, model, turn))
-        val replyModel = turn.read.asked?.let(ModelTierSuffix::strip) ?: model
+    /** [model]'s turn served on [surface]'s call, its counts scaled to its turn's windows: the one its session holds
+     *  and the one its gateway read off the request. */
+    internal suspend fun serve(surface: DirectToolSurface, model: String, stream: Boolean, drive: DirectTurnDrive) {
+        val call = surface.call
+        val usagePayload = wiring.usagePayloadBuilder(model, sizing(call, model, surface.turn))
+        val replyModel = surface.turn.read.asked?.let(ModelTierSuffix::strip) ?: model
+        val told = resends.voiceOf(voice, surface.scope, RequestFacts(compaction = false, firstExchange = false))
         if (stream) {
-            serveStream(call, replyModel, usagePayload, drive)
+            serveStream(call, replyModel, usagePayload, told, drive)
         } else {
-            serveCollected(call, replyModel, usagePayload, drive)
+            serveCollected(call, replyModel, usagePayload, told, drive)
         }
     }
 
@@ -112,6 +116,7 @@ public class DirectAnthropicTurn(
         call: ApplicationCall,
         model: String,
         usagePayload: UsagePayloadBuilder,
+        told: TurnVoice,
         drive: DirectTurnDrive,
     ) {
         val response = SseResponse { out ->
@@ -122,7 +127,7 @@ public class DirectAnthropicTurn(
                     this@coroutineScope.cancel("Desktop client disconnected")
                 }
                 try {
-                    writeStream(out, model, usagePayload, GatewayTurns.clientPingMs(call), drive)
+                    writeStream(out, model, usagePayload, GatewayTurns.clientPingMs(call), told, drive)
                 } finally {
                     disconnect.cancel()
                 }
@@ -136,6 +141,7 @@ public class DirectAnthropicTurn(
         model: String,
         usagePayload: UsagePayloadBuilder,
         pingMs: Long = NATIVE_CLIENT_PING_MS,
+        told: TurnVoice = voice.anyTurn,
         drive: DirectTurnDrive,
     ) {
         val write = DirectClient(out, pingMs)
@@ -143,7 +149,7 @@ public class DirectAnthropicTurn(
             write = write,
             model = model,
             usagePayload = usagePayload,
-            voice = voice.anyTurn,
+            voice = told,
         )
         try {
             // Admission has completed. Start the message even if agy is still quietly waiting for quota.
@@ -174,10 +180,22 @@ public class DirectAnthropicTurn(
         call: ApplicationCall,
         model: String,
         usagePayload: UsagePayloadBuilder,
+        told: TurnVoice,
         drive: DirectTurnDrive,
     ) {
-        val terminal = CollectingTerminal(model, usagePayload, voice = voice.anyTurn)
-        finish(terminal, drive(terminal))
+        val terminal = CollectingTerminal(model, usagePayload, voice = told)
+        coroutineScope {
+            // A collected turn writes nothing until it ends, so only the connection says its reader left.
+            val disconnect = launch {
+                ClientConnectionClose.await(call)
+                this@coroutineScope.cancel("Desktop client disconnected")
+            }
+            try {
+                finish(terminal, drive(terminal))
+            } finally {
+                disconnect.cancel()
+            }
+        }
         val status = HttpStatusCode.fromValue(terminal.httpStatus())
         JsonReply(status, JsonWire.string(terminal.responseBody())).send(call)
     }

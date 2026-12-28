@@ -253,11 +253,56 @@ async function lock(path: string): Promise<() => void> {
 
 const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now"];
 
-/** Asks the GNOME extension. False where it isn't running. */
-function lender(method: "Elsewhere" | "Lend" | "Back", pid: number): boolean {
+/** Asks the GNOME extension. Null where the extension isn't on the bus. */
+function lender(method: "Elsewhere" | "Lend" | "Back", pid: number): boolean | null {
   const said = spawnSync("busctl", ["--user", "call", "ai.torad.KeyboardLender", "/ai/torad/KeyboardLender", "ai.torad.KeyboardLender", method, "u", String(pid)], { encoding: "utf8" });
   if (said.error) throw said.error;
+  if (said.status !== 0) return null;
   return said.stdout.trim() === "b true";
+}
+
+function remoteKeyboardCheck(pid: number): "active" | "elsewhere" | "locked" | "unavailable" {
+  const said = spawnSync("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "check", String(pid)], { encoding: "utf8" });
+  if (said.error || said.status !== 0) return "unavailable";
+  const line = said.stdout.trim();
+  return line === "active" || line === "elsewhere" || line === "locked" ? line : "unavailable";
+}
+
+async function lendRemoteKeyboard(pid: number): Promise<{ state: "lent" | "active" | "locked" | "unavailable"; release: () => Promise<void> }> {
+  const child = spawn("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "lend", String(pid)], { stdio: ["pipe", "pipe", "ignore"] });
+  const noop = async () => {};
+  const first = await new Promise<string>(resolve => {
+    let buf = "";
+    const done = (value: string) => { child.stdout.off("data", onData); child.off("exit", onExit); resolve(value); };
+    const onData = (chunk: Buffer) => {
+      buf += chunk.toString();
+      const nl = buf.indexOf("\n");
+      if (nl >= 0) done(buf.slice(0, nl).trim());
+    };
+    const onExit = () => done(buf.trim() || "unavailable");
+    child.stdout.on("data", onData);
+    child.once("exit", onExit);
+  });
+  if (first !== "lent") {
+    child.stdin.end();
+    return { state: first === "active" || first === "locked" ? first : "unavailable", release: noop };
+  }
+  return {
+    state: "lent",
+    release: async () => {
+      if (child.exitCode !== null) return;
+      const exited = new Promise<void>(resolve => child.once("exit", () => resolve()));
+      try { child.stdin.write("back\n"); child.stdin.end(); } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EPIPE" && (err as NodeJS.ErrnoException).code !== "ERR_STREAM_DESTROYED") throw err;
+      }
+      await Promise.race([exited, Bun.sleep(3000)]);
+      if (child.exitCode === null) {
+        try { child.kill("SIGTERM"); } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
+        }
+      }
+    },
+  };
 }
 
 function resolveDesktopChat(config: string, target: string) {
@@ -358,24 +403,52 @@ async function main() {
 
   /**
    * Runs steps that Desktop takes only while its window has the keyboard: its Cut, Paste and Undo do nothing without it.
-   * On GNOME Wayland no program can ask for that, so the extension beside this file lends it, and gives it back.
+   * On GNOME Wayland, prefers the Keyboard lender extension; when it isn't loaded, falls back to Mutter RemoteDesktop.
    */
-  const withKeyboard = <T>(steps: () => T): T => {
+  const withKeyboard = async <T>(steps: () => T): Promise<T> => {
     if (!process.env.WAYLAND_DISPLAY) return steps();
-    const elsewhere = lender("Elsewhere", pid);
-    ui(elsewhere ? "gap" : "rest");
-    const lent = elsewhere && lender("Lend", pid);
-    try { return steps(); } catch (error) {
-      throw lent ? error : Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
-    } finally { if (lent) lender("Back", pid); }
+    const extElsewhere = lender("Elsewhere", pid);
+    if (extElsewhere !== null) {
+      ui(extElsewhere ? "gap" : "rest");
+      const lent = extElsewhere && lender("Lend", pid) === true;
+      try { return steps(); } catch (error) {
+        throw lent ? error : Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
+      } finally { if (lent) lender("Back", pid); }
+    }
+    for (;;) {
+      if (ending) throw Error("Ended before Send.");
+      const state = remoteKeyboardCheck(pid);
+      if (state === "locked") {
+        says("Screen is locked");
+        await Bun.sleep(2000);
+        continue;
+      }
+      ui(state === "elsewhere" ? "gap" : "rest");
+      if (state !== "elsewhere") {
+        try { return steps(); } catch (error) {
+          throw Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
+        }
+      }
+      const remote = await lendRemoteKeyboard(pid);
+      if (remote.state === "locked") {
+        says("Screen is locked");
+        await Bun.sleep(2000);
+        continue;
+      }
+      try { return steps(); } catch (error) {
+        throw remote.state === "lent" || remote.state === "active"
+          ? error
+          : Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
+      } finally { await remote.release(); }
+    }
   };
 
   /** Whether the box may still hold other words than his draft. */
   let mixed = false;
   /** Takes out again what went in. */
-  const withdraw = (words = text) => {
+  const withdraw = async (words = text) => {
     mixed = true;
-    const how = withKeyboard(() => ui("withdraw", words));
+    const how = await withKeyboard(() => ui("withdraw", words));
     mixed = how === "edited";
     return how;
   };
@@ -387,7 +460,7 @@ async function main() {
       await clipboard.put(piece);
       const before = inBox;
       inBox += piece;
-      const how = withKeyboard(() => {
+      const how = await withKeyboard(() => {
         if (draft !== undefined && !before) return ui("over", inBox);
         const opened = ui("menu", before);
         return opened === "done" ? ui("paste", inBox) : opened;
@@ -448,14 +521,14 @@ async function main() {
         clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
         if (draft !== undefined) writeFileSync(record + ".draft", draft, { mode: 0o600 });
         writeFileSync(typing, "", { mode: 0o600 });
-        const typed = await type(clipboard).catch(error => {
+        const typed = await type(clipboard).catch(async error => {
           // Nothing was sent: what went in is taken out again.
-          if (withdraw() !== "edited") unlinkSync(typing);
+          if (await withdraw() !== "edited") unlinkSync(typing);
           throw error;
         });
         if (typed !== "done") {
           interruptedBy();
-          if (typed !== "edited" && withdraw() === "edited") throw Error("You changed the pasted words, so they were left in the box, unsent.");
+          if (typed !== "edited" && await withdraw() === "edited") throw Error("You changed the pasted words, so they were left in the box, unsent.");
           unlinkSync(typing);
           continue;
         }
@@ -466,7 +539,7 @@ async function main() {
       const ended = ui(press ? "press" : "submit");
       if (ended === "interrupted" || ended === "gone" || ended === "not shown") {
         if (!press) {
-          if (withdraw() === "edited" || seen(start)()) break;
+          if (await withdraw() === "edited" || seen(start)()) break;
         }
         unlinkSync(record);
         if (ended === "gone") return report({ status: "gone" });
@@ -486,7 +559,7 @@ async function main() {
             draft = undefined;
             for (let how = await type(clipboard!, his); how !== "done"; how = await type(clipboard!, his)) {
               if (how === "edited") throw Error("The person began to write something else.");
-              withdraw(his);
+              await withdraw(his);
             }
           }
           unlinkSync(record + ".draft");

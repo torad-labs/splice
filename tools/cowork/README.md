@@ -106,10 +106,14 @@ answers. Anything that hands Desktop a link should run this script (feature
 
 ## GNOME Wayland: the Keyboard lender
 
-Desktop's Paste does nothing unless its window has the keyboard, and on Wayland no program can take that. So without
-help a message goes in only while Desktop is the window in use. The GNOME Shell extension in this folder lends
-Desktop the keyboard for the paste, about half a second. It raises and moves nothing. The keyboard goes back after the
-paste, or at the person's first key, before that key goes anywhere; the message then goes in at the next pause.
+Desktop's Paste does nothing unless its window has the keyboard, and on Wayland no program can take that. When the
+GNOME Shell extension in this folder is loaded, it lends Desktop the keyboard for the paste (about half a second)
+without raising or moving anything, and returns it afterwards or at the person's first key.
+
+When the extension is not loaded (for example before a log-out), `splice-cowork` falls back to
+`org.gnome.Mutter.RemoteDesktop` (`remote-keyboard.js`) to switch focus to Desktop during a pause in typing, verify
+`ACTIVE` via AT-SPI, paste, and return focus to the previous window. If the screen is locked, it sends no keys and waits
+until unlocked.
 
 ```bash
 cp -r "tools/cowork/keyboard-lender@torad.ai" ~/.local/share/gnome-shell/extensions/

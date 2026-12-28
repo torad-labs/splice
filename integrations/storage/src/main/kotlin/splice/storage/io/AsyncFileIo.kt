@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Delayed
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -136,6 +137,9 @@ public object AsyncFileIo {
     private class OwnedSlots {
         val byPlace = HashMap<Path, Int>()
 
+        /** The owned tasks still waiting out their delay, by the timer that will run each. */
+        val timers = HashMap<Future<*>, Pair<Path, Runnable>>()
+
         fun take(place: Path) {
             val _ = byPlace.merge(place, 1, Int::plus)
         }
@@ -203,7 +207,7 @@ public object AsyncFileIo {
         }
         return try {
             if (delayMs > 0) {
-                executor.schedule(guarded, delayMs, TimeUnit.MILLISECONDS)
+                scheduleOwned(delayMs, ownerKey, guarded)
             } else {
                 executor.execute(guarded)
             }
@@ -215,6 +219,24 @@ public object AsyncFileIo {
             recordDrop()
             HandledFailures.record("async_file_io.submit_rejected", failure, LogSink {})
             false
+        }
+    }
+
+    private fun scheduleOwned(delayMs: Long, owner: Path?, task: Runnable) = synchronized(pathLock) {
+        owned.timers.keys.removeIf { it.isDone }
+        val timer = executor.schedule(task, delayMs, TimeUnit.MILLISECONDS)
+        if (owner != null) owned.timers[timer] = owner to task
+    }
+
+    /** Runs the delayed tasks that own a place below [root] now instead of when their delay ends, for a caller
+     *  that is about to delete the folder and would only wait the delay out. */
+    public fun expediteUnder(root: Path): Unit = synchronized(pathLock) {
+        val normalized = root.toAbsolutePath().normalize()
+        owned.timers.entries.removeIf { (timer, write) ->
+            val (owner, task) = write
+            val taken = owner.startsWith(normalized) && timer.cancel(false)
+            if (taken) executor.execute(task)
+            taken
         }
     }
 

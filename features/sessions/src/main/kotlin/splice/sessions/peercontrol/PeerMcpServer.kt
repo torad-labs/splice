@@ -50,12 +50,15 @@ internal class PeerMcpServer(
 
     private suspend fun list(): JsonObject {
         retirement.sweep().forEach { retired -> parts.helpers?.stop(retired) }
-        val snap = parts.store.snapshot
+        val snap = parts.routingSnapshot()
         val caller = snap.resolve(principal)
-        val callerSeat = snap.labels[principal.name]?.seat
-        val entries = caller?.let { collectPeers(snap, it, callerSeat) }.orEmpty()
+        val liveSeats = parts.seatd?.listSeats()?.filter { it.alive }.orEmpty()
+        val callerSeat = caller?.let { parts.registeredSeat(snap, it, liveSeats)?.seat }
+            ?: snap.labels[principal.name]?.seat
+        val entries = caller?.let { collectPeers(snap, it, callerSeat, liveSeats) }.orEmpty()
         return buildJsonObject {
             put("self", principal.name)
+            put("coordination", PEER_GUIDE)
             callerSeat?.let { put("selfSeat", it) }
             put("peers", JsonArray(entries))
         }
@@ -65,8 +68,8 @@ internal class PeerMcpServer(
         snap: PeerSnapshot,
         caller: PeerConfig,
         callerSeat: String?,
+        liveSeats: List<SeatdSeat>,
     ): List<JsonObject> {
-        val liveSeats = parts.seatd?.listSeats()?.filter { it.alive }.orEmpty()
         val records = parts.registry.read()
         val matchedSeats = mutableSetOf<String>()
         val registered = snap.peers.values.sortedBy { it.name }.mapNotNull { peer ->
@@ -105,7 +108,13 @@ internal class PeerMcpServer(
         seat: SeatdSeat?,
     ): Boolean {
         val label = snap.labels[peer.name]
-        val aliases = listOfNotNull(seat?.seat, seat?.hostSession, label?.seat, label?.displayName)
+        val aliases = listOfNotNull(
+            seat?.seat,
+            seat?.hostSession,
+            seat?.pid?.takeIf { it == snap.nativeOwners[peer.name]?.pid }?.let { "cc-$it" },
+            label?.seat,
+            label?.displayName,
+        )
         return parts.store.mayReach(caller, peer.name, peer.sessionId, aliases)
     }
 

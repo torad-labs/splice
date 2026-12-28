@@ -24,6 +24,9 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
 import splice.share.client.RemotePeer
 
+internal const val PEER_GUIDE = "Optional local FYIs: post_peer_update (to=peerId, task, increasing revision, text) " +
+    "or splice peer update TO TASK REV TEXT. Check read_peer_updates or splice peer updates at checkpoints. " +
+    "Send work, questions, blockers and handoffs immediately."
 internal const val PEER_NAME_PARAM: String = "name"
 internal const val NO_PEER: String = "no peer has that name"
 internal const val PEER_MAIL_UNWIRED: String = "peer messaging is not available in this build"
@@ -47,6 +50,9 @@ public data class PeerParts(
     private val catalog: HarnessCatalog? = null,
     public val seatd: SeatdPeerBridge? = null,
 ) {
+    internal val directory = PeerSeatDirectory()
+    internal fun routingSnapshot(): PeerSnapshot = directory.routing(store.snapshot)
+
     internal fun registeredSeat(snapshot: PeerSnapshot, peer: PeerConfig, seats: List<SeatdSeat>): SeatdSeat? =
         seatd?.matchSeat(
             seats,
@@ -146,6 +152,7 @@ internal object PeerReplies {
     fun sent(msgId: String, name: String?, sessionId: String?, status: String, repeat: Boolean = false): JsonObject =
         buildJsonObject {
             put("msgId", msgId)
+            put("coordination", PEER_GUIDE)
             put("status", status)
             putJsonObject("to") {
                 put("name", name)

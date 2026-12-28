@@ -46,6 +46,7 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
                 HttpStatusCode.OK,
                 buildJsonObject {
                     put("to", ready.to)
+                    put("coordination", PEER_GUIDE)
                     ready.peer?.name?.let { put("peerId", it) }
                     result.body.forEach { (k, v) -> put(k, v) }
                 },
@@ -100,7 +101,7 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
         arguments: JsonObject,
         allowStopped: Boolean,
     ): SessionTarget {
-        val snap = store.snapshot
+        val snap = parts.routingSnapshot()
         val caller = snap.resolve(principal)
         val to = JsonScalars.str(arguments, "to")?.trim()?.takeIf(String::isNotEmpty)
         val bridge = parts.seatd

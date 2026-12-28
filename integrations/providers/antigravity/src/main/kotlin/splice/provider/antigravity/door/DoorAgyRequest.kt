@@ -209,20 +209,19 @@ internal object DoorAgyRequestParser {
         is JsonPrimitive -> JsonScalars.str(content)?.trim().orEmpty()
         is JsonArray -> content.mapNotNull { item ->
             val block = item as? JsonObject ?: return@mapNotNull null
-            val text = formatBlock(block) ?: return@mapNotNull null
-            records?.reference(block, text) ?: text
+            formatBlock(block, records)
         }.joinToString("\n")
         is JsonObject -> ""
     }
 
-    private fun formatBlock(block: JsonObject?): String? {
-        if (block == null) return null
+    private fun formatBlock(block: JsonObject, records: DoorHistoryRecords?): String? {
         return when (JsonScalars.str(block, ASK_TYPE)) {
             ASK_TEXT -> JsonScalars.str(block, ASK_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
-            BLOCK_TOOL_USE -> formatToolUse(block)
+            BLOCK_TOOL_USE -> historicalCall(block, records)
             BLOCK_TOOL_RESULT -> {
-                val text = toolResults.text(block[ASK_CONTENT])
-                text.takeIf { it.isNotEmpty() }?.let { "[Tool result: $it]" }
+                val label = if (JsonScalars.str(block, "is_error") == "true") "Tool error" else "Tool result"
+                val text = toolResults.text(block[ASK_CONTENT]).ifEmpty { "(empty)" }
+                historicalTool(label, JsonScalars.str(block, "tool_use_id"), text, records)
             }
             BLOCK_IMAGE -> "[image]"
             BLOCK_DOCUMENT -> formatHistoricalDocument(block)
@@ -230,10 +229,16 @@ internal object DoorAgyRequestParser {
         }
     }
 
-    private fun formatToolUse(block: JsonObject): String? {
+    private fun historicalCall(block: JsonObject, records: DoorHistoryRecords?): String? {
         val name = JsonScalars.str(block, ASK_NAME)?.takeIf { it.isNotEmpty() } ?: return null
         val input = (block["input"] as? JsonObject)?.let(JsonWire::string) ?: "{}"
-        return "[Tool $name: $input]"
+        return historicalTool("Tool $name", JsonScalars.str(block, "id"), input, records)
+    }
+
+    private fun historicalTool(label: String, id: String?, body: String, records: DoorHistoryRecords?): String {
+        val target = if (id.isNullOrEmpty()) label else "$label ($id)"
+        val text = "[$target: $body]"
+        return records?.reference(target, text) ?: text
     }
 
     private fun formatHistoricalDocument(block: JsonObject): String {
@@ -260,13 +265,13 @@ internal object DoorAgyRequestParser {
 internal const val ASK_ROLE: String = "role"
 internal const val ASK_CONTENT: String = "content"
 internal const val ASK_TYPE: String = "type"
-internal const val ASK_NAME = "name"
+private const val ASK_NAME = "name"
 private const val ASK_USER = "user"
 internal const val ASK_ASSISTANT: String = "assistant"
 internal const val ASK_TEXT: String = "text"
 private const val CAME_BESIDE = "[Not from the tool. The person or their app sent the following with this result:]"
-internal const val BLOCK_TOOL_USE = "tool_use"
-internal const val BLOCK_TOOL_RESULT = "tool_result"
+private const val BLOCK_TOOL_USE = "tool_use"
+private const val BLOCK_TOOL_RESULT = "tool_result"
 private const val BLOCK_IMAGE = "image"
 private const val BLOCK_DOCUMENT = "document"
 

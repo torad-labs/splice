@@ -18,6 +18,8 @@ internal class DoorLongMessage(names: Set<String>) {
     private var records: Lazy<DoorHistoryRecords>? = null
     private var next = 0
     private var images = emptyList<JsonElement>()
+    var indexed = false
+        private set
     var direct = false
         private set
     val tool = AnthropicToolDef(
@@ -55,6 +57,7 @@ internal class DoorLongMessage(names: Set<String>) {
     }
 
     fun clear() {
+        indexed = false
         records = null
         pages = emptyList()
         direct = false
@@ -63,15 +66,12 @@ internal class DoorLongMessage(names: Set<String>) {
     }
 
     fun prepare(ask: DoorAgyAsk, fresh: Boolean, canPage: Boolean = true): DoorAgyAsk {
-        if (fresh && canPage) {
-            val indexed = records?.value?.history
-            if (indexed != null) {
-                val shortened = ask.copy(transcript = ask.transcript.copy(history = indexed))
-                if (DoorPromptSize().overflow(shortened, fresh = true) == null) return shortened
-            }
-        }
+        val chosen = if (fresh && canPage) withRecords(ask.transcript) else ask.transcript
+        val wire = ask.copy(transcript = chosen)
+        if (indexed && DoorPromptSize().overflow(wire, fresh = true) == null) return wire
+        // Even if the spoken turns alone need several pages, never put indexed results back into those pages.
         val content = ask.latestUserContent ?: JsonPrimitive("")
-        val prefix = if (fresh) ask.transcript.openingPrefix else null
+        val prefix = if (fresh) chosen.openingPrefix else null
         val blocks = PromptBlocks(images = true).of(content, prefix)
         val text = blocks.mapNotNull { JsonScalars.str(it as? JsonObject, "text") }.joinToString("\n")
         direct = !canPage
@@ -81,6 +81,13 @@ internal class DoorLongMessage(names: Set<String>) {
         val prompt = if (direct) nextPart() else pageRequest()
         val sent = ask.transcript.copy(systemOnlyPrefix = null, history = null)
         return ask.copy(latestUserContent = prompt, transcript = sent)
+    }
+
+    private fun withRecords(transcript: DoorAgyTranscript): DoorAgyTranscript {
+        val history = records?.value?.history ?: return transcript
+        if (history.length >= transcript.history.orEmpty().length) return transcript
+        indexed = true
+        return transcript.copy(history = history)
     }
 
     private fun pageRequest() = buildJsonArray {

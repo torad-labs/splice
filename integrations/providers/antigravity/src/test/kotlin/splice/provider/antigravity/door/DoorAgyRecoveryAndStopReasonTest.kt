@@ -81,7 +81,7 @@ class DoorAgyRecoveryAndStopReasonTest {
             val prompts = Files.readAllLines(promptLog).map { promptTexts(it) }
             assertEquals(2, prompts.size)
             assertTrue(
-                prompts[0][0].contains("Be concise.") && prompts[0][0].contains("[Tool lookup_price:"),
+                prompts[0][0].contains("Be concise.") && prompts[0][0].contains("[Tool lookup_price (toolu_1):"),
                 "${prompts[0]}",
             )
             assertEquals("[Tool result for lookup_price (toolu_1): $142.50]", prompts[0][1])

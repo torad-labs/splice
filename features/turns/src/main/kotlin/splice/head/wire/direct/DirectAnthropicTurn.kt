@@ -146,11 +146,11 @@ public class DirectAnthropicTurn(
             voice = voice.anyTurn,
         )
         try {
-            // Flush the pending HTTP response before ACP startup or a slow first token can hit Netty’s
-            // write deadline. An SSE comment opens the transport without starting a model message.
+            // Admission has completed. Start the message even if agy is still quietly waiting for quota.
             write.open()
+            emitter.ensureStarted()
             val outcome = coroutineScope {
-                val client = launch { write.keepAlive() }
+                val client = launch { write.keepAlive(emitter) }
                 try {
                     drive(emitter)
                 } finally {

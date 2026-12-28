@@ -194,8 +194,15 @@ class DesktopDoorAntigravityTest {
                             {"model":"claude-antigravity--gem-4-neon","stream":false,"max_tokens":128,"messages":[
                               {"role":"user","content":"$summary obsolete"},
                               {"role":"assistant","content":"$archived"},
-                              {"role":"user","content":[{"type":"text","text":"$summary active summary"}]},
+                              {"role":"user","content":[{"type":"text","text":"<system-reminder>auto</system-reminder>"},
+                                {"type":"text","text":"$summary active summary"}]},
                               {"role":"assistant","content":"$summary quoted"},
+                              {"role":"user","content":[{"type":"text","text":"Compare this transcript"},
+                                {"type":"text","text":"$summary user quote"}]},
+                              {"role":"assistant","content":"acknowledged"},
+                              {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"value"},
+                                {"type":"text","text":"$summary mixed callback"}]},
+                              {"role":"assistant","content":"noted"},
                               {"role":"user","content":"Keep the tail"}
                             ]}
                             """.trimIndent(),
@@ -206,6 +213,7 @@ class DesktopDoorAntigravityTest {
                     val text = Files.readAllLines(log).single()
                     assertTrue("obsolete" !in text && "archive" !in text)
                     assertTrue("active summary" in text && "quoted" in text)
+                    assertTrue("user quote" in text && "mixed callback" in text)
                     assertEquals(1, Regex("Keep the tail").findAll(text).count())
                 }
             }

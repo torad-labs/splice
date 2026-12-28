@@ -18,21 +18,29 @@ internal class DoorOpeningHandoff {
         val content = message[ASK_CONTENT] ?: return false
         if (JsonScalars.str(message, ASK_ROLE) != "user") return false
         val marked = message["isCompactSummary"] == JsonPrimitive(true)
-        if (content is JsonPrimitive) return summaryText(JsonScalars.str(content), marked)
-        return (content as? JsonArray).orEmpty().filterIsInstance<JsonObject>().any { block ->
-            JsonScalars.str(block, ASK_TYPE) == ASK_TEXT && summaryText(JsonScalars.str(block, ASK_TEXT), marked)
+        val texts = when (content) {
+            is JsonPrimitive -> listOfNotNull(JsonScalars.str(content))
+            is JsonArray -> textBlocks(content)
+            else -> emptyList()
         }
+        if (marked) return texts.any { it.isNotBlank() }
+        // A pasted transcript after the user's own words is a quote, not a new conversation.
+        return texts.asSequence().map(::withoutReminders).firstOrNull { it.isNotBlank() }
+            ?.startsWith(COMPACT_SUMMARY_OPENING) == true
     }
 
-    private fun summaryText(text: String?, marked: Boolean): Boolean {
-        if (text.isNullOrBlank()) return false
-        if (marked) return true
-        // Claude may prepend context reminders to the summary in the same text block.
+    private fun textBlocks(content: JsonArray): List<String> = content.map { element ->
+        val block = element as? JsonObject ?: return emptyList()
+        if (JsonScalars.str(block, ASK_TYPE) != ASK_TEXT) return emptyList()
+        JsonScalars.str(block, ASK_TEXT).orEmpty()
+    }
+
+    private fun withoutReminders(text: String): String {
         var rest = text.trimStart()
-        while (rest.startsWith("<system-reminder>")) {
-            rest = rest.substringAfter("</system-reminder>", "").trimStart()
+        while (rest.startsWith("<system-reminder>") && "</system-reminder>" in rest) {
+            rest = rest.substringAfter("</system-reminder>").trimStart()
         }
-        return rest.startsWith(COMPACT_SUMMARY_OPENING)
+        return rest
     }
 
     fun systemPrefix(system: String?): String? =

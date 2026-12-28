@@ -1,6 +1,7 @@
 package splice.provider.antigravity.door
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -11,14 +12,17 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import splice.core.util.LogSink
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Path
 
 class DoorHistoryRecordsTest {
     @Test
-    fun `large tool history keeps speech inline with exact results available on demand after a resume`() {
+    fun `tool records survive overflow and a resume without MCP`(@TempDir directory: Path) {
         val output = "🦦".repeat(140_000) + "result end"
         val request = Json.parseToJsonElement(
             """
@@ -26,8 +30,10 @@ class DoorHistoryRecordsTest {
               {"role":"user","content":[{"type":"tool_result","content":"obsolete"}]},
               {"role":"user","isCompactSummary":true,"content":"latest summary"},
               {"role":"assistant","content":[{"type":"text","text":"checking now"},
-                {"type":"tool_use","name":"search","id":"a","input":{"value":"${"a".repeat(200)}"}}]},
-              {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"$output"},
+                {"type":"tool_use","name":"search","id":"a","input":{"value":"${"a".repeat(200)}"}},
+                {"type":"tool_use","name":"search","id":"b","input":{}}]},
+              {"role":"user","content":[{"type":"tool_result","tool_use_id":"b","is_error":true,"content":""},
+                {"type":"tool_result","tool_use_id":"a","content":"$output"},
                 {"type":"text","text":"important correction"}]},
               {"role":"assistant","content":"finished"},
               {"role":"user","content":"what changed?"}
@@ -47,7 +53,8 @@ class DoorHistoryRecordsTest {
         for (expected in expectedText) {
             assertTrue(expected in prefix)
         }
-        assertTrue("Tool search, record 1" in prefix && "Tool result, record 2" in prefix)
+        assertTrue("Tool search (a), record 1" in prefix && "Tool result (a), record 2" in prefix)
+        assertTrue("Tool search (b): {}" in prefix && "Tool error (b): (empty)" in prefix)
         assertTrue("obsolete" !in prefix && "result end" !in prefix)
         assertFalse(pages.unread())
         fun read(page: Int) = requireNotNull(
@@ -62,7 +69,42 @@ class DoorHistoryRecordsTest {
         assertTrue(read(1).error)
         pages.bind(ask.transcript)
         val joined = (1..last).joinToString("") { read(it).text.encodeToByteArray().decodeToString() }
-        assertEquals("[Tool result: $output]", joined)
+        assertEquals("[Tool result (a): $output]", joined)
+        pages.clear()
+        checkSpokenOverflow(ask, pages)
+        checkMissingReader(directory, ask)
+    }
+
+    private fun checkSpokenOverflow(ask: DoorAgyAsk, pages: DoorLongMessage) {
+        val long = ask.copy(latestUserContent = JsonPrimitive("x".repeat(210_000)))
+        pages.bind(long.transcript)
+        pages.prepare(long, fresh = true)
+        val all = StringBuilder()
+        var page = 1
+        while (pages.unread()) {
+            val call = BridgedToolCall("id", pages.tool.name, buildJsonObject { put("page", page++) })
+            val answer = requireNotNull(pages.answer(call))
+            assertFalse(answer.error)
+            all.append(answer.text)
+        }
+        assertTrue("record 2" in all && "result end" !in all)
+        assertTrue("x".repeat(210_000) in all)
+    }
+
+    private fun checkMissingReader(directory: Path, ask: DoorAgyAsk) {
+        val owner = DoorResume(directory, LogSink {}, emptyList())
+        owner.usedRecords()
+        owner.completed(ask.conversationKey, ask.transcript.said.dropLast(1), "native-id")
+        owner.release()
+        val next = DoorResume(directory, LogSink {}, emptyList())
+        assertEquals("native-id", next.claim(ask))
+        assertFalse(next.hasHistory(resumed = true, mcpApplied = false))
+        val pages = DoorLongMessage(emptySet())
+        pages.bind(ask.transcript)
+        val wire = pages.prepare(ask, fresh = true, canPage = false)
+        val parts = StringBuilder(wire.latestUserContent.toString())
+        while (pages.unread()) parts.append(pages.nextPart())
+        assertTrue("result end" in parts && "what changed?" in parts && "obsolete" !in parts)
     }
 
     private fun assertAdvertised(pages: DoorLongMessage) {

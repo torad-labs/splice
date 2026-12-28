@@ -2,7 +2,6 @@
 package splice.provider.antigravity.door
 
 import kotlinx.serialization.json.JsonObject
-import splice.core.util.JsonScalars
 
 /** Keep every spoken turn inline. Only prior structured tool blocks are eligible for indexed retrieval.
  * Record numbers belong to the active message prefix, never the archived chat or a filesystem path. */
@@ -20,13 +19,8 @@ internal class DoorHistoryRecords(earlier: List<JsonObject>, tool: String) {
         }
     }
 
-    fun reference(block: JsonObject, text: String): String? {
+    fun reference(label: String, text: String): String? {
         if (text.length < MIN_RECORD_CHARS) return null
-        val label = when (JsonScalars.str(block, ASK_TYPE)) {
-            BLOCK_TOOL_USE -> "Tool " + JsonScalars.str(block, ASK_NAME).orEmpty()
-            BLOCK_TOOL_RESULT -> if (JsonScalars.str(block, "is_error") == "true") "Tool error" else "Tool result"
-            else -> return null
-        }
         val pages = DoorPageSlices().split(text)
         entries.add(pages)
         return "[$label, record ${entries.size}, pages 1-${pages.size}]"

@@ -33,16 +33,18 @@ class DirectAnthropicTurnCancellationTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `a quiet client gets comments before the first token and pings only inside the message`() = runTest {
+    fun `a quiet client gets a real heartbeat before the first token and none after the message`() = runTest {
         val client = StringWriter()
         turn.writeStream(client.buffered(), "gem-4-neon", usagePayload) { sink ->
-            assertEquals(": ping\n\n", client.toString())
-            advanceTimeBy(NATIVE_CLIENT_PING_MS + 1)
-            assertEquals(": ping\n\n: ping\n\n", client.toString())
+            assertTrue("event: message_start" in client.toString())
+            advanceTimeBy((HEARTBEAT_EVERY_TICKS + 2) * NATIVE_CLIENT_PING_MS)
+            val quiet = client.toString()
+            assertTrue(quiet.indexOf("event: ping") > quiet.indexOf("event: message_start"))
+            assertFalse("content_block_start" in quiet)
             val index = sink.openText()
             sink.textDelta(index, "ready")
             advanceTimeBy((HEARTBEAT_EVERY_TICKS + 2) * NATIVE_CLIENT_PING_MS)
-            assertTrue("event: ping" in client.toString())
+            assertTrue(client.toString().lastIndexOf("event: ping") > quiet.length)
             sink.closeBlock(index)
             DirectTurnOutcome()
         }

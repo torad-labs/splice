@@ -1,4 +1,4 @@
-# Deleted tests: features-setup (40)
+# Deleted tests: features-setup (39)
 
 ### features/setup/src/test/kotlin/splice/setup/auth/ClaudeCliSignInTest.kt
 
@@ -87,7 +87,6 @@
 
 | Test | Why it went | What still covers it |
 |---|---|---|
-| a session that starts on Antigravity runs on the translator from its first line | **duplicate**: Same argv construction starts the translator. | DesktopPipeTest > a switch to Antigravity and back changes the program under the session and keeps its id |
 
 ### features/setup/src/test/kotlin/splice/setup/status/ResetZoneStatusTest.kt
 

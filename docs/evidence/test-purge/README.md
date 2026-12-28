@@ -20,7 +20,7 @@ Evidence for the test purge of Dec 28, 2026. Agents read every test; a second ag
 | [features-usage](deleted/features-usage.md) | 57 |
 | [integrations-dialects-anthropic](deleted/integrations-dialects-anthropic.md) | 51 |
 | [features-launch](deleted/features-launch.md) | 43 |
-| [features-setup](deleted/features-setup.md) | 40 |
+| [features-setup](deleted/features-setup.md) | 39 |
 | [integrations-dialects-openai-chat](deleted/integrations-dialects-openai-chat.md) | 40 |
 | [integrations-topology](deleted/integrations-topology.md) | 37 |
 | [features-diagnostics](deleted/features-diagnostics.md) | 36 |

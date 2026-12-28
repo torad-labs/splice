@@ -50,6 +50,17 @@ elif command -v zypper >/dev/null 2>&1; then PKG="sudo zypper install -y"
 elif command -v brew >/dev/null 2>&1; then PKG="brew install"
 fi
 
+agent_env() {
+  [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}${ANTIGRAVITY_AGENT:-}${CODEX_CI:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${SEATD_SEAT:-}" ]
+}
+
+if [ -z "${SPLICE_NONINTERACTIVE:-}" ] && agent_env; then
+  export SPLICE_NONINTERACTIVE=1
+  if [ -t 0 ] && [ -t 1 ]; then
+    echo "splice: running non-interactively in an agent session (skipping prompts)"
+  fi
+fi
+
 interactive() {
   [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]
 }

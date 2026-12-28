@@ -9,7 +9,6 @@ import { join } from "node:path";
 const O_RDONLY = 0;
 const O_WRONLY = 1;
 const O_NONBLOCK = 0x800;
-const EAGAIN = 11;
 const POLLIN = 0x0001;
 
 const EV_SYN = 0x00;
@@ -228,8 +227,8 @@ async function modeHold(): Promise<number> {
     }
   };
 
-  process.on("SIGTERM", () => { cleanup(true); process.exit(0); });
-  process.on("SIGINT", () => { cleanup(true); process.exit(0); });
+  process.on("SIGTERM", () => { cleanup(false); process.exit(0); });
+  process.on("SIGINT", () => { cleanup(false); process.exit(0); });
 
   // Wait until no key is down, then grab all keyboards exclusively and re-verify no key went down in the race window.
   const heldDeadline = Date.now() + HELD_WAIT_MS;
@@ -281,6 +280,8 @@ async function modeHold(): Promise<number> {
   console.log("grabbed");
 
   // Poll grabbed keyboards and stdin (fd 0) until "release", EOF, or hard 2s limit.
+  // Before the hard limit, emit "expiring" so the caller can return focus to the user's window and send "release".
+  // Never replay buffered keys without an explicit "release" (which confirms focus is back off Claude).
   const pollCount = grabbed.length + 1;
   const pollBuf = new Uint8Array(Math.max(128, pollCount * 8));
   const pollView = new DataView(pollBuf.buffer);
@@ -288,14 +289,24 @@ async function modeHold(): Promise<number> {
   const stdinBuf = new Uint8Array(128);
   const stdinPtr = ptr(stdinBuf);
   let stdinText = "";
-  const deadline = Date.now() + HARD_LIMIT_MS;
+  const startedAt = Date.now();
+  const deadline = startedAt + HARD_LIMIT_MS;
+  const graceMs = Math.min(500, Math.floor(HARD_LIMIT_MS / 4));
+  const warnAt = startedAt + Math.max(50, HARD_LIMIT_MS - graceMs);
+  let warned = false;
+  let releaseRequested = false;
   let timedOut = false;
 
   for (;;) {
-    const remaining = deadline - Date.now();
+    const now = Date.now();
+    const remaining = deadline - now;
     if (remaining <= 0) {
       timedOut = true;
       break;
+    }
+    if (!warned && now >= warnAt) {
+      warned = true;
+      console.log("expiring");
     }
     pollView.setInt32(0, 0, true);
     pollView.setInt16(4, POLLIN, true);
@@ -314,15 +325,18 @@ async function modeHold(): Promise<number> {
         const n = Number(libc.symbols.read(0, stdinPtr, BigInt(stdinBuf.byteLength)));
         if (n <= 0) break;
         stdinText += Buffer.from(stdinBuf.subarray(0, n)).toString("utf8");
-        if (stdinText.includes("release")) break;
+        if (stdinText.includes("release")) {
+          releaseRequested = true;
+          break;
+        }
       }
     }
   }
 
-  cleanup(true, false);
+  cleanup(releaseRequested, false);
   console.log(timedOut ? "timeout" : "released");
   // Let libinput / readers consume the replayed events before destroying the virtual keyboard.
-  await Bun.sleep(60);
+  if (releaseRequested) await Bun.sleep(60);
   libc.symbols.ioctl(uinputFd, BigInt(UI_DEV_DESTROY), 0n);
   libc.symbols.close(uinputFd);
   return 0;

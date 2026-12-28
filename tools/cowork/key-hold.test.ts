@@ -204,6 +204,26 @@ test.if(hasUinput())("key-hold grabs exclusively, preserves order with modifiers
     hold2.stdin.write("release\n");
     expect((await lines2.next()).value).toBe("released");
 
+    // 2b. Modifier held past HELD_WAIT_MS: answers "held" and does not grab.
+    const modGuard = await grabReadFd(src.node);
+    src.key(KEY_LEFTSHIFT, 1);
+    await Bun.sleep(20);
+    const hold2b = spawn("bun", [script, "hold"], {
+      stdio: ["pipe", "pipe", "inherit"],
+      env: {
+        ...process.env,
+        SPLICE_KEY_HOLD_DEVICES: src.node,
+        SPLICE_KEY_HOLD_UINPUT_NAME: replayName,
+        SPLICE_KEY_HOLD_HELD_WAIT_MS: "180",
+      },
+    });
+    const lines2b = createInterface(hold2b.stdout)[Symbol.asyncIterator]();
+    expect((await lines2b.next()).value).toBe("held");
+    await new Promise(resolve => hold2b.once("exit", resolve));
+    src.key(KEY_LEFTSHIFT, 0);
+    libc!.symbols.ioctl(modGuard, BigInt(EVIOCGRAB), 0n);
+    libc!.symbols.close(modGuard);
+
     // 3. kill -9: kernel drops EVIOCGRAB immediately.
     const hold3 = spawn("bun", [script, "hold"], {
       stdio: ["pipe", "pipe", "inherit"],
@@ -217,20 +237,34 @@ test.if(hasUinput())("key-hold grabs exclusively, preserves order with modifiers
     libc!.symbols.ioctl(afterKillFd, BigInt(EVIOCGRAB), 0n);
     libc!.symbols.close(afterKillFd);
 
-    // 4. Hard time limit: exits with "timeout" and releases EVIOCGRAB without needing "release" on stdin.
+    // 4. Hard time limit: emits "expiring" before deadline; if caller never sends "release", drops EVIOCGRAB
+    //    with "timeout" and does NOT replay buffered keys into an unverified window.
     const hold4 = spawn("bun", [script, "hold"], {
       stdio: ["pipe", "pipe", "inherit"],
       env: {
         ...process.env,
         SPLICE_KEY_HOLD_DEVICES: src.node,
         SPLICE_KEY_HOLD_UINPUT_NAME: replayName,
-        SPLICE_KEY_HOLD_LIMIT_MS: "250",
+        SPLICE_KEY_HOLD_LIMIT_MS: "300",
+        SPLICE_KEY_HOLD_TEST: "1",
       },
     });
     const lines4 = createInterface(hold4.stdout)[Symbol.asyncIterator]();
+    const uinputLine4 = String((await lines4.next()).value);
+    const replayNode4 = uinputLine4.slice("uinput ".length).trim();
     expect((await lines4.next()).value).toBe("grabbed");
-    expect((await lines4.next()).value).toBe("timeout");
-    await new Promise(resolve => hold4.once("exit", resolve));
+    const replayReadFd4 = await grabReadFd(replayNode4);
+    try {
+      src.key(KEY_ENTER, 1);
+      src.key(KEY_ENTER, 0);
+      expect((await lines4.next()).value).toBe("expiring");
+      expect((await lines4.next()).value).toBe("timeout");
+      await new Promise(resolve => hold4.once("exit", resolve));
+      expect(readKeys(replayReadFd4)).toEqual([]);
+    } finally {
+      libc!.symbols.ioctl(replayReadFd4, BigInt(EVIOCGRAB), 0n);
+      libc!.symbols.close(replayReadFd4);
+    }
     const afterTimeoutFd = await grabReadFd(src.node);
     libc!.symbols.ioctl(afterTimeoutFd, BigInt(EVIOCGRAB), 0n);
     libc!.symbols.close(afterTimeoutFd);

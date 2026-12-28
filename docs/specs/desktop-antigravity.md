@@ -17,6 +17,11 @@ Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through S
 Without seatd, Code starts Claude Code directly. Authenticated Desktop requests can still reach agy through
 the gateway, but a model change does not replace the running client with the native translator.
 
+In Desktop Chat, if Google rate limits a generation, Splice shows one signed progress notice while agy
+retries. A retry in progress never starts another prompt. Only after agy reports a terminal rate limit
+does Splice schedule a continuation in the same chat and show the delay. Steering and Stop remain
+available throughout. The notices stay out of the answer and the model's history.
+
 ## Desktop identity and native agent boundaries
 
 Two distinct paths run unmodified `agy`, and both uphold the same core boundary:

@@ -329,7 +329,7 @@ private class DoorSessionOpener(
     private val resume: DoorResume,
     private val keyring: AgyKeyring?,
 ) {
-    val throttle = DoorThrottle(log)
+    val throttle = DoorThrottle(log, child.io)
     val pages = DoorLongMessage(initialTools.mapTo(HashSet()) { it.name })
     private var append = false
 

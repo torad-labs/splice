@@ -154,15 +154,14 @@ class TypedConfigBootFailureTest {
             System.getProperty("java.class.path"),
             "splice.app.MainKt",
             "daemon",
-        ).redirectErrorStream(true)
+        )
         child.environment().apply {
             put("HOME", tmp.toString())
             put("SPLICE_CONFIG", config.toString())
             put("SPLICE_STATE_DIR", statePaths.stateDir.toString())
         }
-        val process = child.start()
-        val said = process.inputStream.bufferedReader().use { it.readText() }
-        assertEquals(REFUSED_STATUS, process.waitFor(), said)
+        val (status, said) = runToEnd(child)
+        assertEquals(REFUSED_STATUS, status, said)
         assertOneSentence(said, "output")
     }
 

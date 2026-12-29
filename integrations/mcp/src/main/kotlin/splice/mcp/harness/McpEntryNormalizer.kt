@@ -172,7 +172,7 @@ public class McpEntryNormalizer(
         return out
     }
 
-    private fun isDisabled(obj: JsonObject): Boolean =
+    internal fun isDisabled(obj: JsonObject): Boolean =
         (obj["disabled"] as? JsonPrimitive)?.booleanOrNull == true ||
             (obj["enabled"] as? JsonPrimitive)?.booleanOrNull == false
 }

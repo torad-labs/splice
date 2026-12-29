@@ -73,10 +73,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
         assertEquals("old-jar", read(home, "splice.jar"))
         assertFalse(Files.isSymbolicLink(home.resolve("share/splice.jar")))
         assertFalse(Files.exists(home.resolve("share/releases/9.9.9")))
-        val leftovers = Files.list(home.resolve("share/releases")).use { entries ->
-            entries.filter { it.fileName.toString().startsWith(".staging") }.count()
-        }
-        assertEquals(0, leftovers)
+        assertEquals(0, stagingDirs(home))
         assertEquals(0, unitRestarts + verbRestarts)
         assertIntact(intact)
     }
@@ -346,14 +343,17 @@ internal class UpgradeCommandTest : UpgradeRig() {
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
-    fun `--now activates at once with turns in flight and never reads the count`(@TempDir home: Path) {
+    fun `--now activates at once with a compaction in flight and never reads the count`(@TempDir home: Path) {
         flatInstall(home)
-        inflightAfter = InflightRead.Count(3)
+        val compacting = InflightRead.Count(1, listOf(CompactionSlot("claudex", 1_000)), setOf("claudex"))
+        inflightAnswers = ArrayDeque(listOf(compacting, compacting))
+        inflightAfter = InflightRead.Count(0)
         val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9", "--now")) }
         assertTrue(ok, out)
         assertFalse(out.contains("in flight"), "no wait was printed: $out")
         assertTrue(out.contains("--now is no longer needed"), out)
-        assertEquals(1, unitRestarts + verbRestarts, "the daemon restarted under the turns")
+        assertEquals(1, unitRestarts + verbRestarts, "the daemon restarted under the compaction")
+        assertEquals(2, inflightAnswers.size, "nothing was read, so nothing was waited for: $out")
     }
 
     @Test

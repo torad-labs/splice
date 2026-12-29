@@ -36,7 +36,7 @@ class SeatdWakeSenderTest {
         assertEquals(WakeAnswer.Taken, sender(0, """{"ok":true}""").send("work-1", "key-1", "Continue."))
         assertEquals(
             listOf("--json", "inbox", "send", "work-1", "--id", "key-1", "--from", "splice", "--program", "Continue."),
-            asked.last(),
+            asked.single(),
         )
     }
 

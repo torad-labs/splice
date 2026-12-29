@@ -16,9 +16,12 @@ internal fun interface McpIdleSweep {
 
 /** Owns the host's scheduled idle-maintenance task and stops it before hosted processes are closed. */
 internal class McpSweeper(private val sweep: McpIdleSweep) {
-    @Volatile private var executor: ScheduledExecutorService? = null
+    private var executor: ScheduledExecutorService? = null
 
+    /** One sweep however often this is called. */
+    @Synchronized
     fun start() {
+        if (executor != null) return
         val exec = Executors.newSingleThreadScheduledExecutor { task ->
             Executors.defaultThreadFactory().newThread(task).apply {
                 name = "mcp-host-sweep"
@@ -39,6 +42,7 @@ internal class McpSweeper(private val sweep: McpIdleSweep) {
         executor = exec
     }
 
+    @Synchronized
     fun stop() {
         executor?.shutdownNow()
         executor = null

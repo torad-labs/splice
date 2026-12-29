@@ -61,10 +61,17 @@ jobs:
           if jq -e --arg tag "v${version}" 'any(.[]; .tag_name == $tag)' <<<"$releases_json" >/dev/null; then
             is_published=true
           fi
-          has_tag=false
-          if git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null 2>&1; then
-            has_tag=true
-          fi
+          # Exit 2 is git's answer for "no such tag". Any other failure is no answer, so nothing may be published on it.
+          tag_lookup=0
+          git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null || tag_lookup=$?
+          case "$tag_lookup" in
+            0) has_tag=true ;;
+            2) has_tag=false ;;
+            *)
+              echo "release: could not look up tag v${version} (git exit ${tag_lookup}) — re-run this job" >&2
+              exit 1
+              ;;
+          esac
           if [ "$is_published" = "true" ] && [ "$has_tag" = "true" ]; then
             echo "release: v${version} is already published on splice.torad.ai/download — skipping duplicate run"
             echo "skip=true" >> "$GITHUB_OUTPUT"

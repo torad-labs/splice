@@ -11,7 +11,7 @@ private const val CHILD_FRAME_BYTES = CHILD_FRAME_MIB * 1024 * 1024
 // why: an eight KiB read buffer bounds staging while amortizing pipe reads across ordinary MCP lines.
 private const val CHILD_READ_BYTES = 8192
 
-// why: a JSON-RPC answer names its id in its first or last member, well inside this many bytes of either end.
+// why: a JSON-RPC answer has three members, so its id is beside its result, well inside this many bytes of either end.
 private const val FRAME_EDGE_BYTES = 256
 
 private const val CHILD_LINE_END: Byte = 10
@@ -26,7 +26,8 @@ internal sealed class McpChildFrame {
 
     /** The first and last bytes, as text, of a line read past and dropped. */
     data class Oversized(val head: String, val tail: String) : McpChildFrame() {
-        private val idFirst = Regex("""^\s*\{\s*(?:$VERSION_MEMBER\s*,\s*)?$ID_MEMBER\s*,\s*$ANSWER_KEY""")
+        private val idFirst =
+            Regex("""^\s*\{\s*(?:$VERSION_MEMBER\s*,\s*)?$ID_MEMBER\s*,\s*(?:$VERSION_MEMBER\s*,\s*)?$ANSWER_KEY""")
         private val answerFirst = Regex("""^\s*\{\s*(?:$VERSION_MEMBER\s*,\s*)?$ANSWER_KEY""")
         private val idLast = Regex(""",\s*$ID_MEMBER\s*(?:,\s*$VERSION_MEMBER\s*)?\}\s*$""")
 

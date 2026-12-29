@@ -44,9 +44,10 @@ internal class AddPortChoice(private val bindable: HeadPortBindable, private val
         return maxOf(occupied.maxOrNull() ?: 0, FIRST_HEAD_PORT - 1) + 1
     }
 
-    fun choose(current: Topology, candidateUrl: String?, floor: Int): Int? {
-        val taken = current.heads.values.map { it.port }.toSet() + daemonPorts(current) +
-            (current.providers.values.mapNotNull { localPort(it.baseUrl) } + listOfNotNull(localPort(candidateUrl)))
+    /** The first port from [floor] up that nothing declares, [reserved] included, and that binds now. */
+    fun choose(current: Topology, reserved: Collection<Int>, floor: Int): Int? {
+        val taken = current.heads.values.map { it.port }.toSet() + reserved + daemonPorts(current) +
+            current.providers.values.mapNotNull { localPort(it.baseUrl) }
         return (floor..lastHeadPort).firstOrNull { port -> port !in taken && bindable.on(port) }
     }
 
@@ -54,8 +55,8 @@ internal class AddPortChoice(private val bindable: HeadPortBindable, private val
     private fun daemonPorts(current: Topology): List<Int> =
         listOfNotNull(current.daemon.controlPort, current.share.port.takeIf { current.share.enabled })
 
-    private fun localPort(baseUrl: String?): Int? {
-        val uri = baseUrl?.let(::parsedUri) ?: return null
+    private fun localPort(baseUrl: String): Int? {
+        val uri = parsedUri(baseUrl) ?: return null
         val host = uri.host?.lowercase() ?: return null
         return uri.port.takeIf { it in 1..LAST_HEAD_PORT && loopbackHost(host) }
     }

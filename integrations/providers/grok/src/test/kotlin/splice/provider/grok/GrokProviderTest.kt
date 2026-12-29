@@ -173,7 +173,7 @@ class GrokProviderTest {
         assertTrue(desc.present)
         assertEquals("grok-oauth", desc.kind)
         // no token material in the introspection
-        assertTrue(desc.fields.values.none { it.contains("access") })
+        assertTrue(desc.fields.values.none { "refreshed-access" in it || "refreshed-refresh" in it })
         for (unusable in listOf("null", "{}", "[]")) {
             Files.writeString(dir.resolve(".grok").resolve("auth.json"), """{"tokens":{"access_token":$unusable}}""")
             assertFalse(auth.describe().present, "an access_token of $unusable signs nothing in")

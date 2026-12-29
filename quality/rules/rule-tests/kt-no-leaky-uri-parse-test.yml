@@ -8,6 +8,11 @@ valid:
     } catch (failure: URISyntaxException) {
         null
     }
+  - 'runCatchingBestEffort { java.net.URI(raw) }'
+  - 'runCatchingCancellable { java.net.URI.create(raw) }'
 invalid:
   - 'Cancellables.runCatchingCancellable { URI(raw) }'
   - 'Cancellables.runCatchingCancellable { Files.readAllBytes(Paths.get(URI(url))) }'
+  # the constructor qualified in place, and the helper imported from Cancellables
+  - 'Cancellables.runCatchingCancellable { java.net.URI(raw) }'
+  - 'runCatchingCancellable { URI(raw) }'

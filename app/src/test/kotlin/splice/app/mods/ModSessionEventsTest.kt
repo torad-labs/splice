@@ -1,6 +1,7 @@
 package splice.app.mods
 
 import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.jsonPrimitive
@@ -26,11 +27,24 @@ class ModSessionEventsTest {
         val rig = ModEventsTestRig(root)
         application { routing { rig.runner.mount.register(this) } }
         val first = ProcessBuilder("/bin/sleep", "60").start()
-        val second = ProcessBuilder("/bin/sleep", "60").start()
-        val registry = SessionRegistry(root.resolve("registrations"), RouteOfPid { SessionRoute.Unknown })
-        rig.runner.runner.start(ModCallRows(registry, rig.launches, rig.text, rig.sessions))
-        rig.sessions.start(CoroutineScope(coroutineContext))
         try {
+            val second = ProcessBuilder("/bin/sleep", "60").start()
+            try {
+                resumed(rig, first, second)
+            } finally {
+                second.destroyForcibly().waitFor()
+            }
+        } finally {
+            first.destroyForcibly().waitFor()
+        }
+    }
+
+    /** One session in two launches, [first] ending while [second] goes on. */
+    private suspend fun ApplicationTestBuilder.resumed(rig: ModEventsTestRig, first: Process, second: Process) {
+        val registry = SessionRegistry(root.resolve("registrations"), RouteOfPid { SessionRoute.Unknown })
+        try {
+            rig.runner.runner.start(ModCallRows(registry, rig.launches, rig.text, rig.sessions))
+            rig.sessions.start(CoroutineScope(coroutineContext))
             rig.install(client, "recorder")
             val one = rig.launch(first.pid(), LaunchModSettings(labels = mapOf("worker" to "one")))
             val two = rig.launch(second.pid(), LaunchModSettings(labels = mapOf("worker" to "two")))
@@ -54,8 +68,6 @@ class ModSessionEventsTest {
         } finally {
             rig.sessions.stop()
             rig.runner.runner.stop()
-            first.destroyForcibly().waitFor()
-            second.destroyForcibly().waitFor()
         }
     }
 

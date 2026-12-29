@@ -108,44 +108,40 @@ Source: `app/.../cli/status/ConsolePilotCommand.kt`, `app/.../control/ConsolePil
 
 ## The eight pages
 
-The top bar lists them. The composer sits at the bottom of every page (see "The splice manager").
+The top bar lists them. The composer sits at the bottom of Accounts and of Sessions (see "The splice manager").
 
 | Page | What it shows and what the person can do |
 |---|---|
-| Accounts | Every login and key, plan windows, which login serves next, daily budgets. Add, rename, remove, pin, reorder |
-| Compare | One prompt to up to four models, answers side by side with tokens, time and cost |
-| Models | One card per command: sends-to, models and windows, sign-in, prices, instructions. Edit, start, stop, add, remove |
-| Requests | Every request in time order, searchable; what was sent and returned |
-| Sessions | Sessions grouped per project. Answer, message, stop, end, Continue on |
-| Settings | Reliability, reasoning, plan limits, MCP servers, projects, what splice keeps, version and upgrade |
-| Teams | Named setups of several sessions on several commands: start, watch, stop |
-| Usage | Plans, keys, tokens or cost chart, breakdown, per-command performance |
+| Sessions | Every session, a column per team. Answer, message, stop, end, Continue on, switch account |
+| Accounts | Every login on a timeline, which one serves now and when a spent one comes back. Add, rename, reorder, use now, sign out |
+| Teams | Named setups of several sessions: start, message, stop, end, restore |
+| Providers | Every provider: what is served of it, sign-in or key, logins, requests, response time, failure rate, API value. Add provider, Compare models |
+| Gateway | Which models the gateway lists, by provider and by model; the starting models of `claude` and Claude Desktop; reasoning defaults |
+| Activity | Requests, tokens, API value and failures over 5 hours, 7 days or 30 days, where they went, and the latest requests; what was sent and returned |
+| Server | Team Server Mode: set it up, start and stop it, people, keys, budgets, usage, audit log |
+| Settings | Stalled responses, reasoning display, usage alerts, MCP servers, Splice Mods, Claude Desktop policy, storage, projects, version and upgrade |
 
-**Models.** Tabs "Commands", "Every model", "Projects". A command card shows a state word ("Ready", "Not started", "Not answering",
-"Signed out", "No key", "Credentials refused", "Command not found") and a fix button ("Start", "Sign in", "Add key", "Restore").
-Opened, it shows "Where it goes", "Models" (tier pickers Opus, Sonnet, Haiku, Fable, each with a window), "Sign-in", "Prices"
-(per 1M in, out, cached), "Running", "Instructions". Controls: "Restart", "Stop" (always asks), "Remove" (history stays), "Send one
-request", "New command". "Save N changes" writes `splice.toml` (comments kept, backup first) and tags each change "Live" or
-"Applies on restart"; "Restart splice" asks first if a session would be cut. "Your claude command" has "Through splice" and
-"Straight to Anthropic". An unpublished window reads "Not reported", never 0.
+The pages older releases had are now parts of these: Models and Compare are on Providers, Requests and Usage on Activity. Their old
+addresses still open there.
 
-**Settings.** Rail: Stalled answers, Many agents at once, Reasoning, Plan limits, MCP servers, Projects, Your data, Version. Each knob
-shows "Live" or "Applies on restart"; "Set for one command" writes `[heads.<key>.overrides]`. Your data holds keep-for windows and
-"Delete now" with a confirm. Version draws one card per release: Running (buttons "Check" and "Restart splice"), Previous when a
-release is on this machine to go back to (button "Go back"), and Newest once a check has found a newer one (buttons "Upgrade" and a
-"Releases" link to the notes on GitHub). "Go back" and "Upgrade" arm first: the card then asks with "Go back to X" or "Upgrade to X"
-beside "Stay on Y". A run shows its steps (Checked, Stopping, Waiting for running turns, Starting) and a "Full log" when it fails.
-Files lists "Settings file", "State" and "Logs", shown and never edited. Reasoning effort, trace retention days and trace body size
-have no control (TOML only, by decision).
+**Providers.** Pressing a provider opens its glass: what it needs ("No key" with "Save key", "Signed out" with "Sign in"), how many of its
+models the gateway serves, its logins, its last 24 hours and 7 days, and for a local server its URL and whether it answers. Claude's has the
+switch "Send the claude command through splice". "Add provider" lists the types and verifies one before it saves it. "Compare models"
+sets up to three models side by side and sends them one prompt.
 
-**Requests.** Filters: window, command, session, model, account, outcome ("All", "Failed", "Stopped"), "Started over", "Compactions".
-A failed row names the cause in plain words: Overloaded, Network error, Given up after no progress, Cut off, Rate limited, No quota,
-Signed out, Credentials refused, No access, Invalid request, Over budget, Too many at once, splice restarted, Provider error, Internal
-error. What each means and what happens next is in reliability-mcp-install.md 1.5.
-Search needs two characters and covers bodies. The open request offers "Open session", "Copy JSON", "Download".
+**Gateway.** Each provider is set to "Latest only", "All" or "Off", and one model can be switched by itself; a session already on a model
+that is then hidden keeps working. "Refresh models" asks the providers for their lists again.
 
-Source: `models.js:13-14,139-187,270-330,429-466,654-707,768-916,1096`, `settings.js:32-41,236,629-1144`, `knobs.js:39-120`,
-`requests.js:130,695-756,1073-1075`, `kit.js:99-135,389-397`, `docs/specs/v0.4.0.md` section 9 (eight pages; "TOML only, by decision").
+**Settings.** Each part shows its figure and opens on its controls. A change saves as it is made, and its row says "Applied", "At restart" or
+"Not saved" with why.
+
+**Activity.** Pressing a figure, an hour or a breakdown opens it. The latest requests are filtered by provider, account, model, project or
+session, and by "All", "Failed" or "Cancelled", and ordered by "Newest" or "Highest price". "/" or "Search" finds any of these, and with
+three letters or more searches what was sent and returned. A request's glass has its timing, tokens and API value, why it failed, "Full
+request" and "Show this session". What each failure means and what happens next is in reliability-mcp-install.md 1.5.
+
+Source: `app/src/main/resources/console/deck.js` (`DECK_PAGES`), `deck-providers.js`, `deck-gateway.js`, `deck-settings.js`,
+`deck-activity.js`, `deck-server.js`; `app/.../control/mount/ConsoleMount.kt` (`moved`).
 
 ## Accounts and login
 
@@ -161,7 +157,7 @@ Source: `models.js:13-14,139-187,270-330,429-466,654-707,768-916,1096`, `setting
 | API key | `claude-openrouter`, `claude-deepseek`, others | `api-key` | `splice key set <ENV_NAME>` or `<command> login` (masked) | `~/.config/splice/keys.toml`, or the environment |
 
 - Sign-in happens on the vendor's page. Splice keeps its own token copy and does not read the vendor CLI's file unless
-  `auth.file` names it (`CODEX_AUTH_PATH` and `GROK_AUTH_PATH` are retired, and boot refuses them). Doctor warns when a head still names one.
+  `auth.file` names it (`CODEX_AUTH_PATH` and `GROK_AUTH_PATH` are retired: splice reads past them, and boot warns while one is set). Doctor warns when a head still names one.
 - API-key lookup: the daemon's environment variable (`<KEY>_API_KEY` or `auth.env`), then `auth.file`, then `keys.toml`. The
   environment wins. `keys.toml` is re-read per request, so a saved key needs no restart. A variable exported AFTER the daemon
   started is invisible to it until `splice restart`.
@@ -419,7 +415,7 @@ Source: `docs/specs/v0.4.0.md` section 14, `features/sessions/.../http/TeamStart
   Cache hit, Cold cache, Most at once). The last is the data of `splice perf --window 1h|24h|7d`.
 - Cache: the prompt cache is per account and provider. A switched session pays one cold read. A compaction keeps the session's model and
   effort. Editing a Teams slot's instructions costs that session one cold turn (`slot_prompt_changed=1` on its perf row).
-- **Compare** sends one prompt to up to four models, each on one of the person's commands. A send is a **real request**: it uses that command's
+- **Compare models**, on Providers, sends one prompt to up to three models. A send is a **real request**: it uses that provider's
   login, counts against its daily budget (over budget: refused with HTTP 429, an "Over budget" row), and leaves a Requests row flagged Compare.
 - **Privacy.** Every head records request and response bodies by default (sign-in headers removed) under `~/.splice/state/trace`, in a 32 GiB
   budget; `[heads.<key>.overrides] trace = "false"` stops it for one head. Requests and `splice trace` therefore show prompts: treat them as private.
@@ -432,10 +428,12 @@ Source: `usage.js:17-19,125,204,215-216,250-304,306-472`, `requests.js:125-137,7
 ## The splice manager (you)
 
 You are one resident Claude Code session in `manager/`, a subfolder of the global settings folder (the folder holding `splice.toml`, usually `~/.config/splice`). The
-person reaches you from the composer at the bottom of every console page. Your rules are in this folder's `CLAUDE.md`.
+person reaches you from the composer at the bottom of Accounts, and of Sessions while no session is open. Your rules are in this folder's `CLAUDE.md`.
 
-- **One manager.** The composer is the door to you, not a session picker, and it never messages other sessions. You may, with ListAgents and
-  SendMessage, when the person asks. Say which session you wrote to and what you sent. A peer message gets no read receipt.
+- **One manager.** On Accounts the composer always writes to you. On Sessions the person can also write to sessions with it: to the open one,
+  or to the `@session` or `@team` they name; with nothing open and nobody named, the words come to you. Those are the person's own
+  messages, sent straight to that session, and you never see them. You never use the composer: you may write to another session yourself,
+  with ListAgents and SendMessage, only when the person asks. Say which session you wrote to and what you sent. A peer message gets no read receipt.
 - **First run asks.** The card "Start the splice manager" (headed "Resume the splice manager" when a session of yours can be resumed) lists, under
   "Runs on", the heads you can run on (heads that are not ready sit under the reason) with "Start" or "Resume", and "Not now", which holds for that
   page load only. Consent, head and session id are stored as `manager.json` (0600) in the state folder (`ManagerPointer.kt`).

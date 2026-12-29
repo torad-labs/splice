@@ -1,5 +1,5 @@
-// NEW: (V4-92) the public-surface reports: their two -P options, the per-source ledger, and the JSON file per compiled
-// source that the architecture law reads.
+// NEW: (V4-92) the public-surface reports: their two -P options, the per-source ledger, and one JSON file per compiled
+// source. Nothing in the build passes the options: PublicSurfaceLawTest reads the sources themselves, not these files.
 package splice.firchecks
 
 import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
@@ -84,7 +84,7 @@ internal class PublicSurfaceReportExtension(
         }
     }
 
-    /** The SHA-256 of a source's bytes, the way the law hashes the same file: a report is about one exact text. */
+    /** The SHA-256 of a source's bytes: a report is about one exact text. */
     private fun sha256(bytes: ByteArray): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 }

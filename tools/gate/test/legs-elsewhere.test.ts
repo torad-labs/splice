@@ -47,6 +47,14 @@ describe("pre-push legs through a runner", () => {
     expect(where.results[1]!.output).toContain("a rule is broken");
   });
 
+  test("a push's legs take the runner named for short jobs, when there is one", async () => {
+    const run = checkout("exit 1");
+    writeFileSync(join(run.buildRoot, "bin", "short-stub"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+    Bun.spawnSync(["git", "-C", run.buildRoot, "config", "--local", "splice.gradleRunnerShort", "short-stub"]);
+    const where = await legsElsewhere(run, [PASS]);
+    expect(where.kind === "ran" && where.results.map((result) => result.status)).toEqual([0]);
+  });
+
   test("a runner's own notices on stderr do not hide the legs' verdict", async () => {
     const where = await legsElsewhere(checkout('echo "job queued" >&2; "$@"; status=$?; echo "splice-legs: job done" >&2; exit $status'), [PASS, FAIL]);
     expect(where.kind).toBe("ran");

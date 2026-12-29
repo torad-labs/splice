@@ -4,6 +4,9 @@ valid:
   - 'sealed class Bar { data object A : Bar() }'
   - 'fun interface Sink { fun x() }'
   - 'interface Plain'
+  # a plain interface is not sealed because something nested in it is
+  - 'interface Foo { sealed class A }'
+  - 'interface Foo { sealed class A { data object B : A() } }'
 invalid:
   - 'sealed interface Foo'
   - 'public sealed interface TurnOutcome { }'
@@ -12,3 +15,5 @@ invalid:
     sealed interface Foo
   - 'public  sealed interface Baz'
   - 'internal sealed interface Qux'
+  # nested in a plain interface, it is still a sealed interface
+  - 'interface Foo { sealed interface A }'

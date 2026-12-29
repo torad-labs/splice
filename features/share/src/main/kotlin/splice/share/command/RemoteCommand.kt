@@ -70,8 +70,8 @@ public class RemoteCommand(
      *  said. */
     private suspend fun refresh(rest: List<String>): Int {
         val server = rest.singleOrNull() ?: return usage()
-        val refreshed = RemoteRefresh(out, file, asks, names).refresh(server, ::unlink)
-            ?: return VerbExit.REFUSED
+        val refreshed = RemoteRefresh(out, file, asks, names).refresh(server) ?: return VerbExit.REFUSED
+        unlink(refreshed.unlinked)
         refreshed.unlinked.forEach { out.line("$GREEN✓$RESET $CYAN$it$RESET unlinked: $server no longer offers it") }
         // Every command is linked, even after one is refused, so each refusal is said.
         val whole = refreshed.linked.map { link(it, server) }.all { it } && refreshed.complete
@@ -101,15 +101,17 @@ public class RemoteCommand(
         }
     }
 
-    private fun unlink(command: String) {
-        if (names.conflict(command) == null) install.uninstall(command, env)
+    /** Takes out the links of [commands] once splice.toml no longer names them: a save that is refused leaves each
+     *  command as it was, listed and linked. */
+    private fun unlink(commands: List<String>) {
+        val _ = install.unlink(commands.filter { names.conflict(it) == null }, env)
     }
 
     private fun remove(command: String): Int {
         val topology = file.loaded()?.takeIf { remote(it, command) } ?: return VerbExit.REFUSED
-        unlink(command)
         val wanted = topology.copy(remote = topology.remote - command)
         if (!file.saved(wanted, topology)) return VerbExit.REFUSED
+        unlink(listOf(command))
         out.line("$GREEN✓$RESET $command no longer runs on another machine here")
         return if (restart.followed(wanted)) VerbExit.DONE else VerbExit.REFUSED
     }

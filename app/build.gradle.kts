@@ -134,6 +134,7 @@ dependencies {
     testImplementation(testFixtures(project(":features-setup")))
     testImplementation(testFixtures(project(":features-usage")))
     testImplementation(testFixtures(project(":features-diagnostics")))
+    testImplementation(testFixtures(project(":features-harness")))
     testImplementation(testFixtures(project(":features-turns")))
     // TestPorts: a port a test must know before anything binds it, reserved below the ephemeral range.
     testImplementation(testFixtures(project(":core")))

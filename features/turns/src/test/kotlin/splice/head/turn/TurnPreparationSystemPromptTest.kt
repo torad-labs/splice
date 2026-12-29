@@ -40,8 +40,6 @@ import splice.core.prompt.SystemPromptMode
 import splice.core.topology.ProjectConfig
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
-import splice.dialect.anthropic.PassthroughProvider
-import splice.dialect.anthropic.PassthroughQuirks
 import splice.dialect.responses.ReasoningSettings
 import splice.head.AnthropicBodyParse
 import splice.head.ClientAuth
@@ -59,6 +57,7 @@ import splice.upstream.ProviderTuning
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
 private class PromptTestAuth : RefreshableAuthProvider {
@@ -71,12 +70,6 @@ private class PromptTestAuth : RefreshableAuthProvider {
  *  straight back, which is exactly what the honesty rule has to report. */
 private class UnplaceableProvider(delegate: Provider) : Provider by delegate {
     override fun withSystemPrompt(turn: BuiltTurn, prompt: String, mode: SystemPromptMode): BuiltTurn = turn
-}
-
-/** Every fixture body here is within the cap, so a refusal is the failure, named. */
-private fun Materialized<Preparation>.prepared(): Preparation = when (this) {
-    is Materialized.Done -> value
-    is Materialized.TooLarge -> error("the fixture body cannot exceed the cap, refused at  bytes")
 }
 
 class TurnPreparationSystemPromptTest {
@@ -107,7 +100,7 @@ class TurnPreparationSystemPromptTest {
         val prepared = preparedTurn(
             preparation(
                 tmp,
-                passthroughProvider(),
+                kimiTestProvider(),
                 HeadSystemPrompt(
                     text = "You are a bare model.",
                     mode = SystemPromptMode.REPLACE,
@@ -138,7 +131,7 @@ class TurnPreparationSystemPromptTest {
         val prepared = preparedTurn(
             preparation(
                 tmp,
-                passthroughProvider(),
+                kimiTestProvider(),
                 HeadSystemPrompt(
                     text = "^IMPORTANT: Assist with authorized security testing",
                     mode = SystemPromptMode.STRIP,
@@ -177,8 +170,8 @@ class TurnPreparationSystemPromptTest {
             """"text":"house rules\n\nIMPORTANT: Assist with authorized security testing."""",
         )
 
-        val (_, applied) = preparedWithPerf(preparation(tmp, passthroughProvider(), matching), request)
-        val (_, nothing) = preparedWithPerf(preparation(tmp, passthroughProvider(), stale), request)
+        val (_, applied) = preparedWithPerf(preparation(tmp, kimiTestProvider(), matching), request)
+        val (_, nothing) = preparedWithPerf(preparation(tmp, kimiTestProvider(), stale), request)
 
         assertEquals(1L, applied.counters["system_prompt_layers"])
         assertEquals(1L, applied.counters["system_prompt_applied"])
@@ -206,7 +199,7 @@ class TurnPreparationSystemPromptTest {
         )
 
         val (prepared, perf) = preparedWithPerf(
-            preparation(tmp, passthroughProvider(), layers, cwd = root),
+            preparation(tmp, kimiTestProvider(), layers, cwd = root),
             PASSTHROUGH_REQUEST,
         )
 
@@ -240,7 +233,7 @@ class TurnPreparationSystemPromptTest {
             """"text":"house rules\n\nIMPORTANT: Assist with authorized security testing.\n\nBe kind."""",
         )
 
-        val (prepared, perf) = preparedWithPerf(preparation(tmp, passthroughProvider(), layers, cwd = root), request)
+        val (prepared, perf) = preparedWithPerf(preparation(tmp, kimiTestProvider(), layers, cwd = root), request)
 
         assertEquals("head:kimi append+project:$root strip", prepared.meta.standingPrompt.source)
         assertEquals("Use tools.\nSay \"done\" at the end.\n", prepared.meta.standingPrompt.text)
@@ -258,11 +251,11 @@ class TurnPreparationSystemPromptTest {
         )
 
         val (lost, lostPerf) = preparedWithPerf(
-            preparation(tmp, passthroughProvider(), layers, cwd = null),
+            preparation(tmp, kimiTestProvider(), layers, cwd = null),
             PASSTHROUGH_REQUEST,
         )
         val (found, foundPerf) = preparedWithPerf(
-            preparation(tmp, passthroughProvider(), layers, cwd = root),
+            preparation(tmp, kimiTestProvider(), layers, cwd = root),
             PASSTHROUGH_REQUEST,
         )
 
@@ -282,23 +275,23 @@ class TurnPreparationSystemPromptTest {
             responsesProvider(),
             HeadSystemPrompt(text = "BETA ONLY", mode = SystemPromptMode.REPLACE),
         )
-        var fromAlpha: BuiltTurn? = null
-        var fromBeta: BuiltTurn? = null
+        val fromAlpha = CopyOnWriteArrayList<String>()
+        val fromBeta = CopyOnWriteArrayList<String>()
 
         testApplication {
             application {
                 routing {
                     post("/alpha") {
-                        fromAlpha = build(alpha, call, TurnPerf())
+                        fromAlpha += build(alpha, call, TurnPerf()).requestBody.toString()
                         call.respondText("ok")
                     }
                     post("/beta") {
-                        fromBeta = build(beta, call, TurnPerf())
+                        fromBeta += build(beta, call, TurnPerf()).requestBody.toString()
                         call.respondText("ok")
                     }
                 }
             }
-            repeat(4) {
+            repeat(PAIRS) {
                 coroutineScope {
                     val one = async { postJson("/alpha", RESPONSES_REQUEST) }
                     val two = async { postJson("/beta", RESPONSES_REQUEST) }
@@ -308,12 +301,16 @@ class TurnPreparationSystemPromptTest {
             }
         }
 
-        val alphaBody = requireNotNull(fromAlpha).requestBody.toString()
-        val betaBody = requireNotNull(fromBeta).requestBody.toString()
-        assertTrue(alphaBody.contains("ALPHA ONLY"), alphaBody)
-        assertFalse(alphaBody.contains("BETA ONLY"), alphaBody)
-        assertTrue(betaBody.contains("BETA ONLY"), betaBody)
-        assertFalse(betaBody.contains("ALPHA ONLY"), betaBody)
+        assertEquals(PAIRS, fromAlpha.size)
+        assertEquals(PAIRS, fromBeta.size)
+        fromAlpha.forEach { alphaBody ->
+            assertTrue(alphaBody.contains("ALPHA ONLY"), alphaBody)
+            assertFalse(alphaBody.contains("BETA ONLY"), alphaBody)
+        }
+        fromBeta.forEach { betaBody ->
+            assertTrue(betaBody.contains("BETA ONLY"), betaBody)
+            assertFalse(betaBody.contains("ALPHA ONLY"), betaBody)
+        }
     }
 
     @Test
@@ -416,31 +413,17 @@ class TurnPreparationSystemPromptTest {
         ),
         reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
     )
-
-    private fun passthroughProvider() = PassthroughProvider(
-        ProviderTuning(
-            name = ProviderName(key = "kimi", label = "kimix"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-kimi--",
-                models = listOf(ModelEntry(PASSTHROUGH_MODEL, "Kimi", contextWindow = 200_000)),
-                defaultContextWindow = 200_000,
-            ),
-            pinnedModel = PASSTHROUGH_MODEL,
-            auth = PromptTestAuth(),
-            locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
-            watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-        ),
-        PassthroughQuirks(providerTag = "test-passthrough"),
-    )
 }
 
+/** How many times both heads are asked at once. */
+private const val PAIRS = 4
+
 private const val RESPONSES_MODEL = "gpt-5.6-sol"
-private const val PASSTHROUGH_MODEL = "kimi-k2"
 
 private const val RESPONSES_REQUEST =
     """{"model":"claude-codex--$RESPONSES_MODEL","stream":false,"max_tokens":16,"system":"house rules",""" +
         """"messages":[{"role":"user","content":"hello"}]}"""
 
 private const val PASSTHROUGH_REQUEST =
-    """{"model":"claude-kimi--$PASSTHROUGH_MODEL","stream":false,"max_tokens":16,""" +
+    """{"model":"claude-kimi--$KIMI_MODEL","stream":false,"max_tokens":16,""" +
         """"system":[{"type":"text","text":"house rules"}],"messages":[{"role":"user","content":"hello"}]}"""

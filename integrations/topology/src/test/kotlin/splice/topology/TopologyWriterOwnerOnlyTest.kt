@@ -4,6 +4,7 @@
 // console edit left one more backup that nothing deleted. V4-284: the backups are splice's own, in
 // its own directory, and only those; the one a write reports is never the one the cap deletes.
 package splice.topology
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -80,6 +81,10 @@ class TopologyWriterOwnerOnlyTest {
         assertEquals("rw-------", mode(file), "splice.toml after the edit")
         assertEquals("rw-------", mode(backup), "the backup of the old bytes")
         assertEquals("rwx------", mode(backup.parent), "splice's own backups directory")
+
+        val bytes = "# caf".toByteArray() + 0xE9.toByte() + "\n".toByteArray()
+        val copy = TopologyBackup(backupDir).of(Files.write(file, bytes))
+        assertArrayEquals(bytes, Files.readAllBytes(copy), "a byte that is no UTF-8 is kept as it is")
     }
 
     @Test
@@ -162,6 +167,7 @@ class TopologyWriterOwnerOnlyTest {
         val readOnly = Files.createDirectories(tmp.resolve("readonly"))
         val target = readOnly.resolve("splice.toml")
         Files.writeString(target, FILE)
+        Files.createFile(readOnly.resolve(".splice.toml.lock"))
         val config = Files.createDirectories(tmp.resolve("config"))
         val link = Files.createSymbolicLink(config.resolve("splice.toml"), target)
         Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("r-x------"))
@@ -174,6 +180,7 @@ class TopologyWriterOwnerOnlyTest {
         }
 
         assertEquals(12, failed, "the target could not be written")
+        assertTrue(Files.isDirectory(backupDir), "each write got past its lock to the backup")
         assertEquals(emptyList<String>(), names(backupDir), "a failed write leaves no backup")
         assertEquals(listOf("splice.toml"), names(tmp.resolve("config")), "and none beside the link")
     }

@@ -219,10 +219,10 @@ internal class MoveArrival(
             }
         }.onFailure { HandledFailures.record("move_arrival.reopen", it) }.getOrNull()
 
-    /** [argv] started for [move]'s session in a new terminal [beside] another, which is its pane from here on. */
+    /** [argv] started for [move]'s session in a new terminal [beside] another, which is its pane from here on, or
+     *  closed again when it cannot be recorded. */
     private fun opened(driving: SessionDriver, move: Move, argv: List<String>, beside: SessionPane?): SessionPane =
-        driving.terminal.open(move.session, argv, move.folder, beside)
-            .also { driving.panes.remember(move.session, it) }
+        driving.openRecorded(move.session, argv, move.folder, beside)
 
     /** The bottom of the attempt's screen: the question a first-run prompt holds on is the last thing on it. A screen
      *  that could not be read says so in its place, as a team start's does (TeamStart), never as no screen at all. A

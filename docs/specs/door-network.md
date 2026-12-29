@@ -105,7 +105,12 @@ A session on one of a person's machines messages a session on another as `<peer>
 Tailscale MagicDNS short name. The share listener carries it, since it is already the one port a machine opens to its
 other machines.
 
-- **Routes.** `POST /peers/send` takes `{"from"?, "to", "text", "id"?}` and answers in the local send's shapes.
+- **Routes.** `POST /peers/send` takes `{"from"?, "to", "text", "id"?, "pid"?, "procStart"?}` and answers in the local
+  send's shapes. When an earlier send under the `id` may have arrived, the body is `{"from"?, "unconfirmed": {"to",
+  "text", "id", …}}`: the message then goes only to a session that keeps ids, also when this daemon restarted since. A
+  Splice from before Dec 29, 2026 finds no `to` in that body and answers 400, so it never delivers such a repeat as a
+  new message. The sending machine then answers 409 with what it knows of the earlier send, and never sends the
+  ordinary shape instead.
   `GET /peers` gives `name`, `displayName`, `seat`, `alive` and `transport` alone. Both answer `{"error"}` when refused.
 - **Who.** Decision 2's checks and no `Origin`, then the tailnet owner check: the source is on a tailnet range, and
   `tailscale whois --json <ip>` names an untagged node whose `UserProfile.ID` is this machine's `Self.UserID` from

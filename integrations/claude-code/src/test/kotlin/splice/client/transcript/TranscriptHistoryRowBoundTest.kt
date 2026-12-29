@@ -5,7 +5,6 @@
 // refreshes once more, over bytes that were overwritten after the last refresh read them.
 package splice.client.transcript
 
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.transcript.SessionFiles
@@ -50,19 +49,7 @@ class TranscriptHistoryRowBoundTest {
         assertListed(renamed, refresh())
     }
 
-    /** Overwrites each line of the history with a row of the same length for a session Claude Code never wrote,
-     *  keeping the file's newlines, its length and its stamp. A refresh has no reason to read these bytes again, and
-     *  one that did would list that session. */
-    private fun overwriteWhatWasRead() {
-        val file = home.resolve(HISTORY_FILE)
-        val stamp = Files.getLastModifiedTime(file)
-        val lines = Files.readString(file).split('\n').map { line ->
-            val room = line.encodeToByteArray().size - READ_AGAIN_ROW.length
-            if (room < 0) line else READ_AGAIN_ROW.dropLast(1) + " ".repeat(room) + "}"
-        }
-        Files.writeString(file, lines.joinToString("\n"))
-        Files.setLastModifiedTime(file, stamp)
-    }
+    private fun overwriteWhatWasRead() = ReadHistory(home.resolve(HISTORY_FILE)).overwrite()
 
     private fun refresh(): SessionHistoryScan {
         now += PAST_THE_CACHE_MS
@@ -89,19 +76,11 @@ class TranscriptHistoryRowBoundTest {
 
     private fun sessions(numbers: IntRange): List<SessionHistoryEntry> = numbers.map { session(it, "prompt $it", it) }
 
-    /** Compares entry by entry, so a miss names the session and does not print both lists of sixty thousand. */
-    private fun assertListed(expected: List<SessionHistoryEntry>, scan: SessionHistoryScan) {
-        assertEquals(emptyList<String>(), scan.errors)
-        assertEquals(expected.size, scan.sessions.size, "sessions listed")
-        val wrong = expected.indices.firstOrNull { expected[it] != scan.sessions[it] }
-        assertEquals(null, wrong?.let { "session $it: expected ${expected[it]}, listed ${scan.sessions[it]}" })
-    }
+    private fun assertListed(expected: List<SessionHistoryEntry>, scan: SessionHistoryScan) =
+        ExpectedSessions(expected).assertListedBy(scan)
 }
 
 private fun sessionId(number: Int): String = "3f2a9c1e-0000-4000-8000-" + number.toString().padStart(ID_DIGITS, '0')
-
-/** A row for a session Claude Code never wrote, padded with spaces before its brace to fill a line already read. */
-private const val READ_AGAIN_ROW = """{"sessionId":"read-again"}"""
 
 private const val HISTORY_FILE = "history.jsonl"
 private const val PROJECT = "/work/atlas"

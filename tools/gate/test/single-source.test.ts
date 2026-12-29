@@ -1,10 +1,12 @@
 // The single-source leg (src/lib/single-source.ts) counts the declarations of a guarded literal.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { singleSourceProblems } from "../src/lib/single-source.ts";
+import { astGrepBin } from "../src/lib/astgrep.ts";
 import { layout } from "../src/lib/repo.ts";
+import { expectBlock, hookRoot, runHookAt, writeEventAt } from "./write-hook.ts";
 
 const { repoRoot } = layout();
 
@@ -60,3 +62,19 @@ describe("a guarded literal's declarations", () => {
     expect(found[0]).toMatch(/declared 2 times \(src\/A\.kt:1, src\/B\.kt:1\)/);
   });
 });
+
+test("a scan that ends without a verdict blocks the write, not passes it as one with no declarations", () => {
+  const at = hookRoot();
+  try {
+    const probe = () => runHookAt(at, "pretooluse", writeEventAt(at, "core/src/main/kotlin/splice/core/Probe.kt", "class Probe {\n    fun endTurn(out: Writer) {\n        out.close()\n    }\n}\n"));
+    expect(probe().decision).toBeNull();
+    // The rerun of a single rule dies silently; the scan of the whole rule set answers as it does.
+    const scanner = join(at, "node_modules/.bin/ast-grep");
+    mkdirSync(dirname(scanner), { recursive: true });
+    writeFileSync(scanner, `#!/bin/sh\ncase " $* " in *" --rule "*) exit 1 ;; esac\nexec "${astGrepBin(repoRoot)}" "$@"\n`);
+    chmodSync(scanner, 0o755);
+    expect(expectBlock(probe())).toContain("HOOK POLICY INCOMPLETE");
+  } finally {
+    rmSync(at, { recursive: true, force: true });
+  }
+}, 30_000);

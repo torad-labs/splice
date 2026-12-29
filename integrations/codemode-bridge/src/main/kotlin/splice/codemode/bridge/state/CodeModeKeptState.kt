@@ -51,10 +51,7 @@ internal class CodeModeKeptState(
     fun put(written: List<CodeModeRecordSnapshot>) {
         prepare(written)
         liveBytes = liveBytesWith(written)
-        written.forEach {
-            CodeModeHeap.own(it, heap)
-            byId[it.id] = it
-        }
+        written.forEach { byId[it.id] = it }
     }
 
     /** [liveBytes] once [changed] cells replace the ones of the same id. */

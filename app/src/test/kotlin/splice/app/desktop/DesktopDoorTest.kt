@@ -35,7 +35,6 @@ import splice.core.model.ModelEntry
 import splice.core.topology.Topology
 import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
-import splice.core.wire.AutoModeReviewMarker
 import splice.desktop.DesktopDoor
 import splice.desktop.ProviderLogin
 import splice.desktop.catalog.CatalogFile
@@ -75,13 +74,13 @@ internal class DesktopDoorTest {
                 assertTrue("claude-sonnet-5" in normalSonnet.bodyAsText())
 
                 val reviewStr = """{"model":"claude-sonnet-5","max_tokens":64,""" +
-                    """"system":"${AutoModeReviewMarker.OPENING}\nCheck action.",""" +
+                    """"system":"$REVIEW_OPENING\nCheck action.",""" +
                     """"messages":[{"role":"user","content":"rm -rf tmp"}]}"""
                 assertEquals(HttpStatusCode.OK, postMsg(client, rig.token, "sess-codex", reviewStr).status)
 
                 val reviewBlocks = """{"model":"claude-sonnet-5","max_tokens":64,"system":[""" +
                     """{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.330;"},""" +
-                    """{"type":"text","text":"${AutoModeReviewMarker.OPENING} Evaluate."}""" +
+                    """{"type":"text","text":"$REVIEW_OPENING Evaluate."}""" +
                     """],"messages":[{"role":"user","content":"ls"}]}"""
                 assertEquals(HttpStatusCode.OK, postMsg(client, rig.token, "sess-codex", reviewBlocks).status)
 
@@ -121,7 +120,7 @@ internal class DesktopDoorTest {
                     postMsg(client, rig.token, "sess-mix", msgBody("claude-codex--gpt-6.2-sol")).status,
                 )
                 val review = """{"model":"claude-sonnet-5","max_tokens":64,""" +
-                    """"system":"${AutoModeReviewMarker.OPENING}",""" +
+                    """"system":"$REVIEW_OPENING",""" +
                     """"messages":[{"role":"user","content":"ls"}]}"""
                 assertEquals(HttpStatusCode.OK, postMsg(client, rig.token, "sess-mix", review).status)
                 assertEquals(HttpStatusCode.OK, postMsg(client, rig.token, "sess-mix", msgBody("haiku")).status)
@@ -232,3 +231,7 @@ internal class DesktopDoorTest {
 
     private data class Rig(val door: DesktopDoor, val token: String)
 }
+
+// The first sentence of Claude Code's auto-mode review prompt as Claude Code sends it, written out here rather than
+// read from AutoModeReviewMarker: a marker that no longer matches what the client sends has to fail these tests.
+private const val REVIEW_OPENING = "You are a security monitor for autonomous AI coding agents."

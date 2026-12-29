@@ -36,10 +36,11 @@ internal class CodeModeSinkOpens(
 /** Content written into opened blocks, whole blocks and endings, each spent against the round's byte budget. */
 internal class CodeModeSinkContent(private val core: CodeModeSinkCore) : BlockDeltas, WholeBlocks, BlockEnding {
     override suspend fun textDelta(index: WireBlockIndex, text: String) {
-        core.write(text.encodeToByteArray().size) { sink ->
+        val bytes = text.encodeToByteArray().size
+        core.write(bytes) { sink ->
             core.blocks.destination(sink, index)?.let {
                 sink.textDelta(it, text)
-                core.rememberText(text)
+                core.rememberText(text, bytes)
             }
         }
     }
@@ -69,9 +70,10 @@ internal class CodeModeSinkContent(private val core: CodeModeSinkCore) : BlockDe
     }
 
     override suspend fun addTextBlock(text: String) {
-        core.write(text.encodeToByteArray().size) {
+        val bytes = text.encodeToByteArray().size
+        core.write(bytes) {
             it.addTextBlock(text)
-            core.rememberText(text)
+            core.rememberText(text, bytes)
         }
     }
 

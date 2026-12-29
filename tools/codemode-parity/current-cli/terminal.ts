@@ -5,7 +5,7 @@ import xterm from "@xterm/headless";
 import { nativeCompletion, nativeInterruption } from "./native-events";
 import type { CliProcess, NativeCompletion, NativeHostExpectation } from "./types";
 import { fileIdentity } from "./file-identity";
-import { captureTerminalWarnings } from "./terminal-warnings";
+import { captureTerminalWarnings, clientScreen, visibleRows } from "./terminal-warnings";
 import { nativeReviewCompletion } from "./review-native-events";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error";
 
@@ -56,7 +56,7 @@ export async function runTerminal(options: TerminalOptions): Promise<{
   mkdirSync(options.directory, { recursive: true, mode: 0o700 });
   const raw = openSync(join(options.directory, "terminal.raw"), "w", 0o600);
   const events = openSync(join(options.directory, "terminal-events.jsonl"), "w", 0o600);
-  const emulator = new xterm.Terminal({ cols: 120, rows: 40, scrollback: 10000, allowProposedApi: true });
+  const emulator = new xterm.Terminal(clientScreen);
   const record = (kind: string, data: string | Uint8Array) => {
     const bytes = Buffer.from(data);
     writeSync(events, JSON.stringify({ kind, at_ms: Date.now(), raw_base64: bytes.toString("base64"), bytes: bytes.length }) + "\n");
@@ -64,7 +64,7 @@ export async function runTerminal(options: TerminalOptions): Promise<{
   let terminal: Bun.Terminal | undefined;
   emulator.onData(value => { if (terminal && !terminal.closed) { record("terminal_query_reply", value); terminal.write(value); } });
   terminal = new Bun.Terminal({
-    cols: 120, rows: 40, name: "xterm-256color",
+    cols: clientScreen.cols, rows: clientScreen.rows, name: "xterm-256color",
     data(_terminal, bytes) { writeSync(raw, bytes); record("pty_output", bytes); emulator.write(bytes); },
   });
   const environment: Record<string, string | undefined> = { ...process.env, CODEX_HOME: options.home, TERM: "xterm-256color" };
@@ -97,14 +97,15 @@ export async function runTerminal(options: TerminalOptions): Promise<{
     while (child.exitCode === null) {
       for (const pid of descendants(child.pid)) {
         if (hosts.has(pid)) continue;
-        let attestedHost: { pid: number; sha256: string } | undefined;
+        let host: { pid: number; sha256: string } | undefined;
         try {
           if (!basename(readlinkSync(`/proc/${pid}/exe`)).startsWith("codex-code-mode-host")) continue;
           observedHosts.add(pid);
-          const sha256 = createHash("sha256").update(readFileSync(`/proc/${pid}/exe`)).digest("hex");
-          if (sha256 === options.expectedHostSha256) { hosts.set(pid, sha256); attestedHost = { pid, sha256 }; }
+          host = { pid, sha256: createHash("sha256").update(readFileSync(`/proc/${pid}/exe`)).digest("hex") };
         } catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.terminal.inspect-child-exe", err); }
-        if (attestedHost) { record("native_host_attested", JSON.stringify(attestedHost)); options.onHostAttested?.(attestedHost); }
+        if (!host || options.hostExpectation.kind === "disabled") continue;
+        if (host.sha256 !== options.expectedHostSha256) throw Error("The actual client ran a native host other than the pinned one");
+        hosts.set(pid, host.sha256); record("native_host_attested", JSON.stringify(host)); options.onHostAttested?.(host);
       }
       if (options.hostExpectation.kind === "disabled" && observedHosts.size) throw Error("Controlled disabled-host case exposed a native host child");
       if (options.interruption && !completedAt) {
@@ -128,9 +129,7 @@ export async function runTerminal(options: TerminalOptions): Promise<{
             await captureTerminalWarnings({ directory: options.directory, pid: child.pid, completion,
               write: value => terminal!.write(value), record, alive: () => child!.exitCode === null,
               flush: () => new Promise<void>(resolve => emulator.write("", resolve)),
-              rows: () => { const buffer = emulator.buffer.active; return Array.from({ length: 40 }, (_, row) => {
-                const line = buffer.getLine(buffer.baseY + row); return { text: line?.translateToString(true) ?? "", wrapped: line?.isWrapped ?? false };
-              }); } });
+              rows: () => visibleRows(emulator) });
             completedAt = Date.now();
           }
           if (!options.review && child.exitCode === null && !terminal.closed) { record("exit_after_native_completion", "\x04"); terminal.write("\x04"); sentExit = true; }
@@ -149,7 +148,6 @@ export async function runTerminal(options: TerminalOptions): Promise<{
     if (options.interruption && (!interrupted || !resumed)) throw Error("The PTY did not interrupt and resume the owned native turn");
     if (options.hostExpectation.kind === "required" && !hosts.size) throw Error("The actual client did not expose a child executing the pinned native host bytes");
     await new Promise<void>(resolve => emulator.write("", resolve));
-    writeFileSync(join(options.directory, "terminal-screen.txt"), screen() + "\n", { mode: 0o600 });
     const buffer = emulator.buffer.active;
     writeFileSync(join(options.directory, "terminal-rows.json"), JSON.stringify(Array.from({ length: buffer.length }, (_, index) => {
       const line = buffer.getLine(index); return { text: line?.translateToString(true) ?? "", wrapped: line?.isWrapped ?? false };

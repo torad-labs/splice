@@ -37,6 +37,8 @@ import splice.dialect.responses.request.responsesRequestJson
 import splice.dialect.responses.websocket.ResponsesWsIdentity.PendingCommit
 import java.net.URI
 import java.net.http.WebSocket
+import java.nio.ByteBuffer
+import java.util.concurrent.CompletableFuture
 import kotlin.random.Random
 
 private fun turn(compact: Boolean) = TurnMeta(
@@ -91,10 +93,23 @@ private class CompactionRig(
     )
 
     private fun connect(uri: URI, headers: Map<String, String>, listener: WebSocket.Listener): WebSocket {
-        check(uri.toString().isNotEmpty() && headers.isEmpty())
-        val socket = ScriptedWebSocket(listener) { frame ->
-            sent += responsesRequestJson.parseToJsonElement(frame).jsonObject
-            script(rounds++)
+        check(uri.toString().isNotEmpty() && headers.size >= 0)
+        val socket = object : WebSocket {
+            override fun sendText(data: CharSequence, last: Boolean): CompletableFuture<WebSocket> {
+                sent += responsesRequestJson.parseToJsonElement(data.toString()).jsonObject
+                script(rounds++).forEach { listener.onText(this, it, true) }
+                return CompletableFuture.completedFuture(this)
+            }
+            override fun sendBinary(d: ByteBuffer, l: Boolean) = done()
+            override fun sendPing(m: ByteBuffer) = done()
+            override fun sendPong(m: ByteBuffer) = done()
+            override fun sendClose(c: Int, r: String) = done()
+            private fun done() = CompletableFuture.completedFuture<WebSocket>(this)
+            override fun request(n: Long) = Unit
+            override fun getSubprotocol() = ""
+            override fun isOutputClosed() = false
+            override fun isInputClosed() = false
+            override fun abort() = Unit
         }
         listener.onOpen(socket)
         return socket

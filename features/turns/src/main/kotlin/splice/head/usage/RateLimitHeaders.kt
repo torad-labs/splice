@@ -12,22 +12,6 @@ import splice.core.usage.RateLimitState
 import splice.core.util.JsonWire
 import splice.core.util.WallClock
 
-/**
- * Reads one response header by name from the upstream round that just completed, or null when it
- * is absent.
- *
- * A LOOKUP over an already-received response, not a request: [UsageHud.persistRateLimit] is handed
- * this so it can pull the `x-ratelimit-*` family without the hud ever seeing the response object.
- * Absent headers are the ordinary case — most upstreams send no rate-limit family at all, and the
- * whole persist is a no-op without a limit.
- */
-// V4-101 FINISHED WHAT V4-122 STARTED HERE: the typealias is gone and every call site names
-// [QuotaHeaderRead] directly. V4-122 reconciled the second declaration onto the core one and kept an
-// alias so the call sites compiled; an alias is still a second spelling, and the row that collapses
-// duplicate ROLES does not stop at making two names agree — it leaves one. The rationale is not
-// dropped with the name: it lives in QuotaHeaderRead's own KDoc, which already recorded that this
-// gateway-side shape was the same (String) -> String? role living a module away.
-
 /** Ratelimit header codec: [QuotaHeaderRead] in, [PendingRateLimit] or a parsed [RateLimitState] out. */
 internal class RateLimitHeaders(private val clock: WallClock) {
     private val usageJson = UsageJson()
@@ -41,10 +25,8 @@ internal class RateLimitHeaders(private val clock: WallClock) {
         val reset = header("x-ratelimit-reset-tokens")?.takeIf { it.isNotEmpty() }
         val payload = buildJsonObject {
             put("limit_tokens", limit)
-            // NB: JsonObjectBuilder.put returns the PREVIOUS value (null on first insert) —
-            // an elvis on it double-puts. Explicit branches only.
-            if (remaining != null) put("remaining_tokens", remaining) else put("remaining_tokens", null as String?)
-            if (reset != null) put("reset_tokens", reset) else put("reset_tokens", null as String?)
+            put("remaining_tokens", remaining)
+            put("reset_tokens", reset)
             put("updated_at", clock())
         }
         return PendingRateLimit(JsonWire.string(payload) + "\n", rateLimitStateFrom(payload))

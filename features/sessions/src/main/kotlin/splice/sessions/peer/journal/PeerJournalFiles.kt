@@ -52,10 +52,12 @@ internal class PeerJournalFiles(private val dir: Path) {
     }
 
     /** [value] as the whole content of [file], replaced atomically. */
-    fun writeNumber(file: Path, value: Long) {
+    fun writeNumber(file: Path, value: Long) = replace(file, value.toString())
+
+    fun replace(file: Path, value: String) {
         prepare()
         rejectSymlinkFile(file)
-        SecureFile.writeAtomic0600(file, value.toString())
+        SecureFile.writeAtomic0600(file, value)
     }
 
     private fun fresh(file: Path) {

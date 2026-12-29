@@ -13,10 +13,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.LaunchProfileConfig
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -24,6 +26,8 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+
+private const val MANY = 4_097
 
 class LaunchProfileBuildTest {
     @TempDir lateinit var tmp: Path
@@ -98,17 +102,7 @@ class LaunchProfileBuildTest {
 
     private fun json(path: Path): JsonObject = Json.parseToJsonElement(path.readText()).jsonObject
 
-    /** Every path under [root] (links as links), with a file's bytes and a link's target. */
-    private fun snapshot(root: Path): Map<String, String> = Files.walk(root).use { paths ->
-        paths.toList().associate { path ->
-            val what = when {
-                Files.isSymbolicLink(path) -> "link:" + Files.readSymbolicLink(path)
-                Files.isRegularFile(path) -> "file:" + path.readText() + Files.getLastModifiedTime(path)
-                else -> "dir"
-            }
-            root.relativize(path).toString() to what
-        }
-    }
+    private fun snapshot(root: Path): Map<String, String> = FolderSnapshot(root).taken()
 
     @Test
     fun `own hooks stay less every dropped word and event, and dropped plugins are written disabled`() {
@@ -208,6 +202,11 @@ class LaunchProfileBuildTest {
         build(LaunchProfileConfig(dropNames = listOf("mine")))
         assertEquals(listOf("team-skill"), names(folder.resolve("skills")))
         assertEquals(listOf("team-cmd.md"), names(folder.resolve("commands")))
+
+        // More links than any listing was read to: each one the person no longer has goes.
+        repeat(MANY) { Files.createSymbolicLink(folder.resolve("agents/gone-$it.md"), claude.resolve("agents/gone")) }
+        build(LaunchProfileConfig())
+        assertEquals(listOf("helper.md"), names(folder.resolve("agents")))
     }
 
     @Test
@@ -275,6 +274,11 @@ class LaunchProfileBuildTest {
         write(folder.resolve("settings.json"), "mine")
         assertInstanceOf(ProfileBuilt.Refused::class.java, build(LaunchProfileConfig()))
         assertEquals("mine", folder.resolve("settings.json").readText())
+
+        // A mark that holds only the profile's name is not the one splice writes.
+        write(folder.resolve(".splice-profile"), "work\n")
+        assertInstanceOf(ProfileBuilt.Refused::class.java, build(LaunchProfileConfig()))
+        assertEquals("mine", folder.resolve("settings.json").readText())
     }
 
     @Test
@@ -319,6 +323,7 @@ class LaunchProfileBuildTest {
         assertFalse(Files.exists(folder.resolve("plugins/escape")))
         val enabled = json(folder.resolve("settings.json")).getValue("enabledPlugins").jsonObject
         assertEquals(JsonPrimitive(false), enabled.getValue("kept@market"), "a plugin not installed is not enabled")
+        assertEachInstallHasItsMirror()
     }
 
     @Test
@@ -337,6 +342,34 @@ class LaunchProfileBuildTest {
         build(profile)
         val manifest = json(mirror.resolve(".claude-plugin/plugin.json"))
         assertEquals("new", manifest.getValue("description").jsonPrimitive.content, "a changed plugin is rebuilt")
+
+        // The record of the last launch's mirrors names one no longer kept, and a path that only starts in the cache.
+        val other = folder.resolve("plugins/other/mine.txt")
+        write(other, "mine")
+        val record = folder.resolve("plugins/.splice-mirrors.json")
+        val outside = folder.resolve("plugins/cache/../other").toString()
+        record.writeText(JsonObject(json(record) + (outside to JsonPrimitive("digest"))).toString())
+        build(LaunchProfileConfig())
+        assertFalse(Files.exists(mirror), "a mirror no longer kept is taken away")
+        assertEquals("mine", other.readText(), "a folder outside the cache is not")
+    }
+
+    /** One plugin version installed from two folders has a mirror of each, not two records of the first. */
+    private fun assertEachInstallHasItsMirror() {
+        write(
+            claude.resolve("plugins/installed_plugins.json"),
+            """{"version":2,"plugins":{"kept@market":[
+              {"scope":"user","installPath":"${install("kept")}","version":"1.0.0"},
+              {"scope":"project","installPath":"${install("dropped")}","version":"1.0.0"}]}}""",
+        )
+        build(LaunchProfileConfig(keepPlugins = listOf("kept")))
+        val installed = json(folder.resolve("plugins/installed_plugins.json")).getValue("plugins").jsonObject
+        val mirrors = installed.getValue("kept@market").jsonArray
+            .map { Path.of(it.jsonObject.getValue("installPath").jsonPrimitive.content) }
+        assertEquals(
+            listOf(install("kept"), install("dropped")).map { it.resolve("skills") },
+            mirrors.map { Files.readSymbolicLink(it.resolve("skills")) },
+        )
     }
 
     @Test
@@ -358,6 +391,9 @@ class LaunchProfileBuildTest {
         val outside = home.resolve("outside")
         Files.createDirectories(outside)
         val market = folder.resolve("plugins/cache/market")
+        val before = names(market)
+        assertThrows(IOException::class.java) { ProfileTree(maxEntries = 1).clear(market) }
+        assertEquals(before, names(market), "a folder past the bound is left whole, its folders counted too")
         ProfileTree().clear(market)
         Files.createSymbolicLink(market, outside)
         build(profile.copy(keepHooks = "all"))

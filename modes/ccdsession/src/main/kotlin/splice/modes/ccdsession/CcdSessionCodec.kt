@@ -5,12 +5,15 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.time.Instant
+import java.time.format.DateTimeParseException
 
 private const val F_TASK_ID = "task_id"
 private const val F_SESSION_ID = "session_id"
@@ -31,11 +34,7 @@ internal class CcdSessionCodec {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun taskJson(task: SuggestedTask): JsonObject = buildJsonObject {
-        put(F_TASK_ID, task.taskId)
-        put(F_SESSION_ID, task.sessionId)
-        put(F_TITLE, task.content.title)
-        put(F_TLDR, task.content.tldr)
-        put(F_PROMPT, task.content.prompt)
+        putAsked(this, task)
         put(F_CWD, task.content.cwd?.let(::JsonPrimitive) ?: JsonNull)
         put(F_STATE, task.state.wire)
         if (task.claim?.dismissOnRelease == true) put(F_DISMISS_ON_RELEASE, true)
@@ -93,12 +92,17 @@ internal class CcdSessionCodec {
         return GlobalIndex(sessions, map)
     }
 
+    /** What a task's row starts with, on the wire and in the store alike. */
+    private fun putAsked(row: JsonObjectBuilder, task: SuggestedTask) {
+        row.put(F_TASK_ID, task.taskId)
+        row.put(F_SESSION_ID, task.sessionId)
+        row.put(F_TITLE, task.content.title)
+        row.put(F_TLDR, task.content.tldr)
+        row.put(F_PROMPT, task.content.prompt)
+    }
+
     private fun encodeStoredTask(task: SuggestedTask): JsonObject = buildJsonObject {
-        put(F_TASK_ID, task.taskId)
-        put(F_SESSION_ID, task.sessionId)
-        put(F_TITLE, task.content.title)
-        put(F_TLDR, task.content.tldr)
-        put(F_PROMPT, task.content.prompt)
+        putAsked(this, task)
         task.content.cwd?.let { put(F_CWD, it) }
         put(F_STATE, task.state.wire)
         put(F_CREATED_AT, task.createdAt)
@@ -133,14 +137,21 @@ internal class CcdSessionCodec {
         )
     }
 
-    /** A claim an earlier build kept without its time counts from the epoch, so its task is offered again. */
+    /** A claim kept without a time that reads counts from the epoch, so its task is offered again. */
     private fun decodeClaim(obj: JsonObject): TaskClaim? = JsonScalars.str(obj, F_CLAIMED_BY)?.let { surface ->
         TaskClaim(
             surface,
-            JsonScalars.str(obj, F_CLAIMED_AT)?.let(Instant::parse) ?: Instant.EPOCH,
+            JsonScalars.str(obj, F_CLAIMED_AT)?.let(::claimedAt) ?: Instant.EPOCH,
             id = JsonScalars.str(obj, F_CLAIM_ID).orEmpty(),
             dismissOnRelease = obj[F_DISMISS_ON_RELEASE] == JsonPrimitive(true),
         )
+    }
+
+    private fun claimedAt(kept: String): Instant? = try {
+        Instant.parse(kept)
+    } catch (failure: DateTimeParseException) {
+        HandledFailures.record("modes.ccdsession.claimedAt", failure)
+        null
     }
 
     private fun decodeChapters(array: JsonArray?): List<ChapterMark> = array.orEmpty().mapNotNull { elem ->

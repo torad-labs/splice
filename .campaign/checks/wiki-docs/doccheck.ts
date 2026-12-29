@@ -100,11 +100,25 @@ function trackedMatching(needle: string): string[] {
 
 // --- code masking -----------------------------------------------------------
 
-function fenceMarker(line: string): { char: string; len: number; info: string } | null {
+interface FenceMarker {
+  char: string;
+  len: number;
+  info: string;
+}
+
+function fenceMarker(line: string): FenceMarker | null {
   const matched = /^( {0,3})(`+|~+)(.*)$/.exec(line);
   const run = matched?.[2];
   if (!matched || !run || run.length < 3) return null;
   return { char: run.charAt(0), len: run.length, info: matched[3] ?? "" };
+}
+
+/** The fence open after [line], given the one open before it. */
+function fenceAfter(open: FenceMarker | null, line: string): FenceMarker | null {
+  const marker = fenceMarker(line);
+  if (!open) return marker && !(marker.char === "`" && marker.info.includes("`")) ? marker : null;
+  const closes = marker?.char === open.char && marker.len >= open.len && marker.info.trim() === "";
+  return closes ? null : open;
 }
 
 /** 1 = inside a fenced block or an inline code span. Length matches `text`. */
@@ -112,24 +126,11 @@ export function maskCode(text: string): Uint8Array {
   const mask = new Uint8Array(text.length);
   const lines = text.split("\n");
   let offset = 0;
-  let inFence = false;
-  let fenceChar = "";
-  let fenceLen = 0;
+  let fence: FenceMarker | null = null;
   for (const line of lines) {
-    const marker = fenceMarker(line);
-    if (!inFence) {
-      if (marker && !(marker.char === "`" && marker.info.includes("`"))) {
-        inFence = true;
-        fenceChar = marker.char;
-        fenceLen = marker.len;
-        mask.fill(1, offset, offset + line.length);
-      }
-    } else {
-      mask.fill(1, offset, offset + line.length);
-      if (marker && marker.char === fenceChar && marker.len >= fenceLen && marker.info.trim() === "") {
-        inFence = false;
-      }
-    }
+    const next = fenceAfter(fence, line);
+    if (fence || next) mask.fill(1, offset, offset + line.length);
+    fence = next;
     offset += line.length + 1;
   }
 
@@ -414,7 +415,7 @@ function stripQuery(path: string): string {
 /** Repo-relative path, or null when the target leaves the worktree. */
 function resolveRel(fromRel: string, urlPath: string): string | null {
   const decoded = decodeSafe(stripQuery(urlPath)).trim();
-  if (decoded === "") return dirname(fromRel) === "." ? fromRel : dirname(fromRel);
+  if (decoded === "") return fromRel;
   const rel = decoded.startsWith("/")
     ? normalize(decoded.replace(/^\/+/, ""))
     : normalize(pjoin(dirname(fromRel), decoded));
@@ -608,21 +609,11 @@ function checkReadme(): string[] {
 }
 
 function hasTomlFence(text: string): boolean {
-  let inFence = false;
-  let fenceChar = "";
-  let fenceLen = 0;
+  let fence: FenceMarker | null = null;
   for (const line of linesOf(text)) {
-    const marker = fenceMarker(line);
-    if (!inFence) {
-      if (marker && !(marker.char === "`" && marker.info.includes("`"))) {
-        inFence = true;
-        fenceChar = marker.char;
-        fenceLen = marker.len;
-        if (marker.char === "`" && /^toml\b/.test(marker.info.trim())) return true;
-      }
-    } else if (marker && marker.char === fenceChar && marker.len >= fenceLen && marker.info.trim() === "") {
-      inFence = false;
-    }
+    const next = fenceAfter(fence, line);
+    if (!fence && next?.char === "`" && /^toml\b/.test(next.info.trim())) return true;
+    fence = next;
   }
   return false;
 }
@@ -801,7 +792,7 @@ function checkDisclaimers(): string[] {
   const typeSource = readText(typePath);
   const types = typeSource === null ? null : vocabularyFrom(typeSource);
   if (types === null) {
-    problems.push(`${typePath ?? "conventional.ts"}: no usable TYPES assignment — refusing to pass`);
+    problems.push(`${typePath}: no usable TYPES assignment — refusing to pass`);
     return problems;
   }
   const pattern = conventionalRunPattern(types);

@@ -1,14 +1,68 @@
 package splice.dialect.responses.websocket
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.parse.AnthropicParse
+import splice.core.turn.ReasoningDisplay
+import splice.dialect.responses.ResponsesLiteQuirks
+import splice.dialect.responses.ResponsesQuirks
+import splice.dialect.responses.reasoning.InjectPriorReasoning
+import splice.dialect.responses.reasoning.RequestEncryptedReasoning
+import splice.dialect.responses.request.BuildOptions
+import splice.dialect.responses.request.ModelIds
+import splice.dialect.responses.request.ReasoningHandoff
+import splice.dialect.responses.request.RequestedReasoning
+import splice.dialect.responses.request.ResponsesRequestBuilder
+import splice.dialect.responses.request.responsesRequestJson
 import splice.dialect.responses.websocket.ResponsesWsIdentity.PendingCommit
-import splice.dialect.responses.websocket.WsConversation.CALL_2_EVIDENCE
-import splice.dialect.responses.websocket.WsConversation.GEN
-import splice.dialect.responses.websocket.WsConversation.KEY
-import splice.dialect.responses.websocket.WsConversation.build
-import splice.dialect.responses.websocket.WsConversation.convo
+
+private val CODEX = ResponsesQuirks(providerTag = "claudex", lite = ResponsesLiteQuirks())
+private const val KEY = "conv-1"
+private const val GEN = 7L
+private val SERVER_CALL_2: JsonObject = responsesRequestJson.parseToJsonElement(
+    """{"type":"function_call","call_id":"call_2","name":"read","arguments":"{\"p\":\"2\"}"}""",
+).jsonObject
+private val CALL_2_EVIDENCE = WsServerEvidence(
+    calls = mapOf("call_2" to SERVER_CALL_2),
+    reasoning = mapOf("rs_env-call_2" to "env-call_2"),
+)
+
+private fun opts() = BuildOptions(
+    compact = false,
+    models = ModelIds(original = "claude-codex--gpt-5.6-sol", upstream = "gpt-5.6-sol"),
+    reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.TEXT),
+    handoff = ReasoningHandoff(
+        replay = InjectPriorReasoning(false),
+        includeEncrypted = RequestEncryptedReasoning(true),
+        decode = { data ->
+            buildJsonObject {
+                put("type", JsonPrimitive("reasoning"))
+                put("id", JsonPrimitive("rs_$data"))
+                put("encrypted_content", JsonPrimitive(data))
+            }
+        },
+        lookup = { id -> listOf("env-$id") },
+    ),
+)
+
+private fun build(json: String): JsonObject = AnthropicParse.parseAnthropicBody(json).let {
+    ResponsesRequestBuilder(CODEX).build(it.typed, it.raw, opts()).req
+}
+
+private fun convo(rounds: Int): String {
+    val msgs = mutableListOf("""{"role":"user","content":"start"}""")
+    for (i in 1..rounds) {
+        msgs += """{"role":"assistant","content":[{"type":"tool_use","id":"call_$i","name":"read","input":{"p":""" +
+            """"$i"}}]}"""
+        msgs += """{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_$i","content":"out$i"}]}"""
+    }
+    return """{"model":"m","messages":[${msgs.joinToString(",")}]}"""
+}
 
 class ResponsesWsSessionPrefillTest {
     /** Clearing during a round must fence off its late terminal commit. */

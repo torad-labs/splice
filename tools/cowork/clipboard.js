@@ -1,6 +1,8 @@
 // Run by gjs -m. Lends the GNOME clipboard to a paste and gives it back in every format it had. A clipboard lives in
 // the program that owns it, so after giving it back this stays to serve it until something else is copied.
-// stdin: one JSON line each, {"text": "..."} or {"back": true}. stdout: "ok" for each. Closing stdin gives it back too.
+// stdin: one JSON line each, {"text": "..."} or {"back": true}. stdout: "ok" for each, or for a text that was not offered
+// "unread" where a format of his copy could not be kept, "taken" where he copied something else since. Closing stdin
+// gives it back too. With the argument "replace", what of his copy can not be kept is discarded.
 import Gio from "gi://Gio";
 import GioUnix from "gi://GioUnix";
 import GLib from "gi://GLib";
@@ -50,7 +52,9 @@ function offer(formats) {
 /** One format of what he copied; undefined when its program doesn't hand it over in time. */
 function read(type) {
   return new Promise(resolve => {
-    const [, fds] = call("SelectionRead", new GLib.Variant("(s)", [type]));
+    let fds;
+    // Its program can be gone, or offer what it doesn't have.
+    try { [, fds] = call("SelectionRead", new GLib.Variant("(s)", [type])); } catch { return resolve(undefined); }
     const stop = new Gio.Cancellable();
     const timer = GLib.timeout_add(0, 3000, () => { stop.cancel(); return GLib.SOURCE_REMOVE; });
     const all = Gio.MemoryOutputStream.new_resizable();
@@ -61,12 +65,15 @@ function read(type) {
   });
 }
 
+/** Keeps every format of what he copied, or none: what can't be kept can't be given back, unless he said to discard it. */
 async function keep() {
-  kept = new Map();
+  const all = new Map();
   for (const type of offered) {
     const bytes = await read(type);
-    if (bytes) kept.set(type, bytes);
+    if (bytes) all.set(type, bytes);
+    else if (ARGV[0] !== "replace") return;
   }
+  kept = all;
 }
 
 function giveBack() {
@@ -97,7 +104,18 @@ function next() {
       }
       offer(serving);
     } else {
+      // Something else was copied after an earlier piece: that stays.
+      if (kept && !mine) {
+        print("taken");
+        next();
+        return;
+      }
       if (!kept) await keep();
+      if (!kept) {
+        print("unread");
+        next();
+        return;
+      }
       const bytes = new GLib.Bytes(new TextEncoder().encode(text));
       offer(new Map(TEXT.map(type => [type, bytes])));
     }

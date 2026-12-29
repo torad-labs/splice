@@ -2,7 +2,7 @@
 // from the import graph, so a change to one gate source file runs the test files that import it (directly or through
 // others) and not the whole suite. Anything the graph cannot place, such as a config file, a fixture or a non-TypeScript
 // path under the directory, keeps the whole directory: the selection narrows only when it can prove the narrowing. So
-// does a file outside the directory that the leg names as its own input and that is no TypeScript: a test reads such a
+// does a file outside the directory that the leg names as its own input and that is no .ts file: a test reads such a
 // file from the disk (the secret-scan allowlist), and no import says which test. Until Nov 21, 2026 such a change ran
 // no test at all, so a push that changed the allowlist passed here and failed its test in CI.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -31,13 +31,14 @@ function tsFiles(root: string, dir: string): string[] {
   return out;
 }
 
-/** The repo-relative file each relative import in [file] names. */
+/** The repo-relative file each relative import in [file] names, whether or not it still exists: a file that imports a deleted
+ *  one is what the deletion breaks. An import without an extension names a .ts file. */
 function importsOf(root: string, file: string): string[] {
   const text = readFileSync(join(root, file), "utf8");
   const found: string[] = [];
   for (const match of text.matchAll(IMPORT)) {
     const target = normalize(join(dirname(file), match[1] ?? ""));
-    if (existsSync(join(root, target)) && statSync(join(root, target)).isFile()) found.push(target);
+    found.push(target, `${target}.ts`);
   }
   return found;
 }
@@ -50,11 +51,10 @@ export function narrowBunTest(root: string, leg: Leg, changed: readonly string[]
   const [dir, ...rest] = args.filter((arg) => !arg.startsWith("--"));
   if (bun !== "bun" || test !== "test" || dir === undefined || rest.length > 0 || !dir.startsWith("tools/")) return leg;
   const underDir = (path: string): boolean => path === dir || path.startsWith(`${dir}/`);
-  const tracked = changed.filter((path) => (leg.inputs ?? []).length === 0 || underDir(path) || path.endsWith(".ts") || path.endsWith(".tsx"));
-  // A path the import graph cannot speak for keeps the whole directory: one under it that is no TypeScript, and one
-  // anywhere that the leg names as an input and that is no TypeScript, which a test can only have read from the disk.
+  // A path the import graph cannot speak for keeps the whole directory: one under it that is no .ts file, and one
+  // anywhere that the leg names as an input and that is no .ts file, which the graph does not hold.
   const named = (leg.inputs ?? []).filter((pattern) => !isMatchAll(pattern));
-  const readFromDisk = (path: string): boolean => !/\.tsx?$/.test(path) && matchesAny(named, path);
+  const readFromDisk = (path: string): boolean => !path.endsWith(".ts") && matchesAny(named, path);
   if (changed.some((path) => (underDir(path) && !path.endsWith(".ts")) || readFromDisk(path))) return leg;
 
   const files = tsFiles(root, "tools");
@@ -63,7 +63,7 @@ export function narrowBunTest(root: string, leg: Leg, changed: readonly string[]
     for (const target of importsOf(root, file)) importedBy.set(target, [...(importedBy.get(target) ?? []), file]);
   }
   const reached = new Set<string>();
-  const queue = tracked.filter((path) => path.endsWith(".ts"));
+  const queue = changed.filter((path) => path.endsWith(".ts"));
   while (queue.length > 0) {
     const next = queue.pop() as string;
     if (reached.has(next)) continue;

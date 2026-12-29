@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -38,12 +39,15 @@ class CompactionReplayTest {
     fun `the key is the session and the upstream bytes - no session, no key`() {
         assertNull(replay.key(null, "{}"))
         assertNull(replay.key(" ", "{}"))
+        // The SHA-256 of these seven bytes, taken outside splice: the key also names files an earlier build wrote.
+        val digest = "015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862"
+        assertEquals("s:$digest", replay.key("s", """{"a":1}"""))
         assertEquals(replay.key("s", """{"a":1}"""), replay.key("s", """{"a":1}"""))
         assertNotEquals(replay.key("s", """{"a":1}"""), replay.key("s", """{"a":2}"""))
         assertNotEquals(replay.key("s", "{}"), replay.key("t", "{}"))
         // A recorded pre-tail hash outranks the upstream bytes: a tail that resolved differently on
         // the retry (project found late, file edited) still finds the first attempt (review 2026-09-14).
-        val pre = replay.bodyHash("""{"client":1}""")
+        val pre = "f577ab34be2e44c143337daf7a58cf8a2f7d1ec14013378c7dd6f9ad93f0642b" // sha256 of {"client":1}
         assertEquals(replay.key("s", "tail A", pre), replay.key("s", "tail B", pre))
         assertNotEquals(replay.key("s", "tail A", pre), replay.key("s", "tail A"))
     }
@@ -84,7 +88,8 @@ class CompactionReplayTest {
     fun `a borrowed tree identity matches the exact legacy bytes`() {
         val bytes = """{"quote\\\"":[1,2,1E2,true,false,{},[]],"text":"café 🧪"}"""
         val tree = Json.parseToJsonElement(bytes).jsonObject
-        assertEquals(replay.bodyHash(bytes), replay.bodyHash(tree))
+        // sha256sum of the UTF-8 bytes above.
+        assertEquals("379973aea5ab07d322e568eba5173c6d6a1b3339ae89ba5d9697e776b826c35d", replay.bodyHash(tree))
         assertEquals(replay.key("synthetic", bytes), replay.key("synthetic", tree))
         assertNull(replay.key(null, tree))
         assertNull(replay.key(" ", tree))
@@ -123,7 +128,7 @@ class CompactionReplayTest {
         val files = mutableMapOf<String, KeptAnswer>()
 
         override fun save(key: String, generation: String, frames: List<String>) {
-            files[key] = KeptAnswer(generation, frames)
+            files[key] = KeptAnswer(generation, frames, ageMs = 0L)
         }
 
         override fun load(key: String): KeptAnswer? = files[key]
@@ -157,6 +162,8 @@ class CompactionReplayTest {
 
         assertEquals(newer.frames(), store.load(key)?.frames, "the older delivery spent a file that is not its own")
         val found = checkNotNull(withStore.lookup(key)) { "the retry of the newer compaction finds its answer" }
+        assertNotSame(newer, found, "memory had let the newer answer go: this one was read back")
+        assertEquals(newer.frames(), found.frames())
         assertEquals(newer.generation, found.generation, "that answer is the newer one, read back from its file")
         withStore.consumed(key, newer)
         assertNull(store.load(key), "the owner's delivery spends its file")

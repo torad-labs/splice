@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.HandledFailures
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -77,11 +78,21 @@ class WrapGuardTest {
     @Test
     fun `a bin directory that does not exist yet is retried on the tick, never fatal`(@TempDir home: Path) {
         val rig = WrapRig(home).also { it.linkCmdToReal() }
+        assertTrue(rig.head.wrap() is WrapResult.Ok)
         val missing = home.resolve("no-bin-yet")
         val guard = WrapGuard(rig.head, missing, { lines += it }, tickSeconds = 1)
         guard.use {
             it.start()
-            assertTrue(waitFor { lines.any { line -> "cannot watch $missing" in line } }, "no line named it: $lines")
+            val refusals = { lines.count { line -> "cannot watch $missing" in line } }
+            assertTrue(waitFor { refusals() >= 2 }, "the watch is tried again on the tick: $lines")
+
+            Files.createDirectories(missing)
+            // a tick already under way may still find it missing; every later one watches it
+            val before = refusals()
+            CountDownLatch(1).await(TICKS_AFTER, TimeUnit.SECONDS)
+            assertTrue(refusals() <= before + 1, "the folder that appeared is watched: $lines")
+            rig.update("2.1.295")
+            assertTrue(waitFor { wrapped(rig) }, "the guard still runs: $lines")
         }
     }
 
@@ -120,4 +131,5 @@ class WrapGuardTest {
 private const val TICK_SECONDS = 30L
 private const val EVENT_WAIT_SECONDS = 10L
 private const val SETTLE_SECONDS = 2L
+private const val TICKS_AFTER = 4L
 private const val POLL_MS = 50L

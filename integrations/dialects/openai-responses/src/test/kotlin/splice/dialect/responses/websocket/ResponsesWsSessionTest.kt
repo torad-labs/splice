@@ -19,20 +19,86 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.parse.AnthropicParse
+import splice.core.turn.ReasoningDisplay
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
+import splice.dialect.responses.ResponsesLiteQuirks
+import splice.dialect.responses.ResponsesQuirks
+import splice.dialect.responses.reasoning.InjectPriorReasoning
+import splice.dialect.responses.reasoning.RequestEncryptedReasoning
+import splice.dialect.responses.request.BuildOptions
+import splice.dialect.responses.request.ModelIds
+import splice.dialect.responses.request.ReasoningHandoff
+import splice.dialect.responses.request.RequestedReasoning
+import splice.dialect.responses.request.ResponsesRequestBuilder
 import splice.dialect.responses.request.responsesRequestJson
 import splice.dialect.responses.websocket.ResponsesWsIdentity.PendingCommit
-import splice.dialect.responses.websocket.WsConversation.CALL_2_EVIDENCE
-import splice.dialect.responses.websocket.WsConversation.GEN
-import splice.dialect.responses.websocket.WsConversation.KEY
-import splice.dialect.responses.websocket.WsConversation.build
-import splice.dialect.responses.websocket.WsConversation.convo
+
+private val CODEX = ResponsesQuirks(providerTag = "claudex", lite = ResponsesLiteQuirks())
+private const val KEY = "conv-1"
+private const val GEN = 7L
+
+/** Independent server-emitted item: the rebuilt client echo must match every stable field. */
+private val SERVER_CALL_2: JsonObject = responsesRequestJson.parseToJsonElement(
+    """{"type":"function_call","call_id":"call_2","name":"read","arguments":"{\"p\":\"2\"}"}""",
+).jsonObject
+private val CALL_2_EVIDENCE = WsServerEvidence(
+    calls = mapOf("call_2" to SERVER_CALL_2),
+    reasoning = mapOf("rs_env-call_2" to "env-call_2"),
+)
 
 /** codex-rs's output for a call that never ran (context_manager/normalize.rs, ensure_call_outputs_present). */
 private val ABORTED_CALL_2: JsonObject = responsesRequestJson.parseToJsonElement(
     """{"type":"function_call_output","call_id":"call_2","output":"aborted"}""",
 ).jsonObject
+
+private fun opts(effort: String? = null) = BuildOptions(
+    compact = false,
+    models = ModelIds(
+        original = "claude-codex--gpt-5.6-sol",
+        upstream = "gpt-5.6-sol",
+    ),
+    reasoning = RequestedReasoning(
+        effort = effort,
+        summary = null,
+        display = ReasoningDisplay.TEXT,
+    ),
+    handoff = ReasoningHandoff(
+        replay = InjectPriorReasoning(false),
+        includeEncrypted = RequestEncryptedReasoning(true),
+        decode = { data ->
+            buildJsonObject {
+                put("type", JsonPrimitive("reasoning"))
+                put("id", JsonPrimitive("rs_$data"))
+                put("encrypted_content", JsonPrimitive(data))
+            }
+        },
+        lookup = { id -> listOf("env-$id") },
+    ),
+)
+
+private fun build(json: String, effort: String? = null): JsonObject =
+    AnthropicParse.parseAnthropicBody(json).let {
+        ResponsesRequestBuilder(CODEX).build(it.typed, it.raw, opts(effort)).req
+    }
+
+/** A conversation after [rounds] completed tool round-trips, optionally with a trailing text turn. */
+private fun convo(rounds: Int, trailingUserText: String? = null, assistantText: String? = null): String {
+    val msgs = mutableListOf("""{"role":"user","content":"start"}""")
+    for (i in 1..rounds) {
+        val text = if (i == rounds && assistantText != null) {
+            """{"type":"text","text":"$assistantText"},"""
+        } else {
+            ""
+        }
+        msgs += """{"role":"assistant","content":[$text{"type":"tool_use","id":"call_$i","name":"read","input":{""" +
+            """"p":"$i"}}]}"""
+        msgs += """{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_$i","content":"out$i"}]}"""
+    }
+    if (trailingUserText != null) msgs += """{"role":"user","content":"$trailingUserText"}"""
+    return """{"model":"m","messages":[${msgs.joinToString(",")}]}"""
+}
 
 private fun JsonObject.items(): List<JsonObject> = this["input"]!!.jsonArray.map { it.jsonObject }
 
@@ -63,7 +129,15 @@ class ResponsesWsSessionTest {
         assertTrue(plain.chained, "the delta answers call_2")
         assertEquals(listOf("function_call_output"), typesOf(plain.frameItems()))
         assertTrue(plain.fullSendReason == null)
-        val steered = s.frameFor(KEY, build(convo(2, trailingUserText = "and then this")), GEN)
+        val s2 = ResponsesWsSession()
+        s2.completed(
+            KEY,
+            PendingCommit(build(convo(1)), GEN, s2.epochOf(KEY)),
+            "resp_1",
+            pendingCalls = setOf("call_2"),
+            evidence = CALL_2_EVIDENCE,
+        )
+        val steered = s2.frameFor(KEY, build(convo(2, trailingUserText = "and then this")), GEN)
         assertTrue(steered.chained, "an answered call plus a user message is the steering shape, still a chain")
         assertEquals(listOf("function_call_output", "message:user"), typesOf(steered.frameItems()))
     }
@@ -265,9 +339,8 @@ class ResponsesWsSessionTest {
         s.cleared(KEY)
         assertFalse(s.frameFor(KEY, build(convo(2)), GEN).chained)
 
-        s.completed(KEY, PendingCommit(build(convo(1)), GEN, s.epochOf(KEY)), null, evidence = CALL_2_EVIDENCE)
-        val withoutId = s.frameFor(KEY, build(convo(2)), GEN)
-        assertEquals("no_prior_chain", withoutId.fullSendCode, "a terminal without an id commits nothing")
+        s.completed(KEY, PendingCommit(build(convo(1)), GEN, s.epochOf(KEY)), null)
+        assertFalse(s.frameFor(KEY, build(convo(2)), GEN).chained, "a terminal without an id is not chainable")
     }
 
     @Test

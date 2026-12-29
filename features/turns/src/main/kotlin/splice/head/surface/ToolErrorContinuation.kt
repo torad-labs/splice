@@ -12,6 +12,10 @@ import splice.upstream.RoundBody
 internal class ToolErrorContinuation(private val inputs: TurnInputs) {
     private val appended = mutableListOf<JsonObject>()
 
+    /** The request the last correction built. Any other body but the turn's first carries history, such as a search
+     *  result or a re-anchor, that a rebuild from the asked request would drop. */
+    private var corrected: JsonObject? = null
+
     fun next(body: RoundBody, denied: Collection<DeniedTool>): RoundBody? {
         val sent = (body as? RoundBody.Tree)?.element as? JsonObject ?: return null
         val exchange = exchange(denied) ?: return null
@@ -19,15 +23,17 @@ internal class ToolErrorContinuation(private val inputs: TurnInputs) {
     }
 
     private fun append(sent: JsonObject, exchange: List<JsonObject>): RoundBody? {
-        val rebuild = inputs.rebuild
-        val replaced = rebuild != null && appended.isEmpty() && sent !== inputs.built.requestBody
-        if (replaced) return null
-        val original = rebuild?.asked ?: sent
-        val history = original["messages"] as? JsonArray ?: return null
-        if (rebuild != null) appended += exchange
-        val messages = JsonArray(history + if (rebuild == null) exchange else appended)
-        val request = JsonObject(original + ("messages" to messages))
-        return RoundBody.Tree(rebuild?.built(request, inputs.built)?.requestBody ?: request)
+        val rebuild = inputs.rebuild ?: return extended(sent, exchange)?.let { RoundBody.Tree(it) }
+        if (sent !== inputs.built.requestBody && sent !== corrected) return null
+        val request = extended(rebuild.asked, appended + exchange) ?: return null
+        appended += exchange
+        return RoundBody.Tree(rebuild.built(request, inputs.built).requestBody.also { corrected = it })
+    }
+
+    /** [request] with [more] after its messages; null where it has none. */
+    private fun extended(request: JsonObject, more: List<JsonObject>): JsonObject? {
+        val history = request["messages"] as? JsonArray ?: return null
+        return JsonObject(request + ("messages" to JsonArray(history + more)))
     }
 
     private fun exchange(denied: Collection<DeniedTool>): List<JsonObject>? {

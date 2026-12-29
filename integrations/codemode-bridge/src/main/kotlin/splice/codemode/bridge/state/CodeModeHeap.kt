@@ -99,7 +99,7 @@ internal enum class CodeModeWeight {
         record.results.entries.sumOf { (id, result) ->
             text(id) + text(result.output) + result.media.orEmpty().sumOf(::json) +
                 clientOutputDigest(result.clientOutputDigest) + (result.payload?.let(::json) ?: 0L)
-        } + text(record.output.orEmpty()) + text(record.error.orEmpty()) +
+        } + text(record.output.orEmpty()) + text(record.completionError.orEmpty()) + text(record.error.orEmpty()) +
         record.nativeSegments.sumOf(::segment) + record.continuity.sumOf(::json) +
         record.continuityReplay.sumOf(::segment) + record.nativeAfterExec.orEmpty().sumOf(::json) +
         record.issued.sumOf(::issued) + anchors(record.replayAnchors) +

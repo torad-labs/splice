@@ -25,12 +25,6 @@ class InstallCommandTest {
     // configPath away from the redirected home. Every command call pins env to nothing.
     private val noEnv: (String) -> String? = { null }
 
-    private fun withHome(home: Path, block: () -> Unit) {
-        UserHome.within(home) {
-            block()
-        }
-    }
-
     private fun seedTopology(home: Path) {
         val cfg = home.resolve(".config").resolve("splice")
         Files.createDirectories(cfg)
@@ -63,12 +57,12 @@ class InstallCommandTest {
         // the shared launch shim the symlinks point at
         val share = home.resolve(".local").resolve("share").resolve("splice")
         Files.createDirectories(share)
-        share.resolve("splice-launch").writeString("#!/usr/bin/env bash\n")
+        writeProgram(share.resolve("splice-launch"))
     }
 
     @Test
     fun `a dangling name is kept in a backup and replaced automatically`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             seedTopology(home)
             val bin = Files.createDirectories(home.resolve(".local/bin"))
             val gone = home.resolve("old-launcher")
@@ -84,7 +78,7 @@ class InstallCommandTest {
 
     @Test
     fun `uninstall restores the native program unless told to keep the wrap`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             seedTopology(home)
             val bin = Files.createDirectories(home.resolve(".local/bin"))
             val binary = Files.writeString(home.resolve("real-claude"), "#!/bin/sh\n")
@@ -106,7 +100,7 @@ class InstallCommandTest {
 
     @Test
     fun `install links each head command to the shared shim`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             seedTopology(home)
             installCommand().install("--all", env = noEnv)
             val bin = home.resolve(".local").resolve("bin")
@@ -120,7 +114,7 @@ class InstallCommandTest {
 
     @Test
     fun `install keeps a real file unless its name is given to replace`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             seedTopology(home)
             installCommand().install("claudex", env = noEnv)
             installCommand().install("claudex", env = noEnv) // re-run: replaces the symlink, no error
@@ -140,7 +134,7 @@ class InstallCommandTest {
 
     @Test
     fun `install links free names before asking about a real file`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             seedTopology(home)
             val bin = home.resolve(".local").resolve("bin")
             Files.createDirectories(bin)
@@ -157,7 +151,7 @@ class InstallCommandTest {
 
     @Test
     fun `install refuses to create dangling wrappers when the shared shim is missing`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             seedTopology(home)
             Files.delete(shimPath(home))
 
@@ -169,14 +163,15 @@ class InstallCommandTest {
 
     @Test
     fun `uninstall removes the links`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             seedTopology(home)
             installCommand().install("--all", env = noEnv)
+            val links = listOf("claudex", "grok", "splice").map(home.resolve(".local").resolve("bin")::resolve)
+            assertTrue(links.all { it.readSymbolicLink() == shimPath(home) })
+
             installCommand().uninstall("--all", env = noEnv)
-            val bin = home.resolve(".local").resolve("bin")
-            assertFalse(Files.exists(bin.resolve("claudex"), NOFOLLOW_LINKS))
-            assertFalse(Files.exists(bin.resolve("grok"), NOFOLLOW_LINKS))
-            assertFalse(Files.exists(bin.resolve("splice"), NOFOLLOW_LINKS))
+
+            links.forEach { assertFalse(Files.exists(it, NOFOLLOW_LINKS), "$it") }
         }
     }
 
@@ -205,7 +200,7 @@ class InstallCommandTest {
 
     @Test
     fun `uninstall never removes Claude Code's own claude`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             val claude = seedClaudeHead(home)
             val real = claude.readSymbolicLink()
             installCommand().uninstall("--all", env = noEnv)
@@ -217,7 +212,7 @@ class InstallCommandTest {
 
     @Test
     fun `installing the claude head refuses while claude is not wrapped`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             val claude = seedClaudeHead(home)
             val real = claude.readSymbolicLink()
             val result = installCommand().install("claude", env = noEnv)
@@ -237,14 +232,14 @@ class InstallCommandTest {
 
     @Test
     fun `installedShimVersion returns null when no shim is installed`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             assertNull(InstallShim().installedShimVersion(env = noEnv))
         }
     }
 
     @Test
     fun `installedShimVersion extracts the marker of the POSIX sh shim`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             writeShim(home, "#!/bin/sh\nSPLICE_GATEWAY_VERSION=\"0.4.0\"\nSPLICE_SHIM_VERSION=\"shim-19\"\n")
             assertEquals("shim-19", InstallShim().installedShimVersion(env = noEnv))
         }
@@ -252,7 +247,7 @@ class InstallCommandTest {
 
     @Test
     fun `shimStalenessWarning is null when the marker matches SHIM_VERSION`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             writeShim(home, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"$SHIM_VERSION\";\n")
             assertNull(InstallShim().shimStalenessWarning(env = noEnv))
         }
@@ -265,12 +260,12 @@ class InstallCommandTest {
 
     @Test
     fun `shimStalenessWarning warns when the marker is stale or missing`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             writeShim(home, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"shim-0\";\n")
             val stale = InstallShim().shimStalenessWarning(env = noEnv)
             assertTrue(stale != null && stale.contains("STALE") && refreshedByReinstall(stale), stale)
         }
-        withHome(home) {
+        UserHome.within(home) {
             writeShim(home, "#!/usr/bin/env bash\necho no marker here\n")
             val missing = InstallShim().shimStalenessWarning(env = noEnv)
             assertTrue(missing != null && missing.contains("STALE") && refreshedByReinstall(missing), missing)
@@ -278,14 +273,48 @@ class InstallCommandTest {
     }
 }
 
-/** The verbs as app wires them — stdout for progress, stderr for refusals — so capture() reads both. */
-
 /** The sentence of a refused install; fails the test when the install was anything else. */
 private fun refusal(result: InstallResult): String = (result as InstallResult.Refused).sentence
 
+/** The verbs as app wires them: stdout for progress, stderr for refusals. */
 private fun installCommand() = InstallCommand(stdout, TerminalOutput(System.err::println))
 
 private val stdout = TerminalOutput(::println)
+
+/** A topology whose single head carries [command] as its wrapper name. */
+private fun seedWithCommand(home: Path, command: String) {
+    val cfg = home.resolve(".config").resolve("splice")
+    Files.createDirectories(cfg)
+    Files.writeString(
+        cfg.resolve("splice.toml"),
+        """
+        [daemon]
+        control_port = 3096
+
+        [providers.codex]
+        dialect = "openai-responses"
+        base_url = "https://x"
+        auth = { kind = "chatgpt-oauth" }
+
+        [heads.claudex]
+        provider = "codex"
+        port = 3099
+        discovery_prefix = "claude-codex--"
+        pinned_model = "gpt-5.6-sol"
+
+        [heads.claudex.claude]
+        command = "$command"
+        """.trimIndent(),
+    )
+    val share = home.resolve(".local").resolve("share").resolve("splice")
+    Files.createDirectories(share)
+    writeProgram(share.resolve("splice-launch"))
+}
+
+private fun writeProgram(path: Path) {
+    path.writeString("#!/usr/bin/env bash\n")
+    path.toFile().setExecutable(true)
+}
 
 private fun Path.writeString(s: String) {
     Files.writeString(this, s)
@@ -299,17 +328,11 @@ class InstallLinkerClaimTest {
 
     private val noEnv: (String) -> String? = { null }
 
-    private fun withHome(home: java.nio.file.Path, block: () -> Unit) {
-        UserHome.within(home) {
-            block()
-        }
-    }
-
     @Test
-    fun `a foreign file appearing between check and claim wins`(@TempDir home: Path) = withHome(home) {
+    fun `a foreign file appearing between check and claim wins`(@TempDir home: Path) = UserHome.within<Unit>(home) {
         val share = home.resolve(".local").resolve("share").resolve("splice")
         Files.createDirectories(share)
-        share.resolve("splice-launch").writeString("#!/usr/bin/env bash\n")
+        writeProgram(share.resolve("splice-launch"))
         val link = home.resolve(".local").resolve("bin").resolve("splice")
         val foreign = "#!/bin/sh # operator wrapper - must survive\n"
         val interleaving = WrapperClaim { l, target ->
@@ -324,10 +347,12 @@ class InstallLinkerClaimTest {
     }
 
     @Test
-    fun `an existing foreign wrapper symlink is refused without replacing it`(@TempDir home: Path) = withHome(home) {
+    fun `an existing foreign wrapper symlink is refused without replacing it`(
+        @TempDir home: Path,
+    ) = UserHome.within<Unit>(home) {
         val share = home.resolve(".local").resolve("share").resolve("splice")
         Files.createDirectories(share)
-        share.resolve("splice-launch").writeString("#!/usr/bin/env bash\n")
+        writeProgram(share.resolve("splice-launch"))
         val bin = home.resolve(".local").resolve("bin")
         Files.createDirectories(bin)
         val foreign = home.resolve("other-checkout/splice-launch")
@@ -341,10 +366,12 @@ class InstallLinkerClaimTest {
     }
 
     @Test
-    fun `a failed claim on an absent wrapper refuses cleanly without em-dash`(@TempDir home: Path) = withHome(home) {
+    fun `a failed claim on an absent wrapper refuses cleanly without em-dash`(
+        @TempDir home: Path,
+    ) = UserHome.within<Unit>(home) {
         val share = home.resolve(".local").resolve("share").resolve("splice")
         Files.createDirectories(share)
-        share.resolve("splice-launch").writeString("#!/usr/bin/env bash\n")
+        writeProgram(share.resolve("splice-launch"))
         val bin = home.resolve(".local").resolve("bin")
         Files.createDirectories(bin)
         val failing = WrapperClaim { _, _ -> throw java.io.IOException("disk full") }
@@ -398,52 +425,20 @@ class InstallShimPresenceTest {
     }
 }
 
-// DR-101: `uninstall --all` with a topology it cannot read must never silently shrink to the
-// self-link — pre-fix the fallback was listOfNotNull("--all"), so head wrappers stayed installed
-// while the command exited 0 saying nothing. Corrupt config: refuse loudly, nonzero. Genuinely
-// ABSENT config (NoSuchFileException — the positive absence evidence): self-link only, but SAID.
+// `uninstall` reads the links in the bin folder, so a topology it cannot read keeps none of them installed.
 class UninstallUnreadableTopologyTest {
 
     private val noEnv: (String) -> String? = { null }
 
-    private fun withHome(home: Path, block: () -> Unit) {
-        UserHome.within(home) {
-            block()
-        }
-    }
-
     private fun seedInstalled(home: Path) {
-        val cfg = home.resolve(".config").resolve("splice")
-        Files.createDirectories(cfg)
-        cfg.resolve("splice.toml").writeString(
-            """
-            [daemon]
-            control_port = 3096
-
-            [providers.codex]
-            dialect = "openai-responses"
-            base_url = "https://x"
-            auth = { kind = "chatgpt-oauth" }
-
-            [heads.claudex]
-            provider = "codex"
-            port = 3099
-            discovery_prefix = "claude-codex--"
-            pinned_model = "gpt-5.6-sol"
-
-            [heads.claudex.claude]
-            command = "claudex"
-            """.trimIndent(),
-        )
-        val share = home.resolve(".local").resolve("share").resolve("splice")
-        Files.createDirectories(share)
-        share.resolve("splice-launch").writeString("#!/usr/bin/env bash\n")
-        installCommand().install("--all", env = noEnv)
+        seedWithCommand(home, "claudex")
+        assertTrue(installCommand().install("--all", env = noEnv) is InstallResult.Linked)
+        listOf("claudex", "splice").forEach { assertTrue(installCommand().runsShim(it, noEnv), it) }
     }
 
     @Test
     fun `uninstall finds owned links with corrupt topology`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             seedInstalled(home)
             home.resolve(".config/splice/splice.toml").writeString("[heads.claudex\nnot toml at all")
             assertTrue(installCommand().uninstall("--all", env = noEnv))
@@ -464,45 +459,9 @@ class InstallContainmentTest {
 
     private val noEnv: (String) -> String? = { null }
 
-    private fun withHome(home: Path, block: () -> Unit) {
-        UserHome.within(home) {
-            block()
-        }
-    }
-
-    /** A topology whose single head carries [command] as its wrapper name. */
-    private fun seedWithCommand(home: Path, command: String) {
-        val cfg = home.resolve(".config").resolve("splice")
-        Files.createDirectories(cfg)
-        Files.writeString(
-            cfg.resolve("splice.toml"),
-            """
-            [daemon]
-            control_port = 3096
-
-            [providers.codex]
-            dialect = "openai-responses"
-            base_url = "https://x"
-            auth = { kind = "chatgpt-oauth" }
-
-            [heads.claudex]
-            provider = "codex"
-            port = 3099
-            discovery_prefix = "claude-codex--"
-            pinned_model = "gpt-5.6-sol"
-
-            [heads.claudex.claude]
-            command = "$command"
-            """.trimIndent(),
-        )
-        val share = home.resolve(".local").resolve("share").resolve("splice")
-        Files.createDirectories(share)
-        Files.writeString(share.resolve("splice-launch"), "#!/usr/bin/env bash\n")
-    }
-
     @Test
     fun `an absolute wrapper command is refused, creating nothing`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             val target = home.resolve("absolute-escape")
             seedWithCommand(home, target.toString())
             installCommand().install("--all", env = noEnv)
@@ -514,7 +473,7 @@ class InstallContainmentTest {
 
     @Test
     fun `uninstall refuses an escaping arg and leaves the outside link alone`(@TempDir home: Path) {
-        withHome(home) {
+        UserHome.within(home) {
             // No topology at all, which is the path that hands the operator's string through
             // verbatim (DR-101: the operator named the link, the topology only disambiguates).
             val bin = home.resolve(".local").resolve("bin")

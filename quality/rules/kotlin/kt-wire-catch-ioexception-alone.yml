@@ -28,14 +28,6 @@
 #     example). There is no `catch_block` in that form, so it satisfies this rule by construction
 #     rather than by exemption; the compliant-twin case in the rule-test pins that.
 #
-# THE CENSUS (measured 2026-09-17, features/turns/src/main/**/wire/**): 2 catch blocks total in
-# scope, 2 RED:
-#   features/turns/src/main/kotlin/splice/head/wire/ClientChannel.kt:112  per-frame write
-#   features/turns/src/main/kotlin/splice/head/wire/ClientChannel.kt:214  keepalive ping
-# The denominator is every IOException catch the parser finds in `wire/` — not a file list — and it
-# is 2, so this census is complete BY CONSTRUCTION rather than by inspection: every catch in scope
-# is accounted for and both are red.
-#
 # SCOPE IS `wire/`, DELIBERATELY. The law is about the CLIENT socket, and `wire/` is the package
 # that owns it. An IOException catch elsewhere (a file read, an upstream POST) has a different
 # second shape or none, and widening this rule to all of :features-turns would flag correct code — the
@@ -60,8 +52,9 @@ files:
   - "build-logic/src/main/**/*.kts"
 rule:
   all:
+    # the arm's own declared type, a direct child, never text or a nested catch in its body
     - kind: catch_block
-      regex: ':\s*(java\.io\.)?IOException\b'
+      has: {kind: user_type, regex: '^(java\.io\.)?IOException$'}
     # a SIBLING catch on the same try. `inside` stops at the immediate parent try_expression, so an
     # IllegalStateException arm on an OUTER try cannot vouch for an inner unpaired catch.
     - not:
@@ -69,4 +62,4 @@ rule:
           kind: try_expression
           has:
             kind: catch_block
-            regex: ':\s*(kotlin\.)?IllegalStateException\b'
+            has: {kind: user_type, regex: '^(kotlin\.)?IllegalStateException$'}

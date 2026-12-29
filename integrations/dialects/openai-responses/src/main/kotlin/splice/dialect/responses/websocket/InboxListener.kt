@@ -79,9 +79,9 @@ internal class InboxListener(
     }
 
     /** The late frame's event type when it arrived whole, "fragment" when it did not, "unparseable" when it is not JSON,
-     *  and "?" when it carries no short protocol word. An `error` event also names its error's type, code and status,
-     *  the words that say whether it belongs to the round that ended or to the socket (56 late `error` frames in 9 hours
-     *  on Oct 12, each costing a socket, and the line could not say which error they were). Never the message. */
+     *  and "?" when it carries no short protocol word. An `error` event also names its error's type, code and status, the words that say whether it
+     *  belongs to the round that ended or to the socket (56 late `error` frames in 9 hours on Oct 12, each costing a
+     *  socket, and the line could not say which error they were). Never the message. */
     private fun lateType(data: CharSequence, last: Boolean): String =
         if (!last || assembly.isNotEmpty()) {
             "fragment"
@@ -134,6 +134,7 @@ internal class InboxListener(
     }
 
     private fun poisonFragmentAssembly() {
+        if (poisoned) return
         poisoned = true
         onAnomaly()
     }
@@ -212,6 +213,7 @@ internal class InboxListener(
 }
 
 private val wsJson = Json {
+    ignoreUnknownKeys = true
     isLenient = true
 }
 

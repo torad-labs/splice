@@ -12,6 +12,7 @@ import org.junit.jupiter.api.assertThrows
 import splice.core.util.LogSink
 import java.io.IOException
 import java.net.http.WebSocket
+import java.nio.ByteBuffer
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -23,19 +24,39 @@ class WsPeerCloseTest {
         private val status: Int,
         private val reason: String,
         private val close: Boolean,
-    ) : InertWebSocket() {
+    ) : WebSocket {
         lateinit var listener: WebSocket.Listener
 
         override fun sendText(data: CharSequence, last: Boolean): CompletableFuture<WebSocket> {
             events.forEach { listener.onText(this, it, true) }
             if (close) listener.onClose(this, status, reason)
-            return done()
+            return CompletableFuture.completedFuture(this)
         }
 
         /** The peer ends a socket that sits idle in the pool, between rounds. */
         fun closeIdle() {
             listener.onClose(this, status, reason)
         }
+
+        override fun sendBinary(data: ByteBuffer, last: Boolean): CompletableFuture<WebSocket> = done()
+
+        override fun sendPing(message: ByteBuffer): CompletableFuture<WebSocket> = done()
+
+        override fun sendPong(message: ByteBuffer): CompletableFuture<WebSocket> = done()
+
+        override fun sendClose(statusCode: Int, reason: String): CompletableFuture<WebSocket> = done()
+
+        override fun request(n: Long) = Unit
+
+        override fun getSubprotocol(): String = ""
+
+        override fun isOutputClosed(): Boolean = false
+
+        override fun isInputClosed(): Boolean = false
+
+        override fun abort() = Unit
+
+        private fun done(): CompletableFuture<WebSocket> = CompletableFuture.completedFuture(this)
     }
 
     private val lines = CopyOnWriteArrayList<String>()

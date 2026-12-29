@@ -20,8 +20,11 @@ const ROOT_KIND: Readonly<Record<string, string>> = {
 
 /** ast-grep takes one thread per core unless told otherwise, so a few scans at once took every core
  *  of a machine others were using. A scan reads a few thousand files; four threads keep it to seconds.
- *  Every `scan` passes this; `ast-grep test` has no such flag. */
+ *  Every `scan` of the tree passes this; `ast-grep test` has no such flag. */
 export const SCAN_THREADS: readonly string[] = ["--threads", "4"];
+
+/** A scan of the few files a commit stages or an edit proposes: one thread reads them as fast. */
+export const FEW_FILES_THREADS: readonly string[] = ["--threads", "1"];
 
 /** npm puts node_modules/.bin first on PATH; `npm run gate:rules` therefore prefers the pinned CLI. */
 export function astGrepBin(repoRoot: string): string {

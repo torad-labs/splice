@@ -1,9 +1,10 @@
 // PORT-OF: WsUpstream.kt @ 81ff23c — invariants: kill() poisons via abort() not sendClose() (an
-// abnormal end must never block behind a graceful handshake), and the inbox is read only with
-// receiveCatching() (see its doc), so its closure can never escape past round()'s SSE-fallback null.
+// abnormal end must never block behind a graceful handshake), and receiveCatching() returns inbox
+// closure as a VALUE (see the method doc) so it can never escape past round()'s SSE-fallback null.
 package splice.dialect.responses.websocket
 
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
@@ -16,10 +17,6 @@ import java.util.concurrent.atomic.AtomicLong
  *  older generation must full-send (the server's per-connection context died with the socket). */
 public class WsConnection internal constructor(
     internal val socket: WebSocket,
-    /** This socket's events. Read it with receiveCatching(), which returns the closure as a VALUE: receive() signals it
-     *  by THROWING ClosedReceiveChannelException, a RuntimeException outside what runCatchingCancellable holds, so a
-     *  server closing before it answered threw straight out of round() and the client saw an error where SSE would
-     *  have served the turn (adversarial review of WS-1, 2026-07-31). */
     internal val inbox: Channel<JsonObject>,
     public val generation: Long,
     private val log: LogSink,
@@ -71,4 +68,16 @@ public class WsConnection internal constructor(
             inbox.close()
         }
     }
+
+    /** Receive one event, or null when the inbox is CLOSED.
+     *
+     *  Why this exists (adversarial review of WS-1, 2026-07-31): `receive()` signals closure by
+     *  THROWING ClosedReceiveChannelException, which extends NoSuchElementException -> RuntimeException
+     *  and is therefore outside runCatchingCancellable's {IOException, SerializationException,
+     *  IllegalArgumentException} (core/util/Cancellables.kt). A server closing cleanly before
+     *  answering threw straight out of round(), past withTimeoutOrNull, so the caller never received
+     *  the `null` the whole SSE-fallback design depends on — a NEVER-BELOW-STATUS-QUO violation that
+     *  surfaced as a client-visible error where SSE would have served the turn.
+     *  receiveCatching() returns the closure as a VALUE, so it cannot escape. */
+    internal suspend fun receiveCatching(): ChannelResult<JsonObject> = inbox.receiveCatching()
 }

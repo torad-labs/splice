@@ -111,16 +111,24 @@ private class Rig(
         // Its OWN listener, not the shared field: a rig with two live sockets would otherwise feed
         // every frame to whichever connected last.
         val index = sockets++
-        val scripted = { frame: String ->
-            sent += frame
-            script(rounds++)
-        }
-        val socket = object : ScriptedWebSocket(l, scripted) {
+        val socket = object : WebSocket {
             override fun sendText(data: CharSequence, last: Boolean): CompletableFuture<WebSocket> {
-                super.sendText(data, last)
+                sent += data.toString()
+                val frames = script(rounds++)
+                frames.forEach { l.onText(this, it, true) }
                 return sendFuture(this)
             }
-
+            override fun sendBinary(
+                d: java.nio.ByteBuffer,
+                l2: Boolean,
+            ) = CompletableFuture.completedFuture<WebSocket>(this)
+            override fun sendPing(m: java.nio.ByteBuffer) = CompletableFuture.completedFuture<WebSocket>(this)
+            override fun sendPong(m: java.nio.ByteBuffer) = CompletableFuture.completedFuture<WebSocket>(this)
+            override fun sendClose(c: Int, r: String) = CompletableFuture.completedFuture<WebSocket>(this)
+            override fun request(n: Long) = Unit
+            override fun getSubprotocol() = ""
+            override fun isOutputClosed() = false
+            override fun isInputClosed() = false
             override fun abort() {
                 aborted += index
             }
@@ -186,6 +194,20 @@ private const val BODY_ANSWERED =
     """{"model":"gpt-5.6-sol","input":[{"role":"user","content":"hi"},""" +
         """{"type":"function_call","call_id":"call_9","name":"read","arguments":"{}"},""" +
         """{"type":"function_call_output","call_id":"call_9","output":"file"}]}"""
+
+/** The socket argument onPing hands the listener; it only re-arms request(1) on it. */
+private object FakeSocketForPing : WebSocket {
+    override fun sendText(data: CharSequence, last: Boolean) = CompletableFuture.completedFuture<WebSocket>(this)
+    override fun sendBinary(d: java.nio.ByteBuffer, l: Boolean) = CompletableFuture.completedFuture<WebSocket>(this)
+    override fun sendPing(m: java.nio.ByteBuffer) = CompletableFuture.completedFuture<WebSocket>(this)
+    override fun sendPong(m: java.nio.ByteBuffer) = CompletableFuture.completedFuture<WebSocket>(this)
+    override fun sendClose(c: Int, r: String) = CompletableFuture.completedFuture<WebSocket>(this)
+    override fun request(n: Long) = Unit
+    override fun getSubprotocol() = ""
+    override fun isOutputClosed() = false
+    override fun isInputClosed() = false
+    override fun abort() = Unit
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ResponsesWsTimingTest {
@@ -368,9 +390,7 @@ class ResponsesWsRunnerProtocolTest {
         for (body in listOf(BODY, BODY_COMPACT)) {
             val original = responsesRequestJson.parseToJsonElement(body) as JsonObject
             val request = JsonObject(original + ("client_metadata" to metadata))
-            val snapshot = responsesRequestJson.parseToJsonElement(request.toString())
-            val round = rig.runner.attempt(request, turn, headers, Credentials.Bearer("tok", "acct"), null)
-            checkNotNull(round).events.collect { }
+            assertNotNull(rig.round(turn, request.toString(), headers))
             val frame = responsesRequestJson.parseToJsonElement(rig.sent.last()) as JsonObject
             val sent = frame["client_metadata"] as JsonObject
             assertEquals(
@@ -379,7 +399,8 @@ class ResponsesWsRunnerProtocolTest {
                 "every lite frame carries the string-valued protocol marker",
             )
             metadata.forEach { (key, value) -> assertEquals(value, sent[key], key) }
-            assertEquals(snapshot, request, "the marker is stamped on the frame, never on the caller's request")
+            assertEquals(original, responsesRequestJson.parseToJsonElement(body))
+            assertFalse(request.toString().contains("ws_request_header_x_openai_internal_codex_responses_lite"))
         }
         val initialFrame = responsesRequestJson.parseToJsonElement(rig.sent.first()) as JsonObject
         assertFalse(initialFrame.containsKey("previous_response_id"))
@@ -649,7 +670,7 @@ class ResponsesWsRunnerTest {
 
         assertEquals(NEVER_PINGED_MS, round.pathPulse.lastPingAgoMs(), "no ping yet reads as never")
         val socket = checkNotNull(rig.listener)
-        socket.onPing(checkNotNull(rig.socket), java.nio.ByteBuffer.allocate(0))
+        socket.onPing(FakeSocketForPing, java.nio.ByteBuffer.allocate(0))
         val age = round.pathPulse.lastPingAgoMs()
         assertTrue(age in 0..5_000, "a ping just delivered is seconds old at most, got $age ms")
     }

@@ -17,8 +17,8 @@ public class PeerAttachNames {
     private val multiDash = Regex("-+")
 
     public fun build(prefix: String, suffix: String): String {
-        val cleanPrefix = sanitize(prefix).trim('-').trimStart { !it.isLetter() }.ifEmpty { DEFAULT_ATTACH_PREFIX }
-        val cleanSuffix = sanitize(suffix).trim('-')
+        val cleanPrefix = sanitize(prefix).trimStart { !it.isLetter() }.ifEmpty { DEFAULT_ATTACH_PREFIX }
+        val cleanSuffix = sanitize(suffix)
         val combined = if (cleanSuffix.isEmpty()) cleanPrefix else "$cleanPrefix-$cleanSuffix"
         val trimmed = combined.take(MAX_ATTACH_NAME_LEN).trimEnd('-')
         return if (pattern.matches(trimmed)) trimmed else "$DEFAULT_ATTACH_PREFIX-${ProcessHandle.current().pid()}"

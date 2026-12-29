@@ -18,20 +18,21 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.api.ControlAudit
-import splice.app.control.mount.ControlGuard
 import splice.app.control.peer.PeersMount
-import splice.core.config.Knob
-import splice.core.failure.HeadVoice
+import splice.app.control.peerGuardFor
 import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.Utf8Digest
+import splice.desktop.steer.DeliveredSteer
 import splice.desktop.steer.DesktopDeliveryTiming
 import splice.desktop.steer.DesktopPeerDirectDelivery
 import splice.desktop.steer.DesktopSteer
@@ -39,8 +40,6 @@ import splice.desktop.steer.RecoveredReceiptFactory
 import splice.desktop.steer.SignedSteerPaths
 import splice.desktop.steer.SignedSteerVerifier
 import splice.desktop.steer.SteerDelivery
-import splice.head.admission.AdmissionErrorBody
-import splice.http.ingress.HeapIngress
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerLabel
 import splice.sessions.peer.store.PeerOutbox
@@ -57,6 +56,7 @@ import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerSelfRoutes
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.ReceiptOutcome
 import splice.sessions.peercontrol.RunningHelper
 import splice.sessions.peerhost.PeerMailbox
 import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
@@ -66,7 +66,6 @@ import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.upstream.memory.JvmHeap
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -93,7 +92,10 @@ class DesktopPeerDirectDeliveryTest {
         fx.writeJournal(1L, "first", "Worker #1", "Same words", address, sender)
         fx.writeJournal(2L, "second", "Worker #1", "Same words", address, sender)
         val receipts = CopyOnWriteArrayList<Triple<String, DeliveryStatus, String?>>()
-        fun receipt(id: String) = DesktopPeerReceipt { status, detail -> receipts += Triple(id, status, detail) }
+        fun receipt(id: String) = DesktopPeerReceipt { status, detail ->
+            receipts += Triple(id, status, detail)
+            ReceiptOutcome.SENT
+        }
         val first = DesktopPeerDirectDelivery(steer = { null }, mail = { fx.mailbox }, log = LogSink {})
         first.use {
             first.deliver(fx.dpPeer, "first", sender, "Same words", receipt("first"))
@@ -160,8 +162,11 @@ class DesktopPeerDirectDeliveryTest {
         delivery.use {
             coroutineScope {
                 val poll = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
-                while (!steer.isListening(fx.cliId)) yield()
-                val receipt = DesktopPeerReceipt { status, _ -> held.complete(status) }
+                steer.awaitWaiting(fx.cliId, poll)
+                val receipt = DesktopPeerReceipt { status, _ ->
+                    held.complete(status)
+                    ReceiptOutcome.SENT
+                }
                 delivery.deliver(fx.dpPeer, "newer", "worker", "newer", receipt)
                 assertEquals(DeliveryStatus.HELD, withTimeout(5_000L) { held.await() })
                 steer.markIdle(fx.cliId)
@@ -192,7 +197,10 @@ class DesktopPeerDirectDeliveryTest {
                 "msg-arch",
                 "eli",
                 "Chat archived",
-                DesktopPeerReceipt { status, detail -> receipts += status to detail },
+                DesktopPeerReceipt { status, detail ->
+                    receipts += status to detail
+                    ReceiptOutcome.SENT
+                },
             )
             // The terminal receipt goes first; the cursor is the last durable step.
             withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) < 1L) yield() }
@@ -212,7 +220,10 @@ class DesktopPeerDirectDeliveryTest {
         val steer = desktopSteer(fx, nowMs)
         val receipts = CopyOnWriteArrayList<Pair<String, DeliveryStatus>>()
         val onReceipt: (String) -> DesktopPeerReceipt = { id ->
-            DesktopPeerReceipt { status, _ -> receipts += id to status }
+            DesktopPeerReceipt { status, _ ->
+                receipts += id to status
+                ReceiptOutcome.SENT
+            }
         }
         val delivery = DesktopPeerDirectDelivery(
             steer = { steer },
@@ -224,7 +235,7 @@ class DesktopPeerDirectDeliveryTest {
         try {
             val handed = coroutineScope {
                 val poll = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
-                while (!steer.isListening(fx.cliId)) yield()
+                steer.awaitWaiting(fx.cliId, poll)
                 delivery.deliver(fx.dpPeer, "msg-dead-1", "eli", "First before crash", onReceipt("msg-dead-1"))
                 delivery.deliver(fx.dpPeer, "msg-dead-2", "eli", "Second after crash", onReceipt("msg-dead-2"))
                 withTimeout(5_000L) { poll.await() }
@@ -257,10 +268,10 @@ class DesktopPeerDirectDeliveryTest {
         val oldId = "peer-" + Utf8Digest().of("${fx.dpPeer}\u0000msg-dup").take(32)
         coroutineScope {
             val poll = async { steerBefore.takeNext(fx.cliId, timeoutMs = 5_000L) }
-            while (!steerBefore.isListening(fx.cliId)) yield()
+            steerBefore.awaitWaiting(fx.cliId, poll)
             // The original daemon handed off the untagged envelope, not the display title.
             steerBefore.submitPeer(fx.dpPeer, oldId, "Message from the session $sender:\n\nSame words")
-            assertEquals(oldId, poll.await()?.id)
+            assertEquals(oldId, withTimeout(5_000L) { poll.await() }?.id)
         }
 
         val queued = buildJsonObject {
@@ -288,7 +299,10 @@ class DesktopPeerDirectDeliveryTest {
             store = fx.store,
             receiptFor = RecoveredReceiptFactory { _, id, _, _ ->
                 if (helperReady.get()) {
-                    DesktopPeerReceipt { status, _ -> receipts += id to status }
+                    DesktopPeerReceipt { status, _ ->
+                        receipts += id to status
+                        ReceiptOutcome.SENT
+                    }
                 } else {
                     waitingForHelper.complete(Unit)
                     null
@@ -373,20 +387,97 @@ class DesktopPeerDirectDeliveryTest {
         }
     }
 
+    @Test
+    fun `a writer that asks as its receipt arrives reads delivered for a message that entered the turn`() =
+        statusAsTheReceiptArrives("entered") { _, steer, handed ->
+            steer.recordReceipt(handed.id, SteerDelivery.ENTERED)
+        }
+
+    @Test
+    fun `a writer that asks as its receipt arrives reads delivered for a command only the audit saw start`() =
+        statusAsTheReceiptArrives("audited") { fx, _, handed ->
+            val command = buildJsonObject {
+                put("type", "queued_command")
+                put("source_uuid", "u1")
+                put("origin", buildJsonObject { put("kind", "plugin"); put("name", "splice-steer") })
+                put("prompt", handed.text)
+            }
+            val started = """{"type":"command_lifecycle","state":"started","command_uuid":"u1",""" +
+                """"timestamp":"2026-01-01T12:34:56Z"}"""
+            Files.writeString(fx.auditFile, """{"type":"attachment","attachment":$command}""" + "\n$started\n")
+        }
+
+    /** The writer asks for the status of its send while its `delivered` receipt is being handled, which is before the
+     *  chat's read cursor moves. [start] is how the message's command is seen to start. */
+    private fun statusAsTheReceiptArrives(
+        tag: String,
+        start: (DesktopMailFixture, DesktopSteer, DeliveredSteer) -> Unit,
+    ) = testApplication {
+        val fx = peerFixture(tag)
+        val sender = "worker-5"
+        val registered = fx.store.register(PeerRequest(sender, fx.root.toString(), listOf("*")), emptySet())
+        val key = Files.readString((registered as PeerRegistration.Registered).keyFile).trim()
+        val principal = checkNotNull(fx.store.principal("Bearer $key"))
+        fx.writeJournal(1L, "wake-1", "Worker #5", "hello", senderId = sender)
+        val dir = Files.createDirectories(fx.stateDir.resolve("peers/$sender"))
+        val target = """{"name":"${fx.dpPeer}"}"""
+        val sent = """{"at":1,"id":"wake-1","to":$target,"bytes":5,"outcome":"submitted"}"""
+        Files.writeString(dir.resolve("outbox.jsonl"), "$sent\n")
+        val steer = desktopSteer(fx, AtomicLong(10_000L))
+        val delivery = DesktopPeerDirectDelivery(
+            steer = { steer },
+            mail = { fx.mailbox },
+            log = LogSink {},
+            store = fx.store,
+            timing = fastTiming,
+        )
+        val sessions = SessionRegistry(dir, RouteOfPid { SessionRoute.Unknown })
+        val services = PeerServiceSource { PeerServices(mail = fx.mailbox) }
+        val self = PeerSelfRoutes(
+            PeerParts(fx.store, sessions, null, services, LogSink {}, desktopDelivery = delivery),
+        )
+        application { routing { get("/api/peers/self/sent/{msgId}") { self.sent(call, principal) } } }
+        val asked = CompletableDeferred<Pair<Long, String>>()
+        val receipt = DesktopPeerReceipt { status, _ ->
+            if (status == DeliveryStatus.DELIVERED) {
+                val row = """{"seq":1,"kind":"receipt","origMsgId":"wake-1","at":2,"status":"delivered"}"""
+                Files.writeString(dir.resolve("journal.jsonl"), "$row\n")
+                val answer = client.get("/api/peers/self/sent/wake-1").bodyAsText()
+                asked.complete(fx.mailbox.readCursor(fx.dpPeer) to answer)
+            }
+            ReceiptOutcome.SENT
+        }
+        delivery.use {
+            val handed = coroutineScope {
+                val poll = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
+                steer.awaitWaiting(fx.cliId, poll)
+                delivery.deliver(fx.dpPeer, "wake-1", sender, "hello", receipt)
+                withTimeout(5_000L) { checkNotNull(poll.await()) }
+            }
+            start(fx, steer, handed)
+
+            val (cursor, answer) = withTimeout(5_000L) { asked.await() }
+            assertEquals(0L, cursor, "the receipt goes before the cursor moves")
+            val status = JsonScalars.str(Json.parseToJsonElement(answer).jsonObject, "status")
+            assertEquals("delivered", status, answer)
+        }
+    }
+
     private fun lifecycle(id: String, state: String = "started") =
         """{"type":"command_lifecycle","command_uuid":"$id","state":"$state"}""" + "\n"
 
     @Test
     fun `unknown steer needs a matching start otherwise stays unread`() = testApplication {
         val fx = peerFixture("unknown-once")
-        val project = Files.createDirectories(fx.auditFile.parent.resolve(".claude/projects/fixture"))
-        val transcript = Files.createFile(project.resolve("${fx.cliId}.jsonl"))
         fx.writeJournal(1L, "msg-unk-audit", "eli", "Landed before stop")
         fx.writeJournal(2L, "msg-unk-wake", "eli", "Lost on stop")
         val steer = desktopSteer(fx, AtomicLong(10_000L))
         val receipts = CopyOnWriteArrayList<Pair<String, DeliveryStatus>>()
         val onReceipt: (String) -> DesktopPeerReceipt = { id ->
-            DesktopPeerReceipt { status, _ -> receipts += id to status }
+            DesktopPeerReceipt { status, _ ->
+                receipts += id to status
+                ReceiptOutcome.SENT
+            }
         }
         val delivery = DesktopPeerDirectDelivery(
             steer = { steer },
@@ -399,7 +490,7 @@ class DesktopPeerDirectDeliveryTest {
             // Case A: UNKNOWN receipt, but message lands in audit.jsonl -> delivered without wake.
             val handed1 = coroutineScope {
                 val poll1 = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
-                while (!steer.isListening(fx.cliId)) yield()
+                steer.awaitWaiting(fx.cliId, poll1)
                 delivery.deliver(fx.dpPeer, "msg-unk-audit", "eli", "Landed before stop", onReceipt("msg-unk-audit"))
                 withTimeout(5_000L) { checkNotNull(poll1.await()) }
             }
@@ -409,6 +500,9 @@ class DesktopPeerDirectDeliveryTest {
                 put("origin", buildJsonObject { put("kind", "plugin"); put("name", "splice-steer") })
                 put("prompt", handed1.text)
             }
+            // A new chat's first transcript appears only after the message was handed to it.
+            val project = Files.createDirectories(fx.auditFile.parent.resolve(".claude/projects/fixture"))
+            val transcript = project.resolve("${fx.cliId}.jsonl")
             Files.writeString(transcript, """{"type":"attachment","uuid":"other","attachment":$attachment}""" + "\n")
             Files.writeString(fx.auditFile, lifecycle("other"))
             steer.recordReceipt(handed1.id, SteerDelivery.UNKNOWN)
@@ -421,7 +515,7 @@ class DesktopPeerDirectDeliveryTest {
             // Case B: a replay without a matching start is not proof.
             val handed2 = coroutineScope {
                 val poll2 = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
-                while (!steer.isListening(fx.cliId)) yield()
+                steer.awaitWaiting(fx.cliId, poll2)
                 delivery.deliver(fx.dpPeer, "msg-unk-wake", "eli", "Lost on stop", onReceipt("msg-unk-wake"))
                 withTimeout(5_000L) { checkNotNull(poll2.await()) }
             }
@@ -613,18 +707,7 @@ class DesktopProjectDiscoveryTest {
         val delivery = DesktopProjectDelivery { peer, _, _, text, _ -> delivered += peer to text }
         val parts = PeerParts(store, registry, outbox, PeerServiceSource { services }, log, desktopDelivery = delivery)
         val key = MgmtKey(StatePaths(baseOverride = root.resolve("control")))
-        val guard = ControlGuard(
-            key,
-            ControlAudit(log),
-            log,
-            HeapIngress(
-                JvmHeap.budget,
-                { Knob.MAX_REQUEST_BYTES.count().toInt() },
-                AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-                readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-            ),
-            peers = store,
-        )
+        val guard = peerGuardFor(key, log, store)
         val discovery = DesktopProjectChatDiscovery(
             EnvReader { k -> if (k == "XDG_CONFIG_HOME") xdg.toString() else null },
             log,

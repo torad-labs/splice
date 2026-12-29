@@ -4,9 +4,10 @@ package splice.dialect.responses.websocket
 
 /** The operator-facing key form. The connection key deliberately concatenates the CHAIN key
  *  (the client's session id + conversation identity — raw client-derived text) with the header
- *  digest, and six log sites here once interpolated it verbatim into daemon.log (review of #72). The
- *  runner, the prefill and the transport share this one short stable digest: enough to correlate
- *  every line for one connection, nothing recoverable. */
+ *  digest, and six log sites here interpolated it verbatim into daemon.log while the runner's
+ *  own logKey existed for exactly this reason (review of #72, the one finding of it that the
+ *  header-digest fix did not finish). Same short stable digest as the runner's: enough to
+ *  correlate connect/busy/kill lines for one connection, nothing recoverable. */
 internal class WsLogKeys {
     internal fun logKey(key: String): String = "ws-" + Integer.toHexString(key.hashCode())
 }

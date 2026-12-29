@@ -38,7 +38,7 @@ internal class WsRoundStream(
                 // TurnDriver's pre-frame reissue keys on `e is IOException` (tearAwareEvents), and
                 // the raw ClosedReceiveChannelException this used to throw matched neither that
                 // check nor the translators' catch lists (adversarial review of WS-1).
-                val received = conn.inbox.receiveCatching()
+                val received = conn.receiveCatching()
                 val evt = received.getOrNull()
                     ?: throw IOException("websocket stream ended mid-round", received.exceptionOrNull())
                 completed = isTerminal(evt)

@@ -5,7 +5,7 @@
 // daemon, which holds two unnamed logins on one command and a third on another provider, so a page that numbers per provider
 // or per list reads differently from one that numbers over the whole roster.
 import { afterAll, beforeAll, test } from "bun:test";
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
@@ -29,7 +29,6 @@ const ROSTER = [
   login("cccc3333", "Account", { heads: ["claude"], provider: "anthropic", account_labels: { claude: "cccc3333" } }),
   login("dddd4444", "Account", { heads: ["codex"], provider: "openai", account_labels: { codex: "dddd4444" } }),
 ];
-const WHERE = new Map([["aaaa1111", "claude"], ["cccc3333", "claude"], ["dddd4444", "codex"]]);
 const answers: Record<string, unknown> = {
   "/api/status": { registry: [{ key: "claude", label: "claude-splice", family: "anthropic", authKind: "client" }, { key: "codex", label: "codex", family: "openai", authKind: "oauth" }] },
   "/api/accounts": { accounts: ROSTER, head_pools: {} },
@@ -49,21 +48,16 @@ const server = Bun.serve({
     if (/^\/api\/auth\/[^/]+\/order$/.test(path)) return Response.json({ order: [], effective_order: ROSTER.filter((r) => r.heads[0] === path.split("/")[3]).map((r) => r.label), next_target: null, following_target: null });
     if (path === "/api/perf/turns") {
       const url = new URL(req.url), head = url.searchParams.get("head"), held = Number(url.searchParams.get("n"));
-      // requests the daemon read for logins the roster no longer holds (a ref with no login), on the claude command
-      const g = (key: string, requests: number) => ({ key, requests, input_tokens: requests * 1000, cached_tokens: 0, output_tokens: requests * 10, cost_usd: null, plan_requests: requests, plan_value_usd: null,
-        unpriced_uncounted_requests: 0, unpriced_undeclared_requests: 0, unpriced_local_requests: 0, unanswered_requests: 0 });
-      const accounts = goneRefs && head === "claude" ? goneRefs.map((r, i) => g(r, 100 + i)) : [];
-      const totals = g("totals", accounts.reduce((a, x) => a + x.requests, 0));
-      const usage = { totals, accounts, models: [], sessions: [], days: [] };
-      return Response.json({ heads: head ? [{ key: head, label: head, count: totals.requests, returned: 0, truncated: false, rows: [], ...(held > 1 ? {} : { usage }), asks: [] }] : [] });
+      const totals = { key: "totals", requests: 0, input_tokens: 0, cached_tokens: 0, output_tokens: 0, cost_usd: null, plan_requests: 0, plan_value_usd: null,
+        unpriced_uncounted_requests: 0, unpriced_undeclared_requests: 0, unpriced_local_requests: 0, unanswered_requests: 0 };
+      const usage = { totals, accounts: [], models: [], sessions: [], days: [] };
+      return Response.json({ heads: head ? [{ key: head, label: head, count: 0, returned: 0, truncated: false, rows: [], ...(held > 1 ? {} : { usage }), asks: [] }] : [] });
     }
     if (path.startsWith("/api/")) return Response.json({});
     const file = join(consoleDir, path === "/" ? "accounts.html" : path.slice(1));
     return existsSync(file) && file.startsWith(consoleDir) ? new Response(Bun.file(file)) : Response.json({}, { status: 404 });
   },
 });
-void WHERE;
-let goneRefs: string[] | null = null; // refs the daemon read requests for that no roster row holds, when a test sets them
 
 let browser: Browser;
 beforeAll(async () => {
@@ -74,31 +68,29 @@ afterAll(async () => {
   server.stop(true);
 });
 
-async function namesOn(open: (page: Page) => Promise<string[]>) {
+/** the name Accounts gives each login, by its ref: on the multi-provider timeline, and in the right rail, which holds the
+ *  other providers' logins */
+async function accountsNames() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1200 } });
   try {
-    return (await open(page)).map((t) => t.replace(/\s+/g, " ").trim()).sort();
+    await page.goto(`http://127.0.0.1:${server.port}/accounts.html`);
+    await expect(page.locator(".lane .mark .nm")).toHaveCount(4, { timeout: 15_000 });
+    await expect(page.locator(".rail-r .acct")).toHaveCount(1, { timeout: 15_000 });
+    return await page.evaluate(() => {
+      const named = (login: string, name: string) => Object.fromEntries([...document.querySelectorAll<HTMLElement>(login)]
+        .map((el) => [el.dataset.id!.split("/").at(-1)!, el.querySelector<HTMLElement>(name)!.innerText.trim()]));
+      return { timeline: named(".lane", ".mark .nm"), rail: named(".rail-r .acct", ":scope > span:first-child") };
+    });
   } finally {
     await page.close();
   }
 }
 
-const EXPECTED = ["Account 1", "Account 2", "Account 3", "Work"];
-/** the names Accounts gives: every login on the multi-provider timeline, and the other providers' logins in the right rail */
-async function accountsNames(page: Page) {
-  await page.goto(`http://127.0.0.1:${server.port}/accounts.html`);
-  await expect(page.locator(".lane .mark .nm")).toHaveCount(4, { timeout: 15_000 });
-  await expect(page.locator(".rail-r .acct")).toHaveCount(1, { timeout: 15_000 });
-  const lanes = await page.locator(".lane .mark .nm").allInnerTexts();
-  const rail = await page.locator(".rail-r .acct > span:first-child").allInnerTexts();
-  // the right-rail login carries the exact same roster-wide name as its lane on the timeline
-  expect(lanes).toContain(rail[0]);
-  return lanes;
-}
-
 test("Accounts reads each unnamed login by one ordinal from the whole roster, a named one by its name", async () => {
-  const names = await namesOn(accountsNames);
-  expect(names).toEqual(EXPECTED);
+  expect(await accountsNames()).toEqual({
+    timeline: { aaaa1111: "Account 1", bbbb2222: "Work", cccc3333: "Account 2", dddd4444: "Account 3" },
+    rail: { dddd4444: "Account 3" },
+  });
 }, 40_000);
 
 test("where only one login is unnamed it reads plain Account, never an ordinal", async () => {
@@ -106,8 +98,10 @@ test("where only one login is unnamed it reads plain Account, never an ordinal",
   const saved = answers["/api/accounts"];
   answers["/api/accounts"] = { accounts: lone, head_pools: {} };
   try {
-    const names = await namesOn(accountsNames);
-    expect(names).toEqual(["Account", "Home", "Home", "Work"]);
+    expect(await accountsNames()).toEqual({
+      timeline: { aaaa1111: "Account", bbbb2222: "Work", cccc3333: "Home", dddd4444: "Home" },
+      rail: { dddd4444: "Home" },
+    });
   } finally {
     answers["/api/accounts"] = saved;
   }

@@ -1,41 +1,20 @@
 // NEW: V4-152 — split out of GrokAuthProviderTest.kt, which held SEVEN classes in one 830-line file
 // and tripped detekt's LargeClass ceiling at 400. This class is NOT new: it already existed and
-// already had its own JUnit report, so only its FILE was wrong. Its body arrives verbatim, including
-// the two private helpers it carries rather than shares — the idiom an earlier split in this file
-// established, and the reason relocation is behaviour-free. Acceptance: :providers-grok:test reports
-// the same total before and after.
+// already had its own JUnit report, so only its FILE was wrong. Its body arrives verbatim.
+// Acceptance: :providers-grok:test reports the same total before and after.
 package splice.provider.grok
 
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 
 /** DR-146's arm, in its own class because GrokAuthProviderTest is at detekt's LargeClass ceiling. */
 class GrokBackoffExpiryTest {
-
-    private fun authFile(dir: Path, expiresAtMs: Long): Path {
-        val file = dir.resolve(".grok").resolve("auth.json")
-        Files.createDirectories(file.parent)
-        Files.writeString(
-            file,
-            """{"tokens":{"access_token":"grok-access","refresh_token":"grok-refresh"},
-                "expires":$expiresAtMs,"cli_field":"keep-me"}""",
-        )
-        return file
-    }
-
-    private fun bearerToken(creds: Credentials?): String {
-        assertTrue(creds is Credentials.Bearer)
-        return (creds as Credentials.Bearer).token
-    }
 
     // DR-146 (provider sweep, 2026-08-31): the SH-02(b) backoff branch served `current`
     // UNCONDITIONALLY, where the stale-floor branch three lines below has always refused a token

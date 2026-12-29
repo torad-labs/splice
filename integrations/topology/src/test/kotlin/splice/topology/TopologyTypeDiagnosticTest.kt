@@ -115,6 +115,23 @@ class TopologyTypeDiagnosticTest {
         assertTrue(rendered.contains("line 5"), rendered)
         assertTrue(rendered.contains("quoted string"), rendered)
         assertFalse(rendered.contains(MARKER))
+
+        val auth = "{ kind = \"api-key\", env = \"K\" }"
+        val named = "{ x = \"v\", models = \"tag\" }"
+        val beside = said(
+            root,
+            """
+            [providers]
+            demo = { dialect = "openai-chat", base_url = "https://demo.invalid", auth = $auth, extra_headers = $named }
+            [heads.x]
+            provider = "demo"
+            port = "$MARKER"
+            discovery_prefix = "claude-x--"
+            pinned_model = "m"
+            """,
+        )
+        assertTrue(beside.startsWith("heads.x is off (line 5): port expects"), beside)
+        assertFalse(beside.contains("providers.demo is off"), "a header named models is no model list: $beside")
     }
 
     @Test

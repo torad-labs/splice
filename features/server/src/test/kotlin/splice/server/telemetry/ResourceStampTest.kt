@@ -22,10 +22,12 @@ internal class ResourceStampTest {
         val entries = Json.parseToJsonElement(out.decodeToString()).jsonObject.getValue("resourceMetrics").jsonArray
         assertEquals(2, entries.size)
         for (entry in entries) {
-            val attrs = entry.jsonObject.getValue("resource").jsonObject.getValue("attributes").jsonArray.associate {
+            val written = entry.jsonObject.getValue("resource").jsonObject.getValue("attributes").jsonArray
+            val attrs = written.associate {
                 it.jsonObject.getValue("key").jsonPrimitive.content to
                     it.jsonObject.getValue("value").jsonObject.getValue("stringValue").jsonPrimitive.content
             }
+            assertEquals(attrs.size, written.size, "each attribute is written once: $written")
             assertEquals(
                 mapOf(
                     "splice.person" to TEST_PERSON,

@@ -147,7 +147,7 @@ internal class WsPulse(
     }
 
     /** The socket's age and which round on it this is, for a round that ended failed or incomplete: OpenAI's
-     *  websocket mode closes a connection at 60 minutes. */
+     *  websocket mode closes a connection at 60 minutes, and the pool ages none out. */
     internal fun ageAndRound(): String = "socket age ${secs(clock() - openedAt)}, round ${rounds.get()}"
 
     private fun secs(ms: Long): String = "${ms / MS_PER_S}s"

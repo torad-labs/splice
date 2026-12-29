@@ -22,6 +22,8 @@ import splice.core.util.ElapsedClock
 import splice.core.util.JsonWire
 import splice.core.util.MonoClock
 
+// WsFrame + WsFrameAndEpoch live in WsFrames.kt (concentration, 2026-08-19).
+
 /**
  * Per-conversation chaining state for ONE provider. THREAD-SAFE: every method takes [lock].
  *
@@ -305,7 +307,12 @@ internal class ResponsesWsSession(
     /** Clear only the state this attempt observed; a newer commit owns a newer epoch. */
     fun clearedIfCurrent(key: String, expectedEpoch: Long): Boolean = synchronized(lock) {
         if ((epochs[key] ?: seq) != expectedEpoch) return false
-        cleared(key)
+        val now = clock()
+        trimLocked(now)
+        chains.remove(key)?.let { totalBytes -= it.bytes }
+        epochs.remove(key)
+        epochs[key] = ++seq
+        trimLocked(now)
         true
     }
 
@@ -416,5 +423,4 @@ internal const val FIELD_INPUT = "input"
 private const val FIELD_GENERATE = "generate"
 internal const val WS_FIELD_TYPE = "type"
 internal const val FIELD_ROLE = "role"
-internal const val FIELD_CALL_ID = "call_id"
 internal const val MESSAGE = "message"

@@ -9,14 +9,25 @@ import java.io.BufferedReader
 /** One event from an SSE stream: its name (`message` where the stream names none) and its data. */
 internal data class McpSseEvent(public val name: String, public val data: String)
 
-/** [reader] read as SSE. */
+// SSE lets a stream open with one byte order mark, which belongs to no field.
+private const val SSE_BYTE_ORDER_MARK = "\uFEFF"
+
 internal class McpSseEvents(private val reader: BufferedReader) {
+    private var started = false
+
     /** The next complete event, or null when the stream ended first. */
     public fun next(): McpSseEvent? {
         val pending = Pending()
-        var line = reader.readLine()
-        while (line != null && !pending.take(line)) line = reader.readLine()
+        var line = line()
+        while (line != null && !pending.take(line)) line = line()
         return if (line == null) null else pending.event()
+    }
+
+    private fun line(): String? {
+        val line = reader.readLine()
+        if (started) return line
+        started = true
+        return line?.removePrefix(SSE_BYTE_ORDER_MARK)
     }
 
     /** The event being read: what its lines said so far. */
@@ -42,7 +53,7 @@ internal class McpSseEvents(private val reader: BufferedReader) {
             return line.isEmpty() && hasData
         }
 
-        fun event(): McpSseEvent? = if (hasData) McpSseEvent(name, data.toString()) else null
+        fun event(): McpSseEvent = McpSseEvent(name, data.toString())
     }
 }
 

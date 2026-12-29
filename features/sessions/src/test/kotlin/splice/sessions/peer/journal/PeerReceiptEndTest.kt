@@ -10,11 +10,9 @@ import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
-import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerSender
-import splice.sessions.peer.store.SendOutcome
 import splice.sessions.peer.store.SenderCheck
-import splice.sessions.registry.SessionRecord
+import splice.sessions.peer.store.SilentOutbox
 import java.nio.file.Path
 
 private const val AGY = "uds:/run/user/1000/cc-socks/42.sock"
@@ -29,24 +27,8 @@ class PeerReceiptEndTest {
 
     /** No time passes, so each rate allows its burst and nothing more. */
     private val inbox by lazy {
-        PeerInbox(journal, Silent, PeerSender("/run/user/1000/cc-socks/7.sock", "harbor"), log, ElapsedClock { 0L })
-    }
-
-    private object Silent : PeerOutbox {
-        override suspend fun send(
-            target: SessionRecord,
-            text: String,
-            sender: PeerSender,
-            msgId: String?,
-        ): SendOutcome = SendOutcome.Submitted("unused")
-
-        override suspend fun receipt(
-            toAddress: String,
-            origMsgId: String,
-            status: DeliveryStatus,
-            detail: String?,
-            sender: PeerSender,
-        ): Boolean = true
+        val self = PeerSender("/run/user/1000/cc-socks/7.sock", "harbor")
+        PeerInbox(journal, SilentOutbox, self, log, ElapsedClock { 0L })
     }
 
     @Test

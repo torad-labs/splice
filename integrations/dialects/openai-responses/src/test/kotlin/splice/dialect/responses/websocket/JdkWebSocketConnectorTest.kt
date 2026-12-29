@@ -63,14 +63,13 @@ class JdkWebSocketConnectorTest {
             )
         } finally {
             server.close()
-            // The closed listener ends the accept loop; joined, so the last socket it accepted is in the list too.
-            accepter.join()
             held.forEach { socket ->
                 HandledFailures.recordResult(
                     runCatching { socket.close() },
                     "test.ws_connector.socket_close",
                 )
             }
+            accepter.interrupt()
         }
     }
 }

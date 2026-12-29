@@ -22,6 +22,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
 import { makeHome } from "../../../tools/console-own/home.ts";
 import { Daemon, providers, standIn, toml } from "../../../tools/console-own/splice.ts";
@@ -30,7 +31,8 @@ import { freePort } from "../../../tools/lib/testing/ports.ts";
 import { layout } from "../../../tools/gate/src/lib/repo.ts";
 
 const ROOT = layout().repoRoot;
-const out = join(ROOT, process.argv[process.argv.indexOf("--out") + 1] || "build/modes-mcp-real-client");
+const { values } = parseArgs({ options: { out: { type: "string", default: "build/modes-mcp-real-client" } } });
+const out = join(ROOT, values.out);
 const SDK = "@modelcontextprotocol/sdk@1.32.2";
 const APPS = "@modelcontextprotocol/ext-apps@2.0.4";
 const NOTE = { title: "Tide", text: "High at 04:10, low at 10:25." };
@@ -84,8 +86,9 @@ function packages(): string {
   return dir;
 }
 
-rmSync(out, { recursive: true, force: true });
+// --out can name any folder, so only the two files an earlier run left are cleared from it
 mkdirSync(out, { recursive: true });
+for (const f of ["report.txt", "note-drawn.png"]) rmSync(join(out, f), { force: true });
 const pk = packages();
 const h = makeHome();
 let d: Daemon | undefined;
@@ -104,7 +107,7 @@ try {
   if (!own) throw new Error("no file to read an entry from");
   const servers = (JSON.parse(readFileSync(own, "utf8")) as { mcpServers: Record<string, { type: string; url: string; headers: Record<string, string> }> }).mcpServers;
   const entry = servers.templateapp;
-  must("the file names templateapp as an http server at the daemon's own address", entry?.type === "http" && entry.url === `${d.url}/mcp/templateapp`, servers);
+  must("the file names templateapp as an http server at the daemon's own address", entry?.type === "http" && entry.url === `${d.url}/mcp/templateapp`, { type: entry?.type, url: entry?.url });
   if (!entry) throw new Error("no entry for templateapp");
 
   // 2. the MCP project's own client, given that entry and nothing else

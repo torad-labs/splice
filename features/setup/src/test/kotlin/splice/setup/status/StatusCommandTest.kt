@@ -20,6 +20,7 @@ import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewaySource
 import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.accounts.AccountPoolRead
+import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.probe.LocalRuntimeReach
 import splice.setup.TestHost
 import splice.setup.auth.CliSignIn

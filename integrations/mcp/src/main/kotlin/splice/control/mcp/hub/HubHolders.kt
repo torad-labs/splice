@@ -66,13 +66,7 @@ internal class HubHolders(
         setOf(values.old.oldSocket, values.candidateSocket),
     ) {
         pinnedReplacements.run(values, HubRetirementState.RETIRED) {
-            replacements.retire(
-                values.old.oldSocket,
-                values.old.oldGeneration,
-                values.candidateSocket,
-                values.candidateTuple,
-                values.candidateGeneration,
-            )
+            replacements.retire(values.replacement())
         }
     }
 
@@ -80,13 +74,7 @@ internal class HubHolders(
         setOf(values.old.oldSocket, values.candidateSocket),
     ) {
         pinnedReplacements.run(values, HubRetirementState.ROLLED_BACK) {
-            replacements.rollback(
-                values.old.oldSocket,
-                values.old.oldGeneration,
-                values.candidateSocket,
-                values.candidateTuple,
-                values.candidateGeneration,
-            )
+            replacements.rollback(values.replacement())
         }
     }
 

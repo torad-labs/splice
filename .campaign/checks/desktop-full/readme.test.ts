@@ -1,11 +1,10 @@
-// df-readme: a person learns how to put Claude Desktop on splice from README.md, in both modes, and what splice writes
-// for it; CHANGELOG's Unreleased section says app mode is new. The README describes what the built product does: the
-// stale claim that `splice desktop on` writes into ~/.claude/settings.json (gone since c6e1f107a) is no longer in it.
+// df-readme: a person learns how to put Claude Desktop on splice, in both modes, from the wiki's Claude Desktop page, and
+// what splice writes for it from the wiki's disk page; CHANGELOG's Unreleased section says app mode is new.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-const README = readFileSync("docs/wiki/claude-desktop.md", "utf8");
+const PAGE = readFileSync("docs/wiki/claude-desktop.md", "utf8");
 const DISK = readFileSync("docs/wiki/disk-and-privacy.md", "utf8");
 const CHANGELOG = readFileSync("CHANGELOG.md", "utf8");
 
@@ -20,15 +19,15 @@ function section(text: string, heading: string): string {
   return rest.slice(0, end < 0 ? rest.length : end).join("\n");
 }
 
-/** README's table rows (lines starting with `|`) whose first cell names `needle`. */
+/** The disk page's table rows (lines starting with `|`) whose first cell names `needle`. */
 function fileRows(needle: string): string[] {
   return DISK.split("\n").filter((l) => l.startsWith("|") && (l.split("|")[1] ?? "").includes(needle));
 }
 
-const DESKTOP = section(README, "## Claude Desktop on splice");
+const DESKTOP = section(PAGE, "## Claude Desktop on splice");
 
 describe("df-readme", () => {
-  test("the section explains both modes and the commands a person types", () => {
+  test("the Claude Desktop page explains both modes and the commands a person types", () => {
     expect(DESKTOP).toContain("splice desktop on --app");
     expect(DESKTOP).toContain("splice desktop off");
     expect(DESKTOP).toContain("standard mode");
@@ -38,18 +37,18 @@ describe("df-readme", () => {
     expect(DESKTOP).toContain("Quit and reopen Claude Desktop");
   });
 
-  test("the section says where app mode's configuration lives and how the key reaches Desktop without being written", () => {
+  test("the Claude Desktop page says where app mode's configuration lives and how the key reaches Desktop without being written", () => {
     expect(DESKTOP).toContain("Claude-3p/configLibrary");
     expect(DESKTOP).toContain("splice desktop credential");
     expect(DESKTOP).toContain("/etc/claude-desktop/managed-settings.json");
   });
 
-  test("the section points at the diagnostics and the way out by uninstalling", () => {
+  test("the Claude Desktop page points at the diagnostics and the way out by uninstalling", () => {
     expect(DESKTOP).toContain("splice doctor");
     expect(DESKTOP).toContain("splice uninstall");
   });
 
-  test("the files table has a row for each file app mode writes", () => {
+  test("the disk page's files table has a row for each file app mode writes", () => {
     expect(fileRows("desktop-credential").length).toBe(1);
     expect(fileRows("configLibrary").length).toBeGreaterThanOrEqual(1);
     expect(fileRows("configLibrary").join("\n")).toContain("_meta.json");

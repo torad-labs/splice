@@ -48,7 +48,7 @@ afterAll(async () => {
 
 type Usage = Record<string, unknown> & { cache_creation?: Record<string, unknown> };
 
-/** The usage blocks an answer carries: a JSON answer's, or a stream's message_start and message_delta. */
+/** The usage blocks an answer carries: a JSON answer's, or a stream's message_start, which holds its input counts. */
 function usages(t: Awaited<ReturnType<typeof doorTurn>>): Usage[] {
   if (!t.events.length) return [((JSON.parse(t.body) as { usage?: Usage }).usage ?? {}) as Usage];
   const out: Usage[] = [];
@@ -132,8 +132,8 @@ describe("df-wire-answers", () => {
         } catch {}
         expect([status, stream, t.status, got.type, got.error?.type]).toEqual([status, stream, 400, "error", "invalid_request_error"]);
         expect([status, stream, t.headers.get("x-should-retry")]).toEqual([status, stream, "false"]);
-        // splice's line, never the provider's raw body: no request id of Anthropic's rides along
-        expect([status, stream, (got.error?.message ?? "").length > 10, got.request_id]).toEqual([status, stream, true, undefined]);
+        // the provider's words in splice's line, never its raw body: no request id of Anthropic's rides along
+        expect([status, stream, got.error?.message, got.request_id]).toEqual([status, stream, expect.stringContaining(`anthropic's own words for ${status}`), undefined]);
       }
     }
   });
@@ -147,12 +147,10 @@ describe("df-wire-answers", () => {
     expect(t.status).toBe(529);
     expect((JSON.parse(t.body) as { error?: { type?: string } }).error?.type).toBe("overloaded_error");
     expect(t.headers.get("x-should-retry")).toBeNull();
+    // the provider's own wait, in whole seconds rounded up
+    expect(t.headers.get("retry-after")).toBe("7");
     ant.next.length = 0;
   });
-
-  // Not built (Nov 21): a provider's Retry-After on an overload reaches no client; it is cp-errors' common path
-  // (builder1), and once built it is whole seconds, rounded up (core/wire/WholeSeconds).
-  test.todo("an overload passes the provider's Retry-After on, in whole seconds rounded up");
 
   test("count_tokens is answered on every head", async () => {
     ant.next.length = 0;

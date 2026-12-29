@@ -53,7 +53,11 @@ async function appReported(model: string, headers: Record<string, string> = {}):
   return reported(t);
 }
 
-const near = (got: number, want: number) => expect(Math.abs(got - want)).toBeLessThanOrEqual(Math.max(2, want * 0.002));
+function near(got: number, want: number): void {
+  expect(want).toBeGreaterThan(0);
+  expect(got).toBeGreaterThan(0);
+  expect(Math.abs(got - want)).toBeLessThanOrEqual(Math.max(2, want * 0.002));
+}
 
 describe("df-app-window", () => {
   test("standard mode keeps the window on told Desktop's environment", async () => {

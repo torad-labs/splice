@@ -90,13 +90,13 @@ describe("desktop-lineup", () => {
       "claude-cygnus--cygnus-large",
       "claude-cygnus--cygnus-small",
     ]);
-    // the door and its key are the ones set in Desktop before
-    const again = turnOn(s);
-    expect(again.url).toBe(d.url);
-    expect(again.key).toBe(d.key);
+    // the address and key set in Desktop before still work, before `desktop on` could open the door again
     const t = await doorTurn(d.url, { key: d.key, model: "claude-cygnus--cygnus-small", session: crypto.randomUUID() });
     expect(t.status).toBe(200);
     expect(t.reply).toBe(cygnus.reply());
+    const again = turnOn(s);
+    expect(again.url).toBe(d.url);
+    expect(again.key).toBe(d.key);
   }, 120_000);
 
   test("a head taken out of splice leaves the door, and its models are refused", async () => {

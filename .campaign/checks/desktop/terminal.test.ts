@@ -3,8 +3,8 @@
 // `claude` command's folder. (Rewritten for 0.6.1, when the door left the settings file.)
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { under } from "../door/lib/claude.ts";
 import { Splice, freePort, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { ask, launch } from "../speed/lib/session.ts";
@@ -35,19 +35,6 @@ afterAll(async () => {
   await s?.dispose();
   astra?.stop();
 });
-
-/** Every file under `dir`, by its path from it; none when there is no such folder. */
-function under(dir: string): string[] {
-  const out: string[] = [];
-  const walk = (at: string, prefix: string) => {
-    for (const e of readdirSync(at, { withFileTypes: true })) {
-      if (e.isDirectory()) walk(join(at, e.name), `${prefix}${e.name}/`);
-      else out.push(`${prefix}${e.name}`);
-    }
-  };
-  if (existsSync(dir)) walk(dir, "");
-  return out.sort();
-}
 
 describe("desktop-terminal", () => {
   test("a launch's recipe unsets Claude Code's provider switches and the door's own variables", async () => {

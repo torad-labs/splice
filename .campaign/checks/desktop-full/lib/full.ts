@@ -154,6 +154,7 @@ export async function modelsPage(url: string, o: { key?: string; scheme?: "beare
   if (o.after) q.set("after_id", o.after);
   const r = await fetch(`${url.replace(/\/+$/, "")}/v1/models?${q}`, { headers, redirect: "manual" });
   const j = (await r.json().catch(() => ({}))) as Partial<ModelsPage> & { error?: ModelsPage["error"] };
+  if (r.status === 200 && !Array.isArray(j.data)) throw new Error(`GET /v1/models answered 200 with no list: ${JSON.stringify(j).slice(0, 300)}`);
   return { status: r.status, data: j.data ?? [], has_more: j.has_more, first_id: j.first_id, last_id: j.last_id, error: j.error };
 }
 
@@ -165,7 +166,8 @@ export async function allModels(url: string, key: string, limit = 1000): Promise
     const p = await modelsPage(url, { key, limit, after });
     if (p.status !== 200) throw new Error(`GET /v1/models answered ${p.status}: ${JSON.stringify(p.error)}`);
     rows.push(...p.data);
-    if (p.has_more !== true || typeof p.last_id !== "string") return rows;
+    if (p.has_more !== true) return rows;
+    if (typeof p.last_id !== "string") throw new Error("GET /v1/models says there are more rows and names no last_id to ask after");
     after = p.last_id;
   }
   throw new Error("GET /v1/models never stopped paging");
@@ -193,51 +195,8 @@ export function desktopKeeps(row: ModelRow): boolean {
   return readsAsClaude;
 }
 
-/** A Claude account added to head `head` of splice, as a sign-in on the accounts page lands it: one owner-only folder
- *  in Claude Code's own file format. Written before the daemon starts. */
-export function addClaudeAccount(s: Splice, head: string, label: string, token: string): void {
-  const dir = join(s.state, "claude-accounts", head, label);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const far = Date.now() + 365 * 24 * 3600 * 1000;
-  writeFileSync(
-    join(dir, ".credentials.json"),
-    JSON.stringify({ claudeAiOauth: { accessToken: token, refreshToken: `${token}-refresh`, expiresAt: far, scopes: ["user:inference", "user:profile"] } }),
-    { mode: 0o600 },
-  );
-  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: crypto.randomUUID(), emailAddress: `${label}@example.com` } }), { mode: 0o600 });
-  writeFileSync(join(dir, ".splice-account.json"), JSON.stringify({ added_at: Date.now() }), { mode: 0o600 });
-}
-
-/** The head keyed `claude` on Anthropic's Messages API, forwarding the caller's login as the `claude` head does, with
- *  Claude's models declared and its tiers named. */
-export function claudeHeadToml(o: { port: number; url: string }): string {
-  return `
-[providers.anthropic]
-dialect = "anthropic-passthrough"
-base_url = "${o.url}"
-auth = { kind = "client" }
-extra_headers = { anthropic-version = "2023-06-01" }
-model_slots = { opus = "claude-opus-5-5", sonnet = "claude-opus-5-5", haiku = "claude-haiku-5-5" }
-
-[[providers.anthropic.models]]
-id = "claude-opus-5-5"
-label = "Claude Opus 5.5"
-context_window = 200000
-
-[[providers.anthropic.models]]
-id = "claude-haiku-5-5"
-label = "Claude Haiku 5.5"
-context_window = 200000
-
-[heads.claude]
-provider = "anthropic"
-port = ${o.port}
-discovery_prefix = "claude--"
-pinned_model = "claude-opus-5-5"
-[heads.claude.claude]
-command = "claude"
-`;
-}
+// The claude head and a Claude account added to it, as the head-catalog checks write them.
+export { addClaudeAccount, claudeHeadToml } from "../../catalog/lib/heads.ts";
 
 export interface FullDesk {
   on: boolean;

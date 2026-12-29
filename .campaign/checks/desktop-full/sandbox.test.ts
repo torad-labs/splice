@@ -6,9 +6,9 @@
 
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { ROOT, jar } from "../server/lib/harness.ts";
 
 setDefaultTimeout(900_000);
@@ -20,11 +20,22 @@ function sandbox(args: string[], env: Record<string, string> = {}) {
   return { code: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
 }
 
-/** What the person's own Desktop data folders hold now: each one's entries, or absent. */
+/** Every file under the person's own Desktop configuration library by its path from it, with its SHA-256: a failure shows
+ *  which file changed and nothing of what it holds. */
+function libraryPrints(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+  return files.sort().map((f) => `${relative(dir, f)} ${new Bun.CryptoHasher("sha256").update(readFileSync(f)).digest("hex")}`);
+}
+
+/** What the person's own Desktop data folders hold now: each one's entries, or absent, and the files of its
+ *  configuration library. */
 function personal(): Record<string, string[] | null> {
   const home = homedir();
+  const configs = join(home, ".config", "Claude-3p", "configLibrary");
   const dirs = [join(home, ".config", "Claude-3p"), join(home, ".config", "Claude", "claude_desktop_config.json")];
-  return Object.fromEntries(dirs.map((d) => [d, existsSync(d) ? (statSync(d).isDirectory() ? readdirSync(d).sort() : [String(statSync(d).mtimeMs)]) : null]));
+  const entries = dirs.map((d) => [d, existsSync(d) ? (statSync(d).isDirectory() ? readdirSync(d).sort() : [String(statSync(d).mtimeMs)]) : null]);
+  return { ...Object.fromEntries(entries), [configs]: libraryPrints(configs) };
 }
 
 describe("df-sandbox", () => {

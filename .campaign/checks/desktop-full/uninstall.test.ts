@@ -1,6 +1,6 @@
 // df-uninstall: `splice uninstall` of the whole of splice puts Claude Desktop back, as it already takes away the units
 // and logins splice laid. In app mode it takes splice's configuration out of Desktop's library as `splice desktop off`
-// does; in standard mode, whose store splice can't write, it names the variables to remove. Uninstalling one head
+// does; in standard mode, whose store splice can't write, it names the variables to remove. Retiring one head
 // leaves Desktop alone.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -36,10 +36,12 @@ afterAll(async () => {
 });
 
 describe("df-uninstall", () => {
-  test("uninstalling one head leaves splice's configuration applied in Desktop", () => {
+  test("retiring one head leaves splice's configuration applied in Desktop", () => {
+    expect(s.cli(["install"]).code).toBe(0);
     appOnYes(s);
     const before = libraryFiles(s);
-    s.cli(["uninstall", "claude-astra"]);
+    const r = s.cli(["claude", "retire", "claude-astra"]);
+    expect(r.code, r.out + r.err).toBe(0);
     expect(libraryFiles(s)).toEqual(before);
     expect(applied(s)?.inferenceProvider).toBe("gateway");
   });

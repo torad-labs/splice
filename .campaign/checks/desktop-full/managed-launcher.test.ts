@@ -62,8 +62,10 @@ describe("df-managed-launcher", () => {
   });
 
   test("a launch anywhere else runs as it came, with no key of splice's", () => {
-    expect(launch(managed("https://mantle.example.invalid/v1"), "sh", "-c", BEARER).out).toBe("");
-    expect(launch(managed(null), "sh", "-c", BEARER).out).toBe("");
+    for (const mantle of ["https://mantle.example.invalid/v1", null]) {
+      const r = launch(managed(mantle), "sh", "-c", `printf "ran|"; ${BEARER}`);
+      expect([mantle, r.code, r.out]).toEqual([mantle, 0, "ran|"]);
+    }
   });
 
   test("the command it runs keeps its own arguments and exit code, so it can sit in front of another wrapper", () => {

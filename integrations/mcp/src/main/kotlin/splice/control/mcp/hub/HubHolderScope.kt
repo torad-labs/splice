@@ -53,7 +53,8 @@ internal class HubHolderScope {
 
     fun waitForExit(scopeName: String): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SCOPE_STOP_WAIT_MS)
-        while (!exited(scopeName) && System.nanoTime() < deadline) {
+        while (!exited(scopeName)) {
+            if (System.nanoTime() >= deadline) return false
             try {
                 Thread.sleep(SCOPE_STOP_POLL_MS)
             } catch (failure: InterruptedException) {
@@ -61,7 +62,7 @@ internal class HubHolderScope {
                 return false
             }
         }
-        return exited(scopeName)
+        return true
     }
 
     private fun status(scopeName: String): ScopeState? = try {

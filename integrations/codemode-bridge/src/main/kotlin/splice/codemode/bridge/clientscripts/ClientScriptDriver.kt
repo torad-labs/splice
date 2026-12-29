@@ -78,8 +78,11 @@ internal class ClientScriptDriver(
             try {
                 cell.submitResults(ready)
             } catch (error: IOException) {
-                // The reader of the next step meets the same ended engine and tells the model.
+                // The client will not send these results again, so the script can never finish. Closing its cell ends
+                // the reader of an open step; without one the model is told here.
                 note(run, "took no result", error)
+                run.close()
+                run.observing.withLock { if (run.done == null) answers.say(run, ENGINE_STOPPED) }
             }
         }
         return ClientScriptStep()
@@ -96,8 +99,9 @@ internal class ClientScriptDriver(
                 cell.terminate()
             } catch (error: IOException) {
                 note(run, "had already ended", error)
+            } finally {
+                cell.close()
             }
-            cell.close()
         }
         return ClientScriptStep(done = "")
     }

@@ -24,7 +24,7 @@ public class PerfExports(
 ) : PerfObserver, AutoCloseable {
     private val config = config.copy(headers = config.headers.toMap(), signals = config.signals.toSet())
     private val eventEnabled = config.enabled && config.signals.any { it == TRACES || it == LOGS }
-    private val queue = ExportQueue()
+    private val queue = ExportQueue(exportsLogs = LOGS in config.signals)
     private val closed = AtomicBoolean()
     private val engine = ExportEngine(config, identity, source, queue, clock, closed)
     private val native = NativeExportSpans(queue, closed, config.enabled && TRACES in config.signals)
@@ -36,13 +36,6 @@ public class PerfExports(
         observed.incrementAndGet()
         if (!eventEnabled) return true
         val accepted = queue.offer(ExportEvents.of(observation), null)
-        if (LOGS in config.signals) {
-            if (accepted) {
-                engine.logsStatus.enqueued.incrementAndGet(); engine.logsStatus.pending.incrementAndGet()
-            } else {
-                engine.logsStatus.dropped.incrementAndGet()
-            }
-        }
         if (!accepted && TRACES in config.signals) engine.tracesStatus.dropped.incrementAndGet()
         return accepted
     }

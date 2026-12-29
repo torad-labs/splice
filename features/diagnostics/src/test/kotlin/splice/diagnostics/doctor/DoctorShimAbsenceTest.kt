@@ -46,6 +46,14 @@ class DoctorShimAbsenceTest {
         }
         assertTrue(check.toString().contains("unreadable"), check.toString())
         assertTrue(check.toString().contains("not missing"), check.toString())
+
+        val closed = Files.createDirectories(tmp.resolve("closed"))
+        Files.writeString(closed.resolve("splice-launch"), "#!/bin/sh\n")
+        val link = Files.createSymbolicLink(bin.resolve("splice"), closed.resolve("splice-launch"))
+        val behind = withDenied(closed) { DoctorPathCheck(DoctorTestPorts.probes()).wrapperCheck(link, "splice") }
+        assertEquals(CheckStatus.FAIL, behind.status)
+        assertTrue("unreadable" in behind.detail && "dangling" !in behind.detail, behind.detail)
+        assertNull(behind.fixId, "linking again cannot open a closed folder")
     }
 
     @Test
@@ -147,5 +155,11 @@ class DoctorShimAbsenceTest {
         }
         val jar = checks.single { it.toString().contains("name=jar") }
         assertTrue(jar.toString().contains("unreadable"), jar.toString())
+
+        Files.delete(installed)
+        val gone = installProbes(RunningJar { installed }).installationChecks(DoctorTopology.Absent, shareEnv(tmp))
+            .single { it.name == "jar" }
+        assertEquals(CheckStatus.FAIL, gone.status)
+        assertTrue("is missing" in gone.detail && "unreadable" !in gone.detail, gone.detail)
     }
 }

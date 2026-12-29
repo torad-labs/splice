@@ -10,6 +10,7 @@ import splice.codemode.bridge.CodeModeToolPolicy
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.catalog.CodeModeTurnCatalog
 import splice.codemode.bridge.diagnostics.CodeModeGatewayProbeSupport
+import splice.codemode.probes.CodeModeGatewaySearchTranscript
 import splice.codemode.probes.current.catalog.CodeModeGatewayMcpSearch
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
@@ -17,7 +18,6 @@ import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
 import splice.core.util.JsonScalars
-import splice.core.util.JsonWire
 import splice.upstream.BuiltTurn
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeToolDefinitions
@@ -30,6 +30,7 @@ internal class CodeModeGatewayTypedRequests(
     requestedPolicy: CodeModeToolPolicy? = null,
 ) {
     private val model = "fixture-current-typed-model"
+    private val transcript = CodeModeGatewaySearchTranscript(fixture)
     private val declarations = specification.getValue("declarations").jsonArray
     val definitions = CodeModeToolDefinitions.collect(declarations)
     private val names = definitions.map { it.codeModeName }.toSet()
@@ -71,19 +72,6 @@ internal class CodeModeGatewayTypedRequests(
             },
             buildJsonObject { put("role", "developer"); put("content", "") },
             fixture.user("begin-${fixture.nonce}"),
-        ) + callbacks.zip(results).flatMap { (callback, result) ->
-            listOf(
-                buildJsonObject {
-                    put("type", "function_call"); put("call_id", result.id)
-                    put(
-                        "name",
-                        callback.getValue("name"),
-                    ); put("arguments", JsonWire.string(callback.getValue("arguments")))
-                },
-                buildJsonObject {
-                    put("type", "function_call_output"); put("call_id", result.id); put("output", result.output)
-                },
-            )
-        },
+        ) + callbacks.zip(results).flatMap { (callback, result) -> transcript.answered(callback, result) },
     )
 }

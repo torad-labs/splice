@@ -2,6 +2,7 @@
 package splice.terminal
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.terminal.DIM
@@ -11,13 +12,11 @@ class WizardFrameTest {
     @Test
     fun `cancel prints one dim line and answers true, the wizard's own ending`() {
         val buf = StringBuilder()
-        val frame = WizardFrame(buf, ask = ConfirmPrompt { _, d -> d })
-        frame.intro("t")
-        frame.step("s")
-        frame.note("n", listOf("x"))
-        frame.confirm("q", true)
-        frame.outro("o")
+        val asked = mutableListOf<Pair<String, Boolean>>()
+        val frame = WizardFrame(buf) { question, default -> !default.also { asked += question to it } }
+        assertFalse(frame.confirm("Install?", default = true), "the prompt's own answer, not the default")
+        assertEquals(listOf("Install?" to true), asked)
         assertTrue(frame.cancel("stopped"))
-        assertEquals("$DIM" + "stopped$RESET\n", buf.toString().lines().last { it.isNotEmpty() } + "\n")
+        assertEquals("$DIM" + "stopped$RESET\n", buf.toString())
     }
 }

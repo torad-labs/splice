@@ -26,7 +26,7 @@ internal class ExportEngine(
     private val coverage = ExportCoverage()
     val metricsStatus = ExportSignalStatus()
     val tracesStatus = ExportSignalStatus()
-    val logsStatus = ExportSignalStatus()
+    val logsStatus = queue.logs
     private val queueDrainer = ExportQueueDrainer(queue, transport, traces, tracesStatus, logsStatus, clock)
 
     fun prometheus(): String = scrapes.text()
@@ -39,15 +39,13 @@ internal class ExportEngine(
             if (closed.get() && !finalTick) {
                 false
             } else {
-                val drained = drainBatch()
+                val drained = queueDrainer.drain()
                 val sampled = !metricSamplingEnabled || sampleEnabled()
                 sampled && drained
             }
         } ?: false
 
-    fun drain(): Boolean = exportWork { drainBatch() }
-
-    private fun drainBatch(): Boolean = queueDrainer.drain()
+    fun drain(): Boolean = exportWork(queueDrainer::drain)
 
     /**
      * Waits for a checkpoint to finish instead of skipping. A skipped sample costs nothing, so the next one lands in

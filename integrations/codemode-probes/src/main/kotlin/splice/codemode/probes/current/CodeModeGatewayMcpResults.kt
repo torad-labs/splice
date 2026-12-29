@@ -3,9 +3,7 @@ package splice.codemode.probes.current
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.callbacks.mcp.CodeModeMcpRpcErrors
 import splice.core.util.JsonScalars
@@ -13,7 +11,6 @@ import splice.core.util.JsonWire
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeResultDisposition
 import splice.upstream.codemode.CodeModeResultOrigin
-import splice.upstream.codemode.CodeModeToolOutputs
 
 /** Validate the typed fixture receipt and observe what the production bridge actually retained. */
 internal class CodeModeGatewayMcpResults(private val names: Set<String>) {
@@ -52,13 +49,8 @@ internal class CodeModeGatewayMcpResults(private val names: Set<String>) {
 
     private fun retained(manager: CodexCodeModeBridge): JsonArray = JsonArray(
         manager.registry.records.toList().flatMap { record ->
-            record.results.values.filter { it.origin == CodeModeResultOrigin.MCP }.map { result ->
-                buildJsonObject {
-                    put("id", result.id); put("origin", result.origin.name)
-                    put("disposition", result.disposition.name); put("isError", result.isError)
-                    put("payload", checkNotNull(result.payload)); put("value", CodeModeToolOutputs.value(result))
-                }
-            }
+            record.results.values.filter { it.origin == CodeModeResultOrigin.MCP }
+                .map(CodeModeGatewayRetainedResult()::item)
         },
     )
 }

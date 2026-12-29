@@ -22,6 +22,7 @@ import splice.codemode.nativehost.sessions.NativeLogicalSession
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeOptions
+import splice.upstream.codemode.NativeCodeModeTiming
 import java.math.BigInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -42,6 +43,8 @@ private const val CASE_TIMEOUT_MS = 30_000L
 
 private const val YIELD_TIME_KEY = "yield_time_ms"
 
+private const val UNEXPECTED_CALLBACK = "This logical-owner scenario unexpectedly requested a callback"
+
 /** Artifact wrapper. Session admission, generations, ownership, cancellation and shutdown are production objects. */
 public object ClientCandidateLogical {
     private fun str(value: String) = JsonPrimitive(value)
@@ -50,38 +53,51 @@ public object ClientCandidateLogical {
     private fun JsonObject.string(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.integer(name: String) = string(name)?.toBigIntegerOrNull()
     private fun JsonObject.flag(name: String) = string(name) == "true"
-    private fun response(step: CodeModeStep, cell: String): JsonObject {
-        val (kind, value) = when (step) {
-            is CodeModeStep.Yielded -> "Yielded" to obj(
-                "cell_id" to str(step.cellId),
-                "content_items" to JsonArray(step.content),
-            )
-            is CodeModeStep.Completed -> completed(step, cell)
-            is CodeModeStep.Calls, is CodeModeStep.WaitingForResults, is CodeModeStep.Notified ->
-                error("This logical-owner scenario unexpectedly requested a callback")
-        }
-        val timing = when (step) {
-            is CodeModeStep.Yielded -> step.timing
-            is CodeModeStep.Completed -> step.timing
-            is CodeModeStep.Calls, is CodeModeStep.WaitingForResults, is CodeModeStep.Notified -> null
-        }
-        return obj(
-            kind to JsonObject(
-                value + mapOf(
-                    "code_mode_host_duration" to duration(timing?.hostDuration),
-                    "result_buffered_for" to duration(timing?.resultBufferedFor),
-                ),
-            ),
+
+    /** A step as the witness writes it, for this wrapper and the wait one; [callback] says what a callback means there. */
+    internal fun response(step: CodeModeStep, cell: String, callback: String): JsonObject = when (step) {
+        is CodeModeStep.Yielded -> timed(
+            "Yielded",
+            obj("cell_id" to str(step.cellId), "content_items" to JsonArray(step.content)),
+            step.timing,
         )
+        is CodeModeStep.Completed -> completed(step, cell)
+        is CodeModeStep.Calls, is CodeModeStep.WaitingForResults, is CodeModeStep.Notified -> error(callback)
     }
-    private fun completed(step: CodeModeStep.Completed, cell: String): Pair<String, JsonObject> {
+
+    /** A cell's end as the witness writes it; a terminated one has no error text. */
+    internal fun completed(step: CodeModeStep.Completed, cell: String): JsonObject {
         val fields = linkedMapOf<String, JsonElement>(
             "cell_id" to str(cell),
             "content_items" to JsonArray(step.content),
         )
         if (!step.terminated) fields["error_text"] = step.error?.let(::str) ?: JsonNull
-        return (if (step.terminated) "Terminated" else "Result") to JsonObject(fields)
+        return timed(if (step.terminated) "Terminated" else "Result", JsonObject(fields), step.timing)
     }
+
+    private fun timed(kind: String, fields: JsonObject, timing: NativeCodeModeTiming?): JsonObject = obj(
+        kind to JsonObject(
+            fields + mapOf(
+                "code_mode_host_duration" to duration(timing?.hostDuration),
+                "result_buffered_for" to duration(timing?.resultBufferedFor),
+            ),
+        ),
+    )
+
+    /** An execute step's options: the whole unsigned budgets, and the same ones held to what a Long can carry. */
+    internal fun options(step: JsonObject, toolCallId: String?): NativeCodeModeOptions {
+        val yield = step.integer(YIELD_TIME_KEY) ?: BigInteger.valueOf(DEFAULT_YIELD_MS)
+        val tokens = step.integer("max_output_tokens") ?: BigInteger.valueOf(DEFAULT_OUTPUT_TOKENS)
+        val maximum = BigInteger.valueOf(Long.MAX_VALUE)
+        return NativeCodeModeOptions(
+            yieldTimeMs = yield.min(maximum).toLong(),
+            maxOutputTokens = tokens.min(maximum).toLong(),
+            unsignedYieldTimeMs = yield,
+            unsignedMaxOutputTokens = tokens,
+            toolCallId = toolCallId ?: "witness-call",
+        )
+    }
+
     private fun duration(value: java.time.Duration?): JsonElement =
         value?.let { obj("secs" to JsonPrimitive(it.seconds), "nanos" to JsonPrimitive(it.nano)) } ?: JsonNull
     private class Harness(program: String, input: JsonObject) : AutoCloseable {
@@ -108,15 +124,7 @@ public object ClientCandidateLogical {
         private fun cell(input: JsonObject) = cells[input.string("cell") ?: "last"]
         private suspend fun execute(input: JsonObject, session: String): JsonElement {
             owners.getValue(session).current()
-            val yield = input.integer(YIELD_TIME_KEY) ?: BigInteger.valueOf(DEFAULT_YIELD_MS)
-            val tokens = input.integer("max_output_tokens") ?: BigInteger.valueOf(DEFAULT_OUTPUT_TOKENS)
-            val options = NativeCodeModeOptions(
-                yieldTimeMs = yield.min(BigInteger.valueOf(Long.MAX_VALUE)).toLong(),
-                maxOutputTokens = tokens.min(BigInteger.valueOf(Long.MAX_VALUE)).toLong(),
-                unsignedYieldTimeMs = yield,
-                unsignedMaxOutputTokens = tokens,
-                toolCallId = input.string("tool_call_id") ?: "witness-call",
-            )
+            val options = options(input, input.string("tool_call_id"))
             val started = runtime.startNativeSession(
                 session,
                 input.string("source").orEmpty(),
@@ -135,7 +143,7 @@ public object ClientCandidateLogical {
             return when {
                 input.flag("defer_initial") -> { deferred[alias] = started; obj("started" to str(started.cellId)) }
                 input.flag("drop_initial") -> { started.close(); obj("dropped_initial" to str(started.cellId)) }
-                else -> response(started.observe(OBSERVE_MS), started.cellId)
+                else -> response(started.observe(OBSERVE_MS), started.cellId, UNEXPECTED_CALLBACK)
             }
         }
         private suspend fun shutdownQueued(
@@ -181,7 +189,7 @@ public object ClientCandidateLogical {
         }
         private suspend fun initialStep(input: JsonObject): JsonElement {
             val initial = deferred.remove(input.string("cell") ?: "last") ?: error("no deferred initial")
-            return response(initial.observe(OBSERVE_MS), initial.cellId)
+            return response(initial.observe(OBSERVE_MS), initial.cellId, UNEXPECTED_CALLBACK)
         }
         private suspend fun waitStep(input: JsonObject, session: String): JsonElement {
             owners.getValue(session).current()
@@ -195,6 +203,7 @@ public object ClientCandidateLogical {
                         control.observe(input.integer(YIELD_TIME_KEY) ?: BigInteger.valueOf(DEFAULT_YIELD_MS))
                     },
                     id,
+                    UNEXPECTED_CALLBACK,
                 ),
             )
         }
@@ -206,6 +215,7 @@ public object ClientCandidateLogical {
                 "LiveCell" to response(
                     if (input.flag("owned")) cell(input)!!.terminate() else control.terminate(),
                     id,
+                    UNEXPECTED_CALLBACK,
                 ),
             )
         }

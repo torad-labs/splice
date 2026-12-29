@@ -23,42 +23,59 @@
 package splice.client
 
 public object ClaudeArgv {
-    /** The options among [args], a person's arguments to Claude Code, read as the client reads them: each flag, past
-     *  the values it takes, up to the `--` that is no option's value (`--system-prompt --` takes it). A word that
-     *  cannot be placed is passed over alone. */
+    /** The options among [args], a person's arguments to Claude Code ([placed]), by name. */
     public fun options(args: List<String>): ClaudeOptions {
-        val options = OptionList()
+        val placed = placed(args)
+        // Only plugin paths are kept beside the names, to avoid adding a plugin twice: a value can be a prompt.
+        return ClaudeOptions(
+            placed.map { it.name },
+            placed.filter { it.name == PLUGIN_DIR_FLAG }.mapNotNull { it.value },
+        )
+    }
+
+    /** Each option among [args] where the client reads it, past the values of the options before it, up to the `--`
+     *  that is no option's value (`--system-prompt --` takes it). A cluster gives one option per letter, all at its
+     *  word. A word that cannot be placed is passed over alone. */
+    internal fun placed(args: List<String>): List<PlacedOption> {
+        val placed = ArrayList<PlacedOption>()
         var at = 0
         while (at < args.size && args[at] != END_OF_OPTIONS) {
-            val word = args[at]
-            val read = when {
-                !isFlag(word) -> null
-                word.startsWith(LONG) -> longWords(args, at, emptySet())
-                else -> shortWords(args, at, emptySet())
-            }
-            if (isFlag(word)) options.add(word, read, at)
-            at = read?.next ?: (at + 1)
+            val next = wordsAt(args, at, emptySet())?.next ?: (at + 1)
+            if (isFlag(args[at])) placed += optionsIn(args[at], at, args.subList(at + 1, next))
+            at = next
         }
-        return ClaudeOptions(options.names, options.pluginDirs)
+        return placed
+    }
+
+    /** The options [word], at [index], names, the last of them taking the words [following] it. */
+    private fun optionsIn(word: String, index: Int, following: List<String>): List<PlacedOption> {
+        if (word.startsWith(LONG)) {
+            val inline = if ('=' in word) word.substringAfter('=') else null
+            return listOf(PlacedOption(word.substringBefore('='), index, inline, following))
+        }
+        val letters = word.drop(1).map { "-$it" }
+        val stop = letters.indexOfFirst { OPTIONS[it]?.takes != Takes.NOTHING }
+        if (stop < 0) return letters.map { PlacedOption(it, index) }
+        val glued = word.substring(stop + 2).ifEmpty { null }
+        return letters.take(stop).map { PlacedOption(it, index) } + PlacedOption(letters[stop], index, glued, following)
     }
 
     /** [argv] with every prompt's text, and every word it cannot place, replaced by its length. The
      *  program (argv[0]), every flag and every listed option's non-prompt value are kept verbatim, so
      *  an argv that carries no prompt comes back unchanged. */
     public fun promptFree(argv: List<String>): List<String> {
-        val out = ArrayList<String>(argv.size)
-        var expects = Expects.NOTHING
-        var positionalOnly = false
-        argv.forEachIndexed { index, word ->
-            out += when {
-                index == 0 -> word
-                positionalOnly -> withheld(word)
-                word == END_OF_OPTIONS -> word.also { positionalOnly = true }
-                isFlag(word) -> flag(word).also { expects = expectsAfter(word) }
-                else -> value(word, expects).also { expects = expects.next() }
+        val args = argv.drop(1)
+        val shown = args.map(::withheld).toMutableList()
+        val options = placed(args)
+        val read = options.flatMap { it.index..it.index + it.following.size }.toSet()
+        args.indices.firstOrNull { it !in read && args[it] == END_OF_OPTIONS }?.let { shown[it] = args[it] }
+        options.forEach { option ->
+            shown[option.index] = flag(args[option.index])
+            if (OPTIONS[option.name]?.prompt == false) {
+                option.following.forEachIndexed { at, word -> shown[option.index + 1 + at] = word }
             }
         }
-        return out
+        return argv.take(1) + shown
     }
 
     private fun isFlag(word: String): Boolean = word.length > 1 && word.startsWith("-")
@@ -72,25 +89,6 @@ public object ClaudeArgv {
         return if (spec == null || spec.prompt) word.substring(0, eq + 1) + withheld(word.substring(eq + 1)) else word
     }
 
-    /** What the word after [word] is, by the option [word] names. */
-    private fun expectsAfter(word: String): Expects = when {
-        word.startsWith(LONG) -> if ('=' in word) Expects.NOTHING else OPTIONS[word]?.expects() ?: Expects.UNPLACED
-        else -> shortExpects(word)
-    }
-
-    /** `-c`, `-r id`, `-rID` or the cluster `-cp`: letters are switches until one takes a value, and
-     *  the rest of the word, if any, is that value. */
-    private fun shortExpects(word: String): Expects {
-        for (i in 1 until word.length) {
-            val spec = OPTIONS["-${word[i]}"] ?: return Expects.UNPLACED
-            if (spec.takes != Takes.NOTHING) return if (i == word.lastIndex) spec.expects() else Expects.NOTHING
-        }
-        return Expects.NOTHING
-    }
-
-    private fun value(word: String, expects: Expects): String =
-        if (expects == Expects.VALUE || expects == Expects.VALUES) word else withheld(word)
-
     private fun withheld(word: String): String = "<${word.length} chars withheld>"
 
     /** The words that resume [session] from [args], the words its client was started with after the program: every
@@ -102,18 +100,19 @@ public object ClaudeArgv {
         val drop = if (model == null) OTHER_SESSION else OTHER_SESSION + MODEL_FLAG
         val kept = ArrayList<String>(args.size)
         var at = 0
-        while (at < args.size) {
-            val word = args[at]
-            val read = when {
-                word == END_OF_OPTIONS -> Read(emptyList(), args.size)
-                !isFlag(word) -> Read(emptyList(), at + 1)
-                word.startsWith(LONG) -> longWords(args, at, drop)
-                else -> shortWords(args, at, drop)
-            } ?: return null
+        while (at < args.size && args[at] != END_OF_OPTIONS) {
+            val read = wordsAt(args, at, drop) ?: return null
             kept += read.words
             at = read.next
         }
         return kept + listOf(RESUME_FLAG, session) + model?.let { listOf(MODEL_FLAG, it) }.orEmpty()
+    }
+
+    /** What the client reads at [at]: a bare word, which is prompt text, or an option and its values. */
+    private fun wordsAt(args: List<String>, at: Int, drop: Set<String>): Read? = when {
+        !isFlag(args[at]) -> Read(emptyList(), at + 1)
+        args[at].startsWith(LONG) -> longWords(args, at, drop)
+        else -> shortWords(args, at, drop)
     }
 
     /** The long option at [at] and the values it takes, kept as given or dropped when [drop] names it. Null when the
@@ -185,23 +184,16 @@ public data class ClaudeOptions(val names: List<String>, val pluginDirs: List<St
     public val namesModel: Boolean get() = has(MODEL_FLAG)
 }
 
-/** Collect flags without retaining prompts. Only plugin paths are needed to avoid adding a plugin twice. */
-private class OptionList {
-    val names = mutableListOf<String>()
-    val pluginDirs = mutableListOf<String>()
-
-    fun add(word: String, read: Read?, at: Int) {
-        if (!word.startsWith(LONG) && read != null) {
-            // Short switches may be clustered. Following argv words consumed by this read are values, not flags.
-            names += read.words.dropLast(read.next - at - 1)
-            return
-        }
-        val name = word.substringBefore('=')
-        names += name
-        if (name == PLUGIN_DIR_FLAG && read != null) {
-            pluginDirs += word.substringAfter('=', read.words.last())
-        }
-    }
+/** One option of an argv: its [name] (`--model`, `-r`), the [index] of the word that names it, the value [attached] to
+ *  that word (`--model=opus`, `-rID`), and the words [following] it that it takes. */
+internal data class PlacedOption(
+    val name: String,
+    val index: Int,
+    val attached: String? = null,
+    val following: List<String> = emptyList(),
+) {
+    val values: List<String> get() = listOfNotNull(attached) + following
+    val value: String? get() = attached ?: following.firstOrNull()
 }
 
 /** The words read from one place in an argv, and where the next read starts. */
@@ -219,27 +211,7 @@ private val OTHER_SESSION = setOf(
 
 private enum class Takes { NOTHING, ONE, OPTIONAL, MANY }
 
-/** What the next bare word is: an option's value (kept), a prompt option's value, one more value of a
- *  variadic option, or a word nothing places, which is a positional prompt or fails closed. */
-private enum class Expects {
-    NOTHING,
-    VALUE,
-    VALUES,
-    PROMPT,
-    UNPLACED,
-    ;
-
-    fun next(): Expects = if (this == VALUES) VALUES else NOTHING
-}
-
-private data class OptionSpec(val takes: Takes, val prompt: Boolean = false) {
-    fun expects(): Expects = when {
-        takes == Takes.NOTHING -> Expects.NOTHING
-        prompt -> Expects.PROMPT
-        takes == Takes.MANY -> Expects.VALUES
-        else -> Expects.VALUE
-    }
-}
+private data class OptionSpec(val takes: Takes, val prompt: Boolean = false)
 
 private const val LONG = "--"
 private const val END_OF_OPTIONS = "--"

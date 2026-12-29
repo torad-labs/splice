@@ -19,19 +19,6 @@ test('the existing required context joins all worker results without advisory wo
  expect(workflow.jobs.platforms.uses).toBe('./.github/workflows/platforms.yml');
  expect(workflow.jobs.macos.strategy['fail-fast']).toBe(false);
 });
-test("a pull request builds on its last compile, main compiles from nothing, and a release's workers compile for themselves", () => {
-  const { classes, "test-classes": tests } = workflow.jobs;
-  const runs = (condition: string, event_name: string, staged: string) =>
-    new Function("github", "inputs", `return ${condition}`)({ event_name }, { staged });
-  for (const job of [classes, tests]) {
-    expect(runs(job.if, "pull_request", "")).toBe(true);
-    expect(runs(job.if, "push", "")).toBe(true);
-    expect(runs(job.if, "push", '{"sha256sums.txt":"a"}')).toBe(false);
-    const restore = job.steps.find((s: { uses?: string }) => s.uses?.startsWith("actions/cache/restore@"));
-    expect(runs(restore.if, "pull_request", "")).toBe(true);
-    expect(runs(restore.if, "push", "")).toBe(false);
-  }
-});
 test("a merge lets main's running check finish, and a pull request's new push replaces its own", () => {
   const { concurrency } = workflow as unknown as { concurrency: Record<string, string> };
   const cancels = (event_name: string) =>

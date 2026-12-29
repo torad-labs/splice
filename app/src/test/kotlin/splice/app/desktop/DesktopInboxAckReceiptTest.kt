@@ -263,12 +263,12 @@ class DesktopInboxAckReceiptTest {
             setBody("""{"through":$through}""")
         }.status
 
-    /** The writer is a peer here, whose send of [id] to the chat was accepted at [at]. */
-    private suspend fun writerSent(id: String, at: Long = System.currentTimeMillis()) {
+    /** The writer is a peer here, whose send of [id] to the chat, or to [to], was accepted at [at]. */
+    private suspend fun writerSent(id: String, at: Long = System.currentTimeMillis(), to: String = CHAT) {
         store.register(PeerRequest(WRITER, dir.toString(), listOf("*")), emptySet())
         val chat = SessionRecord(
             null,
-            CHAT,
+            to,
             SessionStatus(),
             SessionRoute.Unknown,
             SessionAvailability.LIVE,
@@ -553,6 +553,29 @@ class DesktopInboxAckReceiptTest {
         }
 
     @Test
+    fun `a new send is not delivered by the late receipt of an earlier command while its letter is on its way`() =
+        testApplication {
+            register()
+            writerSent("first")
+            letter(1L, "first")
+            // The chat took the letter as a command, so the inbox never acknowledged it.
+            mail.ackMessage(CHAT, "first")
+            journalRolledTwice()
+            val daemon = Daemon(ReadyHelpers())
+            daemon.mount(this)
+
+            val resent = System.currentTimeMillis() + LATER_MS
+            writerSent("first", at = resent)
+            writerGotReceipt("first", at = resent + LATER_MS)
+            val beforeItsLetter = status(client, "first")
+            letter(101L, "first")
+            val withItsLetter = status(client, "first")
+
+            assertEquals(List(2) { "accepted" }, listOf(beforeItsLetter, withItsLetter))
+            daemon.delivery.close()
+        }
+
+    @Test
     fun `a send whose command started stays delivered when the journal no longer holds its letter`() = testApplication {
         val start = System.currentTimeMillis()
         register()
@@ -567,6 +590,20 @@ class DesktopInboxAckReceiptTest {
         writerSent("first", at = resent)
         writerGotReceipt("first", at = resent + LATER_MS)
         journalRolledTwice(at = resent + 2 * LATER_MS)
+
+        assertEquals("delivered", status(client, "first"))
+        daemon.delivery.close()
+    }
+
+    @Test
+    fun `a send to a Project chat on another machine is delivered by its receipt`() = testApplication {
+        val start = System.currentTimeMillis()
+        register()
+        // That chat's journal is on its own machine, so nothing here can say more than the receipt.
+        writerSent("first", at = start, to = "$CHAT@build-box")
+        writerGotReceipt("first", at = start + LATER_MS)
+        val daemon = Daemon(ReadyHelpers())
+        daemon.mount(this)
 
         assertEquals("delivered", status(client, "first"))
         daemon.delivery.close()

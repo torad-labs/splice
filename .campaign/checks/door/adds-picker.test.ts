@@ -1,9 +1,7 @@
 // adds-picker: on a machine that has a `claude` head, `claude` stays on it. A session starts as it did, with nothing of
-// the door's in its launch, and `/model` keeps Claude Code's own models and gains the models of every signed-in
-// account, each labelled with its command. `splice claude --json` lists them on the head lane too, and an account
-// signed in while splice runs is in the next session's picker. (docs/specs/door-default.md, decision 9.) Rewritten
-// Nov 19, 2026 for head-catalog, which retires those added rows: this check holds either way, and
-// ../catalog/heads.test.ts holds the lane to no rows of splice's.
+// the door's in its launch, and `/model` lists Claude Code's own models: the launch adds none (head-catalog, Nov 19, 2026,
+// retired the rows it added). `splice claude --json` lists every signed-in account's models on the head lane too, one
+// signed in while splice runs among them. (docs/specs/door-default.md, decisions 4 and 9.)
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
@@ -33,7 +31,7 @@ let terraPort = 0;
 /** The head `terra` and its ChatGPT login: written, it is signed in. */
 const terra = () => gptHead({ key: "terra", command: "claude-terra", port: terraPort, backend: terraBackend.url, model: "gpt-6.1-terra", dir: logins });
 
-/** The selectors the next session's `/model` lists beside Claude Code's own. */
+/** The selectors the next session's launch adds beside Claude Code's own. */
 async function listed(): Promise<string[]> {
   return (added(await session(s)) ?? []).map((r) => r.model);
 }
@@ -75,11 +73,9 @@ describe("adds-picker", () => {
     expect(x.sets.ANTHROPIC_MODEL).toBeUndefined();
   });
 
-  test("a head called with an API key and a head whose login is missing are not added", async () => {
+  test("the launch adds no model of splice's, a signed-in account's included", async () => {
     await until("splice claude lists the signed-in account's model", () => (lane(s).models ?? []).some((m) => m.model === ASTRA));
-    const models = await listed();
-    expect(models.some((m) => m.startsWith("claude-borealis--"))).toBe(false);
-    expect(models).not.toContain(TERRA);
+    expect(await listed()).toEqual([]);
   });
 
   test("splice claude --json lists the added models on the head lane, and names the head left out with the reason", async () => {
@@ -95,12 +91,11 @@ describe("adds-picker", () => {
     expect(text.out).toContain("claude-astra");
   });
 
-  test("an account signed in while splice runs is in splice claude's list, and in no row the launch adds but its own, with no restart", async () => {
+  test("an account signed in while splice runs is in splice claude's list, and in no row the launch adds, with no restart", async () => {
     terra();
     expect(existsSync(join(logins, "terra-auth.json"))).toBe(true);
     await until("splice claude lists the account signed in", () => (lane(s).models ?? []).some((m) => m.model === TERRA), 30_000);
-    const rows = await listed();
-    if (rows.length) expect(rows).toEqual([ASTRA, TERRA]);
+    expect(await listed()).toEqual([]);
   }, 60_000);
 
   test("nothing of the picker is written into the person's settings file", () => {

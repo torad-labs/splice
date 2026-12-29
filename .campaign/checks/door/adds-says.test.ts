@@ -1,8 +1,8 @@
 // adds-says: what splice tells a person once `claude` on its head carries the other accounts' models. The launch of
 // another provider's own command says the command is deprecated and what to type in `claude` to run its model, and a
 // launch of `claude` says nothing. `splice status` and `splice doctor` say which lane `claude` is on and call neither
-// deprecated. `splice claude door` says what moving costs a person on a Claude plan, and `splice claude head` brings
-// `claude` back. (docs/specs/door-default.md, decisions 7 and 9.)
+// deprecated. `splice claude door` says what moving costs a person on a Claude plan. (docs/specs/door-default.md,
+// decisions 7 and 9.)
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { recipe, slottedHead } from "../desktop/lib/desktop.ts";
@@ -17,7 +17,6 @@ setDefaultTimeout(120_000);
 
 const ASTRA_BIG = "claude-astra--astra-large";
 const DOOR_FIRST = "splice claude door";
-const BACK = "splice console";
 
 let anthropic: Provider;
 let astra: Upstream;
@@ -96,8 +95,8 @@ describe("adds-says", () => {
   test("splice claude door moves claude and says Claude's models stop running in it until a Claude account is added", async () => {
     const said = toDoor(s);
     expect(lane(s).lane).toBe("door");
-    expect(said).toMatch(/Claude/);
-    expect(said).toContain(BACK);
+    expect(said).toContain("Claude's models no longer run in claude");
+    expect(said).toContain("add an account with `splice console`");
     // on the door lane too, a launch of claude carries no notice
     expect(await notice(s, "claude")).toBe("");
   });

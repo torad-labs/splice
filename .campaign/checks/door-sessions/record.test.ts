@@ -3,46 +3,34 @@
 // and the door's address its Claude Code sends its turns to. A head's command is recorded as it always was.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { slottedHead } from "../desktop/lib/desktop.ts";
-import { lane } from "../door/lib/claude.ts";
-import { type Box, box, doorOpen, node } from "../door/lib/share.ts";
-import { Splice, freePort } from "../server/lib/harness.ts";
-import { Upstream } from "../server/lib/upstream.ts";
+import { gatewayMode, lane } from "../door/lib/claude.ts";
+import type { Box } from "../door/lib/share.ts";
+import type { Splice } from "../server/lib/harness.ts";
 import { NOT_RECORDED, type Started, address, launchRecord, start } from "./lib/launch.ts";
+import { Machines } from "./lib/machines.ts";
 
 setDefaultTimeout(300_000);
 
-let astra: Upstream;
+let machines: Machines;
 let s: Splice;
 let b: Box;
 let n: Splice;
-const started: Started[] = [];
+let started: Started[];
 
 beforeAll(async () => {
-  astra = new Upstream("astra", "astra-large").start();
-  // no head is `claude`, so `claude` is on the door
-  s = await Splice.boot(
-    slottedHead({ key: "astra", command: "claude-astra", port: await freePort(), url: astra.url, big: "astra-large", small: "astra-small" }),
-  );
-  b = await box();
-  await doorOpen(b);
-  n = await node(b, `\n[remote.claude]\nurl = "${b.base}/door"\n`);
+  machines = await Machines.boot();
+  ({ s, b, n, started } = machines);
 }, 600_000);
 
 afterAll(async () => {
-  for (const x of started) x.stop();
-  await s?.dispose();
-  await n?.dispose();
-  await b?.s.dispose();
-  b?.astra.stop();
-  astra?.stop();
+  await machines?.dispose();
 });
 
 describe("door-launch-record", () => {
   test("claude on this machine's door starts without the warning, and its launch is recorded at the door", async () => {
     const x = await start(s, "claude");
     started.push(x);
-    expect(x.env.CLAUDE_CODE_USE_MANTLE).toBe("1");
+    expect(gatewayMode(x.env)).toBe(true);
     expect(address(x)).toBe(lane(s).door!);
     expect(x.said()).not.toContain(NOT_RECORDED);
     const r = launchRecord(s, x.pid);

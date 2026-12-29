@@ -145,8 +145,10 @@ export function onDoor(x: Session, door: string): boolean {
 export async function listedRows(x: Session): Promise<{ model: string; label?: string; description?: string }[]> {
   if (!gatewayMode(x.sets)) return picker(x) ?? [];
   const r = await fetch(`${x.url}/v1/models?limit=1000`, { headers: { authorization: `Bearer ${x.key}`, "anthropic-version": "2023-06-01" }, redirect: "manual" });
-  if (r.status !== 200) return [];
-  const rows = ((await r.json()) as { data?: { id: string; display_name?: string; description?: string }[] }).data ?? [];
+  const body = await r.text();
+  if (r.status !== 200) throw new Error(`the door's /v1/models answered ${r.status}: ${body.slice(0, 300)}`);
+  const rows = (JSON.parse(body) as { data?: { id: string; display_name?: string; description?: string }[] }).data;
+  if (!Array.isArray(rows)) throw new Error(`the door's /v1/models answered no list: ${body.slice(0, 300)}`);
   return rows.map((row) => ({ model: row.id, label: row.display_name, description: row.description }));
 }
 

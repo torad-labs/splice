@@ -46,6 +46,9 @@ class GrokEntitlementTest {
 
         val longPast = provider(tempDir2, now - 3_600_000L, now)
         assertTrue(longPast.allowRefreshAfterFailure(deadCredential = true), "an already-expired token")
+
+        val nonsense = provider(tempDir2, Long.MIN_VALUE, now)
+        assertTrue(nonsense.allowRefreshAfterFailure(deadCredential = true), "no distance from it reads as a fresh one")
     }
 
     @Test

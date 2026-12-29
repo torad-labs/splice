@@ -5,6 +5,7 @@ package splice.sessions.http
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -25,12 +26,8 @@ import splice.core.session.transcript.TranscriptPage
 import splice.core.session.transcript.TranscriptRole
 import splice.core.session.transcript.TranscriptSource
 import splice.core.session.transcript.TranscriptToolUse
-import splice.core.util.WallClock
-import splice.sessions.activity.ActivityStores
-import splice.sessions.activity.MessageEdge
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
-import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -68,29 +65,16 @@ class SessionsConsoleRoutesTest {
         )
     }
 
-    /** alpha -> beta by address, beta -> "lead" by name (alpha held it then), gamma -> a name nobody held. */
-    private fun stores(): ActivityStores {
-        val stores = ActivityStores(tmp.resolve("activity"), 90, "*", WallClock { NOW })
-        stores.edges.record(MessageEdge(ALPHA, "uds:/run/b.sock", NOW - 30, "toolu_1"))
-        stores.edges.record(MessageEdge(BETA, "lead", NOW - 20, "toolu_2", ALPHA))
-        stores.edges.record(MessageEdge(GAMMA, "nobody", NOW - 10, "toolu_3"))
-        // The single-threaded file lane: draining it puts every queued row on disk.
-        assertTrue(AsyncFileIo.drain(), "the file lane drained")
-        return stores
-    }
-
     @Test
-    fun `every row carries repo, team and its edges summary`() {
-        val stores = stores()
+    fun `every row carries its repo and its team`() {
         // why: the resolver probes only trusted roots. The OS temp folder is /tmp on Linux, which it trusts, and
         // /var/folders on a Mac, which it does not, so the repo sits in the home on both.
         val rows = UserHome.within(tmp.toRealPath()) {
-            rowsOf(
+            SessionRows.of(
                 SessionsRoutes(
                     registry(),
                     TestTranscripts(),
                     roots = TranscriptRoots(vanilla = tmp.resolve(".claude")),
-                    activity = ActivitySource { stores },
                 ),
             )
         }
@@ -102,12 +86,9 @@ class SessionsConsoleRoutesTest {
             "an untrusted cwd reports itself, with its reason",
         )
         assertFalse(rows.getValue(GAMMA).containsKey("repo"), "no cwd, no repo key")
-        rows.values.forEach { assertEquals("null", it["team_name"].toString(), "no team, no team name") }
+        assertEquals(setOf(ALPHA, BETA, GAMMA), rows.keys)
+        rows.values.forEach { assertEquals(JsonNull, it.getValue("team_name"), "no team, a null team name") }
     }
-
-    private fun rowsOf(routes: SessionsRoutes): Map<String, JsonObject> =
-        json(routes.sessionsJson())["sessions"]!!.jsonArray.map { it.jsonObject }
-            .associateBy { it["session_id"]!!.jsonPrimitive.content }
 
     @Test
     fun `unwired stores leave the row summary off`() {
@@ -116,8 +97,9 @@ class SessionsConsoleRoutesTest {
             TestTranscripts(),
             roots = TranscriptRoots(vanilla = tmp.resolve(".claude")),
         )
-        val rows = json(routes.sessionsJson())["sessions"]!!.jsonArray.map { it.jsonObject }
-        rows.forEach { assertFalse(it.containsKey("edges"), "zero sends nobody watched is not a count") }
+        val rows = SessionRows.of(routes)
+        assertEquals(setOf(ALPHA, BETA, GAMMA), rows.keys)
+        rows.values.forEach { assertFalse(it.containsKey("edges"), "zero sends nobody watched is not a count") }
     }
 
     @Test
@@ -139,6 +121,13 @@ class SessionsConsoleRoutesTest {
                 "second body",
                 TranscriptToolUse(result = true, id = "second"),
             ),
+            TranscriptMessage(
+                4,
+                TranscriptRole.TOOL,
+                null,
+                "orphan body",
+                TranscriptToolUse(result = true, id = "orphan"),
+            ),
         )
         val transcripts = TestTranscripts(pages = { session, _, _, _ ->
             TranscriptLookup.Found(TranscriptPage(session, "/synthetic/transcript", messages, null, emptyMap()))
@@ -150,8 +139,14 @@ class SessionsConsoleRoutesTest {
         )
         val rows = json(routes.transcript(ALPHA, null, null).body).getValue("messages").jsonArray.map { it.jsonObject }
         assertEquals(
-            listOf("first", "second", "first", "second"),
-            rows.map { it.getValue("tool_use_id").jsonPrimitive.content },
+            listOf(
+                "first" to "{}",
+                "second" to "{}",
+                "first" to "first body",
+                "second" to "second body",
+                "orphan" to "orphan body",
+            ),
+            rows.map { it.getValue("tool_use_id").jsonPrimitive.content to it.getValue("text").jsonPrimitive.content },
         )
     }
 
@@ -159,29 +154,17 @@ class SessionsConsoleRoutesTest {
     fun `an idle card shows the reply before the person's last message, a running one shows its newest`() {
         val person = TranscriptMessage(5, TranscriptRole.USER, null, "take your time with it")
         val reply = TranscriptMessage(4, TranscriptRole.ASSISTANT, null, "the previous reply")
-        val transcripts = object : SessionTranscripts {
+        val transcripts = object : CardTranscripts() {
             override fun last(sessionId: String, roots: List<Path>, cwd: String?) = person
 
             override fun tail(sessionId: String, roots: List<Path>, cwd: String?) = SessionTail("gpt-6.1", reply)
-
-            override fun page(
-                sessionId: String,
-                roots: List<Path>,
-                cursor: String?,
-                limit: Int,
-                cwd: String?,
-            ): TranscriptLookup =
-                error("a card never pages")
-
-            override fun sentTexts(sessionId: String, roots: List<Path>, ids: Set<String>): SentTexts =
-                SentTexts(null, emptyMap(), ids)
         }
         val dir = Files.createDirectories(tmp.resolve("sessions"))
         Files.writeString(dir.resolve("11.json"), """{"pid":11,"sessionId":"$ALPHA","updatedAt":$NOW}""")
         Files.writeString(dir.resolve("12.json"), """{"pid":12,"sessionId":"$BETA","status":"busy","updatedAt":$NOW}""")
         val registry = SessionRegistry(dir, routeOf = { SessionRoute.Unknown }, pidAlive = { true }, clock = { NOW })
         val roots = TranscriptRoots(vanilla = tmp.resolve(".claude"))
-        val rows = rowsOf(SessionsRoutes(registry, transcripts, roots = roots))
+        val rows = SessionRows.of(SessionsRoutes(registry, transcripts, roots = roots))
         fun said(id: String) = rows.getValue(id)["last"]!!.jsonObject["text"]!!.jsonPrimitive.content
         assertEquals("the previous reply", said(ALPHA))
         assertEquals("take your time with it", said(BETA))
@@ -189,7 +172,7 @@ class SessionsConsoleRoutesTest {
 
     @Test
     fun `a card names the model a move put it on until a reply comes, then the model of that reply`() {
-        val transcripts = object : SessionTranscripts {
+        val transcripts = object : CardTranscripts() {
             override fun tail(sessionId: String, roots: List<Path>, cwd: String?): SessionTail {
                 val at = if (sessionId == ALPHA) 1_000L else 3_000L
                 return SessionTail("claude-opus-5-5", TranscriptMessage(4, TranscriptRole.ASSISTANT, at, "a reply"))
@@ -197,25 +180,13 @@ class SessionsConsoleRoutesTest {
 
             override fun moves(sessionId: String): List<ModelMove> =
                 listOf(ModelMove(null, "claude-fable-5-1", "claude", 2_000L, "claude", "claude-opus-5-5"))
-
-            override fun page(
-                sessionId: String,
-                roots: List<Path>,
-                cursor: String?,
-                limit: Int,
-                cwd: String?,
-            ): TranscriptLookup =
-                error("a card never pages")
-
-            override fun sentTexts(sessionId: String, roots: List<Path>, ids: Set<String>): SentTexts =
-                SentTexts(null, emptyMap(), ids)
         }
         val dir = Files.createDirectories(tmp.resolve("sessions"))
         Files.writeString(dir.resolve("11.json"), """{"pid":11,"sessionId":"$ALPHA","updatedAt":$NOW}""")
         Files.writeString(dir.resolve("12.json"), """{"pid":12,"sessionId":"$BETA","updatedAt":$NOW}""")
         val registry = SessionRegistry(dir, routeOf = { SessionRoute.Unknown }, pidAlive = { true }, clock = { NOW })
         val roots = TranscriptRoots(vanilla = tmp.resolve(".claude"))
-        val rows = rowsOf(SessionsRoutes(registry, transcripts, roots = roots))
+        val rows = SessionRows.of(SessionsRoutes(registry, transcripts, roots = roots))
         assertEquals("claude-fable-5-1", rows.getValue(ALPHA)["model"]!!.jsonPrimitive.content, "moved, no reply since")
         assertEquals("claude-opus-5-5", rows.getValue(BETA)["model"]!!.jsonPrimitive.content, "replied after its move")
     }
@@ -224,7 +195,7 @@ class SessionsConsoleRoutesTest {
     fun `a line Claude Code wrote itself after a move does not date the move away`() {
         // what the walk met: the move back landed, then its first turn failed and Claude Code wrote the failure into
         // the conversation. That line names no model, so the newest reply that does is still the one it left on.
-        val transcripts = object : SessionTranscripts {
+        val transcripts = object : CardTranscripts() {
             override fun tail(sessionId: String, roots: List<Path>, cwd: String?): SessionTail = SessionTail(
                 model = "gpt-5.6",
                 answered = TranscriptMessage(5, TranscriptRole.ASSISTANT, 3_000L, "API error: Not logged in"),
@@ -233,24 +204,12 @@ class SessionsConsoleRoutesTest {
 
             override fun moves(sessionId: String): List<ModelMove> =
                 listOf(ModelMove(null, "claude-opus-5-5", "claude-splice", 2_000L, "claudex", "gpt-5.6"))
-
-            override fun page(
-                sessionId: String,
-                roots: List<Path>,
-                cursor: String?,
-                limit: Int,
-                cwd: String?,
-            ): TranscriptLookup =
-                error("a card never pages")
-
-            override fun sentTexts(sessionId: String, roots: List<Path>, ids: Set<String>): SentTexts =
-                SentTexts(null, emptyMap(), ids)
         }
         val dir = Files.createDirectories(tmp.resolve("sessions"))
         Files.writeString(dir.resolve("11.json"), """{"pid":11,"sessionId":"$ALPHA","updatedAt":$NOW}""")
         val registry = SessionRegistry(dir, routeOf = { SessionRoute.Unknown }, pidAlive = { true }, clock = { NOW })
         val roots = TranscriptRoots(vanilla = tmp.resolve(".claude"))
-        val rows = rowsOf(SessionsRoutes(registry, transcripts, roots = roots))
+        val rows = SessionRows.of(SessionsRoutes(registry, transcripts, roots = roots))
         assertEquals("claude-opus-5-5", rows.getValue(ALPHA)["model"]!!.jsonPrimitive.content)
     }
 
@@ -377,7 +336,7 @@ class SessionsConsoleRoutesTest {
         val earlier = routes.transcript(ALPHA, null, 20, "512")
         assertEquals(HttpStatusCode.OK, earlier.status)
         val start = json(earlier.body)["earlier"]
-        assertTrue(start is kotlinx.serialization.json.JsonNull, "the start of the file has nothing earlier")
+        assertTrue(start is JsonNull, "the start of the file has nothing earlier")
         assertEquals(listOf(null, "512"), asked, "end reads from the end, a number is the byte offset itself")
     }
 }

@@ -46,8 +46,10 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
     case "tools/call":
       if (params?.name === "wait") {
         process.stderr.write(`holding ${String(params.arguments?.n)}\n`);
-      } else {
+      } else if (params?.name === "count") {
         send({ id, result: { content: [{ type: "text", text: String(++count) }] } });
+      } else {
+        send({ id, error: { code: -32602, message: "The stand-in exposes only wait and count" } });
       }
       break;
     default:

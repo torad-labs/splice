@@ -20,12 +20,14 @@ files:
   - "**/src/main/**/*.kts"
 rule:
   kind: call_expression
-  has:
-    kind: simple_identifier
-    regex: '^URI$'
+  any:
+    - has: {kind: simple_identifier, regex: '^URI$'}
+    # qualified, the callee is a navigation_expression; `URI.create` is one too and stays clean
+    - has: {kind: navigation_expression, regex: '^java\.net\.URI$'}
   inside:
     stopBy: end
     kind: call_expression
-    has:
-      kind: navigation_expression
-      regex: '\brunCatchingCancellable$'
+    any:
+      - has: {kind: navigation_expression, regex: '\brunCatchingCancellable$'}
+      # imported from Cancellables, the callee is a bare name
+      - has: {kind: simple_identifier, regex: '^runCatchingCancellable$'}

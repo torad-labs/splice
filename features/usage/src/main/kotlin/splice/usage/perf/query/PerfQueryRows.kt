@@ -29,7 +29,7 @@ internal class PerfQueryRows(private val sources: PerfQuerySources) {
         val tokens = cursor?.let { PerfMultiCursor.decode(it, query, heads) }
         if (cursor != null && tokens == null) return queryError("invalid_cursor", "cursor_query_changed_or_malformed")
         val frozen = freeze(query, filter, heads, tokens)
-        val failed = frozen.values.firstOrNull { it.start == null }
+        val failed = frozen.heads.values.firstOrNull { it.start == null }
         return if (failed != null) {
             result(query, frozen, emptyList(), emptyList(), null)
         } else {
@@ -48,12 +48,12 @@ internal class PerfQueryRows(private val sources: PerfQuerySources) {
         query: PerfQuery,
         filter: PerfQueryFilter,
         heads: List<String>,
-        tokens: Map<String, HeadCursor>?,
-    ): Map<String, HeadCursor> =
-        heads.associateWith { head ->
+        tokens: FrozenHeads?,
+    ): FrozenHeads {
+        val states = heads.associateWith { head ->
             val source = sources.rows(head) as? PerfCursorSource
                 ?: return@associateWith HeadCursor(null, null, queryError("cursor_unavailable", "source_changed"))
-            val old = tokens?.get(head)
+            val old = tokens?.heads?.get(head)
             val owner: PerfCursorPage = source.page(request(query, filter, head, old?.start, 1))
             owner.use { page ->
                 HeadCursor(
@@ -63,17 +63,19 @@ internal class PerfQueryRows(private val sources: PerfQuerySources) {
                 )
             }
         }
+        return FrozenHeads(states, if (tokens == null) filter.accountUnavailable(heads) else tokens.accountIssue)
+    }
 
     private fun page(
         query: PerfQuery,
         filter: PerfQueryFilter,
-        frozen: Map<String, HeadCursor>,
+        frozen: FrozenHeads,
         size: Int,
     ): JsonObject {
         val rows = ArrayList<JsonObject>()
         val ids = ArrayList<String>()
-        val next = frozen.toMutableMap()
-        for ((head, state) in frozen) {
+        val next = frozen.heads.toMutableMap()
+        for ((head, state) in frozen.heads) {
             if (rows.size >= size || state.next == null) continue
             val source = sources.rows(head) as? PerfCursorSource
                 ?: return queryError("cursor_unavailable", "source_changed")
@@ -81,15 +83,16 @@ internal class PerfQueryRows(private val sources: PerfQuerySources) {
             owner.use { page ->
                 if (JsonScalars.str(page.metadata, "snapshot_id") == null) {
                     next[head] = state.copy(metadata = copyMetadata(page.metadata))
-                    return result(query, next, rows, ids, null)
+                    return result(query, frozen.copy(heads = next), rows, ids, null)
                 }
                 rows.addAll(page.rows.map { PerfLegacyRows.render(head, it) })
                 ids.addAll(page.recordIds.map { "$head:$it" })
                 next[head] = state.copy(next = page.nextCursor, metadata = copyMetadata(page.metadata))
             }
         }
-        val token = if (next.values.any { it.next != null }) PerfMultiCursor.encode(query, next) else null
-        return result(query, next, rows, ids, token)
+        val reached = frozen.copy(heads = next)
+        val token = if (next.values.any { it.next != null }) PerfMultiCursor.encode(query, reached) else null
+        return result(query, reached, rows, ids, token)
     }
 
     private fun copyMetadata(value: JsonObject): JsonObject =
@@ -111,36 +114,30 @@ internal class PerfQueryRows(private val sources: PerfQuerySources) {
 
     private fun result(
         query: PerfQuery,
-        heads: Map<String, HeadCursor>,
+        frozen: FrozenHeads,
         rows: List<JsonObject>,
         ids: List<String>,
         next: String?,
     ): JsonObject {
+        val heads = frozen.heads
         val statuses = heads.values.map { JsonScalars.str(it.metadata, "status") }
         val total = heads.values.map { JsonScalars.str(it.metadata, "total_matching")?.toLongOrNull() }
-        val complete = statuses.all { it == "complete" }
+        val traversed = statuses.all { it == "complete" }
+        val complete = traversed && frozen.accountIssue == null
         val data = QueryData(query)
         data.complete = complete
         data.asOf = heads.values.mapNotNull {
             JsonScalars.str(it.metadata, "as_of_ms")?.toLongOrNull()
         }.minOrNull() ?: query.untilMs
-        data.truncated = !complete
+        data.truncated = !traversed
         data.counts = buildJsonObject { put("record_unit", "legacy_row"); put("population_complete", complete) }
-        if (!complete) data.issue(incompleteIssue(heads, statuses), "rows")
+        if (!traversed) data.issue(incompleteIssue(heads, statuses), "rows")
+        frozen.accountIssue?.let { data.issue(it, "accounts") }
         return envelope(
             query,
             data,
             buildJsonObject {
-                put(
-                    "status",
-                    if (!complete) {
-                        data.status()
-                    } else if (total.filterNotNull().sum() == 0L) {
-                        "empty"
-                    } else {
-                        OutcomeTag.OK.wire
-                    },
-                )
+                put("status", status(data, total.filterNotNull().sum()))
                 put("record_unit", "legacy_row")
                 put("rows", JsonArray(rows))
                 put("record_ids", strings(ids))
@@ -152,6 +149,12 @@ internal class PerfQueryRows(private val sources: PerfQuerySources) {
                 put("order", "head_then_committed_source_order")
             },
         )
+    }
+
+    private fun status(data: QueryData, matching: Long): String = when {
+        !data.complete -> data.status()
+        matching == 0L -> "empty"
+        else -> OutcomeTag.OK.wire
     }
 
     private fun incompleteIssue(heads: Map<String, HeadCursor>, statuses: List<String?>): String =
@@ -170,6 +173,10 @@ internal class PerfQueryRows(private val sources: PerfQuerySources) {
 }
 
 internal data class HeadCursor(val start: String?, val next: String?, val metadata: JsonObject = JsonObject(emptyMap()))
+
+/** One export's population as its first page chose it. [accountIssue] says why an account filter matched recorded
+ *  values alone; the later pages read the same rows, so it stands for them too. */
+internal data class FrozenHeads(val heads: Map<String, HeadCursor>, val accountIssue: String?)
 
 // Freeze at most sixty-four head cursors so a multi-head traversal has bounded metadata and response state.
 private const val MAX_QUERY_HEADS = 64

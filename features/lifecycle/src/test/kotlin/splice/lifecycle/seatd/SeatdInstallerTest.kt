@@ -26,17 +26,10 @@ import java.util.HexFormat
 
 class SeatdInstallerTest(@TempDir scratch: Path) {
     private val home = scratch
-    private val share = home.resolve("share with spaces")
-    private val bin = home.resolve("local bin")
-    private val installer = SeatdInstaller(
-        EnvReader { key ->
-            when (key) {
-                "SPLICE_SHARE_DIR" -> share.toString()
-                "SPLICE_BIN_DIR" -> bin.toString()
-                else -> null
-            }
-        },
-    )
+    private val store = SeatdStore(home)
+    private val share = store.share
+    private val bin = store.bin
+    private val installer = store.installer
     private val release = home.resolve("released-splice")
     private val platform = SeatdPlatform()
     private val asset = release.resolve("seatd-3.0.0-${requireNotNull(platform.key())}.tar.gz")
@@ -199,7 +192,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
 
     @Test
     fun `a missing exact release directs source builds to a released Splice without falling back`() = inHome {
-        failed(
+        store.failed(
             install(),
             SeatdInstaller.Failure.DOWNLOAD_FAILED,
             "No published Splice $GATEWAY_VERSION release with seatd",
@@ -213,7 +206,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     fun `a network failure names the connection without exposing its exception`() = inHome {
         val fetch = UpgradeFetch { throw UpgradeFetchFailed("internal transport detail") }
         val result = installer.install(pin, platform, fetch)
-        failed(result, SeatdInstaller.Failure.DOWNLOAD_FAILED, "connection")
+        store.failed(result, SeatdInstaller.Failure.DOWNLOAD_FAILED, "connection")
         assertFalse(assertInstanceOf(SeatdInstaller.Result.Failed::class.java, result).message.contains("internal"))
         assertFalse(Files.exists(target))
     }
@@ -225,7 +218,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-x------"))
         try {
             assumeFalse(Files.isWritable(folder), "This test needs a user subject to directory permissions.")
-            failed(install(), SeatdInstaller.Failure.NOT_WRITABLE, folder.toString())
+            store.failed(install(), SeatdInstaller.Failure.NOT_WRITABLE, folder.toString())
             assertFalse(Files.exists(target.parent))
         } finally {
             Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwx------"))
@@ -236,7 +229,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     fun `an unreleased version refuses without creating an install folder`() = inHome {
         val placeholder = pin.copy(version = "0.0.0-unreleased")
 
-        failed(
+        store.failed(
             installer.install(
                 placeholder,
                 platform,
@@ -280,7 +273,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         val unreviewed = "0".repeat(64)
         val placeholder = pin.copy(platforms = pin.platforms.mapValues { (_, row) -> row.copy(sha256 = unreviewed) })
 
-        failed(
+        store.failed(
             installer.install(placeholder, platform, UpgradeFetch { error("A placeholder must not download") }),
             SeatdInstaller.Failure.NO_REVIEWED_RELEASE,
             "No reviewed seatd release is pinned yet",
@@ -290,7 +283,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
 
     @Test
     fun `an unsupported platform gets a clear refusal without creating an install folder`() = inHome {
-        failed(
+        store.failed(
             installer.install(pin, SeatdPlatform(HostSystem("Windows 11", "AMD64"))),
             SeatdInstaller.Failure.UNSUPPORTED_PLATFORM,
             "Windows 11 (AMD64)",
@@ -421,11 +414,5 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         Files.createSymbolicLink(dir.resolve("seatd-pipe"), Path.of("seatd"))
         Files.createSymbolicLink(dir.resolve("seat"), Path.of("seatd"))
         return binPath
-    }
-
-    private fun failed(result: SeatdInstaller.Result, kind: SeatdInstaller.Failure, vararg words: String) {
-        val failure = assertInstanceOf(SeatdInstaller.Result.Failed::class.java, result)
-        assertEquals(kind, failure.kind)
-        words.forEach { assertTrue(failure.message.contains(it), failure.message) }
     }
 }

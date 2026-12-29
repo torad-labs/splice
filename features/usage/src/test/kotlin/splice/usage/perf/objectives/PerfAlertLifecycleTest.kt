@@ -1,6 +1,7 @@
 package splice.usage.perf.objectives
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -20,9 +21,12 @@ class PerfAlertLifecycleTest {
             assertEquals("firing", fired.text("state"))
             assertEquals(2L, fired.long("sample_count"))
             assertEquals(1.0, fired.obj("coverage").number("fraction"))
-            assertTrue(fired["identity"].toString().contains("build"))
+            val builds = (fired.getValue("identity") as JsonArray).map { it.jsonObject.text("build") }
+            assertEquals(listOf("build"), builds.distinct(), "the build the fixture's requests carry")
             assertTrue(fired["diagnostic_links"].toString().contains("/api/perf/diagnose"))
-            assertEquals(fired.text("dedup_key"), fixture.evaluate(135_000).event().text("dedup_key"))
+            val key = requireNotNull(fired.text("dedup_key"))
+            assertTrue(key.isNotBlank())
+            assertEquals(key, fixture.evaluate(135_000).event().text("dedup_key"))
             fixture.count = 0
             val missing = fixture.evaluate(140_000).event()
             assertEquals("insufficient_data", missing.text("state"))

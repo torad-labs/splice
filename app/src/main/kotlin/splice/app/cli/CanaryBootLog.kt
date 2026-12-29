@@ -18,6 +18,9 @@ private const val TAIL_MAX_LINES = 4
 // why: cap each reported boot log line at 240 characters.
 private const val TAIL_LINE_CHARS = 240
 
+// what is printed when the whole tail is the end of one line.
+private const val CUT_LINE = "(one line of over $BOOT_LOG_TAIL_BYTES bytes, not shown)"
+
 private val SECRET = Regex(
     "(?i)(authorization\\s*[:=]\\s*(?:bearer\\s+|basic\\s+)?|bearer\\s+|" +
         "(?:api[_-]?key|token|password|secret)\\s*[:=]\\s*)\\S+",
@@ -41,7 +44,9 @@ internal class CanaryBootLog(private val said: TerminalOutput) {
             Files.newInputStream(path).use { input ->
                 input.skipNBytes(start)
                 val bytes = input.readNBytes(size)
-                if (bytes.isEmpty()) "" else String(bytes, Charsets.UTF_8)
+                val text = String(bytes, Charsets.UTF_8)
+                // a line cut at its start may have lost the word that marks a secret, so the redaction can't see it
+                if (start == 0L) text else text.substringAfter('\n', CUT_LINE)
             }
         } catch (failure: IOException) {
             HandledFailures.record("cli.boot_canary.log_tail", failure)

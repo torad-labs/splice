@@ -45,6 +45,14 @@ class ConfigFixSessionTest : ConfigFixRig() {
         val backup = Files.readString(root.resolve("backup.toml"))
         assertTrue(backup.contains("\"missing\""), "the backup holds the old file")
         assertTrue(said.any { it.contains("backed up") }, said.toString())
+
+        // text that only starts like a number, or holds a backslash, is written as the text typed
+        val other = Files.createDirectories(root.resolve("other"))
+        val odd = broken(other)
+        val _ = session(odd, other, ArrayDeque(listOf("v", "123abc", "v", "C:\\temp", "q")), mutableListOf()).run()
+        val read = ConfigFindings.read(Files.readString(odd), other) as ConfigRead.Refused
+        assertTrue("provider = \"C:\\\\temp\"" in Files.readString(odd), Files.readString(odd))
+        assertTrue(read.findings.none { "TOML" in it.text() }, "${read.findings}")
     }
 
     @Test

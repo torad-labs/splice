@@ -46,7 +46,7 @@ public class DoctorCommand(
     private val output: TerminalOutput,
     private val errors: TerminalOutput,
     private val jar: RunningJar,
-    local: LocalRuntimeTransport,
+    private val local: LocalRuntimeTransport,
     private val accountPools: AccountPoolRead = JdkAccountPoolRead(),
     reads: ExecutableReads = ExecutableReads(),
 ) {
@@ -57,7 +57,7 @@ public class DoctorCommand(
     private val findingRenderer = DoctorFindingRenderer(output)
 
     private val doctorRuntime = DoctorRuntime()
-    private val config = DoctorConfigChecks(DoctorLocalRuntime(local))
+    private val commandProviders = DoctorCommandProviders()
     private val auth = DoctorAuth(output)
     private val accountText = AccountPoolText()
     private val settings = DaemonSettings(errors)
@@ -236,15 +236,14 @@ public class DoctorCommand(
         } else {
             null
         }
-        val unmapped = if (snapshot.unanswered == null && topology != null) {
-            (reads.unmappedTiers(port, envReader) as? DaemonRead.Answered)?.value
+        val tiers = if (snapshot.unanswered == null && topology != null) {
+            reads.unmappedTiers(port, envReader)
         } else {
             null
         }
         val read = (pools as? AccountPoolsRead.Read)?.pools.orEmpty()
         // custom-provider (cp-diagnostics): what `splice claude` says of each head, for the command-auth providers
-        val commandProviders = DoctorCommandProviders(envReader)
-        val heads = if (snapshot.unanswered == null) commandProviders.heads(port) else emptyList()
+        val heads = if (snapshot.unanswered == null) reads.claudeProviders(port, envReader) else null
         val authChecks = guarded {
             val refusals = (pools as? AccountPoolsRead.Read)?.lastRefusals.orEmpty()
             auth.authChecks(topo, envReader, snapshot, reads, refusals)
@@ -254,31 +253,35 @@ public class DoctorCommand(
         }
         val probes = DoctorProbes(jar, WrapProfile(TopologyStatePaths(envReader).of(topology)).head())
         val installProbes = DoctorInstallProbes(probes, jar)
+        // Built for this run, so its rows read the folders and settings of the environment the run was given.
+        val config = DoctorConfigChecks(DoctorLocalRuntime(local, envReader), envReader)
         val sections = listOf(
             "prerequisites" to guarded { probes.prerequisiteChecks(envReader) },
             // The build is part of the install: whether it can run the code mode splice.toml turns on is read here.
-            "installation" to guarded {
-                installProbes.installationChecks(topo, envReader) + codeMode.checks(topology)
-            },
+            CHECK_INSTALL to guarded(CHECK_INSTALL) { installProbes.installationChecks(topo, envReader) } +
+                guarded { codeMode.checks(topology) },
             // The optional programs splice works beside; with nothing to say the section is left out, not "nothing
             // to report", since a machine that runs none of them has nothing to check.
             TOOLS_SECTION to guarded { tools.checks(topology, envReader) },
             "configuration" to guarded {
+                val unmapped = (tiers as? DaemonRead.Answered)?.value
                 config.configurationChecks(topo, configPath, live, runningTrace, unmapped) +
-                    stillOff(snapshot, topology) + lane.checks(topology, envReader)
+                    DoctorTierChecks.unread(tiers) + stillOff(snapshot, topology) + lane.checks(topology, envReader)
             },
             CHECK_DAEMON to guarded { daemon.daemonChecks(snapshot, envReader, topology, configPath) },
             "auth" to authChecks,
             // v0.4.0 (FEATURES.md §11): which account each pooled head is on, and when every one is out.
             "accounts" to guarded {
-                accountChecks(pools, snapshot, authRefusals) + commandProviders.checks(topology, heads)
+                accountChecks(pools, snapshot, authRefusals) +
+                    commandProviders.checks(topology, heads, snapshot.unanswered)
             },
             // JW-05: what actually HAPPENED — every section above reads configuration and presence;
             // this one reads the runtime instruments (health counters + perf outcome tail).
             "runtime" to guarded { doctorRuntime.runtimeChecks(snapshot, envReader, reads, topology) },
         ).filterNot { (title, checks) -> title == TOOLS_SECTION && checks.isEmpty() }
         val lineup = (snapshot.gateway as? GatewayRead.Read)?.lineup
-        return DoctorRun(topology, sections, read, heads, GatewayReadiness(topology, lineup).state)
+        val claude = (heads as? DaemonRead.Answered)?.value.orEmpty()
+        return DoctorRun(topology, sections, read, claude, GatewayReadiness(topology, lineup).state)
     }
 
     // Null only when /health did not answer, which the snapshot names; an unread projection says why,
@@ -308,9 +311,9 @@ public class DoctorCommand(
     }
 
     // One crashing check must not kill the report (nor masquerade as healthy).
-    private fun guarded(block: DoctorProbe): List<DoctorCheck> =
+    private fun guarded(name: String = "doctor", block: DoctorProbe): List<DoctorCheck> =
         Cancellables.runCatchingBestEffort(block::invoke).getOrElse { e ->
-            listOf(DoctorCheck("doctor", CheckStatus.FAIL, "check crashed: ${SafeFailureText.render(e)}"))
+            listOf(DoctorCheck(name, CheckStatus.FAIL, "check crashed: ${SafeFailureText.render(e)}"))
         }
 
     /** A correction on disk has not brought this part back in the running daemon. */

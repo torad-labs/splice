@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
@@ -51,10 +52,12 @@ internal class UpgradePreflightTest : UpgradeRig() {
         try {
             val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9")) }
             assertFalse(ok, out)
-            assertTrue(out.contains("$INSTALLED restored") || out.contains("staging failed"), out)
+            assertTrue(out.contains("activating 9.9.9 failed"), out)
         } finally {
             Files.setPosixFilePermissions(share, perms)
         }
+        assertEquals(INSTALLED, link(home, "current"))
+        assertFalse(Files.exists(home.resolve("share/releases/previous"), LinkOption.NOFOLLOW_LINKS))
         assertFalse(Files.isSymbolicLink(home.resolve("share/splice.jar")), "the live jar is untouched")
         assertEquals("old-jar", read(home, "splice.jar"))
         assertEquals(STOCK, read(home, "splice-launch"))

@@ -83,18 +83,6 @@ class PerfTurnsFilterTest {
     )
     private val rows = listOf(failure, unknown, bare, local) + stops + listOf(cancelled, emptyAnswer) + oks
 
-    private val head = UsageHead(
-        key = "kimi",
-        label = "claude-kimi",
-        usage = HeadUsageSource { UsageView(0, 0, null) },
-        warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-        sinks = UsageHeadSinks(perfRows = PerfRowsSource { since -> PerfRowsWindow(rows.filter { it.ts >= since }) }),
-    )
-    private val routes = PerfRoutes(
-        UsageHeadLookup { name -> if (name == "kimi") listOf(head) else emptyList() },
-        WallClock { 20_000 },
-    )
-
     private fun row(
         ts: Long,
         outcome: String,
@@ -109,7 +97,28 @@ class PerfTurnsFilterTest {
             facts = PerfTurnFacts(model = "opus", session = session, account = "work", compact = compact),
         )
 
-    private fun ApplicationTestBuilder.mount() {
+    /** Serves the head `kimi` over [window] with the clock at [now]; [onRead] hears each read of its rows. */
+    private fun ApplicationTestBuilder.mount(
+        window: List<PerfRow> = rows,
+        now: Long = 20_000,
+        onRead: () -> Unit = {},
+    ) {
+        val head = UsageHead(
+            key = "kimi",
+            label = "claude-kimi",
+            usage = HeadUsageSource { UsageView(0, 0, null) },
+            warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
+            sinks = UsageHeadSinks(
+                perfRows = PerfRowsSource { since ->
+                    onRead()
+                    PerfRowsWindow(window.filter { it.ts >= since })
+                },
+            ),
+        )
+        val routes = PerfRoutes(
+            UsageHeadLookup { name -> if (name == "kimi") listOf(head) else emptyList() },
+            WallClock { now },
+        )
         application { routing { get("/api/perf/turns") { routes.turns(call) } } }
     }
 
@@ -129,20 +138,7 @@ class PerfTurnsFilterTest {
     fun `several asks are answered from one read of the window, each with its own filter, floor and clamp`() =
         testApplication {
             var reads = 0
-            val counted = UsageHead(
-                key = "kimi",
-                label = "claude-kimi",
-                usage = HeadUsageSource { UsageView(0, 0, null) },
-                warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-                sinks = UsageHeadSinks(
-                    perfRows = PerfRowsSource { since ->
-                        reads++
-                        PerfRowsWindow(rows.filter { it.ts >= since })
-                    },
-                ),
-            )
-            val countedRoutes = PerfRoutes(UsageHeadLookup { listOf(counted) }, WallClock { 20_000 })
-            application { routing { get("/api/perf/turns") { countedRoutes.turns(call) } } }
+            mount(onRead = { reads++ })
             val head = ask(
                 client,
                 "n=1&ask=outcome%3Dfailed%26n%3D2000&ask=outcome%3Dfailed%26from%3D6000%26n%3D2000&ask=queued_ms%3D1",
@@ -179,17 +175,7 @@ class PerfTurnsFilterTest {
             // a silence that began BEFORE the first byte was not waited through mid-answer
             val early = waited(21_000L, 95_000L, 20_000L)
             val busy = cut + plain + stalled + sat + early
-            val busyHead = UsageHead(
-                key = "kimi",
-                label = "claude-kimi",
-                usage = HeadUsageSource { UsageView(0, 0, null) },
-                warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-                sinks = UsageHeadSinks(
-                    perfRows = PerfRowsSource { since -> PerfRowsWindow(busy.filter { it.ts >= since }) },
-                ),
-            )
-            val busyRoutes = PerfRoutes(UsageHeadLookup { listOf(busyHead) }, WallClock { 30_000 })
-            application { routing { get("/api/perf/turns") { busyRoutes.turns(call) } } }
+            mount(busy, now = 30_000)
             val ask = "n=1&ask=test%3Dcutoff%26n%3D1&ask=test%3Doverloaded%26n%3D1&ask=test%3Dgaveup%26n%3D1" +
                 "&ask=test%3Dwaited%26silence_ms%3D60000%26n%3D1"
             val asks = ask(client, ask).getValue("asks").jsonArray.map { it.jsonObject }
@@ -277,19 +263,23 @@ class PerfTurnsFilterTest {
     fun `a filter spelled wrong is refused by name, never ignored`() = testApplication {
         mount()
         val spelled = listOf(
-            "until=soon" to "soon",
-            "unattributed=session" to "session",
-            "local=maybe" to "maybe",
-            "compact=yes" to "yes",
-            "silence_ms=soon" to "soon",
-            "queued_ms=-1" to "-1",
-            "resumed=maybe" to "maybe",
-            "started_over=sometimes" to "sometimes",
+            "until=soon",
+            "unattributed=session",
+            "local=maybe",
+            "compact=yes",
+            "silence_ms=soon",
+            "queued_ms=-1",
+            "resumed=maybe",
+            "started_over=sometimes",
         )
-        for ((query, named) in spelled) {
+        for (query in spelled) {
+            val (name, value) = query.split('=')
             val response = client.get("/api/perf/turns?head=kimi&since=0&$query")
             assertEquals(HttpStatusCode.BadRequest, response.status, query)
-            assertTrue(response.bodyAsText().contains(named), response.bodyAsText())
+            val refusal = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+            val error = refusal.getValue("error").jsonPrimitive.content
+            assertTrue(error.startsWith("$name must "), "the refusal names the parameter: $error")
+            assertTrue(error.endsWith("got '$value'"), "and the value it could not read: $error")
         }
     }
 }

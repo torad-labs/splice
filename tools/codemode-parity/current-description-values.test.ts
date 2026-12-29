@@ -11,13 +11,13 @@ function fixture() {
     const start = source.indexOf(text), unit = { id: `${file}#${kind}@${start}`, file, kind, label, start, end: start + text.length, sha256: sha256(text), ownership: "ported" as const, line: 1 };
     units.push(unit); return unit;
   };
-  const declaration = add("struct_item", "ToolNamespaceDescription", "pub struct ToolNamespaceDescription { pub name: String, pub description: String }");
+  add("struct_item", "ToolNamespaceDescription", "pub struct ToolNamespaceDescription { pub name: String, pub description: String }");
   add("field_declaration", "name", "pub name: String"); add("field_declaration", "description", "pub description: String");
   const entered = add("function_item", "build_exec_tool_description_and_definitions", "pub fn build_exec_tool_description_and_definitions() {}");
   const inventory = { schema: 2, units, files: [{ path: file, sha256: sha256(source) }] } as CurrentInventory;
   const input = { operation: "describe", tools: [{ name: "read", namespace: "mcp__fixed__", namespace_description: " Namespace guidance. " }] };
   const observe = (description: string, request: any = input, called = true) => coreValueWitnesses(request, { description }, called ? [entered] : [], inventory, new Map([[file, source]]));
-  return { declaration, units, input, observe };
+  return { units, input, observe };
 }
 
 test("a namespace declaration and each field need their own actual rendered heading and guidance", () => {
@@ -27,6 +27,9 @@ test("a namespace declaration and each field need their own actual rendered head
   expect(observe(description, undefined, false)).toEqual([]);
   expect(observe("## mcp__other__\nNamespace guidance.")).toEqual([]);
   expect(observe("## mcp__fixed__\nDifferent guidance.")).toEqual([]);
+  expect(observe("### mcp__fixed__\nNamespace guidance.")).toEqual([]);
+  expect(observe("## mcp__fixed__\nNamespace guidance. And more.")).toEqual([]);
+  expect(observe("Tools\n\n## mcp__fixed__\nNamespace guidance.")).toHaveLength(3);
 });
 
 test("hidden or empty namespace guidance cannot claim a declaration from a coincidental output", () => {

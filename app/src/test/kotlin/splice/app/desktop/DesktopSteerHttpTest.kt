@@ -641,7 +641,7 @@ private class SteerCalls(
                 header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
             }
         }
-        while (!rig.steer.isListening(CLAIM_TARGET)) yield()
+        rig.steer.awaitWaiting(CLAIM_TARGET, poll)
         return poll
     }
 }

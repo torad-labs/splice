@@ -64,6 +64,20 @@ public class DesktopProjectChatLiveness {
         it["hostLoopMode"] == JsonPrimitive(true) && !isArchived(it) && JsonScalars.str(it, "sessionId") == session
     }
 
+    /** Dispatch requires a positive match, not the tolerant “possibly alive” used during discovery. */
+    public fun matchesProject(file: Path, space: String, cli: String): Boolean {
+        val id = file.fileName.toString().removeSuffix(".json")
+        val chat = hostChat(readJsonOrNull(file), id) ?: return false
+        if (chat[SPACE_ID] != JsonPrimitive(space) || chat["cliSessionId"] != JsonPrimitive(cli)) return false
+        val account = file.parent
+        val spaces = readJsonOrNull(account.resolve(SPACES_JSON))?.get("spaces") as? JsonArray ?: return false
+        val project = spaces.filterIsInstance<JsonObject>().singleOrNull { it["id"] == chat[SPACE_ID] }
+        if (project == null || isArchived(project)) return false
+        if (chat["sessionType"] == JsonPrimitive("main_chat")) return true
+        val main = JsonScalars.str(chat, "mainChatSessionId")?.takeIf(localId::matches) ?: return false
+        return threadIn(account, chat, main) != null
+    }
+
     private data class ChatLocation(val accountDir: Path, val shortId: String)
 
     private fun desktopChatLocation(peerName: String, cwd: String?): ChatLocation? {

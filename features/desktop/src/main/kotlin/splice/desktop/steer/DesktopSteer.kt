@@ -104,7 +104,11 @@ public class DesktopSteer(
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val waitForModMs: Long = DEFAULT_WAIT_FOR_MOD_MS,
     private val pollSilenceUnknownMs: Long = DEFAULT_POLL_SILENCE_UNKNOWN_MS,
+    projectDirectory: Path? = null,
 ) {
+    public val projects: ProjectInbox? = projectDirectory?.let {
+        ProjectInbox(it, requireNotNull(paths), verifier, clock, ::offerProject)
+    }
     private val input = SteerInput(verifier)
     private val lock = Any()
     private val compactJson = SpliceJson.ignoreUnknown
@@ -216,6 +220,7 @@ public class DesktopSteer(
     /** A later positive receipt settles an uncertain handoff. Nothing can undo a confirmed start. */
     public fun recordReceipt(id: String, delivery: SteerDelivery): Boolean {
         if (id.isBlank() || !isTerminalReceipt(delivery)) return false
+        if (id.startsWith(PROJECT_TICKET)) return projects?.record(id, delivery) == true
         val now = clock()
         var callback: SteerReceiptListener? = null
         val ok = synchronized(lock) {
@@ -266,11 +271,27 @@ public class DesktopSteer(
         superseded?.complete(null)
         toNotify.forEach { it.complete(Unit) }
         return try {
+            offerProject(sessionId)
             val taken = withTimeoutOrNull(timeoutMs) { deferred.await() }
             // Whoever takes a waiter out of the map always completes it.
             if (taken != null || withdraw(sessionId, deferred)) taken else deferred.await()
         } finally {
             withdraw(sessionId, deferred)
+        }
+    }
+
+    /** Claim only after finding a verified queued message. Publish only after the claim is on disk. */
+    private fun offerProject(session: String) {
+        if (projects == null || !isListening(session)) return
+        var waiter: CompletableDeferred<DeliveredSteer?>? = null
+        var item: DeliveredSteer? = null
+        try {
+            item = projects.take(session) {
+                waiter = removeMatchingWaiter(setOf(session))
+                waiter != null
+            }
+        } finally {
+            waiter?.complete(item)
         }
     }
 

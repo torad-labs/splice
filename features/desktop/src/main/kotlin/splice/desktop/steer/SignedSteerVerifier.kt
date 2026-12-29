@@ -58,6 +58,18 @@ public class SignedSteerPaths(
         return out
     }
 
+    /** Exactly one Desktop record. Never search by a short ID, follow a link or select between profiles. */
+    internal fun projectFile(target: String): Path? = desktopProfiles().flatMap { profile ->
+        val root = profile.resolve("local-agent-mode-sessions")
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return@flatMap emptyList()
+        Files.walk(root, SESSION_WALK_DEPTH).use { files ->
+            files.filter { it.fileName.toString() == "$target.json" }
+                .filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+                .limit(2)
+                .toList()
+        }
+    }.singleOrNull()
+
     private fun addLocalAliases(target: String, out: MutableSet<String>) {
         val filename = "$target.json"
         for (profile in desktopProfiles()) {
@@ -126,9 +138,12 @@ public class SignedSteerVerifier(
      *  under at least one pinned SPKI public key present in [keyPaths]. */
     public fun verify(target: String, id: String, text: String, signatureBase64: String): Boolean {
         if (!hasValidInputs(target, id, text, signatureBase64)) return false
+        return verifyFields(listOf(SIGNED_STEER_VERSION, target, id, text), signatureBase64)
+    }
+
+    internal fun verifyFields(fields: List<String>, signatureBase64: String): Boolean {
         val sigBytes = decodeBase64(signatureBase64) ?: return false
-        val payload = Json.encodeToString(listSerializer, listOf(SIGNED_STEER_VERSION, target, id, text))
-            .toByteArray(Charsets.UTF_8)
+        val payload = Json.encodeToString(listSerializer, fields).toByteArray(Charsets.UTF_8)
         val keys = loadPublicKeys()
         return keys.any { key -> verifyWithKey(key, payload, sigBytes) }
     }

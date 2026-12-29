@@ -303,6 +303,9 @@ public class StatePaths(
      *  delivery states (`handed`, `entered`, `missed`, `not_active`, `unknown`) with no message text or keys. */
     public val desktopSteerFile: Path = stateDir.resolve("desktop-steer.json")
 
+    /** Signed Project messages awaiting a native turn, separate from legacy best-effort steering. */
+    public val projectInbox: Path = stateDir.resolve("project-inbox")
+
     /** The model catalog: every model a signed-in, configured provider's own list publishes, credential-free,
      *  written when a daemon start, a sign-in, a sign-out or a provider-list change alters what it holds (CatalogFile).
      *  One spelling for the writer and every reader. */

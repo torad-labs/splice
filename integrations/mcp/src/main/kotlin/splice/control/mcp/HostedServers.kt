@@ -1,8 +1,6 @@
-// NEW: v0.4.0 FEATURES.md §8 — the hosted-process registry. Identity is the LAUNCH TUPLE
-// (command, args, env), never the name: two operator entries that expand to the same tuple are
-// aliases of one process, and a name whose entry changes rebinds to a new tuple. A process lives
-// while any name is bound to it; it is replaced when its last name rebinds, evicted at capacity.
-// Holds the only lock in the host; McpHost never reasons about capacity itself.
+// The hosted-process registry. Identity is the LAUNCH TUPLE (command, args, env, cwd), never the name: two operator
+// entries that expand to the same tuple are aliases of one process, and a name whose entry changes rebinds to a new
+// tuple. A process lives while any name is bound to it; it is replaced when its last name rebinds, evicted at capacity.
 package splice.control.mcp
 
 import splice.control.mcp.hosted.HostedServerLifecycle
@@ -51,9 +49,6 @@ internal class HostedServers(
 
     fun get(name: String): HostedServer? = synchronized(lock) { bindings[name]?.let(servers::get) }
 
-    /** Keep discarded generations registry-owned until their exact captured process ownership is empty. */
-    private fun settleRetirements() = store.settleRetirements()
-
     /** Lease an existing process before sending, under the same lock eviction uses. */
     fun reserve(name: String): HostedServer? = synchronized(lock) {
         val id = bindings[name]
@@ -64,7 +59,7 @@ internal class HostedServers(
 
     /** Recheck idle state atomically with unbinding; a request lease always wins against eviction. */
     fun sweep(now: Long, idleMillis: Long) {
-        settleRetirements()
+        store.settleRetirements()
         val closing = Closing()
         synchronized(lock) {
             bindings.keys.filterNot(::reserved).forEach { sessions.expire(it, now, idleMillis) }
@@ -79,7 +74,7 @@ internal class HostedServers(
     /** The process for [name]'s current tuple, RESERVED against eviction until [release]: shared with
      *  every alias, replaced when the tuple changed. */
     fun acquire(name: String, admission: McpAdmission? = null): McpResult<HostedServer> {
-        settleRetirements()
+        store.settleRetirements()
         val spec = sharing.hostedSpec(global.inputs(), name)
             ?: return McpResult.Refused("'$name' is not a hosted MCP server")
         val id = McpIdentity(spec.command, spec.args, spec.env, spec.cwd)
@@ -247,19 +242,18 @@ internal class HostedServers(
         }
     }
 
-    /** The servers a registry change unbound, closed once the caller has let go of [lock]. */
+    /** The servers a registry change unbound, closed once the caller has let go of [lock]. Each holds its launch tuple
+     *  from the moment it is unbound, so nothing starts a second copy beside the one still closing. */
     private inner class Closing {
         private val queued = mutableListOf<Pair<HostedServer, String>>()
 
         fun add(server: HostedServer, reason: String) {
+            store.retiring += server
             queued += server to reason
         }
 
         fun run() {
-            queued.forEach { (server, reason) ->
-                server.close(reason)
-                synchronized(lock) { store.retiring += server }
-            }
+            queued.forEach { (server, reason) -> server.close(reason) }
         }
     }
 

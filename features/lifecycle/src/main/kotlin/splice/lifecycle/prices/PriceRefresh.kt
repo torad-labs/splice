@@ -145,6 +145,7 @@ public class PriceRefresh(
  *  points elsewhere is a refusal. Set `SPLICE_PRICES_URL` to override the default table URL. */
 internal class HttpPriceFetch(
     private val env: EnvReader = EnvReader(System::getenv),
+    private val answer: Duration = Duration.ofSeconds(ANSWER_SECONDS),
 ) : PriceFetch {
     private val client: HttpClient by lazy {
         HttpClients().jdk(connectTimeout = Duration.ofSeconds(CONNECT_SECONDS))
@@ -157,7 +158,7 @@ internal class HttpPriceFetch(
         val target = resolvedUri()
         val host = target.host ?: PRICE_REFRESH_HOST
         val request = HttpRequest.newBuilder(target)
-            .timeout(Duration.ofSeconds(ANSWER_SECONDS))
+            .timeout(answer)
             .header("User-Agent", "splice/$GATEWAY_VERSION")
             .GET()
             .build()

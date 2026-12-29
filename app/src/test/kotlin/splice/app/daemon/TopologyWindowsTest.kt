@@ -25,6 +25,7 @@ import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
 import splice.core.model.ModelCatalog
 import splice.core.turn.WatchdogBudget
+import splice.storage.compaction.CompactionInstructions
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -141,6 +142,23 @@ class TopologyWindowsTest {
         assertEquals(98_304, remote.contextWindowFor("small"))
         assertTrue(windows.stale())
         assertEquals(bootDigest, windows.digest())
+
+        // compaction rules follow the file too, so one the daemon refused is not what it runs
+        val rule = "\n[[compaction.model]]\nmodel = \"big\"\ninstructions = \"Keep the plan\"\n"
+        val rules = CompactionInstructions(configDir = tmp, log = { lines += it })
+        val running = TopologyWindows(
+            file,
+            TopologyLoader.parse(BOOT),
+            TopologyLoader.sha256Hex(BOOT.toByteArray()),
+            HeadCatalogs { _, head, provider, _ -> provider.catalogFor(head) },
+            { lines += it },
+            compaction = rules,
+        )
+        save(BOOT + rule)
+        assertFalse(running.stale(), "rules that are taken are in force")
+        save(BOOT + rule + rule)
+        assertTrue(running.stale(), "two rules for one model are refused, and the old ones stay: $lines")
+        running.close()
     }
 
     @Test
@@ -148,6 +166,10 @@ class TopologyWindowsTest {
         val remote = catalogs.getValue("remote")
         val edited = "# the operator's note\n$BOOT"
         save(edited)
+        val readable = Files.getPosixFilePermissions(file)
+        Files.setPosixFilePermissions(file, emptySet())
+        assertEquals(TopologyLoader.sha256Hex(BOOT.toByteArray()), windows.digest(), "it cannot be read yet")
+        Files.setPosixFilePermissions(file, readable)
 
         assertEquals(131_072, remote.clientLaunchWindow)
         assertFalse(windows.stale())

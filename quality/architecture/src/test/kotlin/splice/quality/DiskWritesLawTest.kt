@@ -324,6 +324,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The per-session fallback models, in the session-fallbacks.json disk page row.
     "app/src/main/kotlin/splice/app/retire/HeadBackup.kt" to mapOf(
         "Files.copy(" to 3,
+        "Files.move(" to 1,
         "Files.createSymbolicLink(" to 2,
         "writeAtomic0600(" to 2,
     ),
@@ -343,6 +344,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "writeAtomic0600(" to 1,
     ),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeCredentialProfiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/auth/src/main/kotlin/splice/auth/claude/UnconfirmedSpends.kt" to mapOf("writeAtomic0600(" to 1),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeRemovedOwnLogins.kt" to mapOf("writeAtomic0600(" to 1),
     // A console Claude sign-in's BROWSER script, and the links it appends, in the splice-claude-signin disk page row.
     "features/auth/src/main/kotlin/splice/auth/claude/NativeClaudeAuth.kt" to
@@ -573,7 +575,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/ConfigForTarget.kt" to mapOf("writeAtomic0600(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeActivation.kt" to mapOf("Files.copy(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeCommand.kt" to mapOf("Files.move(" to 1),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeHub.kt" to mapOf(
+    // The launcher's and the hub programs' one replace, by a temp sibling and a rename.
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/LiveFile.kt" to mapOf(
         "Files.copy(" to 1,
         "Files.move(" to 1,
     ),
@@ -614,10 +617,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "writeAtomic0600(" to 1,
     ),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRuns.kt" to mapOf("Files.writeString(" to 1),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeWrapper.kt" to mapOf(
-        "Files.copy(" to 2,
-        "Files.move(" to 1,
-    ),
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeWrapper.kt" to mapOf("Files.copy(" to 1),
     "features/models/src/main/kotlin/splice/models/discovery/RosterCache.kt" to mapOf("writeAtomic0600(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/activity/ActivityStores.kt" to mapOf("ActivityDays(" to 2),
     "features/sessions/src/main/kotlin/splice/sessions/teams/TeamStore.kt" to mapOf("writeAtomic0600(" to 2),

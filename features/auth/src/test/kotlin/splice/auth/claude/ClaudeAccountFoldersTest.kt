@@ -213,7 +213,7 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `an unreadable folder is left out and named, never guessed at`() = runTest {
+    fun `an unreadable folder keeps its row, last, and says why it cannot be used`() = runTest {
         signIn(HEAD, "work", "uuid-work", null)
         val broken = state.resolve("claude-accounts").resolve(HEAD).resolve("broken")
         Files.createDirectories(broken)

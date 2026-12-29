@@ -32,6 +32,10 @@ class TemplateAppModeTest {
             ModeAnswer.Text("Tide\n\nHigh at 04:10."),
             call("show_note", "title" to JsonPrimitive("Tide"), "text" to JsonPrimitive("High at 04:10.")),
         )
+        assertEquals(
+            ModeAnswer.Text("High at 04:10."),
+            call("show_note", "title" to JsonPrimitive(""), "text" to JsonPrimitive("High at 04:10.")),
+        )
     }
 
     @Test

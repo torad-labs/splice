@@ -8,26 +8,30 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 /** The longest a pause waits for the event loop to take the listener out of its epoll set. */
-internal const val PAUSE_WAIT_MS = 2_000L
+private const val PAUSE_WAIT_MS = 2_000L
+
+/** Fails unless a listener's deregistration completed: until then its engine still accepts connections. */
+internal class ListenerDetach {
+    fun await(future: ChannelFuture) {
+        check(future.awaitUninterruptibly(PAUSE_WAIT_MS)) { "inherited listener did not detach in time" }
+        check(future.isSuccess) { "inherited listener deregistration failed: ${future.cause()}" }
+    }
+}
 
 /** Netty's epoll cancellation can log a failed EPOLL_CTL_DEL and still complete deregistration successfully.
  *  After starts have been fenced, /proc is the authority for every old parent, including ones whose engine closed. */
 internal class ListenerRetirement(private val listeners: Map<String, Int>) {
     private val closing = ConcurrentHashMap.newKeySet<ChannelFuture>()
     private val proc = Path.of("/proc/self")
+    private val detach = ListenerDetach()
 
     fun track(future: ChannelFuture) {
         closing.add(future)
         future.addListener { if (it.isSuccess) closing.remove(future) }
     }
 
-    fun await(future: ChannelFuture) {
-        check(future.awaitUninterruptibly(PAUSE_WAIT_MS)) { "inherited listener did not detach in time" }
-        check(future.isSuccess) { "inherited listener deregistration failed: ${future.cause()}" }
-    }
-
     fun requireDetached() {
-        closing.forEach(::await)
+        closing.forEach(detach::await)
         val wanted = listeners.values.toSet()
         val attached = Files.list(proc.resolve("fd")).use { descriptors ->
             descriptors.iterator().asSequence().flatMap { registered(it, wanted).asSequence() }.toSet()

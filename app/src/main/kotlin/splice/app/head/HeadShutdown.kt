@@ -131,7 +131,7 @@ internal class HeadShutdown(
         val closed = withTimeoutOrNull(CLOSE_BUDGET_MS) {
             eachHead(late, failureHandler(log), log, "stop", HeadStopStep { it.stop() })
         }
-        if (closed == null) log("[daemon] retire: a head that did not hand over is still open at the hand-over\n")
+        if (closed == null) log("[daemon] retire: a head that did not hand over had not closed by the hand-over\n")
     }
 
     /** Finish retained turns in parallel. The hand-over already released the daemon lock, so retained replies do not

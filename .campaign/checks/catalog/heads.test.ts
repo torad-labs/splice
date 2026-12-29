@@ -112,8 +112,10 @@ describe("gw-heads", () => {
       entry = json<{ sessions: Record<string, unknown>[] }>(r).sessions.find((e) => e.sessionId === session);
       return entry !== undefined;
     }, 30_000);
-    const door = (entry!.door ?? {}) as { command?: string };
-    expect(entry!.head === "astra" || door.command === "claude-astra").toBe(true);
+    expect(entry!.route).toBe("head");
+    // the row a person reads names the head
+    const row = s.cli(["sessions"]).out.split("\n").filter((r) => r.includes(String(p.pid))).join("\n");
+    expect(row).toContain("astra");
   });
 
   // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).

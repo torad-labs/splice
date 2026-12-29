@@ -36,14 +36,6 @@ let gw: { base: string; key: string };
 
 const terra = () => gptHead({ key: "terra", command: "claude-terra", port: terraPort, backend: terraBackend.url, model: "gpt-6.1-terra", dir: logins });
 
-/** The id the gateway lists for a model `splice claude --json` lists: a Claude model of the `anthropic` provider by
- *  its own Anthropic id (the provider's selector prefix taken off), a selector that names no Claude with `claude-`
- *  before it, any other by its selector. */
-function idOf(m: { model: string; head: string }): string {
-  if (m.head === "anthropic") return m.model.replace(/^.*--/, "");
-  return /claude|anthropic/i.test(m.model) ? m.model : `claude-${m.model}`;
-}
-
 const ids = (rows: ModelRow[]) => rows.map((r) => r.id);
 
 /** The models the turn carrying `marker` was run as, each after the provider that ran it. */
@@ -82,7 +74,7 @@ beforeAll(async () => {
   expect(gw.base).toBe(lane(s).door!);
   await until(
     "every head is in the gateway",
-    () => (lane(s).models ?? []).some((m) => m.model === TERRA) && (lane(s).models ?? []).some((m) => m.head === "anthropic"),
+    () => (lane(s).models ?? []).some((m) => m.model === TERRA) && (lane(s).models ?? []).some((m) => m.provider === "anthropic"),
     60_000,
   );
 }, 300_000);
@@ -117,13 +109,13 @@ describe("gw-models", () => {
   test("every model the gateway routes is listed once, in splice claude's order, each id one Claude Code keeps", async () => {
     const rows = (await modelsOf(gw.base, gw.key)).rows;
     const models = lane(s).models ?? [];
-    expect(ids(rows)).toEqual(models.map(idOf));
+    expect(ids(rows)).toEqual(models.map((m) => m.model));
     expect(new Set(ids(rows)).size).toBe(rows.length);
     expect(ids(kept(rows))).toEqual(ids(rows));
-    // labelled as splice claude labels them, each with the command whose head serves it
+    // labelled as splice claude labels them, each with the provider that serves it
     rows.forEach((row, i) => {
       expect(row.display_name).toBe(models[i]!.label);
-      expect(row.description ?? "").toContain(`splice · ${models[i]!.command}`);
+      expect(row.description ?? "").toContain(models[i]!.provider);
     });
   });
 

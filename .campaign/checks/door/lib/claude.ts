@@ -25,8 +25,7 @@ export const ELSEWHERE = [
 export interface Row {
   model: string;
   label: string;
-  head: string;
-  command: string;
+  provider: string;
 }
 
 export interface Lane {

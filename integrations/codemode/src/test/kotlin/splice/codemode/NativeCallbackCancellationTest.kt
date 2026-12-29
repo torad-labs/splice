@@ -100,10 +100,12 @@ class NativeCallbackCancellationTest {
     fun `a script closed while its answers are sent withdraws the rest`() = nativeProcessTest {
         val dispatcher = InterruptedDispatcher(CoroutineName("answers"))
         NativeCodeModeRuntime(ioDispatcher = dispatcher).use { runtime ->
-            val cell = runtime.startSession(
+            val cell = runtime.startNativeSession(
                 "closing",
                 "await Promise.all([tools.Left({}), tools.Right({})]);",
                 setOf("Left", "Right"),
+                emptyMap(),
+                NativeCodeModeOptions(),
             )
             val calls = (cell.advance() as CodeModeStep.Calls).calls
             assertEquals(2, calls.size)

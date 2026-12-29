@@ -7,6 +7,7 @@ package splice.mods
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import splice.core.config.UserHome
@@ -62,7 +63,7 @@ public class ModProjects(
 ) {
     private val home = PathProbe.real(home)
     private val mods = paths.modSource
-    private val record = paths.modsDir.toAbsolutePath().normalize().resolve(PROJECTS_FILE)
+    private val record = ProjectsFile(paths.modsDir.toAbsolutePath().normalize().resolve(PROJECTS_FILE))
     private val roots = ProjectRoots()
     private val sessions = ConcurrentHashMap<String, Seen>()
     private val used = ConcurrentHashMap<Path, Long>()
@@ -70,13 +71,12 @@ public class ModProjects(
 
     @Volatile private var trust: Trust? = null
     private val remembered = ConcurrentHashMap<Path, Set<String>>()
-    private val saving = ReentrantLock()
     private val assignments = mutableMapOf<Pair<Path, String>, String>()
 
     init {
         val loaded = loadRemembered()
         remembered.putAll(loaded.names)
-        if (loaded.migrated) saveRemembered()
+        if (loaded.migrated) record.save(remembered)
     }
 
     internal fun onServe(listener: ProjectServed) {
@@ -168,7 +168,7 @@ public class ModProjects(
         if (!trusted(real, target)) return
         val normalized = names.toSortedSet()
         val previous = remembered.put(target, normalized)
-        if (previous != normalized) saveRemembered()
+        if (previous != normalized) record.save(remembered)
     }
 
     /** The trusted project folder of [session], served from now on, or null. */
@@ -196,21 +196,18 @@ public class ModProjects(
         val (target, begun) = synchronized(this) {
             val target = projectRoot(real)
             if (!trusted(real, target)) return null
-            target to begins(target)
+            val now = clock()
+            val begins = used.put(target, now)?.let { now - it < PROJECT_IDLE_MS } != true
+            if (begins) {
+                log("[mods] serving the trusted project ${target.fileName}\n")
+                if (remembered.putIfAbsent(target, emptySet()) == null) record.save(remembered)
+            }
+            target to begins
         }
         // Told outside this lock: a listener stops the mods of projects let go, and a mod that is ending holds its own
         // lock as it asks for its name here.
         if (begun) listeners.forEach { it(target) }
         return target
-    }
-
-    /** Counts a use of [target]; whether that is what starts serving it. */
-    private fun begins(target: Path): Boolean {
-        val now = clock()
-        if (used.put(target, now)?.let { now - it < PROJECT_IDLE_MS } == true) return false
-        log("[mods] serving the trusted project ${target.fileName}\n")
-        if (remembered.putIfAbsent(target, emptySet()) == null) saveRemembered()
-        return true
     }
 
     /** Serve the folder a client launched or started a session in, [cwd] as the client spelled it. */
@@ -255,11 +252,7 @@ public class ModProjects(
     }
 
     private fun loadRemembered(): Remembered {
-        if (!Files.isRegularFile(record, NOFOLLOW_LINKS)) return Remembered(emptyMap(), false)
-        val parsed = Cancellables.runCatchingBestEffort {
-            JsonScalars.objectOrNull(Json, Files.readString(record))
-        }.onFailure { HandledFailures.record("mods.projects.read_record", it) }.getOrNull()
-            ?: return Remembered(emptyMap(), false)
+        val parsed = record.read() ?: return Remembered(emptyMap(), false)
         var migrated = false
         val collected = linkedMapOf<Path, MutableSet<String>>()
         parsed.entries.forEach { (key, value) ->
@@ -286,19 +279,6 @@ public class ModProjects(
         val into = prior ?: sortedSetOf<String>().also { collected[target] = it }
         into.addAll(normalized.names)
         return target != raw || prior != null || normalized.migrated
-    }
-
-    /** One save at a time, so the file ends as the newest names and not as an older copy written last. */
-    private fun saveRemembered(): Unit = saving.withLock {
-        val body = buildJsonObject {
-            remembered.entries.sortedBy { it.key.toString() }.forEach { (root, names) ->
-                put(root.toString(), JsonArray(names.sorted().map(::JsonPrimitive)))
-            }
-        }
-        Cancellables.runCatchingBestEffort {
-            Files.createDirectories(record.parent)
-            SecureFile.writeAtomic0600(record, body.toString())
-        }.onFailure { HandledFailures.record("mods.projects.write_record", it) }
     }
 
     /** Session registrations may be cached, but a changed or withdrawn grant takes effect on the next lookup. */
@@ -330,6 +310,32 @@ public class ModProjects(
     private data class Seen(val root: Path?, val at: Long)
 
     private data class Trust(val stamp: Pair<FileTime, Long>, val roots: Map<Path, Boolean>)
+}
+
+/** The projects served before, each with its Desktop server names, as [file] keeps them between daemons. */
+private class ProjectsFile(private val file: Path) {
+    private val saving = ReentrantLock()
+
+    fun read(): JsonObject? {
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null
+        return Cancellables.runCatchingBestEffort { JsonScalars.objectOrNull(Json, Files.readString(file)) }
+            .onFailure { HandledFailures.record("mods.projects.read_record", it) }
+            .getOrNull()
+    }
+
+    /** One save at a time, each reading [projects] as it begins, so the file ends as the newest names and not as an
+     *  older copy written last. */
+    fun save(projects: Map<Path, Set<String>>): Unit = saving.withLock {
+        val body = buildJsonObject {
+            projects.entries.sortedBy { it.key.toString() }.forEach { (root, names) ->
+                put(root.toString(), JsonArray(names.sorted().map(::JsonPrimitive)))
+            }
+        }
+        Cancellables.runCatchingBestEffort {
+            Files.createDirectories(file.parent)
+            SecureFile.writeAtomic0600(file, body.toString())
+        }.onFailure { HandledFailures.record("mods.projects.write_record", it) }
+    }
 }
 
 private class ProjectNameAllocator(private val roots: ProjectRoots) {

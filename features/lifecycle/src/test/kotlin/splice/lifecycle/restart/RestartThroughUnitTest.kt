@@ -127,6 +127,7 @@ internal open class UnitRestartRig {
         private val onRestart: () -> Unit = {},
         private val onStart: () -> Unit = {},
         private val onSignal: () -> Unit = {},
+        private val signalled: Int = 0,
         val environment: String? = null,
     ) : Systemctl {
         val calls = CopyOnWriteArrayList<List<String>>()
@@ -137,7 +138,7 @@ internal open class UnitRestartRig {
                 "is-active" -> isActive()
                 "restart" -> restart()
                 "start" -> 0.also { onStart() }
-                "kill" -> 0.also { onSignal() }
+                "kill" -> signalled.also { onSignal() }
                 else -> error("unexpected systemctl verb: $args")
             }
         }

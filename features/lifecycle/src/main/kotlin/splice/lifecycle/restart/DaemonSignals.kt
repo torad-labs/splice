@@ -45,10 +45,12 @@ internal data class StopTarget(
 }
 
 /** How [host] lists the processes listening on a port: macOS has no `ss`. */
-internal class PortLookup(host: HostSystem = HostSystem()) {
+internal class PortLookup(
+    host: HostSystem = HostSystem(),
+    val tool: String = if (host.os == HostSystem.Os.MAC) "/usr/sbin/lsof" else "ss",
+) {
     private val mac = host.os == HostSystem.Os.MAC
     private val pid = Regex(if (mac) "(?m)^(\\d+)$" else "pid=(\\d+)")
-    val tool: String = if (mac) "/usr/sbin/lsof" else "ss"
 
     fun command(port: Int): List<String> = if (mac) {
         listOf(tool, "-nP", "-iTCP:$port", "-sTCP:LISTEN", "-t")

@@ -169,10 +169,10 @@ internal class DoorPageSlices {
     }
 
     private fun utf8Bytes(codePoint: Int): Int = when {
-        codePoint <= ASCII_MAX -> 1
-        codePoint <= TWO_BYTE_MAX -> 2
-        codePoint <= THREE_BYTE_MAX -> THREE_BYTES
-        else -> FOUR_BYTES
+        codePoint <= DOOR_UTF8_ONE_BYTE_MAX -> 1
+        codePoint <= DOOR_UTF8_TWO_BYTE_MAX -> 2
+        codePoint <= DOOR_UTF8_THREE_BYTE_MAX -> DOOR_UTF8_THREE_BYTES
+        else -> DOOR_UTF8_FOUR_BYTES
     }
 }
 
@@ -181,8 +181,8 @@ private const val PAGE_UTF8_BYTES = 32_768
 
 // why: even three-byte UTF-8 text fits with room for agy's wrapper and the part header.
 private const val DIRECT_CHARS = 50_000
-private const val ASCII_MAX = 0x7F
-private const val TWO_BYTE_MAX = 0x7FF
-private const val THREE_BYTE_MAX = 0xFFFF
-private const val THREE_BYTES = 3
-private const val FOUR_BYTES = 4
+private const val DOOR_UTF8_ONE_BYTE_MAX = 0x7F
+private const val DOOR_UTF8_TWO_BYTE_MAX = 0x7FF
+private const val DOOR_UTF8_THREE_BYTE_MAX = 0xFFFF
+private const val DOOR_UTF8_THREE_BYTES = 3
+private const val DOOR_UTF8_FOUR_BYTES = 4

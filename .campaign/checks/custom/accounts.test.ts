@@ -1,8 +1,8 @@
-// cp-accounts: the console's accounts page shows a provider on command auth as an account, as it shows a ChatGPT or
-// a Grok sign-in: its name, whether the person is signed in, and when the key expires. Its Sign in runs the provider's
-// login_command, shows the address the command printed while it waits, and the account reads signed in, with its
-// expiry, when it is done, with no reload. Through the real page served by a real daemon, in a real browser. (`/login`
-// on the door opens this page: docs/specs/door-default.md, decision 5.) How it looks is judged from captures.
+// cp-accounts: the console's accounts page shows a provider on command auth beside the others: its name, whether it is
+// served, and a Sign in. Sign in opens a dialog that runs the provider's login_command, shows the address the command
+// printed while it waits, and says how it ended; signed in, the provider is served. Through the real page served by a
+// real daemon, in a real browser. (`/login` on the door opens this page: docs/specs/door-default.md, decision 5.) How it
+// looks is judged from captures.
 
 import { afterAll, beforeAll, describe, expect as bunExpect, setDefaultTimeout, test } from "bun:test";
 import { chromium, expect, type Browser, type Locator, type Page } from "@playwright/test";
@@ -27,13 +27,15 @@ async function accounts(on: Splice): Promise<Page> {
   return p;
 }
 
-/** The innermost part of the page that names the account and holds a control of it. */
-function account(p: Page): Locator {
-  return p
-    .locator("article, section, li, tr, div")
-    .filter({ hasText: /\bacme\b/ })
-    .filter({ has: p.getByRole("button") })
-    .last();
+/** The provider's part of the page: what it serves, its logins, and its Sign in. */
+const provider = (p: Page): Locator => p.getByRole("complementary", { name: "Other providers" });
+
+/** Sign in, pressed on the provider and then in the dialog it opens, which is returned. */
+async function signIn(p: Page): Promise<Locator> {
+  await provider(p).getByRole("button", { name: "Sign in to Acme" }).click({ timeout: 30_000 });
+  const dialog = p.getByRole("dialog", { name: "Account" });
+  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+  return dialog;
 }
 
 beforeAll(async () => {
@@ -52,24 +54,25 @@ afterAll(async () => {
 });
 
 describe("cp-accounts", () => {
-  test("the provider is an account on the page, signed out, with a Sign in", async () => {
-    const card = account(page);
-    await expect(card).toBeVisible({ timeout: 30_000 });
-    await expect(card).toContainText(/signed out|not signed in/i);
-    await expect(card.getByRole("button", { name: /sign in/i })).toBeVisible();
+  test("the provider is on the page, not served, with a Sign in", async () => {
+    await expect(provider(page)).toContainText("Acme", { timeout: 30_000 });
+    await expect(provider(page)).toContainText("Not served");
+    await expect(provider(page).getByRole("button", { name: "Sign in to Acme" })).toBeVisible();
   });
 
-  test("Sign in runs the login command, shows the address it printed, and the account reads signed in with its expiry", async () => {
+  test("Sign in runs the login command, shows the address it printed, and the account is served", async () => {
     cli.loginTakes(4);
-    await account(page).getByRole("button", { name: /sign in/i }).click();
+    const dialog = await signIn(page);
     await expect(page.locator(`a[href="${SSO}"]`).first()).toBeVisible({ timeout: 20_000 });
-    await expect(account(page)).toContainText(/signed in/i, { timeout: 30_000 });
-    await expect(account(page)).not.toContainText(/signed out|not signed in/i);
-    await expect(account(page)).toContainText(/expir/i);
+    await expect(dialog).toContainText("Signed in", { timeout: 30_000 });
+    await page.reload();
+    await expect(provider(page)).toContainText("1 model served", { timeout: 30_000 });
     bunExpect(cli.signedIn()).toBe(true);
+    const auth = (await (await s.api("/api/auth")).json()) as Record<string, { expires_at?: string }>;
+    bunExpect(Date.parse(auth.acme?.expires_at ?? "")).toBeGreaterThan(Date.now());
   });
 
-  test("a failed sign-in says so on the account, and leaves it signed out", async () => {
+  test("a failed sign-in says so, and leaves the provider signed out", async () => {
     // a key splice holds from before is forgotten only when the provider refuses it, so this is a splice that never
     // signed in
     const fresh = new TeamCli();
@@ -77,12 +80,10 @@ describe("cp-accounts", () => {
     const own = await Splice.boot(acme({ url: gw.url, port: await freePort(), cli: fresh }), withCli(fresh));
     try {
       const p = await accounts(own);
-      const button = account(p).getByRole("button", { name: /sign in/i });
-      await expect(button).toBeVisible({ timeout: 30_000 });
-      await button.click();
-      await expect(account(p)).toContainText(/fail|did not|not completed|exit/i, { timeout: 30_000 });
+      const dialog = await signIn(p);
+      await expect(dialog).toContainText("Not completed", { timeout: 30_000 });
       await p.reload();
-      await expect(account(p)).toContainText(/signed out|not signed in/i, { timeout: 30_000 });
+      await expect(provider(p)).toContainText("Not served", { timeout: 30_000 });
       const auth = (await (await own.api("/api/auth")).json()) as Record<string, { present: boolean }>;
       bunExpect(auth.acme?.present).toBe(false);
     } finally {

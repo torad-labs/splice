@@ -10,13 +10,15 @@ import java.net.Socket
 import java.net.URI
 import java.net.URISyntaxException
 
-// why: bounds the out-of-band reachability probe so a silent host cannot hold it.
+// why: the probe runs while a round is parked past its idle tier, so a long wait would delay the decision it informs; a
+// timeout reads as inconclusive, never as gone, so giving up early costs one poll.
 internal const val REACHABILITY_PROBE_TIMEOUT_MS: Long = 3_000L
 
 // why: the standard ports for a URL that names none.
 private const val DEFAULT_HTTPS_PORT = 443
 
-// why: the standard ports for a URL that names none.
+// why: the same for http (a gateway on the LAN). Dialling 443 there is refused, which would read as a dead path and end
+// a turn whose model is thinking in silence on a live one.
 private const val DEFAULT_HTTP_PORT = 80
 
 // why: the highest TCP port there is; a URL can state a higher one, which nothing can dial.

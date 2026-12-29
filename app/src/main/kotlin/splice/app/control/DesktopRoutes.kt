@@ -41,6 +41,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -49,6 +50,7 @@ import kotlinx.serialization.json.put
 import splice.app.control.api.ControlBodies
 import splice.app.control.api.desktop.DesktopPolicyRoutes
 import splice.app.control.api.desktop.PolicyTargetSource
+import splice.app.control.api.desktop.ProjectInboxRoutes
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
 import splice.core.util.JsonScalars
@@ -61,13 +63,17 @@ import splice.desktop.REMOTE_DOOR_PATH
 import splice.desktop.harness.DesktopHarnessRoutes
 import splice.desktop.harness.HarnessTargetSource
 import splice.desktop.setup.DesktopAct
+import splice.desktop.steer.DesktopProjectOrigin
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopThreadRelay
+import splice.desktop.steer.ProjectOrigin
+import splice.desktop.steer.ProjectPoll
 import splice.desktop.steer.SteerDelivery
 import splice.desktop.steer.SteerSubmission
 import splice.http.JsonBody
 import splice.http.JsonReply
 import splice.http.RefusalVoice
+import splice.upstream.codemode.ProcessDispatchers
 
 internal class DesktopRoutes(
     private val ports: GatewayPorts,
@@ -78,7 +84,10 @@ internal class DesktopRoutes(
     /** Where the harness routes find the daemon's harness map: the daemon's own, but a test's fixture. */
     harnessTargets: HarnessTargetSource = HarnessTargetSource { ports.desktop },
     private val threads: DesktopThreadRelay? = null,
+    private val projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
 ) {
+    private val projects = ProjectInboxRoutes()
+    private val io = ProcessDispatchers().io()
     private val jsonBody = JsonBody()
     private val voice = RefusalVoice(DESKTOP_ERROR_PREFIX)
     private val policy = DesktopPolicyRoutes(policyTargets)
@@ -107,6 +116,12 @@ internal class DesktopRoutes(
         route.post("/api/desktop/off") { guard.guarded(call) { act(call) { it.switch.off() } } }
         route.post("/api/desktop/rotate-key") { guard.guarded(call) { act(call) { it.switch.rotate() } } }
         route.post("/api/desktop/publish") { guard.guarded(call) { publish(call) } }
+        route.post("/api/desktop/project-inbox") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.submit(call, it.projects) } }
+        }
+        route.get("/api/desktop/project-inbox/{id}") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.status(call, it.projects) } }
+        }
         route.post("/api/desktop/steer") { guard.guarded(call) { steer(call) } }
         route.get("/api/desktop/steer/{id}") { guard.guarded(call) { steerStatus(call) } }
         route.get("/hooks/steer/next") { guard.guarded(call, Door.SESSION) { steerNext(call) } }
@@ -297,7 +312,9 @@ internal class DesktopRoutes(
             ?.toLongOrNull()
             ?.coerceIn(STEER_POLL_MIN_MS, STEER_POLL_MAX_MS)
             ?: STEER_POLL_DEFAULT_MS
-        val delivered = steer.takeNext(session, timeoutMs)
+        val turn = call.request.queryParameters["turn"]?.takeIf { it.isNotBlank() }
+        val poll = turn?.let { ProjectPoll(it, call, projectOrigin) }
+        val delivered = withContext(io) { steer.takeNext(session, timeoutMs, poll) }
         if (delivered == null) {
             JsonReply(HttpStatusCode.NoContent, "").send(call)
             return
@@ -326,7 +343,8 @@ internal class DesktopRoutes(
                 ControlBodies.errorJson("status must be entered, missed, or unknown"),
             ).send(call)
         }
-        if (!steer.recordReceipt(id, delivery)) {
+        val recorded = withContext(io) { steer.recordReceipt(id, delivery) }
+        if (!recorded) {
             return JsonReply(HttpStatusCode.NotFound, ControlBodies.errorJson("unknown steer id")).send(call)
         }
         JsonReply(HttpStatusCode.OK, buildJsonObject { put("ok", true) }.toString()).send(call)
@@ -335,7 +353,7 @@ internal class DesktopRoutes(
     private suspend fun steerIdle(call: ApplicationCall) {
         val steer = steerOf(call) ?: return
         val session = sessionOf(call) ?: return
-        steer.markIdle(session)
+        steer.markIdle(session, call.request.queryParameters["turn"])
         JsonReply(HttpStatusCode.NoContent, "").send(call)
     }
 

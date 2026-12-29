@@ -105,7 +105,7 @@ internal class NativeEbml(private val data: NativeAudioBytes) {
         val payload = offset + id.second + length.second
         val remaining = end - payload
         val unknown = length.first == (1L shl (length.second * EBML_SIZE_BITS)) - 1
-        val over = length.first < 0 || length.first > remaining
+        val over = length.first > remaining
         val size = if (over) remaining else length.first.toInt()
         return Element(id.first, payload, payload + size, unknown || !over, !unknown).takeIf { remaining >= 0 }
     }

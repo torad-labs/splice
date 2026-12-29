@@ -3,7 +3,7 @@
 // and it never takes the control port 3096.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { daemonEnv } from "../e2e/src/daemon-env.ts";
@@ -13,6 +13,10 @@ export const PREFIX = "splice-console-own-";
 /** Where every console-own home is made: directly under /tmp (its real path is /private/tmp on macOS), never under
  *  os.tmpdir(), which on macOS is a per-user /var/folders/… path. */
 export const TMP = "/tmp";
+
+/** The file makeHome leaves in a home it made. It names the folder's own inode, so a folder that only has the prefix, a
+ *  link to a home, or a copy of one is not taken for a home. */
+const MARKER = ".console-own-home";
 
 export interface Home {
   root: string;
@@ -75,14 +79,18 @@ export function makeHome(prefix = PREFIX): Home {
   const h = homeAt(join(TMP, prefix + randomBytes(6).toString("hex")));
   refuseForeign(h);
   mkdirSync(h.root, { mode: 0o700 });
+  writeFileSync(join(h.root, MARKER), String(lstatSync(h.root).ino));
   for (const d of [h.state, dirname(h.config), h.tmux, h.bin, h.work]) mkdirSync(d, { recursive: true });
   return h;
 }
 
-/** [path] when it is a console-own home: a folder directly under /tmp (by its real path) with the console-own prefix. */
+/** Whether [path] is a console-own home: a folder directly under /tmp (by its real path) with the console-own prefix,
+ *  that makeHome made. */
 export function isOwnHome(path: string): boolean {
   const root = resolve(path);
-  return root.split(sep).pop()!.startsWith(PREFIX) && existsSync(dirname(root)) && realpathSync(dirname(root)) === realpathSync(TMP);
+  if (!root.split(sep).pop()!.startsWith(PREFIX) || !existsSync(dirname(root)) || realpathSync(dirname(root)) !== realpathSync(TMP)) return false;
+  const marker = join(root, MARKER);
+  return existsSync(marker) && readFileSync(marker, "utf8") === String(lstatSync(root).ino);
 }
 
 // what would point a process here at the person's own Splice, Claude Code, account, display or session bus
@@ -118,7 +126,8 @@ export function pidsOf(h: Home): number[] {
   const mark = `SPLICE_STATE_DIR=${h.state}`;
   const args = process.platform === "darwin" ? ["-E", "-ax", "-ww", "-o", "pid=,command="] : ["axeww", "-o", "pid=,command="];
   const r = spawnSync("ps", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 10_000 });
-  return (r.stdout ?? "").split("\n")
+  if (r.status !== 0) throw new Error(`ps did not list the processes of ${h.root}: ${r.error?.message ?? r.stderr}`);
+  return r.stdout.split("\n")
     .map((line) => /^\s*(\d+)\s(.*)$/.exec(line))
     .filter((m): m is RegExpExecArray => m !== null && Number(m[1]) !== process.pid && (` ${m[2]} `).includes(` ${mark} `))
     .map((m) => Number(m[1]));

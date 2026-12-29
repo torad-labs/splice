@@ -32,6 +32,24 @@ internal class ToolWireObjects(private val names: ToolNameShortener = ToolNameSh
         emitStrict: Boolean,
         forceStrictFalse: Boolean,
         normalizeSchemas: Boolean,
+    ): JsonObject = toolObject(t, emitStrict, forceStrictFalse, normalizeSchemas, deferred = false)
+
+    /** A deferred tool as it rides inside a tool_search_output.tools[] answer — carries the same
+     *  fields as [functionToolObject] plus `defer_loading:true` (tool_search.rs:36-40), in serde's
+     *  position (responses_api.rs:26-38 — after strict, before parameters). */
+    fun deferredToolObject(
+        t: ToolDefinition,
+        emitStrict: Boolean,
+        forceStrictFalse: Boolean,
+        normalizeSchemas: Boolean,
+    ): JsonObject = toolObject(t, emitStrict, forceStrictFalse, normalizeSchemas, deferred = true)
+
+    private fun toolObject(
+        t: ToolDefinition,
+        emitStrict: Boolean,
+        forceStrictFalse: Boolean,
+        normalizeSchemas: Boolean,
+        deferred: Boolean,
     ): JsonObject {
         val strict = if (emitStrict) t.strict == true else null
         return buildJsonObject {
@@ -46,32 +64,7 @@ internal class ToolWireObjects(private val names: ToolNameShortener = ToolNameSh
             // 2026-08-26); the non-codex path keeps splice's historical field order while
             // making source non-strictness explicit.
             if (forceStrictFalse) put(FIELD_STRICT, false)
-            put(FIELD_PARAMETERS, parametersFor(t, normalizeSchemas))
-            if (!forceStrictFalse) strict?.let { put(FIELD_STRICT, it) }
-        }
-    }
-
-    /** A deferred tool as it rides inside a tool_search_output.tools[] answer — carries the same
-     *  fields as [functionToolObject] plus `defer_loading:true` (tool_search.rs:36-40). Authored
-     *  standalone rather than composed from [functionToolObject]: the two builders stay
-     *  independently readable, and the codex path mirrors serde's defer_loading position
-     *  (responses_api.rs:26-38 — after strict, before parameters). */
-    fun deferredToolObject(
-        t: ToolDefinition,
-        emitStrict: Boolean,
-        forceStrictFalse: Boolean,
-        normalizeSchemas: Boolean,
-    ): JsonObject {
-        val strict = if (emitStrict) t.strict == true else null
-        return buildJsonObject {
-            put(FIELD_TYPE, TYPE_FUNCTION)
-            put(FIELD_NAME, names.shorten(t.name))
-            put(FIELD_DESCRIPTION, descriptionFor(t))
-            // Same hard-set law as functionToolObject's identical branch (review 2026-07-25) — a
-            // deferred tool answered through tool_search gets forced strict:false too, never a
-            // pass-through of its own strict==true.
-            if (forceStrictFalse) put(FIELD_STRICT, false)
-            put(FIELD_DEFER_LOADING, true)
+            if (deferred) put(FIELD_DEFER_LOADING, true)
             put(FIELD_PARAMETERS, parametersFor(t, normalizeSchemas))
             if (!forceStrictFalse) strict?.let { put(FIELD_STRICT, it) }
         }

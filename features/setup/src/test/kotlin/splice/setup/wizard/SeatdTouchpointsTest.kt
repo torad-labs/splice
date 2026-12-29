@@ -50,7 +50,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     @Test
     fun `fresh setup only installs or records consent after the plan is confirmed`() = inHome {
         Files.createDirectories(share)
-        Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+        Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n").toFile().setExecutable(true)
         val installer = SeatdRehearsal(env).installer()
         assertTrue(fresh(installer, confirmPlan = false))
         assertTrue("not installing" in said, said.toString())

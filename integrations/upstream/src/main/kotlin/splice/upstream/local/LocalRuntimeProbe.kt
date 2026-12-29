@@ -24,18 +24,16 @@
 package splice.upstream.local
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import splice.core.json.SpliceJson
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
+import splice.core.wire.HttpStatus
 import splice.core.wire.ProbeHttp
-
-private const val HTTP_OK = 200
 
 // Room for a thinking model to reason before it calls the tool: at 32 tokens qwen3:4b spent the
 // whole budget inside <think> and the probe reported tool_calls=false for a model that calls tools
@@ -75,7 +73,7 @@ public data class LocalRowVerdict(val id: String, val ok: Boolean, val reason: S
 public data class LocalLiveProbe(val streams: Boolean, val toolCalls: Boolean, val detail: String)
 
 public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
-    private val json = SpliceJson.ignoreUnknown
+    private val json = RuntimeReplyJson("upstream.local_runtime_probe.parse_json")
     private val shapes = LocalRuntimeShapes()
     private val v1 = baseUrl.trimEnd('/')
     private val root = v1.removeSuffix("/v1")
@@ -93,15 +91,15 @@ public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
             ollama != null -> LocalRuntime(LocalRuntimeKind.OLLAMA, JsonScalars.str(ollama, "version"))
             lmStudio != null -> LocalRuntime(LocalRuntimeKind.LM_STUDIO, null)
             generic != null -> {
-                val vllm = data(generic).any { it["max_model_len"] != null }
+                val vllm = data(generic)?.any { it["max_model_len"] != null } == true
                 LocalRuntime(if (vllm) LocalRuntimeKind.VLLM else LocalRuntimeKind.OPENAI_COMPATIBLE, null)
             }
             else -> null
         }
     }
 
-    /** The runtime's model list, or null when the list call itself did not answer — a runtime still
-     *  starting is not one that "lists nothing", and callers must not refuse every row for it
+    /** The runtime's model list, or null when the list call did not answer with a readable list — a runtime
+     *  still starting is not one that "lists nothing", and callers must not refuse every row for it
      *  (review 2026-09-14). [only] bounds Ollama's per-model /api/show reads to the ids the caller
      *  validates; the other listed ids come back without a window. */
     public fun models(runtime: LocalRuntime, only: Set<String>? = null): List<LocalModel>? =
@@ -113,7 +111,7 @@ public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
             LocalRuntimeKind.LM_STUDIO -> get("$root/api/v0/models")?.let { body ->
                 // v0 carries the windows; v1 (LM Studio 0.4+), when it answers, says what each model can do.
                 val v1 = shapes.lmStudioCapabilities(get("$root/api/v1/models"))
-                data(body).map { m ->
+                data(body)?.map { m ->
                     // An unloaded model reports only its maximum, and LM Studio loads it with its own default window
                     // (measured: max 32768, loaded 8192), so the maximum is a ceiling, as Ollama's card is. A
                     // declared row is held to the served window once loaded; an undeclared one takes the maximum last.
@@ -134,7 +132,7 @@ public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
                 val running = ollamaRunning()
                 // asked only when a row is neither loaded nor sized by num_ctx, and then once
                 val serverDefault = lazy { shapes.ollamaServerDefault(running, ollamaShow()) }
-                data(body).map { m ->
+                data(body)?.map { m ->
                     ollamaModel(JsonScalars.strOrEmpty(m["id"]), running, only, inferred, serverDefault)
                 }
             }
@@ -147,7 +145,7 @@ public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
         } else {
             null
         }
-        data(body).map { m ->
+        data(body)?.map { m ->
             val trained = JsonScalars.long(m["meta"] as? JsonObject, "n_ctx_train")?.takeIf { it > 0 }
             val served = JsonScalars.long(m, "max_model_len")?.takeIf { it > 0 } ?: allocated ?: trained
             LocalModel(JsonScalars.strOrEmpty(m["id"]), served)
@@ -155,7 +153,7 @@ public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
     }
 
     /** Refuse an unlisted row or a declaration exceeding the runtime. A null window means undeclared.
-     *  An untagged id names its `:latest` tag (Ollama lists `qwen3:latest` and serves `qwen3`). A
+     *  On Ollama an untagged id names its `:latest` tag (it lists `qwen3:latest` and serves `qwen3`). A
      *  generic OpenAI-compatible server's list is not authoritative (a proxy lists aliases, llama-server
      *  lists a file path, listing may be off), so there an unlisted row is trusted, never refused
      *  (review 2026-09-14: heads that served on 0.3.x refused to boot). */
@@ -173,7 +171,8 @@ public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
         kind: LocalRuntimeKind,
         thinks: Boolean,
     ): LocalRowVerdict {
-        val model = listed.firstOrNull { it.id == id } ?: listed.firstOrNull { it.id == "$id:latest" }
+        val model = listed.firstOrNull { it.id == id }
+            ?: listed.firstOrNull { it.id == "$id:latest" }?.takeIf { kind == LocalRuntimeKind.OLLAMA }
             ?: listed.singleOrNull()?.takeIf { kind == LocalRuntimeKind.OPENAI_COMPATIBLE && it.contextLength != null }
         if (model == null) {
             val ids = listed.joinToString { it.id }
@@ -259,7 +258,7 @@ public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
     /** `/api/ps`: the window each LOADED model was given, by name. */
     private fun ollamaRunning(): Map<String, Long> =
         (get("$root/api/ps")?.get("models") as? JsonArray)
-            ?.map { it.jsonObject }
+            ?.filterIsInstance<JsonObject>()
             ?.mapNotNull { m ->
                 JsonScalars.long(m, "context_length")?.let { JsonScalars.strOrEmpty(m["name"]) to it }
             }
@@ -284,21 +283,18 @@ public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
     /** Ollama's `/api/show` for one model: its card, its modelfile parameters and its capabilities. */
     private fun ollamaShow(): OllamaModelCard = OllamaModelCard { id ->
         http("POST", "$root/api/show", JsonWire.string(buildJsonObject { put("model", id) }))
-            ?.takeIf { it.status == HTTP_OK }
-            ?.let { parse(it.body) }
+            ?.takeIf { it.status == HttpStatus.OK }
+            ?.let { json.parse(it.body) }
     }
 
     private fun get(url: String): JsonObject? =
-        http("GET", url, null)?.takeIf { it.status == HTTP_OK }?.let { parse(it.body) }
+        http("GET", url, null)?.takeIf { it.status == HttpStatus.OK }?.let { json.parse(it.body) }
 
-    private fun data(obj: JsonObject?): List<JsonObject> =
-        (obj?.get("data") as? JsonArray)?.map { it.jsonObject }.orEmpty()
-
-    // Kind discrimination by shape: a runtime that is not the kind being probed answers with a body that is not a JSON object.
-    private fun parse(text: String): JsonObject? = try {
-        json.parseToJsonElement(text).jsonObject
-    } catch (failure: IllegalArgumentException) {
-        HandledFailures.record("upstream.local_runtime_probe.parse_json", failure)
-        null
+    /** The rows [body] lists: none for an empty list (older Ollama versions spell it `"data":null`), and null when
+     *  [body] is not a readable list, such as the error object of a runtime still starting. */
+    private fun data(body: JsonObject): List<JsonObject>? = when (val data = body["data"]) {
+        is JsonArray -> data.filterIsInstance<JsonObject>().takeIf { it.size == data.size }
+        JsonNull -> emptyList()
+        is JsonObject, is JsonPrimitive, null -> null
     }
 }

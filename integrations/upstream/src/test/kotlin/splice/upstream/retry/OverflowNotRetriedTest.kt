@@ -13,7 +13,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
+import splice.core.failure.FailureCause
 import splice.upstream.RetryNotice
 import splice.upstream.failure.Replies
 import splice.upstream.transport.PostContext
@@ -27,18 +27,18 @@ import splice.upstream.transport.posted
 import java.util.concurrent.atomic.AtomicInteger
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
-class OverflowNotRetriedTest {
-
-    private suspend fun sendsFor(body: String): Int {
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            respond(body, HttpStatusCode.BadRequest, headersOf())
-        }
-        assertEnds<UpstreamFailed> { postOnce(clientOver(engine)) }
-        return calls.get()
+/** How many times a request answered with a 400 of [body] reached the provider before its turn ended. */
+private suspend fun sendsFor(body: String): Int {
+    val calls = AtomicInteger()
+    val engine = MockEngine {
+        calls.incrementAndGet()
+        respond(body, HttpStatusCode.BadRequest, headersOf())
     }
+    assertEnds<UpstreamFailed> { postOnce(clientOver(engine)) }
+    return calls.get()
+}
 
+class OverflowNotRetriedTest {
     // An overflow is deterministic: resending it the whole budget over cannot heal it.
     @Test
     fun `llama-server's overflow is sent once`() = runTest {
@@ -69,8 +69,9 @@ class OverflowNotRetriedTest {
             replies = Replies(OpenAiReplies),
             observers = PostObservers(onRetry = RetryNotice { notices += it }),
         )
-        assertThrows<Exception> { clientOver(engine).posted(ctx, "{}") {} }
+        val failure = assertEnds<UpstreamFailed> { clientOver(engine).posted(ctx, "{}") {} }
 
+        assertTrue(failure.cause is FailureCause.Provider.Limited, "${failure.cause}")
         assertTrue(notices.isNotEmpty(), "the rate-limit path spoke")
         assertTrue(notices.none { "context overflow" in it }, "$notices")
     }
@@ -81,17 +82,6 @@ class OverflowNotRetriedTest {
 
 // The vendor validated the bytes and named the field: the same bytes fail the same way, so one attempt.
 class BodyRejectionNotRetriedTest {
-
-    private suspend fun sendsFor(body: String): Int {
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            respond(body, HttpStatusCode.BadRequest, headersOf())
-        }
-        assertEnds<UpstreamFailed> { postOnce(clientOver(engine)) }
-        return calls.get()
-    }
-
     @Test
     fun `a 400 invalid_request_error naming a body field is sent once`() = runTest {
         val vendor = """{"type":"error","error":{"type":"invalid_request_error","message":""" +
@@ -100,8 +90,4 @@ class BodyRejectionNotRetriedTest {
 
         assertEquals(1, sendsFor(vendor))
     }
-
-    // Failure-handling slice 3: the reader reads every other 400 as the request rejected as sent, whether or not it
-    // names a field, so the test that pinned V4-62's retry of a 400 naming none went with the classifier that told
-    // the two apart.
 }

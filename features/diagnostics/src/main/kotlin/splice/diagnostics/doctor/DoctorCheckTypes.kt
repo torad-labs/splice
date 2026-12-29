@@ -1,9 +1,4 @@
-// NEW: (split from DoctorCommand.kt, which sits at detekt's 14-function file budget) the doctor
-// vocabulary — the types every section speaks in, plus the constants more than one section file
-// names. CHECK_DAEMON, FIX_RESTART and FIX_LOGS MUST be internal rather than private: `private const
-// val` is FILE-private in Kotlin, and after the split their readers live in several files
-// (DoctorCommand.kt, DoctorDaemonChecks.kt, DoctorAuth.kt, AccountPools.kt). CHECK_TOPOLOGY has
-// exactly one reader and stayed file-private, next to it, in DoctorConfigChecks.kt.
+// NEW: the doctor vocabulary: the types every section speaks in, and the constants more than one section file names.
 package splice.diagnostics.doctor
 
 import splice.core.topology.Topology
@@ -22,6 +17,9 @@ public data class ExecutableReads(
 )
 
 internal const val CHECK_DAEMON = "daemon"
+
+/** The installation section, and the row that stands for all of it when its checks crashed. */
+internal const val CHECK_INSTALL = "installation"
 internal const val FIX_RESTART = "splice restart"
 internal const val FIX_LOGS = "splice logs"
 

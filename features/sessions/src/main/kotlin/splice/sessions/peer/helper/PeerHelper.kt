@@ -88,8 +88,8 @@ internal sealed class HelperStart {
     data class Failed(val reason: String) : HelperStart()
 }
 
-/** What peer.json and the webhook secret looked like at the last look, to tell a change from a removal. */
-public enum class PeerFileState { SAME, CHANGED, GONE }
+/** What peer.json looked like at the last look, to tell a change from a removal. */
+internal enum class PeerFileState { SAME, CHANGED, GONE }
 
 internal class PeerHelper(
     private val setup: HelperSetup,
@@ -169,7 +169,7 @@ internal class PeerHelper(
 }
 
 /** The pieces a started helper serves with: its bound socket, its token, its record and its log. */
-public data class HelperParts(
+internal data class HelperParts(
     internal val server: ServerSocketChannel,
     public val socket: Path,
     internal val token: String,
@@ -180,21 +180,16 @@ public data class HelperParts(
 
 /** A helper that started: it serves its socket, keeps its record fresh, notices its peer.json change or go, and exits
  *  cleanly. */
-public class RunningHelper internal constructor(
+internal class RunningHelper(
     config: PeerConfig,
     public val parts: HelperParts,
     public val files: PeerStateFiles,
     private val setup: HelperSetup,
     private val lock: HelperLock,
 ) {
-    private val peerDir: Path = PeerStore(setup.settingsDir).dir(setup.name)
-
     @Volatile
     public var config: PeerConfig = config
         private set
-
-    @Volatile
-    private var seen: String = fingerprint(config)
 
     /** The accept loop over this helper's socket, handing frames to [inbox]. */
     public fun server(
@@ -215,8 +210,9 @@ public class RunningHelper internal constructor(
         parts.record.busy(value)?.let { parts.log.note("status failed", it) }
     }
 
-    /** Whether peer.json or the webhook secret changed or went since the last look; a change re-reads [config]. A
-     *  read that fails keeps the last answer, so a passing read error is never taken for a revoke. */
+    /** Whether peer.json changed or went since the last look; a change re-reads [config]. A webhook set again is always a
+     *  change, since peer.json names its own credential files. A read that fails keeps the last answer, so a passing
+     *  read error is never taken for a revoke. */
     public fun look(): PeerFileState =
         Cancellables.runCatchingCancellable { PeerStore(setup.settingsDir).get(setup.name) }.fold(
             onSuccess = ::changeTo,
@@ -233,11 +229,10 @@ public class RunningHelper internal constructor(
             "peer_helper.close_server",
         )
         parts.record.withdraw()?.let { parts.log.note("withdraw failed", it) }
-        val removed = Cancellables.runCatchingCancellable {
-            Files.deleteIfExists(parts.socket)
-            Files.deleteIfExists(files.helperJson)
+        for (file in listOf(parts.socket, files.helperJson)) {
+            Cancellables.runCatchingCancellable { Files.deleteIfExists(file) }.exceptionOrNull()
+                ?.let { parts.log.error("cleanup", it) }
         }
-        removed.exceptionOrNull()?.let { parts.log.error("cleanup", it) }
         parts.log.note("stopped")
         parts.log.flush()
         lock.release()
@@ -245,23 +240,8 @@ public class RunningHelper internal constructor(
 
     private fun changeTo(reread: PeerConfig?): PeerFileState {
         if (reread == null) return PeerFileState.GONE
-        val now = fingerprint(reread)
-        if (now == seen) return PeerFileState.SAME
-        seen = now
+        if (reread == config) return PeerFileState.SAME
         config = reread
         return PeerFileState.CHANGED
-    }
-
-    /** The peer as peer.json says it, and the webhook secret's modification time, since a new secret keeps the name. */
-    private fun fingerprint(peer: PeerConfig): String {
-        val secret = peer.webhook?.secretFile?.let(peerDir::resolve)?.takeIf { Files.isRegularFile(it) }
-        val secretAt = Cancellables.runCatchingCancellable { secret?.let { Files.getLastModifiedTime(it).toMillis() } }
-        return "$peer\n" + secretAt.fold(
-            onSuccess = { it ?: 0L },
-            onFailure = { failure ->
-                HandledFailures.record("peer_helper.secret_mtime", failure)
-                0L
-            },
-        )
     }
 }

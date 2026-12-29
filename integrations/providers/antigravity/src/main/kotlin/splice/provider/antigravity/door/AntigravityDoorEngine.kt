@@ -69,6 +69,7 @@ public sealed class DoorAgyTurnResult {
         val message: String,
         val signedOut: Boolean = false,
         val limited: Boolean = false,
+        val invalidRequest: Boolean = false,
     ) : DoorAgyTurnResult()
 }
 
@@ -154,26 +155,23 @@ public class AntigravityDoorEngine(
         turn: DoorTurnScope = DoorTurnScope(),
         respond: DoorAgyResponder<T>,
     ): T {
-        val ask = DoorAgyRequestParser.parse(request, upstreamModel, turn)
-        synchronized(poolLock) {
-            if (turns++ == 0) drained = CompletableDeferred()
-        }
-        return try {
-            if (turn.compaction || turn.auxiliary) {
-                serveAuxiliary(ask, respond)
-            } else {
-                serveReserved(ask, respond)
-            }
-        } finally {
-            val done = synchronized(poolLock) { if (--turns == 0) drained else null }
-            done?.complete(Unit)
+        val ask = DoorAgyRequestParser.read(request, upstreamModel, turn)
+            ?: return respond(
+                DoorAgyDispatch.Ready {
+                    DoorAgyTurnResult.Failed("Expected message content in messages[].content.", invalidRequest = true)
+                },
+            )
+        return holdResponse {
+            if (turn.compaction || turn.auxiliary) serveAuxiliary(ask, respond) else serveReserved(ask, respond)
         }
     }
 
     /** Titles, reviews and compaction have no claim on the chat's mailbox, workspace or resume record. */
     private suspend fun <T> serveAuxiliary(ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
         if (synchronized(poolLock) { closed }) return respond(failed("antigravity door engine is closed"))
-        return DoorAgySession(agy, scope, io, log, ask.tools, clock, keyring = keyring, limitWaits = limitWaits).use {
+        return DoorAgySession(
+            agy, scope, io, log, ask.tools, clock, keyring = keyring, started = started, limitWaits = limitWaits,
+        ).use {
             respond(it.dispatch(ask))
         }
     }
@@ -364,8 +362,9 @@ public class AntigravityDoorEngine(
         var inFlight: Int = 0
         var retired: Boolean = false
 
-        /** Whether [ask] goes on from where this session stands, which is known only between its turns. */
-        fun continues(ask: DoorAgyAsk): Boolean = inFlight == 0 && !session.needsFreshSession(ask)
+        /** Whether [ask] goes on from where this session stands, which is known only between its turns: ask it of a
+         *  session with none in flight. */
+        fun continues(ask: DoorAgyAsk): Boolean = !session.needsFreshSession(ask)
 
         fun isDisposable(): Boolean = retired || session.dead
 

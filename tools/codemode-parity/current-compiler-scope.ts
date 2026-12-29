@@ -137,7 +137,7 @@ export function compilerScope(
             range.start === 0 && range.end === input.length && node.end === range.end);
         if (candidates.length === 1) result = { status: "mapped", node: candidates[0]!, declaration: proof };
         else if (candidates.length > 1) result = { status: "ambiguous", reason: "compiler declaration matches multiple exact-start AST declarations", declaration: proof };
-        else result = { status: staged.has(range.file) ? "unmapped" : "unstaged", reason: kinds.length || item.kind === "Mod" ? "compiler declaration lacks a unique compatible exact-start AST declaration" : "compiler declaration kind has no reviewed census representation", declaration: proof };
+        else result = { status: staged.has(range.file) ? "unmapped" : "unstaged", reason: kinds.length ? "compiler declaration lacks a unique compatible exact-start AST declaration" : "compiler declaration kind has no reviewed census representation", declaration: proof };
       }
     }
     mapped.set(owner, result); return result;

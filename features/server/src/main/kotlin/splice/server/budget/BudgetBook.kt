@@ -23,6 +23,47 @@ internal data class BudgetSetting(
     val action: String = KnobWords.BUDGET_BLOCK,
 )
 
+/** What a request asks of one limit: to keep the one set ([keeps]), or to set [value] USD (null: none). */
+internal data class LimitAsk(val keeps: Boolean, val value: Double? = null) {
+    /** The limit this leaves of the one a budget [had]. */
+    fun over(had: Double?): Double? = if (keeps) had else value
+}
+
+/** A change to the budget of [name] in [scope]: each limit, and the action (null: the one it has). */
+internal data class BudgetPatch(
+    val scope: String,
+    val name: String,
+    val daily: LimitAsk,
+    val monthly: LimitAsk,
+    val action: String?,
+) {
+    /** The budget this leaves of the one that [was] set: one with no limit when it leaves none. */
+    fun over(was: BudgetSetting?): BudgetSetting = BudgetSetting(
+        scope,
+        name,
+        daily.over(was?.dailyUsd),
+        monthly.over(was?.monthlyUsd),
+        action ?: was?.action ?: KnobWords.BUDGET_BLOCK,
+    )
+}
+
+/** What a [BudgetPatch] came to. */
+internal sealed class BudgetChange {
+    data class Saved(val setting: BudgetSetting) : BudgetChange()
+
+    /** The patch left [setting] no limit, so it is set no more. */
+    data class Removed(val setting: BudgetSetting) : BudgetChange()
+
+    /** The patch names no limit and none was set. */
+    data object Unset : BudgetChange()
+
+    /** The action is neither block nor warn. */
+    data object BadAction : BudgetChange()
+
+    /** This worker has retired and writes no more. */
+    data object Retired : BudgetChange()
+}
+
 @Serializable
 internal data class BudgetsFile(val budgets: List<BudgetSetting> = emptyList())
 
@@ -47,27 +88,31 @@ internal class BudgetBook(
 
     suspend fun sealForHandover() = mutation.withLock { sealed = true }
 
-    /** Sets [setting] in place of the one of its scope and name, and answers it. */
-    suspend fun set(setting: BudgetSetting): BudgetSetting? = mutation.withLock {
-        if (sealed) return@withLock null
-        val next = if (budgets.none { same(it, setting) }) {
-            budgets + setting
-        } else {
-            budgets.map { if (same(it, setting)) setting else it }
+    /** Changes the budget [patch] names against what is set as the change is written, so two changes that each name
+     *  another limit of one budget both land. */
+    suspend fun change(patch: BudgetPatch): BudgetChange = mutation.withLock {
+        val was = budgets.firstOrNull { it.scope == patch.scope && it.name == patch.name }
+        val setting = patch.over(was)
+        when {
+            setting.dailyUsd == null && setting.monthlyUsd == null -> remove(was)
+            setting.action !in budgetActions -> BudgetChange.BadAction
+            was == null -> written(budgets + setting, BudgetChange.Saved(setting))
+            else -> written(budgets.map { if (same(it, was)) setting else it }, BudgetChange.Saved(setting))
         }
-        withContext(io) { store.write(BudgetsFile(next)) }
-        budgets = next
-        setting
     }
 
-    /** Forgets the budget [setting]; false when this worker has retired. */
-    suspend fun remove(setting: BudgetSetting): Boolean = mutation.withLock {
-        if (sealed) return@withLock false
-        val next = budgets.filterNot { same(it, setting) }
+    private suspend fun remove(was: BudgetSetting?): BudgetChange =
+        if (was == null) BudgetChange.Unset else written(budgets.filterNot { same(it, was) }, BudgetChange.Removed(was))
+
+    /** [done], once [next] is written as every budget; this worker has retired when it is not. Under [mutation]. */
+    private suspend fun written(next: List<BudgetSetting>, done: BudgetChange): BudgetChange {
+        if (sealed) return BudgetChange.Retired
         withContext(io) { store.write(BudgetsFile(next)) }
         budgets = next
-        true
+        return done
     }
 
     private fun same(a: BudgetSetting, b: BudgetSetting): Boolean = a.scope == b.scope && a.name == b.name
 }
+
+private val budgetActions = setOf(KnobWords.BUDGET_BLOCK, KnobWords.BUDGET_WARN)

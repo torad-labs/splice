@@ -3,15 +3,17 @@ import type { ForeignScopeIssue, ScopeFile } from "./current-foreign-scope";
 
 export type ProjectReferenceTarget = { file: ScopeFile; symbols: string[]; requiredBy: string[] };
 
+export const rustTestPath = /(?:^|\/)(?:tests?|benches|examples)(?:\/|\.)|(?:_tests|_test|_test_support|test_support)\.rs$/;
+export const cargoCrateName = (manifest: string): string | undefined => manifest.match(/\bname\s*=\s*"([^"]+)"/)?.[1]?.replaceAll("-", "_");
 /** Discovery is conservative; only the subsequent AST/name resolver can bind a reference. */
 export function projectReferenceTargets(files: ScopeFile[], issues: ForeignScopeIssue[]): ProjectReferenceTarget[] {
   const crates = files.filter(file => /\/Cargo\.toml$/.test(file.path)).flatMap(file => {
-    const name = file.source.match(/\bname\s*=\s*"([^"]+)"/)?.[1]?.replaceAll("-", "_");
+    const name = cargoCrateName(file.source);
     return name ? [{ root: dirname(file.path), name }] : [];
   });
   const paths = new Map(files.map(file => [file.path, file]));
   const index = new Map<string, ScopeFile[]>();
-  for (const file of files.filter(file => file.path.endsWith(".rs") && !/(?:^|\/)(?:tests?|benches|examples)(?:\/|\.)|(?:_tests|_test|_test_support|test_support)\.rs$/.test(file.path))) {
+  for (const file of files.filter(file => file.path.endsWith(".rs") && !rustTestPath.test(file.path))) {
     const crate = crates.filter(crate => file.path.startsWith(crate.root + "/")).sort((left, right) => right.root.length - left.root.length)[0];
     if (!crate) continue;
     for (const match of file.source.matchAll(/\b(?:fn|struct|enum|type|trait|const|static|macro_rules!)\s+([A-Za-z_]\w*)/g)) {

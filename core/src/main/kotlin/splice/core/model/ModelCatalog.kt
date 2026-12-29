@@ -295,10 +295,12 @@ public data class ModelCatalog(
             source.copy().apply { inheritedNames = ReadableNames(this, previous) }
 
         fun current(): ModelCatalog? {
-            val source = windows.current()
-            published?.takeIf { it.source === source }?.let { return it.catalog }
-            if (source == null) return null
+            val seen = windows.current()
+            published?.takeIf { it.source === seen }?.let { return it.catalog }
+            if (seen == null) return null
             return synchronized(this) {
+                // Read again: while this reader waited, another may have published a newer source than the one it saw.
+                val source = windows.current() ?: return null
                 val previous = published
                 if (previous != null && previous.source === source) {
                     previous.catalog
@@ -415,7 +417,7 @@ public class PresentedRows internal constructor(private val catalog: ModelCatalo
     public val overrides: Map<String, String> = models.mapNotNull { e -> e.clientModel?.let { it to e.id } }.toMap()
 
     private val byId: Map<String, ModelEntry> =
-        models.associateBy { upstream(it.id) } + models.associateBy { raw(it.id) }
+        models.associateBy { upstream(it.id) } + models.associateBy { catalog.unwrap(it.id) }
 
     init {
         val why = ClientModelRows(models).refusal()
@@ -425,14 +427,12 @@ public class PresentedRows internal constructor(private val catalog: ModelCatalo
     /** Whether the client resolves [id] as the Claude model its row names. */
     public fun covers(id: String): Boolean = modelFor(id) != null
 
-    private fun modelFor(id: String): String? = (byId[raw(id)] ?: byId[upstream(id)])?.clientModel
+    private fun modelFor(id: String): String? = (byId[catalog.unwrap(id)] ?: byId[upstream(id)])?.clientModel
 
     /** Selector-owned `[1m]` rows cannot teach a session's otherwise unknown process divisor. */
-    public fun selectorSized(id: String): Boolean = ModelTierSuffix.isOneMillion(raw(id))
+    public fun selectorSized(id: String): Boolean = ModelTierSuffix.isOneMillion(catalog.unwrap(id))
 
-    private fun raw(id: String): String = catalog.unwrap(id)
-
-    private fun upstream(id: String): String = ModelTierSuffix.strip(raw(id))
+    private fun upstream(id: String): String = ModelTierSuffix.strip(catalog.unwrap(id))
 }
 
 /** The one rule [PresentedRows] holds a catalog's rows to, asked as a value so a check of splice.toml (TopologyChecks)

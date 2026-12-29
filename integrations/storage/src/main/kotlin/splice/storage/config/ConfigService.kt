@@ -32,6 +32,7 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -55,8 +56,7 @@ public class ConfigService(
     /** Daemon log sink (Main.persistentLogger): writes BOTH stderr and daemon.log, which is what
      *  /mgmt/logs tails. A bare System.err.println reaches stderr ONLY, so its line never appears in
      *  the log endpoint — the failure you most want to read is the one you cannot (wall
-     *  kt-no-println, 2026-07-27). Defaults to a no-op so tests need not thread it; the daemon
-     *  always injects the real sink. */
+     *  kt-no-println, 2026-07-27). */
     private val log: LogSink = LogSink(DaemonLog::write),
     // headKey -> what that head inherits from its provider ([providers.<p>.overrides]), beneath its own overrides.
     inheritedOverrides: Map<String, Map<String, String>> = emptyMap(),
@@ -150,7 +150,7 @@ public class ConfigService(
             val knob = knobsByKey[key]
             val folderRefusal = ProjectFolderCheck.refusalOn(knob, raw?.toString())
             when {
-                knob == null -> rejected[key] = "unknown key"
+                knob == null -> rejected[key] = unknown(key)
                 knob.headOnly -> rejected[key] = HEAD_ONLY
                 folderRefusal != null -> rejected[key] = folderRefusal
                 raw == null -> {
@@ -167,7 +167,7 @@ public class ConfigService(
             }
         }
         val notPersisted = synchronized(persistLock) {
-            rejected.putAll(TelemetryKnobValue.rejectCombination(applied, getConfig().asMap()))
+            rejected.putAll(TelemetryKnobValue.rejectCombination(applied, getConfig().asMap(), globalKnobs))
             if (applied.isEmpty()) {
                 null
             } else {
@@ -266,14 +266,16 @@ public class ConfigService(
         return rejects
     }
 
+    /** A retired knob is named as retired, so splice.toml's line and a PATCH both say why it does nothing. */
+    private fun unknown(key: String): String = retiredKnobsByKey[key]?.retired ?: "unknown key"
+
     private fun coerceAll(raw: Map<String, String>): CoercedLayer {
         val accepted = LinkedHashMap<String, Any?>()
         val rejected = LinkedHashMap<String, String>()
         for ((key, value) in raw) {
             val knob = knobsByKey[key]
             if (knob == null) {
-                // a retired knob is named as retired, so splice.toml's line and a PATCH both say why it does nothing
-                rejected[key] = retiredKnobsByKey[key]?.retired ?: UNKNOWN_KEY
+                rejected[key] = unknown(key)
                 continue
             }
             val coerced = ConfigCoercion.coerce(knob, value)
@@ -372,17 +374,18 @@ public class ConfigService(
     // Best-effort by design (port fidelity): persistence failure must not undo the applied
     // runtime layer. Env still wins at next boot — the launcher is the boot authority. A failure is
     // returned as well as logged, so PATCH /api/config never answers "persisted" for a write that did
-    // not land (V4-299); null means it landed.
+    // not land (V4-299); null means it landed. The file's own lock spans the read and the write, since SavedSettings
+    // clears keys from the same file, in this process or another.
     private fun persistApplied(applied: Map<String, Any?>): String? =
         Cancellables.runCatchingCancellable {
-            synchronized(persistLock) {
-                val path = statePaths.configFile
-                val onDisk = readOnDiskStrict(path)
-                val next = mergePersisted(onDisk, applied)
+            val path = statePaths.configFile
+            Files.createDirectories(path.parent)
+            TopologyFileLock.held(path) {
+                val next = mergePersisted(readOnDiskStrict(path), applied)
                 SecureFile.writeAtomic0600(path, json.encodeToString(JsonObject.serializer(), next) + "\n")
-                fileCache.set(FileObservation(null))
-                snapshots.invalidate()
             }
+            fileCache.set(FileObservation(null))
+            snapshots.invalidate()
         }.fold(
             onSuccess = { null },
             onFailure = { e ->
@@ -449,6 +452,5 @@ private data class CoercedLayer(
     val rejected: Map<String, String>,
 )
 
-private const val UNKNOWN_KEY: String = "unknown key"
 private const val HEAD_ONLY: String =
     "set on one route in [providers.<key>.overrides] or [heads.<key>.overrides], never globally"

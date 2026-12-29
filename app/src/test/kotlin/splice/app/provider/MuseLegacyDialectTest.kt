@@ -8,12 +8,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
 import splice.core.auth.RefreshAttempt
-import splice.core.turn.WatchdogBudget
-import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
 import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
 
 class MuseLegacyDialectTest {
     @Test
@@ -26,7 +22,7 @@ class MuseLegacyDialectTest {
             log = { lines += it },
             refreshCall = TokenUrlRefreshCall { _, _ -> RefreshAttempt.Denied("synthetic") },
         )
-        val wired = provider.buildProvider(context(root, paths, "muse", "anthropic-passthrough"))
+        val wired = provider.buildProvider(museBuild(root, paths, "muse", "anthropic-passthrough"))
         assertEquals("https://api.meta.ai/v1/responses", wired.provider.upstreamUrl)
         assertEquals(1, lines.count { it.contains("stale") && it.contains("openai-responses") }, "$lines")
     }
@@ -41,11 +37,11 @@ class MuseLegacyDialectTest {
             log = { lines += it },
             refreshCall = TokenUrlRefreshCall { _, _ -> RefreshAttempt.Denied("synthetic") },
         )
-        val oldBase = assembly.buildProvider(context(root, paths, "muse", "openai-responses"))
+        val oldBase = assembly.buildProvider(museBuild(root, paths, "muse", "openai-responses"))
         assertEquals("https://api.meta.ai/v1/responses", oldBase.provider.upstreamUrl)
         assertEquals(1, lines.count { it.contains("base_url") && it.contains("stale") }, "$lines")
         val currentBase = assembly.buildProvider(
-            context(root, paths, "muse", "openai-responses", "https://api.meta.ai/v1"),
+            museBuild(root, paths, "muse", "openai-responses", "https://api.meta.ai/v1"),
         )
         assertEquals("https://api.meta.ai/v1/responses", currentBase.provider.upstreamUrl)
     }
@@ -61,47 +57,9 @@ class MuseLegacyDialectTest {
         )
         for ((provider, dialect) in listOf("not-muse" to "anthropic-passthrough", "muse" to "openai-chat")) {
             val error = assertThrows(IllegalArgumentException::class.java) {
-                assembly.buildProvider(context(root, paths, provider, dialect))
+                assembly.buildProvider(museBuild(root, paths, provider, dialect))
             }
             assertTrue(error.message.orEmpty().contains("incompatible auth kind"), error.message)
         }
-    }
-
-    private fun context(
-        root: Path,
-        paths: StatePaths,
-        provider: String,
-        dialect: String,
-        baseUrl: String = "https://api.meta.ai",
-    ): ProviderBuild {
-        val topology = TopologyLoader.parse(
-            """
-            [providers.$provider]
-            dialect = "$dialect"
-            base_url = "$baseUrl"
-            auth = { kind = "muse-oauth", file = "${root.resolve("auth.json")}" }
-            [[providers.$provider.models]]
-            id = "muse-spark-1.3[1m]"
-            context_window = 1000000
-            [heads.claude-muse]
-            provider = "$provider"
-            port = 31393
-            discovery_prefix = "claude-muse--"
-            pinned_model = "muse-spark-1.3[1m]"
-            """.trimIndent(),
-        )
-        val head = topology.heads.getValue("claude-muse")
-        val cfg = topology.providers.getValue(provider)
-        return ProviderBuild(
-            key = "claude-muse",
-            head = head,
-            providerCfg = cfg,
-            catalog = cfg.catalogFor(head),
-            faultPlan = UpstreamFaultPlan(
-                watchdog = WatchdogBudget(60.seconds, 60.seconds, 600.seconds),
-                loginCommand = "claude-muse login",
-            ),
-            cfg = ConfigService(paths).getConfig("claude-muse"),
-        )
     }
 }

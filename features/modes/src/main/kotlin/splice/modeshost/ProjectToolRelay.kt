@@ -18,7 +18,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.Cancellables
+import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
+import splice.core.util.MonoClock
 import splice.core.util.SafeFailureText
 import splice.harness.agent.AgentToolAnswer
 import splice.http.HttpClients
@@ -39,7 +41,6 @@ private const val RELAY_MS = 60_000L
 // already running, so a short attempt costs nothing.
 private const val RELAY_ATTEMPT_MS = 5_000L
 private const val RELAY_RETRY_MS = 100L // why: do not spin on a refused local connection
-private const val TAKEN_CALLS = 256 // why: an answer is asked for again within seconds, never after this many more
 
 /** One call of a project's tool: what the model asked, and the session it asked in, which the daemon that offered the
  *  tool has verified to work in [folder]. [id] tells the call from any other, however often it is sent. */
@@ -108,7 +109,8 @@ internal class ProjectToolRelay(
 /** The calls this daemon answers for the one before it. Each runs once, however often it is asked for. */
 public class ProjectToolCalls internal constructor(private val tools: ProjectTools, private val modes: DaemonModes) {
     private val scope = LifecycleScope(ProcessDispatchers().io())
-    private val taken = LinkedHashMap<String, Deferred<AgentToolAnswer>>()
+    private val clock = ElapsedClock(MonoClock::nowMs)
+    private val taken = LinkedHashMap<String, Taken>()
 
     /** The answer to [call], or null while this daemon's mods do not run: not yet, or no longer. */
     public suspend fun answer(call: ProjectToolCall): ProjectToolReply? {
@@ -119,8 +121,12 @@ public class ProjectToolCalls internal constructor(private val tools: ProjectToo
 
     @Synchronized
     private fun running(call: ProjectToolCall): Deferred<AgentToolAnswer> = taken.getOrPut(call.id) {
-        if (taken.size >= TAKEN_CALLS) taken.values.removeIf { it.isCompleted }
+        val now = clock()
+        taken.values.removeIf { it.answer.isCompleted && now - it.atMs > RELAY_MS }
         // The scope is this daemon's, not the request's: a sender that asks again joins the same work.
-        scope.async { tools.answer(call, modes) }
-    }
+        Taken(now, scope.async { tools.answer(call, modes) })
+    }.answer
+
+    /** One call and when it was first asked for: its sender asks again for [RELAY_MS] at most. */
+    private data class Taken(val atMs: Long, val answer: Deferred<AgentToolAnswer>)
 }

@@ -2,6 +2,7 @@ package splice.provider.antigravity.door
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -10,13 +11,11 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -79,12 +78,20 @@ class DoorAgyConcurrencyTest {
             }
         }
 
+    private fun withEnvironment(request: JsonObject): JsonObject {
+        val note = buildJsonObject {
+            put("role", "system")
+            put("content", "Current environment")
+        }
+        return JsonObject(request + ("messages" to JsonArray(request.getValue("messages").jsonArray + note)))
+    }
+
     @Test
     fun `late parallel tool call after pause window is delivered on follow-up turn without error or hang`() =
         runBlocking {
             val gate = TestGate()
             try {
-                val scriptBody = DoorTestFixtures.lateParallelScript(gate.port, tempDir)
+                val scriptBody = GatedAgy.lateParallelScript(gate.port, tempDir)
                 val script = DoorTestFixtures.writeScript(tempDir, scriptBody)
                 val tools = DoorTestFixtures.lookupPriceTools()
                 AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
@@ -98,7 +105,7 @@ class DoorAgyConcurrencyTest {
 
                     val sink2 = RecordingSink()
                     val req2 = DoorTestFixtures.toolFollowUp(tools, "prices", listOf(first), listOf("$142.50"))
-                    val res2 = withTimeout(WAIT_MS) { engine.serve(req2, "gem-4-neon", sink2) }
+                    val res2 = withTimeout(WAIT_MS) { engine.serve(withEnvironment(req2), "gem-4-neon", sink2) }
                     assertTrue(res2 is DoorAgyTurnResult.Completed && res2.hasToolUse, "expected call2: $res2")
                     val second = sink2.tools.single()
                     assertEquals("""{"symbol":"AMD"}""", second.third)
@@ -122,7 +129,7 @@ class DoorAgyConcurrencyTest {
     @Test
     fun `split callbacks release the reader and attach a correction once despite repeated results`() = runBlocking {
         TestGate().use { gate ->
-            val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.lateParallelScript(gate.port, tempDir))
+            val script = DoorTestFixtures.writeScript(tempDir, GatedAgy.lateParallelScript(gate.port, tempDir))
             val tools = DoorTestFixtures.lookupPriceTools()
             val model = "gem-4-neon"
             val start = DoorTestFixtures.toolRequest(tools, "prices")
@@ -202,7 +209,7 @@ class DoorAgyConcurrencyTest {
         val gate = TestGate()
         val pidFile = tempDir.resolve("close-prompt.pid")
         try {
-            val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.blockedToolScript(gate.port, pidFile))
+            val script = DoorTestFixtures.writeScript(tempDir, GatedAgy.blockedToolScript(gate.port, pidFile))
             val engine = AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString()))
             val req = DoorTestFixtures.toolRequest(DoorTestFixtures.lookupPriceTools(), "hold")
             val turn = async(Dispatchers.IO) { engine.serve(req, "gem-4-neon", RecordingSink()) }
@@ -211,7 +218,7 @@ class DoorAgyConcurrencyTest {
 
             val outcome = withTimeout(WAIT_MS) { turn.await() }
             assertTrue(outcome is DoorAgyTurnResult.Failed && "closed" in outcome.message, "$outcome")
-            DoorTestFixtures.assertProcessExited(pidFile)
+            assertProcessExited(pidFile)
 
             val afterClose = engine.serve(DoorTestFixtures.chatRequest("after"), "gem-4-neon", RecordingSink())
             assertTrue(afterClose is DoorAgyTurnResult.Failed && "closed" in afterClose.message, "$afterClose")
@@ -225,7 +232,7 @@ class DoorAgyConcurrencyTest {
         val initializing = TestGate()
         val child = tempDir.resolve("cancel-open.pid")
         try {
-            val blocked = DoorTestFixtures.blockedOpenScript(initializing.port, child)
+            val blocked = GatedAgy.blockedOpenScript(initializing.port, child)
             val agy = listOf(DoorTestFixtures.writeScript(tempDir, blocked).toString())
             AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = agy).use { engine ->
                 val request = async(Dispatchers.IO) {
@@ -233,7 +240,7 @@ class DoorAgyConcurrencyTest {
                 }
                 withTimeout(WAIT_MS) { initializing.reached("in-open").await() }
                 request.cancelAndJoin()
-                DoorTestFixtures.assertProcessExited(child)
+                assertProcessExited(child)
             }
         } finally {
             initializing.close()
@@ -242,7 +249,7 @@ class DoorAgyConcurrencyTest {
         val gate = TestGate()
         val pidFile = tempDir.resolve("close-open.pid")
         try {
-            val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.blockedOpenScript(gate.port, pidFile))
+            val script = DoorTestFixtures.writeScript(tempDir, GatedAgy.blockedOpenScript(gate.port, pidFile))
             val engine = AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString()))
             val turn = async(Dispatchers.IO) {
                 engine.serve(DoorTestFixtures.chatRequest("opening"), "gem-4-neon", RecordingSink())
@@ -252,7 +259,7 @@ class DoorAgyConcurrencyTest {
 
             val outcome = withTimeout(WAIT_MS) { turn.await() }
             assertTrue(outcome is DoorAgyTurnResult.Failed && "closed" in outcome.message, "$outcome")
-            DoorTestFixtures.assertProcessExited(pidFile)
+            assertProcessExited(pidFile)
         } finally {
             gate.close()
         }
@@ -263,7 +270,7 @@ class DoorAgyConcurrencyTest {
         val gate = TestGate()
         val pidFile = tempDir.resolve("close-pause.pid")
         try {
-            val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.blockedToolScript(gate.port, pidFile))
+            val script = DoorTestFixtures.writeScript(tempDir, GatedAgy.blockedToolScript(gate.port, pidFile))
             val engine = AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString()))
             val toolArrived = CompletableDeferred<Unit>()
             val allowReturn = CompletableDeferred<Unit>()
@@ -276,7 +283,7 @@ class DoorAgyConcurrencyTest {
 
             val outcome = withTimeout(WAIT_MS) { turn.await() }
             assertTrue(outcome is DoorAgyTurnResult.Failed && "closed" in outcome.message, "$outcome")
-            DoorTestFixtures.assertProcessExited(pidFile)
+            assertProcessExited(pidFile)
         } finally {
             gate.close()
         }
@@ -286,8 +293,9 @@ class DoorAgyConcurrencyTest {
     fun `pool queues behind active session when full without evicting it and serves next conversation once idle`() =
         runBlocking {
             val gate = TestGate()
+            val log = tempDir.resolve("pool.log")
             try {
-                val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.gatedPromptScript(gate.port))
+                val script = DoorTestFixtures.writeScript(tempDir, GatedAgy.gatedCountingScript(gate.port, log))
                 AntigravityDoorEngine(
                     scope = this,
                     io = Dispatchers.IO,
@@ -298,17 +306,19 @@ class DoorAgyConcurrencyTest {
                     val activeTurn = async(Dispatchers.IO) {
                         engine.serve(DoorTestFixtures.chatRequest("conv-1"), "gem-4-neon", RecordingSink())
                     }
-                    withTimeout(WAIT_MS) { gate.reached("entered").await() }
+                    withTimeout(WAIT_MS) { gate.reached("entered-1").await() }
 
-                    val queuedTurn = async(Dispatchers.IO) {
+                    // Undispatched: the engine has been asked for a slot by the time this returns.
+                    val queuedTurn = async(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
                         engine.serve(DoorTestFixtures.chatRequest("conv-2"), "gem-4-neon", RecordingSink())
                     }
-                    assertFalse(queuedTurn.isCompleted, "queued turn waits while single slot is in flight")
+                    assertEquals(listOf("start"), Files.readAllLines(log), "one agy while the single slot is in flight")
 
                     gate.release()
                     val done = DoorAgyTurnResult.Completed(false, false, 10, 5)
                     assertEquals(done, withTimeout(WAIT_MS) { activeTurn.await() })
                     assertEquals(done, withTimeout(WAIT_MS) { queuedTurn.await() })
+                    assertEquals(listOf("start", "end", "start", "end"), Files.readAllLines(log))
                 }
             } finally {
                 gate.close()
@@ -320,7 +330,7 @@ class DoorAgyConcurrencyTest {
         val gate = TestGate()
         val now = AtomicLong(1_000L)
         try {
-            val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.gatedPromptScript(gate.port))
+            val script = DoorTestFixtures.writeScript(tempDir, GatedAgy.gatedPromptScript(gate.port))
             AntigravityDoorEngine(
                 scope = this,
                 io = Dispatchers.IO,
@@ -350,9 +360,9 @@ class DoorAgyConcurrencyTest {
     @Test
     fun `a second request for the same conversation starts only after its owner finishes`() = runBlocking {
         val gate = TestGate()
-        val starts = tempDir.resolve("replace-starts.log")
+        val log = tempDir.resolve("replace.log")
         try {
-            val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.gatedCountingScript(gate.port, starts))
+            val script = DoorTestFixtures.writeScript(tempDir, GatedAgy.gatedCountingScript(gate.port, log))
             val alpha = DoorTestFixtures.singleTool("alpha")
             val beta = DoorTestFixtures.singleTool("beta")
             AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
@@ -362,13 +372,13 @@ class DoorAgyConcurrencyTest {
                 }
                 withTimeout(WAIT_MS) { gate.reached("entered-1").await() }
 
-                val second = async(Dispatchers.IO) {
+                // Undispatched: the engine has been asked for the chat's session by the time this returns.
+                val second = async(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
                     val req = DoorTestFixtures.toolRequest(beta, "same-chat")
                     engine.serve(req, "gem-4-neon", RecordingSink(), sessionHint = "s1")
                 }
-                assertFalse(gate.reached("entered-2").isCompleted)
+                assertEquals(listOf("start"), Files.readAllLines(log), "no second agy while the owner answers")
                 gate.release()
-                withTimeout(WAIT_MS) { gate.reached("entered-2").await() }
 
                 val done = DoorAgyTurnResult.Completed(false, false, 10, 5)
                 assertEquals(done, withTimeout(WAIT_MS) { first.await() })
@@ -376,7 +386,7 @@ class DoorAgyConcurrencyTest {
 
                 val thirdReq = DoorTestFixtures.followUpWithTool(beta, "same-chat", "ok", "follow-up")
                 assertEquals(done, engine.serve(thirdReq, "gem-4-neon", RecordingSink(), sessionHint = "s1"))
-                assertEquals(2, Files.readAllLines(starts).size)
+                assertEquals(listOf("start", "end", "start", "end", "end"), Files.readAllLines(log))
             }
         } finally {
             gate.close()
@@ -388,7 +398,7 @@ class DoorAgyConcurrencyTest {
         val gate = TestGate()
         val pidFile = tempDir.resolve("race-pool.pid")
         try {
-            val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.blockedToolScript(gate.port, pidFile))
+            val script = DoorTestFixtures.writeScript(tempDir, GatedAgy.blockedToolScript(gate.port, pidFile))
             val engine = AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString()))
             val req = DoorTestFixtures.toolRequest(DoorTestFixtures.lookupPriceTools(), "race-1")
             val active = async(Dispatchers.IO) { engine.serve(req, "gem-4-neon", RecordingSink()) }
@@ -401,7 +411,7 @@ class DoorAgyConcurrencyTest {
             withTimeout(WAIT_MS) { closer.await() }
             assertTrue(withTimeout(WAIT_MS) { active.await() } is DoorAgyTurnResult.Failed)
             assertTrue(withTimeout(WAIT_MS) { racer.await() } is DoorAgyTurnResult.Failed)
-            DoorTestFixtures.assertProcessExited(pidFile)
+            assertProcessExited(pidFile)
         } finally {
             gate.close()
         }
@@ -514,22 +524,19 @@ class DoorAgyConcurrencyTest {
         }
     }
 
-    private class RecordingSink : DoorAgySink {
-        val thinking = mutableListOf<String>()
-        val text = mutableListOf<String>()
-        val tools = mutableListOf<Triple<String, String, String>>()
-
-        override suspend fun onThinking(text: String) {
-            thinking += text
+    private fun assertProcessExited(pidFile: Path) {
+        val deadline = System.nanoTime() + WAIT_MS * 1_000_000L
+        while (!Files.exists(pidFile) && System.nanoTime() < deadline) {
+            Thread.onSpinWait()
         }
-
-        override suspend fun onText(text: String) {
-            this.text += text
+        assertTrue(Files.exists(pidFile), "pid file $pidFile should have been written")
+        val pid = Files.readString(pidFile).trim().toLong()
+        var handle = ProcessHandle.of(pid).orElse(null)
+        while (handle?.isAlive == true && System.nanoTime() < deadline) {
+            Thread.onSpinWait()
+            handle = ProcessHandle.of(pid).orElse(null)
         }
-
-        override suspend fun onToolUse(id: String, name: String, inputJson: String) {
-            tools += Triple(id, name, inputJson)
-        }
+        assertFalse(handle?.isAlive == true, "child process $pid should have exited after close()")
     }
 
     private class TestGate : AutoCloseable {
@@ -569,157 +576,11 @@ class DoorAgyConcurrencyTest {
     }
 }
 
-private object DoorTestFixtures {
-    fun assertProcessExited(pidFile: Path) {
-        val deadline = System.nanoTime() + WAIT_MS * 1_000_000L
-        while (!Files.exists(pidFile) && System.nanoTime() < deadline) {
-            Thread.onSpinWait()
-        }
-        assertTrue(Files.exists(pidFile), "pid file $pidFile should have been written")
-        val pid = Files.readString(pidFile).trim().toLong()
-        var handle = ProcessHandle.of(pid).orElse(null)
-        while (handle?.isAlive == true && System.nanoTime() < deadline) {
-            Thread.onSpinWait()
-            handle = ProcessHandle.of(pid).orElse(null)
-        }
-        assertFalse(handle?.isAlive == true, "child process $pid should have exited after close()")
-    }
-
-    fun singleTool(name: String): JsonArray = buildJsonArray {
-        add(
-            buildJsonObject {
-                put("name", name)
-                putJsonObject("input_schema") { put("type", "object") }
-            },
-        )
-    }
-
-    fun lookupPriceTools(): JsonArray = buildJsonArray {
-        add(
-            buildJsonObject {
-                put("name", "lookup_price")
-                put("description", "Lookup a ticker price")
-                putJsonObject("input_schema") {
-                    put("type", "object")
-                    putJsonObject("properties") {
-                        putJsonObject("symbol") { put("type", "string") }
-                    }
-                }
-            },
-        )
-    }
-
-    fun chatRequest(text: String): JsonObject = buildJsonObject {
-        put("model", "gem-4-neon")
-        putJsonArray("messages") {
-            add(buildJsonObject { put("role", "user"); put("content", text) })
-        }
-    }
-
-    fun toolRequest(tools: JsonArray, text: String): JsonObject = buildJsonObject {
-        put("model", "gem-4-neon")
-        put("tools", tools)
-        putJsonArray("messages") {
-            add(buildJsonObject { put("role", "user"); put("content", text) })
-        }
-    }
-
-    fun followUpWithTool(tools: JsonArray, first: String, reply: String, next: String): JsonObject = buildJsonObject {
-        put("model", "gem-4-neon")
-        put("tools", tools)
-        putJsonArray("messages") {
-            add(buildJsonObject { put("role", "user"); put("content", first) })
-            add(buildJsonObject { put("role", "assistant"); put("content", reply) })
-            add(buildJsonObject { put("role", "user"); put("content", next) })
-        }
-    }
-
-    fun toolFollowUp(
-        tools: JsonArray,
-        firstUser: String,
-        calls: List<Triple<String, String, String>>,
-        results: List<String>,
-        correction: String? = null,
-    ): JsonObject = buildJsonObject {
-        put("model", "gem-4-neon")
-        put("tools", tools)
-        putJsonArray("messages") {
-            add(buildJsonObject { put("role", "user"); put("content", firstUser) })
-            add(
-                buildJsonObject {
-                    put("role", "assistant")
-                    putJsonArray("content") {
-                        calls.forEach { (id, name, input) ->
-                            add(
-                                buildJsonObject {
-                                    put("type", "tool_use")
-                                    put("id", id)
-                                    put("name", name)
-                                    put("input", Json.parseToJsonElement(input))
-                                },
-                            )
-                        }
-                    }
-                },
-            )
-            add(
-                buildJsonObject {
-                    put("role", "user")
-                    putJsonArray("content") {
-                        calls.zip(results).forEach { (call, result) ->
-                            add(
-                                buildJsonObject {
-                                    put("type", "tool_result")
-                                    put("tool_use_id", call.first)
-                                    put("content", result)
-                                },
-                            )
-                        }
-                        if (correction != null) {
-                            add(DoorToolRpc.text(correction))
-                            add(
-                                buildJsonObject {
-                                    put("type", "image")
-                                    putJsonObject("source") {
-                                        put("type", "base64")
-                                        put("media_type", "image/jpeg")
-                                        put("data", "SU1BR0U=")
-                                    }
-                                },
-                            )
-                        }
-                    }
-                },
-            )
-        }
-    }
-
-    fun writeScript(dir: Path, script: String): Path {
-        val file = dir.resolve("fake-agy-${System.nanoTime()}.sh")
-        Files.writeString(file, script + "\n")
-        file.toFile().setExecutable(true)
-        return file
-    }
-
-    fun lateParallelScript(gatePort: Int, dir: Path): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        mcp_url=""
-        mcp_auth=""
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            mcp_url=${'$'}(echo "${'$'}line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
-            mcp_auth=${'$'}(echo "${'$'}line" | sed -n 's/.*"value":"\(Bearer [^"]*\)".*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-late\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+/** Scripted agys whose turns the test holds and releases over HTTP. */
+private object GatedAgy {
+    fun lateParallelScript(gatePort: Int, dir: Path): String = DoorTestFixtures.agyScript(
+        session = "sess-late",
+        onPrompt = """
             res1="$dir/res1.json"
             res2="$dir/res2.json"
             curl -sS -X POST "${'$'}mcp_url" -H "Authorization: ${'$'}mcp_auth" -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_price","arguments":{"symbol":"NVDA"}}}' > "${'$'}res1" &
@@ -739,103 +600,53 @@ private object DoorTestFixtures {
             v2=${'$'}(sed -n 's/.*"text":"\([^"]*\)".*/\1/p' "${'$'}res2")
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-late\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"NVDA=${'$'}v1 AMD=${'$'}v2\"}}}}"
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":20,\"outputTokens\":12}}}"
-          fi
-        done
-    """.trimIndent()
+        """.trimIndent(),
+    )
 
-    fun blockedToolScript(gatePort: Int, pidFile: Path): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        echo "${'$'}${'$'}" > "$pidFile"
-        mcp_url=""
-        mcp_auth=""
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            mcp_url=${'$'}(echo "${'$'}line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
-            mcp_auth=${'$'}(echo "${'$'}line" | sed -n 's/.*"value":"\(Bearer [^"]*\)".*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-blk\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    fun blockedToolScript(gatePort: Int, pidFile: Path): String = DoorTestFixtures.agyScript(
+        session = "sess-blk",
+        onStart = writesPid(pidFile),
+        onPrompt = """
             curl -sS "http://127.0.0.1:$gatePort/signal/entered" > /dev/null
             curl -sS -X POST "${'$'}mcp_url" -H "Authorization: ${'$'}mcp_auth" -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_price","arguments":{"symbol":"NVDA"}}}' > /dev/null || true
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
-          fi
-        done
-    """.trimIndent()
+        """.trimIndent(),
+    )
 
-    fun blockedOpenScript(gatePort: Int, pidFile: Path): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        echo "${'$'}${'$'}" > "$pidFile"
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            curl -sS "http://127.0.0.1:$gatePort/signal/in-open" > /dev/null
-            cat > /dev/null
-          fi
-        done
-    """.trimIndent()
+    fun blockedOpenScript(gatePort: Int, pidFile: Path): String = DoorTestFixtures.agyScript(
+        session = "sess-open",
+        onStart = writesPid(pidFile),
+        onNew = """curl -sS "http://127.0.0.1:$gatePort/signal/in-open" > /dev/null; cat > /dev/null""",
+        onPrompt = "exit 1",
+    )
 
-    fun gatedPromptScript(gatePort: Int): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-gate\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            if [[ "${'$'}line" == *'"conv-1"'* || "${'$'}line" == *'"conv-old"'* ]]; then
+    fun gatedPromptScript(gatePort: Int): String = DoorTestFixtures.agyScript(
+        session = "sess-gate",
+        onPrompt = """
+            if [[ "${'$'}line" == *'"conv-old"'* ]]; then
               curl -sS "http://127.0.0.1:$gatePort/signal/entered" > /dev/null
               curl -sS "http://127.0.0.1:$gatePort/wait" > /dev/null
             fi
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
-          fi
-        done
-    """.trimIndent()
+        """.trimIndent(),
+    )
 
-    fun gatedCountingScript(gatePort: Int, countFile: Path): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        session_num=0
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            echo "start" >> "$countFile"
-            session_num=${'$'}(wc -l < "$countFile" | tr -d '[:space:]')
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-${'$'}session_num\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    /** Logs to [log] each session it opens as `start` and each prompt it has answered as `end`; holds the first. */
+    fun gatedCountingScript(gatePort: Int, log: Path): String = DoorTestFixtures.agyScript(
+        session = "sess-${'$'}session_num",
+        onNew = """echo start >> "$log"; session_num=${'$'}(grep -c start "$log")""",
+        onPrompt = """
             curl -sS "http://127.0.0.1:$gatePort/signal/entered-${'$'}session_num" > /dev/null
             if [[ "${'$'}session_num" -eq 1 ]]; then
               curl -sS "http://127.0.0.1:$gatePort/wait" > /dev/null
             fi
+            echo end >> "$log"
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-${'$'}session_num\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"ok\"}}}}"
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
-          fi
-        done
-    """.trimIndent()
+        """.trimIndent(),
+    )
+
+    private fun writesPid(file: Path) = """echo "${'$'}${'$'}" > "$file""""
 }
 
 private const val WAIT_MS = 10_000L

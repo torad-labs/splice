@@ -95,7 +95,7 @@ internal class UpgradeFrom064MultiHeadRig(private val tmp: Path) {
         assertEquals(sent + 1, head.provider.turns.size, "$selector reached its own provider once")
         val seen = head.provider.turns.last()
         assertTrue("\"model\":\"$upstream\"" in seen.body.replace(" ", ""), "as $upstream: ${seen.body}")
-        assertTrue(fixture.keys.getValue(own) in seen.everything, "$own is called with its own key")
+        seen.assertAuthorizedWith(fixture.keys.getValue(own), own)
         for ((name, other) in fixture.keys) if (name != own) assertFalse(other in seen.everything, "$name reached it")
         assertFalse(key in seen.everything, "the caller's key never reaches a provider")
         return Regex("(realinfer|codex|grok|kimi)-ok").find(body)?.value.orEmpty()

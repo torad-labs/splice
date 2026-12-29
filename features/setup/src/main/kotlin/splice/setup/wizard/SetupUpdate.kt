@@ -130,7 +130,7 @@ internal class SetupUpdate(
 
     /** The side-by-side launchers not installed yet. */
     private fun launchers(desktop: DesktopFacts?): Outcome {
-        val launchers = effects.launchers()
+        val launchers = effects.launchers
         if (!launchers.hasMissing(desktop)) return Outcome(SetupOffer.NOTHING)
         val choice = launchers.offer(prompts, desktop, onlyNew = true)
         val chosen = choice?.selectedCount ?: 0

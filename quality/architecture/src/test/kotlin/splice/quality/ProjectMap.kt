@@ -46,6 +46,13 @@ internal class ProjectMap private constructor(
     /** The module's production sources, which a module need not ship (a harness ships none). */
     fun mainSources(module: String): File = File(dir(module), "src/main/kotlin")
 
+    /** Every `.kt` under the module's [sourceSet], in path order; none when the module has no such tree. */
+    fun kotlinFiles(module: String, sourceSet: String): List<File> =
+        File(dir(module), sourceSet).walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .sortedBy { it.path }
+            .toList()
+
     /** The module's build file — a HARD FAILURE when it is missing. The resolver this replaces
      *  returned emptySet() for a build file it could not find, so a module that moved into a
      *  subdirectory lost its dependency grading entirely while the law still reported green. */
@@ -144,16 +151,17 @@ internal class ProjectMap private constructor(
         }
 
         /** PURE, like [parse]: the census channel's own failure is provable against synthetic input.
-         *  Absent or blank fails BY NAME — a sweep without the build's list would either walk trees
+         *  Absent, blank or only separators fails BY NAME — a sweep without the build's list would either walk trees
          *  the build never fingerprints (a stale UP-TO-DATE green) or invent a list of its own. */
         fun notSweptFrom(raw: String?): Set<String> {
-            check(!raw.isNullOrBlank()) {
-                "no -D$CENSUS_PROPERTY: the unmapped-source sweep skips exactly the directory names " +
-                    "the build's census input excludes, and a sweep that cannot see that list would " +
+            val names = raw.orEmpty().split(ENTRY_SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            check(names.isNotEmpty()) {
+                "no directory name in -D$CENSUS_PROPERTY: the unmapped-source sweep skips exactly the directory " +
+                    "names the build's census input excludes, and a sweep that cannot see that list would " +
                     "walk trees the build never fingerprints. quality/architecture/build.gradle.kts " +
                     "is what supplies it."
             }
-            return raw.split(ENTRY_SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            return names
         }
 
         private const val ENTRY_SEPARATOR = ";"

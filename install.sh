@@ -87,7 +87,7 @@ offer_fix() {
   if read_prompt "splice:   run that now to install ${name}? [y/N] "; then
     case "$PROMPT_REPLY" in
       y | Y | yes | YES)
-        if bash -c "$fix"; then
+        if bash -o pipefail -c "$fix"; then
           echo "splice:   $name installed"
           return 0
         fi
@@ -104,7 +104,8 @@ java_fix() {
   [ -z "$REPO_ROOT" ] || flavor="jdk"
   case "$PKG" in
     "sudo apt-get install -y") echo "$PKG openjdk-21-${flavor}-headless" ;;
-    "sudo dnf install -y" | "sudo zypper install -y") echo "$PKG java-21-openjdk-headless" ;;
+    "sudo dnf install -y" | "sudo zypper install -y")
+      if [ "$flavor" = jdk ]; then echo "$PKG java-21-openjdk-devel"; else echo "$PKG java-21-openjdk-headless"; fi ;;
     "sudo pacman -S --noconfirm") echo "$PKG ${flavor}21-openjdk" ;;
     "brew install") echo "brew install --cask temurin@21" ;;
     *) echo "install Java 21+ from https://adoptium.net" ;;
@@ -169,11 +170,16 @@ java_candidates() {
   done
 }
 
-# pick_java — the first candidate that runs as Java 21 or newer; nothing when none does.
+# pick_java — the first candidate that runs as Java 21 or newer, by its full path; nothing when none does. A relative
+# SPLICE_JAVA names a file from the folder the installer runs in, and the link at $JAVA_LINK is read from $SHARE_DIR.
 pick_java() {
   local j
   while IFS= read -r j; do
     if [ -n "$j" ] && [ -x "$j" ] && [ "$(java_major "$j")" -ge 21 ]; then
+      case "$j" in
+        /*) ;;
+        *) j="$(cd "$(dirname "$j")" && pwd)/${j##*/}" ;;
+      esac
       printf '%s\n' "$j"
       return 0
     fi
@@ -226,6 +232,9 @@ check_runtime() {
   fi
   echo "splice: ✗ $cmd not found — $why"
   if ! offer_fix "$cmd" "$fix"; then
+    RUNTIME_GAPS=$((RUNTIME_GAPS + 1))
+  elif ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "splice:   $cmd is still not found on PATH" >&2
     RUNTIME_GAPS=$((RUNTIME_GAPS + 1))
   fi
 }
@@ -415,17 +424,6 @@ set_pointer() {
   [ "$(readlink "$link")" = "$2" ]
 }
 
-# restore_pointer <current|previous> <pointer_state it had>
-restore_pointer() {
-  local link="${REL}/$1" target="${2#link:}"
-  case "$2" in
-    link:*)
-      if ln -sfn "$target" "$link" && [ "$(readlink "$link")" = "$target" ]; then return 0; fi
-      by_hand "ln -sfn '$target' '$link'" ;;
-    none) rm -f "$link" || by_hand "rm -f '$link'" ;;
-  esac
-}
-
 # plain_slot_name <name> — one folder name, no path in it.
 plain_slot_name() {
   case "$1" in
@@ -568,8 +566,8 @@ restore_link() {
 # removed. Each step that fails is added to RESTORE_BY_HAND.
 undo_publication() {
   local i aside slot
-  if [ "$MOVED_PREVIOUS" = 1 ]; then restore_pointer previous "$ORIG_PREVIOUS"; fi
-  if [ "$MOVED_CURRENT" = 1 ]; then restore_pointer current "$ORIG_CURRENT"; fi
+  if [ "$MOVED_PREVIOUS" = 1 ]; then restore_link "$PREVIOUS_LINK" "$ORIG_PREVIOUS"; fi
+  if [ "$MOVED_CURRENT" = 1 ]; then restore_link "$CURRENT_LINK" "$ORIG_CURRENT"; fi
   MOVED_PREVIOUS=0
   MOVED_CURRENT=0
   i=$((${#SET_ASIDE_DIRS[@]} - 1))
@@ -834,7 +832,8 @@ commit_java() {
     fi
   elif [ "$JAVA_BIN" != "$JAVA_LINK" ]; then
     MOVED_JAVA_LINK=1
-    ln -sfn "$JAVA_BIN" "$JAVA_LINK" || roll_back "could not link Java at $JAVA_LINK"
+    ln -sfn "$JAVA_BIN" "$JAVA_LINK" && [ "$(readlink "$JAVA_LINK")" = "$JAVA_BIN" ] ||
+      roll_back "could not link Java at $JAVA_LINK"
     echo "splice: splice runs on $JAVA_BIN (linked at $JAVA_LINK)"
   fi
 }
@@ -930,6 +929,12 @@ obtain_jar() {
     verify_sum "$SHIM_TMP" "$SUMS_TMP" splice-launch
     SHIM_SRC="$SHIM_TMP"
   fi
+
+  # The launcher is checked and installed from this one copy. The one picked may be the installed launcher, which a
+  # running upgrade can replace before this script holds the lock.
+  if [ "$SHIM_SRC" != "$SHIM_TMP" ]; then
+    install -m 0755 "$SHIM_SRC" "$SHIM_TMP"
+  fi
 }
 
 # 1b. The MCP hub's pair, from wherever the jar came from: the jar's siblings, the checkout's build, or the
@@ -966,9 +971,9 @@ validate_candidate() {
   # own, and one that serves an older shim generation), so a pair that does not match on both is refused
   # here, before anything goes live, rather than found at the first launch.
   WANT_SHIM="$(jar_shim "$JAR_TMP")"
-  HAVE_SHIM="$(shim_marker "$SHIM_SRC")"
+  HAVE_SHIM="$(shim_marker "$SHIM_TMP")"
   WANT_RELEASE="$(jar_release "$JAR_TMP")"
-  HAVE_RELEASE="$(release_marker "$SHIM_SRC")"
+  HAVE_RELEASE="$(release_marker "$SHIM_TMP")"
   if [ -z "$WANT_SHIM" ] || [ "$HAVE_SHIM" != "$WANT_SHIM" ] || [ -z "$WANT_RELEASE" ] || [ "$HAVE_RELEASE" != "$WANT_RELEASE" ]; then
     echo "splice: the launcher $SHIM_SRC is ${HAVE_SHIM:-unmarked} for release ${HAVE_RELEASE:-<unmarked>}," \
       "but this jar needs ${WANT_SHIM:-a launcher it did not name} for release ${WANT_RELEASE:-<unnamed>};" \
@@ -1080,11 +1085,7 @@ acquire_lock() {
 # 2. Atomically replace each live artifact only after every download/validation succeeded.
 # A failed install leaves the previous working jar and shim untouched.
 prepare_commit() {
-  if [ "$SHIM_SRC" != "$SHIM_TMP" ]; then
-    install -m 0755 "$SHIM_SRC" "$SHIM_TMP"
-  else
-    chmod 0755 "$SHIM_TMP"
-  fi
+  chmod 0755 "$SHIM_TMP"
   chmod 0644 "$JAR_TMP"
   SHIM_DST="${SHARE_DIR}/splice-launch"
   HAD_JAR=0
@@ -1150,6 +1151,8 @@ restore_previous_artifacts() {
 # roll_back <what failed> — restore the previous installation, say which outcome actually happened,
 # and exit 1. A restore that failed keeps the backups and names the commands that finish it by hand.
 roll_back() {
+  # A signal while the install is being put back must not stop the put-back halfway (the EXIT trap would then drop the backups).
+  trap '' INT TERM HUP QUIT
   MUTATING=0
   if restore_previous_artifacts; then
     echo "splice: $1; previous installation restored" >&2
@@ -1199,6 +1202,14 @@ commit_artifacts() {
       HUB_INSTALLED=0
       echo "splice: warning: the MCP hub's binaries could not be installed; splice runs MCP servers in-process" >&2
     fi
+  elif [ -n "$HUB_TMP_DIR" ]; then
+    # This jar ships no pair: the installed pair goes with the jar it ran beside, and comes back with it.
+    for asset in splice-mcp-holder splice-mcp-front; do
+      [ ! -f "$SHARE_DIR/$asset" ] || cp -p "$SHARE_DIR/$asset" "$HUB_TMP_DIR/$asset.previous"
+    done
+    HUB_MUTATED=1
+    rm -f "$SHARE_DIR/splice-mcp-holder" "$SHARE_DIR/splice-mcp-front" ||
+      roll_back "could not retire the installed MCP hub binaries"
   fi
 }
 
@@ -1235,19 +1246,23 @@ install_commands() {
     *) roll_back "command installation failed" ;;
   esac
 
-  # 3b. A running hub front takes the new binary by reload (USR2), never a restart, which would drop every session's
-  #     MCP connection (the host supervisor's contract, Oct 12). `splice init` above already wrote its settings file.
-  if [ "$HUB_INSTALLED" = 1 ] && command -v systemctl >/dev/null 2>&1 &&
-    systemctl --user is-active --quiet splice-mcp-front.service 2>/dev/null; then
-    systemctl --user reload splice-mcp-front.service ||
-      echo "splice: warning: splice-mcp-front.service did not reload; it keeps its old binary until it next starts" >&2
-  fi
-
   # A working command belonging to someone else is left alone until they choose to replace it.
   if [ ! -e "$BIN_DIR/splice" ]; then
     roll_back "install failed — $BIN_DIR/splice missing or dangling"
   fi
 }
+
+# 3b. A running hub front takes the new binary by reload (USR2), never a restart, which would drop every session's
+#     MCP connection (the host supervisor's contract, Oct 12). `splice init` already wrote its settings file. It runs
+#     after the commit point: a put-back restores the files, and cannot take a reloaded front back to its old binary.
+reload_hub_front() {
+  if [ "$HUB_INSTALLED" = 1 ] && command -v systemctl >/dev/null 2>&1 &&
+    systemctl --user is-active --quiet splice-mcp-front.service 2>/dev/null; then
+    systemctl --user reload splice-mcp-front.service ||
+      echo "splice: warning: splice-mcp-front.service did not reload; it keeps its old binary until it next starts" >&2
+  fi
+}
+
 # 4a. Record this build under releases/<version>/ for `splice upgrade`: it is what rollback repoints at, and what the
 #     upgrade compares the live launch shim against so a local edit (a host that patches the launcher does so AFTER this
 #     script) is kept rather than overwritten. The slots and the two links change together or not at all: where any step
@@ -1319,12 +1334,13 @@ publish_release() {
     # backups, so record them under their version and make them `previous` — otherwise the first
     # install.sh run that introduces releases/ leaves nothing to roll back to (review 2026-09-14).
     OLD_VERSION="$old_release"
-    if [ -n "$OLD_VERSION" ] && [ "$OLD_VERSION" != "$JAR_VERSION" ] &&
+    if [ "$HAD_SHIM" != 1 ]; then
+      # A rollback target is a jar and its launcher (UpgradeLayout.record keeps both).
+      echo "splice: warning: the install being replaced has no launcher, so it is no rollback target; previous is left as it was" >&2
+    elif [ -n "$OLD_VERSION" ] && [ "$OLD_VERSION" != "$JAR_VERSION" ] &&
       grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)([-+][0-9A-Za-z.-]+)?$' <<<"$OLD_VERSION"; then
       OLD_DIR="${REL}/${OLD_VERSION}"
-      old_shim=""
-      [ "$HAD_SHIM" != 1 ] || old_shim="$SHIM_BACKUP"
-      publish_slot "$OLD_DIR" "$JAR_BACKUP" "$old_shim" "" "" ||
+      publish_slot "$OLD_DIR" "$JAR_BACKUP" "$SHIM_BACKUP" "" "" ||
         roll_back "could not record the previous release $OLD_VERSION"
       PREVIOUS_SLOT="$OLD_VERSION"
       PREVIOUS_NOTE="splice: previous release $OLD_VERSION kept at $OLD_DIR (splice upgrade --rollback target)"
@@ -1352,6 +1368,7 @@ publish_release() {
   MUTATING=0
   echo "splice: release copy kept at $RELEASE_DIR (splice upgrade --rollback target)"
   settle_publication
+  reload_hub_front
   record_archive
   # 4b. The managed-install marker (UpgradeLayout's MANAGED_MARKER): this script laid the install down, so the daemon's updater may replace it when
   #     [daemon] auto_update = true. A jar copied into place by hand never carries it.

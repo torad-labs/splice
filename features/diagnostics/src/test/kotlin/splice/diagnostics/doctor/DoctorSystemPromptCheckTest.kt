@@ -95,16 +95,7 @@ class DoctorSystemPromptCheckTest {
 
     /** One head on its own provider, the shape nearly every case needs. */
     private fun head(key: String, prompt: String?, mode: String?, file: String? = null): String =
-        """
-        [providers.cloud]
-        dialect = "openai-chat"
-        base_url = "https://openrouter.ai/api/v1"
-        auth = { kind = "api-key", env = "K" }
-        [[providers.cloud.models]]
-        id = "m1"
-        context_window = 8192
-
-        """.trimIndent() + "\n" + section(key, prompt, mode, file)
+        CloudToml.provider + section(key, prompt, mode, file)
 
     /** A head table alone, for a second head that shares the provider [head] already wrote. */
     private fun section(
@@ -114,11 +105,7 @@ class DoctorSystemPromptCheckTest {
         file: String? = null,
         port: Int = 3901,
     ): String = buildString {
-        append("[heads.$key]\n")
-        append("provider = \"cloud\"\n")
-        append("port = $port\n")
-        append("discovery_prefix = \"claude-$key--\"\n")
-        append("pinned_model = \"m1\"\n")
+        append(CloudToml.head(key, port))
         if (prompt != null) append("system_prompt = $prompt\n")
         if (file != null) append("system_prompt_file = $file\n")
         if (mode != null) append("system_prompt_mode = $mode\n")

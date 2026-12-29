@@ -47,8 +47,6 @@ internal object PerfHistoryFormat {
     fun minute(value: Long): Long = Math.floorDiv(value, PERF_MINUTE_MS) * PERF_MINUTE_MS
     fun hour(value: Long): Long = Math.floorDiv(value, PERF_HOUR_MS) * PERF_HOUR_MS
 
-    fun estimate(snapshot: PerfAggregateSnapshot): Long = PerfHistorySize.snapshot(snapshot)
-
     fun frozen(snapshot: PerfAggregateSnapshot): PerfAggregateSnapshot = snapshot.copy(
         points = snapshot.points.map { it.copy(buckets = it.buckets.toList()) },
         coverage = snapshot.coverage.copy(

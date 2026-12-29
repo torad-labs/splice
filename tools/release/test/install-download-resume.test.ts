@@ -9,48 +9,25 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { layout } from "../../gate/src/lib/repo.ts";
+import { exe, releaseFarm } from "./install-fixture.ts";
 
-const { repoRoot } = layout();
 const workspaces: string[] = [];
 afterAll(() => {
   for (const dir of workspaces) rmSync(dir, { recursive: true, force: true });
 });
 
-// Release mode runs from a copy outside the checkout, the way `curl … | bash` runs it.
-const scriptDir = mkdtempSync(join(tmpdir(), "install-resume-script-"));
-workspaces.push(scriptDir);
-const INSTALLER = join(scriptDir, "install.sh");
-writeFileSync(INSTALLER, readFileSync(join(repoRoot, "install.sh")));
-
-const TOOLS = [
-  "bash", "env", "sh", "uname", "curl", "sha256sum", "awk", "grep", "sed", "mktemp", "cp", "mv", "rm",
-  "ln", "readlink", "install", "chmod", "mkdir", "dirname", "cat", "head", "tr", "timeout", "printf", "perl", "mkfifo", "cmp",
-];
-const TOOL_FARM = mkdtempSync(join(tmpdir(), "install-resume-tools-"));
-workspaces.push(TOOL_FARM);
-for (const tool of TOOLS) {
-  const real = Bun.which(tool);
-  // `timeout` is optional to the installer (it only bounds `gh auth status`) and is not on a stock Mac.
-  if (!real && tool === "timeout") continue;
-  if (!real) throw new Error(`the installer test needs ${tool} on PATH`);
-  symlinkSync(real, join(TOOL_FARM, tool));
-}
+const { installer: INSTALLER, tools: TOOL_FARM, made } = releaseFarm("install-resume", true);
+workspaces.push(...made);
 
 // Big enough that a cut lands mid-file; the fake java never reads it.
 const JAR = "synthetic splice jar bytes\n".repeat(40_000);
 const SHIM = '#!/usr/bin/env node\n// synthetic splice-launch\nconst SPLICE_SHIM_VERSION = "shim-test";\nconst SPLICE_GATEWAY_VERSION = "9.9.9";\n';
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const SUMS = `${sha(JAR)}  splice.jar\n${sha(SHIM)}  splice-launch\n`;
-
-function exe(path: string, body: string) {
-  writeFileSync(path, body);
-  chmodSync(path, 0o755);
-}
 
 function sandbox() {
   const dir = mkdtempSync(join(tmpdir(), "install-resume-"));

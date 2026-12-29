@@ -12,7 +12,6 @@
 // keeps its status, and every retry layer reads the cause.
 package splice.upstream.transport
 
-import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
@@ -28,8 +27,6 @@ import splice.core.failure.FailureCause
 import splice.core.failure.Lift
 import splice.core.failure.PersistedCause
 import splice.core.failure.ProviderWordsFilter
-import splice.core.util.ElapsedClock
-import splice.upstream.Waiter
 import splice.upstream.failure.Replies
 import java.util.concurrent.atomic.AtomicInteger
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
@@ -64,18 +61,11 @@ class HttpFailureCauseTest {
         observers = PostObservers(onRetry = { }),
     )
 
-    private fun client(engine: MockEngine) = UpstreamClient(
-        totalTimeoutMs = 900_000L,
-        client = HttpClient(engine),
-        pacing = RetryPacing(waiter = Waiter { }),
-        clock = ElapsedClock { 0L },
-    )
-
     private data class Ended(val failure: UpstreamFailed, val calls: Int, val limitedForMs: Long)
 
     private suspend fun end(status: Int, body: String, replies: Replies = Replies(OpenAiReplies)): Ended {
         val calls = AtomicInteger()
-        val client = client(
+        val client = planLimitClient(
             MockEngine {
                 calls.incrementAndGet()
                 respond(body, HttpStatusCode.fromValue(status), headersOf())

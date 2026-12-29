@@ -25,9 +25,15 @@ import splice.core.client.LocalLaunchHeaders
 import splice.core.client.MOD_PROOF_HEADER
 import java.util.regex.Matcher
 
-/** A JSON member name shaped like a header: words joined by '-'. A name spelled with '_' is a JSON field, not a header
- *  (input_tokens, prompt_cache_key), and is never matched. */
-private const val HEADER_NAME = """(?:[A-Za-z0-9_.]++-)++[A-Za-z0-9_.]++"""
+/** The credential headers whose names are one word, which no '-' tells apart from a JSON field. */
+private val ONE_WORD_HEADERS = listOf("authorization", "cookie")
+
+/** A JSON member name shaped like a header: words joined by '-', or one of [ONE_WORD_HEADERS]. A name spelled with '_'
+ *  is a JSON field, not a header (input_tokens, prompt_cache_key), and is never matched. */
+private val HEADER_NAME = """(?:(?:[A-Za-z0-9_.]++-)++[A-Za-z0-9_.]++|(?i:${ONE_WORD_HEADERS.joinToString("|")}))"""
+
+/** A JSON string, or the start of one the text's cut left open. */
+private const val JSON_STRING = """"(?:[^"\\]++|(?s:\\.))*+(?:"|\\?\z)"""
 
 public object HeaderRedaction {
     public const val REDACTED: String = "[redacted]"
@@ -37,10 +43,10 @@ public object HeaderRedaction {
         RegexOption.IGNORE_CASE,
     )
 
-    /** A header-named JSON member with a string value (one the text's cut may have cut short) or an array of them.
-     *  Possessive throughout, so a long value is scanned once. */
+    /** A header-named JSON member with a string value (one the text's cut may have cut short) or an array of them, which
+     *  ends at the first ']' outside its strings. Possessive throughout, so a long value is scanned once. */
     private val headerMember = Regex(
-        """"(?<name>$HEADER_NAME)"\s*+:\s*+(?<value>"(?:[^"\\]++|\\.)*+(?:"|\\?\z)|\[[^\]]*+(?:]|\z))""",
+        """"(?<name>$HEADER_NAME)"\s*+:\s*+(?<value>$JSON_STRING|\[(?:[^"\]]++|$JSON_STRING)*+(?:]|\z))""",
     )
 
     /** Match through the opening value quote. [nestedEnd] finds the same delimiter without retrying a
@@ -117,7 +123,7 @@ public object HeaderRedaction {
         var hyphen = false
         while (open >= 0) {
             when (text[open]) {
-                '"' -> return if (hyphen) open else -1
+                '"' -> return if (hyphen || oneWordHeader(text, open + 1, end)) open else -1
                 '-' -> hyphen = true
                 in 'a'..'z', in 'A'..'Z', in '0'..'9', '_', '.' -> Unit
                 else -> break
@@ -125,6 +131,10 @@ public object HeaderRedaction {
             open--
         }
         return -1
+    }
+
+    private fun oneWordHeader(text: String, start: Int, end: Int): Boolean = ONE_WORD_HEADERS.any { name ->
+        name.length == end - start && text.regionMatches(start, name, 0, name.length, ignoreCase = true)
     }
 
     private fun beforeSlashes(text: String, quote: Int): Int {

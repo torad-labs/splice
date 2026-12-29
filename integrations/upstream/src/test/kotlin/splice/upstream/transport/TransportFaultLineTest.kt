@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.EOFException
 import java.io.IOException
-import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketException
 import java.net.UnknownHostException
@@ -27,11 +26,7 @@ class TransportFaultLineTest {
 
     private fun reason(e: Throwable, url: String = boreal) = TransportFaultLine.of(e, url)
 
-    /** The JDK client's connect failure: two ConnectExceptions over the link that says what happened. */
-    private fun jdk(last: Throwable, message: String? = null): ConnectException =
-        ConnectException(message).apply { initCause(ConnectException(message).apply { initCause(last) }) }
-
-    private val refused = jdk(ClosedChannelException())
+    private val refused = jdkConnectFailure(ClosedChannelException())
 
     // The resolve failure sits under two ConnectExceptions, and a host that does not exist must not read as
     // a server that is not running.
@@ -39,7 +34,7 @@ class TransportFaultLineTest {
     fun `a host that does not resolve is named as such, not as a refusal`() {
         assertEquals(
             "cannot resolve the host of api.x.ai:443",
-            reason(jdk(UnresolvedAddressException()), "https://api.x.ai/v1/responses"),
+            reason(jdkConnectFailure(UnresolvedAddressException()), "https://api.x.ai/v1/responses"),
         )
     }
 
@@ -48,7 +43,10 @@ class TransportFaultLineTest {
     fun `a connect that is not a refusal says what it was`() {
         assertEquals(
             "could not connect to 192.168.1.253:81: No route to host",
-            reason(jdk(NoRouteToHostException("No route to host"), "No route to host"), "http://192.168.1.253:81/v1"),
+            reason(
+                jdkConnectFailure(NoRouteToHostException("No route to host"), "No route to host"),
+                "http://192.168.1.253:81/v1",
+            ),
         )
     }
 
@@ -104,6 +102,19 @@ class TransportFaultLineTest {
         assertTrue(text.contains("10.0.0.5:9000"), text)
         assertFalse(text.contains("s3cret"), text)
         assertFalse(text.contains("/v1"), text)
+
+        // Nor does one the exception's own words carry, whoever wrote them.
+        mapOf(
+            "failed https://example.org/p?token=plumcat" to "failed https://example.org",
+            "failed https://sam:plumcat@example.org:8443/p, giving up" to "failed https://example.org:8443, giving up",
+            "failed http://[2001:db8::1]:8080/p?a=1,token=plumcat" to "failed http://[2001:db8::1]:8080",
+            "failed [https://sam:plumcat@[::1]/p?ids=[1],plumcat]" to "failed [https://[::1]]",
+        ).forEach { (said, shown) -> assertEquals(shown, reason(IOException(said))) }
+        val ktor = "Request timeout has expired [url=http://[::1]:90/v1?k=a,plumcat, request_timeout=9 ms]"
+        assertEquals(
+            "Request timeout has expired [url=127.0.0.1:8099, request_timeout=9 ms]",
+            reason(IOException(ktor)),
+        )
     }
 
     // V4-289 (4): a write can stall after the upstream took part of the request, so "took none" was false

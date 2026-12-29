@@ -8,9 +8,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.head.usage.BucketCost
 import splice.head.usage.EconomicsBucket
+import splice.usage.perf.PerfProjectedKeys
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+
+// Fewer rows than the log holds after its torn one, so the torn line and the rows around it are evicted.
+private const val EVICTING_ROWS = 8
 
 class EconomicsEvidenceCacheTest {
     // An hour as the older loop recorded it, with no failed-requests count: the only kind whose count may hold a probe a
@@ -26,13 +30,14 @@ class EconomicsEvidenceCacheTest {
         assertEquals(listOf(100L, 102L), expected.probes.map { it.ts })
         assertEquals(0, expected.work.skipped)
         assertNull(expected.work.readError)
-        for (limit in listOf(32_768L, PERF_CACHE_BYTES)) {
+        for (heldRows in listOf(EVICTING_ROWS, Int.MAX_VALUE)) {
             for (warm in listOf(0L, 99L, 101L)) {
-                val source = PerfRowsFileSource(file, cache = PerfRowsCache(limit))
-                source.window(warm)
+                val source = PerfRowsFileSource(file, compact = compact(heldRows))
+                source.projected(warm) { it.window }
                 val evidence = source.economicsEvidence(100)
-                assertEquals(expected.work.rows, evidence.work.rows, "work facts must survive every cache shape")
-                assertEquals(expected.probes, evidence.probes, "probe facts must survive every cache shape")
+                val (seen, cold) = read(evidence) to read(expected)
+                assertEquals(cold.work.rows, seen.work.rows, "work facts must survive every cache shape")
+                assertEquals(cold.probes, seen.probes, "probe facts must survive every cache shape")
                 assertEquals(0, evidence.work.skipped, "a rejected pre-window row must not poison economics")
                 assertNull(evidence.work.readError)
                 assertEquals(
@@ -48,8 +53,8 @@ class EconomicsEvidenceCacheTest {
     fun `a rejected row inside the economics window stays visible after eviction`(@TempDir dir: Path) {
         val file = dir.resolve("synthetic-perf.jsonl")
         write(file)
-        val source = PerfRowsFileSource(file, cache = PerfRowsCache(32_768))
-        source.window(0)
+        val source = PerfRowsFileSource(file, compact = compact(EVICTING_ROWS))
+        source.projected(0) { it.window }
         for (cutoff in listOf(1L, 2L)) {
             assertEquals(1, source.economicsEvidence(cutoff).work.skipped)
             val failure = ProbeEconomics(source).withoutProbes(listOf(olderLoopHour))
@@ -89,6 +94,15 @@ class EconomicsEvidenceCacheTest {
         val refused = (again as? ProbeDeduction.Unavailable)?.gap == ProbeGap.UNREADABLE
         assertTrue(!refused, "a mended log does not hold the hour back for the old tear")
     }
+
+    /** The rows the hourly totals read from, as a source keeps them, with room for [rows] of them. */
+    private fun compact(rows: Int) = PerfRowsCache(
+        limitBytes = PERF_COMPACT_BYTES,
+        keep = PerfCompactRetention(),
+        limitRows = rows,
+        numeric = PerfProjectedKeys.numeric,
+        dense = true,
+    )
 
     /** The evidence as the hourly totals read it: a row's time is its own, so the compact cache keeps no `ts` among
      *  its numeric fields while a fresh decode still carries one, and no reader looks a row's time up there. */

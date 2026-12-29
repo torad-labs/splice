@@ -34,11 +34,11 @@ export async function runCurrentCoreApi(java: string, jar: string, probeRunner: 
     assert.equal(sha256(officialLock), inventory.sourceCargoLockSha256); assertRustDependencyClosure(officialLock, projectLock);
     const cargoLock = await save("driver/Cargo.lock", projectLock), extractions: ApiExtraction[] = [];
     const manifest = JSON.parse(await readFile(resolve(root, "source-extractions.json"), "utf8")); assert.equal(manifest.sourceRevision, lock.sourceRevision);
+    const compiled = await Promise.all(driverSources.map(async proof => ({ proof, bytes: await readFile(proof.path) })));
     for (const [index, record] of manifest.records.entries()) {
       const bytes = await readFile(resolve(source, record.file)), original = bytes.subarray(record.start, record.end);
       assert.equal(sha256(bytes), inventory.files.find(file => file.path === record.file)?.sha256); assert.equal(sha256(original), record.sha256);
-      const matches = await Promise.all(driverSources.map(async proof => ({ proof, bytes: await readFile(proof.path) })));
-      const copies = matches.filter(candidate => candidate.bytes.indexOf(original) >= 0);
+      const copies = compiled.filter(candidate => candidate.bytes.indexOf(original) >= 0);
       assert.equal(copies.length, 1, "private source span must have exactly one unchanged compiled copy"); const copy = copies[0]!, localStart = copy.bytes.indexOf(original);
       assert.equal(copy.bytes.indexOf(original, localStart + 1), -1, "private source span has ambiguous copies");
       const completeFile = record.start === 0 && record.end === bytes.length;

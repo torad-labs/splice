@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.desktop.runToEnd
 import splice.client.desktop.DesktopAppConfig
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -74,7 +75,7 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
         val command = listOf("splice.app.MainKt", "desktop", "code-pipe")
         mirror({ fixture.archive }, ConcurrentLinkedQueue()) { url ->
             Files.writeString(choice, """{"choice":"declined"}""")
-            val declined = startInstaller(pin, url, command)
+            val declined = installer(pin, url, command).start()
             val help = declined.inputStream.bufferedReader().readText()
             assertEquals(1, declined.waitFor(), help)
             assertTrue("splice doctor" in help && "setup --update" in help)
@@ -82,10 +83,10 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
             assertTrue(Files.notExists(pipe))
 
             Files.writeString(choice, """{"choice":"opted_in"}""")
-            val repair = startInstaller(pin, url, command, separateErrors = true)
-            val stdout = repair.inputStream.bufferedReader().readLines()
-            assertEquals(0, repair.waitFor(), repair.errorStream.bufferedReader().readText())
-            assertEquals(1, stdout.size)
+            val repair = runToEnd(installer(pin, url, command, separateErrors = true))
+            assertEquals(0, repair.code, repair.err)
+            val stdout = repair.out.trimEnd().lines()
+            assertEquals(1, stdout.size, repair.out)
             val resolved = Path.of(stdout.single())
             assertTrue(Files.isSameFile(pipe, resolved))
             assertEquals("repaired", run(resolved, "--agy"))
@@ -164,11 +165,11 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
         val secondPin = Files.writeString(home.resolve("recut-second.json"), second.pin)
         val queue = ConcurrentLinkedQueue(listOf(first.archive, second.archive))
         mirror({ queue.poll() }, ConcurrentLinkedQueue()) { url ->
-            val proc = startInstaller(
+            val proc = installer(
                 firstPin,
                 url,
                 listOf(SeatdSuccessiveFixture::class.java.name, firstPin.toString(), secondPin.toString()),
-            )
+            ).start()
             try {
                 val output = proc.inputStream.bufferedReader()
                 val go = proc.outputStream.bufferedWriter()
@@ -242,14 +243,14 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
 
     private fun aftercare(pin: Path, url: String) {
         val command = listOf("splice.app.MainKt", "upgrade", "--aftercare", "--auto")
-        val proc = startInstaller(pin, url, command)
+        val proc = installer(pin, url, command).start()
         val output = proc.inputStream.bufferedReader().readText()
         assertEquals(0, proc.waitFor(), output)
     }
 
     /** Two install attempts in one fresh JVM on [classpath]; one line per attempt, as the person reads it. */
     private fun attempts(pin: Path, url: String, classpath: String): List<String> {
-        val proc = startInstaller(pin, url, listOf(SeatdAttemptsFixture::class.java.name), classpath)
+        val proc = installer(pin, url, listOf(SeatdAttemptsFixture::class.java.name), classpath).start()
         val output = proc.inputStream.bufferedReader().readText()
         assertEquals(0, proc.waitFor(), output)
         return output.lines().filter { it.startsWith(RESULT) }.map { it.removePrefix(RESULT) }
@@ -262,13 +263,15 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
         }
     }
 
-    private fun startInstaller(
+    /** The program [command] of a fresh JVM that installs [pin]'s seatd from [url], its errors in its output unless
+     *  [separateErrors]. */
+    private fun installer(
         pin: Path,
         url: String,
         command: List<String>,
         classpath: String = System.getProperty("java.class.path"),
         separateErrors: Boolean = false,
-    ): Process {
+    ): ProcessBuilder {
         val java = Path.of(System.getProperty("java.home"), "bin/java").toString()
         return ProcessBuilder(
             listOf(java, "-Duser.home=$home", "-Dsplice.seatdPinFile=$pin") + listOf("-cp", classpath) + command,
@@ -284,7 +287,7 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
                     "SPLICE_RELEASE_BASE_URL" to url,
                 ),
             )
-        }.start()
+        }
     }
 
     /** A classpath whose packaged exchange library is a file that is not a shared library, for every platform. */
@@ -349,14 +352,9 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
         val pin = JsonObject(requireNotNull(seatdPipePinDocument) + ("version" to JsonPrimitive(version)))
         Files.writeString(pinDir.resolve("seatd.json"), pin.toString())
         val cp = "$pinDir${File.pathSeparator}${System.getProperty("java.class.path")}"
-        val proc = child(
-            Path.of(System.getProperty("java.home"), "bin/java"),
-            "-cp",
-            cp,
-            SeatdBootFixture::class.java.name,
-            home.toString(),
-        )
-        assertEquals(0, proc.waitFor(), proc.inputStream.bufferedReader().readText())
+        val java = Path.of(System.getProperty("java.home"), "bin/java")
+        val ran = runToEnd(prepared(java, listOf("-cp", cp, SeatdBootFixture::class.java.name, home.toString())))
+        assertEquals(0, ran.code, ran.out)
     }
 
     /** A copy as splice lays it: the `seatd` program with `seatd-pipe` beside it. */
@@ -393,12 +391,15 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
     }
 
     private fun child(program: Path, vararg args: String, hold: Boolean = false): Process =
+        prepared(program, args.toList()).apply { if (hold) environment()["HOLD"] = "1" }.start()
+
+    /** [program] with [args] as the person runs it from the fixture home, its errors in its output. */
+    private fun prepared(program: Path, args: List<String>): ProcessBuilder =
         ProcessBuilder(listOf(program.toString()) + args).redirectErrorStream(true).apply {
             environment().clear()
             environment()["HOME"] = home.toString()
             environment()["PATH"] = "${claude.parent}:/usr/bin:/bin"
-            if (hold) environment()["HOLD"] = "1"
-        }.start()
+        }
 }
 
 private const val RESULT = "RESULT "

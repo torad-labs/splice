@@ -55,10 +55,17 @@
   }
 
   // Copy: a [data-copy] button copies its text and reads Copied for a moment. Without a clipboard (a page not served
-  // over https) the buttons stay hidden, and the text stays selectable. A button that holds both words, Copy in
-  // [data-copy-label] and Copied in [data-copied-label], keeps its markup and swaps them with is-copied (the page's css
+  // over https) the buttons stay hidden, and the text stays selectable. When the browser refuses the
+  // clipboard, the command beside the button is selected, ready to copy by hand, and the button reads Selected. A button that holds both
+  // words, Copy in [data-copy-label] and Copied in [data-copied-label], keeps its markup and swaps them with is-copied (the page's css
   // slides one out and the other in); any other button has its text replaced.
   var copies = document.querySelectorAll("[data-copy]");
+  function selectBeside(b, text) {
+    for (var box = b.parentElement; box; box = box.parentElement) {
+      var shown = Array.prototype.filter.call(box.querySelectorAll("code"), function (c) { return c.textContent === text; })[0];
+      if (shown) return window.getSelection().selectAllChildren(shown);
+    }
+  }
   if (navigator.clipboard && window.isSecureContext) {
     copies.forEach(function (b) {
       b.hidden = false;
@@ -66,22 +73,25 @@
       var was = b.querySelector("[data-copy-label]");
       var now = b.querySelector("[data-copied-label]");
       var timer = 0;
-      b.addEventListener("click", function () {
-        navigator.clipboard.writeText(b.getAttribute("data-copy") || "").then(function () {
+      function say(word) {
+        if (was && now) {
+          now.lastElementChild.textContent = word;
+          was.setAttribute("aria-hidden", "true");
+          now.removeAttribute("aria-hidden");
+        } else b.textContent = word;
+        b.classList.add("is-copied");
+        clearTimeout(timer);
+        timer = setTimeout(function () {
           if (was && now) {
-            was.setAttribute("aria-hidden", "true");
-            now.removeAttribute("aria-hidden");
-          } else b.textContent = "Copied";
-          b.classList.add("is-copied");
-          clearTimeout(timer);
-          timer = setTimeout(function () {
-            if (was && now) {
-              now.setAttribute("aria-hidden", "true");
-              was.removeAttribute("aria-hidden");
-            } else b.textContent = label;
-            b.classList.remove("is-copied");
-          }, 1600);
-        });
+            now.setAttribute("aria-hidden", "true");
+            was.removeAttribute("aria-hidden");
+          } else b.textContent = label;
+          b.classList.remove("is-copied");
+        }, 1600);
+      }
+      b.addEventListener("click", function () {
+        var text = b.getAttribute("data-copy");
+        navigator.clipboard.writeText(text).then(function () { say("Copied"); }, function () { selectBeside(b, text); say("Selected"); });
       });
     });
   }
@@ -135,6 +145,8 @@
       track.addEventListener("cuechange", showCue);
       video.textTracks.addEventListener("change", showCue);
       video.addEventListener("seeked", showCue);
+      // closing cleared the strip, and a film that goes on inside a cue changes no cue
+      video.addEventListener("play", showCue);
       film.addEventListener("close", function () { cue.textContent = ""; });
     }
   }

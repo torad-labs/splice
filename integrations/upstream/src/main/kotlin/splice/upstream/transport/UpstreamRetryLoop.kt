@@ -79,9 +79,15 @@ internal class RetryState(var cooldown: RateLimitCooldown, val t0: Long, val ret
         if (recorder != null) ctx.observers.wire?.attempted(recorder.finish(failure))
     }
 
-    /** Captures one attempt's auth once, so its hold identity and wire headers cannot diverge. The ledger's login is
-     *  the login provider itself, which keeps its identity across the token renewals it makes, so a renewal spent on
+    /** Names the login an attempt goes out on, before it is looked up: a lookup whose own renewal failed spends an
+     *  exchange, which is this login's and never the one's an earlier post of the turn went out on. The ledger's login
+     *  is the login provider itself, which keeps its identity across the token renewals it makes, so a renewal spent on
      *  it stays spent; another login of the pool is another provider. */
+    fun onLogin(ctx: PostContext) {
+        ledger.onLogin(LOGIN_PREFIX + System.identityHashCode(ctx.auth).toString(LOGIN_RADIX))
+    }
+
+    /** Captures one attempt's auth once, so its hold identity and wire headers cannot diverge. */
     suspend fun credentials(
         ctx: PostContext,
         credentials: Credentials,
@@ -98,7 +104,6 @@ internal class RetryState(var cooldown: RateLimitCooldown, val t0: Long, val ret
         ) ?: fallback
         cooldown = selected
         sentCredentials = credentials
-        ledger.onLogin(LOGIN_PREFIX + System.identityHashCode(ctx.auth).toString(LOGIN_RADIX))
         return AttemptCredentials(credentials, headers, postedAtMs, selected)
     }
 

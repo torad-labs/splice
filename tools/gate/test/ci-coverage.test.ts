@@ -36,6 +36,8 @@ test("a changed module map fails closed until coverage ownership is declared", (
     '":quality-compiler-plugin", ":new-jvm-module",',
   );
   expect(() => coveragePlan(changed)).toThrow("no coverage ownership");
+  const second = `${settings}\ninclude(":extra")\nproject(":extra").projectDir = file("extra")\n`;
+  expect(() => coveragePlan(second)).toThrow("no coverage ownership for extra");
   expect(() => coveragePlan('include(":core")')).toThrow("missing");
 });
 
@@ -54,15 +56,31 @@ test("each shard requests only its own instrumented binary reports without the b
 
 test("main and manual runs retain full coverage without a PR workflow or write token", () => {
   const workflow = readFileSync(root + "/.github/workflows/coverage.yml", "utf8");
-  const { on, jobs } = Bun.YAML.parse(workflow) as { on: unknown; jobs: Record<string, unknown> };
+  type Step = { if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown> };
+  type Job = { needs?: string; permissions: unknown; strategy?: { matrix: unknown }; steps: Step[] };
+  const { on, permissions, jobs } = Bun.YAML.parse(workflow) as { on: unknown; permissions: unknown; jobs: Record<string, Job> };
   expect(on).toEqual({ push: { branches: ["main"] }, workflow_dispatch: null });
   expect(Object.keys(jobs)).toEqual(["coverage", "report"]);
-  const workers = workflow.slice(workflow.indexOf("  coverage:"), workflow.indexOf("  report:"));
-  const report = workflow.slice(workflow.indexOf("  report:"));
-  expect(workers).toContain("shard: [0, 1, 2, 3]");
-  expect(workers).toContain('GITHUB_TOKEN: ""');
-  expect(workers).toContain("actions/upload-artifact@");
-  expect(workflow).not.toContain("pull-requests: write");
-  expect(report).toContain("actions/download-artifact@");
-  expect(report).toContain("coverage-kover-report");
+  const { coverage, report } = jobs as { coverage: Job; report: Job };
+  for (const granted of [permissions, coverage.permissions, report.permissions]) expect(granted).toEqual({ contents: "read" });
+  expect(coverage.strategy?.matrix).toEqual({ shard: [0, 1, 2, 3] });
+  expect(report.needs).toBe("coverage");
+  const artifact = (job: Job, action: "upload" | "download", key: "name" | "pattern", value: string) =>
+    job.steps.findIndex((step) => step.uses?.startsWith(`actions/${action}-artifact@`) && step.with?.[key] === value);
+  const runs = (job: Job, argument: string) => job.steps.findIndex((step) => step.run === `bun tools/gate/src/ci-coverage/run.ts ${argument}`);
+  for (const [job, argument] of [[coverage, "${{ matrix.shard }}"], [report, "report"]] as const) {
+    const step = job.steps[runs(job, argument)];
+    expect(step, argument).toBeDefined();
+    expect(step!.if).toBeUndefined();
+    expect(step!.env).toEqual({ GITHUB_TOKEN: "", GH_TOKEN: "", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "", ACTIONS_ID_TOKEN_REQUEST_URL: "" });
+  }
+  const kept = artifact(coverage, "upload", "name", "coverage-kover-binary-${{ matrix.shard }}");
+  expect(kept).toBeGreaterThan(runs(coverage, "${{ matrix.shard }}"));
+  expect(coverage.steps[kept]!.if).toBe("${{ success() }}");
+  const downloaded = artifact(report, "download", "pattern", "coverage-kover-binary-*");
+  expect(downloaded).toBeGreaterThanOrEqual(0);
+  expect(downloaded).toBeLessThan(runs(report, "report"));
+  const merged = artifact(report, "upload", "name", "coverage-kover-report");
+  expect(merged).toBeGreaterThan(runs(report, "report"));
+  expect(report.steps[merged]!.if).toBe("${{ !cancelled() }}");
 });

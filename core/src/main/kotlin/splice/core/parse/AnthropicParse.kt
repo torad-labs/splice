@@ -43,9 +43,7 @@ public data class AnthropicTurnBody(
 
 private const val MAX_TOKENS_KEY = "max_tokens"
 
-/** The two-view parse, as a named object since the 2026-08-16 style migration (HD-M8): it is a
- *  FACTORY for [AnthropicTurnBody] over a raw request string, so it cannot be a member of the type
- *  it builds. Same name, same lenient config, same parsing semantics — the dialects' exact contract. */
+/** Builds an [AnthropicTurnBody], both its views, from a request body. */
 public object AnthropicParse {
     public fun sessionId(raw: JsonObject): String? {
         val text = JsonScalars.str((raw["metadata"] as? JsonObject)?.get("user_id")) ?: return null

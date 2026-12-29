@@ -14,6 +14,7 @@ package splice.core.testing
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.util.UUID
 
 /** The file system's change clock, as a test waits on it. */
 object ChangeClock {
@@ -22,11 +23,15 @@ object ChangeClock {
     fun tickAfter(file: Path) {
         if ("unix" !in file.fileSystem.supportedFileAttributeViews()) return
         val stamped = Files.getAttribute(file, CHANGE_TIME) as FileTime
-        val probe = file.resolveSibling("${file.fileName}.change-tick-probe")
-        do {
-            Files.writeString(probe, "")
-        } while ((Files.getAttribute(probe, CHANGE_TIME) as FileTime) <= stamped)
-        Files.delete(probe)
+        // Beside the file, for the same file system's clock, under a name no other file or wait has.
+        val probe = file.resolveSibling("${file.fileName}.${UUID.randomUUID()}.change-tick-probe")
+        try {
+            do {
+                Files.writeString(probe, "")
+            } while ((Files.getAttribute(probe, CHANGE_TIME) as FileTime) <= stamped)
+        } finally {
+            Files.deleteIfExists(probe)
+        }
     }
 }
 

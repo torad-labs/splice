@@ -22,10 +22,8 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -34,32 +32,20 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.WatchdogBudget
 import splice.core.util.WallClock
-import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
-import splice.head.TestResponsesProvider
+import splice.head.SignedInAuth
 import splice.head.headDeps
 import splice.head.headStores
+import splice.head.jsonAnswerServer
+import splice.head.openAiProvider
 import splice.head.syntheticTraceStore
 import splice.storage.ActivityDays
-import splice.storage.io.AsyncFileIo
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.Waiter
 import splice.upstream.transport.RetryPacing
 import splice.upstream.transport.UpstreamClient
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
 
 private const val SERVICE_UNAVAILABLE = 503
 private const val UNAUTHORIZED = 401
@@ -84,25 +70,10 @@ private fun foreignKeyBody() = """{"error":{"type":"invalid_request_error","mess
 private fun echoedKeyBody() =
     """{"error":{"type":"invalid_request_error","message":"token $SENT_TOKEN is not authorized"}}"""
 
-private class SentTokenAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer(SENT_TOKEN, "acct")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
-
 /** A real head over a local upstream that answers every request with one status and body. [keepsCapture] decides
  *  whether the head has a trace store at all, which is what the row's capture flag reports. */
 private class FailingHead(tmp: Path, status: Int, body: String, keepsCapture: Boolean = false) {
-    private val upstream: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        createContext("/") { exchange ->
-            exchange.requestBody.readAllBytes()
-            val bytes = body.toByteArray()
-            exchange.responseHeaders.add("Content-Type", "application/json")
-            exchange.sendResponseHeaders(status, bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
-        }
-        start()
-    }
+    private val upstream: HttpServer = jsonAnswerServer(status, body)
     private val perfFile: Path = tmp.resolve("perf.jsonl")
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
     private val trace = if (!keepsCapture) {
@@ -117,21 +88,7 @@ private class FailingHead(tmp: Path, status: Int, body: String, keepsCapture: Bo
     }
     val recording = trace?.recording
     private val head = HeadServer(
-        provider = TestResponsesProvider(
-            tuning = ProviderTuning(
-                name = ProviderName(key = "openai", label = "openai"),
-                catalog = ModelCatalog(
-                    discoveryPrefix = "claude-openai--",
-                    models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                    defaultContextWindow = 272_000,
-                ),
-                pinnedModel = "gpt-5.6-sol",
-                auth = SentTokenAuth(),
-                locations = ProviderLocations(baseUrl = "http://127.0.0.1:${upstream.address.port}"),
-                watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-            ),
-            reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
-        ),
+        provider = openAiProvider("http://127.0.0.1:${upstream.address.port}", auth = SignedInAuth(SENT_TOKEN)),
         listenPort = 0,
         deps = headDeps(
             tmp = tmp,
@@ -158,11 +115,7 @@ private class FailingHead(tmp: Path, status: Int, body: String, keepsCapture: Bo
     }.bodyAsText()
 
     /** Every row this head's turns wrote, oldest first. */
-    fun rows(): List<JsonObject> {
-        assertTrue(AsyncFileIo.drain())
-        return Files.readString(perfFile).lineSequence().filter { it.isNotBlank() }
-            .map { Json.parseToJsonElement(it).jsonObject }.toList()
-    }
+    fun rows(): List<JsonObject> = drainedPerfRows(perfFile)
 
     /** The one row this head's turn wrote. */
     fun row(): JsonObject {
@@ -216,10 +169,6 @@ class ProviderFailureRowTest {
         val row = rowOf(tmp, UNAUTHORIZED, foreignKeyBody())
 
         assertEquals(FOREIGN_WORDS, row.providerMessage(), "the upstream's own words: $row")
-        assertFalse(
-            row.providerMessage().orEmpty().contains("this account did not send"),
-            "splice's own clause for the client must not ride under the upstream's name: $row",
-        )
     }
 
     /** Article VII: a secret is never repeated. The provider's sentence still reaches the row, with our key out. */

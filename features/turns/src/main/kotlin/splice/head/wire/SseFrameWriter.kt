@@ -25,7 +25,7 @@ internal class SseFrameWriter(private val write: FrameWrite, private val ending:
 
     // Reused for every frame assembly — never escapes the writer; not concurrent.
     private val frameBuf = StringBuilder(FRAME_BUF_CAPACITY)
-    private val escaper = JsonStringEscaper()
+    private val deltas = DeltaFrameRenderer()
 
     /** A frame whose bytes are FIXED, written with no assembly at all — the one write shape that
      *  is safe from a coroutine other than the turn's own. [frameBuf] is one reused StringBuilder
@@ -37,9 +37,7 @@ internal class SseFrameWriter(private val write: FrameWrite, private val ending:
     }
 
     internal suspend fun frame(event: String, data: JsonObject) {
-        frameBuf.setLength(0)
-        frameBuf.append("event: ").append(event).append("\ndata: ").append(JsonWire.string(data)).append("\n\n")
-        write(frameBuf.toString())
+        writeRawFrame(event, JsonWire.string(data))
     }
 
     /** The error frame that ends a turn, holding [data]. It goes through [ending] when the failure is a status while
@@ -53,7 +51,8 @@ internal class SseFrameWriter(private val write: FrameWrite, private val ending:
         if (port == null || unsent.status == null) write(frame) else port(frame, unsent, JsonWire.string(body))
     }
 
-    /** Hand-built SSE frame for a fixed-shape hot frame (content_block_stop) — no JsonObject map. */
+    /** One SSE frame around [dataJson], already serialized: a fixed-shape hot frame (content_block_stop) hands it over
+     *  with no JsonObject map. */
     internal suspend fun writeRawFrame(event: String, dataJson: String) {
         frameBuf.setLength(0)
         frameBuf.append("event: ").append(event).append("\ndata: ").append(dataJson).append("\n\n")
@@ -84,17 +83,7 @@ internal class SseFrameWriter(private val write: FrameWrite, private val ending:
         // it into frameBuf and toString()'d again — two Strings/token on the hottest path, defeating
         // the "one reused StringBuilder" this file's header promises).
         frameBuf.setLength(0)
-        frameBuf.append("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":")
-            .append(index.value)
-            .append(",\"delta\":{\"type\":\"")
-            .append(deltaType)
-            .append("\",\"")
-            .append(field)
-            .append("\":\"")
-        // HD-20: appendJsonEscaped's StringBuilder receiver became its first parameter, so the
-        // fluent chain breaks here. Same builder, same order, same bytes — only the call shape moved.
-        escaper.appendJsonEscaped(frameBuf, value)
-        frameBuf.append("\"}}\n\n")
+        deltas.appendFrame(frameBuf, index.value, deltaType, field, value)
         // The frame's facts ride with it, so the client channel's pacer, splitter and delivery observer do not
         // decode the frame to learn what this writer already knew.
         val shape = when {

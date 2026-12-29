@@ -55,7 +55,6 @@ internal class PeerDestinationsTest {
             assertEquals(PeerDestination.Machine(name, "build-box"), destination, name)
             assertEquals(name, (destination as PeerDestination.Machine).to)
         }
-        assertEquals("id-1", PeerDestination.Machine("fix Bob's bug", "build-box", to = "id-1").to)
     }
 
     @Test

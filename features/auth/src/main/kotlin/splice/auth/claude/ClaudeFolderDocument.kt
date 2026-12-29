@@ -64,7 +64,7 @@ internal class ClaudeFolderDocument(
 
     /** The document with the rotated pair in place, keeping every other field Claude Code put in it. The renewal
      *  writes it owner-only and atomic, so a reader never sees half a credential. */
-    public fun rewrite(document: JsonObject, rotated: ClaudeRefreshedTokens): String {
+    public fun mergedAuthJson(document: JsonObject, rotated: ClaudeRefreshedTokens): String {
         val oauth = document[OAUTH_FIELD]?.jsonObject ?: JsonObject(emptyMap())
         val next = buildJsonObject {
             document.forEach { (key, value) -> if (key != OAUTH_FIELD) put(key, value) }

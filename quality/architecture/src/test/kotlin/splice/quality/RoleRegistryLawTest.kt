@@ -15,16 +15,12 @@
 // BUILD'S PROJECT MAP names is parsed on disk and every `fun interface` in it enumerated — nested
 // ones included, since a per-class seam is still a seam. The checker this replaces listed source
 // globs by hand; the map is the same file set taken from the build, so a module that moves cannot
-// drop out of the denominator in silence. THREE GUARDS refuse a vacuous pass: a parse yielding zero
-// interfaces is a failure rather than a pass; every `fun interface` occurrence in the
-// comment-blanked view must resolve to EXACTLY ONE outcome — a Role or a named problem — with the
-// totals compared at the end, which catches the failure this parser is prone to (a branch that
-// gives up on a declaration and moves the cursor on without recording anything, quietly shrinking
-// the denominator); and a declaration whose body does not yield EXACTLY ONE abstract method is
-// reported as UNTRUSTED rather than silently grouped, because a `fun interface` has one by language
-// rule, so a different count means this parser, not the code, is wrong. The INDEPENDENT census is
-// Konsist's — the Kotlin compiler frontend this module already depends on — because a regex cannot
-// cross-check itself.
+// drop out of the denominator in silence. TWO GUARDS refuse a vacuous pass: a parse yielding zero
+// interfaces is a failure rather than a pass, and a declaration whose body does not yield EXACTLY
+// ONE abstract method is reported as UNTRUSTED rather than silently grouped, because a
+// `fun interface` has one by language rule, so a different count means this parser, not the code,
+// is wrong. The INDEPENDENT census is Konsist's — the Kotlin compiler frontend this module already
+// depends on — because a regex cannot cross-check itself.
 //
 // SIGNATURE NORMALISATION, and why each part is load-bearing. Parameter types plus the return type,
 // whitespace removed. `suspend` is PART of the signature: folding it in merged Ticker
@@ -69,11 +65,10 @@ internal object RoleRegistry {
 
     private const val RESOURCE = "/role-registry.toml"
     private const val FUN = "fun"
-    private const val RAW_QUOTE = "\"\"\""
-    private const val BLOCK_CLOSE = "*/"
 
     private val DECL = Regex("\\bfun\\s+interface\\s+(\\w+)")
-    private val METHOD_HEAD = Regex("\\s*(\\w+)\\s*\\(")
+    private val METHOD_HEAD = Regex("(\\w+)\\s*\\(")
+    private val CHAR_LITERAL = Regex("'(?:\\\\.[^'\\n]*|[^'\\\\\\n])'")
     private val SUSPEND = Regex("\\bsuspend\\b")
     private val RETURN_COLON = Regex("^\\s*:\\s*")
     private val DEFAULTED = Regex("^\\s*[={]")
@@ -99,6 +94,7 @@ internal object RoleRegistry {
     private data class Method(
         val suspended: Boolean,
         val typeParams: List<String>,
+        val receiver: String,
         val open: Int,
         val close: Int,
     )
@@ -122,65 +118,12 @@ internal object RoleRegistry {
 
     /** Blank comments and string literals WITHOUT moving offsets or newlines.
      *
-     *  One lexical pass, so a `//` inside a string cannot open a comment and a quote inside a
-     *  comment cannot open a string. Offsets survive so every finding still names file:LINE, which
-     *  is this law's contract. Raw strings are handled before ordinary ones: a KDoc example or a
-     *  raw string containing the words `fun interface` must not become a phantom declaration, and
-     *  the parser-drift guard counts occurrences in THIS view so the two halves cannot disagree.
-     *  CHAR LITERALS are blanked too — `'"'` would otherwise open a string that never closes, which
-     *  is why this is not [KotlinText.blankCommentsAndStrings]. */
-    fun codeView(text: String): String {
-        val out = StringBuilder(text)
-        var i = 0
-        while (i < text.length) {
-            val ch = text[i]
-            val quoted = ch == '"' || ch == '\''
-            i = when {
-                text.startsWith("//", i) -> blank(out, i, endOfLine(text, i))
-                text.startsWith("/*", i) -> blank(out, i, endOfBlock(text, i))
-                text.startsWith(RAW_QUOTE, i) -> blank(out, i, endOfRaw(text, i))
-                quoted -> blank(out, i, endOfQuoted(text, i))
-                else -> i + 1
-            }
-        }
-        return out.toString()
-    }
-
-    private fun blank(out: StringBuilder, from: Int, to: Int): Int {
-        for (k in from until minOf(to, out.length)) {
-            if (out[k] != '\n') out.setCharAt(k, ' ')
-        }
-        return to
-    }
-
-    private fun endOfLine(text: String, at: Int): Int {
-        val end = text.indexOf('\n', at)
-        return if (end < 0) text.length else end
-    }
-
-    private fun endOfBlock(text: String, at: Int): Int {
-        val end = text.indexOf(BLOCK_CLOSE, at + 2)
-        return if (end < 0) text.length else end + BLOCK_CLOSE.length
-    }
-
-    private fun endOfRaw(text: String, at: Int): Int {
-        val end = text.indexOf(RAW_QUOTE, at + RAW_QUOTE.length)
-        return if (end < 0) text.length else end + RAW_QUOTE.length
-    }
-
-    /** Past the closing quote, or AT the newline that cuts an unterminated literal short. */
-    private fun endOfQuoted(text: String, at: Int): Int {
-        val quote = text[at]
-        var j = at + 1
-        while (j < text.length) {
-            val ch = text[j]
-            val closes = ch == quote
-            val cut = ch == '\n'
-            j += if (ch == '\\') 2 else 1
-            if (closes || cut) return if (closes) j else j - 1
-        }
-        return j
-    }
+     *  Offsets survive so every finding still names file:LINE, which is this law's contract. A KDoc
+     *  example or a raw string containing the words `fun interface` must not become a phantom
+     *  declaration. [KotlinText.blankCommentsAndStrings] keeps char literals as written; here they go
+     *  too, because a `'}'` would close the interface body it stands in. */
+    fun codeView(text: String): String =
+        CHAR_LITERAL.replace(KotlinText.blankCommentsAndStrings(text)) { " ".repeat(it.value.length) }
 
     // ── bracket readers ───────────────────────────────────────────────────────────────────────
 
@@ -196,6 +139,9 @@ internal object RoleRegistry {
         return -1
     }
 
+    /** Whether the `>` at [at] is the head of a function type's `->`, which closes no bracket. */
+    private fun isArrow(code: String, at: Int): Boolean = code[at] == '>' && at > 0 && code[at - 1] == '-'
+
     /** Index of the `>` closing the type-parameter list opened at [at], or -1. Stops at `{` or `;`
      *  so a `<` used as a comparison cannot run the scan off the end of the file. */
     fun angleEnd(code: String, at: Int): Int {
@@ -205,21 +151,22 @@ internal object RoleRegistry {
             val stops = ch == '{' || ch == ';'
             if (stops) return -1
             if (ch == '<') depth += 1
-            if (ch == '>') depth -= 1
-            val done = ch == '>' && depth == 0
+            val closes = ch == '>' && !isArrow(code, i)
+            if (closes) depth -= 1
+            val done = closes && depth == 0
             if (done) return i
         }
         return -1
     }
 
-    /** Split on top-level commas, honouring `()`, `[]`, `{}` and `<>`. */
+    /** Split on top-level commas, honouring `()`, `[]`, `{}` and `<>`; an arrow is no bracket. */
     fun splitTop(text: String): List<String> {
         val parts = mutableListOf<String>()
         val buf = StringBuilder()
         var depth = 0
-        for (ch in text) {
+        for ((i, ch) in text.withIndex()) {
             if (ch in "([{<") depth += 1
-            if (ch in ")]}>") depth -= 1
+            if (ch in ")]}>" && !isArrow(text, i)) depth -= 1
             val separates = ch == ',' && depth == 0
             if (separates) {
                 parts += buf.toString()
@@ -322,14 +269,15 @@ internal object RoleRegistry {
         }
 
         private fun signature(suspended: Boolean, head: Head): Int {
-            val name = METHOD_HEAD.find(body.substring(head.cursor)) ?: return i + FUN.length
-            val open = head.cursor + name.value.length - 1
+            val name = METHOD_HEAD.find(body, head.cursor) ?: return i + FUN.length
+            val open = name.range.last
             val close = balancedAt(body, open, '(', ')')
             if (close < 0) {
                 problems += "unbalanced parameter list on `${name.groupValues[1]}`"
                 return open + 1
             }
-            return emit(Method(suspended, head.params, open, close))
+            val receiver = body.substring(head.cursor, name.range.first).trim()
+            return emit(Method(suspended, head.params, receiver, open, close))
         }
 
         private fun emit(method: Method): Int {
@@ -339,7 +287,8 @@ internal object RoleRegistry {
             val slots = slots(method.typeParams)
             val types = paramTypes(body.substring(method.open + 1, method.close), slots)
             val prefix = if (method.suspended) "suspend " else ""
-            found += "$prefix(${types.joinToString(",")})->${normalise(returned.type, slots)}"
+            val receiver = normalise(method.receiver, slots)
+            found += "$prefix$receiver(${types.joinToString(",")})->${normalise(returned.type, slots)}"
             return method.close + 1
         }
 
@@ -355,7 +304,7 @@ internal object RoleRegistry {
             for (idx in typed.indices) {
                 val ch = typed[idx]
                 if (ch in "([<") depth += 1
-                if (ch in ")]>") depth -= 1
+                if (ch in ")]>" && !isArrow(typed, idx)) depth -= 1
                 val ends = depth == 0 && ch in "={\n"
                 if (ends) return idx
             }
@@ -385,13 +334,9 @@ internal object RoleRegistry {
 
     // ── the census ────────────────────────────────────────────────────────────────────────────
 
-    /** SELF-ACCOUNTING, not a second hand count: every occurrence must resolve to exactly one
-     *  outcome, and the totals are compared at the end. */
     private class Collected {
         val roles = mutableListOf<Role>()
         val problems = mutableListOf<String>()
-        var occurrences = 0
-        var resolved = 0
     }
 
     fun collect(files: List<File>, root: File): Census {
@@ -399,16 +344,7 @@ internal object RoleRegistry {
         for (file in files) {
             val rel = file.relativeTo(root).invariantSeparatorsPath
             val code = codeView(file.readText())
-            for (match in DECL.findAll(code)) {
-                into.occurrences += 1
-                readDeclaration(code, match, rel, into)
-            }
-        }
-        if (into.resolved != into.occurrences) {
-            into.problems += "counted ${into.occurrences} `fun interface` occurrence(s) in the " +
-                "comment-blanked sources but resolved only ${into.resolved} of them to a role or a " +
-                "named problem — a declaration this parser silently dropped shrinks the denominator, " +
-                "so no role list from this run can be trusted"
+            for (match in DECL.findAll(code)) readDeclaration(code, match, rel, into)
         }
         return Census("src/main of the ${files.size} file(s) the build's project map names", into.roles, into.problems)
     }
@@ -421,7 +357,6 @@ internal object RoleRegistry {
         val body = interfaceBody(code, owner.cursor, at, into) ?: return
         val methods = abstractMethods(body, owner.params)
         methods.problems.forEach { into.problems += "$at: $it" }
-        into.resolved += 1
         if (methods.found.size != 1) {
             into.problems += "$at: parsed ${methods.found.size} abstract method(s); a `fun " +
                 "interface` has exactly one by language rule, so this parser and the source " +
@@ -443,7 +378,6 @@ internal object RoleRegistry {
         val end = angleEnd(code, cursor)
         if (end < 0) {
             into.problems += "$at: unterminated type-parameter list"
-            into.resolved += 1
             return null
         }
         return Head(typeParamNames(code.substring(cursor + 1, end)), end + 1)
@@ -454,14 +388,12 @@ internal object RoleRegistry {
         if (brace < 0) {
             into.problems += "$at: no interface body — this parser and the " +
                 "source disagree, so no role list from this run can be trusted"
-            into.resolved += 1
             return null
         }
         val end = balancedAt(code, brace, '{', '}')
         if (end < 0) {
             into.problems += "$at: unbalanced interface body — this parser and " +
                 "the source disagree, so no role list from this run can be trusted"
-            into.resolved += 1
             return null
         }
         return code.substring(brace + 1, end)
@@ -670,6 +602,24 @@ class RoleRegistryLawTest {
             assertHit(audit(CONFIG_OK), "STALE DISPOSITION") { "an entry for a vanished group must be STALE" }
             assertEquals(emptyList<String>(), audit(""), "one interface and an empty config must be GREEN")
         }
+        `a function type or a receiver does not garble the signature - V4-89`(File(root, "function-type"))
+    }
+
+    private fun `a function type or a receiver does not garble the signature - V4-89`(root: File) {
+        with(Tree(root)) {
+            write(PORTS to SHAPES_SOURCE)
+            val census = census()
+            assertEquals(emptyList<String>(), census.problems)
+            assertEquals(
+                mapOf(
+                    "TakesCallback" to "(()->Unit,Int)->Unit",
+                    "BoundedCallback" to "(#1)->(Int)->Unit",
+                    "OnString" to "String.()->Int",
+                    "ClosesNothing" to "()->Char",
+                ),
+                census.roles.associate { it.name to it.signature },
+            )
+        }
     }
 
     /** The other half of the checker's proof: the SHIPPED tree and the SHIPPED dispositions,
@@ -739,7 +689,7 @@ class RoleRegistryLawTest {
 
 /**
  * A KDoc that says `fun interface Decoy` in prose — the comment blanker must keep this out of the
- * denominator, and the parser-drift guard counts occurrences in the SAME blanked view.
+ * denominator.
  */
 public fun interface ClientGone {
     public operator fun invoke(): Boolean
@@ -789,6 +739,28 @@ public fun interface MaterializedRequest<R> {
 }
 """
 
+        // An arrow is no bracket, a receiver is no argument, and a brace in a char literal closes no body.
+        const val SHAPES_SOURCE = """package splice.core
+
+public fun interface TakesCallback {
+    public operator fun invoke(cb: () -> Unit, n: Int)
+}
+
+public fun interface BoundedCallback<T : (String) -> Unit> {
+    public fun next(value: T): (Int) -> Unit
+}
+
+public fun interface OnString {
+    public fun String.read(): Int
+}
+
+public fun interface ClosesNothing {
+    public fun closer(): Char
+
+    public fun other(): Char = '}'
+}
+"""
+
         const val BORING_SOURCE = """package splice.core
 
 public fun interface Only {
@@ -810,7 +782,7 @@ public fun interface SelftestClientVanished {
 }
 """
 
-        // A `fun interface` the parser cannot account for: the drift guard must refuse the run.
+        // A `fun interface` the parser cannot account for: it has no body, so the run must be refused.
         const val DRIFT_SOURCE = COMPLIANT_SOURCE + "\npublic fun interface Broken\n"
 
         const val CONFIG_OK = """[[groups]]

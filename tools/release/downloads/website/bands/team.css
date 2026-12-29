@@ -53,8 +53,8 @@
 .tm-arrow { width: 1.05rem; height: 1.05rem; flex: none; color: var(--text-mute); }
 
 /* ---------- the type: the page's steps ---------- */
-#teams :is(.chip, .mtag, .kicker, .pct .used, .pd-sub, .lead, .tm-note) { font-size: var(--pg-t-1); }
-#teams :is(.tm-seats .role, .tm-seats .word, .tm-seats .now, .tm-bub .body, .tm-lab, .tm-row-l, .tm-cell .tab, .tm-cell .add, .meterline .pct, .tm-cell .tool) { font-size: var(--pg-t-2); }
+#teams :is(.chip, .mtag, .kicker, .pct .used, .tm-note) { font-size: var(--pg-t-1); }
+#teams :is(.tm-seats .role, .tm-seats .word, .tm-seats .now, .tm-bub .body, .tm-lab, .tm-row-l, .tm-cell .tab, .tm-cell .add, .tm-cell .tool) { font-size: var(--pg-t-2); }
 #teams .tm-cell .chip { font-size: var(--pg-t-1); }
 
 /* ---------- the row that opens in place: its height eases from 0 to its own over 240 ms, the chevron turns with it.
@@ -128,9 +128,6 @@
   }
 }
 
-/* the taller drawing is shown only beside the window, from 1,280 px of the page up to 2,200 px */
-#teams .pg-art > .tm-tall { display: none; }
-
 /* ---------- the window picks its shape from its own width ---------- */
 @container tmw (max-width: 1300px) {
   .tm-seats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -151,9 +148,6 @@
      1,680 px window (about 3,000 px wide) the longest line, SendMessage to reviewer, fits on one line with 24 px to spare */
   #teams .tm-seats .now { min-height: 2.7em; align-items: flex-start; }
   #teams .tm-seats .now .tn { display: block; margin-bottom: calc(var(--pg-sp-1) / 2); }
-}
-@container pg (min-width: 2200px) {
-  .tm-cells { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @container pg (max-width: 640px) {
   .tm-win { padding: var(--pg-sp-3); gap: var(--pg-sp-4); }

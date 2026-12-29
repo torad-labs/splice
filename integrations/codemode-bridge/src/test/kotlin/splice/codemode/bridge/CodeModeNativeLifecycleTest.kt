@@ -20,9 +20,7 @@ import splice.codemode.bridge.state.lease.CodeModeSessionAlive
 import splice.codemode.bridge.state.lease.CodeModeSessionIdle
 import splice.codemode.bridge.stream.CodeModeNativeInvocations
 import splice.core.turn.GatewayCustomCall
-import splice.core.turn.RoundHandoffs
 import splice.core.turn.TurnOutcome
-import splice.core.turn.Usage
 import splice.core.util.JsonScalars
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCell
@@ -43,7 +41,9 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
         val bridge = bridge(runtime)
         val posts = mutableListOf<JsonArray>()
         val replies =
-            ArrayDeque(listOf(outcome(outer("exec")), outcome(waitCall("wait", "stable")), completedOutcome()))
+            ArrayDeque(
+                listOf(outerOutcome(outer("exec")), outerOutcome(waitCall("wait", "stable")), completedOutcome()),
+            )
         val result = bridge.interceptor(
             turn(),
             disableParallel = false,
@@ -79,7 +79,9 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
         val bridge = bridge(runtime)
         var finalInput = ""
         val replies =
-            ArrayDeque(listOf(outcome(outer("exec")), outcome(waitCall("stop", "stable", true)), completedOutcome()))
+            ArrayDeque(
+                listOf(outerOutcome(outer("exec")), outerOutcome(waitCall("stop", "stable", true)), completedOutcome()),
+            )
         val result = bridge.interceptor(
             turn(),
             disableParallel = false,
@@ -107,7 +109,7 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
         val suffix = buildJsonObject {
             put("type", "reasoning"); put("id", "late-model-item"); put("encrypted_content", "opaque")
         }
-        val call = outcome(outer("exec"))
+        val call = outerOutcome(outer("exec"))
         val response = call.copy(handoffs = call.handoffs.copy(nativeAfterExec = listOf(suffix)))
         val replies = ArrayDeque(listOf(response, completedOutcome()))
         bridge.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) { body ->
@@ -173,9 +175,9 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
         var finalInput = JsonArray(emptyList())
         val replies = ArrayDeque(
             listOf(
-                outcome(outer("exec")),
-                outcome(waitCall("wait-1", "stable")),
-                outcome(waitCall("wait-2", "stable")),
+                outerOutcome(outer("exec")),
+                outerOutcome(waitCall("wait-1", "stable")),
+                outerOutcome(waitCall("wait-2", "stable")),
                 completedOutcome(),
             ),
         )
@@ -187,15 +189,8 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
             RoundResult.Outcome(replies.removeFirst())
         }.turn()
         assertTrue(result is TurnOutcome.Success)
-        val output = finalInput.filterIsInstance<JsonObject>().single {
-            JsonScalars.str(it, "call_id") == "wait-2" &&
-                JsonScalars.str(it, "type") == "function_call_output"
-        }
-        val missing = Json.parseToJsonElement(
-            """[{"type":"input_text","text":"Script failed\nWall time 0.0 seconds\nOutput:\n"},""" +
-                """{"type":"input_text","text":"Script error:\nexec cell stable not found"}]""",
-        )
-        assertEquals(missing, output["output"])
+        val output = waitOutput(finalInput, "wait-2")
+        assertEquals(missingCell, output["output"])
         assertFalse(output.toString().contains("one"))
         assertFalse(output.toString().contains("two"))
         bridge.onHeadStop()
@@ -203,31 +198,29 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `a positively completed native receipt survives restart`() = runTest {
-        val cell = NativeCell(ArrayDeque(listOf(CodeModeStep.Completed("done"))))
-        val completed = bridge(NativeRuntime(ArrayDeque(listOf(cell))))
-        val initial = ArrayDeque(listOf(outcome(outer("finished")), completedOutcome()))
-        completed.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
-            RoundResult.Outcome(initial.removeFirst())
-        }.turn()
-        completed.onHeadStop()
+        completedBoot("finished", "done")
         val restored = bridge(NativeRuntime(ArrayDeque()))
-        val exhausted = ArrayDeque(listOf(outcome(waitCall("after-restart", "stable")), completedOutcome()))
-        val after = restored.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
+        val exhausted = ArrayDeque(listOf(outerOutcome(waitCall("after-restart", "stable")), completedOutcome()))
+        var finalInput = JsonArray(emptyList())
+        val after = restored.interceptor(
+            turn(),
+            disableParallel = false,
+        ).intercept(BASE_REQUEST, RecordingSink()) { body ->
+            finalInput = Json.parseToJsonElement(body).jsonObject.getValue("input").jsonArray
             RoundResult.Outcome(exhausted.removeFirst())
         }.turn()
         assertTrue(after is TurnOutcome.Success)
+        assertEquals(
+            missingCell,
+            waitOutput(finalInput, "after-restart")["output"],
+            "the finished cell's result was delivered before the restart and never comes again",
+        )
         restored.onHeadStop()
     }
 
     @Test
     fun `a reused native cell id after restart uses the live retained cell instead of control`() = runTest {
-        val prior = NativeCell(ArrayDeque(listOf(CodeModeStep.Completed("prior-done"))))
-        val beforeRestart = bridge(NativeRuntime(ArrayDeque(listOf(prior))))
-        val firstReplies = ArrayDeque(listOf(outcome(outer("prior-exec")), completedOutcome()))
-        beforeRestart.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
-            RoundResult.Outcome(firstReplies.removeFirst())
-        }.turn()
-        beforeRestart.onHeadStop()
+        completedBoot("prior-exec", "prior-done")
 
         val live = NativeCell(
             ArrayDeque(
@@ -242,7 +235,8 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
         val runtime = NativeRuntime(ArrayDeque(listOf(live)), control)
         val afterRestart = bridge(runtime)
         val sink = RecordingSink()
-        val liveReplies = ArrayDeque(listOf(outcome(outer("live-exec")), outcome(waitCall("live-wait", "stable"))))
+        val liveReplies =
+            ArrayDeque(listOf(outerOutcome(outer("live-exec")), outerOutcome(waitCall("live-wait", "stable"))))
         val issued = afterRestart.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink) {
             RoundResult.Outcome(liveReplies.removeFirst())
         }.turn()
@@ -266,17 +260,11 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `a running cell lost after restart is not masked by an older completed cell with the same id`() = runTest {
-        val prior = NativeCell(ArrayDeque(listOf(CodeModeStep.Completed("prior-done"))))
-        val firstBoot = bridge(NativeRuntime(ArrayDeque(listOf(prior))))
-        val firstReplies = ArrayDeque(listOf(outcome(outer("prior-exec")), completedOutcome()))
-        firstBoot.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
-            RoundResult.Outcome(firstReplies.removeFirst())
-        }.turn()
-        firstBoot.onHeadStop()
+        completedBoot("prior-exec", "prior-done")
 
         val running = NativeCell(ArrayDeque(listOf(CodeModeStep.Yielded("stable", "running-prefix"))))
         val secondBoot = bridge(NativeRuntime(ArrayDeque(listOf(running))))
-        val secondReplies = ArrayDeque(listOf(outcome(outer("running-exec")), completedOutcome()))
+        val secondReplies = ArrayDeque(listOf(outerOutcome(outer("running-exec")), completedOutcome()))
         secondBoot.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
             RoundResult.Outcome(secondReplies.removeFirst())
         }.turn()
@@ -284,7 +272,7 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
 
         val thirdBoot = bridge(NativeRuntime(ArrayDeque()))
         val result = thirdBoot.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
-            RoundResult.Outcome(outcome(waitCall("lost-after-reuse", "stable")))
+            RoundResult.Outcome(outerOutcome(waitCall("lost-after-reuse", "stable")))
         }.turn()
         assertTrue(result is TurnOutcome.Failure, result.toString())
         assertTrue((result as? TurnOutcome.Failure)?.evidence?.message?.contains("source was not rerun") == true)
@@ -306,7 +294,7 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
             val bridge = bridge(NativeRuntime(ArrayDeque(listOf(cell))))
             val sink = RecordingSink()
             val issued = bridge.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink) {
-                RoundResult.Outcome(outcome(outer("deferred-exec")))
+                RoundResult.Outcome(outerOutcome(outer("deferred-exec")))
             }.turn()
             assertTrue(issued is TurnOutcome.Success && issued.hasToolUse, issued.toString())
             val firstId = sink.tools[0].id
@@ -355,12 +343,26 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
         )
     }
 
-    private fun outcome(call: GatewayCustomCall) = TurnOutcome.Success(
-        false,
-        false,
-        Usage(),
-        handoffs = RoundHandoffs(customCalls = listOf(call)),
+    /** What a wait on the cell `stable` reads once that cell's result was delivered. */
+    private val missingCell = Json.parseToJsonElement(
+        """[{"type":"input_text","text":"Script failed\nWall time 0.0 seconds\nOutput:\n"},""" +
+            """{"type":"input_text","text":"Script error:\nexec cell stable not found"}]""",
     )
+
+    private fun waitOutput(input: JsonArray, id: String): JsonObject = input.filterIsInstance<JsonObject>().single {
+        JsonScalars.str(it, "call_id") == id && JsonScalars.str(it, "type") == "function_call_output"
+    }
+
+    /** One whole boot of the head: script [id] finishes with [output] in the cell `stable`, then the head stops. */
+    private suspend fun completedBoot(id: String, output: String) {
+        val cell = NativeCell(ArrayDeque(listOf(CodeModeStep.Completed(output))))
+        val boot = bridge(NativeRuntime(ArrayDeque(listOf(cell))))
+        val replies = ArrayDeque(listOf(outerOutcome(outer(id)), completedOutcome()))
+        boot.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
+            RoundResult.Outcome(replies.removeFirst())
+        }.turn()
+        boot.onHeadStop()
+    }
 
     @Test
     fun `pressure takes unknown and exited owners first and late receipts never repeat effects`() = runTest {

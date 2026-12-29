@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { currentCoreFixtures } from "./current-core";
+import { assertCoreRow, currentCoreFixtures } from "./current-core";
 import type { ExecutedVerifier } from "./current-coverage";
 import { assertTokenizerCorpus } from "./current-tokenizer-fixtures";
 import { assertJsonCorpus, inJsonCorpus } from "./current-json-fixtures";
-import { coreCaseIdentity, parseLosslessJson, assertObservableJsonKeyOrder } from "./current-witness";
+import { coreCaseIdentity, parseLosslessJson } from "./current-witness";
 import { sha256, type Artifact } from "./qualification";
-import { assertMcpSearchRank } from "./current-cli/mcp-search-cases";
 
 /** Validate every mandatory raw row, including cases with no project function counter. */
 export async function coreCorpusFindings(execution: ExecutedVerifier | undefined, runId: string): Promise<string[]> {
@@ -25,11 +24,7 @@ export async function coreCorpusFindings(execution: ExecutedVerifier | undefined
       const input=inputs[index],identity=coreCaseIdentity(input);
       assert.equal(input.id,identity.caseId);assert.ok(!seen.has(input.id),"duplicated mandatory core input");seen.add(input.id);
       if(input.operation!=="tokenize"&&!inJsonCorpus(input))assert.ok(required.delete(input.id),"unrecognized current core input");
-      assert.equal(reference[index].id,input.id);assert.equal(candidate[index].id,input.id);assert.equal(candidate[index].nonce,runId);
-      assert.deepEqual(candidate[index].result,reference[index].result,"mandatory source/production result differs");
-      assertMcpSearchRank(input,reference[index].result);
-      if(input.operation==="tool_output")assertObservableJsonKeyOrder(candidate[index].result.value,reference[index].result.value);
-      if(input.operation==="json_value"&&Object.hasOwn(reference[index].result,"value"))assertObservableJsonKeyOrder(candidate[index].result.value,reference[index].result.value);
+      assertCoreRow(input,reference[index],candidate[index],runId);
     }
     assert.equal(required.size,0,"mandatory current core fixtures were omitted");
     assertTokenizerCorpus(inputs.filter(input=>input.operation==="tokenize"));

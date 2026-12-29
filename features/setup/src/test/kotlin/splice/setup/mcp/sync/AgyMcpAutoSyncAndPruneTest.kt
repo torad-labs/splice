@@ -21,8 +21,6 @@ import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
 import splice.mcp.harness.AgyMcpConfigWriter
 import splice.mcp.harness.AgyMcpStaleEntries
-import splice.mcp.harness.CodexRpcSync
-import splice.mcp.harness.CodexRpcSyncResult
 import splice.mcp.harness.McpEntryNormalizer
 import splice.mcp.harness.McpFrontCheck
 import splice.mcp.harness.McpHarnessSyncSeams
@@ -102,7 +100,7 @@ class AgyMcpAutoSyncAndPruneTest {
             assertEquals("http://127.0.0.1:3096/mcp/compact/local-app", serverUrlOf(afterPreserved, "local-app"))
             assertEquals("http://127.0.0.1:3096/mcp/compact/exa", serverUrlOf(afterPreserved, "exa"))
             assertEquals("http://127.0.0.1:3096/mcp/compact/ast-grep", serverUrlOf(afterPreserved, "ast-grep"))
-            assertEquals("https://user-own.example/mcp", serverUrlOf(afterPreserved, "custom"))
+            assertEquals("https://user_own.example/mcp", serverUrlOf(afterPreserved, "custom"))
             assertTrue(setOf("ast-grep", "exa", "local-app").all { it in AgyManagedFixture(paths).read() })
             assertFalse("custom" in AgyManagedFixture(paths).read())
 
@@ -120,14 +118,14 @@ class AgyMcpAutoSyncAndPruneTest {
             agyFile,
             """{"mcpServers":{"local-app":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
                 """"exa":{"serverUrl":"https://mcp.exa.ai/mcp"},""" +
-                """"custom":{"serverUrl":"https://user-own.example/mcp"},""" +
+                """"custom":{"serverUrl":"https://user_own.example/mcp"},""" +
                 """"ast-grep":{"serverUrl":"http://127.0.0.1:3096/mcp/ast-grep","headers":{"X-Splice-Head":"agy"}}}}""",
         )
         Files.writeString(
             home.resolve(".claude.json"),
             """{"mcpServers":{"local-app":{"type":"http","url":"http://127.0.0.1:7740/mcp"},""" +
                 """"exa":{"type":"http","url":"https://mcp.exa.ai/mcp?exaApiKey=test-key"},""" +
-                """"custom":{"type":"http","url":"https://shared.example/mcp"},""" +
+                """"custom":{"type":"http","url":"https://shared_app.example/mcp"},""" +
                 """"ast-grep":{"command":"uvx","args":["ast-grep-server"]}}}""",
         )
         return home
@@ -230,7 +228,7 @@ class AgyMcpAutoSyncAndPruneTest {
             val logs = mutableListOf<String>()
             val waits = mutableListOf<Long>()
             val ticks = mutableListOf<CompletableDeferred<Boolean>>()
-            val autoSync = fixture.watcher(logs, waits, ticks, testSeams())
+            val autoSync = fixture.watcher(logs, waits, ticks, OfflineMcp.seams())
             val both = """"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"},""" +
                 """"exa":{"type":"http","url":"https://mcp.exa.ai/mcp?exaApiKey=test-key"}"""
             val onlyNotes = """"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"}"""
@@ -259,9 +257,10 @@ class AgyMcpAutoSyncAndPruneTest {
 
                 Files.writeString(fixture.claudeJson, "{broken-half-written-json")
                 Files.setLastModifiedTime(fixture.claudeJson, FileTime.from(Instant.now().plusSeconds(30)))
+                logs.clear()
                 driveTick(ticks)
                 assertEquals(setOf("dev-notes", "splice-peers", "user-only"), readServers(fixture.agyFile).keys)
-                assertTrue(logs.any { "startup" in it || "change skipped" in it })
+                assertTrue(logs.any { "change skipped" in it }, "the unreadable edit must be said: $logs")
 
                 fixture.writeClaude(4, "", 40)
                 driveTick(ticks)
@@ -335,13 +334,6 @@ class AgyMcpAutoSyncAndPruneTest {
     private fun readRoot(file: Path): JsonObject = Json.parseToJsonElement(Files.readString(file)).jsonObject
 
     private fun readServers(file: Path): JsonObject = readRoot(file).getValue("mcpServers").jsonObject
-
-    private fun testSeams(): McpHarnessSyncSeams = McpHarnessSyncSeams(
-        osName = "Linux",
-        frontLive = McpFrontCheck { _, _ -> false },
-        codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
-        bearerOverride = { "TEST-BEARER" },
-    )
 
     private data class WatcherFixture(
         val home: Path,

@@ -1,9 +1,9 @@
 // Pre-commit runs the ladder legs a commit's own paths can turn red. A leg declares those paths as `commit` globs; a leg that
 // needs gradle's graph never runs there. The shipped ladder is read so a row that loses its glob is a red test.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { commitLegsLeg } from "../src/commands/hook.ts";
 import { commitLegs, JAR_TASK, type Leg } from "../src/lib/prepush-scope.ts";
 import { layout } from "../src/lib/repo.ts";
@@ -19,15 +19,19 @@ describe("which legs a commit runs", () => {
 });
 
 describe("the commit leg", () => {
-  /** A scratch repository with one staged path and a ladder of one leg that exits [exit]. */
-  const staged = (path: string) => {
+  /** A scratch repository whose index holds [path] alone, as [text]. */
+  const staged = (path: string, text = "x\n") => {
     const root = mkdtempSync(join(tmpdir(), "splice-commit-legs-"));
-    const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: root, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+    const git = (...args: string[]): string => {
+      const proc = Bun.spawnSync(["git", ...args], { cwd: root, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+      if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
+      return proc.stdout.toString();
+    };
     git("init", "-q");
-    const file = join(root, path);
-    Bun.spawnSync(["mkdir", "-p", join(file, "..")]);
-    writeFileSync(file, "x\n");
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
     git("add", "--", path);
+    if (git("ls-files") !== `${path}\n`) throw new Error(`the index holds ${git("ls-files")}, not ${path}`);
     return root;
   };
   const leg = (exit: number): Leg => ({ task: "probeLeg", command: ["bash", "-c", `exit ${exit}`], inputs: ["**"], commit: ["watched/**"] });
@@ -55,5 +59,14 @@ describe("the commit leg", () => {
 
   test("GREEN: a passing leg lets the commit through", async () => {
     expect((await run(staged("watched/a.txt"), [leg(0)])).code).toBe(0);
+  });
+
+  test("a leg reads the staged bytes: an unstaged fix does not pass them, and an unstaged breach does not refuse them", async () => {
+    const reads: Leg = { ...leg(0), command: ["grep", "-qx", "lawful", "watched/a.txt"] };
+    for (const [index, worktree, code] of [["breach\n", "lawful\n", 1], ["lawful\n", "breach\n", 0]] as const) {
+      const root = staged("watched/a.txt", index);
+      writeFileSync(join(root, "watched/a.txt"), worktree);
+      expect((await run(root, [reads])).code, index).toBe(code);
+    }
   });
 });

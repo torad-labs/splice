@@ -10,12 +10,12 @@ code=$?
 lines=$(printf '%s\n' "$out" | grep -c -E '^(PASS|FAIL) ')
 failing=$(printf '%s\n' "$out" | grep -c -E '^FAIL ')
 printf '%s\n' "$out" | grep -E '^FAIL ' | head -n 30
+if [ "$code" != 0 ]; then
+	echo "run.sh exited $code: it ends with 0 when every case has reported, so the cases did not finish"
+	printf '%s\n' "$out" | grep -v -E '^(PASS|FAIL) ' | tail -n 5
+	exit 1
+fi
 if [ -f "$dir/names" ]; then
-	if [ "$code" != 0 ]; then
-		echo "run.sh exited $code: it ends with 0 when every case has reported, so the cases did not finish"
-		printf '%s\n' "$out" | grep -v -E '^(PASS|FAIL) ' | tail -n 5
-		exit 1
-	fi
 	got=$(mktemp)
 	printf '%s\n' "$out" | sed -n -E 's/^(PASS|FAIL) //p' | sed -E -e 's/: .*$//' -e 's/[[:space:]]+$//' > "$got"
 	odd=$( { grep -F -x -v -f "$got" "$dir/names" | sed 's/^/did not run: /'; sort "$got" | uniq -d | sed 's/^/ran more than once: /'; grep -F -x -v -f "$dir/names" "$got" | sort -u | sed 's/^/was not frozen: /'; } | head -n 30)

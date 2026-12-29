@@ -63,7 +63,7 @@ internal class BudgetLedger(
     override fun admit(): BudgetBlock? {
         val limit = limit() ?: return null
         val now = context.clock()
-        val reached = seededTally(now)?.takeIf { it.usd >= limit.usd } ?: return null
+        val reached = seededFigures(now)?.takeIf { it.usd >= limit.usd } ?: return null
         if (limit.action == KnobWords.BUDGET_WARN) warnOnce(now, limit.usd)
         return reached.takeIf { limit.action == KnobWords.BUDGET_BLOCK }
             ?.let { BudgetText.refusal(head, it, limit.usd, Instant.ofEpochMilli(context.dayStart(it.day + 1))) }
@@ -73,7 +73,7 @@ internal class BudgetLedger(
 
     override fun spentOn(account: String?, atMs: Long, model: String, counters: Map<String, Long>, outcome: String) {
         if (plans(account)) return // a plan covered it: not a key's spend, and not a request without a price
-        val usd = measuredCost(model, counters, atMs)
+        val usd = price.lowerBoundUsd(model, counters, atMs)
         synchronized(lock) { tallyAt(atMs)?.let { charge(it, usd, counters, outcome) } }
         val limit = limit() ?: return
         val noPrice = usd == null && counters[PerfKeys.LOCAL_STEP] != 1L
@@ -84,7 +84,7 @@ internal class BudgetLedger(
     /** Read the exact enforcement ledger, never a second history total or a per-account attribution. */
     fun snapshot(): BudgetSpend {
         val now = context.clock()
-        seededTally(now)
+        seededFigures(now)
         return synchronized(lock) {
             val tally = tallyAt(now) ?: return@synchronized BudgetSpend(null, 0)
             val complete = tally.seeded && tally.historyReadable && tally.unpriced == 0L
@@ -109,7 +109,7 @@ internal class BudgetLedger(
         }
     }
 
-    private fun reached(atMs: Long, limit: Double): Boolean = (seededTally(atMs)?.usd ?: 0.0) >= limit
+    private fun reached(atMs: Long, limit: Double): Boolean = (seededFigures(atMs)?.usd ?: 0.0) >= limit
 
     /** Today's tally for [atMs], rolled forward on a new local day, or null for a row stamped on a day
      *  already gone (a turn that ended across midnight belongs to the day it was stamped). Called
@@ -120,8 +120,8 @@ internal class BudgetLedger(
         return today.takeIf { it.day == day }
     }
 
-    /** Return the current tally immediately and claim at most one background seed for its day. */
-    private fun seededTally(atMs: Long): DayTally? {
+    /** Return the day's figures as they stand and claim at most one background seed for the day. */
+    private fun seededFigures(atMs: Long): DayFigures? {
         val unseeded = synchronized(lock) {
             val tally = tallyAt(atMs) ?: return@synchronized null
             val dayStart = context.dayStart(tally.day)
@@ -138,14 +138,13 @@ internal class BudgetLedger(
                 if (limit?.action == KnobWords.BUDGET_WARN && reached(atMs, limit.usd)) warnOnce(atMs, limit.usd)
             }
         }
-        return synchronized(lock) { tallyAt(atMs) }
+        return synchronized(lock) { tallyAt(atMs)?.figures() }
     }
 
     /** The spend recorded on [day] before this daemon's boot. */
     private fun beforeBoot(day: Long): DayTally {
         val before = DayTally(day)
         val dayStart = context.dayStart(day)
-        if (context.bootMs <= dayStart) return before
         val window = Cancellables.runCatchingCancellable { rows.window(dayStart) }
             .onFailure {
                 before.historyReadable = false
@@ -161,15 +160,12 @@ internal class BudgetLedger(
             unread("${window.skipped} historical request records could not be read")
         }
         window.rows.filter { it.ts in dayStart until context.bootMs && !plans(it.facts.account) }
-            .forEach { charge(before, measuredCost(it.facts.model, it.fields, it.ts), it.fields, it.outcome) }
+            .forEach { charge(before, price.lowerBoundUsd(it.facts.model, it.fields, it.ts), it.fields, it.outcome) }
         return before
     }
 
-    /** Budgets enforce reported spend even when a failed stream's whole price is unknown. */
-    private fun measuredCost(model: String?, fields: Map<String, Long>, atMs: Long): Double? =
-        price.lowerBoundUsd(model, fields, atMs)
-
-    /** Dollars are charged for every row. A request with no price is COUNTED only when the Requests page lists it, and
+    /** Dollars are charged for every row: [usd] is its lower bound, so reported spend counts even when a failed stream's
+     *  whole price is unknown. A request with no price is COUNTED only when the Requests page lists it, and
      *  that page leaves out the steps splice answered itself, so a local step with no price is no request to count. */
     // why: a row that reported no usage is classified as the hourly economics classifies it, failed or without a price.
     // Its lower bound on a priced model is $0.00, not null, and charging that booked every 429 as $0 of inexact spend:

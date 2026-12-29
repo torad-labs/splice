@@ -79,9 +79,9 @@ internal class InboxListener(
     }
 
     /** The late frame's event type when it arrived whole, "fragment" when it did not, "unparseable" when it is not JSON,
-     *  and "?" when it carries no short protocol word. An `error` event also names its error's type, code and status, the words that say whether it
-     *  belongs to the round that ended or to the socket (56 late `error` frames in 9 hours on Oct 12, each costing a
-     *  socket, and the line could not say which error they were). Never the message. */
+     *  and "?" when it carries no short protocol word. An `error` event also names its error's type, code and status,
+     *  the words that say whether it belongs to the round that ended or to the socket (56 late `error` frames in 9 hours
+     *  on Oct 12, each costing a socket, and the line could not say which error they were). Never the message. */
     private fun lateType(data: CharSequence, last: Boolean): String =
         if (!last || assembly.isNotEmpty()) {
             "fragment"
@@ -101,7 +101,14 @@ internal class InboxListener(
         val words = listOf(event[FIELD_TYPE], error?.get(FIELD_TYPE), error?.get(FIELD_CODE))
             .mapNotNull { JsonScalars.str(it)?.takeIf(protocolWord::matches) }
         val status = (event[EVENT_FIELD_STATUS] as? JsonPrimitive)?.intOrNull?.let { "status=$it" }
-        return (words + listOfNotNull(status)).joinToString(" ").ifEmpty { "?" }
+        return (words + listOfNotNull(status)).joinToString(" ").ifEmpty { UNNAMED_EVENT }
+    }
+
+    /** The type the close line and the tear repeat: a protocol word, or [UNNAMED_EVENT] for any other text the peer sent
+     *  as one, since both reach the log and the client. */
+    private fun eventWord(event: JsonObject): String {
+        val type = JsonScalars.strOrEmpty(event[FIELD_TYPE]).ifEmpty { TYPELESS_EVENT }
+        return if (protocolWord.matches(type)) type else UNNAMED_EVENT
     }
 
     private val protocolWord = Regex("[a-z_.]{1,64}")
@@ -119,7 +126,7 @@ internal class InboxListener(
             onAnomaly()
             return
         }
-        pulse.event(JsonScalars.strOrEmpty(event[FIELD_TYPE]).ifEmpty { TYPELESS_EVENT })
+        pulse.event(eventWord(event))
         if (!inbox.trySend(event).isSuccess) {
             log("[ws] ${pulse.label} inbox overflow/closed; anomaly\n")
             onAnomaly()
@@ -127,7 +134,6 @@ internal class InboxListener(
     }
 
     private fun poisonFragmentAssembly() {
-        if (poisoned) return
         poisoned = true
         onAnomaly()
     }
@@ -206,7 +212,6 @@ internal class InboxListener(
 }
 
 private val wsJson = Json {
-    ignoreUnknownKeys = true
     isLenient = true
 }
 
@@ -216,6 +221,9 @@ private const val ABNORMAL_CLOSURE = 1006
 
 // V4-242: what the close line calls an event of the round that carries no type field.
 private const val TYPELESS_EVENT = "untyped"
+
+// What a line calls an event whose type is no short protocol word.
+private const val UNNAMED_EVENT = "?"
 
 // The Responses websocket's `error` event: {"type":"error","status":400,"error":{"type":…,"code":…,"message":…}}.
 private const val FIELD_CODE = "code"

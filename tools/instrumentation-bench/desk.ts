@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { hash, loopback, type Manifest } from './manifest';
 import { verifyArtifact, assertProcessArtifact, assertProcessIdentity, waitForOwnedHealth, type DeskIdentity } from './identity';
@@ -100,15 +100,16 @@ export async function startDesk(m: Manifest, upstream: string, directory: string
 export async function resource(pid: number | null, state: string) {
   let cpuMs: number | null = null, rssBytes: number | null = null;
   if (pid !== null) try {
-    const data = await readFile(`/proc/${pid}/stat`, 'utf8'); const fields = data.slice(data.lastIndexOf(')') + 2).split(' ');
-    const ticks = Number(Bun.spawnSync(['getconf', 'CLK_TCK']).stdout.toString().trim());
-    cpuMs = (Number(fields[11]) + Number(fields[12])) * 1000 / ticks;
     const status = await readFile(`/proc/${pid}/status`, 'utf8'); const rss = status.match(/^VmRSS:\s+(\d+)\s+kB/m); rssBytes = rss ? Number(rss[1]) * 1024 : null;
+    const data = await readFile(`/proc/${pid}/stat`, 'utf8'); const fields = data.slice(data.lastIndexOf(')') + 2).split(' ');
+    const clock = Bun.spawnSync(['getconf', 'CLK_TCK']); const ticks = Number(clock.stdout.toString().trim());
+    if (clock.exitCode !== 0 || !(ticks > 0)) throw new Error('clock_tick_rate_unavailable');
+    cpuMs = (Number(fields[11]) + Number(fields[12])) * 1000 / ticks;
   } catch (err) { recordHandledError('bench.desk.read-proc-resource', err); }
   let files = 0;
   const size = async (path: string): Promise<number> => {
     if (++files > 20000) throw new Error('resource_scan_limit');
-    const info = await stat(path); if (!info.isDirectory()) return info.size;
+    const info = await lstat(path); if (info.isSymbolicLink()) throw new Error('resource_symlink'); if (!info.isDirectory()) return info.size;
     let bytes = 0; for (const name of await readdir(path)) bytes += await size(join(path, name)); return bytes;
   };
   let diskBytes: number | null = null; try { diskBytes = await size(state); } catch (err) { recordHandledError('bench.desk.measure-state-disk', err); }

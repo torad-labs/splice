@@ -22,7 +22,7 @@ internal class CodeModeNativeClassificationTest {
     fun `an appended declared callback does not erase the preceding native capture`() {
         val projection = ResponsesCodeModeProjection()
         val prefix = nativePrefix()
-        val callback = declaredCallback()
+        val callback = callback("synthetic-callback")
         val before = projection.project(JsonArray(prefix))
         val after = projection.project(JsonArray(prefix + callback))
         assertEquals(prefix, projection.rebuild(after).take(prefix.size), "the raw prefix is byte-unchanged")
@@ -66,8 +66,6 @@ internal class CodeModeNativeClassificationTest {
         }""",
     )
 
-    private fun declaredCallback(): JsonElement = callback("synthetic-callback")
-
     private fun callback(id: String): JsonElement = item(
         """{
             "type":"function_call",
@@ -91,13 +89,7 @@ internal class CodeModeNativeClassificationTest {
                 outer = owner,
                 outerCallId = "synthetic-owner",
                 source = "return 'synthetic';",
-                baseline = CodeModeBaseline(
-                    inputCount = boundary.fullCount,
-                    inputDigest = boundary.fullDigest,
-                    logicalCount = boundary.logicalCount,
-                    logicalDigest = boundary.logicalDigest,
-                    metadataVersion = CODE_MODE_METADATA_VERSION,
-                ),
+                baseline = CodeModeRecordFixtures.baseline(boundary),
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(boundary.nativeSegments, emptyList(), emptyList()),

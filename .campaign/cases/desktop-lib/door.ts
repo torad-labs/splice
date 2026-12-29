@@ -161,14 +161,9 @@ export interface Row {
   description?: string;
 }
 
-/** The rows of a `modelPicker`: its list of entries that each name a `model`, under whatever key Claude Code reads
- *  them from. */
+/** The rows of a `modelPicker`: its `options`, where Claude Code reads them from. */
 export function rowsOf(picker: unknown): Row[] {
-  if (typeof picker !== "object" || picker === null) return [];
-  for (const v of Object.values(picker)) {
-    if (Array.isArray(v) && v.length > 0 && v.every((r) => typeof r === "object" && r !== null && typeof (r as Row).model === "string")) return v as Row[];
-  }
-  return [];
+  return (picker as { options?: Row[] } | undefined)?.options ?? [];
 }
 
 /** The picker's rows, as the file holds them. */
@@ -395,7 +390,7 @@ export interface Launched {
   env: Record<string, string>;
   /** The config folder the launch names, or null when it runs over the `claude` command's own. */
   dir: string | null;
-  /** The settings the launch gives Claude Code: its config folder's file, or its `--settings` overlay. */
+  /** The settings the launch gives Claude Code: its config folder's file, with its `--settings` overlay over it. */
   settings: Record<string, unknown>;
   home: string;
 }
@@ -407,14 +402,21 @@ export async function launch(s: Splice, command: string, shell: Record<string, s
   for (const name of r.unset) delete env[name];
   const dir = r.env.CLAUDE_CONFIG_DIR ?? null;
   const own = dir === null ? null : join(dir, "settings.json");
-  const held = own !== null && existsSync(own) ? (JSON.parse(readFileSync(own, "utf8")) as Record<string, unknown>) : (overlay(r) ?? {});
-  return { recipe: r, env, dir, settings: held, home: s.home };
+  const file = own !== null && existsSync(own) ? (JSON.parse(readFileSync(own, "utf8")) as Record<string, unknown>) : {};
+  const over = overlay(r) ?? {};
+  const settings = { ...file, ...over, env: { ...(file.env as object | undefined), ...(over.env as object | undefined) } };
+  return { recipe: r, env, dir, settings, home: s.home };
 }
 
-/** The turn key: what the session's `apiKeyHelper` hands Claude Code. */
+/** The turn key: the gateway's, which a launch in gateway mode sets with the `apiKeyHelper` of its folder set aside, or
+ *  what the session's `apiKeyHelper` hands Claude Code. */
 export function turnKey(l: Launched): string {
   const helper = String(l.settings.apiKeyHelper ?? "");
-  must(helper !== "", "the launch's settings name no apiKeyHelper");
+  if (helper === "") {
+    const planted = l.recipe.env.ANTHROPIC_AUTH_TOKEN;
+    must(Boolean(planted), "the launch's settings name no apiKeyHelper, and its environment no ANTHROPIC_AUTH_TOKEN");
+    return String(planted);
+  }
   const r = spawnSync("bash", ["-c", helper], { cwd: l.home, env: l.env, encoding: "utf8" });
   const key = (r.stdout ?? "").trim();
   must(key !== "", `the apiKeyHelper gave no key: ${r.stderr}`);

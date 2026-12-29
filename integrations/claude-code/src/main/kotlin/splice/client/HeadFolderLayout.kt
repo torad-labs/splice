@@ -79,7 +79,7 @@ public object HeadFolderLayout {
     public fun contents(folder: Path, home: Path): HeadFolderContents {
         val global = home.resolve(Keys.VANILLA_DIR)
         // The person's own ~/.claude is never a head's folder, as the materializer refuses to write there.
-        if (folder.toAbsolutePath().normalize() == global.toAbsolutePath().normalize()) {
+        if (HeadFolderIdentity(home).isGlobal(folder)) {
             return HeadFolderContents(emptyList(), null, emptyList())
         }
         val laid = mutableListOf<Laid>()
@@ -96,20 +96,20 @@ public object HeadFolderLayout {
         val name = entry.fileName.toString()
         when {
             name in files && !entry.isDirectory(NOFOLLOW_LINKS) -> laid.add(Laid(entry, kindOf(entry)))
-            name in sharedLinkItems && linksInto(entry, global) -> laid.add(Laid(entry, LaidKind.LINK))
+            name in sharedLinkItems && linksTo(entry, global.resolve(name)) -> laid.add(Laid(entry, LaidKind.LINK))
             name in ownDirs && entry.isDirectory(NOFOLLOW_LINKS) -> ownDir(entry, global.resolve(name), laid, others)
             else -> others.add(entry)
         }
     }
 
-    /** [dir]'s entries splice laid (links into the person's [global] dir of the same name, login.md, splice's speed
-     *  skills), and the dir itself when nothing else is in it. */
+    /** [dir]'s entries splice laid (links to the entry of the same name in the person's [global] dir, login.md,
+     *  splice's speed skills), and the dir itself when nothing else is in it. */
     private fun ownDir(dir: Path, global: Path, laid: MutableList<Laid>, others: MutableList<Path>) {
         val before = others.size
         val inCommands = dir.fileName.toString() == Keys.COMMANDS
         for (entry in entries(dir)) {
             when {
-                linksInto(entry, global) -> laid.add(Laid(entry, LaidKind.LINK))
+                linksTo(entry, global.resolve(entry.fileName)) -> laid.add(Laid(entry, LaidKind.LINK))
                 inCommands && isLogin(entry) -> laid.add(Laid(entry, LaidKind.FILE))
                 !inCommands && isSpeedSkill(entry) -> speedSkill(entry, laid, others)
                 else -> others.add(entry)
@@ -138,8 +138,10 @@ public object HeadFolderLayout {
         entry.fileName.toString() in Speed.entries.map { it.word } && entry.isDirectory(NOFOLLOW_LINKS) &&
             speedSkills.isOwn(entry)
 
-    private fun linksInto(entry: Path, global: Path): Boolean =
-        entry.isSymbolicLink() && PathProbe.linkTarget(entry)?.normalize()?.startsWith(global.normalize()) == true
+    /** Whether [entry] is a link to exactly [target]: one the person made to another entry of theirs is an alias of
+     *  their own. */
+    private fun linksTo(entry: Path, target: Path): Boolean =
+        PathProbe.linkTarget(entry)?.normalize() == target.normalize()
 
     private fun kindOf(entry: Path): LaidKind = if (entry.isSymbolicLink()) LaidKind.LINK else LaidKind.FILE
 

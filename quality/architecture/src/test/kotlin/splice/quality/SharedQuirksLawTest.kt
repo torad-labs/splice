@@ -48,7 +48,6 @@ internal object SharedQuirks {
     )
     private val WHITESPACE = Regex("\\s+")
     private val QUOTES = Regex("^[\"']|[\"']$")
-    private const val UNSHAPED = "default is not a model id, header name, vendor host, or lite-gated measured wire byte"
 
     /** One primary-constructor field: name, declared type text, default text (null = no default). */
     data class Field(val name: String, val typeText: String, val default: String?)
@@ -58,13 +57,8 @@ internal object SharedQuirks {
 
     /** Every .kt under src/main of every dialect module, in path order. */
     fun dialectQuirkFiles(map: ProjectMap): List<File> =
-        dialectModules(map).flatMap { module ->
-            val main = File(map.dir(module), "src/main")
-            if (main.isDirectory) {
-                main.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.toList()
-            } else {
-                emptyList()
-            }
+        dialectModules(map).map { File(map.dir(it), "src/main") }.let { mains ->
+            KotlinText.kotlinFiles(map).filter { file -> mains.any(file::startsWith) }
         }
 
     private fun parseParams(body: String): List<Field> =
@@ -82,15 +76,12 @@ internal object SharedQuirks {
             m.groupValues[1] to parseParams(source.substring(span.bodyStart, span.closerAt))
         }.toList()
 
-    private fun isNullDefault(d: String?): Boolean = d != null && d.trim() == "null"
-
     /** The shape label, or null if this field is not a vendor identity fact. */
-    private fun vendorShaped(name: String, typeText: String, def: String?): String? {
+    private fun vendorShaped(name: String, typeText: String, def: String): String? {
         val modelShaped = typeText.replace(WHITESPACE, "").contains("Regex") || name.endsWith("Models")
         return when {
             modelShaped || name.contains("ModelRegex") -> "model-id"
             name.contains("Header") -> "header-name"
-            def == null -> null
             else -> defaultShaped(def.trim())
         }
     }
@@ -99,7 +90,7 @@ internal object SharedQuirks {
     private fun defaultShaped(stripped: String): String? {
         val inner = stripped.replace(QUOTES, "")
         return when {
-            inner.lowercase().startsWith("x-") && HEADER_DEFAULT.matches("\"$inner\"") -> "header-name"
+            HEADER_DEFAULT.matches("\"$inner\"") -> "header-name"
             HOST_DEFAULT.containsMatchIn(stripped) -> "vendor-host"
             else -> null
         }
@@ -107,34 +98,30 @@ internal object SharedQuirks {
 
     /** A lite-gated default that encodes a measured vendor wire byte: the name contains lite
      *  (responsesLite*, liteTextVerbosity, emitEmptyLiteInstructions, liteParallelToolCalls) or is
-     *  sendClientMetadata, which is lite-gated without the prefix. false and null are omit. */
-    private fun liteGatedWireByte(name: String, def: String?): String? {
-        if (def == null || isNullDefault(def)) return null
+     *  sendClientMetadata, which is lite-gated without the prefix. false is omit. */
+    private fun liteGatedWireByte(name: String, def: String): String? {
         val liteGated = name.lowercase().contains("lite") || name == "sendClientMetadata"
         return if (def.trim() == "false" || !liteGated) null else "lite-wire-byte"
     }
 
-    /** (kind, detail) where kind is required, clean-null, clean-unshaped, or fail. */
-    fun classify(name: String, typeText: String, def: String?): Pair<String, String> {
-        val shape = vendorShaped(name, typeText, def) ?: liteGatedWireByte(name, def)
-        return when {
-            def == null -> "required" to "no default"
-            isNullDefault(def) -> "clean-null" to ("null default" + if (shape != null) " ($shape)" else "")
-            shape == null -> "clean-unshaped" to UNSHAPED
-            else -> "fail" to "$shape default: $def"
-        }
+    /** What is wrong with this field's default, or null: no default and a null default carry no vendor fact. */
+    private fun violation(name: String, typeText: String, def: String?): String? {
+        if (def == null || def == "null") return null
+        val shape = vendorShaped(name, typeText, def) ?: liteGatedWireByte(name, def) ?: return null
+        return "$shape default: $def"
     }
 
-    fun checkSource(label: String, source: String): List<String> {
+    fun checkSource(label: String, source: String): List<String> = checkClasses(label, parseSharedQuirks(source))
+
+    private fun checkClasses(label: String, classes: List<Pair<String, List<Field>>>): List<String> {
         val problems = mutableListOf<String>()
-        for ((className, fields) in parseSharedQuirks(source)) {
+        for ((className, fields) in classes) {
             if (fields.isEmpty()) {
                 problems += "$label: $className has no parsed fields — refusing to pass vacuously"
                 continue
             }
             for ((name, typeText, def) in fields) {
-                val (kind, detail) = classify(name, typeText, def)
-                if (kind == "fail") problems += "$label: $className.$name $detail"
+                violation(name, typeText, def)?.let { problems += "$label: $className.$name $it" }
             }
         }
         return problems
@@ -144,10 +131,10 @@ internal object SharedQuirks {
         val problems = mutableListOf<String>()
         var saw = false
         for (path in dialectQuirkFiles(map)) {
-            val source = path.readText()
-            if (parseSharedQuirks(source).isEmpty()) continue
+            val classes = parseSharedQuirks(path.readText())
+            if (classes.isEmpty()) continue
             saw = true
-            problems += checkSource(KotlinText.rel(map, path), source)
+            problems += checkClasses(KotlinText.rel(map, path), classes)
         }
         if (!saw) problems += "no shared *Quirks data class under any :dialects-* module's src/main"
         return problems

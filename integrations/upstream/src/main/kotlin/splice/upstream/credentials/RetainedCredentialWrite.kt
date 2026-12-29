@@ -31,6 +31,16 @@ public fun interface CredentialFileState {
     public fun identity(path: Path): CredentialFileIdentity
 }
 
+/** The state of the file on disk now, which every reader of it takes the same way and each answers for in its own words
+ *  when the read fails. */
+internal class DiskCredentialFileState : CredentialFileState {
+    override fun identity(path: Path): CredentialFileIdentity = CredentialFileIdentity(
+        Files.getLastModifiedTime(path).toMillis(),
+        Files.size(path),
+        CredentialFileDigest.of(path),
+    )
+}
+
 /** A credential document whose write failed, kept and served in the file's place until it is written (codex, grok, kimi
  *  and Claude through [TokenRenewal]; Muse's minted key on its own). [state] reads the file's state; a seam so a test
  *  can land a write between a reader's look at the waiting document and its judgment of it. */
@@ -38,16 +48,10 @@ public class RetainedCredentialWrite(
     private val path: Path,
     private val tag: String,
     private val log: LogSink,
-    private val state: CredentialFileState = CredentialFileState { file ->
-        CredentialFileIdentity(
-            Files.getLastModifiedTime(file).toMillis(),
-            Files.size(file),
-            CredentialFileDigest.of(file),
-        )
-    },
+    private val state: CredentialFileState = DiskCredentialFileState(),
 ) : CredentialText {
-    /** The document a failed write was for, and the file as it stood then (null: unknown). A file that no longer
-     *  stands so wins. */
+    /** The document a failed write was for, and the file as it stood then (null: unknown). A file that can be read and
+     *  is not proved to stand so wins. */
     private data class Retained(val document: String, val stood: CredentialFileIdentity?) {
         /** The document holds live tokens. */
         override fun toString(): String = "Retained(document=<redacted>, stood=$stood)"
@@ -66,17 +70,19 @@ public class RetainedCredentialWrite(
 
     /** Writes [document] owner-only and atomically. A failure keeps it for [read] and [flush]; the failure is returned
      *  for the caller's line, never thrown. A write that lands releases the document it wrote, and the one that waited
-     *  when it began, which it was built from or flushes; a document a failed write kept meanwhile still waits. */
-    public fun write(document: String): Throwable? {
+     *  when it began, which it was built from or flushes; a document a failed write kept meanwhile still waits.
+     *  [over] is the file as the caller found it when it began what produced [document], null where it could not tell. A
+     *  file whose state cannot be read now is held to that one, else to the one the waiting document stands over: until
+     *  one of them proves the file is still the one this document replaces, it may be a new sign-in. */
+    public fun write(document: String, over: CredentialFileIdentity? = null): Throwable? {
         val before = retained.get()
         // The file as it stands before this write, which a failed write leaves it as: taken first, so a peer's write
         // that lands between the failure and this read is never taken for the state the document stands over.
-        val stood = Cancellables.runCatchingCancellable { identity() }.fold(
+        val stood = Cancellables.runCatchingCancellable { state.identity(path) }.fold(
             onSuccess = { it },
-            // The file's state could not be read: unknown, so only its removal drops the document.
             onFailure = { failure ->
                 HandledFailures.record("upstream.retained_credential.read_stood_identity", failure)
-                null
+                over ?: before?.stood
             },
         )
         return Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(path, document) }.fold(
@@ -91,9 +97,11 @@ public class RetainedCredentialWrite(
         )
     }
 
-    /** Writes a waiting document again; quiet while the write keeps failing, one line when it lands. */
+    /** Writes a waiting document again, over a file proved to be the one it replaces; quiet while the file cannot be
+     *  read or the write keeps failing, one line when it lands. */
     public fun flush() {
         val waiting = current() ?: return
+        if (stands(waiting) != true) return
         if (write(waiting.document) == null) {
             log("[$tag] the renewed credential that could not be written earlier is written now")
         }
@@ -104,17 +112,13 @@ public class RetainedCredentialWrite(
         "[$tag] token renewed but the credential write failed (${SafeFailureText.render(failure)}); " +
             "serving the renewed token from memory and writing it again at the next use"
 
-    /** The waiting document while the file still stands as it did when the write failed; otherwise none. */
+    /** The waiting document while the file still stands as it did when the write failed, or cannot be read to tell;
+     *  otherwise none. */
     private fun current(): Retained? {
         while (true) {
             val waiting = retained.get() ?: return null
-            val stands = Cancellables.runCatchingCancellable { identity() }.fold(
-                onSuccess = { waiting.stood == null || it == waiting.stood },
-                // A file that cannot be read now is no proof it changed, so the renewed pair is still served; a file
-                // that is gone was signed out.
-                onFailure = { it !is NoSuchFileException },
-            )
-            if (stands) return waiting
+            // A file that cannot be read now is no proof it changed, so the renewed pair is still served.
+            if (stands(waiting) != false) return waiting
             // Only the document judged here is dropped: one a failed write kept since is judged on its own next pass.
             if (retained.compareAndSet(waiting, null)) {
                 log(
@@ -126,5 +130,11 @@ public class RetainedCredentialWrite(
         }
     }
 
-    private fun identity(): CredentialFileIdentity = state.identity(path)
+    /** Whether the file is the one [waiting] replaces; null when it cannot be read to tell. One that is gone was signed
+     *  out. */
+    private fun stands(waiting: Retained): Boolean? =
+        Cancellables.runCatchingCancellable { state.identity(path) }.fold(
+            onSuccess = { it == waiting.stood },
+            onFailure = { if (it is NoSuchFileException) false else null },
+        )
 }

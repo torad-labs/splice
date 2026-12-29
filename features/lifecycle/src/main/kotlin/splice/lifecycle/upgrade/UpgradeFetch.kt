@@ -100,21 +100,22 @@ internal class JdkUpgradeFetch(
 
     /** A file:// asset, streamed into [part] like a remote one; false when there is no such file. */
     private fun copied(url: String, part: PartFile): Boolean {
-        val path = Paths.get(URI(url))
-        if (!Files.exists(path)) return false
-        return try {
-            Files.newInputStream(path).use { input ->
-                val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
-                var read = input.read(buffer)
-                while (read >= 0) {
-                    part.write(buffer, read)
-                    read = input.read(buffer)
-                }
-            }
-            true
+        val asset = try {
+            Files.newInputStream(Paths.get(URI(url)))
         } catch (failure: NoSuchFileException) {
             HandledFailures.record("upgrade_fetch.copy_local_absent", failure)
-            false
+            return false
+        } catch (failure: IOException) {
+            throw UpgradeFetchFailed("the file could not be read", failure)
         }
+        asset.use { input ->
+            val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
+            var read = input.read(buffer)
+            while (read >= 0) {
+                part.write(buffer, read)
+                read = input.read(buffer)
+            }
+        }
+        return true
     }
 }

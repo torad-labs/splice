@@ -25,7 +25,7 @@ public data class HelperIdentity(val pid: Long, val procStart: String?, val pidD
 /** What a record names the peer as: its registered name, session id and working directory, for a codex peer the
  *  live Codex process that hosts its thread's lifecycle, which the record binds to the helper, and for a stand-in the
  *  other machine the session it stands for runs on. */
-public data class RecordPeer(
+internal data class RecordPeer(
     val name: String,
     val sessionId: String,
     val cwd: String,

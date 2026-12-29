@@ -41,15 +41,17 @@ internal class CodeModeToolSurface(private val log: LogSink) {
         val input = request[CODE_MODE_FIELD_INPUT] as? JsonArray ?: return request
         val leading = (input.firstOrNull() as? JsonObject)
             ?.takeIf { string(it, CODE_MODE_FIELD_TYPE) == TYPE_ADDITIONAL_TOOLS }
-        val prefix = declaration(
-            leading ?: emptyInitialDeclaration(),
-            reachable(clientTools),
-            policy,
-        )
-        val history = if (leading == null) input.toList() else input.drop(1)
-        val rebuilt = listOf(prefix) + history.map { element ->
-            val item = (element as? JsonObject)?.takeIf { string(it, CODE_MODE_FIELD_TYPE) == TYPE_ADDITIONAL_TOOLS }
-            item?.let { historicalDeclaration(it, policy) } ?: element
+        val initial = leading ?: emptyInitialDeclaration()
+        val tools = initial[FIELD_TOOLS] as? JsonArray
+        require(tools != null) { "code mode requires a Responses lite additional_tools array" }
+        val declared = surface(tools, CodeModeToolDefinitions.collect(tools), reachable(clientTools), policy)
+        val rebuilt = buildList(input.size + 1) {
+            add(JsonObject(initial + (FIELD_TOOLS to declared)))
+            for (element in input.subList(if (leading == null) 0 else 1, input.size)) {
+                val item = (element as? JsonObject)
+                    ?.takeIf { string(it, CODE_MODE_FIELD_TYPE) == TYPE_ADDITIONAL_TOOLS }
+                add(item?.let { historicalDeclaration(it, policy) } ?: element)
+            }
         }
         return JsonObject(request + (CODE_MODE_FIELD_INPUT to JsonArray(rebuilt)))
     }
@@ -61,19 +63,20 @@ internal class CodeModeToolSurface(private val log: LogSink) {
         if (members.isNotEmpty() && members.all { unscripted.isDirect(string(it as? JsonObject, "name")) }) {
             return JsonObject(item + (FIELD_TOOLS to namespace.group(tools)))
         }
-        val names = CodeModeToolDefinitions.collect(tools).map { it.codeModeName }.toSet()
-        return declaration(item, reachable(names), policy)
+        val definitions = CodeModeToolDefinitions.collect(tools)
+        val names = definitions.map { it.codeModeName }.toSet()
+        return JsonObject(item + (FIELD_TOOLS to surface(tools, definitions, reachable(names), policy)))
     }
 
-    private fun declaration(
-        item: JsonObject,
+    /** What stands in for [tools], whose collected [definitions] the manual documents where [documented] names them. */
+    private fun surface(
+        tools: JsonArray,
+        definitions: List<CodeModeManual.NestedTool>,
         documented: Set<String>,
         policy: CodeModeToolPolicy,
-    ): JsonObject {
-        val tools = item[FIELD_TOOLS] as? JsonArray
-        require(tools != null) { "code mode requires a Responses lite additional_tools array" }
+    ): JsonArray {
         val messages = CodeModeCatalogMessages(policy.modelMessages)
-        val enabled = CodeModeToolDefinitions.collect(tools).filter {
+        val enabled = definitions.filter {
             it.codeModeName in documented || it.codeModeName == CodeModeToolSearch.FUNCTION_NAME
         }.map { CodeModeManual.withInputBudget(it, policy.inputSchemaMaxBytes) }
         val functions = messages.functions(enabled)
@@ -100,8 +103,7 @@ internal class CodeModeToolSurface(private val log: LogSink) {
             ),
         )
         // Both native handlers stay advertised even when every client tool is deferred or withdrawn.
-        val surface = namespace.group(JsonArray(listOf(exec, CodeModeWaitTool.declaration(messages, log)) + beside))
-        return JsonObject(item + (FIELD_TOOLS to surface))
+        return namespace.group(JsonArray(listOf(exec, CodeModeWaitTool.declaration(messages, log)) + beside))
     }
 
     private fun emptyInitialDeclaration(): JsonObject = buildJsonObject {

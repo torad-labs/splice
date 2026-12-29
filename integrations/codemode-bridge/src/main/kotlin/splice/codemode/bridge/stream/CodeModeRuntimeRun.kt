@@ -1,4 +1,3 @@
-// NEW: holds the current head run's code-mode runtime, opened lazily and closed at head stop.
 package splice.codemode.bridge.stream
 
 import splice.codemode.bridge.CodeModeRuntimes

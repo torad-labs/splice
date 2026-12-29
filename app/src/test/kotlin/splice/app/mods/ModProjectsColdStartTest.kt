@@ -42,17 +42,17 @@ class ModProjectsColdStartTest {
             baseOverride = temp.resolve("state"),
             homeDir = home,
         )
-        writeTrust(home, realProject, trusted = true)
+        writeTrusts(home, listOf(realProject))
 
         val now = AtomicLong(1_000L)
-        val first =
-            ModProjects(
-                statePaths,
-                {},
-                registration = ProjectRegistration(home),
-                home = home,
-                clock = WallClock { now.get() },
-            )
+        fun opened() = ModProjects(
+            statePaths,
+            {},
+            registration = ProjectRegistration(home),
+            home = home,
+            clock = WallClock { now.get() },
+        )
+        val first = opened()
         assertTrue(first.serve(realProject))
         first.recordDesktopServers(realProject, setOf("research"))
 
@@ -63,14 +63,7 @@ class ModProjectsColdStartTest {
         assertEquals("rw-------", perms)
 
         // Fresh ModProjects (simulating daemon restart): unserved, yet still advertises and resolves ownerOf.
-        val restarted =
-            ModProjects(
-                statePaths,
-                {},
-                registration = ProjectRegistration(home),
-                home = home,
-                clock = WallClock { now.get() },
-            )
+        val restarted = opened()
         assertTrue(restarted.active().isEmpty())
         assertFalse(restarted.served(realProject))
         assertEquals(setOf("research"), restarted.rememberedServers(excluding = emptySet()))
@@ -93,14 +86,14 @@ class ModProjectsColdStartTest {
         assertEquals(setOf(realProject), restarted.active())
 
         // Revoking trust immediately hides the remembered server and refuses wake.
-        writeTrust(home, realProject, trusted = false)
+        writeTrusts(home, listOf(realProject), trusted = false)
         assertFalse(restarted.served(realProject))
         assertFalse(restarted.serve(realProject))
         assertTrue(restarted.rememberedServers(excluding = emptySet()).isEmpty())
         assertNull(restarted.ownerOf("research"))
 
         // Restoring trust brings it back; removing `.splice/mods` hides it again.
-        writeTrust(home, realProject, trusted = true)
+        writeTrusts(home, listOf(realProject))
         assertEquals(setOf("research"), restarted.rememberedServers(excluding = emptySet()))
         Files.delete(modsDir)
         assertTrue(restarted.rememberedServers(excluding = emptySet()).isEmpty())
@@ -118,7 +111,7 @@ class ModProjectsColdStartTest {
             baseOverride = temp.resolve("state2"),
             homeDir = home,
         )
-        writeTrust(home, realProject, trusted = true)
+        writeTrusts(home, listOf(realProject))
 
         val projects = ModProjects(statePaths, {}, registration = ProjectRegistration(home), home = home)
         assertTrue(projects.serve(realProject))
@@ -227,14 +220,14 @@ class ModProjectsColdStartTest {
         val realThird = third.toRealPath()
         writeTrusts(home, listOf(realFirst, realSecond, realThird))
 
-        val projects =
-            ModProjects(
-                statePaths,
-                {},
-                registration = ProjectRegistration(home),
-                home = home,
-                reserved = { setOf("alpha") },
-            )
+        fun opened() = ModProjects(
+            statePaths,
+            {},
+            registration = ProjectRegistration(home),
+            home = home,
+            reserved = { setOf("alpha") },
+        )
+        val projects = opened()
         assertTrue(projects.serve(realFirst))
         assertTrue(projects.serve(realSecond))
         assertTrue(projects.serve(realThird))
@@ -244,14 +237,7 @@ class ModProjectsColdStartTest {
         projects.recordDesktopServers(realFirst, setOf("research"))
         projects.recordDesktopServers(realSecond, setOf("research-repo-two"))
 
-        val restarted =
-            ModProjects(
-                statePaths,
-                {},
-                registration = ProjectRegistration(home),
-                home = home,
-                reserved = { setOf("alpha") },
-            )
+        val restarted = opened()
         assertEquals("research", ModProject(realFirst, restarted).key("research"))
         assertEquals("research-repo-two", ModProject(realSecond, restarted).key("research"))
         assertEquals(setOf("research", "research-repo-two"), restarted.rememberedServers(excluding = emptySet()))
@@ -343,18 +329,5 @@ class ModProjectsColdStartTest {
         Files.createDirectories(path)
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
         return path
-    }
-
-    private fun writeTrusts(home: Path, projects: List<Path>) {
-        val body = projects.joinToString(",") { "\"$it\":{\"hasTrustDialogAccepted\":true}" }
-        val file = home.resolve(".claude.json")
-        Files.writeString(file, """{"projects":{$body}}""")
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
-    }
-
-    private fun writeTrust(home: Path, project: Path, trusted: Boolean) {
-        val file = home.resolve(".claude.json")
-        Files.writeString(file, """{"projects":{"$project":{"hasTrustDialogAccepted":$trusted}}}""")
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
     }
 }

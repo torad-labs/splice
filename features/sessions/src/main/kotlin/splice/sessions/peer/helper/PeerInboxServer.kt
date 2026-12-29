@@ -51,7 +51,7 @@ private const val FRAME_END: Byte = 0x0A
 private enum class ConnectionAuth { TOKEN, NONE, BAD }
 
 /** The inbox socket's accept loop, over [server], for the helper whose token is [token]. */
-public class PeerInboxServer(
+internal class PeerInboxServer(
     private val server: ServerSocketChannel,
     private val token: String,
     private val inbox: ConnectionInbox,

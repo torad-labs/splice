@@ -70,14 +70,15 @@ public class RefreshExchange<T>(
     }
 
     /** A CLI may rotate without our lock while the POST is in flight. Adopt its new pair without spending it.
-     *  A failed reread or a changed refresh token alone cannot confirm a refusal of the credential now on file. */
+     *  Only the refused refresh token still on file confirms the refusal: a failed reread, a document that holds no
+     *  tokens, or another refresh token says nothing of the credential there now. */
     private fun confirm(used: RenewalPair<T>, rejection: RefreshOutcome.Rejected): RefreshOutcome {
         val latest = Cancellables.runCatchingCancellable { read() }.getOrElse {
             val detail = SafeFailureText.render(it).take(REFRESH_ERROR_SNIPPET)
             return unconfirmed(rejection, "credential reread failed: $detail")
         }
-        if (latest?.refresh == null || latest.refresh == used.refresh) return rejection
-        return latest.replacing(used.access)
+        if (latest != null && latest.refresh == used.refresh) return rejection
+        return latest?.replacing(used.access)
             ?: unconfirmed(rejection, "the credential file changed during the renewal")
     }
 

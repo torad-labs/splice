@@ -6,9 +6,7 @@ package splice.app.server
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -20,14 +18,7 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.app.Daemon
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import splice.core.util.EnvReader
-import splice.head.awaitListening
-import splice.server.command.ServerCommand
-import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
@@ -36,16 +27,14 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.time.Duration.Companion.milliseconds
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class LocalRuntimeOpenAiModelsDaemonTest {
     private val control = TestPorts.reserve()
     private val listen = TestPorts.reserve()
     private val http = HttpClient.newHttpClient()
-    private lateinit var daemon: Daemon
+    private lateinit var daemon: ServerModeDaemon
     private lateinit var key: String
-    private lateinit var vars: Map<String, String>
 
     /** The model each completion the runtime got named, as the client sent it. */
     private val named = CopyOnWriteArrayList<String>()
@@ -94,28 +83,16 @@ class LocalRuntimeOpenAiModelsDaemonTest {
             label = "Boreal 2 27B"
             context_window = 131072
         """.trimIndent() + "\n"
-        val config = Files.writeString(tmp.resolve("splice.toml"), toml)
-        val state = tmp.resolve("state")
-        daemon = Daemon(
-            topology = TopologyLoader.parse(toml),
-            statePaths = StatePaths(baseOverride = state),
-            log = {},
-            topologyPath = config,
-        )
+        daemon = ServerModeDaemon(tmp, toml, control, listen)
         runBlocking { daemon.start() }
-        awaitListening(control, listen)
-        vars = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$state", "HOME" to "$tmp")
-        val printed = StringBuilder()
-        val made = ServerCommand(TerminalOutput { printed.appendLine(it) }, TerminalOutput { }, EnvReader { vars[it] })
-            .run(listOf("key", "create", "--person", "ola@example.com"))
-        assertEquals(0, made, printed.toString())
-        key = printed.lines().first()
+        key = daemon.command("key", "create", "--person", "ola@example.com")
     }
 
     @AfterAll
     fun tearDown() {
         if (::daemon.isInitialized) runBlocking { daemon.stop() }
         runtime.stop(0)
+        http.close()
     }
 
     private fun request(path: String, body: String? = null): HttpRequest {
@@ -129,19 +106,7 @@ class LocalRuntimeOpenAiModelsDaemonTest {
     }
 
     /** The route's models list once the daemon's door is open and its catalog holds the runtime's model. */
-    private fun listed(): JsonObject = runBlocking {
-        withTimeout(10_000) {
-            var listed: JsonObject? = null
-            while (listed == null) {
-                val answer = http.send(request("models"), HttpResponse.BodyHandlers.ofString())
-                listed = answer.body().takeIf { answer.statusCode() == 200 }
-                    ?.let { Json.parseToJsonElement(it).jsonObject }
-                    ?.takeIf { it.getValue("data").jsonArray.isNotEmpty() }
-                if (listed == null) delay(50.milliseconds)
-            }
-            checkNotNull(listed)
-        }
-    }
+    private fun listed(): JsonObject = runBlocking { ServerModeHttp.awaitModels(http, request("models")) }
 
     @Test
     fun `the declared model is listed, not the file the runtime lists, and a completion on it reaches the runtime`() {

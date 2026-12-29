@@ -56,35 +56,13 @@ class DaemonTest {
     private val controlPort = TestPorts.reserve()
     private val headPort = TestPorts.reserve()
 
-    private fun topologyToml() = """
-        [daemon]
-        control_port = $controlPort
-
-        [providers.codex]
-        dialect = "openai-responses"
-        base_url = "${mock.baseUrl}"
-        auth = { kind = "chatgpt-oauth", file = "AUTHFILE" }
-        quirks = { store = false, account_id_header = true, cache_key = "first-message-hash", summary_field = true, zstd_request_body = true }
-
-        [[providers.codex.models]]
-        id = "gpt-5.6-sol"
-        label = "Sol"
-        context_window = 272000
-
-        [heads.claudex]
-        provider = "codex"
-        port = $headPort
-        discovery_prefix = "claude-codex--"
-        pinned_model = "gpt-5.6-sol"
-    """.trimIndent()
-
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
         val authFile = tmp.resolve("auth.json")
         Files.writeString(authFile, """{"tokens":{"access_token":"tok-1","account_id":"acct-1","refresh_token":"r"}}""")
         statePaths = StatePaths(baseOverride = tmp.resolve("state"))
         key = MgmtKey(statePaths).get()
-        val topology = TopologyLoader.parse(topologyToml().replace("AUTHFILE", authFile.toString().replace("\\", "/")))
+        val topology = TopologyLoader.parse(CodexDaemonToml.of(controlPort, headPort, mock.baseUrl, authFile))
         daemon = Daemon(
             topology = topology,
             statePaths = statePaths,

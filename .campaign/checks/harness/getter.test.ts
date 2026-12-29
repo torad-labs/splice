@@ -4,7 +4,8 @@
 // launcher's), with Claude Code's tool-use summaries on, and the first user message in its input. Its final result
 // goes into the first user message of that request and of every later one, byte for byte. Its own requests name the
 // session they work for and are never gathered for. It fails open, and it is not called, with the reason recorded,
-// when the session's folder cannot be found or the head has no login for the fast model.
+// when the session's folder cannot be found. A head with no login at all answers no turn: the person is told why, and
+// nothing is gathered.
 // (docs/specs/harness.md, decisions 2, 5, 6, 9 and 10.)
 
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -229,15 +230,15 @@ describe("getter-runs", () => {
     expect(line).not.toBeNull();
   });
 
-  test("a head with no login for its fast model is not gathered for, and the reason is recorded", async () => {
-    const from = s.logTail(Number.MAX_SAFE_INTEGER).length;
+  test("a head with no login for its fast model is not gathered for, and the person is told why", async () => {
     const typed = "Add a --json flag to the version command.";
-    const { session } = await opened(cirrus, typed);
-    // the turn itself is whatever it is today on a head with no login; only the gatherer is in question here
+    const { session, sent } = await opened(cirrus, typed);
+    // it has no login at all, so the turn itself cannot run: the answer says why and what sets it right
+    expect(sent.status).toBe(400);
+    expect(sent.body).toContain("cirrus cannot answer: it has no API key");
+    expect(sent.body).toContain("splice key set CIRRUS_UPSTREAM_KEY --stdin");
     await Bun.sleep(2000);
     expect(fake.of(typed).length).toBe(0);
-    let line: string | null = null;
-    await until("a record of why it was not called", async () => (line = await recorded(s, { key: "cirrus", session, reason: /login|sign|key/i, from })) !== null);
-    expect(line).not.toBeNull();
+    expect(cirrusUp.of(session).length).toBe(0);
   });
 });

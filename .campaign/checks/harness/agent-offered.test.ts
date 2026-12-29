@@ -3,12 +3,12 @@
 // `when.models`; `turn` does not apply), the tool goes after the client's tools as the same bytes every time, and the
 // client's tools and system text are not changed. A request without tools, one of a thread or mode or model the rule
 // leaves out, one on a head the capability is not on for, and every request of a capability with `call = "rule"`
-// are not offered it. A declaration that names the call wrongly is a config finding.
+// are not offered it. A declaration that names the call wrongly is a config finding that turns its capability off.
 // (docs/specs/harness.md, decisions 1, 2 and 12.)
 
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
+import { capabilitiesListed, expectTold } from "../server/lib/off.ts";
 import { type Launched, launch } from "../speed/lib/session.ts";
 import { ADVISOR, AgentProvider, agentCapability } from "./lib/agent.ts";
 import { IDLE, KEYS, type Message, PRINT, type SendOptions, type SeenTurn, Worker, capability, first, head, opening, second, send } from "./lib/capability.ts";
@@ -151,10 +151,12 @@ describe("agent-call-offered", () => {
 });
 
 describe("agent-call-offered: config", () => {
-  test("a call declared wrongly stops the daemon from starting, every finding at once, and a right one is not among them", async () => {
-    const at = { url: "http://127.0.0.1:9/work" };
-    const s2 = await Splice.create(
-      head({ key: "astra", command: "claude-astra", port: await freePort(), url: "http://127.0.0.1:9" }) +
+  test("a call declared wrongly is off and every finding is said at once, while the right ones run", async () => {
+    const provider = new AgentProvider("the provider").start();
+    const worker = new Worker().start();
+    const at = { url: worker.url };
+    const s2 = await Splice.boot(
+      head({ key: "astra", command: "claude-astra", port: await freePort(), url: provider.url }) +
         mockHead({ key: "chatty", command: "claude-chatty", port: await freePort(), url: "http://127.0.0.1:9", model: "chat-large" }) +
         agentCapability("well-agent", { heads: ["astra"], ...at, when: '{ thread = "main" }' }) +
         agentCapability("well-both", { heads: ["astra"], ...at, call: "both", extra: 'place = "first-user-message"\nmay = "add"' }) +
@@ -167,18 +169,25 @@ describe("agent-call-offered: config", () => {
       KEYS,
     );
     try {
-      await expect(s2.start()).rejects.toThrow();
-      const lines = readFileSync(s2.log, "utf8").split("\n");
-      const finding = (name: string, says: RegExp) => lines.some((line) => line.includes(name) && says.test(line));
-      expect(finding("agent-toolless", /\btool\b/), "agent with no tool names `tool`").toBe(true);
-      expect(finding("both-toolless", /\btool\b/), "both with no tool names `tool`").toBe(true);
-      expect(finding("rule-tooled", /\btool\b/), 'a tool with call = "rule" names `tool`').toBe(true);
-      expect(finding("agent-placed", /\bplace\b/), 'place with call = "agent" names `place`').toBe(true);
-      expect(finding("agent-turned", /\bturn\b/), 'when.turn with call = "agent" names `turn`').toBe(true);
-      expect(finding("agent-chat", /dialect|chatty/), "an agent call on an openai-chat head names the dialect or the head").toBe(true);
-      expect(lines.some((line) => line.includes("well-agent") || line.includes("well-both"))).toBe(false);
+      const places = expectTold(
+        s2,
+        ["agent-toolless", "tool"],
+        ["both-toolless", "tool"],
+        ["rule-tooled", "tool"],
+        ["agent-placed", "place"],
+        ["agent-turned", "turn"],
+        ["agent-chat", "dialect"],
+      );
+      expect([...places["the daemon log"]!, ...places["splice check-config"]!].filter((line) => line.includes("well-agent") || line.includes("well-both")), "no finding names them").toEqual([]);
+      expect(capabilitiesListed(s2)).toEqual(["well-agent", "well-both"]);
+      // of those left, only well-both runs by rule: a wrong one with call = "rule" or "both" would be asked beside it
+      const { session, sent } = await first(await launch(s2, "claude-astra"), "Plan the move of the retry ladder.");
+      expect(sent.status).toBe(200);
+      expect(worker.of(session).map((x) => x.body.capability)).toEqual(["well-both"]);
     } finally {
       await s2.dispose();
+      provider.stop();
+      worker.stop();
     }
   }, 120_000);
 });

@@ -201,10 +201,9 @@ public class InflightGate(
                 return@suspendCancellableCoroutine
             }
             cont.invokeOnCancellation {
-                // A queued (un-admitted) waiter just leaves the queue. An ADMITTED waiter's
-                // inflight increment is compensated by the tryResume path in release() — the
-                // admission and the hand-off race is decided there, never here (both sides run
-                // under [lock]/tryResume atomicity, so exactly one compensator fires).
+                // A waiter still queued just leaves the queue. One a drain already took is resumed with
+                // the handler that returns an undelivered permit (GateResumptions), so its permit is
+                // never given back here.
                 synchronized(lock) {
                     if (!waiter.resumed && queue.remove(waiter)) traffic.cancelQueued()
                     observations.record()
@@ -257,12 +256,6 @@ public class InflightGate(
         if (borrowed != null) borrowed.release() else returnPermit {}
     }
 
-    /** Returning a client handle may free a source loan without freeing the reader's counted permit. */
-    private fun sourceAvailable() {
-        val toResume = synchronized(lock) { drainAdmissibleLocked().also { observations.record() } }
-        GateResumptions.resume(toResume, this)
-    }
-
     private inline fun returnPermit(locked: () -> Unit) {
         val toResume = synchronized(lock) {
             locked()
@@ -292,12 +285,6 @@ public class InflightGate(
             if (borrowed == null && !capacity.admits(inflight, limit)) continue
             iterator.remove()
             next.borrowed = borrowed
-            // DR-149: the `if (!next.resumed)` guard here was tautological — `resumed` is only ever
-            // set on the admittedNow path, which never queues, or by a prior drain, which already
-            // removed the waiter, so a QUEUED waiter always has it false. Worse, had it ever been
-            // true the else silently dropped the waiter from the queue without resuming it, and
-            // that request would hang forever. The flag itself stays: the cancellation hook reads
-            // it to decide whether a waiter still owns a queue slot.
             next.resumed = true
             if (borrowed == null) inflight += 1
             admitted.add(next)
@@ -430,7 +417,8 @@ public class InflightGate(
                 gate.release(root, yielded = yielded)
                 root.state.drainOnRelease()
             } else {
-                gate.sourceAvailable()
+                // A returned client handle may free a source loan while its reader keeps the counted permit.
+                gate.sampleObservations()
             }
         }
 

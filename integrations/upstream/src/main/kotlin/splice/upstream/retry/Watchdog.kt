@@ -188,12 +188,10 @@ public class TurnWatchdog(
         firedRef.get()?.let { if (it is WatchdogFired.Idle) firedRef.compareAndSet(it, null) }
     }
 
-    /** Paced to the TIGHTER idle tier. All three idle tiers are sampled by the same poller, and a
-     *  cap shorter than streamIdle/3 (a test rig, or an operator wanting a fast pre-output verdict)
-     *  would otherwise be sampled too late to matter — the rule [launchTotalCap] already applies
-     *  against totalCap. Production (180s/300s, and the armed 20s stall tier) still lands on the 15s
-     *  ceiling; a stall tier below ~45s is what pulls the cadence down, which is exactly the tier
-     *  whose whole purpose is to fire sooner than the others. */
+    /** A third of the TIGHTEST of the three idle tiers and the operator's stream deadline: one poller samples
+     *  all four, and one paced to a longer tier would sample a shorter one too late to matter. The 180 s
+     *  and 300 s tiers land on the 15 s ceiling; one below 45 s pulls the cadence down, so a 20 s stall
+     *  tier is sampled every 6.7 s. */
     public fun pollInterval(): Duration {
         val tighter = minOf(budget.streamIdle, budget.firstByteTimeout, budget.stallReanchor, budget.streamDeadline)
             .inWholeMilliseconds / IDLE_DIVISOR

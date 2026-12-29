@@ -1,6 +1,6 @@
-// The hold a refusal put on a head's own login is kept in a file, which the head reads as it starts. A file that is
-// there and cannot be read must be said once: the login then takes turns its provider may refuse again, and nothing
-// else tells the operator why. The head serves either way.
+// What a refusal left on a head's login is kept in files, its own hold in one and its provider's word on its limits in
+// another, which the head reads back after a restart. A file that is there and cannot be read must be said: the login
+// then takes turns its provider may refuse again, and nothing else tells the operator why. The head serves either way.
 package splice.upstream.transport
 
 import com.sun.net.httpserver.HttpServer
@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.auth.CredentialKey
 import splice.core.util.LogSink
 import splice.upstream.failure.Replies
 import splice.upstream.retry.FileProviderHoldStore
@@ -34,6 +35,20 @@ class UnreadableLoginHoldTest {
         assertEquals(1, said.size, "$said")
         assertTrue(said.single().startsWith("[login-hold] ignoring an unreadable hold"), said.single())
         assertFalse("hold-login" in said.single(), "the log never names the file: ${said.single()}")
+    }
+
+    @Test
+    fun `a kept provider hold the head cannot reach is said when its credential sends`(@TempDir dir: Path) {
+        val key = checkNotNull(CredentialKey.fromHeaders(mapOf("x-api-key" to "k")))
+        val name = "hold-$key.json"
+        Files.createSymbolicLink(dir.resolve(name), Path.of(name))
+
+        val said = saidWhileServing(dir)
+
+        // The head reads the file when it lists its credentials, and again if it forgot this idle one before the send.
+        assertEquals(1, said.toSet().size, "$said")
+        assertTrue(said.first().startsWith("[provider-hold] ignoring unreadable hold"), said.first())
+        assertFalse(key in said.first(), "the log never names the credential: ${said.first()}")
     }
 
     /** What a head over the holds in [dir] logs while it starts and answers one turn. */

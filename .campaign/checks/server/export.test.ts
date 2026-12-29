@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { cliAsync } from "./lib/handover.ts";
 import { json, until } from "./lib/harness.ts";
 import { S3 } from "./lib/s3.ts";
 import { Server } from "./lib/server.ts";
@@ -118,7 +119,8 @@ every = "3s"
     const dee = srv.mint("dee@example.com");
     for (let i = 0; i < 2; i++) expect((await srv.turn(dee.key)).status).toBe(200);
     await until("2 rows", () => count(srv) >= 2, 20_000);
-    expect(srv.cli(["server", "usage", "export", "--now"]).code).toBe(0);
+    // the bucket is served by this process, so the export must not block it
+    expect((await cliAsync(srv.s, ["server", "usage", "export", "--now"])).code).toBe(0);
     expect(s3.refused).toEqual([]);
     const objects = s3.texts("gateway/");
     const keys = Object.keys(objects);

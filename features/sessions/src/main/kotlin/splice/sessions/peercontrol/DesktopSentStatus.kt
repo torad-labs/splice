@@ -51,16 +51,17 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
         seq > mail.readCursor(peer) && parts.desktopDelivery?.confirmedAt(peer, id, sender) == null
 
     /** Whether the `delivered` receipt is for a message before this send, which the chat's journal does not hold. An
-     *  acknowledgment since the send is its own. A receipt can come late, so its time counts only once the journal has
-     *  rolled past the send: until then the send's own message is still on its way there. */
+     *  acknowledgment since the send is its own. A receipt can come late, so while the journal reaches back to the send,
+     *  whose own message is then still on its way there, it proves nothing. Once the journal has rolled past the send,
+     *  or was purged and holds nothing, the receipt's time decides. */
     private fun fromEarlier(mail: PeerMail, peer: String, sender: String, record: JsonObject): Boolean {
         val id = JsonScalars.str(record, "msgId").orEmpty()
         if (acknowledgedAt(mail.acknowledged(peer), id, null, sender, record) != null) return false
         val sentAt = JsonScalars.long(record, "at") ?: 0L
-        val oldest = mail.inbox(peer, 0L, 1, inboxKinds).items.singleOrNull()
-        val rolled = (JsonScalars.long(oldest, "at") ?: 0L) > sentAt
+        val oldestAt = JsonScalars.long(mail.inbox(peer, 0L, 1, inboxKinds).items.singleOrNull(), "at")
+        val reachesBack = oldestAt != null && oldestAt <= sentAt
         val receiptAt = JsonScalars.long(record["receipt"] as? JsonObject, "at") ?: 0L
-        return !rolled || receiptAt < sentAt
+        return reachesBack || receiptAt < sentAt
     }
 
     /** The chat got the message when its command started, or when the chat acknowledged it: the receipt says which. */

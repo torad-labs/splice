@@ -55,6 +55,8 @@ private const val PID_LOAD = 0.75f
 public class DarwinPs(
     /** Whether this host is macOS. Elsewhere every read answers null and no ps runs. */
     public val here: Boolean = System.getProperty("os.name").orEmpty().startsWith("Mac"),
+    /** The ps every read runs. A test passes a program of its own, to choose what happens to a process between reads. */
+    private val program: String = PS,
 ) {
     private val starts = ByBirth<String>()
     private val environs = ByBirth<ByteArray>()
@@ -103,7 +105,7 @@ public class DarwinPs(
      *  output is drained concurrently with the wait, so an environment longer than the pipe holds cannot stall it. */
     private fun ps(arguments: List<String>): String? = try {
         val request = ProcessRequest(
-            listOf(PS) + arguments,
+            listOf(program) + arguments,
             PS_TIMEOUT_MS,
             context = ProcessContext(environment = mapOf("LC_ALL" to "C", "TZ" to "UTC")),
         )

@@ -75,7 +75,7 @@ class CommandOwnCallsDaemonTest {
         } finally {
             restarted.stop()
         }
-        val own = listOf("title-claude-grok", "agent-claude-grok", "title-acme", "agent-acme", "resumed-claude-grok", "resumed-acme")
+        val own = listOf("claude-grok", "acme").flatMap { listOf("title-$it", "agent-$it", "resumed-$it") }
         assertEquals(own.associateWith { "grok-mini" }, own.associateWith(xai::ran))
         assertEquals(emptyList<String>(), own.filter { anthropic.ran(it) != null })
         assertEquals("claude-haiku-5-5", anthropic.ran("plain"))

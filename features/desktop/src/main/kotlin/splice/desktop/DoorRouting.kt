@@ -75,9 +75,7 @@ internal class DoorRouting {
         val base = ModelTierSuffix.strip(ask.model)
         val tier = tiers.tierOf(base) ?: return null
         val native = tiers.modelOf(base)
-        val own = ask.launched != null &&
-            (ask.subagent || ask.autoModeReview || (tier == SMALL_TIER && ask.toolless))
-        if (own) return heldProvider(lineup, ask)?.let { onHeld(lineup, it, native, tier) }
+        if (ownCall(ask, tier)) return heldProvider(lineup, ask)?.let { onHeld(lineup, it, native, tier) }
         val picked = named && !ask.probe
         // A named model of Anthropic's a provider serves exactly runs there, as it always did. A bare Claude id no
         // provider serves is refused by name (Nov 17). Claude Code's own tier alias (`anthropic.<model>`) and its
@@ -91,6 +89,10 @@ internal class DoorRouting {
         val decided = Tier(tier, native, default, picked)
         return routeOf(lineup, ask, decided, exact, heldProvider(lineup, ask))
     }
+
+    /** Whether [ask] is one of a launched session's own calls, which stay on its provider. */
+    private fun ownCall(ask: DoorAsk, tier: String): Boolean =
+        ask.launched != null && (ask.subagent || ask.autoModeReview || (tier == SMALL_TIER && ask.toolless))
 
     /** Where [decided] runs: the exact model a provider serves, nothing for a bare Claude id no provider serves, the
      *  session's provider for its own tier alias or auto-mode review, else the default. */

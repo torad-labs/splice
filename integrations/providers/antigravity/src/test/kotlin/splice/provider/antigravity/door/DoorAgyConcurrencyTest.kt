@@ -163,8 +163,7 @@ class DoorAgyConcurrencyTest {
                 val items = Json.parseToJsonElement(content).jsonObject.getValue("result").jsonObject
                     .getValue("content").jsonArray.map { it.jsonObject }
                 val texts = items.mapNotNull { it["text"]?.jsonPrimitive?.content }
-                assertEquals("second", texts.first())
-                assertEquals(listOf("switch currency"), texts.drop(2))
+                assertEquals(listOf("second"), texts)
                 assertEquals("SU1BR0U=", items.last().getValue("data").jsonPrimitive.content)
             }
         }
@@ -444,7 +443,7 @@ class DoorAgyConcurrencyTest {
     }
 
     @Test
-    fun `a message sent while agy works reaches it with the tool result it waits on`() = runBlocking {
+    fun `Replay and a repeated callback deliver each correction once as a user step outside tool output`() = runBlocking {
         val request = Json.parseToJsonElement(
             """{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"first","content":"one"},""" +
                 """{"type":"tool_result","tool_use_id":"second","content":"$142.50"},""" +
@@ -474,16 +473,33 @@ class DoorAgyConcurrencyTest {
             repeat(2) { assertTrue(restart.begin(asked.copy(id = "retry-$it"))?.isError == true) }
             restart.finish(answer)
             assertEquals(second.content, restart.begin(asked.copy(id = "known"))?.content)
-            assertEquals(1, bridge.supplyResults(mailbox, restart.withMessages(answer)))
-            restart.markMessagesSupplied()
-            assertEquals(answer, restart.withMessages(answer))
+            assertTrue(bridge.offerToDesktop(mailbox, asked.id))
+            bridge.armOpeningContext("Current workspace")
+            repeat(2) { bridge.deliverResults(mailbox, ask.copy(trailingToolResults = answer), restart) }
+            assertEquals(emptyList<String>(), restart.pendingUsers())
             val said = Json.parseToJsonElement(withTimeout(WAIT_MS) { call.await() }).jsonObject
                 .getValue("result").jsonObject.getValue("content").jsonArray
                 .map { it.jsonObject.getValue("text").jsonPrimitive.content }
-            assertEquals("$142.50", said.first())
-            assertTrue("check AMD too" in said)
-            assertEquals("and report in euros", said.last())
+            assertEquals(listOf("$142.50"), said)
+            val steps = invocation(client, bridge).getValue("injectSteps").jsonArray
+            assertTrue(steps.first().jsonObject.getValue("systemMessage").toString().contains("Current workspace"))
+            assertEquals(
+                listOf("and report in euros", "check AMD too"),
+                steps.drop(1).map { it.jsonObject.getValue("userMessage").jsonPrimitive.content },
+            )
+            assertTrue(invocation(client, bridge).isEmpty())
         }
+    }
+
+    private fun invocation(client: HttpClient, bridge: DoorToolBridge): JsonObject {
+        val spec = bridge.acpServerSpec()
+        val url = spec.getValue("url").jsonPrimitive.content.substringBeforeLast('/') + "/" + DOOR_HOOK_SERVER
+        val auth = spec.getValue("headers").jsonArray.first().jsonObject.getValue("value").jsonPrimitive.content
+        val request = HttpRequest.newBuilder(URI.create(url)).header("Authorization", auth)
+            .POST(HttpRequest.BodyPublishers.ofString("{}")).build()
+        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, response.statusCode())
+        return Json.parseToJsonElement(response.body()).jsonObject
     }
 
     private fun textResult(id: String, text: String) =

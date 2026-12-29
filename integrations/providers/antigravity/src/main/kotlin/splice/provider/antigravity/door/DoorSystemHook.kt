@@ -41,7 +41,7 @@ internal class DoorSystemHook {
         SecureFile.writeAtomic0600(agents.resolve(DOOR_HOOKS_FILE), JsonWire.string(hooks).toByteArray(Charsets.UTF_8))
     }
 
-    fun payload(system: String?, history: String? = null): String {
+    fun payload(system: String?, history: String? = null, users: List<String> = emptyList()): String {
         val slices = DoorPageSlices()
         val sections = buildList {
             system?.takeIf { it.isNotBlank() }?.let {
@@ -51,7 +51,7 @@ internal class DoorSystemHook {
                 add(DOOR_HOOK_HISTORY_TITLE to slices.splitUtf8(it, DOOR_HOOK_STEP_UTF8_BYTES))
             }
         }
-        if (sections.isEmpty()) return "{}"
+        if (sections.isEmpty() && users.isEmpty()) return "{}"
         val body = buildJsonObject {
             putJsonArray("injectSteps") {
                 for ((title, parts) in sections) {
@@ -68,6 +68,11 @@ internal class DoorSystemHook {
                                 }
                             },
                         )
+                    }
+                }
+                for (message in users) {
+                    for (part in slices.splitUtf8(message, DOOR_HOOK_STEP_UTF8_BYTES)) {
+                        add(buildJsonObject { put("userMessage", part) })
                     }
                 }
             }

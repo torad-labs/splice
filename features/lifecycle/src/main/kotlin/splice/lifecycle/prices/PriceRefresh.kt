@@ -27,6 +27,7 @@ import splice.http.HttpClients
 import splice.lifecycle.SafeOverrideUrl
 import splice.storage.io.SecureFile
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection.HTTP_OK
 import java.net.URI
 import java.net.http.HttpClient
@@ -35,9 +36,11 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The host the table is fetched from, as `splice status` and the docs name it. */
 public const val PRICE_REFRESH_HOST: String = "raw.githubusercontent.com"
@@ -89,8 +92,8 @@ public class PriceRefresh(
      *  table in this build. Never throws: a copy that cannot be read leaves the build's table in use. */
     public fun seed() {
         if (!Files.isRegularFile(copy)) return
-        val text = Cancellables.runCatchingCancellable { Files.readString(copy) }
-            .onFailure { log("[prices] the kept copy could not be read: ${LogSafe.str(SafeFailureText.render(it))}\n") }
+        val text = Cancellables.runCatchingCancellable { Files.newInputStream(copy).use { BoundedTable().read(it) } }
+            .onFailure { log("[prices] the kept copy is left aside: ${LogSafe.str(SafeFailureText.render(it))}\n") }
             .getOrNull() ?: return
         when (val read = PublishedRates.take(text)) {
             is RateRefresh.Taken -> if (PublishedRates.refreshed()) {
@@ -156,7 +159,6 @@ internal class HttpPriceFetch(
 
     override fun text(): String {
         val target = resolvedUri()
-        val host = target.host ?: PRICE_REFRESH_HOST
         val request = HttpRequest.newBuilder(target)
             .timeout(answer)
             .header("User-Agent", "splice/$GATEWAY_VERSION")
@@ -170,11 +172,30 @@ internal class HttpPriceFetch(
         }
         return response.body().use { body ->
             val status = response.statusCode()
-            if (status != HTTP_OK) throw IOException("$host answered $status")
-            val bytes = body.readNBytes(MAX_TABLE_BYTES + 1)
-            val over = bytes.size > MAX_TABLE_BYTES
-            if (over) throw IOException("$host sent more than $MAX_TABLE_BYTES bytes")
-            String(bytes, Charsets.UTF_8)
+            if (status != HTTP_OK) throw IOException("${target.host} answered $status")
+            readInTime(body, target.host)
         }
+    }
+
+    /** The request's own timeout ends with the headers, so the body gets as long again: a host that goes silent part
+     *  way has its stream closed under the read. */
+    private fun readInTime(body: InputStream, host: String): String {
+        val late = AtomicBoolean()
+        CompletableFuture.delayedExecutor(answer.toMillis(), TimeUnit.MILLISECONDS).execute {
+            late.set(true)
+            body.close()
+        }
+        val read = Cancellables.runCatchingCancellable { BoundedTable().read(body) }
+        if (late.get()) throw IOException("$host did not finish its answer in ${answer.toSeconds()} s")
+        return read.getOrThrow()
+    }
+}
+
+/** A price table's text, wherever it comes from, refused past [MAX_TABLE_BYTES] before it is held in memory. */
+private class BoundedTable {
+    fun read(from: InputStream): String {
+        val bytes = from.readNBytes(MAX_TABLE_BYTES + 1)
+        if (bytes.size > MAX_TABLE_BYTES) throw IOException("the table is over $MAX_TABLE_BYTES bytes")
+        return String(bytes, Charsets.UTF_8)
     }
 }

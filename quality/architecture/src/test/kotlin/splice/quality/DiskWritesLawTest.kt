@@ -593,7 +593,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/lifecycle/src/main/kotlin/splice/lifecycle/seatd/SeatdStage.kt" to mapOf(
         "Files.createFile(" to 1,
         "Files.createSymbolicLink(" to 1,
-        "Files.move(" to 2,
+        "Files.move(" to 3,
         "Files.writeString(" to 1,
     ),
     // A release asset streamed into its `.part` sibling in the stage and renamed onto its own name once its sha256

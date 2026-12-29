@@ -135,19 +135,22 @@ public class TurnWatchdog(
     private var progressedAt = startedAt
 
     // Failure-handling slice 5: a turn held for its cause to lift makes no progress and spends none of its cap.
-    private val holding = AtomicBoolean(false)
+    // Guarded by [progressLock], as the cap's verdict is, so a hold begins before that verdict or after it.
+    private var holding = false
 
     @Volatile private var wallAtMs: Long = Long.MAX_VALUE
 
     /** The turn holds for its cause to lift: its cap waits until [holdEnded]. */
     public fun holdStarted() {
-        holding.set(true)
+        synchronized(progressLock) { holding = true }
     }
 
     /** The hold ended: the cap counts again from now. */
     public fun holdEnded() {
-        synchronized(progressLock) { progressedAt = maxOf(progressedAt, clock()) }
-        holding.set(false)
+        synchronized(progressLock) {
+            progressedAt = maxOf(progressedAt, clock())
+            holding = false
+        }
     }
 
     /** The session's wall falls at [atMs] on this watchdog's clock, less the margin: a live path is held no later. */
@@ -251,9 +254,7 @@ public class TurnWatchdog(
                 // pollInterval() is coerced to 250ms..15s, so inWholeMilliseconds is the exact value
                 // delay(Duration) would have used (its <1ms coerceAtLeast(1) rounding is unreachable here).
                 if (!ticker.awaitTick(pollInterval().inWholeMilliseconds)) return@launch
-                val idle = slot.idleForMs()
                 val seen = clientFrame()
-                val idleLimit = budget.idleLimit(seen).inWholeMilliseconds
                 // #791: the operator's deadline counts the model's silence since its last protocol progress, which a
                 // keepalive or a ping never renews, and no live path holds it off.
                 val silent = synchronized(progressLock) { clock() - progressedAt }
@@ -269,16 +270,9 @@ public class TurnWatchdog(
                     target.cancel()
                     return@launch
                 }
-                if (idle >= idleLimit) {
-                    // Idle is a probe, never an error (Oct 12): every tier asks the path first, the
-                    // stall re-anchor tier included. A model thinking in silence on a live path is held; only a path that
-                    // cannot answer is reaped, and on the stall tier that reap is the re-anchor that resumes it.
-                    val pingAgo = path.pingAgoMs()
-                    if (path.agrees(pingAgo, probeDispatcher)) {
-                        hold(idle, idleLimit, pingAgo, seen, path.evidence)
-                        continue
-                    }
-                    firedRef.compareAndSet(null, WatchdogFired.Idle(idle, seen, idleLimit))
+                val dead = deadSilence(slot, clientFrame, path)
+                if (dead != null) {
+                    firedRef.compareAndSet(null, dead)
                     target.cancel()
                     return@launch
                 }
@@ -286,8 +280,39 @@ public class TurnWatchdog(
         }.also { poller -> val _ = poller.invokeOnCompletion { roundPath.compareAndSet(path, null) } }
     }
 
+    /** The verdict on a round silent past its tier on a path that cannot answer; null for any other round.
+     *
+     *  Idle is a probe, never an error (Oct 12): every tier asks the path first, the stall re-anchor tier included. A
+     *  model thinking in silence on a live path is held; only a path that cannot answer is reaped, and on the stall
+     *  tier that reap is the re-anchor that resumes it. Asking suspends, for as long as a connect takes, and the round
+     *  goes on meanwhile: the verdict is on the silence as it stands once the path has answered, never on the one that
+     *  made this poll ask. */
+    private suspend fun deadSilence(
+        slot: InflightGate.Slot,
+        clientFrame: ClientFrameEmitted,
+        path: PathLiveness,
+    ): WatchdogFired.Idle? {
+        val asked = silencePastTier(slot, clientFrame) ?: return null
+        val pingAgo = path.pingAgoMs()
+        if (path.agrees(pingAgo, probeDispatcher)) {
+            hold(asked, pingAgo, path.evidence)
+            return null
+        }
+        return silencePastTier(slot, clientFrame).takeIf { roundPath.get() === path }
+    }
+
+    /** The round's silence against the tier its client frame selects, or null while it is inside that tier. The frame
+     *  is read first: one that lands between the two reads came with bytes that ended the silence. */
+    private fun silencePastTier(slot: InflightGate.Slot, clientFrame: ClientFrameEmitted): WatchdogFired.Idle? {
+        val seen = clientFrame()
+        val limitMs = budget.idleLimit(seen).inWholeMilliseconds
+        val idleMs = slot.idleForMs()
+        return if (idleMs >= limitMs) WatchdogFired.Idle(idleMs, seen, limitMs) else null
+    }
+
     /** Record the hold once and say so once; every later poll that holds is the same fact. */
-    private fun hold(idleMs: Long, limitMs: Long, pingAgoMs: Long, seen: Boolean, evidence: PathEvidence) {
+    private fun hold(silence: WatchdogFired.Idle, pingAgoMs: Long, evidence: PathEvidence) {
+        val (idleMs, seen, limitMs) = silence
         if (!heldRef.compareAndSet(null, WatchdogHeld(idleMs, limitMs, pingAgoMs, seen, evidence))) return
         // The tier is NAMED, not assumed, for the reason the file header gives about the pre-output
         // cap: a mid-output hold on the armed stall tier is a different machine from one on
@@ -358,7 +383,6 @@ public class TurnWatchdog(
         }
 
     private suspend fun totalCapExpired(): Boolean {
-        if (holding.get()) return false
         val atWall = clock() >= wallAtMs
         val due = atWall || (progressLapsed && !capHolds())
         return due && progressExpired(atWall)
@@ -366,13 +390,15 @@ public class TurnWatchdog(
 
     private val progressLapsed: Boolean
         get() = synchronized(progressLock) {
-            !holding.get() && clock() - progressedAt >= budget.totalCap.inWholeMilliseconds
+            !holding && clock() - progressedAt >= budget.totalCap.inWholeMilliseconds
         }
 
-    /** Renewal and expiry share a lock: an observed event cannot race a stale clock sample. */
+    /** Renewal, a hold's start and expiry share a lock: neither an observed event nor a hold that began while the path
+     *  was asked can race a stale sample. A held turn is ended by its hold, which keeps the wall itself. */
     private fun progressExpired(atWall: Boolean): Boolean = synchronized(progressLock) {
         val now = clock()
         val idle = now - progressedAt
+        if (holding) return@synchronized false
         if (!atWall && idle < budget.totalCap.inWholeMilliseconds) return@synchronized false
         val cap = WatchdogFired.TotalCap(now - startedAt).also {
             it.idleMs = idle

@@ -176,7 +176,6 @@ class RetryReasonDeliveryTest {
 
     private suspend fun messages(
         scenario: String,
-        upstream: UpstreamClient = UpstreamClient(totalTimeoutMs = 30_000),
         baseUrl: String? = null,
         expectedStatus: Int? = null,
         laterTurn: Boolean = false,
@@ -197,7 +196,7 @@ class RetryReasonDeliveryTest {
         val head = HeadServer(
             provider = provider,
             listenPort = 0,
-            deps = headDeps(tmp, upstream = upstream),
+            deps = headDeps(tmp, upstream = UpstreamClient(totalTimeoutMs = 30_000)),
         )
         val client = HttpClient(CIO) { engine { requestTimeout = 0 } }
         try {

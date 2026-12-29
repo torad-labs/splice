@@ -80,10 +80,16 @@ internal class McpWorker(
     /** Whether an entry of [type] is spoken to over [wire]: one that names no type is, by what else it names. */
     private fun speaks(type: String?, wire: String): Boolean = type == null || type == wire
 
-    private fun uri(url: String): URI = try {
-        URI(url)
-    } catch (failure: URISyntaxException) {
-        throw McpWireFailure("its url is not a URL", failure)
+    private fun uri(url: String): URI {
+        val uri = try {
+            URI(url)
+        } catch (failure: URISyntaxException) {
+            throw McpWireFailure("its url is not a URL", failure)
+        }
+        if (uri.scheme?.lowercase() !in HTTP_SCHEMES || uri.host == null) {
+            throw McpWireFailure("its url is not an http or https address")
+        }
+        return uri
     }
 
     private fun strings(element: JsonElement?): List<String> =
@@ -93,6 +99,8 @@ internal class McpWorker(
         .mapNotNull { (name, value) -> (value as? JsonPrimitive)?.takeIf { it.isString }?.let { name to it.content } }
         .toMap()
 }
+
+private val HTTP_SCHEMES = setOf("http", "https")
 
 /** why: Claude Code fills `${NAME}` in a server's entry from its own environment, which splice does not read. */
 private const val VARIABLE = "\${"

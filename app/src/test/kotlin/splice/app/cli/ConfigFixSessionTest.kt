@@ -48,6 +48,17 @@ class ConfigFixSessionTest : ConfigFixRig() {
     }
 
     @Test
+    fun `text that only starts like a number, or holds a backslash, is written as the text typed`(@TempDir root: Path) {
+        val file = broken(root)
+
+        val _ = session(file, root, ArrayDeque(listOf("v", "123abc", "v", "C:\\temp", "q")), mutableListOf()).run()
+
+        val read = ConfigFindings.read(Files.readString(file), root) as ConfigRead.Refused
+        assertTrue("provider = \"C:\\\\temp\"" in Files.readString(file), Files.readString(file))
+        assertTrue(read.findings.none { "TOML" in it.text() }, "${read.findings}")
+    }
+
+    @Test
     fun `skipping every finding ends the session without changing the file`(@TempDir root: Path) {
         val file = broken(root)
         val before = Files.readString(file)

@@ -33,17 +33,22 @@ public data class ProjectControl(
 
     internal fun valid(verifier: SignedSteerVerifier): Boolean {
         if (version != 0L || !verifier.isValidId(chat.session)) return false
-        if (chat.space.isNotEmpty() && !verifier.isValidId(chat.space)) return false
-        return when (action) {
+        return (chat.space.isEmpty() || verifier.isValidId(chat.space)) && validAction(verifier)
+    }
+
+    private fun validAction(verifier: SignedSteerVerifier): Boolean =
+        when (action) {
             "status" -> id.isEmpty() && turn == null
             "stop" -> verifier.isValidId(id) && !turn.isNullOrBlank()
             else -> false
         }
-    }
 }
 
 @Serializable
-public data class ProjectStop(val id: String, val turn: String, val status: String, val requestedAt: Long)
+public data class ProjectStop(val id: String, val turn: String, val status: String, val requestedAt: Long) {
+    internal fun matches(request: ProjectControl): Boolean = id == request.id && turn == request.turn
+    internal fun pending(nativeTurn: String): Boolean = turn == nativeTurn && status == PROJECT_STOPPING
+}
 
 @Serializable
 public data class ProjectControlStatus(
@@ -110,7 +115,7 @@ internal class ProjectControls(
             val rows = store.read().orEmpty()
             val last = rows.singleOrNull { it.command.chat == chat }?.report(clock())
             when {
-                last?.id == request.id && last.turn == request.turn -> ProjectControlStatus(last.status, turn, last)
+                last?.matches(request) == true -> ProjectControlStatus(last.status, turn, last)
                 last?.id == request.id -> ProjectControlStatus("conflict", turn, last)
                 last?.status == "stopped" && last.turn == request.turn ->
                     ProjectControlStatus("already_over", turn, last)
@@ -130,7 +135,7 @@ internal class ProjectControls(
         if (!poll.controls) return null
         val row = current(session) ?: return null
         val stop = row.report(clock())
-        if (stop.turn != poll.turn || stop.status != PROJECT_STOPPING) return null
+        if (!stop.pending(poll.turn)) return null
         if (!verified(row.command)) return null
         return file(row.command.chat)?.let { path -> stop.takeIf { poll.owns(path, session) } }
     }
@@ -143,7 +148,7 @@ internal class ProjectControls(
             else -> return
         }
         val row = current(event.session) ?: return
-        if (row.stop.turn != event.turn || row.stop.status != PROJECT_STOPPING) return
+        if (!row.stop.pending(event.turn)) return
         val file = file(row.command.chat) ?: return
         if (poll.owns(file, event.session)) settle(row, result)
     }

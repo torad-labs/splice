@@ -43,8 +43,6 @@ import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
 import splice.core.memory.HeapBudget
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
@@ -74,6 +72,7 @@ import splice.head.TestResponsesProvider
 import splice.head.compact.CompactionReplay
 import splice.head.headStores
 import splice.head.noQuota
+import splice.head.solCatalog
 import splice.head.testHeadVoice
 import splice.head.turn.LiveTurns
 import splice.head.turn.Preparation
@@ -754,11 +753,7 @@ private fun handler(
 private val testProvider: TestResponsesProvider = TestResponsesProvider(
     tuning = ProviderTuning(
         name = ProviderName(key = "codex", label = "claudex"),
-        catalog = ModelCatalog(
-            discoveryPrefix = "claude-codex--",
-            models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-            defaultContextWindow = 272_000,
-        ),
+        catalog = solCatalog(),
         pinnedModel = "gpt-5.6-sol",
         auth = AdmissionTestAuth(),
         locations = ProviderLocations(baseUrl = "http://127.0.0.1"),

@@ -117,7 +117,7 @@ internal class SseRoundConsume(
             // 1's events against a reissued attempt and skips the G2 zero-event reclassify exactly
             // when the reissue came back as a dead-head body (HTML login 200). The inputs field
             // stays for the WS overlay, which runs at most once per round and always FIRST.
-            val eventsBase = drive.perfCounter(PerfKeys.EVENTS_IN)
+            val eventsBase = drive.perf.count(PerfKeys.EVENTS_IN)
             val capture = ZeroEventCapture()
             val end = RoundEnd(postedAtMs)
             val events = tearAwareEvents.run(drive, body, capture, inputs.frameEmittedThisRound, end)
@@ -134,7 +134,7 @@ internal class SseRoundConsume(
                 drive,
                 rawOutcome,
                 capture.snippet.toString(),
-                drive.perfCounter(PerfKeys.EVENTS_IN) - eventsBase,
+                drive.perf.count(PerfKeys.EVENTS_IN) - eventsBase,
                 telemetry,
             )
             return StreamRead.Read(drive.emptyReasoning.ended(classified))

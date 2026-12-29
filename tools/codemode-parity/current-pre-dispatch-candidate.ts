@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { capturedCommand } from "./current-command";
 import { preDispatchControl, preDispatchInputSha256, preDispatchScenario } from "./current-pre-dispatch-contract";
-import { preDispatchArtifact, preDispatchBoundedArgs, preDispatchDriver, preDispatchVerify, preDispatchWrite } from "./current-pre-dispatch-io";
+import { preDispatchArtifact, preDispatchDriver, preDispatchLaunch, preDispatchVerify, preDispatchWrite } from "./current-pre-dispatch-io";
 import type { Artifact, Identity } from "./qualification";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
@@ -14,7 +14,10 @@ export type PreDispatchCandidateOptions = {
 export type PreDispatchCandidate = { directory: string; config: Artifact; driver: Artifact; command: Artifact; result: Artifact;
   compile: Artifact; receipt: Artifact; recipe: Artifact; events: Artifact; posted: Artifact; nativeDecoded: Artifact; files: Artifact[] };
 async function retireOwnedNative(directory: string): Promise<void> {
-  let events: any[]; try { events = (await readFile(resolve(directory, "events.jsonl"), "utf8")).trimEnd().split("\n").map(line => JSON.parse(line)); } catch (err) { if (!isErrno(err, "ENOENT")) recordHandledError("parity.pre-dispatch.read-events", err); return; }
+  let text: string; try { text = await readFile(resolve(directory, "events.jsonl"), "utf8"); } catch (err) { if (!isErrno(err, "ENOENT")) recordHandledError("parity.pre-dispatch.read-events", err); return; }
+  // A killed fixture can leave a torn last row. It must not hide the processes the complete rows name.
+  const events: any[] = [], malformed: string[] = [];
+  for (const line of text.split("\n").filter(Boolean)) try { events.push(JSON.parse(line)); } catch { malformed.push(line); }
   const owned = events.filter(event => event.kind === "native_process");
   const cleanup: unknown[] = [];
   for (const event of owned) {
@@ -26,20 +29,28 @@ async function retireOwnedNative(directory: string): Promise<void> {
   }
   await preDispatchWrite(resolve(directory, "cleanup.json"), cleanup);
   assert.ok(cleanup.every((item: any) => !item.leaked), "native process survived ordinary fixture shutdown; killed only its attested lifetime");
+  assert.deepEqual(malformed, [], "candidate events hold a row that is not JSON");
+}
+/** The entries of a jar as it is on disk now. */
+async function jarEntries(path: string, directory: string): Promise<string[]> {
+  const listing = await capturedCommand(["unzip", "-Z1", path], directory); assert.equal(listing.exitCode, 0, listing.stderr);
+  const names = listing.stdout.trimEnd(); assert.ok(names, `${path} holds no entries`); return names.split("\n");
+}
+/** The fixture jar comes first on the classpath, so a production class in it would replace the candidate's. */
+export async function preDispatchFixtureEntries(path: string, directory: string): Promise<string[]> {
+  const entries = await jarEntries(path, directory);
+  assert.ok(entries.every(name => name.startsWith("splice/dispatchprototype/") || name.startsWith("META-INF/")), "fixture jar shadows production classes");
+  return entries;
 }
 /** Only the transparent fixture classes are compiled. All production code is loaded from the exact candidate jar. */
 export async function producePreDispatchCandidate(options: PreDispatchCandidateOptions): Promise<void> {
   const jar = await preDispatchArtifact(options.jar.path); assert.equal(jar.sha256, options.jar.sha256);
   const runner = await preDispatchArtifact(options.runner.path); assert.equal(runner.sha256, options.runner.sha256);
-  const listingOf = async (path: string) => {
-    const listing = await capturedCommand(["unzip", "-Z1", path], options.directory);
-    assert.equal(listing.exitCode, 0); return listing.stdout.trimEnd().split("\n");
-  };
-  const candidateEntries = await listingOf(jar.path);
-  assert.ok(candidateEntries.length > 0 && !candidateEntries.some(name => name.startsWith("splice/codemode/probes/") || name.startsWith("splice/dispatchprototype/")), "candidate jar shadows probe or fixture classes");
+  const candidateEntries = await jarEntries(jar.path, options.directory);
+  assert.ok(!candidateEntries.some(name => name.startsWith("splice/codemode/probes/") || name.startsWith("splice/dispatchprototype/")), "candidate jar shadows probe or fixture classes");
   await preDispatchWrite(resolve(options.directory, "candidate-entries.json"), candidateEntries);
-  const runnerEntries = await listingOf(runner.path);
-  assert.ok(runnerEntries.length > 0 && runnerEntries.every(name => name.startsWith("splice/codemode/probes/") || name.startsWith("META-INF/") || name === "splice/" || name === "splice/codemode/"), "probe runner shadows production classes");
+  const runnerEntries = await jarEntries(runner.path, options.directory);
+  assert.ok(runnerEntries.every(name => name.startsWith("splice/codemode/probes/") || name.startsWith("META-INF/") || name === "splice/" || name === "splice/codemode/"), "probe runner shadows production classes");
   assert.ok(runnerEntries.includes("splice/codemode/probes/CodeModeHttpInterruptProbe.class"), "probe runner lacks probe class");
   await preDispatchWrite(resolve(options.directory, "runner-entries.json"), runnerEntries);
   await preDispatchVerify(options.java); await preDispatchVerify(options.compiler.compiler);
@@ -59,17 +70,19 @@ export async function producePreDispatchCandidate(options: PreDispatchCandidateO
   const compile = { schema: 1, command, version, candidate: jar, probeRunner: runner, java: options.java, compiler: options.compiler, sourceFiles,
     output: command.exitCode === 0 ? await preDispatchArtifact(output) : null, gradle: false };
   await preDispatchWrite(resolve(options.directory, "compile.json"), compile); assert.equal(command.exitCode, 0, command.stderr);
-  const entries = await listingOf(output);
-  assert.ok(entries.length > 0 && entries.every(name => name.startsWith("splice/dispatchprototype/") || name.startsWith("META-INF/")), "fixture jar shadows production classes");
-  await preDispatchWrite(resolve(options.directory, "fixture-entries.json"), entries);
+  await preDispatchWrite(resolve(options.directory, "fixture-entries.json"), await preDispatchFixtureEntries(output, options.directory));
   const recipe = { ...preDispatchScenario(options.runId), inputSha256: preDispatchInputSha256, candidateJar: jar, probeRunner: runner,
     scope: "Linux fixture-only controlled scheduling; no inference or installed-state mutation", boundary: preDispatchControl.candidateBoundary };
   await preDispatchWrite(resolve(options.directory, "recipe.json"), recipe);
   await mkdir(resolve(options.directory, "native-tmp"));
   const execute = [options.java.path, "-Xmx1g", `-Djava.io.tmpdir=${resolve(options.directory, "native-tmp")}`, `-Duser.home=${resolve(options.directory, "private-home")}`,
     "-cp", `${output}:${jar.path}:${runner.path}`, "splice.dispatchprototype.PendingDeliveryPrototype", options.directory];
-  const run = await capturedCommand(execute, options.directory, undefined, 60_000);
-  await preDispatchWrite(resolve(options.directory, "process.json"), run);
+  let run: Awaited<ReturnType<typeof capturedCommand>>;
+  try { run = await capturedCommand(execute, options.directory, undefined, 60_000); await preDispatchWrite(resolve(options.directory, "process.json"), run); }
+  catch (error) {
+    try { await retireOwnedNative(options.directory); } catch (cleanup) { recordHandledError("parity.pre-dispatch.retire-native", cleanup); }
+    throw error;
+  }
   await retireOwnedNative(options.directory);
   const cgroup = (await readFile("/proc/self/cgroup", "utf8")).trim().split("::")[1];
   const limits: Record<string, string> = {};
@@ -88,11 +101,7 @@ export async function producePreDispatchCandidate(options: PreDispatchCandidateO
     disclosure: "The public notification delivery permit is distinct from the source watch readiness gate. Request cancellation alone does not authorize interruption." });
 }
 export async function executePreDispatchCandidate(options: PreDispatchCandidateOptions & { bun: Identity }): Promise<PreDispatchCandidate> {
-  await mkdir(options.directory);
-  const config = await preDispatchWrite(resolve(options.directory, "input.json"), options), driver = await preDispatchArtifact(preDispatchDriver("candidate-driver.ts"));
-  const argv = preDispatchBoundedArgs(`splice-parity-pre-dispatch-${options.runId}-3`, [options.bun.path, driver.path, config.path]);
-  const result = await capturedCommand(argv, options.directory, undefined, 195_000);
-  const command = await preDispatchWrite(resolve(options.directory, "command.json"), result); assert.equal(result.exitCode, 0, result.stderr);
+  const { config, driver, command } = await preDispatchLaunch(options, 3, "candidate-driver.ts", "input.json");
   const artifact = (name: string) => preDispatchArtifact(resolve(options.directory, name));
   const files = ["process.json", "cleanup.json", "pending-delivery.jar", "PendingDeliveryPrototype.kt", "NativeStreamDecoder.kt", "fixture-entries.json", "runner-entries.json", "candidate-entries.json", "limits.json",
     "native-client-to-host.raw", "native-host-to-client.raw", "native-decode-command.json"];

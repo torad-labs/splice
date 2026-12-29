@@ -24,16 +24,6 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.accounts.claude.ClaudeAccountIdentity
-import splice.auth.claude.ClaudeAccountFolders
-import splice.auth.claude.ClaudeAccountLanding
-import splice.auth.claude.ClaudeCredentialProfiles
-import splice.core.auth.CredentialKey
-import splice.core.usage.QuotaSnapshot
-import splice.core.usage.QuotaWindow
-import splice.core.util.WallClock
-import splice.head.usage.QuotaTracker
-import java.nio.file.Files
 import java.nio.file.Path
 
 class UseNowPinDaemonRestartTest {
@@ -43,21 +33,7 @@ class UseNowPinDaemonRestartTest {
     /** The command's own sign-in and one added account, as an operator who pressed Use now on the second has them. */
     private fun fixture(): ClaudeNativePoolFixture = ClaudeNativePoolFixture(home).also { fixture ->
         fixture.seed("native")
-        val folders = ClaudeAccountFolders(fixture.paths.stateDir, now = WallClock { 1000 })
-        val pending = folders.pending(NATIVE_HEAD, "added")
-        Files.createDirectories(pending.directory)
-        Files.writeString(
-            pending.directory.resolve(".credentials.json"),
-            """{"claudeAiOauth":{"accessToken":"synthetic-added",""" +
-                """"refreshToken":"must-not-be-used","expiresAt":4102444800000}}""",
-        )
-        Files.writeString(pending.directory.resolve(".claude.json"), """{"oauthAccount":{"accountUuid":"stale"}}""")
-        val credential = requireNotNull(CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer synthetic-added")))
-        ClaudeCredentialProfiles(fixture.paths.stateDir, {}).observed(credential, ClaudeAccountIdentity("added", null))
-        assertEquals(ClaudeAccountLanding.Added("added"), runBlocking { folders.land(pending) })
-        QuotaTracker(folders.accounts(NATIVE_HEAD).single().directory.resolve("quota.json")).record(
-            QuotaSnapshot(fiveHour = QuotaWindow(27.0, 4_102_000_000L, 18_000L), updatedAt = 1000),
-        )
+        fixture.addLogin()
     }
 
     /** /api/auth's account_pool for the head, as the Accounts page reads it. */

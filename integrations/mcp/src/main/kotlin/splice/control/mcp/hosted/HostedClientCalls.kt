@@ -66,6 +66,7 @@ internal class HostedClientCalls(
     internal data class RequestId(val sessionId: String, val clientId: JsonElement)
 
     private data class Forward(
+        val server: String,
         val hostId: Long,
         val child: Process,
         val request: JsonObject,
@@ -73,7 +74,13 @@ internal class HostedClientCalls(
         val clientId: JsonElement,
     )
 
-    suspend fun forward(sessionId: String, clientId: JsonElement, request: JsonObject): JsonObject {
+    /** [server] is the name the session was opened on, one of the names this process serves. */
+    suspend fun forward(
+        server: String,
+        sessionId: String,
+        clientId: JsonElement,
+        request: JsonObject,
+    ): JsonObject {
         val deadline = Deadline(runtime.config.clock, runtime.config.requestTimeout())
         val hostId = ids.getAndIncrement()
         val (out, token) = progress.outbound(request, hostId)
@@ -97,13 +104,13 @@ internal class HostedClientCalls(
         if (child == null) {
             reservations.remove(reservation, slot)
             slot.observations?.finish("bad")
-            return runtime.codec.error(clientId, RPC_SERVER_EXITED, "hosted MCP server '$name' is not ready")
+            return runtime.codec.error(clientId, RPC_SERVER_EXITED, "hosted MCP server '$server' is not ready")
         }
-        val forwarded = Forward(hostId, child, out, slot, clientId)
+        val forwarded = Forward(server, hostId, child, out, slot, clientId)
         pending[hostId] = slot
         return try {
             awaitAnswer(forwarded, deadline).also { answer ->
-                HostedMcpResults(name, runtime.config.runtime, runtime.log).capture(request, answer)
+                HostedMcpResults(server, runtime.config.runtime, runtime.log).capture(request, answer)
             }
         } catch (error: CancellationException) {
             slot.terminateProgress()
@@ -117,7 +124,7 @@ internal class HostedClientCalls(
         if (writeBudget <= Duration.ZERO) {
             forwarded.pending.observations?.timeout()
             settle(forwarded.hostId, forwarded.pending, "bad")
-            return unanswered(forwarded.clientId)
+            return unanswered(forwarded)
         }
         val delivered = runtime.writer.request(
             runtime.codec.withId(forwarded.request, JsonPrimitive(forwarded.hostId)),
@@ -129,7 +136,7 @@ internal class HostedClientCalls(
         val answerBudget = deadline.remaining()
         // A charged wire ID stays cancelable until it is answered, cancelled, or this exact generation exits.
         return when {
-            !delivered -> undelivered(forwarded.hostId, forwarded.pending, forwarded.clientId)
+            !delivered -> undelivered(forwarded)
             answerBudget <= Duration.ZERO -> timedOut(forwarded)
             else -> withTimeoutOrNull(answerBudget) { forwarded.pending.answer.await() }
                 ?: timedOut(forwarded)
@@ -187,7 +194,9 @@ internal class HostedClientCalls(
         }
     }
 
-    private fun undelivered(hostId: Long, slot: Pending, clientId: JsonElement): JsonObject {
+    private fun undelivered(forwarded: Forward): JsonObject {
+        val hostId = forwarded.hostId
+        val slot = forwarded.pending
         // A writer admission refusal never owned this wire id. A failed write keeps it charged for its
         // exact generation, so cancellation and eventual child-exit cleanup remain available.
         val unsent = hostId !in runtime.writer.unsettled && pending.remove(hostId, slot)
@@ -196,10 +205,10 @@ internal class HostedClientCalls(
             slot.observations?.finish("bad")
         }
         return runtime.codec.error(
-            clientId,
+            forwarded.clientId,
             RPC_SERVER_EXITED,
             if (unsent) {
-                "hosted MCP server '$name' cannot take another request now; this one was not sent"
+                "hosted MCP server '${forwarded.server}' cannot take another request now; this one was not sent"
             } else {
                 "request delivery was not confirmed; outcome unknown, not replayed"
             },
@@ -215,17 +224,25 @@ internal class HostedClientCalls(
         if (runtime.writer.post(cancel, forwarded.child, runtime.config.requestTimeout())) {
             settle(forwarded.hostId, slot, "bad")
         }
-        return unanswered(forwarded.clientId)
+        return unanswered(forwarded)
     }
 
-    private fun unanswered(clientId: JsonElement): JsonObject =
-        runtime.codec.error(clientId, RPC_TIMED_OUT, "hosted MCP server '$name' did not answer in time")
+    private fun unanswered(forwarded: Forward): JsonObject = runtime.codec.error(
+        forwarded.clientId,
+        RPC_TIMED_OUT,
+        "hosted MCP server '${forwarded.server}' did not answer in time",
+    )
 
     internal class Client(
         private val host: HostedServer,
         private val calls: HostedClientCalls,
     ) {
-        suspend fun call(sessionId: String, clientId: JsonElement, request: JsonObject): JsonObject {
+        suspend fun call(
+            server: String,
+            sessionId: String,
+            clientId: JsonElement,
+            request: JsonObject,
+        ): JsonObject {
             val warm = host.alive
             val started = MonoClock.nowMs()
             when (val up = host.ensureStarted()) {
@@ -235,7 +252,8 @@ internal class HostedClientCalls(
             coroutineContext[McpPerfContextKey]?.invocation?.phase(
                 mapOf("tool_cold_start_ms" to if (warm) 0.0 else McpPerfObservations.elapsed(started)),
             )
-            return host.tools.answer(request, clientId, ListingAsk { calls.forward(sessionId, clientId, request) })
+            val ask = ListingAsk { calls.forward(server, sessionId, clientId, request) }
+            return host.tools.answer(request, clientId, ask)
         }
 
         suspend fun notify(sessionId: String, msg: JsonObject): McpResult<Boolean> {

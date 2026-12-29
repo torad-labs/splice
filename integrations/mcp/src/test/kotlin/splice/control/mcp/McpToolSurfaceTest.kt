@@ -217,7 +217,7 @@ class McpToolSurfaceTest : McpHostFixture() {
     fun `compact HTTP guards direct and wrapped calls and filters before folding`() = runBlocking {
         boot()
         val entries = json.parseToJsonElement("""{"catalog":{"type":"http","url":"https://example.invalid/"}}""")
-        val exchange = CompactHttpExchange { _, _, _, body ->
+        val exchange = CompactHttpExchange { _, _, _, body, _ ->
             val request = json.parseToJsonElement(checkNotNull(body)).jsonObject
             val result = when (JsonScalars.str(request, "method")) {
                 "tools/list" -> buildJsonObject { put("tools", local.tools()) }

@@ -116,8 +116,12 @@ public class PlanHold internal constructor(
      *  What ends a hold is a figure that FELL, never a figure below full. A reading taken off an answer's headers
      *  carries the model weeks of an older one (QuotaSnapshot.keepingModelsOf), so a week read at 99% five minutes
      *  before its refusal reads 99% after it too, and says nothing. Usage inside a window only falls when the window
-     *  was reset. A window that rolls over at its own time falls too, and by then its hold has run out by itself. */
-    internal fun weigh(reading: QuotaSnapshot): List<String> {
+     *  was reset. A window that rolls over at its own time falls too, and by then its hold has run out by itself.
+     *
+     *  One reading is weighed whole under the monitor refusals are written under ([ProviderHolds.refusing]): a refusal
+     *  lands before it, and is weighed and written with the rest, or after it, and is neither ended by the answer this
+     *  reading stands for nor left out of the file by the holds this reading had seen. */
+    internal fun weigh(reading: QuotaSnapshot): List<String> = synchronized(holds) {
         val weeks = reading.models.filter { fell(it.model, it.usedPercent) && !it.usedUp }
         val own = listOf(FIVE_HOUR_CLAIM to reading.fiveHour, SEVEN_DAY_CLAIM to reading.sevenDay)
             .filter { (claim, window) -> window != null && fell(claim, window.usedPercent) && !window.usedUp }
@@ -129,7 +133,7 @@ public class PlanHold internal constructor(
         if (models.isNotEmpty() || kept.isNotEmpty()) write(kept)
         val login = live()?.takeIf { it.claim in own }
         if (login != null) opened()
-        return models + listOfNotNull(login?.windowWords)
+        models + listOfNotNull(login?.windowWords)
     }
 
     /** Whether [window] reads lower than it last did. Its figure is kept either way. */

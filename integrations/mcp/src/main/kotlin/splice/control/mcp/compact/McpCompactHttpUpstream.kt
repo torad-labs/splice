@@ -15,6 +15,7 @@ import splice.control.mcp.McpReply
 import splice.control.mcp.McpRequestBudget
 import splice.control.mcp.RPC_SERVER_ERROR
 import splice.control.mcp.RPC_TIMED_OUT
+import splice.control.mcp.RpcKind
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
@@ -22,12 +23,8 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-
-// why: keeps upstream session cache bounded across long daemon lifetimes.
-private const val COMPACT_MAX_UPSTREAM_SESSIONS = 256
 
 // why: bounds re-init lock memory independently of session count while avoiding cross-session contention.
 private const val SESSION_INIT_LOCKS = 64
@@ -46,9 +43,9 @@ internal class McpCompactHttpUpstream(
     private val requestTimeout: McpRequestBudget,
     private val transport: CompactHttpExchange,
 ) {
-    private data class Ensured(val key: String, val session: UpstreamSession, val created: Boolean)
+    private data class Ensured(val key: CompactSessionKey, val session: UpstreamSession, val created: Boolean)
 
-    private val sessions = ConcurrentHashMap<String, UpstreamSession>()
+    private val sessions = CompactSessions()
     private val initLocks = Array(SESSION_INIT_LOCKS) { Mutex() }
     private val wire = CompactHttpWire(codec)
     private val handshakeTimeout = COMPACT_HANDSHAKE_SECONDS.seconds
@@ -61,14 +58,23 @@ internal class McpCompactHttpUpstream(
             CompactSent.TimedOut, CompactSent.Unreachable -> undelivered(target.name, request, sent)
         }
 
-    private fun initialized(target: CompactHttpTarget, request: JsonObject, reply: CompactHttpReply): McpReply {
-        val localSessionId = UUID.randomUUID().toString()
-        recordSession(localSessionId, UpstreamSession(target.name, reply.sessionId))
-        val parsed = wire.extractJsonRpc(reply, request["id"])
-        return if (parsed != null) {
-            McpReply(HttpStatus.OK, codec.encode(parsed), localSessionId)
-        } else {
-            unavailable(request["id"] ?: JsonPrimitive(0), target.name, "upstream returned HTTP ${reply.status}")
+    /** The client's session begins only once the upstream accepted `initialize` with a result. */
+    private suspend fun initialized(
+        target: CompactHttpTarget,
+        request: JsonObject,
+        reply: CompactHttpReply,
+    ): McpReply {
+        val id = request.getValue("id")
+        val answer = wire.answer(reply, id)
+        return when {
+            answer == null -> unanswered(id, target.name, reply)
+            "error" in answer -> McpReply(HttpStatus.OK, codec.encode(answer))
+            !wire.succeeded(reply) -> unanswered(id, target.name, reply)
+            else -> {
+                val key = CompactSessionKey(target.name, UUID.randomUUID().toString())
+                recordSession(key, UpstreamSession(target, reply.sessionId))
+                McpReply(HttpStatus.OK, codec.encode(answer), key.id)
+            }
         }
     }
 
@@ -83,11 +89,11 @@ internal class McpCompactHttpUpstream(
             ?: return unavailable(id, target.name, "upstream initialize failed")
         val sent = ask(target, ensured.session, protocolVersion, request)
         if (sent !is CompactSent.Replied) return undelivered(target.name, request, sent)
-        val rpc = wire.extractJsonRpc(sent.reply, id)
-        return if (!ensured.created && ensured.session.rejected(id, sent.reply, rpc)) {
+        val answer = wire.answer(sent.reply, id)
+        return if (!ensured.created && ensured.session.rejected(sent.reply, answer)) {
             retryOnce(target, ensured, protocolVersion, request)
         } else {
-            decodeForwardReply(target.name, id, ensured.key, sent.reply, rpc)
+            decodeForwardReply(ensured, request, sent.reply, answer)
         }
     }
 
@@ -131,26 +137,26 @@ internal class McpCompactHttpUpstream(
         }?.takeIf { sessions[stale.key] === it } ?: return unavailable(id, target.name, "upstream re-initialize failed")
         val sent = ask(target, fresh, protocolVersion, request)
         if (sent !is CompactSent.Replied) return undelivered(target.name, request, sent)
-        return decodeForwardReply(target.name, id, stale.key, sent.reply, wire.extractJsonRpc(sent.reply, id))
+        return decodeForwardReply(stale, request, sent.reply, wire.answer(sent.reply, id))
     }
 
+    /** Only a request is owed an answer: a notification or a client's own reply is done once the upstream takes it. */
     private fun decodeForwardReply(
-        name: String,
-        id: JsonElement,
-        localSessionId: String,
+        ensured: Ensured,
+        request: JsonObject,
         reply: CompactHttpReply,
-        rpc: JsonObject?,
+        answer: JsonObject?,
     ): McpReply {
-        if (wire.isEmptySuccess(reply)) return McpReply(HttpStatus.ACCEPTED, null, localSessionId)
-        return if (rpc != null) {
-            McpReply(HttpStatus.OK, codec.encode(rpc), localSessionId)
-        } else {
-            unavailable(id, name, "upstream returned HTTP ${reply.status}")
+        val owed = codec.kind(request) == RpcKind.REQUEST
+        return when {
+            owed && answer != null -> McpReply(HttpStatus.OK, codec.encode(answer), ensured.key.id)
+            !owed && wire.succeeded(reply) -> McpReply(HttpStatus.ACCEPTED, null, ensured.key.id)
+            else -> unanswered(request["id"] ?: JsonPrimitive(0), ensured.key.server, reply)
         }
     }
 
     suspend fun endSession(target: CompactHttpTarget, localSessionId: String?): Boolean {
-        val existing = localSessionId?.let(sessions::remove) ?: return false
+        val existing = localSessionId?.let { sessions.remove(CompactSessionKey(target.name, it)) } ?: return false
         closeUpstream(target, existing)
         return true
     }
@@ -159,27 +165,27 @@ internal class McpCompactHttpUpstream(
         val upstreamId = session.upstreamSessionId ?: return
         val headers = wire.buildHeaders(target, upstreamId, null, includeBodyHeaders = false)
         Cancellables.runCatchingCancellable {
-            withTimeoutOrNull(handshakeTimeout) { transport.exchange("DELETE", target.url, headers, null) }
+            withTimeoutOrNull(handshakeTimeout) { transport.exchange("DELETE", target.url, headers, null, null) }
                 ?: log("[mcp-compact] ${LogSafe.str(target.name)}: upstream did not end its session in time\n")
         }.onFailure { HandledFailures.record("mcp.compact.upstream_delete", it, log) }
     }
 
     private suspend fun ensureSession(target: CompactHttpTarget, localSessionId: String?): Ensured? {
-        val key = localSessionId ?: UUID.randomUUID().toString()
-        val existing = sessions[key]?.takeIf { it.serverName == target.name }
+        val key = CompactSessionKey(target.name, localSessionId ?: UUID.randomUUID().toString())
+        val existing = sessions[key]
         return if (existing != null) Ensured(key, existing, created = false) else establish(target, key)
     }
 
     // why: one handshake per unknown key, however many callers arrive together.
-    private suspend fun establish(target: CompactHttpTarget, key: String): Ensured? =
+    private suspend fun establish(target: CompactHttpTarget, key: CompactSessionKey): Ensured? =
         initLocks[key.hashCode().mod(initLocks.size)].withLock {
-            sessions[key]?.takeIf { it.serverName == target.name }?.let { Ensured(key, it, created = false) }
+            sessions[key]?.let { Ensured(key, it, created = false) }
                 ?: startUpstreamSession(target, key, stale = null)
         }
 
     private suspend fun startUpstreamSession(
         target: CompactHttpTarget,
-        key: String,
+        key: CompactSessionKey,
         stale: UpstreamSession?,
     ): Ensured? {
         val fresh = handshake(target) ?: return null
@@ -199,15 +205,15 @@ internal class McpCompactHttpUpstream(
     private suspend fun handshake(target: CompactHttpTarget): UpstreamSession? {
         val init = wire.compactInitMessage()
         val initReply = replied(send(target, null, null, init, handshakeTimeout))
-            ?.takeIf { it.status in HttpStatus.OK..HttpStatus.MAX_SUCCESS }
-            ?.takeIf { wire.extractJsonRpc(it, init["id"])?.get("result") != null }
+            ?.takeIf(wire::succeeded)
+            ?.takeIf { wire.answer(it, init.getValue("id"))?.get("result") != null }
             ?: return null
-        val session = UpstreamSession(target.name, initReply.sessionId)
+        val session = UpstreamSession(target, initReply.sessionId)
         val initialized = codec.notification("notifications/initialized")
         var acknowledged = false
         try {
             val ack = replied(send(target, session.upstreamSessionId, null, initialized, handshakeTimeout))
-            acknowledged = ack != null && ack.status in HttpStatus.OK..HttpStatus.MAX_SUCCESS
+            acknowledged = ack != null && wire.succeeded(ack)
         } finally {
             if (!acknowledged) withContext(NonCancellable) { closeUpstream(target, session) }
         }
@@ -222,7 +228,9 @@ internal class McpCompactHttpUpstream(
         budget: Duration,
     ): CompactSent = Cancellables.runCatchingCancellable {
         val headers = wire.buildHeaders(target, upstreamSessionId, protocolVersion, includeBodyHeaders = true)
-        withTimeoutOrNull(budget) { transport.exchange("POST", target.url, headers, codec.encode(message)) }
+        withTimeoutOrNull(budget) {
+            transport.exchange("POST", target.url, headers, codec.encode(message), message["id"])
+        }
     }.fold(
         { reply ->
             if (reply == null) log("[mcp-compact] ${LogSafe.str(target.name)}: upstream did not answer in time\n")
@@ -238,11 +246,10 @@ internal class McpCompactHttpUpstream(
 
     private fun replied(sent: CompactSent): CompactHttpReply? = (sent as? CompactSent.Replied)?.reply
 
-    private fun recordSession(localId: String, session: UpstreamSession) {
-        if (sessions.size >= COMPACT_MAX_UPSTREAM_SESSIONS) {
-            sessions.keys.firstOrNull()?.let(sessions::remove)
+    private suspend fun recordSession(key: CompactSessionKey, session: UpstreamSession) {
+        sessions.add(key, session)?.let { pushedOut ->
+            withContext(NonCancellable) { closeUpstream(pushedOut.target, pushedOut) }
         }
-        sessions[localId] = session
     }
 
     /** A request's timeout is its own answer, as a hosted server's is: a gateway error would invite an automatic
@@ -256,6 +263,11 @@ internal class McpCompactHttpUpstream(
         } else {
             unavailable(id ?: JsonPrimitive(0), name, detail)
         }
+    }
+
+    private fun unanswered(id: JsonElement, name: String, reply: CompactHttpReply): McpReply {
+        val without = if (wire.succeeded(reply)) " without an answer to the request" else ""
+        return unavailable(id, name, "upstream returned HTTP ${reply.status}$without")
     }
 
     private fun unavailable(id: JsonElement, name: String, detail: String): McpReply =

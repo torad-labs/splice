@@ -2,7 +2,6 @@ package splice.setup.auth
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -124,9 +123,9 @@ class LoginCommandTest {
         }
         val daemon = object : ClaudeCliSignInClient {
             override fun mgmtKey(file: Path): String = "mgmt-key"
-            override fun getJson(url: String, key: String): JsonObject = signedIn
-            override fun postJson(url: String, key: String, body: String): JsonObject = signedIn.also { posted += url }
-            override fun post(url: String, key: String, body: String) = CliHttpResponse(HttpStatus.OK, signedIn)
+            override fun get(url: String, key: String) = CliHttpResponse(HttpStatus.OK, signedIn)
+            override fun post(url: String, key: String, body: String) =
+                CliHttpResponse(HttpStatus.OK, signedIn).also { posted += url }
         }
         val lines = mutableListOf<String>()
         val output = TerminalOutput { lines += it }

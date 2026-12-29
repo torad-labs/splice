@@ -9,7 +9,7 @@ internal class PerfGaugePreview {
     fun advance(cells: PerfCells, gauges: PerfGaugeBook, accepted: Long, until: Long) {
         if (accepted == 0L || !gauges.hasReadings()) return
         if (through == until) return
-        val from = through ?: gauges.oldestReadingAt() ?: until
+        val from = through ?: gauges.oldestReadingAt()
         markMinutes(cells, from, until)
         through = until
     }

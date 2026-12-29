@@ -13,15 +13,15 @@ package splice.app.daemon
 
 import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput
-import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
+import splice.storage.process.ProcessOutcome
+import splice.storage.process.ProcessRequest
 import splice.storage.process.ProcessRunner
-import splice.storage.process.SpawnRequest
-import java.util.concurrent.atomic.AtomicLong
+import splice.storage.process.ProcessStdout
 
 /** Set by the launcher on a daemon it starts beside a running one: that daemon's pid. Empty on the first. */
 internal const val SPLICE_SUCCEEDS: String = "SPLICE_SUCCEEDS"
@@ -35,7 +35,9 @@ internal const val SPLICE_GENERATIONS: String = "SPLICE_GENERATIONS"
 // why: the retire route's yes. The running daemon answers 202 before it starts handing over, and any other status
 // (an older build's 404, a daemon with no launcher's 503) means it stays serving.
 private const val HTTP_ACCEPTED = 202
-private const val NEVER_ASKED = Long.MIN_VALUE
+
+// `kill` only sends the signal, so it ends at once or something is wrong with the machine.
+private const val SIGNAL_MS = 5_000L
 
 // A next daemon answers within seconds of the launcher's signal, or not at all.
 private const val REASK_NS = 60_000_000_000L
@@ -65,23 +67,37 @@ internal class Launcher(
     private val container: ContainerWorker? = null,
 ) {
     private val pid: Long? = parent()
-    private val lastAsk = AtomicLong(NEVER_ASKED)
+
+    // When the launcher last took the signal; null before it has.
+    private var lastSent: Long? = null
 
     val supervises: Boolean get() = container != null || generations.supervised()
 
     /** Sends the launcher the signal `splice restart` sends it through systemd (SIGHUP), and says whether it was
      *  sent. One signal starts one daemon, so a second ask inside [REASK_NS] answers yes without sending: two
      *  daemons started side by side would both ask this one to hand over. Past that window the first ask is taken
-     *  to have come to nothing, and the launcher is asked again. */
+     *  to have come to nothing, and the launcher is asked again. A signal that did not go is no ask: the next one
+     *  sends it. */
+    @Synchronized
     fun startNext(): Boolean {
         val launcher = pid?.takeIf { supervises && it == parent() } ?: return false
         val now = System.nanoTime()
-        val last = lastAsk.get()
-        if (last != NEVER_ASKED && now - last < REASK_NS) return true
-        lastAsk.set(now)
-        return Cancellables.runCatchingCancellable {
-            ProcessRunner().spawn(SpawnRequest(listOf("kill", "-HUP", launcher.toString())))
-        }.onFailure { HandledFailures.record("daemon.succession.signal_launcher", it) }.isSuccess
+        if (lastSent?.let { now - it < REASK_NS } == true) return true
+        return signalled(launcher).also { sent -> if (sent) lastSent = now }
+    }
+
+    private fun signalled(launcher: Long): Boolean {
+        val outcome = ProcessRunner().run(
+            ProcessRequest(
+                listOf("kill", "-HUP", launcher.toString()),
+                SIGNAL_MS,
+                stdout = ProcessStdout.DISCARD,
+            ),
+        )
+        if (outcome is ProcessOutcome.Failed) {
+            HandledFailures.record("daemon.succession.signal_launcher", outcome.cause)
+        }
+        return outcome is ProcessOutcome.Exited && outcome.code == 0
     }
 
     private fun parent(): Long? = ProcessHandle.current().parent().map { it.pid() }.orElse(null)

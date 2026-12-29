@@ -57,11 +57,12 @@ internal class PeerGuard(
 ) {
     suspend fun guarded(call: ApplicationCall, block: PeerRoute) {
         val header = call.request.headers["Authorization"]
-        val principal = if (mgmtKey.matchesBearer(header)) null else peers?.principal(header)
+        val management = mgmtKey.matchesBearer(header)
+        val principal = if (management) null else peers?.principal(header)
         when {
             principal != null ->
                 Cancellables.runCatchingBestEffort { block(principal) }.onFailure { routeFailure.answer(call, it) }
-            mgmtKey.matchesBearer(header) -> refuse(call, HttpStatusCode.Forbidden, "use the peer's own key")
+            management -> refuse(call, HttpStatusCode.Forbidden, "use the peer's own key")
             else -> refuse(call, HttpStatusCode.Unauthorized, "unauthorized")
         }
     }

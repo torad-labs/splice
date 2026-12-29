@@ -1,6 +1,3 @@
-// NEW: the splice CLI verbs modeled as a closed sealed hierarchy (was `object` singletons dispatched
-// by a stringly-typed map). argv parses into a typed case (Install/Login carry their arg as data) and
-// run() is total — adding a verb is a compile error until every site handles it.
 package splice.app.cli
 
 import splice.accounts.command.AccountsCommand
@@ -416,16 +413,7 @@ public sealed class Command {
         return 1
     }
 
-    /** A verb that cannot fail: run [block], exit 0.
-     *
-     *  `protected` rather than the old file-private, and that IS the narrowest that compiles: a case
-     *  is a subclass, and class-`private` is not reachable from the nested arms (measured — the
-     *  `Status` arm fails with "Cannot access 'fun success': it is private in Command").
-     *
-     *  What the widening actually costs: since Kotlin 1.5 a sealed subclass need only share the
-     *  PACKAGE and the compilation module, not the file, so the reach is any direct `: Command()` in
-     *  package `splice.app.cli` inside `:app` — not "this file only". Today all 13 cases are nested
-     *  right here, which is the whole of it, but a new file in this package could reach it. */
+    /** A verb that cannot fail: run [block], exit 0. */
     protected inline fun success(block: () -> Unit): Int {
         block()
         return 0

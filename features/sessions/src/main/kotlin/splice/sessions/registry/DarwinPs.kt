@@ -80,14 +80,19 @@ public class DarwinPs(
     }
 
     /** [pid]'s environment as /proc/<pid>/environ spells it (NUL-separated NAME=value), empty when macOS hides it,
-     *  or null off macOS or when ps cannot read the process. */
+     *  or null off macOS or when ps cannot read the process. It is null too when the process [pid] had at the start is no
+     *  longer the one at the end: what ps printed can then be another process's. */
     public fun environ(pid: Long): ByteArray? {
         if (!here) return null
         val born = bornAt(pid)
         environs[pid, born]?.let { return it }
         val read = readEnviron(pid)
-        if (read != null && stillBorn(pid, born)) environs.put(pid, born, read)
-        return read
+        return when {
+            // no birth to compare: the read is all there is, and is not remembered
+            read == null || born == null -> read
+            stillBorn(pid, born) -> read.also { environs.put(pid, born, it) }
+            else -> null
+        }
     }
 
     private fun readEnviron(pid: Long): ByteArray? {

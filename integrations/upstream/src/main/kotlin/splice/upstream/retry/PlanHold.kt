@@ -3,10 +3,8 @@
 // succeed, so the head hands its clients the reset instead of the cooldown's 120s lift, and a
 // persistent client sleeps once, until the plan comes back.
 //
-// It sits beside RateLimitCooldown, which owns one and clears it on restart, rather than inside it,
-// because that class is at detekt's function ceiling. It holds no turn: each turn asks the provider
-// itself, so the next one notices a top-up. What this adds is only the deadline the
-// CLIENT is told and the window status reads.
+// It sits beside RateLimitCooldown, which owns one. A hold outlives a restart and is what the client is
+// told, what status reads and what a pool passes a login over for (AccountAvailability.heldForSelection).
 //
 // Nov 3, 2026: a window of one model's week holds the login for that model alone (PlanLimit.oneModel), beside the one
 // window of the whole login, each until its own reset; an answer for a model ends the whole login's hold and that

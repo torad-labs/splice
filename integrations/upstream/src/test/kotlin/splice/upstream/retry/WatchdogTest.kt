@@ -24,6 +24,7 @@
 package splice.upstream.retry
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -302,30 +303,12 @@ class WatchdogTest {
     // line left every Watchdog arm AND the real HeadServer acceptance green, which means the
     // behaviour was asserted nowhere at all.
     @Test
-    fun `resetRound clears a stale Idle so the next round is not born stalled`() {
-        runBlocking {
-            val ticks = SteppedTicks()
-            val gate = InflightGate({ 0 }, clock = ticks.clock)
-            val slot = gate.admittedSlot()
-            val dog = TurnWatchdog(
-                budget(firstByteMs = 10_000, idleMs = 300, capMs = 30_000),
-                clock = ticks.clock,
-                ticker = ticks.ticker,
-            )
-            val target = launch { delay(10.seconds) }
-            val poller = dog.launchIn(this, slot, target, ClientFrameEmitted { true })
-            slot.touch()
-            ticks.release() // the silence runs on until the poller reaps it
-            target.join()
-            assertTrue(dog.fired is WatchdogFired.Idle, "setup: the round must actually have been reaped")
-            poller.cancel()
-            // The sentinel is sticky so the terminal decision can name why the round died. Left set,
-            // it makes every LATER round of the same turn terminate as stalled no matter how healthy
-            // it is — and a salvaged round is by definition followed by another round.
-            dog.resetRound()
-            assertNull(dog.fired, "a salvaged round must not leave the next one born stalled")
-            slot.release()
-        }
+    fun `resetRound clears a stale Idle so the next round is not born stalled`() = reapedRound(capMs = 30_000) { dog ->
+        // The sentinel is sticky so the terminal decision can name why the round died. Left set,
+        // it makes every LATER round of the same turn terminate as stalled no matter how healthy
+        // it is — and a salvaged round is by definition followed by another round.
+        dog.resetRound()
+        assertNull(dog.fired, "a salvaged round must not leave the next one born stalled")
     }
 
     // codex-splice named the consequence, and it is the one that actually bites: firedRef is written
@@ -333,29 +316,36 @@ class WatchdogTest {
     // whole-turn cap from ever recording its own verdict. The turn would then be cancelled by the
     // cap while reporting an idle stall from a round that already ended.
     @Test
-    fun `a stale Idle would block the later TotalCap from recording`() {
+    fun `a stale Idle would block the later TotalCap from recording`() = reapedRound(capMs = 1_200) { dog ->
+        dog.resetRound()
+        val next = launch { delay(10.seconds) }
+        val capPoller = dog.launchTotalCap(this, next)
+        next.join()
+        assertTrue(dog.fired is WatchdogFired.TotalCap, "the cap must record its own verdict, got ${dog.fired}")
+        capPoller.cancel()
+    }
+
+    /** One mid-output round whose silence runs on until the idle poller reaps it; [judged] gets the watchdog with that
+     *  verdict still set, on a clock that no longer waits for the test. */
+    private fun reapedRound(capMs: Long, judged: suspend CoroutineScope.(TurnWatchdog) -> Unit) {
         runBlocking {
             val ticks = SteppedTicks()
-            val gate = InflightGate({ 0 }, clock = ticks.clock)
-            val slot = gate.admittedSlot()
+            val slot = InflightGate({ 0 }, clock = ticks.clock).admittedSlot()
             val dog = TurnWatchdog(
-                budget(firstByteMs = 10_000, idleMs = 300, capMs = 1_200),
+                budget(firstByteMs = 10_000, idleMs = 300, capMs = capMs),
                 clock = ticks.clock,
                 ticker = ticks.ticker,
             )
-            val stalled = launch { delay(10.seconds) }
-            val poller = dog.launchIn(this, slot, stalled, ClientFrameEmitted { true })
+            val round = launch { delay(10.seconds) }
+            val poller = dog.launchIn(this, slot, round, ClientFrameEmitted { true })
             slot.touch()
-            ticks.release() // round one's silence runs on until the idle poller reaps it
-            stalled.join()
-            assertTrue(dog.fired is WatchdogFired.Idle, "setup: round one must be reaped")
+            ticks.release()
+            round.join()
+            assertTrue(dog.fired is WatchdogFired.Idle, "setup: the round must be reaped, got ${dog.fired}")
             poller.cancel()
-            dog.resetRound()
-            val next = launch { delay(10.seconds) }
-            val capPoller = dog.launchTotalCap(this, next)
-            next.join()
-            assertTrue(dog.fired is WatchdogFired.TotalCap, "the cap must record its own verdict, got ${dog.fired}")
-            capPoller.cancel()
+
+            judged(dog)
+
             slot.release()
         }
     }

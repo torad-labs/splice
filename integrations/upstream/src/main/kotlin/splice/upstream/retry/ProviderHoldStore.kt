@@ -22,6 +22,7 @@ import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.storage.io.SecureFile
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** The provider's word, as wall instants in epoch seconds; any part may be absent. [plan] holds the whole login and
@@ -90,7 +91,7 @@ public class ProviderHoldWithLogin(
 }
 
 /** [ProviderHoldStore] over one small JSON file, 0600 like every state file, written atomically.
- *  A missing file is the normal first boot and says nothing; a file that cannot be read or parsed
+ *  A missing file is the normal first boot and says nothing; one that is there and cannot be reached, read or parsed
  *  loads as none and logs the failure class, never the credential-keyed filename or file content. */
 public class FileProviderHoldStore(
     private val path: Path,
@@ -129,19 +130,18 @@ public class FileProviderHoldStore(
         }.getOrDefault(emptyList())
     }
 
-    override fun load(): ProviderHold? {
-        if (!Files.exists(path)) return null
-        return Cancellables.runCatchingCancellable {
-            val root = Json.parseToJsonElement(Files.readString(path)).jsonObject
-            val models = (root[MODEL_WEEKS] as? JsonArray).orEmpty().mapNotNull { plan(it as? JsonObject) }
-            val read = (root[READ] as? JsonObject).orEmpty()
-                .mapNotNull { (window, percent) -> JsonScalars.str(percent)?.toDoubleOrNull()?.let { window to it } }
-                .toMap()
-            ProviderHold(JsonScalars.long(root, RESET_AT), plan(root[PLAN] as? JsonObject), models, read)
-        }.onFailure {
+    override fun load(): ProviderHold? = Cancellables.runCatchingCancellable {
+        val root = Json.parseToJsonElement(Files.readString(path)).jsonObject
+        val models = (root[MODEL_WEEKS] as? JsonArray).orEmpty().mapNotNull { plan(it as? JsonObject) }
+        val read = (root[READ] as? JsonObject).orEmpty()
+            .mapNotNull { (window, percent) -> JsonScalars.str(percent)?.toDoubleOrNull()?.let { window to it } }
+            .toMap()
+        ProviderHold(JsonScalars.long(root, RESET_AT), plan(root[PLAN] as? JsonObject), models, read)
+    }.onFailure {
+        if (it !is NoSuchFileException) {
             log("[provider-hold] ignoring unreadable hold (${it::class.simpleName}); the provider will say again\n")
-        }.getOrNull()
-    }
+        }
+    }.getOrNull()
 
     override fun save(hold: ProviderHold) {
         Cancellables.runCatchingCancellable {
@@ -247,7 +247,7 @@ internal class ProviderHolds(private val store: ProviderHoldStore?) {
     @Synchronized
     fun plans(whole: PlanLimit?, weeks: List<PlanLimit>, figures: Map<String, Double>) {
         // The same windows with the same figures are already in the file.
-        if (listOf(plan, models, read) == listOf(whole, weeks, figures)) return
+        if (plan == whole && models == weeks && read == figures) return
         plan = whole
         models = weeks
         read = figures

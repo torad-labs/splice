@@ -229,7 +229,8 @@ public class RateLimitCooldown public constructor(
      *  An ABSOLUTE instant is preferred over a duration in every branch: it survives clock skew and
      *  it is the fact the operator needs to read — the live muse body says "resets at 20:02:52Z"
      *  where the Retry-After header says only 5301000ms. The body is upstream-controlled text, so
-     *  the result is bounded by MAX_PROVIDER_RESET_MS and the caller may always clear() it. */
+     *  the result is bounded by MAX_PROVIDER_RESET_MS, and an answer to a request posted after it ends it
+     *  ([acceptance]). A restart does not ([clear]). */
     public fun captureProviderReset(lift: Lift) {
         // An ABSOLUTE instant arrives on the WALL base and becomes a DELAY here; a duration is already a delay.
         // Mixing the bases is the bug this shape prevents: an epoch millisecond compared against this class's
@@ -294,8 +295,8 @@ public class RateLimitCooldown public constructor(
         }
         arm(pushback)
         terminalCause = left.cause?.takeIf { it.isExhausted }
-        // Later unrelated arms cannot resurrect this refusal once its own bounded horizon has expired.
-        terminalUntilMs = rateLimited.untilMs
+        // The refusal's own bounded horizon: an unrelated arm, before it or after it, never lengthens it.
+        terminalUntilMs = rateLimited.deadline(pushback)
         planned
     }
 }
@@ -303,17 +304,20 @@ public class RateLimitCooldown public constructor(
 /** An in-memory deadline. Only provider facts belong in the durable hold store. */
 private class LocalCooldown(private val clock: ElapsedClock) {
     private val until = AtomicLong(0L)
-    val untilMs: Long get() = until.get()
+
+    /** When [pushbackMs] asked for now would end, whatever is armed already. */
+    fun deadline(pushbackMs: Long): Long {
+        val delay = pushbackMs.coerceIn(0L, MAX_RATE_LIMIT_COOLDOWN_MS)
+        return minOf(clock(), Long.MAX_VALUE - delay) + delay
+    }
 
     fun arm(pushbackMs: Long) {
-        val delay = pushbackMs.coerceIn(0L, MAX_RATE_LIMIT_COOLDOWN_MS)
-        val at = minOf(clock(), Long.MAX_VALUE - delay) + delay
-        until.accumulateAndGet(at) { current, candidate -> maxOf(current, candidate) }
+        until.accumulateAndGet(deadline(pushbackMs)) { current, candidate -> maxOf(current, candidate) }
     }
 
     fun clear() = until.set(0L)
 
-    fun remainingMs(): Long = maxOf(0L, untilMs - clock())
+    fun remainingMs(): Long = maxOf(0L, until.get() - clock())
 }
 
 /** What a turn that left a login on a limit knew of it: the reset the provider stated ([lift]), the pushback its

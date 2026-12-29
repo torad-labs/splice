@@ -146,13 +146,13 @@ internal class UpstreamRequest(
         // V4-220 item 6b: every answer reaches the provider, so a forwarded credential's verdict is known.
         ctx.auth.upstreamAnswered(resp.status.value, resp.status.isSuccess())
         recorder?.response(resp.status.value, resp.headers.entries().associate { (k, v) -> k to v.joinToString() })
+        val sent = ForeignCredential.sentKey(wire.creds)
         return if (resp.status.isSuccess()) {
             onStreamStart()
             ctx.upstreamAccepted()
-            RetryOutcome.Done(block(UpstreamResponse(resp)))
+            RetryOutcome.Done(block(UpstreamResponse(resp, sent = sent)))
         } else {
             val text = UpstreamResponse(resp).bodyTextLimited(MAX_ERROR_BODY_BYTES)
-            val sent = ForeignCredential.sentKey(wire.creds)
             recorder?.errorText(sent.mask(text))
             // Failure-handling slice 3: ONE reply, read ONCE, where its status, headers and body are all in hand.
             val reply = FailedReply(

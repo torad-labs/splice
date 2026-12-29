@@ -4,6 +4,7 @@
 package splice.head.transport
 
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.map
 import splice.core.perf.PerfKeys
 import splice.core.turn.TurnOutcome
 import splice.head.turn.TurnDrive
@@ -15,6 +16,7 @@ import splice.upstream.Provider
 import splice.upstream.StreamRead
 import splice.upstream.TurnSignals
 import splice.upstream.WsPathPulse
+import splice.upstream.failure.FailureEventMask
 import splice.upstream.transport.UpstreamResponse
 import splice.upstream.transport.UpstreamTransport
 import java.io.IOException
@@ -120,7 +122,9 @@ internal class SseRoundConsume(
             val eventsBase = drive.perfCounter(PerfKeys.EVENTS_IN)
             val capture = ZeroEventCapture()
             val end = RoundEnd(postedAtMs)
+            val mask = FailureEventMask(resp.sent)
             val events = tearAwareEvents.run(drive, body, capture, inputs.frameEmittedThisRound, end)
+                .map { event -> mask.masked(event) }
             val rawOutcome = translator.driveTurn(events, end.gate(inputs.sink))
             // An attempt that ended early has no outcome of its own to mark, classify or report.
             end.early()?.let { early ->
@@ -133,7 +137,7 @@ internal class SseRoundConsume(
             val classified = zeroEvent.classify(
                 drive,
                 rawOutcome,
-                capture.snippet.toString(),
+                resp.sent.mask(capture.snippet.toString()),
                 drive.perfCounter(PerfKeys.EVENTS_IN) - eventsBase,
                 telemetry,
             )

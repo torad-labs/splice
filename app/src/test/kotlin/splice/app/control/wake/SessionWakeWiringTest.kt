@@ -23,6 +23,7 @@ import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.time.Instant
 
 private const val SESSION = "11111111-2222-4333-8444-555555555555"
@@ -30,6 +31,12 @@ private const val SESSION = "11111111-2222-4333-8444-555555555555"
 // why: a cold JVM on a loaded worker starts two stand-in processes well inside this.
 private const val ARRIVAL_MS = 60_000L
 private const val LOOK_MS = 50L
+
+// More lines than the 2 MiB a start used to read back.
+private const val OTHER_SESSIONS = 20_000
+
+// why: nothing says a wake was not sent, so this waits past the point where the first start sent its own.
+private const val QUIET_MS = 5_000L
 
 class SessionWakeWiringTest {
     @TempDir
@@ -56,10 +63,12 @@ class SessionWakeWiringTest {
         return bin
     }
 
-    /** A live session, this very process, whose conversation was cut by a limit after a tool's result. */
+    /** A live session, this very process, whose conversation was cut by a limit after a tool's result. A second start
+     *  finds the same one. */
     private fun stoppedSession(): Path {
         val now = System.currentTimeMillis()
         val registry = Files.createDirectories(home.resolve(".claude/sessions"))
+        if (Files.exists(home.resolve(".claude/projects/made-up/$SESSION.jsonl"))) return registry
         val pid = ProcessHandle.current().pid()
         Files.writeString(
             registry.resolve("$pid.json"),
@@ -89,8 +98,9 @@ class SessionWakeWiringTest {
         return registry
     }
 
-    /** Starts the daemon's own wake with [setting] and waits until its ledger has [lines] lines. */
-    private fun ledgerAfter(setting: String, lines: Int): List<String> = UserHome.within(home) {
+    /** Starts the daemon's own wake with [setting], waits until its ledger has [lines] lines, and lets it run for
+     *  [lookMs] more, for a test that nothing further comes. */
+    private fun ledgerAfter(setting: String, lines: Int, lookMs: Long = 0): List<String> = UserHome.within(home) {
         val vars = mapOf("HOME" to home.toString(), "PATH" to standInSeatd().toString())
         val paths = StatePaths(Files.createDirectories(home.resolve("state")), EnvReader { vars[it] }, home)
         val config = ConfigService(paths, envReader = EnvReader { vars[it] }, log = LogSink {})
@@ -103,6 +113,7 @@ class SessionWakeWiringTest {
                 withTimeout(ARRIVAL_MS) {
                     while (Files.notExists(ledger) || Files.readAllLines(ledger).size < lines) delay(LOOK_MS)
                 }
+                delay(lookMs)
             }
         } finally {
             wake.stop()
@@ -120,6 +131,18 @@ class SessionWakeWiringTest {
         assertEquals("--json resolve --session $SESSION", resolve)
         assertTrue(send.startsWith("--json inbox send made-up-seat --id splice-wake-$SESSION-"), send)
         assertTrue(send.endsWith("[splice] Your plan's stated reset has passed. Continue where you left off."), send)
+    }
+
+    @Test
+    fun `a stop already handled is not woken again however many other sessions were woken since`() {
+        val handled = ledgerAfter(KnobWords.WAKE_ON, lines = 2)
+        val others = (1..OTHER_SESSIONS).map { handled.last().replace(SESSION, "%08d-other".format(it)) }
+        Files.write(ledger, others, StandardOpenOption.APPEND)
+
+        val after = ledgerAfter(KnobWords.WAKE_ON, lines = 2, lookMs = QUIET_MS)
+
+        assertEquals(handled, after.filter { SESSION in it }, "the restarted daemon adds nothing for it")
+        assertEquals(2, Files.readAllLines(calls).size, "and seatd is asked nothing more")
     }
 
     @Test

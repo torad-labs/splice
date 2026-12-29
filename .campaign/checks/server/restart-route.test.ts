@@ -9,9 +9,10 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { type Splice, freePort, mockHead, until } from "./lib/harness.ts";
-import { Upstream } from "./lib/upstream.ts";
+import { type Splice, freePort, until } from "./lib/harness.ts";
+import type { Upstream } from "./lib/upstream.ts";
 import { bootUnderLauncher, health, nextDaemon, servingPid, whole } from "./lib/handover.ts";
+import { restartPair } from "./lib/restart-pair.ts";
 import { ask, launch, type Launched } from "../speed/lib/session.ts";
 
 setDefaultTimeout(400_000);
@@ -23,21 +24,10 @@ let mock: Launched;
 let pinned: Launched;
 
 beforeAll(async () => {
-  open = new Upstream("open", "open-model").start();
-  pinnedUp = new Upstream("pinned", "pinned-model").start();
-  const ports = { open: await freePort(), pinned: await freePort() };
-  s = await bootUnderLauncher(
-    mockHead({ key: "open", command: "claude-open", port: ports.open, url: open.url, model: "open-model" }) +
-      mockHead({
-        key: "pinned",
-        command: "claude-pinned",
-        port: ports.pinned,
-        url: pinnedUp.url,
-        model: "pinned-model",
-        provider: "quirks = { slot_affinity = true }",
-      }),
-    ports,
-  );
+  const pair = await restartPair();
+  open = pair.open;
+  pinnedUp = pair.pinned;
+  s = await bootUnderLauncher(pair.toml, pair.ports);
   mock = await launch(s, "claude-open");
   pinned = await launch(s, "claude-pinned");
 }, 900_000);

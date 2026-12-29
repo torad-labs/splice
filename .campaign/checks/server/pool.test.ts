@@ -1,49 +1,19 @@
 // upstream-pool: one provider spread over several OpenAI-compatible upstreams, health-checked, balanced by the
 // least in flight, with a person's preferred upstream and failover when one goes down or refuses a connection.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { until } from "./lib/harness.ts";
-import { COMMAND, MODEL, Server } from "./lib/server.ts";
+import { bootPool } from "./lib/pool.ts";
+import { MODEL, type Server } from "./lib/server.ts";
 import { Upstream } from "./lib/upstream.ts";
 
 const HEALTH_S = 1;
 let srv: Server;
 let b: Upstream;
-let bPort = 0;
 
 beforeAll(async () => {
   b = new Upstream("b", MODEL).start();
-  bPort = b.port;
-  srv = await Server.boot({
-    upstream: { prefillMs: 1500 },
-    head: (aUrl, port) => `
-[providers.mock]
-dialect = "openai-chat"
-auth = { kind = "api-key", env = "MOCK_UPSTREAM_KEY" }
-health_seconds = ${HEALTH_S}
-
-[[providers.mock.upstreams]]
-name = "a"
-url = "${aUrl}"
-
-[[providers.mock.upstreams]]
-name = "b"
-url = "${b.url}"
-
-[[providers.mock.models]]
-id = "${MODEL}"
-label = "${MODEL}"
-context_window = 131072
-
-[heads.mock]
-provider = "mock"
-port = ${port}
-discovery_prefix = "claude-mock--"
-pinned_model = "${MODEL}"
-[heads.mock.claude]
-command = "${COMMAND}"
-`,
-  });
-  b.behaviour.prefillMs = 1500;
+  srv = await bootPool(b, HEALTH_S);
 }, 900_000);
 afterAll(async () => {
   await srv?.dispose();
@@ -57,9 +27,9 @@ interface Up {
   healthy: boolean;
   inflight: number;
 }
-const upstreams = async () => ((await (await srv.s.api("/api/server/upstreams")).json()) as { upstreams: Up[] }).upstreams;
-const healthOf = async (name: string) => (await upstreams()).find((u) => u.name === name)?.healthy;
-const burst = async (key: string, n: number) => Promise.all(Array.from({ length: n }, () => srv.turn(key)));
+const upstreams = async (of = srv) => ((await (await of.s.api("/api/server/upstreams")).json()) as { upstreams: Up[] }).upstreams;
+const healthOf = async (name: string, of = srv) => (await upstreams(of)).find((u) => u.name === name)?.healthy;
+const burst = async (key: string, n: number, of = srv) => Promise.all(Array.from({ length: n }, () => of.turn(key)));
 
 test("the control plane lists each upstream with its health and what it has in flight", async () => {
   const ups = await upstreams();
@@ -99,18 +69,26 @@ test("an upstream failing its health check gets no turns until it is healthy aga
 }, 120_000);
 
 test("a turn whose upstream refuses the connection is sent to another one, before the health check notices", async () => {
-  const key = srv.mint("rob@example.com").key;
-  b.stop();
+  // a pool of its own, asked for its health once an hour: after the first check only a turn can find that b is gone
+  const gone = new Upstream("b", MODEL).start();
+  const pool = await bootPool(gone, 3600);
   try {
-    for (const t of await burst(key, 4)) {
+    expect(pool.cli(["server", "person", "set", "rob@example.com", "--upstream", "b"]).code).toBe(0);
+    const key = pool.mint("rob@example.com").key;
+    await until("b's first health check", () => gone.seen.some((r) => r.path.endsWith("/health")));
+    gone.stop();
+    expect(await healthOf("b", pool)).toBe(true);
+    for (const t of await burst(key, 4, pool)) {
       expect(t.status).toBe(200);
       expect(t.reply).toContain("from-a");
     }
+    expect(await healthOf("b", pool)).toBe(false);
+    expect(readFileSync(pool.s.log, "utf8")).toContain("upstream b took no connection");
   } finally {
-    b.start(bPort);
+    await pool.dispose();
+    gone.stop();
   }
-  await until("b reads healthy again", async () => (await healthOf("b")) === true, (HEALTH_S + 5) * 1000);
-}, 120_000);
+}, 300_000);
 
 test("a person's preferred upstream takes their turns, and another takes them while it is down", async () => {
   expect(srv.cli(["server", "person", "set", "pia@example.com", "--upstream", "b"]).code).toBe(0);
@@ -130,7 +108,8 @@ test("with every upstream down, a turn is refused soon, saying no upstream is up
   srv.up.behaviour.healthy = false;
   b.behaviour.healthy = false;
   try {
-    await until("both read unhealthy", async () => (await upstreams()).every((u) => !u.healthy), (HEALTH_S + 5) * 1000);
+    const read = async () => (await upstreams()).map((u) => [u.name, u.healthy]).sort();
+    await until("both read unhealthy", async () => Bun.deepEquals(await read(), [["a", false], ["b", false]]), (HEALTH_S + 5) * 1000);
     const t = await srv.turn(key);
     expect(t.status === 503 || t.error !== null).toBe(true);
     expect(t.reply).toBe("");

@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { session, toDoor } from "../door/lib/claude.ts";
 import { carries } from "../catalog/lib/gateway.ts";
-import { addClaudeAccount } from "../catalog/lib/heads.ts";
+import { addClaudeAccount, anthropicToml } from "../catalog/lib/heads.ts";
 import { Provider } from "../harness/lib/capability.ts";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { leftOut, listed, send } from "./lib/providers.ts";
@@ -18,27 +18,6 @@ setDefaultTimeout(120_000);
 
 const WORK = "sk-ant-oat01-gateway-check-work-account";
 const OLD = "sk-ant-oat01-gateway-check-account-under-a-head";
-
-function anthropicToml(url: string): string {
-  return `
-[providers.anthropic]
-dialect = "anthropic-passthrough"
-base_url = "${url}"
-auth = { kind = "client" }
-extra_headers = { anthropic-version = "2023-06-01" }
-model_slots = { opus = "claude-opus-5-5", sonnet = "claude-opus-5-5", haiku = "claude-haiku-5-5" }
-
-[[providers.anthropic.models]]
-id = "claude-opus-5-5"
-label = "Claude Opus 5.5"
-context_window = 200000
-
-[[providers.anthropic.models]]
-id = "claude-haiku-5-5"
-label = "Claude Haiku 5.5"
-context_window = 200000
-`;
-}
 
 let anthropic: Provider;
 const made: Splice[] = [];

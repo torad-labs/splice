@@ -70,6 +70,7 @@ internal class ServedProviderRoute(
         billing = GatewayBilling(ctx.providerCfg.auth.kind, ProviderFamilyRule().of(key, ctx.providerCfg), ctx.catalog),
         runtime = route.runtime,
         accounts = route.accounts,
+        clientWindows = route.books.stores.clientWindows,
     )
 
     override val forwardsClientAuth: Boolean get() = route.prepared.forwardClientAuth

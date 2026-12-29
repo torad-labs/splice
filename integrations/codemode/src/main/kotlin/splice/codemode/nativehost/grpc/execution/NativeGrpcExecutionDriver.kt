@@ -50,21 +50,22 @@ internal class NativeGrpcExecutionDriver(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: StatusRuntimeException) {
-            fail(run, error)
-            NativeGrpcErrors.invalidate(sink, run.session, error)
+            failed(run, error, endsSession = NativeGrpcErrors.endsSession(run.session, error))
         } catch (error: NativeGrpcProtocolException) {
-            fail(run, error)
-            NativeGrpcErrors.invalidate(sink, run.session, error)
+            failed(run, error, error.invalidatesSession)
         } catch (error: IOException) {
-            fail(run, error)
-            sink.invalidate(run.session, error)
+            failed(run, error, endsSession = true)
         } catch (error: IllegalArgumentException) {
-            fail(run, error)
-            sink.invalidate(run.session, error)
+            failed(run, error, endsSession = true)
         } catch (error: IllegalStateException) {
-            fail(run, error)
-            sink.invalidate(run.session, error)
+            failed(run, error, endsSession = true)
         }
+    }
+
+    private fun failed(run: NativeGrpcExecutionRun, error: Throwable, endsSession: Boolean) {
+        if (endsSession) sink.withdraw(run.session)
+        fail(run, error)
+        if (endsSession) sink.invalidate(run.session, error)
     }
 
     // PORT-OF: grpc_session/operations.rs execute, which refuses an oversized request by name. Sent anyway, it

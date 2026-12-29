@@ -287,14 +287,14 @@ async function exampleHeads(example: string, headsFile: string, port: string, ho
     } else {
       // head-catalog: every head that does not forward the caller's login starts Claude Code in gateway mode at
       // this machine's door, on its own model as the gateway lists it, with no list of its own and the window of
-      // that model.
+      // that model, which it also compacts at (60,000 at least).
       pickerOk = folderPickerFree(head, env);
       tierOk = !Object.keys(env).some((k) => k.startsWith("ANTHROPIC_DEFAULT_"));
       windowOk =
         env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] === String(want) &&
         env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] === "1" &&
         env["ANTHROPIC_BASE_URL"] === doorUrl(port) &&
-        env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] === undefined;
+        env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] === String(Math.max(want, 60_000));
     }
     const wantModel = isClient || pinned === "" ? pinned : `${String(h["discovery_prefix"] ?? "")}${pinned}`;
     const ok =

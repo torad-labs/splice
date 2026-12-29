@@ -3,7 +3,7 @@
 // it, and sends turns the way Claude Code does. Every check boots what it needs and stops it when it ends.
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -160,12 +160,16 @@ export class Splice {
 
   async start(): Promise<void> {
     rmSync(join(this.state, "daemon.lock"), { force: true });
-    const fd = openSync(this.log, "a");
     const from = existsSync(this.log) ? statSync(this.log).size : 0;
-    this.proc = spawn("java", this.java(["daemon"]), { cwd: this.home, env: this.env(), stdio: ["ignore", fd, fd], detached: true });
+    const fd = openSync(this.log, "a");
+    try {
+      this.proc = spawn("java", this.java(["daemon"]), { cwd: this.home, env: this.env(), stdio: ["ignore", fd, fd], detached: true });
+    } finally {
+      closeSync(fd);
+    }
     for (let i = 0; i < 360; i++) {
       if (this.proc.exitCode !== null) throw new Error(`the daemon exited ${this.proc.exitCode}:\n${this.logTail()}`);
-      if (readFileSync(this.log, "utf8").slice(from).includes("[daemon] up")) return;
+      if (readFileSync(this.log).subarray(from).toString("utf8").includes("[daemon] up")) return;
       await Bun.sleep(500);
     }
     throw new Error(`the daemon did not come up in 180 s:\n${this.logTail()}`);

@@ -252,7 +252,7 @@ Source: `features/launch/.../recipe/LaunchService.kt:1-12,340-352`, `LaunchModel
 | `gpt-6-sol` | A row id, sent upstream as written |
 | `k3[1m]`, `grok-4.6[500k]` | A **selector** row. The suffix is a hint to the client. Splice strips it, so the provider sees `k3` |
 | `claude-codex--gpt-6-sol` | The discovery wrapper, accepted and unwrapped |
-| a row's `client_model` | The Claude model name the client is told the row is; the head still sends the row's own id |
+| a row's `client_model` | Read so an older file still loads. The client holds the row's own name, so it changes nothing |
 
 The suffix grammar is exactly `[<digits><k|m>]` at the end, case-insensitive. Any other bracket (`model[preview]`) is part of the vendor's id
 and reaches the wire unchanged. Two picker rows can share one upstream id and differ in the window the client is told.
@@ -265,7 +265,8 @@ Claude Code fixes its window per PROCESS (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`) and 
 `(input + cache_creation + cache_read) / window` crosses a line (85% here). Splice writes the numerator, so it makes any row compact
 at its own real window.
 
-1. At launch the daemon sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the pinned row's declared window and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=85`.
+1. At launch the daemon sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (60,000 at least) to the pinned row's
+   declared window and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=85`.
 2. After `/model` to a row with another window, the head **scales the input token counts it reports** by `client window / declared
    window` when the client's window is known. Window hints can only raise reported counts. Output tokens and raw
    upstream accounting are never scaled.

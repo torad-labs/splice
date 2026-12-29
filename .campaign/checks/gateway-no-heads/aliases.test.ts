@@ -112,9 +112,11 @@ describe("gnh-aliases", () => {
     usage = await servesEvery();
   });
 
-  test("an aliased spelling runs on the provider's lane, not through the head: the same usage as the canonical one", () => {
-    expect(usage[`claude-rock--${PEBBLE}`]).toBe(usage[selector("pebble", PEBBLE)]!);
-    expect(usage[`zeta--${SLATE}`]).toBe(usage[selector("slate", SLATE)]!);
+  test("an aliased spelling runs on the provider's lane, not through the head: the same usage as the canonical one", async () => {
+    const input = await servesEvery();
+    for (const tokens of Object.values(input)) expect(tokens).toBeGreaterThan(0);
+    expect(input[`claude-rock--${PEBBLE}`]).toBe(input[selector("pebble", PEBBLE)]!);
+    expect(input[`zeta--${SLATE}`]).toBe(input[selector("slate", SLATE)]!);
   });
 
   test("`splice claude door --model` takes an aliased selector", () => {

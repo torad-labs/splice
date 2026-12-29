@@ -50,6 +50,13 @@ the correction into one user record. Splice restores the two turns before select
 The existing session receives the notice and correction once. A fresh session receives the
 interrupted request as history. Tool payloads and text quoting a notice stay intact.
 
+Desktop can also put a correction beside a tool result in the same record. The matching tool
+receives only its answer and attachments. The session delivers the text once as a separate
+user message on the next native invocation. A repeated callback must never redeliver either.
+Use `bun tools/probes/gemini-live.ts --only callback` to require both the tool's unpredictable
+marker and the user's revised instruction in the reply. Use `--only steer` for an interruption
+during streaming. Both checks use the selected model and consume quota.
+
 ## Desktop identity and native agent boundaries
 
 Two distinct paths run unmodified `agy`, and both uphold the same core boundary:

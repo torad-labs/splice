@@ -27,7 +27,6 @@ const REF_USD = 0.00366;
 
 let srv: Server;
 const keys: Record<string, { key: string; prefix: string }> = {};
-let quietFrom = "";
 
 beforeAll(async () => {
   srv = await Server.boot({
@@ -104,10 +103,10 @@ test("a team change keeps old rows under the old team; current-team regroups the
   const now = report(["--by", "current-team"]);
   expect(group(now, "core").requests).toBe(2);
   expect(group(now, "partners").requests).toBe(4);
-  quietFrom = new Date(Date.now() + 1_000).toISOString();
 }, 60_000);
 
 test("a window after every request holds nothing; --from and --to bound it", async () => {
+  const quietFrom = new Date(Date.now() + 1_000).toISOString();
   await Bun.sleep(1_500);
   const later = json<Report>(srv.cli(["server", "usage", "report", "--by", "person", "--format", "json", "--from", quietFrom, "--to", new Date().toISOString()]));
   expect(total(later)).toBe(0);

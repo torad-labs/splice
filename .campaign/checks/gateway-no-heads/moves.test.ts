@@ -92,6 +92,7 @@ describe("gnh-moves", () => {
     made.push(s);
     const r = s.cli(["check-config"]);
     expect(r.code, `${r.out}\n${r.err}`).toBe(0);
+    expect(`${r.out}\n${r.err}`).not.toContain("heads.qz.discovery_prefix");
   });
 
   test("the fix session moves each value where the gateway reads it, backs the file up, and splice starts", async () => {
@@ -123,7 +124,11 @@ describe("gnh-moves", () => {
     const s = await Splice.create(await quartz(HELD));
     made.push(s);
     const before = readFileSync(s.config, "utf8");
-    onTerminal(s, ["check-config", "--fix"], ["q"]);
+    const r = onTerminal(s, ["check-config", "--fix"], ["q"]);
+    // the session offered to quit, took the answer, and the check after it ran to its end
+    expect(r.out).toContain("[q] quit");
+    expect(r.out).not.toContain("not on offer here");
+    expect(r.code, r.out).toBe(0);
     expect(readFileSync(s.config, "utf8")).toBe(before);
   });
 });

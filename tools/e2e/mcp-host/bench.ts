@@ -43,7 +43,7 @@
  */
 import { createHash, createHmac } from "node:crypto";
 import {
-  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync,
+  closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync,
   realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -310,8 +310,18 @@ export function procTable(procRoot = "/proc"): ProcRow[] {
   return out;
 }
 
+/** Set in a process's /proc stat flags before it gives up its memory, and still set while it waits to be reaped. */
+const PF_EXITING = 0x4;
+
+/** Whether [pid] is still running. One that is ending has no memory left to measure, though /proc may still list it. */
 export function procAlive(pid: number): boolean {
-  return existsSync(join("/proc", String(pid)));
+  try {
+    const stat = readText(join("/proc", String(pid), "stat"));
+    return (Number(pySplitWs(stat.slice(stat.lastIndexOf(")") + 1))[6]) & PF_EXITING) === 0;
+  } catch (e) {
+    if (e instanceof OSError) return false;
+    throw e;
+  }
 }
 
 export function descendants(rootPids: Set<number | null>, table: ProcRow[]): Set<number> {
@@ -421,7 +431,7 @@ export class Sampler {
       const isServer = (underSessions.has(pid) && !isClaude) || underDaemon.has(pid);
       const isWorkload = this.sessionPids.has(pid) || underSessions.has(pid) || underDaemon.has(pid);
       if (isServer) this.serverPidsSeen.add(pid);
-      if (this.relevantPidsSeen.has(pid) && rss === null) this.measurementGaps.add(pid);
+      if (this.relevantPidsSeen.has(pid) && rss === null && this.pidExists(pid)) this.measurementGaps.add(pid);
       if (rss === null) continue;
       if (isServer) servers += rss;
       if (isWorkload) workload += rss;

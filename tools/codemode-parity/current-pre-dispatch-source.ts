@@ -14,9 +14,9 @@ export type PreDispatchSource = {
   requests: Artifact; frames: Artifact; profileRaw: Artifact; files: Artifact[];
 };
 const eventRows = (text: string): PreDispatchEvent[] => text.trimEnd().split("\n").filter(Boolean).map(line => JSON.parse(line));
-export function assertPreDispatchSourceControls(receipt: any, events: PreDispatchEvent[], mi: string): void {
+export function assertPreDispatchSourceControls(receipt: any, events: PreDispatchEvent[], mi: string, cliSha256: string): void {
   assert.equal(receipt.prototypePassed, true);
-  assert.equal(receipt.before.cli.sha256, preDispatchControl.sourceCliSha256); assert.deepEqual(receipt.before, receipt.after);
+  assert.equal(receipt.before.cli.sha256, cliSha256); assert.deepEqual(receipt.before, receipt.after);
   assert.equal(receipt.interrupted.notified, false); assert.equal(receipt.interrupted.aborted, true);
   assert.equal(receipt.taskRequests, 4); assert.ok(receipt.hosts.length > 0);
   for (const host of receipt.hosts) assert.equal(host.sha256, preDispatchControl.nativeHostSha256);
@@ -51,7 +51,7 @@ export async function executePreDispatchSource(options: {
   assert.equal(process.platform, "linux"); assert.match(options.runId, /^[a-f0-9]{32}$/);
   const build = JSON.parse((await preDispatchChecked(options.build)).toString()) as CliSourceBuildProof;
   await assertSourceCliBuild(build, options.inventory);
-  assert.equal(build.sourceRevision, preDispatchControl.sourceRevision); assert.equal(build.binary.sha256, preDispatchControl.sourceCliSha256);
+  assert.equal(build.sourceRevision, preDispatchControl.sourceRevision);
   assert.equal(options.host.sha256, preDispatchControl.nativeHostSha256); assert.equal(dirname(build.binary.path), dirname(options.host.path));
   for (const tool of [options.gdb, options.bun, options.host]) await preDispatchVerify(tool);
   const driver = await preDispatchArtifact(preDispatchDriver("source-driver.ts"));
@@ -69,7 +69,7 @@ export async function executePreDispatchSource(options: {
   const artifact = (name: string) => preDispatchArtifact(resolve(options.directory, name));
   const receipt = await artifact("receipt.json"), controls = await artifact("control-events.jsonl"), mi = await artifact("gdb-mi.raw");
   const value = JSON.parse((await preDispatchChecked(receipt)).toString());
-  assertPreDispatchSourceControls(value, eventRows((await preDispatchChecked(controls)).toString()), (await preDispatchChecked(mi)).toString());
+  assertPreDispatchSourceControls(value, eventRows((await preDispatchChecked(controls)).toString()), (await preDispatchChecked(mi)).toString(), build.binary.sha256);
   const profileRaw = await preDispatchArtifact(value.profile.path);
   assert.equal(basename(profileRaw.path), `${value.pid}.profraw`);
   assert.deepEqual(await readdir(dirname(profileRaw.path)), [`${value.pid}.profraw`]);

@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -128,6 +129,14 @@ class TopologyWindowsTest {
 
     private fun settle() = runBlocking {
         scope.coroutineContext[Job]?.children?.toList().orEmpty().joinAll()
+    }
+
+    /** A test that failed before the runtime answered leaves a worker waiting for it: that answer is called off here,
+     *  and every worker is waited out. */
+    @AfterEach
+    fun stopAsking() {
+        answer.cancel()
+        settle()
     }
 
     private fun logged(text: String) = assertTrue(lines.any { text in it }, lines.toString())

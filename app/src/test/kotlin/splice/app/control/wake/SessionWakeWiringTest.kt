@@ -89,12 +89,13 @@ class SessionWakeWiringTest {
         return registry
     }
 
-    /** Starts the daemon's own wake with [setting] and waits until its ledger has [lines] lines. */
-    private fun ledgerAfter(setting: String, lines: Int): List<String> = UserHome.within(home) {
+    /** Starts the daemon's own wake with [setting], null for a config no one has touched, and waits until its ledger
+     *  has [lines] lines. */
+    private fun ledgerAfter(setting: String?, lines: Int): List<String> = UserHome.within(home) {
         val vars = mapOf("HOME" to home.toString(), "PATH" to standInSeatd().toString())
         val paths = StatePaths(Files.createDirectories(home.resolve("state")), EnvReader { vars[it] }, home)
         val config = ConfigService(paths, envReader = EnvReader { vars[it] }, log = LogSink {})
-        config.patch(mapOf("sessionWake" to setting))
+        setting?.let { config.patch(mapOf("sessionWake" to it)) }
         val sessions = SessionRegistry(stoppedSession(), RouteOfPid { SessionRoute.Direct })
         val wake = requireNotNull(SessionsWiring(sessions, emptyMap(), config, FixturePorts(), LogSink {}).sessionWake)
         wake.start()
@@ -124,7 +125,7 @@ class SessionWakeWiringTest {
 
     @Test
     fun `as installed it writes the same session down and sends nothing`() {
-        val written = ledgerAfter(KnobWords.WAKE_LIST, lines = 1)
+        val written = ledgerAfter(setting = null, lines = 1)
         assertTrue("\"action\":\"would-wake\"" in written.single(), written.toString())
         assertTrue(Files.notExists(calls))
     }

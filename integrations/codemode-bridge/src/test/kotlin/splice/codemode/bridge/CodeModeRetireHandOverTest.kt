@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -107,6 +108,11 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
         answering.await()
         retiring.onHeadRetire()
         retiring.onProviderStop()
+        assertEquals(
+            listOf(retiring.registry.files.path(keyOf(convB))),
+            stateFiles.files(),
+            "the hold and the list of let-go conversations are not conversation files",
+        )
 
         val next = bridge(QueuedRuntime(ArrayDeque()), retention = CodeModeRetention())
         assertTrue(logLines.any { "1 conversation(s) still held by the retiring daemon" in it }, "$logLines")

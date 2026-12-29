@@ -22,6 +22,7 @@
 import { appendFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
+import { messageJson, messageSse } from "./mock_messages.ts";
 
 export const RESUMED_TEXT = "resumed after the reset";
 const POOLED = process.env["MOCK_ANTHROPIC_POOLED"] === "1";
@@ -72,34 +73,6 @@ function openHeaders(contentType: string): Record<string, string> {
     "anthropic-ratelimit-unified-5h-reset": String(resetAtS + 5 * 3_600),
     "anthropic-ratelimit-unified-7d-utilization": "0.15",
     "anthropic-ratelimit-unified-7d-reset": String(resetAtS + 5 * 86_400),
-  };
-}
-
-function sse(model: string): string {
-  const events: [string, unknown][] = [
-    ["message_start", {
-      type: "message_start",
-      message: {
-        id: "msg_mock_resumed", type: "message", role: "assistant", model, content: [],
-        stop_reason: null, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 1 },
-      },
-    }],
-    ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
-    ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: SUCCESS_TEXT } }],
-    ["content_block_stop", { type: "content_block_stop", index: 0 }],
-    ["message_delta", {
-      type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 6 },
-    }],
-    ["message_stop", { type: "message_stop" }],
-  ];
-  return events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("");
-}
-
-function message(model: string): unknown {
-  return {
-    id: "msg_mock_resumed", type: "message", role: "assistant", model,
-    content: [{ type: "text", text: SUCCESS_TEXT }],
-    stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 12, output_tokens: 6 },
   };
 }
 
@@ -168,9 +141,10 @@ const server = Bun.serve({
       return new Response(nativeBody, { status: 429, headers });
     }
     record(entry);
+    const reply = { id: "msg_mock_resumed", model, text: SUCCESS_TEXT, inputTokens: 12, outputTokens: 6 };
     return body.stream === true
-      ? new Response(sse(model), { status: 200, headers: openHeaders("text/event-stream") })
-      : new Response(JSON.stringify(message(model)), { status: 200, headers: openHeaders("application/json") });
+      ? new Response(messageSse(reply), { status: 200, headers: openHeaders("text/event-stream") })
+      : new Response(messageJson(reply), { status: 200, headers: openHeaders("application/json") });
   },
 });
 

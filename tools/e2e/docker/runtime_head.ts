@@ -21,12 +21,7 @@
  *  Contract as lib.ts: evidence on stdout and exit 0, or the reason and exit 1.
  */
 import { appendFileSync, readFileSync } from "node:fs";
-
-class CheckFailed extends Error {}
-
-function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new CheckFailed(message);
-}
+import { check, runVerb } from "./lib.ts";
 
 export const ANSWER = "Hello from the runtime.";
 /** 24576 x 200000 / 245760 = 20000 exactly: scaled to a presented row's 200k, the count stays whole. */
@@ -152,17 +147,4 @@ const verbs: Record<string, (argv: string[]) => void | Promise<void>> = {
   },
 };
 
-if (import.meta.main) {
-  const [verb = "", ...rest] = process.argv.slice(2);
-  const run = verbs[verb];
-  if (run === undefined) {
-    console.log(`runtime_head.ts: unknown verb '${verb}' (${Object.keys(verbs).join(", ")})`);
-    process.exit(2);
-  }
-  try {
-    await run(rest);
-  } catch (e) {
-    console.log(e instanceof CheckFailed ? e.message : `runtime_head.ts ${verb}: ${String(e)}`);
-    process.exit(1);
-  }
-}
+if (import.meta.main) await runVerb("runtime_head.ts", verbs);

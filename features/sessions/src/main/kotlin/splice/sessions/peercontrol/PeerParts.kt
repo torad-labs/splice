@@ -14,6 +14,7 @@ import splice.core.harness.HarnessCatalog
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.http.JsonReply
+import splice.sessions.note.ADDRESS_SCHEME
 import splice.sessions.note.PeerTarget
 import splice.sessions.note.PeerWire
 import splice.sessions.peer.store.DeliveryStatus
@@ -46,9 +47,12 @@ internal const val UNAVAILABLE_STATUS: String = "unavailable"
 private const val SEND_TEXT_MAX_BYTES: Int = 32_768
 private const val HELPER_WAIT_MS = 1_000L
 
+/** What came of a receipt: it went, it did not and can be tried again, or its sender has no inbox to send one to. */
+public enum class ReceiptOutcome { SENT, FAILED, NO_RECIPIENT }
+
 /** Reports final delivery of a Desktop project chat message back to the sender's receipt socket. */
 public fun interface DesktopPeerReceipt {
-    public suspend fun send(status: DeliveryStatus, detail: String?)
+    public suspend fun send(status: DeliveryStatus, detail: String?): ReceiptOutcome
 }
 
 /** Delivers a peer message directly to a Desktop project chat (`dp-...`) once its inbox accepted it. */
@@ -61,10 +65,12 @@ public fun interface DesktopProjectDelivery {
         receipt: DesktopPeerReceipt?,
     )
 
-    /** An explicit acknowledgement from the authenticated Project inbox, not a cursor observed on disk. */
+    /** An explicit acknowledgement from the authenticated Project inbox, not a cursor observed on disk. The read cursor
+     *  has moved from [after] to [through] already. */
     public suspend fun acknowledge(peer: String, after: Long, through: Long) {}
 
-    /** A verified start that outlived the sender's return socket. Never sends or acknowledges mail. */
+    /** When the command of the message now journaled under [id] started, as the chat's own files show it; never an
+     *  earlier message's. Never sends or acknowledges mail. */
     public fun confirmedAt(peer: String, id: String, sender: String): Long? = null
 }
 
@@ -117,27 +123,46 @@ public data class PeerParts(
         val box = outbox ?: return null
         val supervisor = helpers ?: return null
         return DesktopPeerReceipt { status, detail ->
-            // A frame alone cannot redirect receipts. A native sender may have an unlisted return helper;
-            // rebind it only if the sender's own outbox links this ID to this Project.
-            val local = store.get(sender) != null && store.inboxRouting.runsHelper(sender)
-            val to = if (local && mail?.prior(sender, id)?.name == peer) {
-                receiptHelper(supervisor, sender)?.address
-            } else {
-                address
+            val to = returnAddress(supervisor, peer, id, sender, address)
+            val outcome = when {
+                to == null -> ReceiptOutcome.FAILED
+                !to.startsWith(ADDRESS_SCHEME) -> ReceiptOutcome.NO_RECIPIENT
+                else -> {
+                    val source = receiptHelper(supervisor, peer)
+                    val sent = source != null && box.receipt(to, id, status, detail, source)
+                    if (sent) ReceiptOutcome.SENT else ReceiptOutcome.FAILED
+                }
             }
-            val source = receiptHelper(supervisor, peer)
-            val sent = if (source != null && to != null) box.receipt(to, id, status, detail, source) else false
-            if (!sent) {
+            if (outcome != ReceiptOutcome.SENT) {
                 log("[desktop-peer] could not return a receipt for ${LogSafe.str(id)}\n")
             }
+            outcome
         }
     }
+
+    /** Where [sender] takes the receipt for [id]. A frame alone cannot redirect receipts. A native sender may have an
+     *  unlisted return helper; its receipt goes there only if the sender's own outbox links [id] to this Project. Null
+     *  when that helper is gone: the sender has an inbox, which can't be reached now. */
+    private suspend fun returnAddress(
+        supervisor: PeerHelpers,
+        peer: String,
+        id: String,
+        sender: String,
+        address: String,
+    ): String? {
+        val local = hasHelper(sender)
+        val rebound = local && mail?.prior(sender, id)?.name == peer
+        return if (rebound) receiptHelper(supervisor, sender)?.address else address
+    }
+
+    /** Whether [name] is registered now as a peer a helper runs for; one registered anew may no longer be. */
+    private fun hasHelper(name: String): Boolean = store.get(name) != null && store.inboxRouting.runsHelper(name)
 
     private suspend fun receiptHelper(supervisor: PeerHelpers, name: String): PeerSender? {
         var running = supervisor.running(name)
         if (running == null) log("[desktop-peer] waiting for the receipt helper of ${LogSafe.str(name)}\n")
         val waiter = ProcessWaiter()
-        while (running == null && store.get(name) != null) {
+        while (running == null && hasHelper(name)) {
             waiter.wait(HELPER_WAIT_MS)
             running = supervisor.running(name)
         }
@@ -174,7 +199,8 @@ internal object PeerReplies {
      *  address to send to instead (for two plain sessions of one name on one machine, each one's session id there). */
     fun choices(to: String, found: List<RemotePeer>): PeerAnswer {
         val repeated = found.groupingBy { it.address }.eachCount()
-        val addresses = found.map { peer -> if ((repeated[peer.address] ?: 0) > 1) peer.idAddress else peer.address }
+        val addresses = found
+            .map { peer -> if ((repeated[peer.address] ?: 0) > 1) peer.idAddress(found) else peer.address }
             .distinct()
             .sorted()
         return PeerAnswer(

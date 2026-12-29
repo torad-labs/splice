@@ -42,7 +42,8 @@ afterAll(async () => { await browser?.close(); s?.stop(); });
 
 async function compare(picks: string[]): Promise<{ page: Page; close: () => Promise<void> }> {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await ctx.addInitScript((p) => { localStorage.setItem("splice.compare.models", JSON.stringify(p)); }, picks);
+  // only a browser that has none yet is given these picks: a reload keeps what the page kept
+  await ctx.addInitScript((p) => { if (localStorage.getItem("splice.compare.models") === null) localStorage.setItem("splice.compare.models", JSON.stringify(p)); }, picks);
   const page = await ctx.newPage();
   await page.goto(`${s.url}/providers.html?open=compare`);
   await expect(page.locator(".lens:not([hidden]) .cmp .cmp-h").first()).toBeVisible({ timeout: 15_000 });
@@ -102,9 +103,11 @@ test("the prompt and the models picked are kept in this browser", async () => {
   try {
     const l = o.page.locator(".lens:not([hidden])");
     await expect(l.locator(".cmp .cmp-h")).toHaveText(["Beta One"]);
+    await l.locator(".cmp-find button", { hasText: "Acme Large 2" }).click();
+    await expect(l.locator(".cmp .cmp-h")).toHaveText(["Acme Large 2"]);
     await l.locator('[data-item="prompt"] textarea').fill("Kept for next time");
     await o.page.reload();
     await expect(o.page.locator('.lens:not([hidden]) [data-item="prompt"] textarea')).toHaveValue("Kept for next time", { timeout: 15_000 });
-    await expect(o.page.locator(".lens:not([hidden]) .cmp .cmp-h")).toHaveText(["Beta One"]);
+    await expect(o.page.locator(".lens:not([hidden]) .cmp .cmp-h")).toHaveText(["Acme Large 2"]);
   } finally { await o.close(); }
 }, 60_000);

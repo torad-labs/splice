@@ -50,13 +50,14 @@ internal class RecordUpkeep(
     }
 
     /** The records in [dir] no request has used for [UNUSED_DAYS] days. */
-    fun unused(dir: Path): List<Path> {
+    fun unusedIn(dir: Path): List<Path> {
         if (!Files.isDirectory(dir)) return emptyList()
-        val since = Instant.now().minus(UNUSED_DAYS, ChronoUnit.DAYS)
-        return FilesListing.list(dir)
-            .filter { it.toString().endsWith(RECORD_SUFFIX) }
-            .filter { Files.getLastModifiedTime(it).toInstant().isBefore(since) }
+        return FilesListing.list(dir).filter { it.toString().endsWith(RECORD_SUFFIX) && unused(it) }
     }
+
+    /** Whether no request has used the record at [path] for [UNUSED_DAYS] days. */
+    fun unused(path: Path): Boolean =
+        Files.getLastModifiedTime(path).toInstant().isBefore(Instant.now().minus(UNUSED_DAYS, ChronoUnit.DAYS))
 }
 
 /** why: a session quiet for an hour has let its provider's cache go, and reading one small file back costs its next
@@ -65,4 +66,4 @@ private val IDLE_MS = TimeUnit.HOURS.toMillis(1)
 
 /** why: Claude Code removes a session's transcript after thirty days by default, and nothing resumes it after that. */
 private const val UNUSED_DAYS = 30L
-private const val RECORD_SUFFIX = ".json"
+internal const val RECORD_SUFFIX = ".json"

@@ -16,6 +16,7 @@ import { dumps, fromJS, isPyObj, loads, obj, type PyObj, type PyValue } from "..
 import {
   cpCompare, get, hashKey, pyRstrip, pySplitlines, setKey, sub, ValueError,
 } from "../compat/python-values.ts";
+import { sortKeysDump, toolDefinition } from "./code-mode/protocol.ts";
 
 /** One fixture-level definition, with its call sites in ast.walk order. */
 export interface PyDef {
@@ -177,36 +178,24 @@ export const GUIDANCE = pyRstrip(
   new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(GUIDANCE_PATH)).replaceAll("\r\n", "\n").replaceAll("\r", "\n"),
 );
 
-function tool(name: string, description: string, properties: [string, PyValue][]): PyValue {
-  return obj([
-    ["name", name],
-    ["description", description],
-    ["input_schema", obj([
-      ["type", "object"],
-      ["properties", obj(properties)],
-      ["required", properties.map(([k]) => k)],
-      ["additionalProperties", false],
-    ])],
-  ]);
-}
 const gstr = obj([["type", "string"]]);
 
 export const GUIDANCE_TOOLS: PyValue[] = [
-  tool("Read", "Read one complete synthetic fixture file by exact relative path.", [["file_path", gstr]]),
-  tool("Grep", "Literal text search. path is a fixture path/prefix, or '.' for all files. Returns path:line:text.", [
+  toolDefinition("Read", "Read one complete synthetic fixture file by exact relative path.", [["file_path", gstr]]),
+  toolDefinition("Grep", "Literal text search. path is a fixture path/prefix, or '.' for all files. Returns path:line:text.", [
     ["pattern", gstr], ["path", gstr],
   ]),
-  tool("LSP", "Inspect Python definitions or call references across the fixture workspace. " +
+  toolDefinition("LSP", "Inspect Python definitions or call references across the fixture workspace. " +
     "findReferences returns caller function names and source locations, excluding comments/strings. " +
     "file_path is the defining Python file; symbol is empty for documentSymbol.", [
     ["operation", obj([["type", "string"], ["enum", ["documentSymbol", "findReferences"]]])],
     ["file_path", gstr], ["symbol", gstr],
   ]),
-  tool("Bash", "Read-only simulated fixture commands only: find . -type f; cat PATH; grep -n LITERAL PATH. " +
+  toolDefinition("Bash", "Read-only simulated fixture commands only: find . -type f; cat PATH; grep -n LITERAL PATH. " +
     "No command execution, pipes, or multiple commands; use the documented forms exactly.", [["command", gstr]]),
-  tool("mcp__calendar__list", "Unrelated synthetic calendar integration.", []),
-  tool("mcp__deploy__status", "Unrelated synthetic deployment integration.", []),
-  tool("mcp__tickets__search", "Unrelated synthetic ticket integration.", []),
+  toolDefinition("mcp__calendar__list", "Unrelated synthetic calendar integration.", []),
+  toolDefinition("mcp__deploy__status", "Unrelated synthetic deployment integration.", []),
+  toolDefinition("mcp__tickets__search", "Unrelated synthetic ticket integration.", []),
 ];
 
 export const FILES: [string, string][] = [
@@ -299,15 +288,6 @@ export const REQUIRED_LINES: Record<string, [string, number][]> = {
 
 
 const lineKey = (path: string, n: number) => `${path}\u0000${n}`;
-/** json.dumps(value, sort_keys=True) — used only as an equality signature. */
-function signature(v: PyValue): string {
-  const sortKeys = (x: PyValue): PyValue => {
-    if (Array.isArray(x)) return x.map(sortKeys);
-    if (isPyObj(x)) return obj([...x.__pyObj].sort(([a], [b]) => cpCompare(a, b)).map(([k, y]) => [k, sortKeys(y)]));
-    return x;
-  };
-  return dumps(sortKeys(v));
-}
 /** Python's str.isdecimal digits: every Nd run is a contiguous 0-9 block, so a digit's value is its
  *  offset from the start of its run, mod 10. */
 function pyIntDigits(s: string): number {
@@ -338,7 +318,7 @@ export class GuidanceWorkspace {
     const name = tool.name;
     const args = tool.input;
     this.calls.push(name);
-    const sig = signature([name, args]);
+    const sig = sortKeysDump([name, args]);
     this.repeated_calls += this.seenCalls.has(sig) ? 1 : 0;
     this.seenCalls.add(sig);
     this.trace.push(obj([["name", name], ["input", args]]));
@@ -473,7 +453,7 @@ export class GuidanceWorkspace {
       setKey(this.quality, key, ok);
     }
     const references = get(o, "citations", []);
-    const citedPaths = new Set<string>();
+    const cited: { path: string; lo: number; hi: number }[] = [];
     let valid = Array.isArray(references) && references.length > 0;
     if (Array.isArray(references)) {
       for (const ref of references) {
@@ -491,12 +471,16 @@ export class GuidanceWorkspace {
         let subset = nonEmpty && hi - lo + 1 <= this.lines.size;
         for (let n = lo; subset && n <= hi; n++) subset = this.lines.has(lineKey(path, n));
         valid = valid && nonEmpty && subset;
-        if (nonEmpty) citedPaths.add(path);
+        if (nonEmpty) cited.push({ path, lo, hi });
       }
     }
     const required = REQUIRED_LINES[caseName] as [string, number][];
     setKey(this.quality, "valid_citations", valid);
-    setKey(this.quality, "required_sources_cited", required.every(([p]) => citedPaths.has(p)));
+    // The contract's own source lines, whatever else was read: a citation of another line in the same file proves nothing.
+    setKey(this.quality, "required_sources_cited", (get(expected, "citations") as string[]).every((source) => {
+      const [path, line] = source.split(":") as [string, string];
+      return cited.some((c) => c.path === path && c.lo <= Number(line) && Number(line) <= c.hi);
+    }));
     setKey(this.quality, "source_evidence", required.every(([p, n]) => this.lines.has(lineKey(p, n))));
     return this.quality.__pyObj.every(([, v]) => v === true);
   }
@@ -534,8 +518,7 @@ export class GuidanceWorkspace {
 
 /** `actual == value and type(actual) is type(value)` for the contract's scalar types. */
 function sameTypeEqual(actual: PyValue, value: PyValue): boolean {
-  if (typeof value === "string") return actual === value;
-  if (typeof value === "boolean") return actual === value;
+  if (typeof value === "string" || typeof value === "boolean") return actual === value;
   if (value === null) return actual === null;
   if (Array.isArray(value)) {
     // A list contract whose actual is not a list of str: list == list compares elementwise, and a

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.BoundedChild
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
 import splice.app.provider.HeadBuildInputs
@@ -45,7 +46,6 @@ import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.LockSupport
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
@@ -299,21 +299,17 @@ class LaunchSpecClientAuthTest {
         val helper = (spec.gateway.bearer as? GatewayBearer.Helper)?.command
         assertTrue(helper != null, "a gateway head's session reads its key through a helper: ${spec.gateway.bearer}")
         assertFalse(helper!!.contains(turn.get()) || helper.contains(mgmt.get()), "the helper carries no key itself")
-        assertEquals(turn.get(), shellOutput(helper))
+        assertEquals(turn.get(), shellOutput(tmp, helper))
         val before = turn.get()
         mgmt.replace()
         turn.headerFile() // the rotation rewrites the file the helper reads
         assertNotEquals(before, turn.get())
-        assertEquals(turn.get(), shellOutput(helper), "the next run of the helper hands the session the new key")
+        assertEquals(turn.get(), shellOutput(tmp, helper), "the next run of the helper hands the session the new key")
     }
 
     /** What Claude Code reads from its key helper: the command's output through a shell, trimmed. */
-    private fun shellOutput(command: String): String {
-        val process = ProcessBuilder("sh", "-c", command).start()
-        val out = process.inputStream.readBytes().toString(Charsets.UTF_8).trim()
-        check(process.waitFor(10, TimeUnit.SECONDS)) { "key helper did not exit within 10s: $command" }
-        return out
-    }
+    private fun shellOutput(tmp: Path, command: String): String =
+        BoundedChild.run(ProcessBuilder("sh", "-c", command), tmp, within = 10.seconds).output.trim()
 
     // The pin that matters: drive the MATERIALIZED command against a real ControlServer statusline
     // route and assert the guard passes (200), not 401. The route is registered unconditionally
@@ -341,7 +337,7 @@ class LaunchSpecClientAuthTest {
             )
             assertEquals(
                 200,
-                statuslineStatus(spec.gateway.statuslineCommand),
+                statuslineStatus(tmp, spec.gateway.statuslineCommand),
                 "materialized command: ${spec.gateway.statuslineCommand}",
             )
         } finally {
@@ -354,13 +350,10 @@ class LaunchSpecClientAuthTest {
      *  `--write-out '%{http_code}'` (body redirected to /dev/null) so the SAME invocation — same
      *  URL, method, bearer, stdin source — reports the code we assert on. `{}` is the minimal
      *  statusline payload; the route answers before reading it when the head is unknown. */
-    private fun statuslineStatus(command: String): Int {
+    private fun statuslineStatus(tmp: Path, command: String): Int {
         val driven = "$command --output /dev/null --write-out '%{http_code}'"
-        val process = ProcessBuilder("bash", "-c", driven).start()
-        process.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
-        val out = process.inputStream.readBytes().toString(Charsets.UTF_8).trim()
-        check(process.waitFor(10, TimeUnit.SECONDS)) { "statusline command did not exit within 10s: $driven" }
-        return out.toInt()
+        val ended = BoundedChild.run(ProcessBuilder("bash", "-c", driven), tmp, within = 10.seconds, input = "{}")
+        return checkNotNull(ended.output.trim().toIntOrNull()) { "no status from $driven: $ended" }
     }
 
     // Poll the CONDITION (a listening socket) with a deadline, never a sleep-for-a-duration:

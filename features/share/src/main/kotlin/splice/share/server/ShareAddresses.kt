@@ -47,8 +47,10 @@ internal class ShareAddressResolver(
     private val lanDomains = listOf("lan", "local", "home", "internal")
 
     fun reach(): ShareReach {
-        val admission = LanAdmission(machine, share.hostnames, prefixes)
-        val lan = prefixes.now().orEmpty().map { it.address }
+        // One reading of this machine's networks, for the addresses and for which of them are on a LAN.
+        val attached = prefixes.now()
+        val admission = LanAdmission(machine, share.hostnames, AttachedPrefixes { attached })
+        val lan = attached.orEmpty().map { it.address }
             .filter { !it.isLoopbackAddress && admission.refusal(it.hostAddress) == null }
         val named = names().firstOrNull { name -> resolved(name).any { it in lan } }
         val addresses = lan.filterIsInstance<Inet4Address>().map { it.hostAddress }.distinct()

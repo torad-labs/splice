@@ -8,9 +8,11 @@ import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.storage.io.SecureFile
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 
 /** What host.json says: the running host's pid and procStart, when it started, and its build. */
 @Serializable
@@ -38,8 +40,15 @@ internal class PeerHostFiles(stateDir: Path) {
         SecureFile.writeAtomic0600(requests.resolve(name), build)
     }
 
-    /** The names asked of [build], each taken once: its request is deleted as it is read. */
-    public fun take(build: String): List<String> {
+    /** The names asked of [build], each taken once. */
+    public fun take(build: String): List<String> =
+        pending(build).filter { claimed(it, build) }.map { it.fileName.toString() }
+
+    /** Whether a request waits for [build]. */
+    public fun waiting(build: String): Boolean = pending(build).isNotEmpty()
+
+    /** The requests that name [build]. A name with a dot is no request: it is one still being written, or claimed. */
+    private fun pending(build: String): List<Path> {
         if (!Files.exists(requests)) return emptyList()
         val asked = try {
             Files.list(requests).use { files -> files.toList() }
@@ -47,41 +56,36 @@ internal class PeerHostFiles(stateDir: Path) {
             HandledFailures.record("peer.host_files.list_requests_vanished", failure)
             emptyList()
         }
-        return asked.filter { it.fileName.toString().none { c -> c == '.' } }.mapNotNull { file ->
-            val read = Cancellables.runCatchingCancellable { Files.readString(file) }
-                .fold(
-                    onSuccess = { it },
-                    onFailure = { failure ->
-                        HandledFailures.record("peer.host_files.read_request", failure)
-                        null
-                    },
-                )
-            if (read != build) return@mapNotNull null
-            if (Files.deleteIfExists(file)) file.fileName.toString() else null
+        return asked.filter { file -> file.fileName.toString().none { it == '.' } && read(file) == build }
+    }
+
+    /** Moves [request] aside before deciding on it: the daemon may have replaced it for a host of the next build since
+     *  it was read, and that one goes back, unless a newer request took its place meanwhile. */
+    private fun claimed(request: Path, build: String): Boolean {
+        val claim = request.resolveSibling(".${request.fileName}.claim")
+        Files.move(request, claim, StandardCopyOption.ATOMIC_MOVE)
+        val asked = Files.readString(claim)
+        if (asked != build) giveBack(request, asked)
+        Files.delete(claim)
+        return asked == build
+    }
+
+    private fun giveBack(request: Path, asked: String) {
+        try {
+            SecureFile.createNew0600(request, asked.toByteArray())
+        } catch (failure: FileAlreadyExistsException) {
+            HandledFailures.record("peer.host_files.newer_request", failure)
         }
     }
 
-    /** Whether a request waits for [build]. */
-    public fun waiting(build: String): Boolean {
-        if (!Files.exists(requests)) return false
-        return try {
-            Files.list(requests).use { files ->
-                files.anyMatch { file ->
-                    Cancellables.runCatchingCancellable { Files.readString(file) }
-                        .fold(
-                            onSuccess = { it == build },
-                            onFailure = { failure ->
-                                HandledFailures.record("peer.host_files.read_waiting", failure)
-                                false
-                            },
-                        )
-                }
-            }
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("peer.host_files.waiting_vanished", failure)
-            false
-        }
-    }
+    private fun read(file: Path): String? =
+        Cancellables.runCatchingCancellable { Files.readString(file) }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("peer.host_files.read_request", failure)
+                null
+            },
+        )
 
     internal fun host(): HostFile? {
         if (!Files.isRegularFile(hostJson)) return null

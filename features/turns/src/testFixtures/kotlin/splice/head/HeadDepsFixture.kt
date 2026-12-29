@@ -6,11 +6,6 @@
 // twenty-six copies of the same six-argument bag, which is the copy-drift shape this campaign keeps
 // finding. So the bag is written once here and a test names only what it actually overrides.
 //
-// SEVEN PARAMETERS, and that is a wall constraint rather than a style choice: a function is not
-// exempt from the parameter-count wall the way a data class is, and a spec data class holding all
-// twenty-five flat fields would have been a NEW wide primary constructor — trading twenty-six test
-// call sites for a fresh ratchet offender. Taking the bundles keeps this at seven.
-//
 // `tmp` is a parameter rather than a directory made here on purpose: a test that writes stores must
 // control where they land, or the fixture itself becomes the thing leaking files between tests.
 package splice.head

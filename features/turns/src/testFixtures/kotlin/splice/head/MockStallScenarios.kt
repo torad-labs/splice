@@ -91,12 +91,13 @@ internal class MockStallScenarios(private val wire: MockSseWire, private val lat
         wire.sse(e.failed("invalid_request_error", "Your input exceeds the context window of this model."))
     }
 
-    // Prose first, a hold, then a tool call that has opened and not finished, a second hold, then a clean end: the
-    // round a live listing watches stream past a tool call.
+    // Prose first, a hold, then the prose ends and a tool call opens without finishing, a second hold, then a clean
+    // end: the round a live listing watches stream past a tool call.
     private fun heldBeforeAndAfterToolCall() {
         wire.sse(e.messageAdded())
         wire.sse(e.textDelta("held"))
         latches.hold.await()
+        wire.sse(e.itemDone())
         wire.sse(
             """{"type":"response.output_item.added","output_index":1,""" +
                 """"item":{"type":"function_call","call_id":"call_hold","name":"get_thing"}}""",
@@ -105,7 +106,7 @@ internal class MockStallScenarios(private val wire: MockSseWire, private val lat
         latches.tool.await()
         wire.sse("""{"type":"response.function_call_arguments.delta","output_index":1,"delta":"1}"}""")
         wire.sse("""{"type":"response.function_call_arguments.done","output_index":1}""")
-        wire.sse(e.itemDone())
+        wire.sse(e.itemDone(index = 1))
         wire.sse(e.completed("rholdtool", input = 1, output = 1))
     }
 

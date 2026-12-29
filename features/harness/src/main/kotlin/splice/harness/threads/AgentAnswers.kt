@@ -119,7 +119,7 @@ internal class AgentAnswers(
         session: splice.harness.agent.AgentSession?,
         asked: ModelCall,
     ): HookRuns.ToolBefore = hooks?.let { h ->
-        session?.let { h.beforeToolCall(it, asked.tool.name, asked.input) }
+        session?.let { h.phaseTwo.beforeToolCall(it, asked.tool.name, asked.input) }
     } ?: HookRuns.ToolBefore.Go(asked.input)
 
     private suspend fun runTool(
@@ -143,7 +143,7 @@ internal class AgentAnswers(
         return if (pair == null) {
             raw
         } else {
-            val after = h.afterToolCall(s, asked.tool.name, asked.input, pair.first, pair.second)
+            val after = h.phaseTwo.afterToolCall(s, asked.tool.name, asked.input, pair.first, pair.second)
             when (after) {
                 is HookRuns.ToolAfter.Refused -> Settled.Refused(after.reason)
                 is HookRuns.ToolAfter.Go -> if (after.replaced) Settled.Text(after.text) else raw

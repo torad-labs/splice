@@ -40,12 +40,22 @@ public class WsConnection internal constructor(
      *  reconnect and is the status quo for every tear already. */
     internal val lease = AtomicLong(0)
 
+    /** Held while the lease moves and while an abort reads it and closes the socket. Without it an abort of a finished
+     *  round could read its own lease, pause while the next round took the connection, and close it under that round. */
+    private val leaseLock = Any()
+
     /** Set by the consumer when the round's terminal event has been taken. From that moment ANY
      *  further frame is a late tail belonging to a finished round, and the listener (the producer)
      *  poisons the connection on arrival. The consumer-side `inbox.isEmpty` check is only a
      *  sample and cannot fence a frame that lands just after it (review of #72); this can, because
      *  it runs on the producer itself. */
     internal val terminalSeen = AtomicBoolean(false)
+
+    /** A new round holds this connection: from here every abort of an earlier round is stale. */
+    internal fun renewLease(): Long = synchronized(leaseLock) { lease.incrementAndGet() }
+
+    /** Close the socket if the round that held [held] still holds it. */
+    internal fun killIfHeld(held: Long): Unit = synchronized(leaseLock) { if (lease.get() == held) kill() }
 
     /** Poison this connection: no further rounds will reuse it; the socket is torn down hard.
      *  abort(), not sendClose() — the one caller path that lands here is an ABNORMAL end (tear,

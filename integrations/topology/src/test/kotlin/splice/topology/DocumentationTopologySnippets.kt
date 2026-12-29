@@ -2,6 +2,7 @@ package splice.topology
 
 import splice.core.capability.TomlTree
 import splice.core.config.knobsByKey
+import splice.core.topology.Topology
 
 /** Fences and whole optional example blocks are parsed by the daemon's own loader. */
 internal object DocumentationTopologySnippets {
@@ -59,7 +60,8 @@ internal object DocumentationTopologySnippets {
     """.trimIndent()
 
     fun checkExample(text: String): Int {
-        checkKnobs(text)
+        val off = checkKnobs(text).off
+        require(off.isEmpty()) { "the example has parts splice cannot use: ${off.map { it.text() }}" }
         // Standalone commented settings lack a table; prose is not a copyable optional block.
         val blocks = optional.findAll(text).toList()
         blocks.forEach { block ->
@@ -78,11 +80,13 @@ internal object DocumentationTopologySnippets {
         return table?.let { "[heads.$head]\n${it.groupValues[1]}" } ?: ""
     }
 
-    fun checkKnobs(document: String) {
+    fun checkKnobs(document: String): Topology {
         val topology = TopologyLoader.parse(document)
-        val layers = listOf(topology.defaults) + topology.heads.values.map { it.overrides }
+        val layers = listOf(topology.defaults) + topology.heads.values.map { it.overrides } +
+            topology.providers.values.map { it.overrides }
         layers.forEach { layer ->
             require(layer.keys.all { it in knobsByKey }) { "unknown topology knob: ${layer.keys - knobsByKey.keys}" }
         }
+        return topology
     }
 }

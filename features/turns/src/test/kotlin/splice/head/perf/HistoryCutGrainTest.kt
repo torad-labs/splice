@@ -34,27 +34,21 @@ import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneId
-import java.time.ZonedDateTime
 
 /** UTC+5:30, so the operator's midnight lands at 18:30 UTC: half an hour inside a bucket. */
 private val KOLKATA: ZoneId = ZoneId.of("Asia/Kolkata")
 
 private const val AN_HOUR = 60 * 60 * 1000L
 
-private fun utc(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long =
-    ZonedDateTime.of(year, month, day, hour, minute, 0, 0, ZoneId.of("UTC")).toInstant().toEpochMilli()
-
-private fun record(ts: Long): String = """{"ts":$ts,"model":"m","outcome":"ok","in_tokens":7}"""
-
 class HistoryCutGrainTest {
 
     /** 02:00 UTC on Oct 10, which is 07:30 that morning in Kolkata: the person's day began at 18:30
      *  the previous evening UTC, and the hour it began inside opened at 18:00. */
-    private val now = utc(2026, 10, 10, 2, 0)
-    private val yesterdayEvening = utc(2026, 10, 9, 17, 50)
-    private val beforeMidnight = utc(2026, 10, 9, 18, 10)
-    private val afterMidnight = utc(2026, 10, 9, 18, 50)
-    private val thisMorning = utc(2026, 10, 10, 1, 0)
+    private val now = utcMinute(2026, 10, 10, 2, 0)
+    private val yesterdayEvening = utcMinute(2026, 10, 9, 17, 50)
+    private val beforeMidnight = utcMinute(2026, 10, 9, 18, 10)
+    private val afterMidnight = utcMinute(2026, 10, 9, 18, 50)
+    private val thisMorning = utcMinute(2026, 10, 10, 1, 0)
 
     @Test
     fun `a save cuts the hourly totals and the records they are graded against by one rule`(
@@ -62,7 +56,7 @@ class HistoryCutGrainTest {
     ) {
         val paths = StatePaths(baseOverride = tmp.resolve("state")).also { Files.createDirectories(it.perfArchiveDir) }
         val stamps = listOf(yesterdayEvening, beforeMidnight, afterMidnight, thisMorning)
-        Files.writeString(paths.perfStatsFile("h"), stamps.joinToString("\n", transform = ::record) + "\n")
+        Files.writeString(paths.perfStatsFile("h"), stamps.joinToString("\n", transform = ::requestRow) + "\n")
         val hours = rollupOf(tmp, stamps)
         val routes = HistoryRoutes(
             paths,
@@ -81,11 +75,11 @@ class HistoryCutGrainTest {
         routes.save("""{"days":0,"delete_before_epoch_ms":$shown}""")
 
         assertEquals(
-            utc(2026, 10, 9, 18, 0),
+            utcMinute(2026, 10, 9, 18, 0),
             shown,
             "the cut is the hour the person's midnight falls inside, not the half hour into it",
         )
-        val left = Files.readAllLines(paths.perfStatsFile("h")).map(::stampOf)
+        val left = Files.readAllLines(paths.perfStatsFile("h")).map(::stampOfRow)
         assertEquals(
             listOf(beforeMidnight, afterMidnight, thisMorning),
             left,
@@ -124,9 +118,6 @@ class HistoryCutGrainTest {
         }
         return store
     }
-
-    private fun stampOf(line: String): Long =
-        Json.parseToJsonElement(line).jsonObject.getValue("ts").jsonPrimitive.long
 
     /** The cut moment out of a reply body, where the console reads it. */
     private fun cutoffOf(body: String): Long = Json.parseToJsonElement(body)

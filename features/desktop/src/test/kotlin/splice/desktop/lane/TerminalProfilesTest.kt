@@ -86,13 +86,17 @@ class TerminalProfilesTest {
         Files.createDirectories(home.resolve(".claude/skills/mine"))
         home.resolve(".claude/settings.json").writeText("""{"theme":"dark"}""")
         val profiles = profiles()
-        val launches = runBlocking(Dispatchers.IO) {
-            (1..PARALLEL_LAUNCHES).map { async { profiles.launch("work", side) } }.awaitAll()
-        }
-        launches.forEach { assertInstanceOf(ProfileLaunch.Ready::class.java, it, it.toString()) }
         val folder = home.resolve("work")
+        // Each launch looks as it returns: the last rebuild would hide a folder an earlier one was handed unfinished.
+        val whole = {
+            Files.exists(folder.resolve("skills/mine")) && "dark" in folder.resolve("settings.json").readText()
+        }
+        val launches = runBlocking(Dispatchers.IO) {
+            (1..PARALLEL_LAUNCHES).map { async { profiles.launch("work", side) to whole() } }.awaitAll()
+        }
+        launches.forEach { (launch, _) -> assertInstanceOf(ProfileLaunch.Ready::class.java, launch) }
+        assertEquals(List(PARALLEL_LAUNCHES) { true }, launches.map { it.second })
         assertEquals(home.resolve(".claude/skills/mine"), Files.readSymbolicLink(folder.resolve("skills/mine")))
-        assertTrue(folder.resolve("settings.json").readText().contains("dark"))
     }
 
     @Test

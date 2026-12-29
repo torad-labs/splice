@@ -114,6 +114,23 @@ class DoctorFixRouteTest {
         assertEquals("other command", Files.readString(backup))
     }
 
+    /** RED before: both answered 200, since no row was left that called for the fix. */
+    @Test
+    fun `a command that could not be linked, or a result doctor could not check, is not applied`() =
+        runBlocking<Unit> {
+            val taken = tree("taken", "claude-fixme")
+            Files.createDirectory(taken.resolve("bin/claude-fixme"))
+            control.fixture.doctorFixes = fixes(taken)
+            val unlinked = post(FIX_PATH)
+            assertEquals(HttpStatusCode.Conflict, unlinked.status, unlinked.bodyAsText())
+            assertTrue("claude-fixme is not a file or link" in unlinked.bodyAsText(), unlinked.bodyAsText())
+
+            control.fixture.doctorFixes = fixes(tree("unchecked", "claude-fixme"), RunningJar { error("no jar here") })
+            val unchecked = post(FIX_PATH)
+            assertEquals(HttpStatusCode.Conflict, unchecked.status, unchecked.bodyAsText())
+            assertTrue("could not check" in unchecked.bodyAsText(), unchecked.bodyAsText())
+        }
+
     @Test
     fun `an id no fix has is a 404 naming the fixes there are`() = runBlocking<Unit> {
         control.fixture.doctorFixes = fixes(tree("unknown", "claude-fixme"))
@@ -169,7 +186,7 @@ class DoctorFixRouteTest {
         }
     }
 
-    private fun fixes(root: Path): DoctorFixes {
+    private fun fixes(root: Path, jar: RunningJar = RunningJar { null }): DoctorFixes {
         val env = mapOf(
             "XDG_CONFIG_HOME" to root.resolve("config").toString(),
             "SPLICE_BIN_DIR" to root.resolve("bin").toString(),
@@ -181,7 +198,7 @@ class DoctorFixRouteTest {
         val doctor = DoctorCommand(
             output = TerminalOutput { },
             errors = TerminalOutput { },
-            jar = RunningJar { null },
+            jar = jar,
             local = LocalRuntimeTransport { _, _, _ -> LocalHttp { _, _, _ -> null } },
         )
         return DoctorFixes(doctor, EnvReader { env[it] })

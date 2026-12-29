@@ -6,17 +6,11 @@
 // accounts-restored and account-labels' Accounts case, which pinned the old page's cards.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
+import { loginsAt } from "./accounts-fixture.ts";
 import { launch, provider, served, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const HOUR = 3_600_000, NOW = Date.now(), sec = (ms: number) => Math.floor(ms / 1000);
-const login = (label: string, name: string, email: string, over: Record<string, unknown> = {}) => ({
-  provider: "anthropic", heads: ["claude"], account_labels: { claude: label }, kind: "client", label, selector_key: label,
-  display_name: name, email, ref: null, credential_present: true, identity_verified: true, can_rename: true, can_remove: true,
-  edit_target: { kind: "pool", id: label }, plan: "max", available: true, selected: false,
-  five_hour_used_percent: 20, five_hour_reset_epoch_seconds: sec(NOW + 2 * HOUR), five_hour_window_seconds: 18_000,
-  seven_day_used_percent: 40, seven_day_reset_epoch_seconds: sec(NOW + 50 * HOUR), seven_day_window_seconds: 604_800,
-  observed_at_epoch_seconds: sec(NOW), ...over,
-});
+const login = loginsAt(NOW);
 const ROWS = [
   login("harbor", "Harbor work", "harbor@made-up.invalid", { selected: true }),
   login("dock", "Dock home", "dock@made-up.invalid", { ref: "d0c4fe01" }),
@@ -31,13 +25,16 @@ const hourly = (turns: number, over: Record<string, unknown> = {}) => ({
 });
 let today = hourly(7);
 let refuseOrder = false;
+/** the login splice serves from, which a switch changes */
+let serving = "harbor";
 
 let s: Stub;
 let browser: Browser;
 beforeAll(async () => {
   s = stub({
     ...servedFamilies([{ key: "claude", family: "anthropic", authKind: "client", models: [["made-up-1", "Made up 1"]] }]),
-    "/api/accounts": { accounts: ROWS },
+    "/api/accounts": () => ({ accounts: ROWS.map((r) => ({ ...r, selected: r.label === serving })) }),
+    "POST /api/auth/claude/switch": (_u: URL, body: unknown) => { serving = (body as { label: string }).label; return { ok: true }; },
     "/api/auth/claude/order": () => ({ order: ["harbor", "dock", "pier", "quay"], effective_order: ["harbor", "dock", "pier", "quay"], next_target: "dock", following_target: "pier" }),
     "PUT /api/auth/claude/order": () => (refuseOrder ? Response.json({ error: "order is locked" }, { status: 409 }) : { ok: true }),
     "/api/economics": () => ({ heads: [today] }),
@@ -85,7 +82,11 @@ test("Use now switches to that login on splice, and the lane says splice applied
   try {
     await lane(page, "Dock home").locator('[data-act="use"]').click();
     await expect.poll(() => sent("POST", "/api/auth/claude/switch").map((c) => c.body)).toEqual([{ label: "dock" }]);
+    await expect(lane(page, "Dock home")).toContainText("serving now");
+    await expect(lane(page, "Harbor work")).not.toContainText("serving now");
+    await expect(page.locator("#serving")).toContainText("dock@made-up.invalid");
   } finally {
+    serving = "harbor";
     await page.close();
   }
 }, 30_000);

@@ -60,6 +60,11 @@ internal class AgentBeside(
 
     private val working = ConcurrentHashMap<WorkKey, Working>()
 
+    /** Keeps [call], whose every result is in it, for [session]'s later requests. */
+    fun put(session: String, call: KeptCall) {
+        records.put(session, call)
+    }
+
     /** Keeps [call] for [session] and starts the work of [asked], the calls it made beside the client's. It returns
      *  once every worker has been asked, or its work has ended without asking it: the client gets its own calls only
      *  then, so the workers run while the client runs them. The record says which daemon works the call, and gets each
@@ -71,12 +76,19 @@ internal class AgentBeside(
         val voices = answers.voices(asked, on)
         val owned = call.copy(worker = owners.self)
         records.put(session, owned)
+        var kept = false
         val work = scope.async(start = CoroutineStart.LAZY) {
             val settled = answers.settle(asked, on, voices) { if (left.decrementAndGet() == 0) sent.complete(Unit) }
-            answers.answered(asked, settled).also { if (it is Answered.Results) keep(session, owned, it.blocks) }
+            answers.answered(asked, settled).also { if (it is Answered.Results) kept = keep(session, owned, it.blocks) }
         }
-        work.invokeOnCompletion { sent.complete(Unit) }
-        working[WorkKey(session, call.key)] = Working(asked, work, voices)
+        val key = WorkKey(session, call.key)
+        val begun = Working(asked, work, voices)
+        working[key] = begun
+        work.invokeOnCompletion {
+            sent.complete(Unit)
+            // the record answers for results it holds; any other end stays here until a request asks for it
+            if (kept) working.remove(key, begun)
+        }
         work.start()
         sent.await()
     }
@@ -155,11 +167,11 @@ internal class AgentBeside(
         records.of(session)[call.key]?.takeUnless { it.waiting }
 
     /** Keeps [blocks], the results of [call], where the next daemon reads them too. A disk that fails here costs only
-     *  a result a restart has to hand on: this daemon still holds it. */
-    private fun keep(session: String, call: KeptCall, blocks: List<JsonObject>) {
+     *  a result a restart has to hand on: this daemon still holds it. Answers whether they were kept. */
+    private fun keep(session: String, call: KeptCall, blocks: List<JsonObject>): Boolean =
         Cancellables.runCatchingCancellable { records.put(session, filled(call, blocks)) }
             .onFailure { log("[harness] a call's results could not be kept: ${SafeFailureText.render(it)}\n") }
-    }
+            .isSuccess
 
     private fun filled(call: KeptCall, blocks: List<JsonObject>): KeptCall {
         val byId = blocks.associateBy { wire.resultFor(it) }

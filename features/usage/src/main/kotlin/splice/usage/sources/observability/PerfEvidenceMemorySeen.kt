@@ -9,7 +9,8 @@ internal fun interface PerfEvidenceDedup {
     fun add(identity: String, payload: ByteArray): PerfEvidenceDuplicate
 }
 
-/** Scratch fallback only: exact identity/payload hashes, fixed allocation, and an explicit half-full refusal. */
+/** For a materialized read, and for a streamed one without disk scratch: exact identity/payload hashes, a fixed
+ *  allocation, and an explicit half-full refusal. */
 internal class PerfEvidenceMemorySeen : PerfEvidenceDedup {
     private val table = ByteArray(MEMORY_SLOTS * MEMORY_SLOT_BYTES)
     private val digest = MessageDigest.getInstance("SHA-256")

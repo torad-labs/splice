@@ -45,9 +45,7 @@ class MessageEdgesSwitchRoutesTest {
         val source = ActivitySource { stores }
         val text = SentTextSource { _, _, ids -> SentTexts(null, emptyMap(), ids) }
         val teams = TeamReads(TeamSource { rig.store }, rig.registry, source, text, WallClock { AT })
-        val json = Json
-        fun state(body: String) = json.parseToJsonElement(body).jsonObject.getValue("state").jsonPrimitive.content
-        assertEquals("off", state(teams.chat(team.id, null).body))
+        assertEquals("off", field(teams.chat(team.id, null).body, "state"))
     }
 
     @Test

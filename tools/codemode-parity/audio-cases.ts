@@ -31,8 +31,8 @@ tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread"] }
 async function command(argv: string[], input?: string, timeoutMs = 60_000): Promise<any> {
   const child = spawn(argv[0]!, argv.slice(1), { stdio: "pipe" });
   let stdout = "", stderr = "", inputError: string | null = null;
-  child.stdout.on("data", bytes => { stdout += bytes.toString(); });
-  child.stderr.on("data", bytes => { stderr += bytes.toString(); });
+  child.stdout.setEncoding("utf8").on("data", text => { stdout += text; });
+  child.stderr.setEncoding("utf8").on("data", text => { stderr += text; });
   child.stdin.on("error", error => { inputError = error.message; });
   const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
   const finished = new Promise<any>((resolve, reject) => {
@@ -149,7 +149,7 @@ export async function runAudioCases(java: string, jar: string, probeRunner: stri
     await writeFile(resolve(directory, "native-output.json"), JSON.stringify({ samples, native }, null, 2) + "\n");
     assert.equal(native.exitCode, 0, native.stderr);
     const tokens = native.stdout.trim().split("\n").map((line: string) => { const [index, cost] = line.split("\t"); return { index: Number(index), cost: Number(cost) }; });
-    assert.equal(tokens.length, samples.length);
+    assert.deepEqual(tokens.map((token: { index: number }) => token.index), samples.map((_, index) => index), "native audio oracle must answer every sample once, in order");
     const inputs: any[] = [];
     const kept: boolean[] = [];
     for (const { index, cost } of tokens) {

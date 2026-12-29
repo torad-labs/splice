@@ -30,23 +30,6 @@ private const val PROVIDER = "ex"
 private const val OK = "ok"
 private const val RESTART = "restart_required"
 
-private val BASE = """
-    [providers.ex]
-    dialect = "openai-chat"
-    base_url = "https://api.example.com/v1"
-    auth = { kind = "api-key", env = "EX_KEY" }
-
-    [[providers.ex.models]]
-    id = "m1"
-    context_window = 128000
-
-    [heads.ex]
-    provider = "ex"
-    port = 8801
-    discovery_prefix = "ex/"
-    pinned_model = "m1"
-""".trimIndent() + "\n"
-
 class RefusedWriteRestartTest {
     @TempDir
     lateinit var tmp: Path
@@ -54,7 +37,7 @@ class RefusedWriteRestartTest {
     private val file by lazy { tmp.resolve("splice.toml") }
 
     private fun routes(): TopologyRoutes {
-        Files.writeString(file, BASE)
+        Files.writeString(file, exampleTopology)
         val writer = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))
         return TopologyRoutes(TopologyWriterSource { writer }, TopologyStale { false })
     }

@@ -5,6 +5,7 @@ package splice.lifecycle.upgrade
 
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.storage.install.ReleaseOrder
 
 internal class UpgradeCheckLine(
     private val output: TerminalOutput,
@@ -14,10 +15,12 @@ internal class UpgradeCheckLine(
     /** One line saying what is installed and what is newest; false when the newest release could not be read. */
     fun answer(): Boolean {
         val installed = UpgradeLayout(env).installedVersion()
-        val snapshot = (UpgradeChecks(env, settings = channel).check() as? UpgradeCheckOutcome.Done)?.snapshot
-        val latest = snapshot?.latest
+        val snapshot = when (val checked = UpgradeChecks(env, settings = channel).check()) {
+            is UpgradeCheckOutcome.Done -> checked.snapshot
+        }
+        val latest = snapshot.latest
         if (latest == null) {
-            output.line("splice upgrade --check: the newest release was not read (${snapshot?.reason ?: "no answer"})")
+            output.line("splice upgrade --check: the newest release was not read (${snapshot.reason})")
             return false
         }
         output.line(

@@ -29,9 +29,6 @@ private const val MOVE_CLOSED = "its terminal is closed, so there is no client t
 private const val MOVE_NOT_OURS =
     "splice did not start this session, so it cannot move it from here; exit it and resume it on the other command"
 
-// why: Claude Code 2.1.310's word for a client idle at its prompt with background shells running, which its own session
-// list counts as working. Its /exit answers "Background work is running" with "Exit and stop tasks" focused.
-
 /** What the press asked beyond the move: whether to empty the prompt, and the session's act count as it came. */
 internal data class MoveAsk(val request: MoveRequest, val seen: Long, val turn: String?) {
     fun permitsStop(): Boolean {
@@ -123,6 +120,9 @@ internal class HandoverExecutor(
                     }
                 }
             }
+
+            // a question can come up after [asking] let the pane go, before the registry names it
+            override fun blocked(): JsonReply? = question().takeIf { drive.asks(driving, pane) }
 
             override fun keys(): JsonReply? = Cancellables.runCatchingCleanup {
                 if (clear) driving.terminal.press(pane, SessionKey.CLEAR)

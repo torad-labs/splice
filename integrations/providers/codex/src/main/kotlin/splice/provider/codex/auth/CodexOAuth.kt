@@ -99,8 +99,6 @@ internal class CodexOAuth {
         return normalized + "=".repeat(pad)
     }
 
-    public fun accountIdFromIdToken(idToken: String?): String? = accountIdFromToken(idToken)
-
     public fun accountIdFromToken(token: String?): String? = authClaim(token, "chatgpt_account_id")
 
     /** The person who signed in. [accountIdFromToken] names the workspace, which its members share. The Codex CLI reads
@@ -125,7 +123,7 @@ internal class CodexOAuth {
         apiKey: String?,
         nowIso: String,
     ): JsonObject {
-        val accountId = accountIdFromIdToken(idToken)
+        val accountId = accountIdFromToken(idToken)
         return buildJsonObject {
             if (apiKey != null) put("OPENAI_API_KEY", JsonPrimitive(apiKey))
             put(

@@ -217,7 +217,8 @@ public class SessionRegistry(
     /** The registration files, and the failure that listing them met. Only a missing directory reads as empty with no
      *  failure; any other one becomes the listing's error. */
     private fun registrations(): Pair<List<Path>, Throwable?> {
-        if (!Files.exists(sessionsDir)) return emptyList<Path>() to null
+        // notExists, not exists: a folder behind one this user may not enter is neither, and listing it says why.
+        if (Files.notExists(sessionsDir)) return emptyList<Path>() to null
         return try {
             Files.newDirectoryStream(sessionsDir, SessionRegistrationFiles).use { it.toList() } to null
         } catch (failure: NoSuchFileException) {

@@ -87,7 +87,7 @@ public class SeenSessions(
      *  be written is skipped: the listing it came from is still served whole. */
     @Synchronized
     internal fun note(records: List<SessionRecord>) {
-        records.mapNotNull(::seen).forEach { seen ->
+        latest(records).forEach { seen ->
             if (held[seen.sessionId] == seen) return@forEach
             Cancellables.runCatchingCancellable { write(seen) }
                 .onSuccess { held[seen.sessionId] = seen }
@@ -135,11 +135,24 @@ public class SeenSessions(
     /** Reuses the ended projection while its recorded facts are unchanged. */
     internal fun ended(record: SeenSession): SessionRecord = held.ended(record)
 
-    private fun seen(record: SessionRecord): SeenSession? {
-        val id = record.sessionId?.takeIf(SESSION_ID::matches) ?: return null
-        val at = listOfNotNull(record.process.updatedAt, record.status.updatedAt, record.process.startedAt).maxOrNull()
-            ?: return null
-        val earlier = held[id] ?: recorded(id)
+    /** What is kept of each session [records] name. Two processes can be registered for one session: the older one's
+     *  facts are taken first, so the newer one's stand. */
+    private fun latest(records: List<SessionRecord>): Collection<SeenSession> {
+        val sessions = LinkedHashMap<String, SeenSession>()
+        records.mapNotNull { record -> activity(record)?.let { it to record } }
+            .sortedBy { (at, _) -> at }
+            .forEach { (at, record) ->
+                val id = record.sessionId?.takeIf(SESSION_ID::matches) ?: return@forEach
+                sessions[id] = seen(id, record, at, sessions[id] ?: held[id] ?: recorded(id))
+            }
+        return sessions.values
+    }
+
+    /** When [record]'s session was last active, or null when its registration names no time. */
+    private fun activity(record: SessionRecord): Long? =
+        listOfNotNull(record.process.updatedAt, record.status.updatedAt, record.process.startedAt).maxOrNull()
+
+    private fun seen(id: String, record: SessionRecord, at: Long, earlier: SeenSession?): SeenSession {
         val (head, door) = place(record, earlier)
         return SeenSession(
             sessionId = id,
@@ -179,9 +192,10 @@ public class SeenSessions(
         Files.setLastModifiedTime(file, FileTime.fromMillis(seen.lastActivityMs))
     }
 
-    /** [sessionId]'s record read from its file, and held for the next listing. */
+    /** [sessionId]'s record read from its file, and held for the next listing. A file that holds another session's
+     *  record is none of its own. */
     private fun recorded(sessionId: String): SeenSession? =
-        read(dir.resolve("$sessionId.json"))?.also { held[sessionId] = it }
+        read(dir.resolve("$sessionId.json"))?.takeIf { it.sessionId == sessionId }?.also { held[sessionId] = it }
 
     private fun read(file: Path): SeenSession? {
         val obj = text(file)?.let { JsonScalars.objectOrNull(json, it) } ?: return null

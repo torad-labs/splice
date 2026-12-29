@@ -31,6 +31,7 @@ import splice.desktop.catalog.DesktopProviders
 import splice.desktop.catalog.DoorCatalog
 import splice.desktop.catalog.ModelDiscovery
 import splice.desktop.record.CONFIG_REVISION_HEADER
+import splice.desktop.steer.HelperGateway
 import splice.http.JsonReply
 import splice.http.RefusalVoice
 import splice.launch.install.GEMINI_CODE_HELP
@@ -44,6 +45,7 @@ public class DesktopDoor(
     sessionSpeeds: SessionSpeeds? = null,
     /** splice.toml's `[desktop]`: the Code-tab windows app-mode counts are scaled to and the catalog's 1M bar. */
     private val desktop: DesktopConfig = DesktopConfig(),
+    private val helpers: HelperGateway? = null,
 ) {
     /** The door's own voice, for a key it holds for no caller: it can't tell whose session that is, so its words name
      *  splice alone and say where each caller's key comes from. */
@@ -132,10 +134,24 @@ public class DesktopDoor(
         val route = routing.of(lineup, ask, default, caller.runsNamedModels)
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
-        val project = if (local && !counting) projects.witness(call, caller, request) else null
+        val project = if (local && !counting) {
+            if (helperStep(call, caller, ask)) return
+            projects.witness(call, caller, request)
+        } else {
+            null
+        }
         val admission = DoorAdmission(caller.window(lineup), project)
         val resolved = windows.resolve(headers, ask, lineup, route).copy(admission = admission)
         toProvider.send(call, caller, route, resolved, counting)
+    }
+
+    private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk): Boolean {
+        if (caller !is DesktopCaller || ask.probe) return false
+        val gateway = helpers ?: return false
+        val headers = call.request.headers
+        if (ask.autoModeReview || !headers[AGENT_HEADER].isNullOrBlank()) return false
+        val cli = projects.session(headers, ask.request) ?: return false
+        return gateway.answer(call, ask, cli)
     }
 
     /** Desktop project Chat also uses Claude Code headers and tools. The Desktop key identifies the caller. */

@@ -70,8 +70,11 @@ import splice.desktop.setup.DesktopRuntime
 import splice.desktop.setup.DesktopSettingsFile
 import splice.desktop.setup.DesktopSettingsTidy
 import splice.desktop.setup.DesktopSwitch
+import splice.desktop.steer.DesktopProjectOrigin
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
+import splice.desktop.steer.HelperGateway
+import splice.desktop.steer.ProjectOrigin
 import splice.desktop.steer.SignedSteerPaths
 import splice.desktop.steer.SignedSteerVerifier
 import splice.head.HeadModels
@@ -198,6 +201,7 @@ internal class DaemonDesktop(
         controlPort: Int,
         rosters: ModelRosters,
         poolRosters: PoolCatalogRosters,
+        projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
     ) {
         val machine = ShareMachine(log).name()
         val catalog = PublishedCatalog(CatalogFile(statePaths.modelCatalogFile, log), io)
@@ -253,6 +257,7 @@ internal class DaemonDesktop(
             lineups,
             sessionSpeeds = sessionSpeeds,
             desktop = topology.desktop,
+            helpers = steer.projects?.let { HelperGateway(it.coordinator, steerClock, projectOrigin) },
         )
         team.open(lineups, topology)
         network.open(doorway, NetworkCaller(lane, machine), lane, PickerRows(claude::rows), machine)

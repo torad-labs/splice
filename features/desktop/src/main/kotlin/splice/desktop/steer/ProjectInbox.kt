@@ -24,6 +24,7 @@ public class ProjectInbox internal constructor(
     private val clock: WallClock,
     private val ready: ProjectReady,
 ) {
+    public val coordinator: ProjectCoordinator = ProjectCoordinator(directory, paths, clock, this)
     private val journal = ProjectJournal(directory)
     private val chats = DesktopProjectChatLiveness()
     private val localId = Regex("local_[a-fA-F0-9-]{36}")
@@ -41,7 +42,7 @@ public class ProjectInbox internal constructor(
                 else -> enqueue(message, rows)
             }
         }
-        if (result is ProjectReceipt) ready(message.session)
+        if (result is ProjectReceipt) notifySession(message.session)
         return result
     }
 
@@ -67,7 +68,7 @@ public class ProjectInbox internal constructor(
         val file = paths.projectFile(message.target)
         val status = file?.let { chats.projectStatus(it, message.space, message.session) } ?: ProjectChatStatus.GONE
         val reason = status.reason ?: if (verified(message)) null else "signing_key_changed"
-        return receipt.copy(reason = reason)
+        return coordinator.describe(receipt.copy(reason = reason), message.address())
     }
 
     // A signed cancellation arriving before the original send also leaves a tombstone. Once claimed, cancellation
@@ -101,7 +102,7 @@ public class ProjectInbox internal constructor(
 
     /** Bind the waiter and a fresh receipt capability together, under the same lock as cancellation and restart. */
     internal inline fun take(session: String, poll: ProjectPoll, claim: () -> Boolean): DeliveredSteer? {
-        if (!journal.hasWork()) return null
+        if (!journal.hasWork() || coordinator.needsComputer(session)) return null
         return journal.edit { rows ->
             val now = clock()
             val sessionRows = rows.filter { it.message.session == session }
@@ -138,8 +139,32 @@ public class ProjectInbox internal constructor(
             wake = row.message.session
             true
         }
-        wake?.let { ready(it) }
+        wake?.let(::notifySession)
         return found
+    }
+
+    internal fun notifySession(session: String) {
+        ready(session)
+        coordinator.changed()
+    }
+
+    internal fun queued(space: String): List<ProjectMessage> {
+        if (!journal.hasWork()) return emptyList()
+        return journal.edit { rows ->
+            rows.filter { it.ticket == null && it.message.space == space }
+                .map { it.message }
+                .filter(::verified)
+        }
+    }
+
+    internal fun confirmedBy(ticket: String, session: String, poll: ProjectPoll): Boolean = journal.edit { rows ->
+        val row = rows.singleOrNull { it.ticket == ticket } ?: return@edit false
+        row.turn == poll.turn && row.message.session == session && matches(row.message, poll)
+    }
+
+    internal fun ownsTicket(ticket: String, address: ProjectAddress, id: String?): Boolean = journal.edit { rows ->
+        val message = rows.singleOrNull { it.ticket == ticket }?.message
+        message != null && message.id == id && message.address() == address
     }
 
     private fun matches(message: ProjectMessage, poll: ProjectPoll? = null): Boolean {

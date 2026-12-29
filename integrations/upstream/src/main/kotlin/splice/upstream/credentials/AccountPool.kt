@@ -193,6 +193,8 @@ public class AccountPool(
                 val current = runInterruptible(loads.ioDispatcher) { refreshAndReapPins() }
                 current.accounts.forEach { it.refreshCredentialEvidence(loads) }
                 val caller = runInterruptible(loads.ioDispatcher) {
+                    // Read again after the evidence: a pin lets go at a limit this very turn is the first to read.
+                    pins.letGo(current.byLabel, now())
                     CallerLogin(callerCredentialKey, sessionId, current.accounts, model, neverIn(current.accounts))
                 }
                 currentCoroutineContext().ensureActive()
@@ -208,6 +210,7 @@ public class AccountPool(
             while (true) {
                 val current = refreshAndReapPins()
                 current.accounts.forEach { it.refreshCredentialEvidence() }
+                pins.letGo(current.byLabel, now())
                 val login = caller(current.accounts)
                 selectionCommit.select(login.session, excluded, current, login)?.let { return it }
             }

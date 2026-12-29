@@ -43,7 +43,7 @@ internal class CompactCatalogs(private val codec: JsonRpcCodec, private val proj
             val result = answer["result"] as? JsonObject
             val listed = result?.get(TOOLS) as? JsonArray
                 ?: return reply.copy(body = codec.encode(codec.withId(answer, id)))
-            tools += listed
+            tools.addAll(listed)
             cursor = JsonScalars.str(result, NEXT_CURSOR)?.ifEmpty { null }
                 ?: return published(call, id, reply, result, tools)
             if (!cursors.add(cursor)) return repeated(id, call.name)

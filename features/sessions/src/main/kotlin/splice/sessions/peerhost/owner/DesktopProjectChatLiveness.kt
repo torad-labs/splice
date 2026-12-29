@@ -2,10 +2,10 @@ package splice.sessions.peerhost.owner
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import splice.core.util.HandledFailures
 import java.io.IOException
@@ -92,9 +92,10 @@ public class DesktopProjectChatLiveness {
     private fun spaceIsLive(spacesFile: Path, spaceId: JsonElement?): Boolean {
         if (spaceId == null || !Files.isRegularFile(spacesFile, NOFOLLOW_LINKS)) return true
         val root = readJsonOrNull(spacesFile) ?: return true
-        val spaces = root["spaces"]?.jsonArray?.mapNotNull { it as? JsonObject } ?: return true
-        val space = spaces.firstOrNull { it["id"] == spaceId } ?: return false
-        return !hasArchivedAt(space)
+        val spaces = root["spaces"] as? JsonArray ?: return true
+        val space = spaces.firstOrNull { (it as? JsonObject)?.get("id") == spaceId } as? JsonObject
+        // An entry that is no space may be this one, so only a list read whole says that the space is gone.
+        return if (space == null) spaces.any { it !is JsonObject } else !hasArchivedAt(space)
     }
 
     private fun isArchived(chat: JsonObject): Boolean =

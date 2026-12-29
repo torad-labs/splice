@@ -2,9 +2,9 @@ package splice.sessions.peerhost.owner
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
@@ -107,7 +107,7 @@ public class DesktopProjectChatDiscovery(
 
     private fun readUnarchivedSpaces(spacesFile: Path): List<JsonObject> {
         val root = readJsonOrNull(spacesFile) ?: return emptyList()
-        return root["spaces"]?.jsonArray
+        return (root["spaces"] as? JsonArray)
             ?.mapNotNull { it as? JsonObject }
             ?.filter { !hasArchivedAt(it) && text(it, "id") != null }
             .orEmpty()

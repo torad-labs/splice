@@ -14,7 +14,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.security.KeyStore
-import java.security.cert.Certificate
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import javax.net.ssl.TrustManagerFactory
@@ -79,31 +78,13 @@ internal class TrustRoots(private val log: LogSink, private val env: EnvReader =
         emptyList()
     }
 
-    /** Whether one of [entry]'s trust settings approves it for TLS to any host. One approved for mail or code signing
-     *  alone, or for one host or one app, is not a root for every provider. Each setting is judged by itself: a narrow
-     *  one takes nothing from a wide one, and a wide one for mail lends it nothing. */
+    /** Whether [entry]'s trust settings approve it for TLS to any host. One approved for mail or code signing alone, or
+     *  for one host or one app, is not a root for every provider. */
     private fun approvedForTls(entry: KeyStore.TrustedCertificateEntry): Boolean {
         val said = entry.attributes.associate { it.name to it.value }
         val purposes = said[TRUSTED_FOR].orEmpty().removeSurrounding("[", "]").split(", ")
-        if (EVERY_PURPOSE !in purposes && APPLE_TLS !in purposes) return false
-        val settings = said[TRUST_SETTINGS].orEmpty().removeSurrounding("[", "]").removeSurrounding("{", "}")
-        // No setting at all approves a self-signed certificate for everything, and the JDK lists no other without one.
-        return settings.isEmpty() || settings.split("}, {").any { approvesTls(it, entry.trustedCertificate) }
-    }
-
-    /** Whether [setting] alone approves [cert] for TLS to any host. The JDK does not quote what it writes, so a value
-     *  that holds "}, {" is cut in two: a piece that does not start as a setting does approves nothing. */
-    private fun approvesTls(setting: String, cert: Certificate): Boolean {
-        val forTls = SETTING_POLICY !in setting || setting.endsWith(", $SETTING_OID=$APPLE_TLS")
-        return setting.startsWith(SETTING_START) && forTls && NARROWED_TO.none { it in setting } &&
-            trusts(setting, cert)
-    }
-
-    /** Whether [setting]'s result is trust. One that says none trusts a self-signed certificate alone. */
-    private fun trusts(setting: String, cert: Certificate): Boolean {
-        val results = SETTING_RESULT.findAll(setting).map { it.groupValues[1] }.toList()
-        if (results.isNotEmpty()) return results.all { it in TRUSTING }
-        return Cancellables.runCatchingCancellable { cert.verify(cert.publicKey) }.isSuccess
+        val settings = said[TRUST_SETTINGS] ?: return false
+        return MacTrustSettings(settings, purposes, entry.trustedCertificate).approveTls()
     }
 }
 
@@ -121,19 +102,5 @@ private const val MAC_KEYCHAIN = "KeychainStore"
 // trusted for, one OID or "[oid, oid]", and its trust settings as macOS keeps them.
 private const val TRUSTED_FOR = "2.16.840.1.113894.746875.1.1"
 private const val TRUST_SETTINGS = "trustSettings"
-private const val EVERY_PURPOSE = "2.5.29.37.0"
-private const val APPLE_TLS = "1.2.840.113635.100.1.3"
-
-// How the JDK writes one setting: macOS's own keys, all of which start alike, then the OID of the policy if it has one.
-private const val SETTING_START = "kSecTrustSettings"
-private const val SETTING_POLICY = "kSecTrustSettingsPolicy"
-private const val SETTING_OID = "SecPolicyOid"
-private val SETTING_RESULT = Regex("kSecTrustSettingsResult=([^,]*)")
-
-/** The results that trust: kSecTrustSettingsResultTrustRoot and kSecTrustSettingsResultTrustAsRoot. */
-private val TRUSTING = setOf("1", "2")
-
-/** The settings that approve a certificate for one host name, or in one app, alone. */
-private val NARROWED_TO = listOf("kSecTrustSettingsPolicyString", "kSecTrustSettingsApplication")
 private val LINUX_BUNDLES =
     listOf("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem")

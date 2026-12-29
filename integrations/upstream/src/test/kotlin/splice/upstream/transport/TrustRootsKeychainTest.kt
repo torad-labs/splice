@@ -41,6 +41,7 @@ private const val FOR_TLS = "kSecTrustSettingsPolicy=<SecPolicy: oid: $TLS.1 nam
     "    );\n} >, SecPolicyOid=$TLS"
 private const val FOR_MAIL = "kSecTrustSettingsPolicy=<SecPolicy: oid: $MAIL name: SMIME options {\n" +
     "    BasicConstraints = 1;\n} >, SecPolicyOid=$MAIL"
+private const val ANY_ERROR = "kSecTrustSettingsAllowedError=-2147409654"
 private const val AT_ONE_HOST = "kSecTrustSettingsPolicyString=other.test"
 private const val FROM_ONE_ADDRESS = "kSecTrustSettingsPolicyString=person@other.test"
 
@@ -60,7 +61,15 @@ private enum class Held(val purposes: String?, vararg settings: String) {
     ANY_HOST_AND_ONE_ADDRESS("[$TLS, $MAIL]", "$TRUSTED, $FOR_TLS", "$FROM_ONE_ADDRESS, $TRUSTED, $FOR_MAIL"),
     ONE_HOST_AND_ANY_MAIL("[$TLS, $MAIL]", "$AT_ONE_HOST, $TRUSTED, $FOR_TLS", "$TRUSTED, $FOR_MAIL"),
     ONE_HOST_AND_TLS_UNDECIDED(TLS, "$AT_ONE_HOST, $TRUSTED, $FOR_TLS", "kSecTrustSettingsResult=4, $FOR_TLS"),
-    ONE_HOST_CUT_IN_TWO(TLS, "$AT_ONE_HOST}, {, $TRUSTED, $FOR_TLS"),
+
+    // One setting for one host each, whose host name holds what stands between two settings.
+    CUT_BEFORE_THE_RESULT(TLS, "$AT_ONE_HOST}, {, $TRUSTED, $FOR_TLS"),
+    CUT_INTO_A_SECOND_RESULT(TLS, "$AT_ONE_HOST}, {$TRUSTED, $TRUSTED, $FOR_TLS"),
+    CUT_AFTER_THE_RESULT(TLS, "$TRUSTED, $AT_ONE_HOST}, {$ANY_ERROR, $FOR_TLS"),
+    CUT_IN_AN_UNKNOWN_KEY(TLS, "$TRUSTED, kSecTrustSettingsOther=a}, {b, $AT_ONE_HOST, $FOR_TLS"),
+
+    /** Trusted for every purpose, but with nothing said about its settings. */
+    SETTINGS_MISSING(EVERYTHING),
     ;
 
     val settings: String = settings.joinToString(prefix = "[", postfix = "]") { "{$it}" }
@@ -169,7 +178,7 @@ private class KeychainProvider(keys: KeyStore) : Provider("TestKeychain", "1", "
 }
 
 /** One attribute of a keychain entry: [says] under [key]. */
-private class Setting(private val key: String, private val says: String) : KeyStore.Entry.Attribute {
+private class Said(private val key: String, private val says: String) : KeyStore.Entry.Attribute {
     override fun getName(): String = key
     override fun getValue(): String = says
 }
@@ -194,8 +203,9 @@ private class Keychain(private val keys: KeyStore) : KeyStoreSpi() {
     override fun engineGetEntry(alias: String, protParam: KeyStore.ProtectionParameter?): KeyStore.Entry? {
         val held = held(alias) ?: return null
         val purposes = held.purposes ?: return null
-        val said = setOf(Setting("2.16.840.1.113894.746875.1.1", purposes), Setting("trustSettings", held.settings))
-        return KeyStore.TrustedCertificateEntry(keys.getCertificate(alias), said)
+        val said = listOf(Said("2.16.840.1.113894.746875.1.1", purposes), Said("trustSettings", held.settings))
+        val heard = if (held == Held.SETTINGS_MISSING) said.take(1) else said
+        return KeyStore.TrustedCertificateEntry(keys.getCertificate(alias), heard.toSet())
     }
 
     override fun engineSetKeyEntry(alias: String, key: Key, password: CharArray?, chain: Array<Certificate>?): Unit =

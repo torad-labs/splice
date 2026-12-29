@@ -5,23 +5,8 @@
 // function type. HD-24 moved the six round-runner ports (PostRoundToSink, PostRound, FinishTurn,
 // WatchdogTripped, RoundFailureHook, SearchRoundCounter) and RunnerSignals into
 // splice.head.round.RoundPorts.kt, beside the runners that are their only consumers now. What
-// stays here are the two ports whose consumers (WsRoundDriver, RequestMaterializationGate) stayed
-// in head.
+// stays here is the port whose consumer (RequestMaterializationGate) stayed in head, and what it answers.
 package splice.head.turn
-
-import splice.core.turn.TurnOutcome
-
-/**
- * Classifies a round that produced ZERO upstream events into an outcome.
- *
- * Given the drive, the outcome so far, the captured body text and the event baseline: a zero-event
- * round is exactly the case where the upstream sent something that is not SSE at all — an HTML or
- * JSON login page from a dead head — so the classification depends on the captured raw body and not
- * on the event stream that never existed.
- */
-internal fun interface ZeroEventClassifier {
-    operator fun invoke(drive: TurnDrive, outcome: TurnOutcome, bodyText: String, eventsBase: Long): TurnOutcome
-}
 
 /**
  * The request decode-and-translate work run while a materialization lease is held.

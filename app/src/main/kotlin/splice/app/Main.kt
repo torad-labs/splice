@@ -57,23 +57,6 @@ public suspend fun main(args: Array<String>) {
     // latent-default trap G10 (stale shim) already burned once.
     Security.setProperty("networkaddress.cache.negative.ttl", "0")
     Security.setProperty("networkaddress.cache.ttl", "30")
-    // V4-74: THE DAEMON'S ORDERED STOP IS THE ONLY SHUTDOWN OWNER. Ktor's EmbeddedServer registers
-    // its OWN JVM shutdown hook per engine, and on SIGTERM those hooks run CONCURRENTLY with the
-    // hook below (shutdown -> daemon.stop -> stopHeads -> HeadServer.stopLocked): engine.stop
-    // disposes the application scope and cancels every call handler, so the in-flight SSE write
-    // fails and the turn ends as a conn-reset AFTER content — which Claude Code does not retry, it
-    // prints "API Error: Connection lost mid-response". MEASURED on the operator's session: two
-    // restarts, both cutting a mid-stream turn in the same second, with no stop: draining line ever.
-    //
-    // The switch, read from the ktor-server-core-jvm 3.5.2 bytecode rather than guessed:
-    // ShutdownHookJvmKt's static initializer computes SHUTDOWN_HOOK_ENABLED as
-    // System.getProperty("io.ktor.server.engine.ShutdownHook", "true") == "true", and
-    // ShutdownHookKt.addShutdownHook (called by EmbeddedServer.start) reads that flag and returns
-    // WITHOUT registering the hook when it is false. Two properties of that read matter here: it is
-    // an EQUALITY test against the literal "true", so "false" disables it; and the value is cached
-    // in a static final, so it must be set BEFORE the class is first loaded — which is here, before
-    // any engine exists. One property covers every embeddedServer in the process, head engines AND
-    // ControlServer's, which is why this is a process-wide line and not a per-engine flag.
     when (args.firstOrNull()) {
         // `splice` typed alone on a terminal is a person asking what it does, and the CLI answers with its start
         // screen. With no terminal the bare run stays the daemon's, for a unit or script that never spelled `daemon`.

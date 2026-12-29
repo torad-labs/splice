@@ -66,7 +66,7 @@ internal class McpMount(
                 ControlReplies.respond(call, host.probe.test(call.parameters["name"].orEmpty()).json())
             }
         }
-        // MCP hub steps 3 and 4: the front's calls, management key only.
+        // MCP hub steps 3 and 4: the front's calls, guarded like every row here.
         hub?.let { front ->
             route.post("/api/mcp/hub/resolve") { guard.guarded(call) { front.resolve(call) } }
             route.post("/api/mcp/hub/attest") { guard.guarded(call) { front.attest(call) } }

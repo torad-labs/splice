@@ -27,15 +27,12 @@ import splice.sessions.peer.helper.PeerHelper
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
-import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
-import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
-import splice.sessions.peer.store.SendOutcome
 import splice.sessions.peer.store.SenderCheck
-import splice.sessions.registry.SessionRecord
+import splice.sessions.peer.store.SilentOutbox
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -46,25 +43,6 @@ private const val GARY = "uds:/run/user/1000/cc-socks/42.sock"
 
 class CodexPeerRunTest {
     private val log = LogSink { }
-
-    /** No receipt in this test reaches a socket: the senders' side is not what it checks. */
-    private class Senders : PeerOutbox {
-        override suspend fun send(
-            target: SessionRecord,
-            text: String,
-            sender: PeerSender,
-            msgId: String?,
-        ): SendOutcome =
-            SendOutcome.Submitted("unused")
-
-        override suspend fun receipt(
-            toAddress: String,
-            origMsgId: String,
-            status: DeliveryStatus,
-            detail: String?,
-            sender: PeerSender,
-        ): Boolean = true
-    }
 
     /** The Gradle worker's parent stands for the Codex process that hosts the thread: a live process of this user. */
     private fun owner(): NativeProcess {
@@ -116,10 +94,10 @@ class CodexPeerRunTest {
                 val sender = PeerSender(helper.parts.socket.toString(), "codex-$THREAD")
                 runBlocking {
                     val gary = SenderCheck("gary", "s-gary", GARY, "gary", registered = true)
-                    PeerInbox(journal, Senders(), sender, log)
+                    PeerInbox(journal, SilentOutbox, sender, log)
                         .onMessage(InboundFrame.Message("m-1", GARY, "gary", "run the gate"), gary)
                 }
-                val parts = CodexPeerParts(helper, journal, CodexReturns(Senders(), sender), log)
+                val parts = CodexPeerParts(helper, journal, CodexReturns(SilentOutbox, sender), log)
                 val ended = CompletableFuture<String>()
                 Thread { ended.complete(runBlocking { CodexPeerRun(binding, parts).run(Dispatchers.IO) }) }
                     .apply { isDaemon = true }.start()

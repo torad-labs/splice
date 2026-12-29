@@ -3,6 +3,7 @@
 // Linux filesystem never is: what it swallowed was a refusal, and the directory stayed open unsaid.
 package splice.storage.io
 
+import kotlinx.serialization.builtins.serializer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -10,12 +11,14 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.net.URI
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.UUID
 
 class SecureFileTest {
 
@@ -69,6 +72,12 @@ class SecureFileTest {
         assertEquals("[daemon]\n", Files.readString(file))
         assertThrows(FileAlreadyExistsException::class.java) { SecureFile.createNew0600(file, "x".toByteArray()) }
         assertEquals("[daemon]\n", Files.readString(file), "the file already there is untouched")
+
+        // A state file answers none only where nothing is there: a link to nothing is said, not taken for a first use.
+        val state = FileStateFile(tmp.resolve("state.json"), String.serializer())
+        assertNull(state.read())
+        Files.createSymbolicLink(state.path, tmp.resolve("not-mounted.json"))
+        assertThrows(IOException::class.java) { state.read() }
     }
 
     @Test
@@ -115,7 +124,7 @@ class SecureFileTest {
     // the working directory, as the relative path says, and is removed here.
     @Test
     fun `a bare file name is written in the working directory - V4-284 (5)`() {
-        val bare = Path.of("v4-284-bare-name.tmp")
+        val bare = Path.of("v4-284-${UUID.randomUUID()}.tmp")
         try {
             SecureFile.writeAtomic0600(bare, "x")
             assertEquals("x", Files.readString(bare))

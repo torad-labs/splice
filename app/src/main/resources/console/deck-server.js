@@ -25,6 +25,10 @@
     const host = raw.startsWith('0.0.0.0:') ? 'localhost:' + raw.slice('0.0.0.0:'.length) : raw;
     return `${scheme}://${host}`;
   };
+  /** the address as a teammate's own machine has to spell it: a server that listens everywhere has no name to give, and
+   *  localhost there is theirs */
+  const TEAM_HOST = 'YOUR-SERVER';
+  const teamOrigin = st => originOf(st).replace('//localhost:', `//${TEAM_HOST}:`);
 
   let state = {
     status: null,
@@ -36,6 +40,7 @@
     upstreams: [],
     upstreamState: null,
     usage: [],
+    usageOf: '',  // what the usage rows are grouped by, which is what was asked for when they were
     audit: [],
     failed: {},  // why each dashboard read failed, by the name of what it reads
     readOk: null,
@@ -119,11 +124,12 @@
   }
 
   async function loadRunningData() {
+    const by = usageBy;
     const [kr, br, ur, us, ar] = await Promise.all([
       API.get('/api/server/keys'),
       API.get('/api/server/budgets'),
       API.get('/api/server/upstreams'),
-      API.get('/api/server/usage?by=' + enc(usageBy) + '&since=7d'),
+      API.get('/api/server/usage?by=' + enc(by) + '&since=7d'),
       API.get('/api/server/audit?tail=50'),
     ]);
     if (!kr.ok && kr.status === 409) {
@@ -139,7 +145,8 @@
     keep('budgets', br, body => body.budgets);
     keep('upstreams', ur, body => body.upstreams);
     state.upstreamState = (ur.ok && ur.body.state) || state.status.state || null;
-    keep('usage', us, body => body.groups);
+    // another grouping was picked while this one was on its way: its own answer is the one to show
+    if (by === usageBy) { keep('usage', us, body => body.groups); state.usageOf = by; }
     keep('audit', ar, body => body.entries);
   }
 
@@ -187,7 +194,7 @@
     const digest = JSON.stringify({
       status: state.status, enabled: state.enabled, running: state.running, offReason: state.offReason, readOk: state.readOk,
       keys: state.keys, budgets: state.budgets, upstreams: state.upstreams, upstreamState: state.upstreamState,
-      usage: state.usage, audit: state.audit, failed: state.failed, readError: state.readError, minted, offboarding, importOpen, onboardOpen, busy, feedback, usageBy,
+      usage: state.usage, usageOf: state.usageOf, audit: state.audit, failed: state.failed, readError: state.readError, minted, offboarding, importOpen, onboardOpen, busy, feedback, usageBy,
     });
     if (digest === drawnDigest) return;
     drawnDigest = digest;
@@ -613,7 +620,7 @@
 
   function onboardingCard() {
     const st = state.status || {};
-    const origin = originOf(st);
+    const origin = teamOrigin(st);
     const cmd = (st.commands && st.commands[0]) || 'claude-team';
     const box = h('section', 'srv-onboard');
     const head = h('div', 'srv-panel-head');
@@ -635,6 +642,7 @@
       s.append(sh, h('code', '', snippet));
       grid.append(s);
     });
+    if (origin.includes(TEAM_HOST)) box.append(h('div', 'srv-note', `Replace ${TEAM_HOST} with the name or address your team reaches this machine by.`));
     box.append(grid);
     return box;
   }
@@ -665,7 +673,7 @@
     const create = h('button', 'btn primary press', 'Mint key'); create.type = 'submit';
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      if (!email.value.trim()) return;
+      if (!email.value.trim()) { ask('key', email, 'Enter who the key is for'); return; }
       const payload = { person: email.value.trim() };
       if (label.value.trim()) payload.name = label.value.trim();
       if (expires.value.trim()) payload.expires = expires.value.trim();
@@ -696,7 +704,9 @@
     const submit = h('button', 'btn primary press', 'Import hash'); submit.type = 'submit';
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      if (!person.value.trim() || !prefix.value.trim() || !hash.value.trim()) return;
+      for (const [field, words] of [[person, 'Enter who the key is for'], [prefix, 'Enter the key prefix'], [hash, 'Enter the SHA-256 hash']]) {
+        if (!field.value.trim()) { ask('key', field, words); return; }
+      }
       const payload = { person: person.value.trim(), prefix: prefix.value.trim(), hash: hash.value.trim() };
       if (team.value.trim()) payload.team = team.value.trim();
       if (device.value.trim()) payload.device = device.value.trim();
@@ -727,7 +737,7 @@
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const who = person.value.trim();
-      if (!who) return;
+      if (!who) { ask('person', person, 'Enter the person to set'); return; }
       const body = {};
       if (team.value.trim()) body.team = team.value.trim();
       if (upstream.value.trim()) body.upstream = upstream.value.trim();
@@ -756,7 +766,7 @@
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const team = name.value.trim();
-      if (!team) return;
+      if (!team) { ask('person', name, 'Enter the team name'); return; }
       const list = cmds.value.split(',').map(x => x.trim()).filter(Boolean);
       const res = await API.put('/api/server/teams/' + enc(team), { commands: list });
       tell('person', res, `Updated team ${team}`, `Team ${team} was not updated`);
@@ -780,7 +790,8 @@
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const target = name.value.trim();
-      if (!target || (!daily.value.trim() && !monthly.value.trim())) return;
+      if (!target) { ask('budget', name, 'Enter the person or team the budget is for'); return; }
+      if (!daily.value.trim() && !monthly.value.trim()) { ask('budget', daily, 'Enter a daily or a monthly amount'); return; }
       const payload = { scope: scope.value, name: target, action: action.value };
       for (const [limit, field, word] of [['daily_usd', daily, 'Daily'], ['monthly_usd', monthly, 'Monthly']]) {
         const typed = field.value.trim();
@@ -971,13 +982,15 @@
     const sw = h('div', 'srv-row-acts');
     ['person', 'team', 'model', 'command'].forEach(by => {
       const b = h('button', 'btn ' + (usageBy === by ? 'primary' : 'quiet') + ' press', by); b.type = 'button';
-      b.addEventListener('click', () => { usageBy = by; read(); });
+      b.addEventListener('click', () => { usageBy = by; drawIfChanged(); read(); });
       sw.append(b);
     });
     head.append(sw); p.append(head);
     const list = h('div', 'srv-list');
-    if (!state.usage.length) list.append(blank('usage', 'Usage', 'No usage recorded in the last 7 days'));
-    state.usage.forEach(g => {
+    const rows = state.usageOf === usageBy ? state.usage : [];
+    if (state.usageOf !== usageBy) list.append(h('div', 'srv-note', `Loading usage by ${usageBy}…`));
+    else if (!rows.length) list.append(blank('usage', 'Usage', 'No usage recorded in the last 7 days'));
+    rows.forEach(g => {
       const r = h('div', 'srv-row'), main = h('div', 'srv-row-main');
       const toks = (g.prompt_tokens || 0) + (g.completion_tokens || 0);
       const cached = g.cached_tokens ? ` (${kfmt(g.cached_tokens)} cached)` : '';

@@ -22,7 +22,7 @@
   const READ_MS = 15000, HOUR = 3600000, WEEK_MS = 7 * 24 * HOUR;
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
   const n = v => v == null ? '—' : Math.round(v).toLocaleString('en-US');
-  const money = v => v == null ? '—' : v >= 10000 ? `$${(v / 1000).toFixed(1)}k` : `$${n(v)}`;
+  const money = v => v == null ? '—' : v > 0 && v < 0.01 ? '<$0.01' : v > 0 && v < 1 ? `$${v.toFixed(2)}` : v >= 10000 ? `$${(v / 1000).toFixed(1)}k` : `$${n(v)}`;
   const secs = ms => ms == null ? '—' : ms >= 60000 ? `${(ms / 60000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`;
   const pct = u => u == null ? '—' : u > 0 && u < 0.01 ? `${(u * 100).toFixed(1)}%` : `${Math.round(u * 100)}%`;
   const ctx = c => c == null ? '' : c >= 1e6 ? `${+(c / 1e6).toFixed(1)}M` : `${Math.round(c / 1000)}k`;
@@ -52,6 +52,7 @@
   }
   const p50 = xs => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? { p50: v[Math.floor((v.length - 1) / 2)] } : null; };
   /** what a set of requests says: how many, the share that failed and why, the median times and the cache's share */
+  // cached tokens are part of the input ones (PerfKeys.kt CACHED_TOKENS)
   function fold(rows) {
     const failed = rows.filter(r => !QUIET.has(r.outcome)), by = new Map();
     for (const r of failed) { const k = String(r.outcome || 'failed'); by.set(k, (by.get(k) || 0) + 1); }
@@ -59,7 +60,7 @@
     return {
       count: rows.length, failure: rows.length ? failed.length / rows.length : null,
       causes: [...by].map(([k, n]) => ({ cause: CAUSE[k] || k.replace(/^(failure|error):/, '').replace(/[_-]/g, ' '), n })).sort((a, b) => b.n - a.n),
-      time: p50(rows.map(r => r.total)), firstToken: p50(rows.map(r => r.first_byte)), cache: input + cached ? cached / (input + cached) : null,
+      time: p50(rows.map(r => r.total)), firstToken: p50(rows.map(r => r.first_byte)), cache: input ? cached / input : null,
     };
   }
   async function read() {
@@ -68,20 +69,23 @@
     // the variable each provider's key is read from, which a missing key is saved under
     if (tp && tp.topology) envs = Object.fromEntries(Object.entries(tp.topology.providers || {}).map(([k, v]) => [k, v && v.auth && v.auth.env]).filter(([, e]) => e));
     readOk = ok;
-    if (!ok && !SP.providers.length) { paintHead(); return; }
+    // the providers as this read found them: another refill of SP.providers while the figures load never mixes two up
+    const list = SP.providers.slice();
+    if (!ok && !list.length) { paintHead(); return; }
     // prices are read only under a provider's own key: rows kept under a legacy head's key priced that head's own port
-    const mods = Object.fromEntries(((md && md.heads) || []).filter(x => SP.providers.some(p => p.key === x.head)).map(x => [x.head, x]));
-    const week0 = Date.now() - WEEK_MS, h0 = Math.floor(week0 / HOUR) * HOUR;
-    const used = await Promise.all(SP.providers.map(g => (g.route ? usage(g.route, week0) : { totals: null, rows: null })));
+    const mods = Object.fromEntries(((md && md.heads) || []).filter(x => list.some(p => p.key === x.head)).map(x => [x.head, x]));
+    const week0 = Date.now() - WEEK_MS;
+    const used = await Promise.all(list.map(g => (g.route ? usage(g.route, week0) : { totals: null, rows: null })));
     const srvs = Object.fromEntries(((lo && lo.providers) || []).map(x => [x.provider, x]));
     const accounts = (ac && ac.accounts) || [];
-    P.providers = SP.providers.map((g, gi) => {
+    P.providers = list.map((g, gi) => {
       const { totals: t, rows } = used[gi], m = mods[g.key] || { models: [] }, srv = srvs[g.key];
       // the last 24 hours, from the newest requests, while they reach back that far
       const day0 = Date.now() - DAY_MS, day = rows && (rows.whole || rows.list.some(r => r.ts < day0)) ? rows.list.filter(r => r.ts >= day0) : null;
       const s = day ? fold(day) : null;
+      // 168 whole hours that end now, not on the clock's hour; one that came in while this was read counts in the last
       const hourly = Array.from({ length: 168 }, () => 0);
-      for (const r of (rows && rows.list) || []) { const i = Math.floor((r.ts - h0) / HOUR); if (i >= 0 && i < 168) hourly[i]++; }
+      for (const r of (rows && rows.list) || []) hourly[Math.min(167, Math.floor((r.ts - week0) / HOUR))]++;
       const rated = Object.fromEntries((m.models || []).map(x => [x.id, x]));
       const models = g.models.map(([name, id, , , context]) => {
         const x = rated[id] || {}, u = day ? fold(day.filter(r => r.model === id)) : null;
@@ -97,8 +101,8 @@
           .map(a => ({ name: a.display_name || a.email || a.label, email: a.email || null, plan: a.plan || null }))
           // one login listed under two of its heads is said once
           .filter((a, i, all) => all.findIndex(x => x.name === a.name && x.email === a.email && x.plan === a.plan) === i),
-        day: { requests: s ? s.count : null, failure: s ? s.failure : null, causes: s ? s.causes : [], time: s && s.time, firstToken: s && s.firstToken, cache: s ? s.cache : null },
-        week: { requests: t ? t.requests || 0 : null, rateLimited: t ? t.rate_limited_requests || 0 : null, apiValue: t ? Math.round((planValue || 0) + (cost || 0)) : null, onPlan: (planValue || 0) > 0, hourly },
+        day: { requests: s ? s.count : null, failure: s ? s.failure : null, causes: s ? s.causes : [], times: day ? day.map(r => r.total) : null, time: s && s.time, firstToken: s && s.firstToken, cache: s ? s.cache : null },
+        week: { requests: t ? t.requests || 0 : null, rateLimited: t ? t.rate_limited_requests || 0 : null, apiValue: t ? (planValue || 0) + (cost || 0) : null, onPlan: (planValue || 0) > 0, hourly },
         // a test request goes through splice's playground on the provider's route
         canSend: !!g.route && g.status !== 'needs_signin' && g.auth !== 'client',
         cantSend: !g.route ? 'Only Claude Desktop sends to it' : g.auth === 'client' ? 'It uses Claude Code’s own sign-in, which splice holds no key for' : 'It is not signed in',
@@ -107,13 +111,15 @@
       };
     });
     const all = P.providers, day = all.reduce((a, p) => a + (p.day.requests || 0), 0);
-    const timed = all.filter(p => p.day.time && p.day.time.p50), timedN = timed.reduce((a, p) => a + p.day.requests, 0);
+    const median = p50(all.flatMap(p => p.day.times || [])), uncounted = all.filter(p => p.gw.route && !p.day.times);
     const kept = used.some(u => u.totals);
     P.totals = {
       week: kept ? all.reduce((a, p) => a + (p.week.requests || 0), 0) : null,
       apiValue: kept ? all.reduce((a, p) => a + (p.week.apiValue || 0), 0) : null,
       dayFailure: day ? all.reduce((a, p) => a + (p.day.failure || 0) * (p.day.requests || 0), 0) / day : null,
-      dayMedianMs: timedN ? Math.round(timed.reduce((a, p) => a + p.day.time.p50 * p.day.requests, 0) / timedN) : null,
+      dayMedianMs: median && median.p50,
+      // the day's figures leave out a provider whose day was not read whole, and say so
+      dayWithout: !day || !uncounted.length ? '' : ', without ' + (uncounted.length === 1 ? uncounted[0].provider : uncounted.length + ' providers'),
     };
     P.claude = ch;
     P.add = ((pf && pf.profiles) || []).filter(p => p.name !== 'nvidia').map(p => ({
@@ -131,7 +137,7 @@
     const g = p.gw;
     if (g.unbuilt) return { word: g.off ? 'Off' : 'Could not start', c: 'var(--vermilion)', ring: true };
     if (g.status === 'needs_signin') return { word: 'Needs sign-in', c: 'var(--vermilion)', ring: true };
-    if (!g.served && !g.desktopOnly) return { word: 'Not served', c: 'var(--ink-faint)', ring: true };
+    if (!g.served && !g.desktopOnly) return { word: g.total ? 'Models hidden' : 'Not served', c: 'var(--ink-faint)', ring: true };
     if (p.server && !p.server.reachable) return { word: 'Server not reachable', c: 'var(--ormolu)', ring: true };
     if (g.status === 'quota_full') return { word: g.detail || 'Plan window full', c: 'var(--ormolu)', ring: true };
     return { word: 'Ready', c: 'var(--verdigris)' };
@@ -151,7 +157,7 @@
     // every part below is built on each read and placed only when it differs from what stands there (Deck.put)
     const hero = [];
     const figs = h('div', 'pv-figs');
-    [[n(T.week), 'Requests'], [money(T.apiValue), 'At API prices'], [pct(T.dayFailure), 'Failure rate, 24 h'], [secs(T.dayMedianMs), 'Median response time, 24 h']].forEach(([v, w]) => { const f = h('div', 'pv-fig'); f.append(h('b', '', v), h('span', '', w)); figs.append(f); });
+    [[n(T.week), 'Requests'], [money(T.apiValue), 'At API prices'], [pct(T.dayFailure), 'Failure rate, 24 h' + (T.dayWithout || '')], [secs(T.dayMedianMs), 'Median response time, 24 h' + (T.dayWithout || '')]].forEach(([v, w]) => { const f = h('div', 'pv-fig'); f.append(h('b', '', v), h('span', '', w)); figs.append(f); });
     hero.push(figs);
     const used = cloud.filter(p => p.week.requests > 0);
     if (used.length && T.week) {
@@ -314,7 +320,7 @@
     needRow(el, p);
     {
       const r = h('div', 'lr'); r.dataset.item = 'gateway';
-      const nm = h('div', 'lr-nm'); nm.append(h('span', '', 'Through the gateway'), h('small', '', g.desktopOnly ? 'Claude Desktop runs it' : g.unbuilt ? 'The gateway could not start it' : g.served ? 'claude reaches it with /model' : 'Not served until it is signed in'));
+      const nm = h('div', 'lr-nm'); nm.append(h('span', '', 'Through the gateway'), h('small', '', g.desktopOnly ? 'Claude Desktop runs it' : g.unbuilt ? 'The gateway could not start it' : g.served ? 'claude reaches it with /model' : g.status === 'needs_signin' ? 'Not served until it is signed in' : g.total ? 'Every model is hidden in Gateway' : 'It lists no models'));
       const go = h('a', 'btn quiet press', 'Open Gateway'); go.href = 'gateway.html';
       r.append(nm, go);
       const k = h('div', 'kvs'), kv = (a, b) => { const d = h('div'); d.append(h('span', '', a), h('b', '', b)); k.append(d); };
@@ -464,17 +470,25 @@
       }
       if (res.body.sign_in_by === 'login') {
         const add = '/api/add/' + enc(a.id), sg = { how: { start: `${add}/login`, body: {}, watch: add, end: `${add}/login` } };
+        const steps = h('div');
+        sv.closest('.lr').after(steps);
         sv.set('saving', 'Signing in');
         const done = await new Promise(resolve => {
           a.left = () => resolve(false);
           sg.on = {
-            held: () => adding === a, draw: () => { if (sg.url) { say(''); const link = h('a', 'btn quiet press', 'Open the sign-in page'); link.href = sg.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; sv.closest('.lr').querySelector('.lr-why').replaceChildren(link); } },
+            held: () => adding === a, draw: () => steps.replaceChildren(Deck.signRows(sg)),
             done: () => resolve(true), failed: () => resolve(false),
           };
+          steps.addEventListener('click', e => {
+            const act = e.target.closest('[data-act]')?.dataset.act;
+            if (act === 'reopen-signin') SIGNIN.reopen(sg, sg.on);
+            if (act === 'cancel-signin') SIGNIN.cancel(sg, sg.on).then(over => { if (over) resolve('cancelled'); });
+          });
           SIGNIN.start(sg, sg.on);
         });
+        steps.remove();
         if (adding !== a) return;
-        if (!done) { sv.set('refused', sg.fail ? sg.fail.word : 'Not completed'); say(sg.why || ''); return; }
+        if (done !== true) { sv.set('refused', sg.fail ? sg.fail.word : done ? 'Cancelled' : 'Not completed'); say(sg.why || ''); return; }
       }
       sv.set('saving', 'Verifying');
       const v = await API.post('/api/add/' + enc(a.id) + '/verify', {});

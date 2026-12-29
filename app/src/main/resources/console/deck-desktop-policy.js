@@ -22,6 +22,8 @@ window.DESKTOP_POLICY = (() => {
   let amrDraft = null;
   let amrDirty = false;
   let amrSeed = null;
+  /** what is typed in each section's field and not added yet, by section: every change draws the fields again */
+  const amrTyped = {};
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && res.body.error) || 'splice answered ' + res.status);
 
   /** the words each choice's values are drawn with; a value with none is drawn as it is */
@@ -44,8 +46,11 @@ window.DESKTOP_POLICY = (() => {
 
   P.editing = () => !!amrDraft && amrDirty;
 
+  /** counts the saves, as each starts and as it lands: a read out during one may be older than what that save returned */
+  let saves = 0;
   P.read = async () => {
-    const res = await API.get('/api/desktop/policy');
+    const before = saves, res = await API.get('/api/desktop/policy');
+    if (before !== saves) return res.ok;
     P.status = res.status;
     if (res.ok && res.body && Array.isArray(res.body.groups)) P.data = res.body;
     else if (res.status === 404) P.data = null;
@@ -55,7 +60,9 @@ window.DESKTOP_POLICY = (() => {
 
   /** save [changes] ({ key: value | null }); the daemon's answer as a row reads it */
   P.save = async changes => {
+    saves++;
     const res = await Deck.patchDesktopSetting('/api/desktop/policy', changes);
+    saves++;
     if (!res.ok || !res.body || !Array.isArray(res.body.groups)) {
       const per = res.body && res.body.keys && typeof res.body.keys === 'object' ? res.body.keys : {};
       const said = why(res) + (res.body?.backup ? ' Backup saved at ' + res.body.backup : '');
@@ -137,7 +144,7 @@ window.DESKTOP_POLICY = (() => {
       case 'enum': { let c; c = Deck.choice(k.options.map(v => ({ v, label: word(v) })), k.effective, v => save({ [k.key]: v }, () => c.set(k.effective)), { label: k.label, empty: 'Default' }); ctl.append(c); break; }
       case 'integer': ctl.append(...number(k, save)); break;
       case 'model': ctl.append(modelPicker(k, save)); break;
-      case 'auto_mode_rules': ctl.append(autoModeRules(k, save)); break;
+      case 'auto_mode_rules': ctl.append(autoModeRules(k, save, k.overridden || kept)); break;
       case 'hosts': ctl.append(list(k, save, x => x, text => text)); break;
       case 'plugin_refs': ctl.append(list(k, save, x => x, text => text)); break;
       case 'marketplaces': ctl.append(list(k, save, market, marketOf)); break;
@@ -228,7 +235,8 @@ window.DESKTOP_POLICY = (() => {
     return parts.length ? parts.join(' · ') : 'Built-in defaults';
   }
 
-  function autoModeRules(k, save) {
+  /** [own]: whether there is a value to take back, set here or kept in Desktop */
+  function autoModeRules(k, save, own) {
     const maxChars = typeof k.max_chars === 'number' && k.max_chars > 0 ? k.max_chars : AMR_MAX_DEFAULT;
     const warnAt = Math.floor(maxChars * AMR_WARN_SHARE);
     const seedKey = JSON.stringify(k.effective ?? null);
@@ -314,12 +322,15 @@ window.DESKTOP_POLICY = (() => {
         const inp = h('input', 'lr-in'); inp.spellcheck = false;
         inp.placeholder = sec.placeholder;
         inp.dataset.amrInput = sec.key;
+        inp.value = amrTyped[sec.key] || '';
+        inp.addEventListener('input', () => { amrTyped[sec.key] = inp.value; });
         inp.setAttribute('aria-label', 'Add ' + sec.label + ' rule');
         const addBtn = h('button', 'btn quiet press', 'Add'); addBtn.type = 'button';
         addBtn.dataset.amrAdd = sec.key;
         const doAdd = () => {
           const t = inp.value.trim();
           if (!t) return;
+          amrTyped[sec.key] = '';
           if (!st.rules.includes(t)) st.rules.push(t);
           amrDirty = true;
           paintPanel();
@@ -359,19 +370,21 @@ window.DESKTOP_POLICY = (() => {
       });
       acts.append(saveBtn);
 
-      if (k.overridden || amrDirty) {
+      if (amrDirty) {
+        const discard = h('button', 'btn quiet press', 'Discard changes'); discard.type = 'button';
+        discard.dataset.amrDiscard = '';
+        discard.addEventListener('click', () => {
+          amrDraft = parseRules(k.effective);
+          amrDirty = false;
+          paintPanel();
+        });
+        acts.append(discard);
+      }
+      if (own) {
         const resetBtn = h('button', 'btn quiet press', 'Reset to default'); resetBtn.type = 'button';
         resetBtn.dataset.amrReset = '';
         resetBtn.title = 'Back to ' + shown(k.default);
-        resetBtn.addEventListener('click', () => {
-          if (k.overridden) {
-            save({ [k.key]: null });
-          } else {
-            amrDraft = parseRules(k.effective);
-            amrDirty = false;
-            paintPanel();
-          }
-        });
+        resetBtn.addEventListener('click', () => save({ [k.key]: null }));
         acts.append(resetBtn);
       }
       foot.append(meta, acts);

@@ -21,8 +21,6 @@ import java.util.concurrent.ConcurrentHashMap
 private const val PEERS_DIR = "peers"
 internal const val PEER_JSON = "peer.json"
 private const val PEER_KEY = "peer.key"
-internal const val WEBHOOK_SECRET = "webhook.secret"
-private const val WEBHOOK_BEARER = "webhook.bearer"
 internal const val FIRST_KEY_ID = "k1"
 
 /**
@@ -46,6 +44,7 @@ public class PeerStore(
     private val keys = PeerKeys(random)
     internal val folder: PeerFolder = PeerFolder(settingsDir.resolve(PEERS_DIR), keys)
     private val lifecycle = PeerLifecycleIo(folder, keys)
+    private val webhooks = PeerWebhookFiles(folder, keys)
     public val ownedKeys: PeerOwnedKeys = PeerOwnedKeys(folder, keys)
     public val inboxRouting: PeerInboxRouting = PeerInboxRouting(this)
     private val rules = PeerRules(reservedNames)
@@ -237,40 +236,39 @@ public class PeerStore(
     }
 
     /**
-     * Sets [name]'s webhook to [url], which the caller has already checked: mints a new webhook.secret, and writes
-     * [bearer] to webhook.bearer when one is given, or removes an older one. Null when there is no such peer.
+     * Sets [name]'s webhook to [url], which the caller has already checked, with a new secret and with [bearer] when one
+     * is given. peer.json is what changes the webhook: the URL and the names of its own credential files, in one write
+     * ([PeerWebhookFiles]). Null when there is no such peer.
      */
     public suspend fun setWebhook(name: String, url: String, bearer: String?): WebhookFiles? = mutation.withLock {
         val snap = snapshot
         if (name !in snap.peers) return@withLock null
         val current = lifecycle.readActive(name) ?: return@withLock null
-        val files = folder.writeWebhook(name, keys.secret(), bearer)
-        val webhook = PeerFileWebhook(
-            url = url,
-            enabled = true,
-            secretFile = WEBHOOK_SECRET,
-            bearerFile = if (bearer != null) WEBHOOK_BEARER else null,
-        )
+        val credentials = WebhookCredentials(keys.secret(), bearer)
+        val webhook = webhooks.write(name, url, credentials)
         val next = current.copy(webhook = webhook)
         folder.write(next)
         snapshot = snap.withPeer(next, folder.config(next), codexPeers.binding(next), snap.labels[name])
-        files
+        webhooks.settle(name, webhook, current.webhook, credentials)
     }
 
-    /** Clears [name]'s webhook and deletes its secret and bearer. False when there is no such peer. */
+    /**
+     * Clears [name]'s webhook, then deletes its credential files. The webhook is cleared once peer.json says so: a file
+     * that cannot be deleted fails the call after that, and clearing again deletes it. False when there is no such peer.
+     */
     public suspend fun clearWebhook(name: String): Boolean = mutation.withLock {
         val snap = snapshot
         if (name !in snap.peers) return@withLock false
         val current = lifecycle.readActive(name) ?: return@withLock false
         val next = current.copy(webhook = null)
         folder.write(next)
-        folder.clearWebhook(name)
         snapshot = snap.withPeer(next, folder.config(next), codexPeers.binding(next), snap.labels[name])
+        webhooks.clear(name)
         true
     }
 }
 
-/** The files under `peers/`: each peer's folder, its peer.json, its key and its webhook files. */
+/** The files under `peers/`: each peer's folder, its peer.json, its label and its key. */
 internal class PeerFolder(val root: Path, private val keys: PeerKeys) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -343,24 +341,6 @@ internal class PeerFolder(val root: Path, private val keys: PeerKeys) {
             json.decodeFromString(PeerFileLabel.serializer(), Files.readString(path))
         }.onFailure { HandledFailures.record("peer_store.read_label", it) }.getOrNull() ?: return null
         return PeerLabel(parsed.displayName, parsed.seat).takeIf { it.displayName != null || it.seat != null }
-    }
-
-    /** Writes webhook.secret and, when given, webhook.bearer; an older bearer is removed when none is given. */
-    fun writeWebhook(name: String, secret: String, bearer: String?): WebhookFiles {
-        val secretFile = dir(name).resolve(WEBHOOK_SECRET)
-        val bearerFile = dir(name).resolve(WEBHOOK_BEARER)
-        SecureFile.writeAtomic0600(secretFile, secret + "\n")
-        if (bearer != null) {
-            SecureFile.writeAtomic0600(bearerFile, bearer.trim() + "\n")
-        } else {
-            Files.deleteIfExists(bearerFile)
-        }
-        return WebhookFiles(secretFile, bearer != null)
-    }
-
-    fun clearWebhook(name: String) {
-        Files.deleteIfExists(dir(name).resolve(WEBHOOK_SECRET))
-        Files.deleteIfExists(dir(name).resolve(WEBHOOK_BEARER))
     }
 
     fun read(name: String): PeerFile? {

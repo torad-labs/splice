@@ -1,5 +1,5 @@
 // NEW: Oct 12, 2026 — what a Compare models send cost, read the way a turn is read. The playground posts its own
-// request and keeps the stream as text; to bill it, that text is handed to the head's OWN stream translator, the one
+// request; to bill it, the stream is handed to the head's OWN stream translator, the one
 // that reads this provider's dialect for every turn, so Anthropic, Chat and Responses upstreams are each read by the
 // code that already knows them and no dialect module learns about Compare. A stream that reported no usage leaves
 // none (the row then reads "Uncounted", the way a turn's does), never a zero.
@@ -30,10 +30,10 @@ internal class PlaygroundUsage {
         turn: BuiltTurn,
         status: Int,
         succeeded: Boolean,
-        whole: String,
+        body: ByteReadChannel,
     ): ReadSend =
         when {
-            succeeded -> read(provider, turn, whole)
+            succeeded -> read(provider, turn, body)
             status == HttpStatus.TOO_MANY_REQUESTS -> ReadSend(null, OutcomeTag.RATE_LIMITED.wire)
             else -> unanswered()
         }
@@ -41,10 +41,10 @@ internal class PlaygroundUsage {
     /** A send that got no answer to read. */
     public fun unanswered(): ReadSend = ReadSend(null, OutcomeTag.UPSTREAM_FAILED.wire)
 
-    /** [stream] is the whole body of a successful send. A translator that throws is a send whose tokens are unknown:
+    /** [stream] is the body of a successful send, read as it arrives. A translator that throws is a send whose tokens are unknown:
      *  its row is written without them and says the upstream failed, since nothing it said could be read. */
-    public suspend fun read(provider: Provider, turn: BuiltTurn, stream: String): ReadSend {
-        val events = SseReader().sseJsonEvents(ByteReadChannel(stream.toByteArray()))
+    public suspend fun read(provider: Provider, turn: BuiltTurn, stream: ByteReadChannel): ReadSend {
+        val events = SseReader().sseJsonEvents(stream)
         val signals = TurnSignals(WatchdogProbe { null }, ClientGone { false })
         return Cancellables.runCatchingCancellable {
             provider.streamTranslator(turn.meta, signals).driveTurn(events, DiscardingSink())

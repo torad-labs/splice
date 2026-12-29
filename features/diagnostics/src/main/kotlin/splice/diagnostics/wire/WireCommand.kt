@@ -102,17 +102,24 @@ public class WireCommand(
             output.line(body)
             return true
         }
-        val payload = parse(body) ?: return fail("head answered something that is not the wire payload: $body")
-        val records = payload["records"] as? JsonArray ?: JsonArray(emptyList())
+        val payload = parse(body) ?: return notPayload(body)
+        val records = records(payload) ?: return notPayload(body)
         val keep = JsonScalars.strOrEmpty(payload["keep"])
         val head = JsonScalars.strOrEmpty(payload["key"])
         output.line(
             "${BOLD}splice wire $head$RESET $DIM(${records.size}/$keep kept upstream bodies, oldest first)$RESET",
         )
         if (records.isEmpty()) output.line("  ${DIM}no upstream request since the daemon started$RESET")
-        records.forEach { record -> printRecord(record.jsonObject) }
+        records.forEach(::printRecord)
         return true
     }
+
+    private fun notPayload(body: String): Boolean =
+        fail("head answered something that is not the wire payload: $body")
+
+    /** The payload's records; null when it has none to read or one of them is not an object. */
+    private fun records(payload: JsonObject): List<JsonObject>? =
+        (payload["records"] as? JsonArray)?.takeIf { all -> all.all { it is JsonObject } }?.map { it.jsonObject }
 
     private fun printRecord(record: JsonObject) {
         val ts = JsonScalars.long(record, "ts")?.let { Instant.ofEpochMilli(it) } ?: "?"
@@ -121,7 +128,8 @@ public class WireCommand(
         val body = JsonScalars.strOrEmpty(record["body"])
         output.line("")
         val model = JsonScalars.strOrEmpty(record["model"])
-        output.line("$BOLD── $ts$RESET  session=$session  model=$model$compact  ${DIM}${body.length} bytes$RESET")
+        val size = body.toByteArray().size
+        output.line("$BOLD── $ts$RESET  session=$session  model=$model$compact  ${DIM}$size bytes$RESET")
         output.line(body)
     }
 

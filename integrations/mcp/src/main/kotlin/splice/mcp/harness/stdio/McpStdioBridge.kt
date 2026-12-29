@@ -132,7 +132,7 @@ public class McpStdioBridge(
 
     /** [line] not taken, since the server has not taken those before it: a request is told so, and stderr says it. */
     private fun overfull(line: String, out: TerminalOutput) {
-        val why = "the MCP server '$name' is not taking messages, and too many already wait for it"
+        val why = "the MCP server '$name' is not taking messages, and splice holds all it can for it"
         err.line("splice mcp stdio: $why")
         val request = WireJson.fields(line, STDIO_ROUTING_FIELDS)?.takeIf { STDIO_METHOD in it }?.get(STDIO_ID)
         request?.let { out.line(replies.error(it, STDIO_SERVER_ERROR, why)) }

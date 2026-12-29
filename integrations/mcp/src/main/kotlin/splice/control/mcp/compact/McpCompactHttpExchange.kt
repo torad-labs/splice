@@ -94,9 +94,10 @@ internal class JdkCompactHttpExchange : CompactHttpExchange {
     /** A caller that stops waiting drops the request with `cancel(true)`, the one way the JDK's client closes it; a
      *  plain cancel leaves its connection open until the upstream answers. */
     private suspend fun answer(request: HttpRequest, awaited: CompactAwaited): HttpResponse<String> {
-        val sending = client.sendAsync(request) { head ->
+        val handler = HttpResponse.BodyHandler<String> { head ->
             CompactHttpBody(CompactMedia.eventStream(contentType(head.headers())), awaited)
         }
+        val sending = client.sendAsync(request, handler)
         return suspendCancellableCoroutine { waiting ->
             waiting.invokeOnCancellation { sending.cancel(true) }
             sending.whenComplete { response, failure ->

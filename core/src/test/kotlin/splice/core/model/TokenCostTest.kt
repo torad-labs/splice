@@ -94,6 +94,12 @@ class TokenCostTest {
         val under = TokenBuckets(input = 149_999, cacheRead = 50_000, output = 10_000)
         // (149999 x 2.0 + 50000 x 0.5 + 10000 x 6.0) / 1e6
         assertEquals(0.384998, cost.of(under, grok), 1e-12)
+        // Two requests are judged at their mean: 300000 together is 150000 each, under the line.
+        val two = TokenBuckets(input = 300_000)
+        assertEquals(0.6, cost.of(two, grok, requests = 2), 1e-12)
+        // A threshold nothing reaches keeps every request at the plain card, however many there are.
+        val unreachable = grok.copy(longContext = grok.longContext?.copy(overInputTokens = Long.MAX_VALUE))
+        assertEquals(0.6, cost.of(two, unreachable, requests = 2), 1e-12)
     }
 
     @Test

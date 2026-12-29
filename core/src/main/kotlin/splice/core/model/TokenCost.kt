@@ -120,7 +120,12 @@ public data class LongContextRates(
     /** The tier's own 1-hour write, read like [ModelRates.cacheWriteHourly]: null is one write price
      *  at this tier, so an hourly write bills at [cacheWrite]. */
     val cacheWriteHourly: Double? = null,
-)
+) {
+    /** Whether [requests] requests of [inputTokens] in all are past the threshold at their mean. The total is divided,
+     *  never the threshold multiplied: a configured one can be near Long's top, where the product turns negative. */
+    internal fun isPassedBy(inputTokens: Long, requests: Long = 1L): Boolean =
+        (inputTokens - 1).floorDiv(requests) >= overInputTokens
+}
 
 /** A rate card as TOML spells it: `rates = { input = 2.0, cache_read = 0.2, output = 10.0 }` on the
  *  model row. V4-240: the long-context tier is spelled FLAT on the same card, every key prefixed
@@ -267,7 +272,7 @@ public class TokenCost {
      *  measured: no clock, no network, no vendor call. */
     public fun of(buckets: TokenBuckets, rates: ModelRates, requests: Long = 1L): Double {
         val count = requests.coerceAtLeast(1L)
-        val card = rates.longContext?.takeIf { buckets.requestInput > it.overInputTokens * count }?.let { tier ->
+        val card = rates.longContext?.takeIf { it.isPassedBy(buckets.requestInput, count) }?.let { tier ->
             ModelRates(
                 input = tier.input,
                 cacheRead = tier.cacheRead,

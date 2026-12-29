@@ -138,7 +138,8 @@ conn.close();         // aborts every read and timer
 ```
 
 - It first reads the newest page (`before=end`), then what follows the newest message it has (`cursor=after:<index>`)
-  300 ms after each `turn`, `end` and `hello`, and every 5 s while the feed is not connected. Reads never overlap.
+  300 ms after each `turn`, `end` and `hello`, and every 5 s while the feed is not connected. Where more came than one
+  page holds, it reads page after page to the newest. Reads never overlap, `earlier()` among them.
 - It reads the feed with `fetch` and a stream reader (an EventSource cannot send the key in a header, and the key never
   goes in an address), hands each event on in order, and drops `: ping` comments. When the stream ends it joins again
   after 1 s, doubling to at most 30 s while joins keep failing.

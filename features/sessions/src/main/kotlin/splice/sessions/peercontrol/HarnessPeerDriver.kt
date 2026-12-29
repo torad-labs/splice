@@ -9,6 +9,8 @@ import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerRefusal
+import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerSnapshot
 import splice.sessions.peer.store.PeerSubmission
@@ -61,9 +63,7 @@ public class HarnessPeerDrivers(
         var snap = parts.routingSnapshot()
         // A full Project ID names that exact chat, even if another peer advertises it as a label.
         if (projectId.matches(query) && query !in snap.peers) {
-            if (!registerDesktopChatOnDemand(query)) {
-                return HarnessPeerResolution(PeerTarget.None("no active Desktop Project chat has that ID"))
-            }
+            registerDesktopChatOnDemand(query)?.let { return HarnessPeerResolution(it) }
             snap = parts.routingSnapshot()
         }
         val peer = PeerSeatTargets.findPeer(snap, query) ?: return resolveUnregistered(query)
@@ -77,10 +77,20 @@ public class HarnessPeerDrivers(
         return resolved.copy(seat = seat)
     }
 
-    private suspend fun registerDesktopChatOnDemand(query: String): Boolean {
-        val registered = desktopDiscovery?.registerIfPresent(parts.store, query) == true
-        if (registered) parts.helpers?.start(query)
-        return registered
+    /** Registers the Desktop Project chat [query] names and starts its helper; why it cannot be sent to, or null. */
+    private suspend fun registerDesktopChatOnDemand(query: String): PeerTarget? =
+        when (val chat = desktopDiscovery?.registerIfPresent(parts.store, query)) {
+            null -> PeerTarget.None("no active Desktop Project chat has that ID")
+            is PeerRegistration.Refused -> PeerTarget.NotRunning(refusedChat(query, chat))
+            is PeerRegistration.Registered -> {
+                parts.helpers?.start(query)
+                null
+            }
+        }
+
+    private fun refusedChat(query: String, chat: PeerRegistration.Refused): String {
+        val said = "the Desktop Project chat could not be registered as a peer: ${chat.reason}"
+        return if (chat.why == PeerRefusal.TAKEN) "$said; `splice peer revoke $query` frees the name" else said
     }
 
     private suspend fun resolveUnregistered(query: String): HarnessPeerResolution {

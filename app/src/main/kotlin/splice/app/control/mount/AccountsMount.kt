@@ -63,26 +63,24 @@ internal class AccountsMount(
     private val accountResolver = adapter.resolver(resolver)
     private val authStatusRoutes = AuthStatusRoutes(accountHeads, accountResolver)
 
-    private val loginRoutes = LoginRoutes(accountResolver, ConsoleAccountsSource { ports.accounts })
+    // A sign-in is matched by the key its route's name reaches, as every other route resolves it. An exact key is
+    // already its own name. A command must resolve uniquely before it can submit a code.
+    private val loginKeys = ClaudeLoginKeys { name -> resolver.headByName(name).singleOrNull()?.head?.key ?: name }
+    private val loginRoutes = LoginRoutes(accountResolver, ConsoleAccountsSource { ports.accounts }, loginKeys)
     private val switchRoute = SwitchRoute(accountResolver)
     private val askAgainRoute = AskAgainRoute(accountResolver)
     private val limitResetRoutes = LimitResetRoutes(accountResolver)
     private val accountEditRoutes = AccountEditRoutes(
         accountResolver,
         ConsoleAccountsSource { ports.accounts },
-        ClaudeLoginPlacesSource { ports.claudeLogins },
+        logins,
     )
 
     private val readFailures = QuotaReadFailureSource { head, label -> ports.quotaReadFailures?.failure(head, label) }
     private val accountsRoute = AccountsRoute(accountHeads, OAuthFirstAccounts(), names, readFailures)
     private val nameRoute = names?.let(::AccountNameRoute)
 
-    // a sign-in is matched by the key its route's name reaches, as every other route resolves it
-    private val claudeRoutes = ClaudeLoginRoutes(
-        logins,
-        // An exact key is already its own name. A command must resolve uniquely before it can submit a code.
-        ClaudeLoginKeys { name -> resolver.headByName(name).singleOrNull()?.head?.key ?: name },
-    )
+    private val claudeRoutes = ClaudeLoginRoutes(logins, loginKeys)
     private val accountOrderRoute = AccountOrderRoute(accountResolver)
 
     private val keyRoutes = KeyRoutes(accountHeads, KeyStoreSource { ports.keys }, log)

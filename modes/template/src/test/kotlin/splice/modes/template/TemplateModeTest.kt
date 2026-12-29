@@ -15,6 +15,7 @@ import splice.modes.api.ModeRequest
 import splice.modes.api.ModeResponse
 import splice.modes.api.ModeSession
 import splice.modes.api.ModeStore
+import java.util.concurrent.ConcurrentHashMap
 
 /** The template's handler and its route, through the contract, as splice calls them. */
 class TemplateModeTest {
@@ -53,6 +54,15 @@ class TemplateModeTest {
         assertEquals(200, listed.status)
         assertEquals("s-1", listed.body.jsonObject["session"]?.jsonPrimitive?.content)
         assertEquals(listOf("one", "two"), listed.body.jsonObject["said"]?.jsonArray?.map { it.jsonPrimitive.content })
+
+        val callers = List(8) { caller ->
+            Thread.startVirtualThread { repeat(50) { call(text("$caller-$it")) } }
+        }
+        callers.forEach(Thread::join)
+        val all = said(mapOf("session" to "s-1")).body.jsonObject["said"]?.jsonArray?.map { it.jsonPrimitive.content }
+        val together = List(8) { caller -> List(50) { "$caller-$it" } }.flatten()
+        assertEquals((listOf("one", "two") + together).sorted(), all?.sorted(), "calls at the same moment are all kept")
+
         val other = said(mapOf("session" to "other"))
         assertEquals(emptyList<String>(), other.body.jsonObject["said"]?.jsonArray?.toList())
     }
@@ -65,7 +75,7 @@ class TemplateModeTest {
     }
 
     private class MemoryStore : ModeStore {
-        private val texts = HashMap<String, String>()
+        private val texts = ConcurrentHashMap<String, String>()
 
         override fun read(session: String): String? = texts[session]
 

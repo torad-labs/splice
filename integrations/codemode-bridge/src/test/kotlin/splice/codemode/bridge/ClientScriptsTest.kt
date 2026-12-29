@@ -109,6 +109,10 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
             client.scripts.sweep()
         }
 
+        val expiredHere = client.prepare(history = dropped).requestBody.getValue("input").jsonArray.last().jsonObject
+        assertEquals(CLIENT_COPY, JsonScalars.str(expiredHere, "output"), "an expired output leaves memory too")
+        assertEquals(sent, client.prepare(history = kept).requestBody)
+
         val restarted = Client(Engine(), clock)
         assertFalse(CLIENT_COPY in sent.toString(), sent.toString())
         assertEquals(sent, restarted.prepare(history = kept).requestBody)

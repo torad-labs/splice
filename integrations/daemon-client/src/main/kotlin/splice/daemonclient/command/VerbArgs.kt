@@ -28,7 +28,7 @@ public class VerbArgsParser(private val valued: Set<String>, private val standal
                 word in valued -> args.getOrNull(i + 1)?.takeIf { values.put(word, it) == null }?.let { 2 }
                 word in standalone -> 1.takeIf { switches.add(word) }
                 word.startsWith("--") -> null
-                else -> 1.takeIf { words.add(word) }
+                else -> 1.also { words += word }
             }
             i += took ?: return null
         }

@@ -14,15 +14,11 @@ public class AvailabilitySummaryText(private val times: LocalTimeText = LocalTim
         val widths = HEADERS.mapIndexed { col, header ->
             maxOf(header.length, rows.maxOf { it[col].length })
         }
-        val headerLine = HEADERS.mapIndexed { col, header ->
-            if (col == HEADERS.lastIndex) header else header.padEnd(widths[col])
-        }.joinToString(COLUMN_GAP)
-        val bodyLines = rows.map { cells ->
+        return (listOf(HEADERS) + rows).map { cells ->
             cells.mapIndexed { col, cell ->
                 if (col == cells.lastIndex) cell else cell.padEnd(widths[col])
             }.joinToString(COLUMN_GAP)
         }
-        return listOf(headerLine) + bodyLines
     }
 
     /** Concise single-line `Providers:` footer for `splice session list` and `splice sessions`, or null when empty. */
@@ -40,7 +36,7 @@ public class AvailabilitySummaryText(private val times: LocalTimeText = LocalTim
             if (unknown.isNotEmpty()) add("unknown: ${unknown.joinToString(", ")}")
             if (otherDown.isNotEmpty()) add("unavailable: ${otherDown.joinToString(", ")}")
         }
-        return sections.takeIf { it.isNotEmpty() }?.joinToString(" | ")?.let { "Providers: $it" }
+        return "Providers: ${sections.joinToString(" | ")}"
     }
 
     private fun emptyMessage(fullReport: AvailabilityReport, availableOnly: Boolean): String {

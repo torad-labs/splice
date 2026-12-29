@@ -21,12 +21,14 @@ import splice.core.perf.PerfKeys
 import splice.core.turn.TurnOutcome
 import splice.core.turn.noRequestUsage
 import splice.core.util.Cancellables
+import splice.core.util.SafeFailureText
 import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModePerfContext
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.upstream.codemode.availability.CodeModeAvailabilityPlan
 import splice.upstream.failure.CodeModeCapacityException
+import splice.upstream.failure.CodeModeInfrastructureException
 import splice.upstream.failure.CodeModeStartException
 import splice.upstream.failure.CodeModeToolException
 import java.io.IOException
@@ -137,10 +139,11 @@ internal class CodeModeRuntimeStarter(
         return CodeModeLocalOutcome.success()
     }
 
-    /** A failure before source dispatch has a typed proof; every other start failure stays no-rerun. */
+    /** A failure before source dispatch has a typed proof; every other start failure stays no-rerun. A throwable's
+     *  message may contain script or tool bytes, so the log names each cause's kind and where it was thrown. */
     fun failed(record: CodeModeRecord, error: Exception?): TurnOutcome.Failure {
-        val chain = generateSequence<Throwable>(error) { it.cause }
-            .joinToString(": ") { it.message ?: it::class.simpleName.orEmpty() }
+        val chain = generateSequence<Throwable>(error) { it.cause }.take(START_FAILURE_CAUSES)
+            .joinToString(": ", transform = ::kind)
             .ifEmpty { "runtime exception" }
         config.log("[code-mode] ${record.id.take(CODE_MODE_RECORD_LOG_CHARS)}: runtime failed to start: $chain")
         val detail = if (error is CodeModeStartException) {
@@ -157,6 +160,11 @@ internal class CodeModeRuntimeStarter(
             evidence = FailureEvidence(detail),
             salvagedUsage = noRequestUsage,
         )
+    }
+
+    private fun kind(cause: Throwable): String {
+        val fault = if (cause is CodeModeInfrastructureException) " ${cause.category}/${cause.faultClass}" else ""
+        return "${cause::class.simpleName}$fault${SafeFailureText.site(cause)}"
     }
 
     /** Cancellation after native adoption preserves the cell; earlier admission retains why it could not start. */
@@ -196,6 +204,9 @@ internal class CodeModeRuntimeStarter(
         }
     }
 }
+
+/** How many causes of a failed start the log names; a chain may be long, or name itself. */
+private const val START_FAILURE_CAUSES: Int = 4
 
 private const val CAPACITY_DETAIL: String =
     "code-mode worker capacity reached; this script did not start. Retry when a slot is free"

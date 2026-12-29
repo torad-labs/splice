@@ -3,7 +3,6 @@ package splice.app.roster
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.job
 import splice.app.TokenUrlRefreshCall
 import splice.app.control.ControlAuth
@@ -51,10 +50,7 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
 import splice.upstream.LifecycleScope
-import splice.upstream.Ticker
-import java.net.URI
 import java.net.http.HttpClient
-import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
@@ -67,8 +63,7 @@ internal class RunningRosterFixture(tmp: Path, parent: CoroutineScope) {
     private val mgmt = MgmtKey(paths)
     private val signIn = SignInPlanner()
     private val keyFile = tmp.resolve("synthetic-key")
-    private val tick = Channel<Boolean>(Channel.UNLIMITED)
-    private val awaiting = Channel<Long>(Channel.UNLIMITED)
+    private val refreshes = HeldBeat()
 
     @Volatile var models = listOf(DiscoveredModel("synthetic-original"))
 
@@ -83,10 +78,7 @@ internal class RunningRosterFixture(tmp: Path, parent: CoroutineScope) {
         paths,
         {},
         HeadModelsSource { _, _ -> Discovery.Found("${upstream.baseUrl}/models", models) },
-        ticker = Ticker { interval ->
-            awaiting.send(interval)
-            tick.receive()
-        },
+        ticker = refreshes,
     )
     private val head = HeadConfig("synthetic", 0, "claude-synthetic--", "synthetic-original")
     private val topology = Topology(providers = mapOf("synthetic" to provider), heads = mapOf("synthetic" to head))
@@ -140,7 +132,7 @@ internal class RunningRosterFixture(tmp: Path, parent: CoroutineScope) {
         control.fixture.declaredHeads = DeclaredHeads { mapOf("synthetic" to DeclaredHead("synthetic", null)) }
         control.start()
         rosters.start(scope, mapOf("synthetic" to provider))
-        check(awaiting.receive() == 900_000L)
+        check(refreshes.waiting() == 900_000L)
     }
 
     private fun controlServer() = controlServerFor(
@@ -175,8 +167,7 @@ internal class RunningRosterFixture(tmp: Path, parent: CoroutineScope) {
     )
 
     suspend fun refresh() {
-        tick.send(true)
-        check(awaiting.receive() == 900_000L) // next tick is requested after publication
+        check(refreshes.beat() == 900_000L) // next tick is requested after publication
     }
 
     fun headGet(path: String): HttpResponse<String> = request(managed.head.port, path)
@@ -193,22 +184,15 @@ internal class RunningRosterFixture(tmp: Path, parent: CoroutineScope) {
         """{"session_id":"synthetic-session","model":{"id":"$model"},"cost":{"total_cost_usd":999}}""",
     )
 
-    private fun request(port: Int, path: String, body: String? = null): HttpResponse<String> {
-        val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
-            .timeout(java.time.Duration.ofSeconds(15))
-            .header("Authorization", "Bearer ${mgmt.get()}")
-            .header("x-claude-code-session-id", "synthetic-session")
-        if (body != null) {
-            builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body))
-        }
-        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
-    }
+    private fun request(port: Int, path: String, body: String? = null): HttpResponse<String> =
+        client.ask(mgmt.get(), port, path, body)
 
     suspend fun close() {
         scope.coroutineContext.job.cancelAndJoin()
         if (::control.isInitialized) control.stop()
         if (::managed.isInitialized) managed.head.stop()
         windows.close()
+        client.close()
         upstream.close()
     }
 }

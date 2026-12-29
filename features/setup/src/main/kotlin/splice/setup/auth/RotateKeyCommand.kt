@@ -74,7 +74,12 @@ internal class RotateKeyCommand(
     private fun cut(sent: String): Int {
         val now = local.key()
         val changed = now != null && now != sent
-        return if (changed) replaced(null) else refused("the connection dropped before the daemon answered")
+        if (changed) return replaced(null)
+        out.line(
+            "splice: the connection dropped before the daemon answered, so the management key may have been " +
+                "replaced. Run `splice rotate-key` again: it replaces whichever key is there by then.",
+        )
+        return 1
     }
 
     /** What changed, from the daemon's answer when there is one. Paths and words only: the answer carries no key. */

@@ -101,11 +101,11 @@ internal class NativeGrpcDelegateCompletions(
         }
         try {
             val message = NativeGrpcRequests.toolResult(delegate.session.id, delegate.id, result)
-            // What the client answered is how the tool ended, decided as the answer goes out. The host finishes its
-            // cell on this answer, and the cell's closing can reach us before the acknowledgement does; that closing
-            // cancels only a callback nothing has decided.
-            delegate.span?.outcomeIfUndecided(answerOutcome(result))
             inFlight.withPermit {
+                // What the client answered is how the tool ended, decided as the answer goes out and not while it
+                // still waits for its turn. The host finishes its cell on this answer, and the cell's closing can
+                // reach us before the acknowledgement does; that closing cancels only a callback nothing has decided.
+                delegate.span?.outcomeIfUndecided(answerOutcome(result))
                 NativeGrpcDeadlines.startup("tool invocation completion") {
                     channel.unary(NativeGrpcRequest("CompleteToolCall", message, delegate.session.route, null))
                 }

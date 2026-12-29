@@ -151,15 +151,7 @@ internal class HubHolderRetirements(dir: Path) {
         put(HubFields.CANDIDATE_SOCKET, replacement.candidateSocket)
         put(HubFields.CANDIDATE_TUPLE, replacement.candidateTuple)
         put(HubFields.CANDIDATE_GENERATION, replacement.candidateGeneration)
-        put(
-            RETIREMENT_STATE,
-            when (state) {
-                HubRetirementState.RETIRING -> RETIRING
-                HubRetirementState.RETIRED -> RETIRED
-                HubRetirementState.ROLLED_BACK -> ROLLED_BACK
-                HubRetirementState.UNKNOWN -> OUTCOME_UNKNOWN
-            },
-        )
+        put(RETIREMENT_STATE, stateName(state))
     }
 
     private fun stateName(state: HubRetirementState): String = when (state) {

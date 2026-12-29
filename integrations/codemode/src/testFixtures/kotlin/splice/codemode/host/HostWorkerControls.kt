@@ -3,7 +3,7 @@ package splice.codemode.host
 
 import splice.codemode.CodeModeFatalFrame
 import splice.codemode.CodeModeHeap
-import splice.codemode.CodeModeWire
+import splice.codemode.CodeModeTransport
 import splice.codemode.HostFrame
 import splice.codemode.HostProtocol
 import splice.core.util.Cancellables
@@ -61,7 +61,7 @@ internal class HostWorkerControls(
 
     private fun failure(frame: HostFrame, kind: CodeModeInfrastructureClass) {
         val reply = CodeModeFatalFrame.create(CodeModeInfrastructureCategory.HOST, kind)
-        writes.withLock { CodeModeWire.write(output, HostProtocol.reply(frame, reply)) }
+        writes.withLock { CodeModeTransport.write(output, HostProtocol.reply(frame, reply)) }
     }
 
     override fun close() {

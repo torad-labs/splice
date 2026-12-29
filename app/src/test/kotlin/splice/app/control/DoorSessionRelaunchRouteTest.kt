@@ -76,26 +76,11 @@ internal class DoorSessionRelaunchRouteTest : SessionRelaunchRig() {
                 "The $BOX_COMMAND command is not linked; run splice install.",
                 said(boxReply.second, "error"),
             )
+            Files.createSymbolicLink(bin.resolve(BOX_COMMAND), share.resolve("removed-release"))
+            assertEquals(boxReply, daemon.relaunch(DOOR_BOX), "a link that leads nowhere is no link")
             assertTrue(terminal.sent.isEmpty() && terminal.restarted.isEmpty(), "nothing typed, nothing started")
             assertEquals(here, panes.paneFor(DOOR_HERE), "each stays where it runs")
             assertEquals(box, panes.paneFor(DOOR_BOX), "each stays where it runs")
-        }
-    }
-
-    @Test
-    fun `a door command whose link leads nowhere is refused as not linked, before anything is typed`() {
-        serve { daemon ->
-            Files.createSymbolicLink(bin.resolve(BOX_COMMAND), share.resolve("removed-release"))
-            startDoor(DOOR_BOX, FIRST_PID + 11, LaunchDoor(BOX_COMMAND, "http://devbox.lan:3097/door", "devbox.lan"))
-
-            val reply = daemon.relaunch(DOOR_BOX)
-
-            assertEquals(HttpStatusCode.Conflict, reply.first, reply.second)
-            assertEquals(
-                "The $BOX_COMMAND command is not linked; run splice install.",
-                said(reply.second, "error"),
-            )
-            assertTrue(terminal.sent.isEmpty() && terminal.restarted.isEmpty(), "nothing typed, nothing started")
         }
     }
 

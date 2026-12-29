@@ -75,10 +75,8 @@ class LocalRuntimeHealthTest {
         assertEquals(null, readings["ollama"])
         val ollamaRow = RuntimeHealth().apply(open("ollama"), readings["ollama"])
         assertEquals(AvailabilityStatus.AVAILABLE, ollamaRow.status)
-    }
 
-    @Test
-    fun `a read that ignores its interruption does not hold the answer past its time`() {
+        // a read that ignores its interruption does not hold the answer past its time
         val release = CountDownLatch(1)
         val deaf = LocalHttp { _, _, _ ->
             while (release.count > 0) {
@@ -97,13 +95,13 @@ class LocalRuntimeHealthTest {
         }
         val started = System.nanoTime()
 
-        val readings = LocalRuntimeHealth(waitMs = 100L, http = deaf).read(mapOf("deaf" to "http://127.0.0.1:9/v1"))
+        val held = LocalRuntimeHealth(waitMs = 100L, http = deaf).read(mapOf("deaf" to "http://127.0.0.1:9/v1"))
 
         val took = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)
         release.countDown()
         late.join()
         assertTrue(took < LATE_S, "the read held the answer ${took}s")
-        assertEquals(setOf("deaf"), readings.keys)
+        assertEquals(setOf("deaf"), held.keys)
     }
 
     private fun open(key: String) = ProviderAvailability(

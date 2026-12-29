@@ -80,11 +80,11 @@ internal class ReanchorContinuation(
      *  here with acc.plusTerminal — the same idiom withFailureSalvage uses for a terminal round —
      *  which is what keeps the absorbed rounds BILLED rather than silently dropped. */
     fun toolCutSalvage(
-        outcome: TurnOutcome,
+        failure: TurnOutcome.Failure,
         salvaged: List<TurnOutcome.PartialRound>,
         acc: RoundUsage,
     ): TurnOutcome.Success? {
-        val cut = (outcome as? TurnOutcome.Failure)?.partial ?: return null
+        val cut = failure.partial ?: return null
         if (!cut.hasToolUse || cut.toolTearOpen) return null
         val total = acc.plusTerminal(cut.usage)
         val clean = TurnOutcome.Success(

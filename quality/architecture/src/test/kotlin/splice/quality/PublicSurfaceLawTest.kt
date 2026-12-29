@@ -565,7 +565,9 @@ class PublicSurfaceLawTest {
             }.keys
             assertEquals(emptySet<String>(), unread, "each of these carries its type to the consumer")
         }
-        `a signature justifies the type it means, not one of the same name elsewhere - V4-92`(File(root, "signature-justifies"))
+        `a signature justifies the type it means, not one of the same name elsewhere - V4-92`(
+            File(root, "signature-justifies"),
+        )
     }
 
     @Test

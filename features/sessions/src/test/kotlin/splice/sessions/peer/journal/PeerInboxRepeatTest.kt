@@ -11,9 +11,8 @@ import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerSender
-import splice.sessions.peer.store.SendOutcome
 import splice.sessions.peer.store.SenderCheck
-import splice.sessions.registry.SessionRecord
+import splice.sessions.peer.store.SilentOutbox
 import java.nio.file.Path
 
 private const val GARY = "uds:/run/user/1000/cc-socks/42.sock"
@@ -33,15 +32,8 @@ class PeerInboxRepeatTest {
     }
 
     /** The receipts the inbox wrote back, by msg_id, in order. */
-    private class Receipts : PeerOutbox {
+    private class Receipts : PeerOutbox by SilentOutbox {
         val sent = mutableListOf<Pair<String, DeliveryStatus>>()
-
-        override suspend fun send(
-            target: SessionRecord,
-            text: String,
-            sender: PeerSender,
-            msgId: String?,
-        ): SendOutcome = SendOutcome.Submitted("unused")
 
         override suspend fun receipt(
             toAddress: String,

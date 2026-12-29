@@ -39,17 +39,15 @@ internal class RoundSplice {
     /** FoldRunner's rounds run through a BufferingWireSink: [TurnOutcome.Success.emittedText]/
      *  [TurnOutcome.Success.bodyText] reflect what the round PRODUCED, not what reached the client.
      *  Strips both before a search continuation can replay them — the same rule FoldRunner's own
-     *  re-anchor branch (trigger B) applies to its salvage. A no-op for ReanchorRunner's LIVE rounds
-     *  (non-Success outcomes pass through; searchContinuation's own type guard ignores them anyway). */
-    fun bufferedForSearch(outcome: TurnOutcome): TurnOutcome =
-        if (outcome is TurnOutcome.Success) {
-            outcome.copy(text = outcome.text.copy(bodyText = "", emittedText = false))
-        } else {
-            outcome
-        }
-    // CX-09 note: emittedThinking is deliberately NOT stripped here — BufferingWireSink buffers only
-    // text/tool ops and forwards openThinking/thinkingDelta straight through, so a reasoning block from
-    // a buffered round DID reach the client and must keep the honesty gate quiet.
+     *  re-anchor branch (trigger B) applies to its salvage. */
+    fun bufferedForSearch(success: TurnOutcome.Success): TurnOutcome.Success =
+        success.copy(text = unsentText(success.text))
+
+    /** A buffered round's text facts: what it wrote never reached the client. CX-09: its thinking facts are
+     *  deliberately NOT stripped — BufferingWireSink buffers only text/tool ops and forwards
+     *  openThinking/thinkingDelta straight through, so a reasoning block from a buffered round DID reach the
+     *  client and must keep the honesty gate quiet. */
+    private fun unsentText(text: RoundText): RoundText = text.copy(bodyText = "", emittedText = false)
 
     /** The search-round salvage entry, shared by both runners so they cannot drift (the v29 law).
      *  [buffered]=true (FoldRunner) means the round's output never reached the client — text signals
@@ -59,21 +57,7 @@ internal class RoundSplice {
      *  the caller already folded it into acc. hasToolUse is always false: [searchContinuation] never
      *  fires on a round that carried one. */
     fun searchPartial(success: TurnOutcome.Success, buffered: Boolean): TurnOutcome.PartialRound =
-        if (buffered) {
-            TurnOutcome.PartialRound(
-                text = RoundText(
-                    thinkingText = success.text.thinkingText,
-                    bodyText = "",
-                    emittedText = false,
-                    // CX-09: reasoning is NOT buffered (BufferingWireSink forwards openThinking/
-                    // thinkingDelta to the real sink), so it genuinely reached the client — the same
-                    // reason thinkingText itself survives this strip.
-                    emittedThinking = success.text.emittedThinking,
-                ),
-            )
-        } else {
-            TurnOutcome.PartialRound(text = success.text)
-        }
+        TurnOutcome.PartialRound(text = if (buffered) unsentText(success.text) else success.text)
 
     /** A turn that absorbed re-anchor rounds and STILL failed burned real billed tokens on those
      *  rounds; carry them on the Failure so finishTurn can account them (review-pr 2026-07-24 —
@@ -84,13 +68,13 @@ internal class RoundSplice {
      *  and stamped nothing on a single-round failure with reported usage. */
     fun withFailureSalvage(outcome: TurnOutcome, acc: RoundUsage): TurnOutcome = when (outcome) {
         is TurnOutcome.Failure -> {
-            val total = acc.plusTerminal(billOf(outcome))
+            val total = acc.plusRound(billOf(outcome))
             if (burned(total)) outcome.copy(salvagedUsage = total.toUsage()) else outcome
         }
         // An interceptor may have finished billed local continuations before the final stream
         // was abandoned. Preserve that burn alongside earlier gateway rounds, not instead of it.
         is TurnOutcome.ClientAbandoned -> {
-            val total = acc.plusTerminal(outcome.salvagedUsage)
+            val total = acc.plusRound(outcome.salvagedUsage)
             if (burned(total)) outcome.copy(salvagedUsage = total.toUsage()) else outcome
         }
         is TurnOutcome.Success -> outcome

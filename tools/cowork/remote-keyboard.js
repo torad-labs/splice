@@ -33,7 +33,9 @@ function isScreenLocked() {
     );
     return res.deepUnpack()[0] === true;
   } catch (err) {
-    return err instanceof GLib.Error ? false : false;
+    // Not the same as unlocked: a desktop without this service goes on, and says why nothing is known.
+    printerr("Cannot tell whether the screen is locked: " + err.message);
+    return false;
   }
 }
 
@@ -51,8 +53,8 @@ function remoteDesktopAvailable() {
       null,
     );
     return true;
-  } catch (err) {
-    return err ? false : false;
+  } catch {
+    return false;
   }
 }
 

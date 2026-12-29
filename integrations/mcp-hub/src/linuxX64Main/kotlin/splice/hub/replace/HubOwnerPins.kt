@@ -27,17 +27,25 @@ internal class HubOwnerPins(
         val drain = captured.first ?: return done(captured.second ?: "the retained holder cannot be drained")
         acquire(drain) { claim, failure ->
             if (claim == null) return@acquire done(failure)
-            pending.add(drain.key())
-            val refusal = holders.replacements.candidates.pause(route, holders.links.of(route), claim)
-            val retained = holders.replacements.candidates.drain(route.server, route.launch)
-            pending.remove(drain.key())
-            if (refusal != null || !matches(retained, drain)) {
+            val refusal = retain(route, drain, claim)
+            if (refusal != null) {
                 routes.pins.release(drain, claim) {}
-                done(refusal ?: "the retained generation changed before its pause")
+                done(refusal)
             } else {
-                ensure(requireNotNull(retained), done)
+                ensure(requireNotNull(holders.replacements.candidates.drain(route.server, route.launch)), done)
             }
         }
+    }
+
+    /** Saves the pause of [drain] under [claim], unless the route moved to another holder while the claim was asked
+     *  for: that holder is not the one the claim keeps from eviction. */
+    private fun retain(route: Route, drain: HolderDrain, claim: String): String? {
+        val holder = holders.links.of(route)
+        val (current, refusal) = capture.capture(route, holder)
+        if (refusal != null) return refusal
+        if (!matches(current, drain)) return "the retained generation changed before its pause"
+        pending.add(drain.key())
+        return holders.replacements.candidates.pause(route, holder, claim).also { pending.remove(drain.key()) }
     }
 
     private fun matches(retained: HolderDrain?, captured: HolderDrain): Boolean =

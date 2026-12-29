@@ -2,18 +2,6 @@
 // of suppressed): everything PER-TURN lives here. HeadServer owns the server shell + admission;
 // this file owns the drive: SSE channel wiring → upstream POST → watchdog + client-liveness
 // pinger → translator → honesty pipeline → sole terminal → telemetry.
-//
-// HD-24 (concentration campaign): this class held twelve types and imported nine subsystems in one
-// file. Twenty members moved out into three packages — splice.head.round (the round runners,
-// which already had zero dependence on TurnDrive/TurnDriver), sibling files in
-// splice.head (failure classification, honest-ending, per-turn context assembly), and
-// splice.head.wire (the client write surface, which that package already owns the rest of).
-// TurnDriver keeps exactly what HeadServer needs: open the right response shape, drive one turn to
-// an honest end, hold health counters. See TurnDrive.kt, TurnDriveFactory.kt, TurnFailures.kt,
-// TurnEnding.kt, CancellationSeal.kt, TurnFinish.kt, TurnTelemetry.kt, SseRoundDriver.kt,
-// TearAwareEvents.kt, DrivePorts.kt in this package; RoundPorts.kt, RoundValues.kt, RoundSplice.kt,
-// RoundStrategy.kt, FoldRunner.kt, FoldRounds.kt, ReanchorRunner.kt, ReanchorContinuation.kt in
-// splice.head.round; ClientChannel.kt, TurnWiring.kt in splice.head.wire.
 package splice.head.turn
 
 import io.ktor.server.application.ApplicationCall
@@ -79,7 +67,6 @@ internal class TurnDriver(
             ServedTurnReport(deps.seams.reports.served, price),
         )
     private val health = HeadHealthCounters()
-    private val failures = TurnFailures(provider)
     private val zeroEvent = ZeroEventFailure(provider, log)
     private val driveFactory = TurnDriveFactory(provider, deps, health)
     private val sseRoundDriver = SseRoundDriver(
@@ -91,7 +78,7 @@ internal class TurnDriver(
                     drive,
                     outcome,
                     bodyText,
-                    drive.perfCounter(PerfKeys.EVENTS_IN) - eventsBase,
+                    drive.perf.count(PerfKeys.EVENTS_IN) - eventsBase,
                     telemetry,
                 )
             },
@@ -113,7 +100,7 @@ internal class TurnDriver(
         log,
         telemetry,
         health,
-        TurnConnEnd(provider, log, telemetry, failures, health),
+        TurnConnEnd(provider, log, telemetry, health),
         TurnKnownEnd(provider, log, telemetry, health),
     )
     private val usageStamp = TurnUsageStamp(deps.stores.usageStore)
@@ -145,7 +132,6 @@ internal class TurnDriver(
     // stop order needs the contract the entry now takes, and it cannot reach the four
     // collaborators this is assembled from (V4-99 item 5).
     internal val sealedDrive = SealedDrive(
-        failures,
         oneDrive,
         ending,
         cancellationSeal,
@@ -191,27 +177,9 @@ internal class TurnDriver(
         telemetry.localAnswers.localAnswer(local.sessionId, model, perf, activity = local.activity)
     }
 
-    /** Drive one turn, emit classified failures, and — if a cancellation lands (head stop,
-     *  write-timeout, parent cancel) — seal the terminal honestly before rethrowing (see
-     *  [CancellationSeal]). ONE copy, shared by [stream] and [collect], so the sealing contract
-     *  cannot drift between them.
-     *
-     *  [seal] gates the cancellation seal to the STREAM path only: [collect] passes seal=false —
-     *  it never commits a 200 before its terminal respondText, so a cancelled collect has no
-     *  half-open response to rescue; sealing there only wrote an error body nobody reads while
-     *  polluting localOriginErrors (review 2026-07-22 round 3).
-     *
-     *  catchingTurnFailure rethrows CancellationException (caught HERE, after sealing);
-     *  runCatchingCancellable (splice.core.util) doesn't fit — its catch list is I/O +
-     *  (de)serialization for local best-effort work, not the turn-transport failure classes
-     *  [TurnEnding.emitFailure] dispatches on.
-     *
-     *  `internal`, not `private` (named widening, HD-24): [CollectTurn] calls this too, so the L3
-     *  seal contract stays the one copy stream and collect both share, across the file split. */
-
     /** Non-stream sibling of [stream]: Claude Code sends stream:false on some internal calls (the
      *  Node predecessor served them by collecting the terminal object). See [CollectTurn]. */
-    suspend fun collect(call: ApplicationCall, inputs: TurnInputs): Boolean =
+    suspend fun collect(call: ApplicationCall, inputs: TurnInputs) =
         collectTurn.collect(call, inputs)
 
     /** V4-99 item 4: ONE entry for every locally-refused turn (no account selectable, or the

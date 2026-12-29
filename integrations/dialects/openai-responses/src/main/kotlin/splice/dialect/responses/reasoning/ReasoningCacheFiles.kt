@@ -57,8 +57,8 @@ internal class ReasoningCacheFiles(
         return read(file)
     }
 
-    /** Whether [key] can name a file here. The cache's keys are `splice-<hex>`, with `-<hex>` per session
-     *  (ReasoningCachePolicy.conversationKey); any other key stays in memory rather than become a path. */
+    /** Whether [key] can name a file here. The cache's keys come from ReasoningCachePolicy.conversationKey;
+     *  a key of any other shape stays in memory rather than become a path. */
     fun accepts(key: String): Boolean = KEY_SHAPE.matches(key)
 
     /** Every conversation the directory holds, least recently written first (the order the cache's LRU map
@@ -323,7 +323,8 @@ internal data class StoredRound(
 
 private val lines = Json { ignoreUnknownKeys = false }
 
-// `splice-` + 32 hex (the opening's hash), then optionally `-` + 16 hex (the session's).
+// A key safe to name a file by. ReasoningCachePolicy.conversationKey makes them: an opening's hash, or a digest of an
+// agent's opening, then optionally `-` + 16 hex (the session's).
 private val KEY_SHAPE = Regex("[A-Za-z0-9-]{1,96}")
 private const val CONVERSATION_FILE = ".jsonl"
 

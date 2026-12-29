@@ -12,31 +12,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.GATEWAY_VERSION
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.ForeignHostLog
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.failure.HeadVoice
 import splice.core.perf.TurnPerf
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.WatchdogBudget
 import splice.core.version.ClientVersionTracker
-import splice.dialect.responses.ReasoningSettings
-import splice.head.admission.AdmissionResponses
-import splice.head.turn.TurnPreparation
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
-import splice.upstream.retry.InflightGate
-import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
-
-private class ClientVersionObservationAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("token", "account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-}
 
 class ClientVersionObservationTest {
     @Test
@@ -44,19 +22,7 @@ class ClientVersionObservationTest {
         @TempDir tmp: Path,
     ) = testApplication {
         val versions = ClientVersionTracker(testedVersion = "2.1.257")
-        val provider = provider()
-        val deps = dependencies(tmp, versions)
-        val preparation = TurnPreparation(
-            provider,
-            deps,
-            RequestBodyReader(deps.policy.requestReadTimeoutMs),
-            AnthropicBodyParse(),
-            ClientAuth(
-                deps,
-                AdmissionResponses(HeadVoice("scripted", loginCommand = null)),
-                ForeignHostLog("the test head", deps.log),
-            ),
-        )
+        val preparation = turnPreparation(tmp, versions)
         application {
             routing {
                 post("/v1/messages") {
@@ -78,26 +44,6 @@ class ClientVersionObservationTest {
             versions.aggregateWarning(),
         )
     }
-
-    private fun provider() = TestResponsesProvider(
-        tuning = ProviderTuning(
-            name = ProviderName(key = "codex", label = "claudex"),
-            catalog = solCatalog(),
-            pinnedModel = "gpt-5.6-sol",
-            auth = ClientVersionObservationAuth(),
-            locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
-            watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-        ),
-        reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
-    )
-
-    private fun dependencies(tmp: Path, versions: ClientVersionTracker) = headDeps(
-        tmp = tmp,
-        upstream = UpstreamClient(totalTimeoutMs = 1_000),
-        gate = InflightGate({ 1 }),
-        log = {},
-        seams = HeadDeps.HeadSeams(clientVersions = versions),
-    )
 }
 
 private const val REQUEST =

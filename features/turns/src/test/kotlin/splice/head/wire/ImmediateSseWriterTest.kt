@@ -11,21 +11,21 @@ class ImmediateSseWriterTest {
     @Test
     fun `every frame is written and flushed in the same call`() {
         val written = mutableListOf<String>()
-        var flushes = 0
+        val pushed = mutableListOf<List<String>>() // what had been written by each flush
         val w = ImmediateSseWriter(
             writeRaw = { written.add(it) },
-            flushRaw = { flushes++ },
+            flushRaw = { pushed.add(written.toList()) },
         )
         w.write("a")
-        assertEquals(1, flushes)
+        assertEquals(listOf(listOf("a")), pushed)
         w.write("bb")
-        assertEquals(2, flushes)
+        assertEquals(listOf(listOf("a"), listOf("a", "bb")), pushed)
         w.write("ccc")
-        assertEquals(3, flushes)
-        assertEquals(listOf("a", "bb", "ccc"), written)
+        assertEquals(listOf(listOf("a"), listOf("a", "bb"), listOf("a", "bb", "ccc")), pushed)
 
         // finally-block belt-and-suspenders: one more push, never a lost frame.
         w.flush()
-        assertEquals(4, flushes)
+        assertEquals(4, pushed.size)
+        assertEquals(listOf("a", "bb", "ccc"), pushed.last())
     }
 }

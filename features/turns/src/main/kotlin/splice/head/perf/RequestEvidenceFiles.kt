@@ -52,12 +52,12 @@ public class RequestEvidenceFiles(
     }
 
     public fun forHead(head: String): RequestEvidenceStore {
-        require(head.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")))
+        require(RequestEvidenceFormat.isHead(head))
         return RequestEvidenceStore(this, head, clock)
     }
 
     public fun startCoverage(head: String, bootId: String): Boolean = synchronized(admission) {
-        require(head.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")))
+        require(RequestEvidenceFormat.isHead(head))
         maxBytes >= RequestEvidenceProofFormat.MAX_BYTES + MIN_EVIDENCE_BYTES && coverage.start(head, bootId)
     }
 

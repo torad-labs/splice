@@ -26,10 +26,10 @@ internal fun interface ZeroEventClassifier {
 /**
  * The request decode-and-translate work run while a materialization lease is held.
  *
- * The lease bounds the short, allocation-heavy phase that simultaneously holds the raw UTF-8 body,
- * the Anthropic tree and the translated tree — so what belongs inside one of these is exactly that
- * phase, and the long-lived upstream turn (bounded by the separate turn gate) does not. Something
- * that held its lease across the upstream call would starve every other head's materialization.
+ * What belongs inside one of these is the short, allocation-heavy phase that simultaneously holds the
+ * raw UTF-8 body, the Anthropic tree and the translated tree; the long-lived upstream turn (bounded by
+ * the separate turn gate) does not. The lease can outlive the work: the trees a turn keeps stay charged
+ * to the heap budget until its permit is released (AdmittedTurn.retainRequest).
  *
  * `T : Any` at the fast-fail entry point is not incidental: null there means CONTENTION and nothing
  * else, so a legitimately-null result is made unrepresentable rather than ambiguous. The body cap is

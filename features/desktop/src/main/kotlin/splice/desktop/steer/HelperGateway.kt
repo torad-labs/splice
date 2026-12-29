@@ -43,14 +43,12 @@ public class HelperGateway(
     private val clock: WallClock,
     private val origin: ProjectOrigin = DesktopProjectOrigin(),
 ) {
-    private val book = coordinator.book
-    private val chats = coordinator.chats
     private val replies = LocalToolReply()
     private val io = ProcessDispatchers().io()
 
     /** Return false for an ordinary turn: the existing provider gets the original request, tools and history. */
     public suspend fun answer(call: ApplicationCall, ask: DoorAsk, cli: String): Boolean = withContext(io) {
-        val bindings = book.read()
+        val bindings = coordinator.book.read()
         if (bindings.isEmpty()) return@withContext false
         val tool = localStep(ask.request) ?: return@withContext false
         val last = lastText(ask.request)
@@ -92,7 +90,7 @@ public class HelperGateway(
         val binding = match.binding
         if (match.helper) return resolveHelper(binding, cli)
         val destination = if (cli == binding.main.session) binding.main else binding.bell?.destination ?: return null
-        val file = chats.member(binding.main, destination) ?: return null
+        val file = coordinator.chats.member(binding.main, destination) ?: return null
         return Bound(binding, false, file)
     }
 
@@ -108,7 +106,7 @@ public class HelperGateway(
         } ?: return null
         val local = row.worker?.target ?: return null
         val address = ProjectAddress(row.main.space, local, cli)
-        val file = chats.workerFile(row, address) ?: return null
+        val file = coordinator.chats.workerFile(row, address) ?: return null
         return Bound(row, true, file)
     }
 
@@ -133,12 +131,13 @@ public class HelperGateway(
         }
     }
 
-    private fun activate(worker: HelperThread, cli: String, tool: LocalTool): LocalTool? = book.edit { rows ->
-        val at = rows.indexOfFirst { it.worker == worker }
-        if (at < 0) return@edit null
-        rows[at] = rows[at].copy(worker = worker.copy(session = cli, phase = HelperPhase.WORKING))
-        tool
-    }
+    private fun activate(worker: HelperThread, cli: String, tool: LocalTool): LocalTool? =
+        coordinator.book.edit { rows ->
+            val at = rows.indexOfFirst { it.worker == worker }
+            if (at < 0) return@edit null
+            rows[at] = rows[at].copy(worker = worker.copy(session = cli, phase = HelperPhase.WORKING))
+            tool
+        }
 
     private suspend fun delivery(match: Bound, cli: String, tool: LocalTool): LocalTool? {
         val bell = match.binding.bell ?: return null
@@ -192,13 +191,14 @@ public class HelperGateway(
 
     private fun ring(next: ProjectBinding, before: ProjectBinding): LocalTool? {
         val worker = requireNotNull(next.worker)
-        if (worker.phase != HelperPhase.WORKING || chats.stopped(worker)) return null
+        if (worker.phase != HelperPhase.WORKING || coordinator.chats.stopped(worker)) return null
         val row = next.reserve(clock(), coordinator.dispatchable(next))
-        if (book.replace(before, row)) coordinator.changed()
+        if (coordinator.book.replace(before, row)) coordinator.changed()
         return null
     }
 
-    private fun current(token: String): ProjectBinding? = book.read().singleOrNull { it.worker?.token == token }
+    private fun current(token: String): ProjectBinding? =
+        coordinator.book.read().singleOrNull { it.worker?.token == token }
 
     /** Look up an existing tool, or ask the coordinator for zero rows. No file access, project content or prompt. */
     private fun localStep(request: JsonObject): LocalTool? {

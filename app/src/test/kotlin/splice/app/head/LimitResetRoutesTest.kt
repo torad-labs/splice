@@ -53,6 +53,7 @@ import splice.auth.claude.ClaudeLimitResets
 import splice.auth.claude.ClaudeLoginHeaders
 import splice.auth.claude.HeadLimitResets
 import splice.auth.claude.LoginReadAgain
+import splice.auth.claude.UnconfirmedSpends
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
@@ -116,6 +117,7 @@ class LimitResetRoutesTest {
         val client = ClaudeLimitResets(
             { agent },
             {},
+            UnconfirmedSpends(dir.resolve("unconfirmed-resets.json")),
             AuthClient { HttpClient(MockEngine { anthropic(it) }) { install(HttpTimeout) } },
         )
         val logins = if (claudeLogins) listOf(wired(LOGIN)) else emptyList()

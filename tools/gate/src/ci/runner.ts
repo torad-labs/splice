@@ -38,11 +38,10 @@ const sha = () => {
 // C1-only startup cuts JDK 21's code cache to 48 MiB. Keep its normal 240 MiB reservation
 // for a cold PR graph, which compiles the build plugins and needs room for method adapters.
 const PLAN_JVM = "-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=240m";
-// The PR dry run builds the plugins and the classes job compiles the commit. Workers get only that output, never cached checks.
-// CLASSES names the classes a worker took. Main's plan and a release's workers have none and build without a cache.
+// The dry run builds the plugins and the classes job compiles the commit. Workers get only that output, never cached checks.
 const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({
   layout: layout(), label: "ci-partition",
-  args: [process.env.GITHUB_EVENT_NAME === "pull_request" || env.SPLICE_CI_CLASSES || process.env.CLASSES ? "--build-cache" : "--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
+  args: ["--build-cache", "--no-configuration-cache", "--console=plain", "--continue",
     ...(env.SPLICE_CI_GRAPH && process.env.GITHUB_EVENT_NAME === "pull_request"
       ? ["-Dorg.gradle.jvmargs=" + PLAN_JVM,
          "-Pkotlin.daemon.jvmargs=" + PLAN_JVM] : []), ...args],
@@ -66,13 +65,19 @@ const planRead = (): CandidatePlan => {
   return plan;
 };
 
+// Parallel app and test compilations share one Kotlin daemon. The local 1536 MiB
+// default exhausted its heap on a hosted JVM shard before tests could finish.
+const compiler = () => process.env.GITHUB_ACTIONS === "true"
+  ? ["-Pkotlin.daemon.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC"]
+  : [];
+
 // One whole compile with its tests is 53 MB (Dec 27, 2026). A pull request's next push adds what it recompiles.
 const KEPT_CLASSES = 200 * 1024 * 1024;
 /** Compiles every module's main and fixture classes once, and with [tests] its tests, for the build cache each worker of
  *  the run reads. Until Dec 26, 2026 all 27 workers of a pull request compiled the same 52 modules, 2.5 to 4 minutes each. */
 export const compileClasses = (tests: boolean): Promise<number> => {
   dropOldest(join(root(), ".ci", "plugins"), KEPT_CLASSES);
-  return gradle(["-I", "tools/gate/ci.init.gradle", "classes", "testFixturesClasses", ...(tests ? ["testClasses"] : [])], { SPLICE_CI_CLASSES: "1" });
+  return gradle(["-I", "tools/gate/ci.init.gradle", ...compiler(), "classes", "testFixturesClasses", ...(tests ? ["testClasses"] : [])], { SPLICE_CI_CLASSES: "1" });
 };
 
 
@@ -209,12 +214,7 @@ export async function execute(id: string): Promise<number> {
       }
       const trace = join(output, "tasks.jsonl"); env.SPLICE_CI_TRACE = trace;
       if (worker.tasks.length) {
-        // Parallel app and test compilations share one Kotlin daemon. The local 1536 MiB
-        // default exhausted its heap on a hosted JVM shard before tests could finish.
-        const compiler = process.env.GITHUB_ACTIONS === "true" && id.startsWith("jvm-")
-          ? ["-Pkotlin.daemon.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC"]
-          : [];
-        rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...compiler,
+        rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...(id.startsWith("jvm-") ? compiler() : []),
           ...worker.tasks.flatMap((task) => plan.consoleJvm && task === ":app:test" ? CONSOLE_JVM : [task]),
           ...excluded.flatMap((task) => ["-x", task])], env);
         if (rc === 0) {
@@ -316,7 +316,7 @@ export async function collect(directory: string): Promise<number> {
     // All producers were checked above and their same-candidate XML restored. Run the
     // existing discovery implementation without repeating its producer tasks.
     const tests=plan.graph.filter(task=>task.kind==='test').map(task=>task.path);
-    const rc=await gradle(["verifyTestDiscovery",...tests.flatMap(task=>["-x",task])]);
+    const rc=await gradle(["-I", "tools/gate/ci.init.gradle", "verifyTestDiscovery",...tests.flatMap(task=>["-x",task])]);
     if(rc!==0)return rc;
   }
   console.log(`GATE: PASS — ${receipts.length} exact-candidate worker receipts; ${copied.size} test reports`);

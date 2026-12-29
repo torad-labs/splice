@@ -18,6 +18,7 @@ import splice.app.control.wake.SessionWakeTimers
 import splice.core.perf.OutcomeTag
 import splice.head.perf.PerfStats
 import splice.head.scripted.ClientRequest
+import splice.head.scripted.ScriptedHeads
 import splice.head.scripted.VirtualTime
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
@@ -28,6 +29,7 @@ import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -50,10 +52,11 @@ internal class HeldResetRestartTest : HoldRouteFixtures() {
             eventually { head.heldTurns().size == 1 }
             val second = head.client.open(follower)
             eventually { head.heldTurns().size == 2 }
-            awaitParkedFor(2.minutes)
+            awaitBothParkedFor(2.minutes)
             time.advanceBy(2.minutes)
-            awaitParkedFor(4.minutes)
-            assertEquals(3, provider.requests.size)
+            // The follower waits for 4:00 as soon as the leader claims the probe, before the leader has sent it.
+            eventually { provider.requests.size == 3 }
+            awaitBothParkedFor(4.minutes)
             assertTrue("leader" in provider.requests.last().body)
 
             time.advanceBy(1.seconds)
@@ -84,6 +87,9 @@ internal class HeldResetRestartTest : HoldRouteFixtures() {
             assertEquals(4.minutes, provider.requests.last().at)
         }
     }
+
+    private suspend fun ScriptedHeads.awaitBothParkedFor(due: Duration) =
+        eventually { time.parkedDues().count { it == due } == 2 }
 
     @Test
     fun `a head restart retains retry timing on disk and a served retry clears it`(@TempDir tmp: Path) = runTest {

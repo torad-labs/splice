@@ -169,6 +169,9 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
             eventually { first.soFar().notices.isNotEmpty() }
             val second = head.client.open(launched())
             eventually { second.soFar().notices.isNotEmpty() }
+            runClock(500.milliseconds, atMost = 1.minutes) { provider.requests.size == 3 }
+            // The served probe wakes the other turn in real time, and its second counts from the clock it then reads.
+            eventually { time.nextDue(pacing = false) == time.passed() + 1.seconds }
             runClock(500.milliseconds, atMost = 1.minutes) { first.finished && second.finished }
 
             assertEquals(setOf("first", "second"), setOf(first.finish().text, second.finish().text))

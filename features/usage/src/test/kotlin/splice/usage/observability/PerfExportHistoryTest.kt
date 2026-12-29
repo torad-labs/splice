@@ -1,5 +1,6 @@
 package splice.usage.observability
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -89,7 +90,8 @@ class PerfExportHistoryTest {
         }
 
         private fun checkpoint() {
-            requireNotNull(PerfWorkPhase.tryCheckpoint()).use { collection.checkpoint(it) }
+            // As the live producer does: the last checkpoint gives the phase back a moment after its file is there.
+            runBlocking { PerfWorkPhase.checkpoint() }.use { collection.checkpoint(it) }
             AsyncFileIo.awaitFile(paths.perfAggregatesDir.resolve("checkpoint.json"))
         }
 

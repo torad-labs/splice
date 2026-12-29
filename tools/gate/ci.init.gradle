@@ -8,7 +8,7 @@ String exportPath = System.getenv('SPLICE_CI_GRAPH')
 // plan artifact read-only, isolated from the hosted runner and other attempts.
 // The classes job compiles the tested commit once into the same directory; it runs no test or check, so none is ever shared.
 boolean compiles = System.getenv("SPLICE_CI_CLASSES") == "1"
-if ((compiles || System.getenv("CLASSES") || System.getenv("GITHUB_EVENT_NAME") == "pull_request") && gradle.startParameter.buildCacheEnabled) {
+if (gradle.startParameter.buildCacheEnabled) {
     gradle.settingsEvaluated { settings ->
         settings.buildCache.local.directory = new File(System.getenv("SPLICE_CI_ROOT"), ".ci/plugins")
         settings.buildCache.local.push = compiles || exportPath != null

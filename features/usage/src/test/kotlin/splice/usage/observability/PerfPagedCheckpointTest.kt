@@ -1,5 +1,6 @@
 package splice.usage.observability
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -131,13 +132,13 @@ private class PagedHistoryFixture(root: Path) : AutoCloseable {
     }
 
     fun checkpoint() {
-        requireNotNull(PerfWorkPhase.tryCheckpoint()).use { collection.checkpoint(it) }
+        runBlocking { PerfWorkPhase.checkpoint() }.use { collection.checkpoint(it) }
         // The barrier can report the deliberately earlier failed write while still draining every queued page.
         AsyncFileIo.awaitFile(paths.perfAggregatesDir.resolve("checkpoint.json"))
     }
 
     fun checkpointFinal() {
-        requireNotNull(PerfWorkPhase.tryCheckpoint()).use { collection.checkpointFinal(it) }
+        runBlocking { PerfWorkPhase.checkpoint() }.use { collection.checkpointFinal(it) }
     }
 
     fun gauge() {

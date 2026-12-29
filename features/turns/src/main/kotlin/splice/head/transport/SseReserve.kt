@@ -56,15 +56,10 @@ internal class SseReserve(private val replies: Replies, private val owner: Login
         return true
     }
 
-    /** The client sink for a round that may be re-served: closing is the one write a translator makes on a flow
-     *  that ended with no terminal, and it must not reach a client whose turn SSE is about to serve. */
-    fun gate(inner: WireSink): WireSink = GatedSink(inner, this)
+    /** The client sink for a round that may be re-served. A translator writes on a flow that ended with no terminal:
+     *  it flushes what it held (a reasoning heading, a tool call) and closes its blocks. None of that may reach a
+     *  client whose turn SSE is about to serve, or the client sees it again in the SSE answer. */
+    fun gate(inner: WireSink): WireSink = EndGatedSink(inner) { detail != null }
 
     private fun oneLined(text: String): String = text.replace(oneLine, " ").take(FAILURE_DETAIL_MAX_CHARS)
-}
-
-private class GatedSink(private val inner: WireSink, private val reserve: SseReserve) : WireSink by inner {
-    override suspend fun closeAll() {
-        if (reserve.detail == null) inner.closeAll()
-    }
 }

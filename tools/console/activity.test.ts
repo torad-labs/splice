@@ -158,8 +158,11 @@ test("a model in the address narrows every figure and list: the daemon is asked 
   const page = await at("?model=made-up-1");
   try {
     await expect(page.locator(".ac-filter")).toContainText("Made Up 1");
-    await expect.poll(() => asked("/api/perf/turns").filter((q) => q.get("n") === "1").map((q) => q.get("model"))).toContain("made-up-1");
-    bunExpect(asked("/api/perf/turns").filter((q) => q.get("n") === "1").every((q) => q.get("model") === "made-up-1")).toBe(true);
+    // the figures are read with one row, the list with its sixty
+    for (const rows of ["1", "60"]) {
+      const models = () => [...new Set(asked("/api/perf/turns").filter((q) => q.get("n") === rows).map((q) => q.get("model")))];
+      await expect.poll(models).toEqual(["made-up-1"]);
+    }
   } finally {
     await page.close();
   }

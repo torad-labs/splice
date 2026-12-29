@@ -1943,7 +1943,7 @@ no-entrance	tools/instrumentation-bench/retained.test.ts	4
 no-entrance	tools/lib/browser.test.ts	4
 no-entrance	tools/lib/daemon.test.ts	2
 no-entrance	tools/lib/state.test.ts	7
-no-entrance	tools/probes/restart-drain-read.test.ts	2
+no-entrance	tools/probes/restart-drain-read.test.ts	1
 no-entrance	tools/release/test/accept.test.ts	1
 no-entrance	tools/release/test/changelog.test.ts	4
 no-entrance	tools/release/test/dist.test.ts	7

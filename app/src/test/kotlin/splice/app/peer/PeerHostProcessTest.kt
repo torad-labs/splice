@@ -130,8 +130,9 @@ class PeerHostProcessTest {
             assertTrue(ProcessHandle.of(bravo.pid).map { it.isAlive }.orElse(false), "bravo still runs")
             assertTrue(Files.exists(fixture.record(bravo.pid)), "and is still listed")
 
-            host.destroyForcibly()
+            // Taken while bravo runs: once its host is gone it may be ended and reaped before anyone looks it up.
             val anchor = ProcessHandle.of(bravo.pid).orElseThrow()
+            host.destroyForcibly()
             fixture.until("a dead host leaves no peer that looks alive") { EndedProcesses.ended(anchor) }
         }
     }

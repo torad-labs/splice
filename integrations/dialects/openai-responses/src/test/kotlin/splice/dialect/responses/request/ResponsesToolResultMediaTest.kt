@@ -12,8 +12,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 import splice.core.wire.ToolResultBlock
-import splice.dialect.responses.ResponsesLiteQuirks
-import splice.dialect.responses.ResponsesQuirks
+import splice.dialect.responses.request.ImageFloorFixture.FLOORED
+import splice.dialect.responses.request.ImageFloorFixture.FLOOR_REASON
+import splice.dialect.responses.request.ImageFloorFixture.PLAIN
+import splice.dialect.responses.request.ImageFloorFixture.png
 
 class ResponsesToolResultMediaTest {
 
@@ -23,7 +25,7 @@ class ResponsesToolResultMediaTest {
         val block = toolResult(
             """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"$broken"}}""",
         )
-        val rendered = ResponsesToolResultMedia(CODEX).followUps(block)
+        val rendered = ResponsesToolResultMedia(PLAIN).followUps(block)
         assertFalse(rendered.dispositions.single().delivered)
         assertTrue("original file" in rendered.items.toString())
         assertFalse("image_url" in rendered.items.toString())
@@ -62,15 +64,3 @@ class ResponsesToolResultMediaTest {
         return AnthropicParse.parseAnthropicBody(body).typed.messages.single().content.single() as ToolResultBlock
     }
 }
-
-private val FLOORED = ResponsesQuirks(
-    providerTag = "claude-grok",
-    lite = ResponsesLiteQuirks(),
-    request = splice.dialect.responses.ResponsesRequestControlQuirks(minImageEdgePx = XAI_FLOOR),
-)
-private val CODEX = ResponsesQuirks(providerTag = "claudex", lite = ResponsesLiteQuirks())
-
-private fun png(w: Int, h: Int): String = TestResponsePhotos.encode("png", w, h)
-
-private const val XAI_FLOOR = 8
-private const val FLOOR_REASON = "image edge below this backend's 8px minimum"

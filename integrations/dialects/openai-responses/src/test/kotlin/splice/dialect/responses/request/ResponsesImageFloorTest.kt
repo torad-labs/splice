@@ -4,10 +4,7 @@
 // spellings are live, which is the argument for the constraint belonging to the VENDOR rather than
 // to whichever dialect a head happens to select — GrokQuirks carries the identical floor.
 //
-// One arm still pins what DR-155 deliberately did NOT change: a compact turn drops every image with
-// no probe at all. The other such pin — an unreadable tool_result image dropped in silence — was
-// written to red when someone repaired it, and DR-164 is that repair, so it now asserts the marker.
-//
+// An unreadable tool_result image used to be dropped in silence; since DR-164 it leaves a marker of its own.
 package splice.dialect.responses.request
 
 import kotlinx.serialization.json.JsonObject
@@ -22,11 +19,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
-import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.ResponsesRequestControlQuirks
 import splice.dialect.responses.reasoning.InjectPriorReasoning
 import splice.dialect.responses.reasoning.RequestEncryptedReasoning
+import splice.dialect.responses.request.ImageFloorFixture.FLOORED
+import splice.dialect.responses.request.ImageFloorFixture.FLOOR_REASON
+import splice.dialect.responses.request.ImageFloorFixture.PLAIN
+import splice.dialect.responses.request.ImageFloorFixture.png
 
 class ResponsesImageFloorTest {
     @Test
@@ -43,7 +42,7 @@ class ResponsesImageFloorTest {
                 {"role":"assistant","content":[{"type":"tool_use","id":"photo","name":"Read","input":{}}]},
                 {"role":"user","content":[{"type":"tool_result","tool_use_id":"photo","content":[$parts]}]}
             ]}""",
-            CODEX,
+            PLAIN,
         )
         val marker = "original file"
         assertTrue(marker in rendered[1].toString(), "missing direct notice")
@@ -90,7 +89,7 @@ class ResponsesImageFloorTest {
             """{"model":"m","messages":[{"role":"user","content":[
                 {"type":"image","source":{"type":"base64","media_type":"image/png","data":"${png(1, 1)}"}}
             ]}]}""",
-            CODEX,
+            PLAIN,
         )
         assertTrue(items.toString().contains("data:image/png;base64,${png(1, 1)}"), "no floor, no drop")
         assertFalse(items.toString().contains("omitted by"))
@@ -134,13 +133,6 @@ class ResponsesImageFloorTest {
     }
 }
 
-private val FLOORED = ResponsesQuirks(
-    providerTag = "claude-grok",
-    lite = ResponsesLiteQuirks(),
-    request = ResponsesRequestControlQuirks(minImageEdgePx = XAI_FLOOR),
-)
-private val CODEX = ResponsesQuirks(providerTag = "claudex", lite = ResponsesLiteQuirks())
-
 private fun opts(compact: Boolean = false) = BuildOptions(
     compact = compact,
     models = ModelIds(
@@ -175,8 +167,3 @@ private fun items(
 private fun floored(json: String): List<JsonObject> = items(json, FLOORED)
 
 private fun JsonObject.textContent(): String = this["content"]?.jsonPrimitive?.content.orEmpty()
-
-private fun png(w: Int, h: Int): String = TestResponsePhotos.encode("png", w, h)
-
-private const val XAI_FLOOR = 8
-private const val FLOOR_REASON = "image edge below this backend's 8px minimum"

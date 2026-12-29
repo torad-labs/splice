@@ -12,11 +12,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.failure.Decline
 import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.admission.ResponsesLeftOut
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 /** Ordinary client functions remain callable, while unsupported execution semantics never become callable. */
 class ResponsesToolDeclarationAdmissionTest {
@@ -161,13 +159,7 @@ class ResponsesToolDeclarationAdmissionTest {
         val parsed = AnthropicParse.parseAnthropicBody(body)
         val quirks = ResponsesQuirks(providerTag = "openai", lite = ResponsesLiteQuirks())
         assertNull(ResponsesOutputSchema.refusal(parsed.typed, parsed.raw, quirks)?.cause, body)
-        val options = BuildOptions(
-            compact = false,
-            models = ModelIds(original = "claude-openai--gpt-4.1", upstream = "gpt-4.1"),
-            reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-            handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
-        )
-        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, options).req
+        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, openAiOptions()).req
     }
 
     private fun declarations(request: JsonObject): List<JsonObject> {

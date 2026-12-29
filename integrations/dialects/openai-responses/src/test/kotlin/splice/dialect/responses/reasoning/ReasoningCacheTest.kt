@@ -253,9 +253,9 @@ class ReasoningCacheActiveTest {
     }
 }
 
-// RC-4 walls: the invalid_encrypted_content recovery strips ONLY reasoning items, keeps order,
-// evicts ONLY the rounds those items belonged to (review 2026-07-24: whole-history eviction ended
-// cache continuity for the conversation's life), and declines bodies that carry no reasoning.
+// RC-4 walls: the invalid_encrypted_content recovery strips ONLY reasoning items from the request, keeps order,
+// evicts from the cache the WHOLE conversation those items belonged to and no other, and declines bodies that
+// carry no reasoning.
 class StripStaleReasoningTest {
 
     private val body =

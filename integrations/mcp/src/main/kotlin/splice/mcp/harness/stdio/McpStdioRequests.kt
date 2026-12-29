@@ -38,7 +38,8 @@ internal class McpStdioRequests(private val target: McpStdioTarget) {
 
     /** Whether [response] is an event stream; media types are matched without regard to case. */
     public fun streams(response: HttpResponse<InputStream>): Boolean =
-        response.headers().firstValue(STDIO_CONTENT_TYPE).orElse("").startsWith(STDIO_EVENT_STREAM, ignoreCase = true)
+        response.headers().firstValue(STDIO_CONTENT_TYPE).orElse("").substringBefore(';').trim()
+            .equals(STDIO_EVENT_STREAM, ignoreCase = true)
 
     private fun built(builder: HttpRequest.Builder, session: McpStdioSession): HttpRequest.Builder {
         target.headers.filterKeys { it.lowercase() !in STDIO_RESTRICTED_HEADERS }.forEach { (name, value) ->

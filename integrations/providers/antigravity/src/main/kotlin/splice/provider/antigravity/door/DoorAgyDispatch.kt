@@ -1,6 +1,5 @@
 package splice.provider.antigravity.door
 
-import kotlinx.serialization.json.JsonPrimitive
 import splice.provider.antigravity.AgyPromptBudget
 
 /** The HTTP door must see the overflow before it commits a streaming response. */
@@ -39,7 +38,7 @@ internal class DoorPromptSize {
     private val budget = AgyPromptBudget()
 
     fun overflow(ask: DoorAgyAsk, fresh: Boolean): DoorAgyDispatch.Overflow? {
-        val content = ask.latestUserContent ?: JsonPrimitive("")
+        val content = ask.latestUserContent
         val prefix = if (fresh) ask.transcript.openingPrefix else null
         val bytes = budget.measureTextBytes(content, prefix)
         val limit = budget.limitBytes

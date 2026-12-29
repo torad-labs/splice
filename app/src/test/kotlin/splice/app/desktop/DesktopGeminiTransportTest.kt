@@ -151,7 +151,26 @@ class DesktopGeminiTransportTest {
                 if (diagnostic) agy.exhausted()
                 agy.givesUp(0, 2, BROKEN, limited = !diagnostic)
                 assertTrue(first.notice().contains("limiting requests"))
-                val steer = desktop.send(listOf("Check the build", "Checking.", "Just give me the version"))
+                val steer = desktop.sendMessages(
+                    buildJsonArray {
+                        addJsonObject {
+                            put("role", "user")
+                            put("content", "Check the build")
+                        }
+                        addJsonObject {
+                            put("role", "assistant")
+                            put("content", "Checking.")
+                        }
+                        addJsonObject {
+                            put("role", "user")
+                            put("content", "Just give me the version")
+                        }
+                        addJsonObject {
+                            put("role", "system")
+                            put("content", "Updated environment")
+                        }
+                    },
+                )
                 assertEquals(listOf("Just give me the version"), agy.given(1))
                 agy.says(1, 0, "7")
                 agy.ends(1, 1)
@@ -341,6 +360,10 @@ class DesktopGeminiTransportTest {
                     put("content", "Ready.")
                 }
                 addJsonObject {
+                    put("role", "system")
+                    put("content", "Before the question")
+                }
+                addJsonObject {
                     put("role", "user")
                     put("content", "Continue.")
                 }
@@ -352,7 +375,8 @@ class DesktopGeminiTransportTest {
             val follow = desktop.sendMessages(next, system = "Project rules")
             assertEquals(listOf("Continue."), agy.given(1))
             val change = agy.hook(1)
-            assertTrue("Changed environment" in change && "Project rules" !in change && note !in change)
+            assertTrue("Before the question" in change && "Changed environment" in change)
+            assertTrue("Project rules" !in change && note !in change)
             agy.says(1, 0, "Done.")
             agy.ends(1, 1)
             assertEquals("Done.", follow.rest())

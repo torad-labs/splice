@@ -12,7 +12,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -58,7 +57,7 @@ internal class DoorAgySession(
     fun interruptFor(ask: DoorAgyAsk) {
         val prefix = ask.transcript.said.dropLast(1)
         if (running.isEmpty()) return
-        if (ask.trailingToolResults.isNotEmpty() || ask.latestUserContent == null) return
+        if (ask.trailingToolResults.isNotEmpty() || ask.continuation) return
         if (ask.tools.associateBy { it.name } != toolsAtStart) return
         if (prefix.size in running.size..running.size + 1 && prefix.take(running.size) == running) {
             steer.complete(prefix)
@@ -66,7 +65,7 @@ internal class DoorAgySession(
     }
 
     private fun intervening(ask: DoorAgyAsk): Boolean =
-        ask.trailingToolResults.isEmpty() && ask.latestUserContent != null &&
+        ask.trailingToolResults.isEmpty() && !ask.continuation &&
             ask.transcript.said.take(pausedAt.size) == pausedAt &&
             ask.tools.associateBy { it.name } == toolsAtStart
     private val bridge = DoorToolBridge(abandoned = AbandonedPrompt(::abandoned))
@@ -145,7 +144,10 @@ internal class DoorAgySession(
     }
 
     private fun queueBesideTool(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink ->
-        if (ask.transcript.said != pausedAt) journal.queue(ask)
+        if (ask.transcript.said != pausedAt) {
+            journal.queue(ask)
+            opener.updateContext(ask.turnContext)
+        }
         if (awaitingTool) {
             sink.onText("[Splice] I queued your message with the current tool. It will go with the result.")
         } else {
@@ -423,7 +425,7 @@ private class DoorSessionOpener(
     fun startFreshPrompt(agy: AgySession, ask: DoorAgyAsk): Long? {
         val snap = state.snapshot()
         val prefix = if (snap.heard.isEmpty()) ask.transcript.openingPrefix else null
-        val content = ask.latestUserContent ?: JsonPrimitive("")
+        val content = ask.latestUserContent
         if (snap.closed) return null
         throttle.recovered()
         resume.started()

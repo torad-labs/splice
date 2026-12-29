@@ -36,12 +36,14 @@ Any other door failure that Claude Code answers by sending the turn again reache
 with the whole chat replayed. If the same request of the same session fails that way again within an
 hour, the turn ends as a failure Claude Code does not send again.
 
-Desktop Projects can append system messages after the latest user message or tool result. Splice
-keeps those notes separate from conversation history, delivers them as system context and sends the
-actual user blocks to agy. Changes to a trailing note do not replace the process or replay the chat.
+After compaction, DoorConversation separates speakers from environment entries once. User blocks
+and tool results supply the input. An assistant prefix requests continuation. Only these speakers
+contribute to the dialogue identity. Notes before or after the current input go through the system
+hook, and only when changed. The same non-null input drives sizing, paging, recovery and delivery.
 A tool result still answers its pending call. If Desktop retains an older note in the middle of the
 chat, a cold start labels it as system history. Keeping or dropping that note on later turns does
-not change the conversation or tool receipt identity.
+not change the conversation or tool receipt identity. The opt-in `bun tools/probes/gemini-live.ts --only project`
+checks both turns and the SSE ending on the installed gateway.
 
 ## Desktop identity and native agent boundaries
 

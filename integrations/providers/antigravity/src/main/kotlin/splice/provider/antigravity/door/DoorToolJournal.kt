@@ -121,7 +121,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     fun queue(ask: DoorAgyAsk) {
         val id = "steer-" + digests.of(ask.transcript.said)
         records[id] = buildJsonObject {
-            put("message", ask.latestUserContent ?: JsonPrimitive(""))
+            put("message", ask.latestUserContent)
             put("length", ask.transcript.said.size)
         }
         save()
@@ -137,7 +137,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     fun replay(ask: DoorAgyAsk): DoorAgyAsk {
         val extra = messages()
         if (extra.isEmpty()) return ask
-        val blocks = listOfNotNull(ask.latestUserContent, JsonPrimitive(STEER)) + extra
+        val blocks = listOf(ask.latestUserContent, JsonPrimitive(STEER)) + extra
         return ask.copy(
             latestUserContent = JsonArray(
                 blocks.flatMap { block ->

@@ -2,7 +2,7 @@
 // login, asked as Claude Desktop asks for a Cowork chat and judged by the reply. Unit tests answer as their author
 // believed `agy` does; they passed while long chats got stuck for good after a compaction.
 //
-//   bun tools/probes/gemini-live.ts [--model <id>] [--only first|stream|compact|history|switch|records]
+//   bun tools/probes/gemini-live.ts [--model <id>] [--only first|stream|compact|history|switch|records|project]
 //
 // This opt-in probe uses the person's Gemini quota. Select a single scenario to limit usage.
 // A side-by-side daemon needs its own loopback URL and key. Never forward Desktop's credentials to an override.
@@ -20,7 +20,7 @@ const FILLER_TURNS = 60;
 const FILLER = "The harbor log for this day lists the boats, the tides and the weather. ".repeat(60);
 
 interface Message {
-  readonly role: "user" | "assistant";
+  readonly role: "user" | "assistant" | "system";
   readonly content: string | readonly Record<string, unknown>[];
 }
 interface Reply {
@@ -55,12 +55,13 @@ async function target() {
 const { base, key, headers } = await target();
 
 /** Sends the chat as Desktop does and takes the reply in the pieces it came in. */
-async function ask(messages: readonly Message[], system?: string): Promise<Reply> {
+async function ask(messages: readonly Message[], system?: string, session?: string): Promise<Reply> {
   const response = await fetch(`${base}/v1/messages`, {
     method: "POST",
     redirect: "error",
     headers: {
       ...headers,
+      ...(session ? { "x-claude-code-session-id": session } : {}),
       authorization: `Bearer ${key}`,
       "content-type": "application/json",
       "anthropic-version": "2023-06-01",
@@ -87,6 +88,28 @@ const chat = (first: string): Message[] => [
 ];
 
 const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
+  // Desktop can keep the first environment note in the middle and append another after the next question.
+  // Require a clean SSE end as well as text. A failed generation can still start with HTTP 200.
+  project: async () => {
+    const session = crypto.randomUUID();
+    const system = "This is a private test. Reply with the requested word alone. Do not use tools.";
+    const opening: Message[] = [
+      { role: "user", content: [{ type: "text", text: "Remember the animal lynx. Reply only READY." }] },
+      { role: "system", content: "Project environment. " + "Local. ".repeat(3100) },
+    ];
+    const complete = (reply: Reply, expected: string) =>
+      reply.status === 200 && reply.pieces.join("").trim() === expected &&
+      reply.raw.includes("event: message_stop") && !reply.raw.includes("event: error");
+    const first = await ask(opening, system, session);
+    if (!complete(first, "READY")) return `project opening failed (HTTP ${first.status})`;
+    const next = await ask([
+      ...opening,
+      { role: "assistant", content: first.pieces.join("") },
+      { role: "user", content: "Reply with the animal and the current project color separated by one space." },
+      { role: "system", content: "The current project color is teal." },
+    ], system, session);
+    return complete(next, "lynx teal") ? undefined : `project follow-up failed (HTTP ${next.status})`;
+  },
   // Exercise a cold switch after two compactions. The archive alone would need over 130 pages.
   switch: async () => {
     const { status, pieces } = await ask([

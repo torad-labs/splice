@@ -70,7 +70,7 @@ internal class DoorLongMessage(names: Set<String>) {
         val wire = ask.copy(transcript = chosen)
         if (indexed && DoorPromptSize().overflow(wire, fresh = true) == null) return wire
         // Even if the spoken turns alone need several pages, never put indexed results back into those pages.
-        val content = ask.latestUserContent ?: JsonPrimitive("")
+        val content = ask.latestUserContent
         val prefix = if (fresh) chosen.openingPrefix else null
         val blocks = PromptBlocks(images = true).of(content, prefix)
         val text = blocks.mapNotNull { JsonScalars.str(it as? JsonObject, "text") }.joinToString("\n")

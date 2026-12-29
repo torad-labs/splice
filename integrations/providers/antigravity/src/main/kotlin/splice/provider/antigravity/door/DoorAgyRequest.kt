@@ -5,7 +5,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
@@ -21,10 +20,11 @@ internal data class DoorAgyAsk(
     val transcript: DoorAgyTranscript,
     val conversationKey: String,
     val trailingToolResults: List<BridgedToolResult>,
-    val latestUserContent: JsonElement?,
-    val turnRoot: String = "",
-    val besideResults: List<JsonObject> = emptyList(),
-    val turnContext: String? = null,
+    val latestUserContent: JsonElement,
+    val turnRoot: String,
+    val besideResults: List<JsonObject>,
+    val turnContext: String?,
+    val continuation: Boolean,
 ) {
     /** The last raw result may be a repeat. Attach the correction once to a result agy will actually get. */
     fun pendingResults(ids: Set<String>): List<BridgedToolResult> {
@@ -44,55 +44,39 @@ internal object DoorAgyRequestParser {
     private val digests = DoorDigests()
     private val toolResults = DoorToolResults()
     private val handoff = DoorOpeningHandoff()
+    private val reader = DoorConversationReader()
 
     fun parse(
         request: JsonObject,
         upstreamModel: String,
         turn: DoorTurnScope = DoorTurnScope(),
-    ): DoorAgyAsk {
-        // Desktop Projects can put model or environment notes AFTER the user or tool result. They
-        // can disappear or move into history. Preserve their order on a cold start, but only
-        // conversational messages belong to the continuity check and tool receipt identity.
-        val active = (handoff.active(request)["messages"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-        val throughLast = active.dropLastWhile { JsonScalars.str(it, ASK_ROLE) == ASK_SYSTEM }
-        val messages = throughLast.filterNot { JsonScalars.str(it, ASK_ROLE) == ASK_SYSTEM }
-        val notes = active.drop(throughLast.size).mapNotNull { parseSystemPrompt(it[ASK_CONTENT]) }
+    ): DoorAgyAsk = requireNotNull(read(request, upstreamModel, turn))
+
+    fun read(request: JsonObject, upstreamModel: String, turn: DoorTurnScope): DoorAgyAsk? {
+        val conversation = reader.from(handoff.active(request)) ?: return null
+        val messages = conversation.dialogue
+        val content = conversation.input
         val systemPrompt = parseSystemPrompt(request["system"])
-        val tools = parseTools(request["tools"] as? JsonArray, turn.localTools)
-        val effort = parseEffort(request)
-        val last = messages.lastOrNull()
-        val lastIsUser = JsonScalars.str(last, ASK_ROLE) == ASK_USER
-        val content = last?.get(ASK_CONTENT).takeIf { lastIsUser }
-        val trailingToolResults = extractToolResults(content)
-        val latestUserContent = if (lastIsUser) freshPromptContent(last?.get(ASK_CONTENT), messages) else null
-        val conversationKey = deriveConversationKey(messages, turn.sessionHint)
-        val earlier = throughLast.dropLast(1)
+        val results = extractToolResults(content)
+        val speech = messages.map(digests::message)
         return DoorAgyAsk(
             model = upstreamModel,
-            effort = effort,
-            tools = tools,
+            effort = parseEffort(request),
+            tools = parseTools(request["tools"] as? JsonArray, turn.localTools),
             transcript = DoorAgyTranscript(
                 systemOnlyPrefix = handoff.systemPrefix(systemPrompt),
-                history = handoff.history(earlier.mapNotNull { formatMessage(it) }),
-                earlier = earlier,
-                said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + messages.map(digests::message),
+                history = handoff.history(conversation.history.mapNotNull { formatMessage(it) }),
+                earlier = conversation.history,
+                said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + speech,
             ),
-            conversationKey = conversationKey,
-            trailingToolResults = trailingToolResults,
-            besideResults = if (trailingToolResults.isEmpty()) emptyList() else extractBeside(content),
-            latestUserContent = latestUserContent,
-            turnRoot = turnRoot(messages, systemPrompt),
-            turnContext = notes.joinToString("\n\n").ifEmpty { null },
+            conversationKey = deriveConversationKey(messages, turn.sessionHint),
+            trailingToolResults = results,
+            besideResults = if (results.isEmpty()) emptyList() else extractBeside(content),
+            latestUserContent = freshPromptContent(content, messages),
+            turnRoot = digests.of(listOf(systemPrompt.orEmpty()) + speech.take(conversation.turnLength)),
+            turnContext = conversation.context.mapNotNull(::parseSystemPrompt).joinToString("\n\n").ifEmpty { null },
+            continuation = conversation.continuation,
         )
-    }
-
-    /** A client tool callback is still part of the preceding user turn. */
-    private fun turnRoot(messages: List<JsonObject>, system: String?): String {
-        val last = messages.indexOfLast {
-            JsonScalars.str(it, ASK_ROLE) == ASK_USER && extractToolResults(it[ASK_CONTENT]).isEmpty()
-        }
-        val prefix = if (last < 0) messages else messages.take(last + 1)
-        return digests.of(listOf(system.orEmpty()) + prefix.map(digests::message))
     }
 
     // Exclude Claude Code's request attribution from both the instructions and their continuity digest.
@@ -112,8 +96,8 @@ internal object DoorAgyRequestParser {
         val role = JsonScalars.str(message, ASK_ROLE) ?: return null
         val label = when (role) {
             ASK_ASSISTANT -> "Assistant"
-            ASK_SYSTEM -> "System"
-            else -> "User"
+            ASK_USER -> "User"
+            else -> "System"
         }
         val body = formatContent(message[ASK_CONTENT], records)
         return body.takeIf { it.isNotEmpty() }?.let { "$label: $it" }
@@ -174,8 +158,7 @@ internal object DoorAgyRequestParser {
     /** Prepares the latest user message's [content] for a fresh ACP prompt (initial turn or post-eviction/restart),
      *  rendering `tool_result` blocks as text in place, each followed by its images, so trailing tool results survive
      *  restart/eviction in exact order beside any text or image blocks. */
-    private fun freshPromptContent(content: JsonElement?, messages: List<JsonObject>): JsonElement? = when (content) {
-        null -> null
+    private fun freshPromptContent(content: JsonElement, messages: List<JsonObject>): JsonElement = when (content) {
         is JsonPrimitive -> content
         is JsonArray -> {
             val names by lazy { toolNamesById(messages) }
@@ -191,7 +174,7 @@ internal object DoorAgyRequestParser {
                     listOf(item)
                 }
             }
-            if (mapped.isEmpty()) null else buildJsonArray { mapped.forEach(::add) }
+            JsonArray(mapped)
         }
         is JsonObject -> content
     }
@@ -278,8 +261,7 @@ internal const val ASK_ROLE: String = "role"
 internal const val ASK_CONTENT: String = "content"
 internal const val ASK_TYPE: String = "type"
 private const val ASK_NAME = "name"
-private const val ASK_USER = "user"
-private const val ASK_SYSTEM = "system"
+internal const val ASK_USER = "user"
 internal const val ASK_ASSISTANT: String = "assistant"
 internal const val ASK_TEXT: String = "text"
 private const val CAME_BESIDE = "[Not from the tool. The person or their app sent the following with this result:]"

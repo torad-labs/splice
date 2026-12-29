@@ -14,7 +14,7 @@ import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
 import { dropOldest, files, hash, json, safePath, save } from "./files.ts";
-import { JVM_SHARDS, PR_JVM_SHARDS, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
+import { JVM_SHARDS, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
 
 interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; consoleJvm: boolean; }
 export interface FileRecord { path: string; hash: string; }
@@ -39,9 +39,10 @@ const sha = () => {
 // for a cold PR graph, which compiles the build plugins and needs room for method adapters.
 const PLAN_JVM = "-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=240m";
 // The PR dry run builds the plugins and the classes job compiles the commit. Workers get only that output, never cached checks.
+// CLASSES names the classes a worker took. Main's plan and a release's workers have none and build without a cache.
 const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({
   layout: layout(), label: "ci-partition",
-  args: [process.env.GITHUB_EVENT_NAME === "pull_request" || env.SPLICE_CI_CLASSES ? "--build-cache" : "--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
+  args: [process.env.GITHUB_EVENT_NAME === "pull_request" || env.SPLICE_CI_CLASSES || process.env.CLASSES ? "--build-cache" : "--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
     ...(env.SPLICE_CI_GRAPH && process.env.GITHUB_EVENT_NAME === "pull_request"
       ? ["-Dorg.gradle.jvmargs=" + PLAN_JVM,
          "-Pkotlin.daemon.jvmargs=" + PLAN_JVM] : []), ...args],
@@ -96,7 +97,7 @@ export async function prepare(base?: string): Promise<number> {
   // Included-build tasks are a separate Gradle graph, not root subproject nodes.
   const external = main ? ["build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck"] : tasks.filter((task) => task.startsWith("build-logic:"));
   const consoleJvm = hasConsoleJvm(tasks);
-  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], main ? JVM_SHARDS : PR_JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined, main);
+  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined, main);
   const staged = stagedAssets();
   // A release runs its journeys on the one accepted package. Main ran them in one line until Dec 26, 2026, and that
   // worker ended last in 30 of 31 runs, at 29 minutes, with every other worker done by minute 20.
@@ -158,7 +159,7 @@ function journeyContext(plan: CandidatePlan, worker: string, hub: boolean): Jour
 
 export async function execute(id: string): Promise<number> {
   const plan = planRead();
-  if (plan.main && process.env.GITHUB_ACTIONS !== "true") throw new Error("Main CI workers require an isolated Actions checkout; refusing to clean the shared local tree");
+  if (plan.main && process.env.GITHUB_ACTIONS !== "true") throw new Error("Main CI workers require the fresh checkout of an Actions runner; a local tree holds other builds' output");
   const worker = plan.workers.find((entry) => entry.id === id);
   if (!worker) throw new Error(`Unknown worker ${id}`);
   const output = join(root(), ".ci", "out", id), records: FileRecord[] = [];
@@ -208,7 +209,6 @@ export async function execute(id: string): Promise<number> {
       }
       const trace = join(output, "tasks.jsonl"); env.SPLICE_CI_TRACE = trace;
       if (worker.tasks.length) {
-        if (plan.main) { rc = await gradle(["clean"]); if (rc !== 0) return rc; }
         // Parallel app and test compilations share one Kotlin daemon. The local 1536 MiB
         // default exhausted its heap on a hosted JVM shard before tests could finish.
         const compiler = process.env.GITHUB_ACTIONS === "true" && id.startsWith("jvm-")

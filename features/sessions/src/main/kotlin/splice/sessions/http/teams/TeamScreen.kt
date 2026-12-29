@@ -13,9 +13,8 @@
 package splice.sessions.http.teams
 
 import io.ktor.http.HttpStatusCode
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import splice.http.JsonReply
+import splice.sessions.http.Refusals
 import splice.sessions.http.SessionDrive
 
 /** The live prompt on a member's screen, for the card that draws its choices. */
@@ -25,11 +24,11 @@ public class TeamScreen(
     private val drive: SessionDrive,
 ) {
     public fun offer(teamId: String, slotId: String): JsonReply {
-        val store = teams() ?: return refuse(HttpStatusCode.ServiceUnavailable, TEAMS_UNWIRED)
-        val team = store.team(teamId) ?: return refuse(HttpStatusCode.NotFound, "$NO_SUCH_TEAM$teamId")
+        val store = teams() ?: return Refusals.reply(HttpStatusCode.ServiceUnavailable, TEAMS_UNWIRED)
+        val team = store.team(teamId) ?: return Refusals.reply(HttpStatusCode.NotFound, "$NO_SUCH_TEAM$teamId")
         val slot = team.slots.firstOrNull { it.id == slotId }
         return if (slot == null) {
-            refuse(HttpStatusCode.NotFound, "no such slot in $teamId: $slotId")
+            Refusals.reply(HttpStatusCode.NotFound, "no such slot in $teamId: $slotId")
         } else {
             read(slot.session)
         }
@@ -37,8 +36,5 @@ public class TeamScreen(
 
     /** The member's session's screen, read the one way every session's is (SessionDrive.screen). */
     private fun read(session: String?): JsonReply =
-        session?.let(drive::screen) ?: refuse(HttpStatusCode.Conflict, "that slot has no session")
-
-    private fun refuse(status: HttpStatusCode, sentence: String) =
-        JsonReply(status, buildJsonObject { put("error", sentence) }.toString())
+        session?.let(drive::screen) ?: Refusals.reply(HttpStatusCode.Conflict, "that slot has no session")
 }

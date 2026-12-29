@@ -22,11 +22,6 @@ import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCapacityException
 import splice.core.perf.PerfSnapshot
 import splice.core.terminal.TerminalOutput
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
-import splice.core.turn.TurnScope
 import splice.core.util.EnvReader
 import splice.core.util.WallClock
 import splice.head.syntheticWireRequest
@@ -42,7 +37,6 @@ import splice.upstream.sse.WireAttempt
 import splice.upstream.sse.WireResponse
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 private const val HEAD = "claudex"
@@ -54,26 +48,8 @@ private const val BODY_CHARS = 1 shl 20
 
 // why: the heap each reader runs with here; the store below is about 88 MB of records, past it
 private const val CHILD_HEAP = "-Xmx64m"
-private const val CHILD_SECONDS = 120L
 
 class TraceTailHeapTest {
-
-    private fun meta() = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "medium",
-            summary = null,
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = "gpt-6-sol",
-            upstreamModel = "gpt-6-sol",
-            clientMaxTokens = 8000,
-        ),
-        scope = TurnScope(sessionId = "0f0eef86-f7d8-4170-a758-8b5ec461e250"),
-    )
 
     /** Writes [ids] as the daemon would, one attempt and one turn record each, on the day [at] falls in. */
     private fun write(traceDir: Path, at: Long, ids: List<String>, bodyChars: Int = BODY_CHARS) {
@@ -93,7 +69,7 @@ class TraceTailHeapTest {
         )
         ids.forEach { id ->
             val body = id.padEnd(bodyChars, 'x')
-            val trace = store.begin(meta(), ClientInbound("POST", "/v1/messages", emptyMap(), body))
+            val trace = store.begin(claudexMeta(), ClientInbound("POST", "/v1/messages", emptyMap(), body))
             trace.responseText(body)
             trace.attempted(
                 WireAttempt(
@@ -123,33 +99,11 @@ class TraceTailHeapTest {
         return traceDir
     }
 
-    /** Runs [reader] of [TraceTailProbe] in a JVM at [CHILD_HEAP] over [traceDir]: its exit, stdout, stderr. */
-    private fun child(tmp: Path, reader: String, traceDir: Path): Triple<Int, List<String>, String> {
-        val stdout = tmp.resolve("$reader.stdout")
-        val stderr = tmp.resolve("$reader.stderr")
-        val process = ProcessBuilder(
-            ProcessHandle.current().info().command().orElse("java"),
-            CHILD_HEAP,
-            "-cp",
-            System.getProperty("java.class.path"),
-            TraceTailProbe::class.java.name,
-            reader,
-            traceDir.toString(),
-        ).redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start()
-        try {
-            assertTrue(process.waitFor(CHILD_SECONDS, TimeUnit.SECONDS), "$reader did not answer in $CHILD_SECONDS s")
-        } finally {
-            // A reader that never answers is not left running past its verdict.
-            process.destroyForcibly()
-        }
-        return Triple(process.exitValue(), Files.readAllLines(stdout), Files.readString(stderr))
-    }
-
     @Test
     fun `--last 3 --json answers from a store larger than the verb's heap, with the newest three turns`(
         @TempDir tmp: Path,
     ) {
-        val (exit, out, err) = child(tmp, "verb", store(tmp))
+        val (exit, out, err) = runHeapProbe(TraceTailProbe::class.java, CHILD_HEAP, tmp, store(tmp))
 
         assertEquals(0, exit, "splice trace $HEAD --last 3 --json failed: ${err.take(600)}")
         val records = out.filter { it.isNotBlank() }.map { Json.parseToJsonElement(it).jsonObject }
@@ -285,12 +239,12 @@ class TraceTailHeapTest {
         listOf(turn.id, turn.ts, turn.session, turn.model, turn.compact, turn.attempts.size, turn.ending).toString()
 }
 
-/** Run in a second JVM by the tests above, with a heap smaller than the store in args[1]. It runs
+/** Run in a second JVM by the tests above, with a heap smaller than the store in args[0]. It runs
  *  `splice trace claudex --last 3 --json`, its records on stdout. */
 object TraceTailProbe {
     @JvmStatic
     fun main(args: Array<String>) {
-        val traceDir = Path.of(args[1])
+        val traceDir = Path.of(args[0])
         val ok = verb(traceDir)
         System.out.flush()
         exitProcess(if (ok) 0 else 1)

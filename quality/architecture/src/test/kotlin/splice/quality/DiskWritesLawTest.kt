@@ -88,9 +88,10 @@ internal object DiskWrites {
             ),
             Helper(
                 "integrations/storage/src/main/kotlin/splice/storage/io/JsonlLocks.kt",
-                Regex("""\bJsonlWhole\s*\.\s*replace\s*\("""),
-                "a JSONL file replaced whole under the lock its appends hold (#525: two daemons keep records in " +
-                    "one file while one retires); the lock is the same `.lock` JsonlSink keeps beside the file",
+                Regex("""\bJsonlWhole\s*\.\s*(?:replace|mend)\s*\("""),
+                "a JSONL file replaced whole, or mended after a write that was cut short, under the lock its appends " +
+                    "hold (#525: two daemons keep records in one file while one retires); the lock is " +
+                    "the same `.lock` JsonlSink keeps beside the file",
             ),
             Helper(
                 "integrations/storage/src/main/kotlin/splice/storage/ActivityDays.kt",
@@ -324,7 +325,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The per-session fallback models, in the session-fallbacks.json disk page row.
     "app/src/main/kotlin/splice/app/retire/HeadBackup.kt" to mapOf(
         "Files.copy(" to 3,
-        "Files.move(" to 1,
+        "Files.move(" to 2,
         "Files.createSymbolicLink(" to 2,
         "writeAtomic0600(" to 2,
     ),
@@ -554,14 +555,14 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     ),
     // The Antigravity shim install.sh lays, laid again by `splice install --all` and an upgrade's aftercare (Nov 23).
     "features/launch/src/main/kotlin/splice/launch/install/GeminiShim.kt" to mapOf("writeAtomic(" to 1),
-    "features/launch/src/main/kotlin/splice/launch/install/CommandLinks.kt" to mapOf("Files.move(" to 1),
+    "features/launch/src/main/kotlin/splice/launch/install/CommandLinks.kt" to mapOf("Files.move(" to 2),
     "features/launch/src/main/kotlin/splice/launch/install/InstallLinker.kt" to mapOf("Files.createSymbolicLink(" to 1),
-    "features/launch/src/main/kotlin/splice/launch/install/UninstallCommand.kt" to mapOf(
+    "features/launch/src/main/kotlin/splice/launch/install/OwnedLinkRemoval.kt" to mapOf(
         "Files.createLink(" to 1,
         "Files.createSymbolicLink(" to 1,
         "Files.move(" to 1,
     ),
-    "features/launch/src/main/kotlin/splice/launch/recipe/DoorSettingsFiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/launch/src/main/kotlin/splice/launch/recipe/DoorSettingsFiles.kt" to mapOf("writeAtomic0600(" to 3),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/start/DaemonLaunch.kt" to mapOf("a shell redirect" to 2),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/restart/DaemonSuccessor.kt" to mapOf(
         "Redirect.appendTo(" to 1,
@@ -616,7 +617,11 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.write(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRuns.kt" to mapOf("Files.writeString(" to 1),
+    // A run's record, written beside its name and renamed in, so a reader never meets half of it.
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRuns.kt" to mapOf(
+        "Files.move(" to 1,
+        "Files.writeString(" to 1,
+    ),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeWrapper.kt" to mapOf("Files.copy(" to 1),
     "features/models/src/main/kotlin/splice/models/discovery/RosterCache.kt" to mapOf("writeAtomic0600(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/activity/ActivityStores.kt" to mapOf("ActivityDays(" to 2),
@@ -629,7 +634,12 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // PeerHelper.kt's; helper.json went to HelperFiles.kt and helper.log to HelperLog.kt on Oct 27, 2026, unchanged.
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/HelperFiles.kt" to mapOf("writeAtomic0600(" to 1),
     // Oct 28, 2026: the one peer host's host.lock, host.json and start requests, in the peer-host disk page row.
-    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostFiles.kt" to mapOf("writeAtomic0600(" to 2),
+    // A request is claimed by a move, and put back by a create that never replaces a newer one.
+    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostFiles.kt" to mapOf(
+        "Files.move(" to 1,
+        "createNew0600(" to 1,
+        "writeAtomic0600(" to 2,
+    ),
     "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostRun.kt" to mapOf("FileChannel.open(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/HelperLog.kt" to mapOf(
         "JsonlSink.appendLine(" to 1,
@@ -826,6 +836,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
             "JsonlSink.appendLine(" to 1,
             "createNew0600(" to 1,
             "JsonlWhole.replace(" to 1,
+            "JsonlWhole.mend(" to 1,
         ),
     "integrations/oauth/src/main/kotlin/splice/oauth/LoginIo.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthSlotEdits.kt" to mapOf("Files.move(" to 1),

@@ -337,7 +337,7 @@ The full rules are in [Sessions on your other machines](../peers.md#sessions-on-
 
 ```bash
 splice peer attach                          # bind to the nearest claude, codex or agy ancestor
-eval "$(splice peer attach --env --owner $$)"   # bind to this shell's parent program and export its identity
+eval "$(splice peer attach --env)"          # the same, and export the peer's identity to this shell
 splice peer attach --harness my-agent --hook    # from a harness hook: silent, reads session_id and cwd from stdin
 ```
 

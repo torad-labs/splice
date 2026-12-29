@@ -29,21 +29,11 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.client.LAUNCH_PROOF_HEADER
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.turn.WatchdogBudget
-import splice.dialect.anthropic.PassthroughProvider
-import splice.dialect.anthropic.PassthroughQuirks
+import splice.core.util.JsonScalars
 import splice.head.trace.body.TraceBodies
 import splice.storage.ActivityDays
 import splice.storage.io.AsyncFileIo
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress
@@ -53,7 +43,6 @@ import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.time.Duration.Companion.seconds
 
 private const val MGMT_KEY = "mgmt-key-for-the-trace-test"
 private const val UPSTREAM_SECRET = "splice-held-upstream-secret"
@@ -84,24 +73,7 @@ private class TraceRecordingUpstream {
     fun stop() = server.stop(0)
 }
 
-private val SSE_ANSWER = buildString {
-    append("event: message_start\ndata: {\"type\":\"message_start\",")
-    append("\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n")
-    append("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,")
-    append("\"content_block\":{\"type\":\"text\"}}\n\n")
-    append("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,")
-    append("\"delta\":{\"type\":\"text_delta\",\"text\":\"traced\"}}\n\n")
-    append("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
-    append("event: message_delta\ndata: {\"type\":\"message_delta\",")
-    append("\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n")
-    append("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
-}
-
-private class TraceTestApiKeyAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.ApiKey(UPSTREAM_SECRET, "x-api-key", "")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
+private val SSE_ANSWER = messagesStream("traced")
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class HeadTraceTest {
@@ -112,11 +84,7 @@ class HeadTraceTest {
     private lateinit var tmp: Path
     private val heads = mutableListOf<HeadServer>()
 
-    private val catalog = ModelCatalog(
-        discoveryPrefix = "claude-splice--",
-        models = listOf(ModelEntry("claude-fable-5", "Claude Fable 5", contextWindow = 200_000)),
-        defaultContextWindow = 200_000,
-    )
+    private val catalog = fableCatalog()
 
     /** Each head's trace directory, by the port it bound: the directory is chosen before the head
      *  starts, and the port (0, so the OS assigns one with no lease-then-bind window) is known only
@@ -128,17 +96,7 @@ class HeadTraceTest {
     private fun startHead(traced: Boolean): Int {
         val id = heads.size
         val dir = tmp.resolve("trace-$id")
-        val provider = PassthroughProvider(
-            tuning = ProviderTuning(
-                name = ProviderName(key = "anthropic", label = "claude-splice"),
-                catalog = catalog,
-                pinnedModel = "claude-fable-5",
-                auth = TraceTestApiKeyAuth(),
-                locations = ProviderLocations(baseUrl = upstream.baseUrl),
-                watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-            ),
-            quirks = PassthroughQuirks(providerTag = "claude-splice"),
-        )
+        val provider = fableProvider(catalog, HeldKeyAuth(UPSTREAM_SECRET), upstream.baseUrl)
         val trace = if (traced) {
             splice.head.syntheticTraceStore(ActivityDays(dir, "anthropic", 7, ownerOnly = true), "anthropic", 1 shl 20)
         } else {
@@ -219,6 +177,7 @@ class HeadTraceTest {
         assertEquals("upstream-req-1", attempt.at("response", "headers", "x-request-id"))
         assertEquals(SSE_ANSWER, attempt.at("response", "text"), "the raw response text, whole")
         assertEquals("turn", turn.at("kind"))
+        assertTrue(JsonScalars.strOrEmpty(attempt["turn"]).isNotBlank(), "the attempt names its turn")
         assertEquals(attempt.at("turn"), turn.at("turn"), "one id across the turn's records")
         assertEquals("sess-trace-1", turn.at("session"))
         assertEquals("claude-fable-5", turn.at("model"))

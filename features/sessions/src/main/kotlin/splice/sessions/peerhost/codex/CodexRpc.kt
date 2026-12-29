@@ -1,12 +1,13 @@
 // NEW: Oct 27, 2026 (docs/peers.md, "A Codex thread as a peer"): the JSON-RPC dialog over a codex peer's WebSocket to
 // its app-server. One reader takes every message the app-server sends: an answer goes to the request waiting on its id,
-// a notification to [CodexRpc.notifications], and a request the app-server makes of this client is refused, as the
-// helper answers no approval and grants no tool. A request whose connection closed before it went out says so, apart
-// from one that went out and got no answer, because only the first is certainly not in the thread.
+// a notification about its thread's life to [CodexRpc.notifications], and a request the app-server makes of this client
+// is refused, as the helper answers no approval and grants no tool. A request whose connection closed before it went
+// out says so, apart from one that went out and got no answer, because only the first is certainly not in the thread.
 package splice.sessions.peerhost.codex
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.runInterruptible
@@ -40,6 +41,10 @@ private const val FAILURE = "error"
 private const val MESSAGE = "message"
 private const val CODE = "code"
 
+// why: a thread changes status a few times a turn, so 32 is many turns unread. The newest are kept, as they say how the
+// thread stands now.
+private const val EVENT_BACKLOG = 32
+
 /** A notification the app-server sent: its method and params. */
 internal data class CodexEvent(public val method: String, public val params: JsonObject?)
 
@@ -57,20 +62,21 @@ internal class CodexRpc(private val socket: CodexSocket, private val io: Corouti
     private val json = SpliceJson.ignoreUnknown
     private val pending = ConcurrentHashMap<Long, CompletableDeferred<CodexAnswer>>()
     private val ids = AtomicLong(1L)
-    private val events = Channel<CodexEvent>(Channel.UNLIMITED)
+    private val events = Channel<CodexEvent>(EVENT_BACKLOG, BufferOverflow.DROP_OLDEST)
 
     @Volatile
     private var open: Boolean = true
 
-    /** Every notification, in order; it ends when the connection does. */
+    /** The latest status changes and close of the thread [read] follows, in order; it ends when the connection does. */
     public val notifications: ReceiveChannel<CodexEvent> get() = events
 
-    /** Reads until the connection ends, then fails every request still waiting. Answers why it ended. */
-    public suspend fun read(): String {
+    /** Reads until the connection ends, keeping what the app-server says of [thread]'s life, then fails every request
+     *  still waiting. Answers why it ended. */
+    public suspend fun read(thread: String): String {
         val ended = try {
             var message = runInterruptible(io) { socket.receive() }
             while (message != null) {
-                dispatch(message)
+                dispatch(message, thread)
                 message = runInterruptible(io) { socket.receive() }
             }
             "the app-server closed the connection"
@@ -130,15 +136,21 @@ internal class CodexRpc(private val socket: CodexSocket, private val io: Corouti
         null
     }
 
-    private suspend fun dispatch(text: String) {
+    private suspend fun dispatch(text: String, thread: String) {
         val message = parse(text) ?: return
         val id = message[ID]?.takeIf { it != JsonNull }
         val method = JsonScalars.str(message, METHOD)
         when {
             method != null && id != null -> refuse(id)
-            method != null -> events.trySend(CodexEvent(method, message[PARAMS] as? JsonObject))
+            method != null -> notified(CodexEvent(method, message[PARAMS] as? JsonObject), thread)
             else -> answered(message)
         }
+    }
+
+    /** Keeps [event] when it is about [thread]'s life. An app-server reports every thread and every piece of a turn. */
+    private fun notified(event: CodexEvent, thread: String) {
+        val life = event.method == THREAD_STATUS_CHANGED || event.method == THREAD_CLOSED
+        if (life && JsonScalars.str(event.params, CODEX_THREAD_ID_FIELD) == thread) events.trySend(event)
     }
 
     private fun answered(message: JsonObject) {

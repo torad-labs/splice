@@ -8,3 +8,6 @@ invalid:
   - '<svg><path fill="#abc"/></svg>'
   - '<svg><path stroke="#112233"/></svg>'
   - '<font color="#000">bad</font>'
+  # with an alpha channel
+  - '<div style="color:#abcd">bad</div>'
+  - '<svg><path fill="#11223344"/></svg>'

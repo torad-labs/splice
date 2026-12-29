@@ -183,7 +183,7 @@ public class ResumeHookRoute(
         // the not-yet-written file: its DIRECTORY must be a project directory of the head's tree, made
         // or about to be, and its name must be the hook's own session id. A resume rewrites rows, so it
         // still needs the file.
-        val transcript = transcriptInsideHead(hook.transcriptPath, configDir)
+        val transcript = transcriptInsideHead(hook, configDir)
             ?: hook.takeIf { it.source == STARTUP_SOURCE }?.let { unwrittenTranscriptInsideHead(it, configDir) }
             ?: return "the transcript path is not a file under this head's transcript tree"
         // V4-183: ownership first, on both sources — a resume that then fails to rewrite is still
@@ -238,15 +238,17 @@ public class ResumeHookRoute(
         null
     }
 
-    /** [claimed] resolved with symlinks followed, and only when it is a regular file under the head's
-     *  own projects tree resolved the same way. Anything else — absent, a directory, a path that
-     *  merely starts with the same text, a link out of the tree — is null. */
-    private fun transcriptInsideHead(claimed: String, configDir: Path): Path? {
-        if (claimed.isBlank()) return null
+    /** The path [hook] names resolved with symlinks followed, and only when it is a regular file under the head's
+     *  own projects tree resolved the same way, named for the hook's own session. Anything else — absent, a
+     *  directory, a path that merely starts with the same text, a link out of the tree, another session's
+     *  transcript — is null. */
+    private fun transcriptInsideHead(hook: ResumeCall, configDir: Path): Path? {
+        val claimed = hook.transcriptPath.ifBlank { return null }
         val real = spelled(claimed)?.let(::resolved)
         val tree = resolved(configDir.resolve(CLAUDE_PROJECTS_DIRECTORY))
         if (real == null || tree == null) return null
-        val inside = real.startsWith(tree) && Files.isRegularFile(real, NOFOLLOW_LINKS)
+        val named = real.fileName.toString() == hook.sessionId + TRANSCRIPT_SUFFIX
+        val inside = named && real.startsWith(tree) && Files.isRegularFile(real, NOFOLLOW_LINKS)
         return if (inside) real else null
     }
 

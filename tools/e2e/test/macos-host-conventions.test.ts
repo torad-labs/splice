@@ -57,6 +57,23 @@ afterAll(() => {
   if (scratchRoot) rmSync(scratchRoot, { recursive: true, force: true });
 });
 
+/** The mocked provider and its head, as TOML lines. */
+const mockchatTopology = (baseUrl: string, key: string, port: number): string[] => [
+  "[providers.mockchat]",
+  'dialect = "openai-chat"',
+  `base_url = "${baseUrl}"`,
+  `auth = { kind = "api-key", env = "${key}" }`,
+  "[[providers.mockchat.models]]",
+  'id = "mock-chat"',
+  "context_window = 128000",
+  "",
+  "[heads.mockchat]",
+  'provider = "mockchat"',
+  `port = ${port}`,
+  'discovery_prefix = "claude-mockchat--"',
+  'pinned_model = "mock-chat"',
+];
+
 function macCase(id: string, title: string, disposable: boolean, run: () => Promise<void>) {
   const isolation = disposable ? "macos-disposable" : "portable";
   const supported = disposable ? isDisposableMacVm : isMac;
@@ -153,19 +170,7 @@ describe("macOS host conventions", () => {
         `control_port = ${controlPort}`,
         "auto_update = false", "refresh_prices = false",
         "",
-        "[providers.mockchat]",
-        'dialect = "openai-chat"',
-        `base_url = "${mocks.ready.chatBaseUrl}"`,
-        'auth = { kind = "api-key", env = "E2E_MAC_KEY" }',
-        "[[providers.mockchat.models]]",
-        'id = "mock-chat"',
-        "context_window = 128000",
-        "",
-        "[heads.mockchat]",
-        'provider = "mockchat"',
-        `port = ${headPort}`,
-        'discovery_prefix = "claude-mockchat--"',
-        'pinned_model = "mock-chat"',
+        ...mockchatTopology(mocks.ready.chatBaseUrl, "E2E_MAC_KEY", headPort),
       ].join("\n") + "\n",
       { mode: 0o600 },
     );
@@ -354,19 +359,7 @@ describe("macOS host conventions", () => {
           "[daemon]",
           "auto_update = false", "refresh_prices = false",
           "",
-          "[providers.mockchat]",
-          'dialect = "openai-chat"',
-          `base_url = "${mocks.ready.chatBaseUrl}"`,
-          'auth = { kind = "api-key", env = "E2E_MAC_ZERO_KEY" }',
-          "[[providers.mockchat.models]]",
-          'id = "mock-chat"',
-          "context_window = 128000",
-          "",
-          "[heads.mockchat]",
-          'provider = "mockchat"',
-          "port = 3104",
-          'discovery_prefix = "claude-mockchat--"',
-          'pinned_model = "mock-chat"',
+          ...mockchatTopology(mocks.ready.chatBaseUrl, "E2E_MAC_ZERO_KEY", 3104),
         ].join("\n") + "\n",
         { mode: 0o600 },
       );

@@ -42,12 +42,6 @@
 # a branch that would also catch legitimate `::class` uses: writing it to get past this wall would
 # be evading the wall, which the campaign forbids outright. Treat the four branches as the shapes
 # known to occur here, never as closure.
-#
-# PROMOTED 2026-08-16 (HD-18) from the dormant .rules/kotlin/ast-grep pack, which sgconfig.yml
-# references from nowhere and so had never run. Red-proven against a synthetic violation before the
-# census was trusted: 6 hits in gateway/*/src/main, all six converted in the same commit. The
-# source pack's `ignores: **/di/**` is dropped — there is no DI container here, and the production
-# glob below already exempts src/test and src/testFixtures without a second list to keep in sync.
 id: kt-no-reflection-in-production
 language: kotlin
 severity: error

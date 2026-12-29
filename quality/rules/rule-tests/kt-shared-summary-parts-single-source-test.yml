@@ -1,16 +1,26 @@
 id: kt-shared-summary-parts-single-source
 valid:
-  # the one construction, exempt by its shape: the default of the summaryParts constructor parameter
-  - 'class TurnMeta(val summaryParts: SharedSummaryParts = SharedSummaryParts())'
+  # the one construction, exempt by its shape: the default of TurnScope's summaryParts constructor parameter
+  - 'data class TurnScope(val summaryParts: SharedSummaryParts = SharedSummaryParts())'
   # the only legitimate shape: read the turn's instance, never make one
   - 'val next = ctx.copy(summaryPartsShared = meta.summaryParts)'
   - 'val parts = meta.summaryParts'
   - 'private val emittedParts = shared?.emittedParts ?: mutableListOf()'
+  # the conversation-lifetime owner's bounded construction, and a constructor argument that shares the name
+  - 'val parts = SharedSummaryParts(maxPartsPerConversation, maxBytesPerConversation)'
+  - 'val deps = ResponsesTurnSeamsDeps(summaryParts = summaryParts)'
 invalid:
   - 'val a = SharedSummaryParts()'
   # fully-qualified: a different node kind, and the exact red-proof mutation
   - 'summaryPartsShared = splice.core.turn.SharedSummaryParts()'
   # re-assignment on a copy — no construction, same bug
-  - 'val next = meta.copy(summaryParts = SharedSummaryParts())'
+  - 'val next = scope.copy(summaryParts = existing)'
+  - 'val next = scope?.copy(conversationKey = key, summaryParts = existing)'
+  - 'val next = copy(summaryParts = existing)'
+  - 'fun reset() { summaryParts = existing }'
   # the same construction as any other parameter's default is a second instance
   - 'class Other(val parts: SharedSummaryParts = SharedSummaryParts())'
+  # the same parameter name on any other owner is a second instance too
+  - 'class Other(val summaryParts: SharedSummaryParts = SharedSummaryParts())'
+  - 'class TurnMeta(val summaryParts: SharedSummaryParts = SharedSummaryParts())'
+  - 'class TurnScope { class Other(val summaryParts: SharedSummaryParts = SharedSummaryParts()) }'

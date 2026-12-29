@@ -16,8 +16,7 @@ class PeerOwnerProcessesTest {
     private val parent: Long = ProcessHandle.current().parent().orElseThrow().pid()
 
     private fun procWithParentExe(proc: Path, exe: String): PeerOwnerProcesses {
-        val dir = Files.createDirectories(proc.resolve(parent.toString()))
-        Files.createSymbolicLink(dir.resolve("exe"), Path.of(exe))
+        writeProcEntry(proc, parent, exe)
         return PeerOwnerProcesses(proc = proc)
     }
 

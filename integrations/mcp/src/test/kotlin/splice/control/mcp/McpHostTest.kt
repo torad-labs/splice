@@ -3,9 +3,9 @@ package splice.control.mcp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -136,12 +136,14 @@ class McpHostTest : McpHostFixture() {
     }
 
     @Test
-    fun `a cancelled initialize releases its reservation so capacity is not held by a ghost`() =
+    fun `a cancelled initialize releases its reservation so capacity is not held by a ghost`(@TempDir directory: Path) =
         runBlocking {
-            boot(maxServers = 1)
-            // 1 ms is far less than a child process needs to answer initialize: the handshake is
-            // cancelled with the server still reserved — and the finally must hand that back.
-            assertNull(withTimeoutOrNull(1) { host.post("fake", null, MCP_HOST_INIT) })
+            val asked = directory.resolve("initialize")
+            boot(maxServers = 1, heldInitialize = asked)
+            // The child has its initialize and never answers, so the server is reserved when its client leaves.
+            val waiting = async(Dispatchers.IO) { host.post("held", null, MCP_HOST_INIT) }
+            awaitFile(asked)
+            waiting.cancelAndJoin()
             val s = init("fake2")
             assertEquals(200, host.post("fake2", s, MCP_HOST_LIST).status)
         }
@@ -175,6 +177,12 @@ class McpHostTest : McpHostFixture() {
         val fb = withTimeout(MCP_HOST_STREAM_WAIT_MS) { sb.receive() }
         assertTrue(fa.contains("notifications/tools/list_changed"), fa)
         assertTrue(fb.contains("notifications/tools/list_changed"), fb)
+        val heard = json.parseToJsonElement(withTimeout(MCP_HOST_STREAM_WAIT_MS) { sa.receive() }).jsonObject
+        assertEquals(
+            json.parseToJsonElement("""{"jsonrpc":"2.0","id":"srv-1","result":{}}"""),
+            heard["params"]!!.jsonObject["data"],
+            "what the server was answered",
+        )
         assertNull(host.openStream("fake", "nope"))
     }
 

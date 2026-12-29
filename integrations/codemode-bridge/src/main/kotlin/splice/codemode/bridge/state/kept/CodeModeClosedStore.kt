@@ -4,10 +4,13 @@
 // database files grouped atomically with their -wal/-shm/-journal sidecars and backup/downgrade files.
 package splice.codemode.bridge.state.kept
 
+import splice.codemode.bridge.state.handover.CodeModeHoldFiles
 import splice.codemode.bridge.state.letgo.CODE_MODE_LET_GO_FILE
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
+import java.io.UncheckedIOException
+import java.nio.channels.FileLock
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
@@ -22,8 +25,11 @@ public class CodeModeClosedStore(
 
     override fun census(): CodeModeKeptCensus = artifacts.census(dir, legacyFile)
 
+    /** A store another process has locked keeps everything, the state it had before the directory included. */
     override fun trimBefore(beforeMs: Long) {
-        trimDirectory(beforeMs)
+        val locks = artifacts.probeLocks(dir)
+        if (locks.storeLocked) return
+        trimDirectory(beforeMs, locks.heldDigests)
         trimLegacy(beforeMs)
     }
 
@@ -40,30 +46,32 @@ public class CodeModeClosedStore(
     public fun removeClosedStore(openInProcess: Boolean = false): CodeModeStoreRemoval = when {
         openInProcess -> CodeModeStoreRemoval.Refused("code-mode store is open")
         Files.isSymbolicLink(dir) -> CodeModeStoreRemoval.Refused("code-mode path is a symbolic link")
-        else -> removeAfterLockProbe()
+        else -> removeLocked()
     }
 
-    private fun removeAfterLockProbe(): CodeModeStoreRemoval {
-        val locks = try {
-            artifacts.probeLocks(dir)
+    /** Takes every lock in the store and keeps them while its files go, so no process can start on one meanwhile. */
+    private fun removeLocked(): CodeModeStoreRemoval {
+        val taken = mutableListOf<FileLock>()
+        return try {
+            val free = artifacts.lockFiles(dir).all { file -> CodeModeHoldFiles.take(file)?.also(taken::add) != null }
+            if (free) {
+                deleteClosedArtifacts()
+            } else {
+                CodeModeStoreRemoval.Refused("code-mode store is held by another process")
+            }
         } catch (failure: IOException) {
-            return CodeModeStoreRemoval.Failed(
+            CodeModeStoreRemoval.Failed(
                 failures = listOf(CodeModeArtifactFailure(dir, failure)),
                 legacyRemoved = false,
             )
-        }
-        return if (locks.anyActive) {
-            CodeModeStoreRemoval.Refused("code-mode store is held by another process")
-        } else {
-            deleteClosedArtifacts()
+        } finally {
+            taken.forEach { it.channel().close() }
         }
     }
 
-    private fun trimDirectory(beforeMs: Long) {
+    private fun trimDirectory(beforeMs: Long, heldDigests: Set<String>) {
         if (!Files.exists(dir, NOFOLLOW_LINKS) || Files.isSymbolicLink(dir)) return
-        val locks = artifacts.probeLocks(dir)
-        if (locks.storeLocked) return
-        val removedConversation = trimUnits(beforeMs, locks.heldDigests)
+        val removedConversation = trimUnits(beforeMs, heldDigests)
         if (removedConversation) {
             Files.deleteIfExists(dir.resolve(CODE_MODE_LET_GO_FILE))
         }
@@ -141,7 +149,7 @@ public class CodeModeClosedStore(
     private fun deleteStoreTree(failures: MutableList<CodeModeArtifactFailure>): Boolean {
         if (!Files.exists(dir, NOFOLLOW_LINKS)) return false
         val paths = try {
-            Files.walk(dir).use { walk -> walk.toList() }.sortedDescending()
+            walked()
         } catch (failure: IOException) {
             failures += CodeModeArtifactFailure(dir, failure)
             return false
@@ -157,11 +165,17 @@ public class CodeModeClosedStore(
         return failures.size == before && paths.isNotEmpty()
     }
 
+    /** Everything under [dir], children before their folder. A walk reports a folder it cannot enter while it is read,
+     *  as an unchecked failure. */
+    private fun walked(): List<Path> = try {
+        Files.walk(dir).use { walk -> walk.toList() }.sortedDescending()
+    } catch (failure: UncheckedIOException) {
+        throw failure.cause ?: failure
+    }
+
     private fun pruneEmptySubdirs() {
         val dirs = try {
-            Files.walk(dir).use { walk ->
-                walk.filter { it != dir && Files.isDirectory(it, NOFOLLOW_LINKS) }.toList()
-            }.sortedDescending()
+            walked().filter { it != dir && Files.isDirectory(it, NOFOLLOW_LINKS) }
         } catch (failure: IOException) {
             throw IOException("cannot list $dir: ${SafeFailureText.render(failure)}", failure)
         }

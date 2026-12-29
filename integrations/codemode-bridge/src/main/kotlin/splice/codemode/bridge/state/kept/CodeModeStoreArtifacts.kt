@@ -19,9 +19,7 @@ import java.nio.file.Path
 internal data class CodeModeActiveLocks(
     val storeLocked: Boolean,
     val heldDigests: Set<String>,
-) {
-    val anyActive: Boolean get() = storeLocked || heldDigests.isNotEmpty()
-}
+)
 
 /** Classifies Code Mode store files into atomic deletion units and probes cross-process lock files. */
 internal class CodeModeStoreArtifacts {
@@ -52,15 +50,19 @@ internal class CodeModeStoreArtifacts {
     fun probeLocks(dir: Path): CodeModeActiveLocks {
         var storeLocked = false
         val heldDigests = HashSet<String>()
-        walkRegular(dir).forEach { file ->
-            val name = file.fileName.toString()
-            val isLock = name.endsWith(CodeModeHoldFiles.HELD_SUFFIX) || name.endsWith(JSONL_LOCK_SUFFIX)
-            if (isLock && CodeModeHoldFiles.heldElsewhere(file)) {
+        lockFiles(dir).forEach { file ->
+            if (CodeModeHoldFiles.heldElsewhere(file)) {
                 val digest = conversationDigest(file)
                 if (digest != null) heldDigests += digest else storeLocked = true
             }
         }
         return CodeModeActiveLocks(storeLocked = storeLocked, heldDigests = heldDigests)
+    }
+
+    /** The files another process may lock while it uses the store at [dir] or one conversation in it. */
+    fun lockFiles(dir: Path): List<Path> = walkRegular(dir).filter { file ->
+        val name = file.fileName.toString()
+        name.endsWith(CodeModeHoldFiles.HELD_SUFFIX) || name.endsWith(JSONL_LOCK_SUFFIX)
     }
 
     /** Groups regular files into atomic units: SQLite DB + sidecars stay together, and journal + lock stay together. */

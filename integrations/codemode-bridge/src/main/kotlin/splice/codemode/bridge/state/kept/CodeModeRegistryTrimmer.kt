@@ -32,12 +32,12 @@ internal class CodeModeRegistryTrimmer(
 ) {
     fun busyKeys(): Set<String> = access.monitor.withLock { sweeper.busyKeys() }
 
-    /** Trims durable records and expiry markers last active before [beforeMs], sparing [protectedKeys]. */
-    fun trimBefore(beforeMs: Long, protectedKeys: Set<String>) {
-        val candidates = candidateKeys(protectedKeys)
+    /** Trims durable records and expiry markers last active before [beforeMs], sparing the [active] conversations. */
+    fun trimBefore(beforeMs: Long, active: CodeModeActiveConversations) {
+        val candidates = candidateKeys(active())
         var anyTrimmed = false
         for (key in candidates) {
-            if (trimKey(key, beforeMs, protectedKeys)) anyTrimmed = true
+            if (trimKey(key, beforeMs, active)) anyTrimmed = true
         }
         if (anyTrimmed) {
             Files.deleteIfExists(store.location.dir.resolve(CODE_MODE_LET_GO_FILE))
@@ -56,10 +56,10 @@ internal class CodeModeRegistryTrimmer(
         all - busy
     }
 
-    private fun trimKey(key: String, beforeMs: Long, protectedKeys: Set<String>): Boolean {
+    private fun trimKey(key: String, beforeMs: Long, active: CodeModeActiveConversations): Boolean {
         var trimmed = false
         access.tryKey(key) {
-            if (!isGuarded(key, protectedKeys)) {
+            if (!isGuarded(key, active())) {
                 trimmed = if (key in store.cold) trimColdKey(key, beforeMs) else trimHotKey(key, beforeMs)
             }
         }

@@ -184,9 +184,6 @@ class ProjectsRoutesTest {
     @Test
     fun `team chat text is read from the same transcript trees the transcript route searches`() {
         val file = tmp.resolve("vanilla/projects/-w/$LEAD.jsonl")
-        Files.createDirectories(file.parent)
-        val call = """{"type":"tool_use","id":"toolu_a","name":"SendMessage","input":{"to":"b","message":"go"}}"""
-        Files.writeString(file, """{"type":"assistant","message":{"id":"m","content":[$call]}}""" + "\n")
         val transcripts = TestTranscripts(
             sends = { session, roots, ids ->
                 assertEquals(LEAD, session)

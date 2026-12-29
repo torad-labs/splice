@@ -8,6 +8,8 @@ valid:
   - |
     package splice.core.failure
     public object ClientWire { fun answer() = ErrorType.OVERLOADED }
+    private object Kept { fun answer() = ErrorType.API_ERROR }
+    private object OwnTypes { fun of() = ErrorType.RATE_LIMIT }
 invalid:
   - 'val type = ErrorType.OVERLOADED'
   - 'val type = splice.core.turn.ErrorType.OVERLOADED'
@@ -21,3 +23,16 @@ invalid:
   - |
     package splice.head.wire
     object ClientWire { fun answer() = ErrorType.OVERLOADED }
+  # the table's file does not cover a declaration outside the table
+  - |
+    package splice.core.failure
+    object ClientWire { fun answer() = 1 }
+    fun other() = ErrorType.API_ERROR
+  - |
+    package splice.core.failure
+    object ClientWire { fun answer() = 1 }
+    object Other { fun other() = ErrorType.API_ERROR }
+  # the helper names mean nothing away from ClientWire
+  - |
+    package splice.core.failure
+    object Kept { fun answer() = ErrorType.API_ERROR }

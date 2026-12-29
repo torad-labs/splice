@@ -70,7 +70,8 @@ class ScenarioIntegrationTest {
     fun `toolcall - eager open, args assembled on one index`() {
         val (outcome, sink) = drive("toolcall")
         assertTrue((outcome as TurnOutcome.Success).hasToolUse)
-        assertEquals(listOf("""{"a":""", "1}"), sink.jsonDeltas)
+        // The block opens before its first argument, and both arguments go to it.
+        assertEquals(listOf("open get_thing" to 0, """{"a":""" to 0, "1}" to 0), sink.toolFrames)
     }
 
     @Test
@@ -146,6 +147,9 @@ class RecordingSink2 : splice.upstream.sse.WireSink {
     val opens = mutableListOf<String>()
     val jsonDeltas = mutableListOf<String>()
     val redacted = mutableListOf<String>()
+
+    /** Each tool block's opening and argument fragments, in the order sent, with the index of the block they went to. */
+    val toolFrames = mutableListOf<Pair<String, Int>>()
     private var next = 0
 
     override suspend fun openText(): splice.core.index.WireBlockIndex {
@@ -160,6 +164,7 @@ class RecordingSink2 : splice.upstream.sse.WireSink {
 
     override suspend fun openTool(id: String, name: String): splice.core.index.WireBlockIndex {
         opens.add("tool:$name")
+        toolFrames.add("open $name" to next)
         return splice.core.index.WireBlockIndex(next++)
     }
 
@@ -169,6 +174,7 @@ class RecordingSink2 : splice.upstream.sse.WireSink {
 
     override suspend fun inputJsonDelta(index: splice.core.index.WireBlockIndex, partialJson: String) {
         jsonDeltas.add(partialJson)
+        toolFrames.add(partialJson to index.value)
     }
 
     override suspend fun closeBlock(index: splice.core.index.WireBlockIndex) = Unit

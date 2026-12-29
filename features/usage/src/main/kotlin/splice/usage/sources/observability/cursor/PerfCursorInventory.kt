@@ -98,21 +98,22 @@ internal class PerfCursorInventory(private val live: Path, private val archive: 
     fun aliasesRolled(path: Path, segment: PerfCursorSegment, previous: List<PerfCursorSegment>): Boolean =
         isRolled(path) && previous.any { it.end == segment.end && it.digest == segment.digest }
 
-    fun digest(path: Path, end: Long, work: PerfCursorWork): String {
+    fun digest(path: Path, end: Long, work: PerfCursorWork): String =
+        FileChannel.open(path, StandardOpenOption.READ).use { digest(it, end, work) }
+
+    fun digest(channel: FileChannel, end: Long, work: PerfCursorWork): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        FileChannel.open(path, StandardOpenOption.READ).use { channel ->
-            if (channel.size() < end) throw PerfReadRefusal(PerfReadIssue.CURSOR_SEGMENT_SHORTENED)
-            val buffer = ByteBuffer.allocate(DIGEST_BUFFER)
-            var at = 0L
-            while (at < end) {
-                buffer.clear()
-                buffer.limit(minOf(buffer.capacity().toLong(), end - at).toInt())
-                val size = channel.read(buffer, at)
-                if (size <= 0) throw PerfReadRefusal(PerfReadIssue.CURSOR_SEGMENT_SHORTENED)
-                work.charge(size.toLong())
-                digest.update(buffer.array(), 0, size)
-                at += size
-            }
+        if (channel.size() < end) throw PerfReadRefusal(PerfReadIssue.CURSOR_SEGMENT_SHORTENED)
+        val buffer = ByteBuffer.allocate(DIGEST_BUFFER)
+        var at = 0L
+        while (at < end) {
+            buffer.clear()
+            buffer.limit(minOf(buffer.capacity().toLong(), end - at).toInt())
+            val size = channel.read(buffer, at)
+            if (size <= 0) throw PerfReadRefusal(PerfReadIssue.CURSOR_SEGMENT_SHORTENED)
+            work.charge(size.toLong())
+            digest.update(buffer.array(), 0, size)
+            at += size
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }

@@ -123,12 +123,9 @@ class LocalHeadBootTest {
             "the mismatch reaches daemon.log: $logs",
         )
 
-        // When the local runtime later restarts with the full declared window, the live catalog follows it back up.
-        served = 16384L
-        build.refreshLocalModels("local", head.servedOn(cfg), cfg)
-        assertEquals(16384L, live.catalog.contextWindowFor("synthetic"))
-
-        // And HeadBoot never marks the head failed for a runtime window mismatch.
+        // HeadBoot never marks the head failed for the mismatch while the runtime still serves it: assembly gets past
+        // the provider and fails only where this test stops it.
+        var builtFor: String? = null
         val failed = runBlocking {
             HeadBoot().assembleDaemonHeads(
                 topology,
@@ -136,12 +133,19 @@ class LocalHeadBootTest {
                 mutableMapOf(),
                 { logs += it },
                 HeadAssembly { key, h, c ->
-                    arm.chatProvider(build.providerContext(key, h, c, legacyKnobsGovern = false), key)
+                    val built = arm.chatProvider(build.providerContext(key, h, c, legacyKnobsGovern = false), key)
+                    builtFor = built.provider.upstreamUrl
                     error("stop-after-provider")
                 },
             )
         }
         assertEquals(setOf("local"), failed.keys)
+        assertEquals("http://localhost:1/v1/chat/completions", builtFor, "the provider was built: $failed")
+
+        // When the local runtime later restarts with the full declared window, the live catalog follows it back up.
+        served = 16384L
+        build.refreshLocalModels("local", head.servedOn(cfg), cfg)
+        assertEquals(16384L, live.catalog.contextWindowFor("synthetic"))
         assertTrue(seen.isNotEmpty() && seen.all { it.contains("http://localhost:1/") }, "$seen")
     }
 }

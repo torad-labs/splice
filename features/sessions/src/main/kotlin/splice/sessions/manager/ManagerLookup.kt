@@ -5,7 +5,7 @@
 // asking something before Claude Code registers (its folder trust question); then a transcript to resume, the
 // pointer's own first, else the newest one Claude Code wrote for that folder in any head's tree. A session silent for
 // half an hour (STALE) is still the manager while its terminal is there: it is resumable only once that terminal is
-// gone, so a second client never runs on top of it.
+// gone and no other session runs in the folder, so a second client never runs on top of it or beside another.
 package splice.sessions.manager
 
 import kotlinx.serialization.json.Json
@@ -52,12 +52,17 @@ internal class ManagerLookup(private val ports: ManagerDrive) {
         // a LIVE registration first: a resumed client registers beside the silent one it took over from
         val records = ports.registry?.read().orEmpty().filter { it.availability != SessionAvailability.GONE }
             .sortedBy { it.availability != SessionAvailability.LIVE }
-        val record = records.firstOrNull { it.sessionId != null && it.sessionId == pointer?.sessionId }
-            ?: records.firstOrNull { it.sessionId != null && inFolder(it, folder) }
-        val session = record?.sessionId ?: return null
-        val gone = record.availability == SessionAvailability.STALE && terminalGone(session)
-        return if (gone) ManagerFound.Resumable(session) else ManagerFound.Live(session, record)
+        val named = records.filter { it.sessionId == pointer?.sessionId }
+        val candidates = (named + records.filter { inFolder(it, folder) })
+            .mapNotNull { record -> record.sessionId?.let { it to record } }
+        val live = candidates.firstOrNull { (session, record) -> !closed(session, record) }
+        return live?.let { (session, record) -> ManagerFound.Live(session, record) }
+            ?: candidates.firstOrNull()?.let { (session, _) -> ManagerFound.Resumable(session) }
     }
+
+    /** Whether [record] went silent and its [session]'s terminal is gone with it. */
+    private fun closed(session: String, record: SessionRecord): Boolean =
+        record.availability == SessionAvailability.STALE && terminalGone(session)
 
     /** True only when the drive says the session's terminal is closed or gone. Not ours, taken by something else, or
      *  no terminal wired: its client may still run, so it is not resumed over. */

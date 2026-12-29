@@ -13,14 +13,13 @@
 //    launches cleanly under LaunchServices minimal `PATH`, and removes cleanly on `splice uninstall`.
 // 4. Deprecated legacy head commands (`claudex`, `claude-grok`, `claudefw`) keep working on both
 //    0.7+ providers-only and 0.6.x `[heads.*]` configs with deprecation warnings and plain errors.
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
   cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -29,41 +28,26 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isErrno } from "../../gate/src/lib/handled-error.ts";
 import { RIGS } from "../src/commands/conformance.ts";
 import { journey } from "../src/matrix/journey-results.ts";
 import { codexProfile, desktopProfiles } from "./profile-journeys.ts";
 import {
-  createEnvSandbox,
-  packagedArtifacts,
-  runPty,
   runQuiet,
   sanitizedHostEnv,
-  startLoopbackR2,
   type EnvSandbox,
-  type LoopbackR2,
 } from "./env-e2e-harness.ts";
+import { envSuite, pipedInstall } from "./env-e2e-suite.ts";
 
-let scratchRoot = "";
-let r2!: LoopbackR2;
-let artifacts!: ReturnType<typeof packagedArtifacts>;
-const activeSandboxes: EnvSandbox[] = [];
+const suite = envSuite("splice-fresh-e2e-");
+const { newSandbox } = suite;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-function newSandbox(): EnvSandbox {
-  const sb = createEnvSandbox(r2);
-  activeSandboxes.push(sb);
-  r2.corruptSeatd = false;
-  r2.resetRequests();
-  return sb;
-}
-
 function seedSeatd(sb: EnvSandbox): void {
-  const dir = join(sb.box.share, "seatd", r2.seatdVersion);
-  cpSync(dirname(r2.fixtureProgram), dir, { recursive: true, verbatimSymlinks: true });
+  const dir = join(sb.box.share, "seatd", suite.r2.seatdVersion);
+  cpSync(dirname(suite.r2.fixtureProgram), dir, { recursive: true, verbatimSymlinks: true });
   for (const link of ["seatd", "seat"]) {
     symlinkSync(join(dir, link), join(sb.box.bin, link));
   }
@@ -124,30 +108,11 @@ function writeCapturingClaudeStub(sb: EnvSandbox, captureFile: string): string {
   return script;
 }
 
-beforeAll(async () => {
-  artifacts = packagedArtifacts();
-  scratchRoot = mkdtempSync(join(tmpdir(), "splice-fresh-e2e-"));
-  r2 = await startLoopbackR2(scratchRoot);
-});
-
-afterEach(async () => {
-  r2.corruptSeatd = false;
-  while (activeSandboxes.length > 0) {
-    const sb = activeSandboxes.pop()!;
-    await sb.cleanup();
-  }
-});
-
-afterAll(() => {
-  r2?.stop();
-  if (scratchRoot) rmSync(scratchRoot, { recursive: true, force: true });
-});
-
 describe("Fresh-user E2E journeys", () => {
   test("H5a. publish, sync, relaunch and undo in the isolated Desktop profile", () =>
     journey("H5a", "packaged", async () => {
       const sb = newSandbox();
-      sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+      sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
       seedSeatd(sb);
       await desktopProfiles(sb);
     }), 120_000);
@@ -156,7 +121,7 @@ describe("Fresh-user E2E journeys", () => {
     test(`H5a. Codex peer attaches under the ${selection} home selection`, () =>
       journey(`H5a.codex-${selection}`, "packaged", async () => {
         const sb = newSandbox();
-        sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+        sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
         sb.seedMinimalProviderTopology();
         await codexProfile(sb, selection);
       }), 60_000);
@@ -205,13 +170,15 @@ describe("Fresh-user E2E journeys", () => {
     writeFileSync(settingsPath, settingsBefore);
     writeFileSync(claudeJsonPath, claudeJsonBefore);
     writeFileSync(skillPath, skillBefore);
+    const expectUserFilesUntouched = () => {
+      expect(readFileSync(settingsPath, "utf8")).toBe(settingsBefore);
+      expect(readFileSync(claudeJsonPath, "utf8")).toBe(claudeJsonBefore);
+      expect(readFileSync(skillPath, "utf8")).toBe(skillBefore);
+      expect(readFileSync(join(sb.tools, "claude"), "utf8")).toBe(claudeStubBefore);
+    };
 
     // Run real install.sh (piped, non-interactive) against loopback R2 with strict allowlisted env.
-    const installed = await runPty(["bash", "-c", 'cat "$1" | bash', "bash", r2.installerCopy], {
-      cwd: sb.box.work,
-      env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.latestUrl }),
-      timeoutMs: 90_000,
-    });
+    const installed = await pipedInstall(sb, suite.r2);
     expect(installed.code, installed.text).toBe(0);
     expect(installed.text).toContain("claude-splice is installed");
     expect(installed.text).toContain("existing settings, MCPs, skills, and projects");
@@ -224,10 +191,7 @@ describe("Fresh-user E2E journeys", () => {
     expect(readlinkSync(cliLink)).toBe(join(sb.box.share, "splice-launch"));
     expect((statSync(cliLink).mode & 0o111) !== 0).toBe(true);
     assertAbsentNoFollow(join(sb.box.bin, "claude"));
-    expect(readFileSync(join(sb.tools, "claude"), "utf8")).toBe(claudeStubBefore);
-    expect(readFileSync(settingsPath, "utf8")).toBe(settingsBefore);
-    expect(readFileSync(claudeJsonPath, "utf8")).toBe(claudeJsonBefore);
-    expect(readFileSync(skillPath, "utf8")).toBe(skillBefore);
+    expectUserFilesUntouched();
     assertAbsentNoFollow(join(claudeDir, "commands", "login.md"));
     expect(readdirSync(claudeDir).sort()).toEqual(["settings.json", "skills"]);
     expect(readdirSync(join(claudeDir, "skills")).sort()).toEqual(["my-custom-skill", "splice"]);
@@ -273,7 +237,9 @@ describe("Fresh-user E2E journeys", () => {
 
     // Door routing & gateway auth without CLAUDE_CONFIG_DIR override or setting-source restrictions.
     expect(captured.env.ANTHROPIC_BASE_URL).toBe(`http://127.0.0.1:${sb.controlPort}/door`);
-    expect(captured.env.ANTHROPIC_AUTH_TOKEN?.length ?? 0).toBeGreaterThan(10);
+    // Compared here, so that a failure prints neither key.
+    const terminalKey = readFileSync(join(sb.state, "terminal-key"), "utf8").trim();
+    expect(terminalKey !== "" && captured.env.ANTHROPIC_AUTH_TOKEN === terminalKey, "the session does not hold the terminal's key").toBe(true);
     expect(captured.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe("1");
     expect(captured.env.CLAUDE_CONFIG_DIR ?? "").toBe("");
     expect(captured.argv).toContain("-p");
@@ -295,11 +261,8 @@ describe("Fresh-user E2E journeys", () => {
     expect(overlayEnv?.ANTHROPIC_BASE_URL).toBe(`http://127.0.0.1:${sb.controlPort}/door`);
 
     // Launch itself performs zero mutation on user settings, .claude.json, personal skills, login.md, or default claude.
-    expect(readFileSync(settingsPath, "utf8")).toBe(settingsBefore);
-    expect(readFileSync(claudeJsonPath, "utf8")).toBe(claudeJsonBefore);
-    expect(readFileSync(skillPath, "utf8")).toBe(skillBefore);
+    expectUserFilesUntouched();
     assertAbsentNoFollow(join(claudeDir, "commands", "login.md"));
-    expect(readFileSync(join(sb.tools, "claude"), "utf8")).toBe(claudeStubBefore);
 
     // Interactive `splice upgrade --aftercare` prints the clear claude-splice summary too.
     const aftercare = await runQuiet([join(sb.box.bin, "splice"), "upgrade", "--aftercare"], {
@@ -321,16 +284,13 @@ describe("Fresh-user E2E journeys", () => {
     assertAbsentNoFollow(cliLink);
     assertAbsentNoFollow(join(sb.box.bin, "splice"));
     assertAbsentNoFollow(join(claudeDir, "skills", "splice"));
-    expect(readFileSync(settingsPath, "utf8")).toBe(settingsBefore);
-    expect(readFileSync(claudeJsonPath, "utf8")).toBe(claudeJsonBefore);
-    expect(readFileSync(skillPath, "utf8")).toBe(skillBefore);
-    expect(readFileSync(join(sb.tools, "claude"), "utf8")).toBe(claudeStubBefore);
+    expectUserFilesUntouched();
   }, 120_000);
 
   test("2. H5a: migrate a stale Desktop, change models, undo --replace-default byte-for-byte and refuse managed profiles", async () => {
     const sb = newSandbox();
     sb.installStubDesktopBinary();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     seedSeatd(sb);
     const chat = RIGS["openai-chat"]!;
     using upstream = Bun.serve({
@@ -556,7 +516,7 @@ context_window = 128000
     async () => {
       const sb = newSandbox();
       sb.installStubDesktopBinary();
-      sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+      sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
       sb.seedMinimalProviderTopology();
       seedSeatd(sb);
 
@@ -631,7 +591,7 @@ context_window = 128000
     const sbProvidersOnly = newSandbox();
     const captureProvidersOnly = join(sbProvidersOnly.box.dir, "legacy-providers-only-capture.json");
     writeCapturingClaudeStub(sbProvidersOnly, captureProvidersOnly);
-    sbProvidersOnly.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sbProvidersOnly.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
 
     const claudeDir = join(sbProvidersOnly.box.home, ".claude");
     mkdirSync(claudeDir, { recursive: true });
@@ -689,46 +649,24 @@ context_window = 128000
     const envProvidersOnly = sbProvidersOnly.env({ E2E_MOCK_KEY: "test-key-value" });
     await sbProvidersOnly.startDaemon();
 
-    const claudexRun = await runQuiet([claudexLink, "-p", "legacy codex"], {
-      cwd: sbProvidersOnly.box.work,
-      env: envProvidersOnly,
-    });
-    expect(claudexRun.code, claudexRun.text).toBe(0);
-    expect(claudexRun.text).toContain("claudex is deprecated; running via claude-splice");
-    expect(claudexRun.text).toContain("Switch to claude-splice");
-    const codexCaptured = JSON.parse(readFileSync(captureProvidersOnly, "utf8")) as {
-      env: Record<string, string | null>;
-    };
-    expect(codexCaptured.env.ANTHROPIC_BASE_URL).toBe(`http://127.0.0.1:${sbProvidersOnly.controlPort}/door`);
-    expect(codexCaptured.env.ANTHROPIC_MODEL).toContain("6-sol");
-    expect(codexCaptured.env.CLAUDE_CONFIG_DIR ?? "").toBe("");
-
-    rmSync(captureProvidersOnly, { force: true });
-    const grokRun = await runQuiet([grokLink, "-p", "legacy grok"], {
-      cwd: sbProvidersOnly.box.work,
-      env: envProvidersOnly,
-    });
-    expect(grokRun.code, grokRun.text).toBe(0);
-    expect(grokRun.text).toContain("claude-grok is deprecated; running via claude-splice");
-    const grokCaptured = JSON.parse(readFileSync(captureProvidersOnly, "utf8")) as {
-      env: Record<string, string | null>;
-    };
-    expect(grokCaptured.env.ANTHROPIC_BASE_URL).toBe(`http://127.0.0.1:${sbProvidersOnly.controlPort}/door`);
-    expect(grokCaptured.env.ANTHROPIC_MODEL).toContain("4.7");
-
-    rmSync(captureProvidersOnly, { force: true });
-    const fwRun = await runQuiet([fwLink, "-p", "legacy fireworks"], {
-      cwd: sbProvidersOnly.box.work,
-      env: envProvidersOnly,
-    });
-    expect(fwRun.code, fwRun.text).toBe(0);
-    expect(fwRun.text).toContain("claudefw is deprecated; running via claude-splice");
-    const fwCaptured = JSON.parse(readFileSync(captureProvidersOnly, "utf8")) as {
-      env: Record<string, string | null>;
-    };
-    expect(fwCaptured.env.ANTHROPIC_BASE_URL).toBe(`http://127.0.0.1:${sbProvidersOnly.controlPort}/door`);
-    expect(fwCaptured.env.ANTHROPIC_MODEL).toContain("claude-fireworks--");
-    expect(fwCaptured.env.ANTHROPIC_MODEL).toContain("v3p1-70b-instruct");
+    for (const { command, link, models } of [
+      { command: "claudex", link: claudexLink, models: ["6-sol"] },
+      { command: "claude-grok", link: grokLink, models: ["4.7"] },
+      { command: "claudefw", link: fwLink, models: ["claude-fireworks--", "v3p1-70b-instruct"] },
+    ]) {
+      rmSync(captureProvidersOnly, { force: true });
+      const run = await runQuiet([link, "-p", `legacy ${command}`], {
+        cwd: sbProvidersOnly.box.work,
+        env: envProvidersOnly,
+      });
+      expect(run.code, run.text).toBe(0);
+      expect(run.text).toContain(`${command} is deprecated; running via claude-splice`);
+      if (command === "claudex") expect(run.text).toContain("Switch to claude-splice");
+      const captured = JSON.parse(readFileSync(captureProvidersOnly, "utf8")) as { env: Record<string, string | null> };
+      expect(captured.env.ANTHROPIC_BASE_URL).toBe(`http://127.0.0.1:${sbProvidersOnly.controlPort}/door`);
+      for (const model of models) expect(captured.env.ANTHROPIC_MODEL).toContain(model);
+      if (command === "claudex") expect(captured.env.CLAUDE_CONFIG_DIR ?? "").toBe("");
+    }
     expect(readFileSync(settingsPath, "utf8")).toBe(settingsBefore);
 
     // Truly unknown command prints a plain actionable error via splice-launch-error 1 (no raw JSON blob).
@@ -747,7 +685,7 @@ context_window = 128000
     const sbWithHeads = newSandbox();
     const captureWithHeads = join(sbWithHeads.box.dir, "legacy-heads-capture.json");
     writeCapturingClaudeStub(sbWithHeads, captureWithHeads);
-    sbWithHeads.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sbWithHeads.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sbWithHeads.seedMultiHead064Topology();
 
     const envWithHeads = sbWithHeads.env({ E2E_MOCK_KEY: "test-key-value" });

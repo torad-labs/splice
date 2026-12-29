@@ -22,8 +22,8 @@ internal object OperatorTelemetrySecrets {
             tree.mapValues { (key, value) ->
                 val at = if (path.isEmpty()) key else "$path.$key"
                 when {
-                    key in SECRETS && findings == null -> JsonPrimitive(MASK)
-                    key in SECRETS -> restore(stored?.get(key), at, value, findings)
+                    key in SECRETS ->
+                        if (findings == null) JsonPrimitive(MASK) else restore(stored?.get(key), at, value, findings)
                     value is JsonObject -> map(value, stored?.get(key) as? JsonObject, at, findings)
                     else -> value
                 }
@@ -34,10 +34,10 @@ internal object OperatorTelemetrySecrets {
         saved: JsonElement?,
         path: String,
         value: JsonElement,
-        findings: MutableList<TopologyFinding>?,
+        findings: MutableList<TopologyFinding>,
     ): JsonElement {
         if (value != JsonPrimitive(MASK)) return value
-        if (saved == null) findings?.add(TopologyFinding(path, "masked value has no stored value; enter it explicitly"))
+        if (saved == null) findings += TopologyFinding(path, "masked value has no stored value; enter it explicitly")
         return saved ?: value
     }
 }

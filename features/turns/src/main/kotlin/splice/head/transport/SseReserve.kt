@@ -19,9 +19,10 @@ private val oneLine = Regex("\\s+")
 
 /** Whether one round is sent to SSE, and why. Taken once, inside the round's collection, and read after it ends.
  *  [replies] is the head's reader, which says whether a failure terminal is a policy refusal, read as [owner]'s. */
-internal class SseReserve(private val replies: Replies, private val owner: LoginOwner) {
+internal class SseReserve(private val replies: Replies, private val owner: LoginOwner) : AttemptEnd {
     var detail: String? = null
         private set
+    override val over: Boolean get() = detail != null
     var reasonCode: String? = null
         private set
 
@@ -56,15 +57,10 @@ internal class SseReserve(private val replies: Replies, private val owner: Login
         return true
     }
 
-    /** The client sink for a round that may be re-served: closing is the one write a translator makes on a flow
-     *  that ended with no terminal, and it must not reach a client whose turn SSE is about to serve. */
-    fun gate(inner: WireSink): WireSink = GatedSink(inner, this)
+    /** The client sink for a round that may be re-served. A translator writes on a flow that ended with no terminal:
+     *  it flushes what it held (a reasoning heading, a tool call) and closes its blocks. None of that may reach a
+     *  client whose turn SSE is about to serve, or the client sees it again in the SSE answer. */
+    fun gate(inner: WireSink): WireSink = EndGatedSink(inner, this)
 
     private fun oneLined(text: String): String = text.replace(oneLine, " ").take(FAILURE_DETAIL_MAX_CHARS)
-}
-
-private class GatedSink(private val inner: WireSink, private val reserve: SseReserve) : WireSink by inner {
-    override suspend fun closeAll() {
-        if (reserve.detail == null) inner.closeAll()
-    }
 }

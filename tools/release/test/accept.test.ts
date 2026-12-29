@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layout } from "../../gate/src/lib/repo.ts";
 import { seatdFixture } from "./seatd-fixture.ts";
+import { zipBytes } from "./zip-fixture.ts";
 import { stagedJourneyJar } from "../src/commands/accept.ts";
 import { hash } from "../../gate/src/ci/files.ts";
 
@@ -95,43 +96,15 @@ function accept(dist: string, options: { javaDir?: string; argv?: readonly strin
 
 /** Stored ZIP records keep the packaged-jar tests independent of java/jar and of any real build. */
 function packagedBundle(dist: string, packagedLicense?: string): void {
-  const entries = ["LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.txt", "PROVENANCE.md", "bom.cdx.json", "dependency-licenses.json"]
+  const members = ["LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.txt", "PROVENANCE.md", "bom.cdx.json", "dependency-licenses.json"]
     .map((name) => ({
       name: "META-INF/" + name,
       body: name === "LICENSE" && packagedLicense !== undefined
         ? Buffer.from(packagedLicense)
         : readFileSync(join(dist, name)),
+      deflate: false,
     }));
-  const local: Buffer[] = [];
-  const central: Buffer[] = [];
-  let offset = 0;
-  for (const entry of entries) {
-    const name = Buffer.from(entry.name);
-    const header = Buffer.alloc(30);
-    header.writeUInt32LE(0x04034b50, 0);
-    header.writeUInt16LE(20, 4);
-    header.writeUInt32LE(entry.body.length, 18);
-    header.writeUInt32LE(entry.body.length, 22);
-    header.writeUInt16LE(name.length, 26);
-    local.push(header, name, entry.body);
-    const record = Buffer.alloc(46);
-    record.writeUInt32LE(0x02014b50, 0);
-    record.writeUInt16LE(20, 6);
-    record.writeUInt32LE(entry.body.length, 20);
-    record.writeUInt32LE(entry.body.length, 24);
-    record.writeUInt16LE(name.length, 28);
-    record.writeUInt32LE(offset, 42);
-    central.push(record, name);
-    offset += header.length + name.length + entry.body.length;
-  }
-  const directory = Buffer.concat(central);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(directory.length, 12);
-  end.writeUInt32LE(offset, 16);
-  writeFileSync(join(dist, "splice.jar"), Buffer.concat([...local, directory, end]));
+  writeFileSync(join(dist, "splice.jar"), zipBytes(members));
   writeFileSync(join(dist, "sha256sums.txt"), ASSETS.map((asset) =>
     createHash("sha256").update(readFileSync(join(dist, asset))).digest("hex") + "  " + asset + "\n").join(""));
 }

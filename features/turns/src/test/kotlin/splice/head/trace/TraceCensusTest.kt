@@ -9,22 +9,6 @@ package splice.head.trace
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.perf.PerfSnapshot
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
-import splice.core.turn.TurnScope
-import splice.core.util.WallClock
-import splice.head.syntheticWireRequest
-import splice.head.wire.ClientInbound
-import splice.head.wire.TraceStore
-import splice.head.wire.TurnIdMint
-import splice.head.wire.TurnTrace
-import splice.storage.ActivityDays
-import splice.storage.io.AsyncFileIo
-import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireResponse
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -50,62 +34,7 @@ private const val BACKSLASH = '\\'
 // an attempt's request gained bodyChars and bodySha256 (Nov 10): the records it digests carry two more fields each.
 private const val TODAY_ALL = "7238ccaa53525441e1424535765639a421dd00130f65e5613bff98c48ff6f77d"
 class TraceCensusTest {
-    private var now = DAY_ONE
-    private val ids = ArrayDeque<String>()
     private val rows = TraceRows(heap = splice.head.syntheticHeapBudget())
-
-    private fun traceStore(dir: Path) = splice.head.syntheticTraceStore(
-        ActivityDays(dir, HEAD, 30, WallClock { now }, true),
-        HEAD,
-        maxBodyChars = 1 shl 20,
-        now = WallClock { now },
-        ids = TurnIdMint { ids.removeFirst() },
-    )
-
-    private fun meta() = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "medium",
-            summary = null,
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = "claude-openrouter--m1",
-            upstreamModel = "m1",
-            clientMaxTokens = 8000,
-        ),
-        scope = TurnScope(sessionId = "alpha-session"),
-    )
-
-    private fun TraceStore.turn(id: String): TurnTrace {
-        ids += id
-        return begin(meta(), ClientInbound("POST", "/v1/messages", emptyMap(), """{"turn":"$id"}"""))
-    }
-
-    /** One upstream send of this turn, a second after the last record, its body a few kilobytes. */
-    private fun TurnTrace.send(n: Int = 1) {
-        now += SECOND
-        val body = """{"input":"${"x".repeat(BODY_CHARS)}"}"""
-        val url = "https://openrouter.ai/api/v1"
-        attempted(
-            WireAttempt(n, syntheticWireRequest(url, body), WireResponse(200, emptyMap(), null), null, 40),
-        )
-    }
-
-    private fun TurnTrace.end() {
-        now += SECOND
-        finish("ok", PerfSnapshot(mapOf("total" to 120L), emptyMap()))
-    }
-
-    private fun TraceStore.done(id: String, sends: Int = 1) {
-        val trace = turn(id)
-        (1..sends).forEach { trace.send(it) }
-        trace.end()
-    }
-
-    private fun drained() = assertEquals(true, AsyncFileIo.drain(), "the file lane drained")
 
     private fun dayOne(dir: Path): Path = dir.resolve("$HEAD-2026-09-18.jsonl")
 
@@ -129,15 +58,13 @@ class TraceCensusTest {
      *  the two reads could part on, then day two: a rolled half whose one record has no newline, and a live
      *  file ending in a torn tail not healed yet. */
     private fun store(dir: Path): Path {
-        now = DAY_ONE
-        ids.clear()
-        val store = traceStore(dir)
+        val store = TraceTurnWriter(dir, sent = """{"input":"${"x".repeat(BODY_CHARS)}"}""")
         store.done("t1")
         store.done("t2", sends = 2)
         store.turn("t3").send()
         store.done("t4")
         store.done("t5")
-        drained()
+        store.drained()
         val lines = Files.readAllLines(dayOne(dir))
         rewrite(dir, keep = lines.filterNot { "\"turn\":\"t5\"" in it }, appended = parting(lines))
         dayTwo(dir)

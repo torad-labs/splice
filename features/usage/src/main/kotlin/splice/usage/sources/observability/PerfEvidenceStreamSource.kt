@@ -7,7 +7,6 @@ import splice.core.util.MonoClock
 import splice.core.util.WallClock
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.PerfWorkBudget
-import splice.usage.perf.history.PerfEvidenceCoverageProof
 import splice.usage.perf.history.PerfEvidenceCoverageSource
 import splice.usage.perf.history.PerfEvidenceQuery
 import splice.usage.perf.history.PerfEvidenceReceipt
@@ -25,9 +24,10 @@ internal class PerfEvidenceStreamSource(
     private val directory: Path,
     private val clock: WallClock,
     private val sinks: PerfEvidenceSinkSource?,
-    private val coverage: PerfEvidenceCoverageSource,
+    coverage: PerfEvidenceCoverageSource,
     private val costs: PerfSourceCosts,
 ) {
+    private val proofs = PerfEvidenceProofs(coverage, "perf_evidence_stream")
     private val inventory = PerfEvidenceInventory(directory)
     private val files = PerfCursorFiles(directory.resolveSibling("${directory.fileName}-cursors"))
 
@@ -43,7 +43,7 @@ internal class PerfEvidenceStreamSource(
         costs.begin(true)
         return try {
             val settled = AsyncFileIo.awaitDirectory(directory)
-            val read = proof(query)
+            val read = proofs.read(query)
             val segments = PerfEvidencePopulation(query, inventory, read.proof)
             population = segments
             val scanned = PerfEvidenceStreamScan(query, segments, consumer)
@@ -64,17 +64,6 @@ internal class PerfEvidenceStreamSource(
                 (MonoClock.nowMs() - started).coerceAtLeast(0L),
             )
         }
-    }
-
-    private fun proof(query: PerfEvidenceQuery): StreamProofRead = try {
-        val proof = coverage.proof(query)
-        StreamProofRead(proof, if (proof == null) "evidence_coverage_unknown" else null)
-    } catch (failure: IOException) {
-        HandledFailures.record("perf_evidence_stream.read_proof_io", failure)
-        StreamProofRead(null, "evidence_proof_read_error")
-    } catch (failure: IllegalArgumentException) {
-        HandledFailures.record("perf_evidence_stream.read_proof_malformed", failure)
-        StreamProofRead(null, "evidence_proof_malformed")
     }
 
     private fun scan(population: PerfEvidencePopulation, scan: PerfEvidenceStreamScan) {
@@ -128,25 +117,15 @@ internal class PerfEvidenceStreamSource(
         population: PerfEvidencePopulation,
         scan: PerfEvidenceStreamScan,
     ): PerfEvidenceReceipt {
-        val proof = population.proof
         val statuses = sinks?.statuses().orEmpty()
-        if (proof == null && statuses.any { it.failed + it.dropped + it.pending > 0 }) {
-            scan.issue("evidence_sink_loss_or_pending")
-        }
-        val observed = if (scan.issues.isEmpty()) population.observedMs else 0L
-        val issues = population.issues() + scan.issues
-        val coverage = PerfCoverage(query.fromMs, query.untilMs, observed, issues.distinct(), statuses)
-        if (PerfHistorySize.coverage(
-                coverage,
-            ) > EVIDENCE_COVERAGE_BYTES
-        ) {
-            return unavailable(query, "evidence_metadata_limit")
-        }
+        if (population.lossUnplaced(statuses)) scan.issue("evidence_sink_loss_or_pending")
+        val coverage = population.coverage(scan.issues, statuses)
+            ?: return unavailable(query, "evidence_metadata_limit")
         return PerfEvidenceReceipt(
             coverage,
-            proof?.asOfMs ?: clock(),
-            proof != null && issues.isEmpty(),
-            if (proof == null) "unknown" else "committed_observations_as_of",
+            population.proof?.asOfMs ?: clock(),
+            population.proof != null && coverage.issues.isEmpty(),
+            population.coverageBasis,
         )
     }
 
@@ -159,8 +138,6 @@ internal class PerfEvidenceStreamSource(
         )
     }
 }
-
-private data class StreamProofRead(val proof: PerfEvidenceCoverageProof?, val issue: String?)
 
 // Reserve 3 MiB for proof validation and streaming decode without retaining the complete observation history.
 private const val EVIDENCE_STREAM_RESERVE_BYTES = 3L * 1_024 * 1_024

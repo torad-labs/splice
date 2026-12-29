@@ -13,7 +13,7 @@ internal data class EndedPane(
     val closing: String,
 )
 
-internal object UnregisteredPane {
+internal class UnregisteredPane {
     /** Closes [pane], opened under [session], and forgets it. */
     fun end(driving: SessionDriver, session: String, pane: SessionPane): EndedPane {
         val screen = Cancellables.runCatchingCleanup { driving.terminal.screen(pane) }

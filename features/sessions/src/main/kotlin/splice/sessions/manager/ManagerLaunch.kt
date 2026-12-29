@@ -38,6 +38,9 @@ internal class ManagerLaunch(private val ports: ManagerDrive, private val lookup
     /** How a screen is read for a question asked before the session registers: the drive's own reading. */
     private val choices = ScreenChoices()
 
+    /** How a start that never registered ends. */
+    private val unregistered = UnregisteredPane()
+
     /** Opens [argv] in [folder] with its pane remembered under [session], and waits for it. */
     suspend fun open(driving: SessionDriver, session: String, argv: List<String>, folder: Path): ManagerUp =
         Cancellables.runCatchingCleanup { driving.terminal.open(session, argv, folder.toString()) }.fold(
@@ -80,7 +83,7 @@ internal class ManagerLaunch(private val ports: ManagerDrive, private val lookup
 
     /** The refusal, with the bottom of the screen because the reason is usually on it; the pane is closed. */
     private fun didNotComeUp(driving: SessionDriver, session: String, pane: SessionPane): JsonReply {
-        val ended = UnregisteredPane.end(driving, session, pane)
+        val ended = unregistered.end(driving, session, pane)
         val said = "the manager did not start: Claude Code had not registered after ${ARRIVAL_SECONDS}s"
         return JsonReply(
             HttpStatusCode.Conflict,

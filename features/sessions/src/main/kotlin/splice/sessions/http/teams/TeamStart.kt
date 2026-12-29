@@ -93,6 +93,9 @@ public class TeamStart(
     /** How a screen is read for a question asked before the session registers: the drive's own reading. */
     private val choices = ScreenChoices()
 
+    /** How a start that never registered ends. */
+    private val unregistered = UnregisteredPane()
+
     /** The slots a start is under way for, by team id and slot id (the header's ONE START AT A TIME PER SLOT). */
     private val starting: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
 
@@ -248,7 +251,7 @@ public class TeamStart(
         session: String,
         pane: SessionPane,
     ): JsonReply {
-        val ended = UnregisteredPane.end(driving, session, pane)
+        val ended = unregistered.end(driving, session, pane)
         giveBack(store, member, session)
         val said = "${member.slot.id} did not start: Claude Code had not registered after ${ARRIVAL_SECONDS}s"
         return JsonReply(

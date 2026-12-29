@@ -11,14 +11,17 @@
 package splice.lifecycle.restart
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import splice.core.terminal.TerminalOutput
+import splice.core.util.Cancellables
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
+import splice.core.util.SafeFailureText
 import splice.lifecycle.upgrade.CompactionSlot
 import splice.lifecycle.upgrade.CompactionWait
 import splice.lifecycle.upgrade.CompactionWaitMode
@@ -53,7 +56,7 @@ public sealed class RestartPhase {
 public class RestartAfterCompactions(
     compactions: CompactionsInFlight,
     private val scope: CoroutineScope,
-    log: LogSink,
+    private val log: LogSink,
     pollMs: Long = INFLIGHT_POLL_MS,
 ) {
     private val wait = CompactionWait(
@@ -80,20 +83,26 @@ public class RestartAfterCompactions(
         shutdown: ShutdownDaemon,
         waitAll: Boolean = false,
         handsOver: Boolean = false,
-    ): RestartPhase = synchronized(lock) {
-        val waiting = pending
-        if (waiting != null && !now) return RestartPhase.Waiting(wait.waiting(pendingMode))
-        waiting?.cancel()
-        pending = null
-        val mode = if (handsOver && !waitAll) CompactionWaitMode.STOPS_WHOLE_ONLY else CompactionWaitMode.ALL_REQUESTED
-        val compactions = if (now) emptyList() else wait.waiting(mode)
-        if (compactions.isEmpty()) {
-            drained = true
-            return RestartPhase.Draining
+    ): RestartPhase {
+        val (phase, started) = synchronized(lock) {
+            val waiting = pending
+            if (waiting != null && !now) return RestartPhase.Waiting(wait.waiting(pendingMode))
+            waiting?.cancel()
+            pending = null
+            val mode =
+                if (handsOver && !waitAll) CompactionWaitMode.STOPS_WHOLE_ONLY else CompactionWaitMode.ALL_REQUESTED
+            val compactions = if (now) emptyList() else wait.waiting(mode)
+            if (compactions.isEmpty()) {
+                drained = true
+                return RestartPhase.Draining
+            }
+            pendingMode = mode
+            pending = scope.launch(start = CoroutineStart.LAZY) { drainAfterWait(shutdown, mode) }
+            RestartPhase.Waiting(compactions) to pending
         }
-        pendingMode = mode
-        pending = scope.launch { drainAfterWait(shutdown, mode) }
-        RestartPhase.Waiting(compactions)
+        // Started once it is recorded: a wait that ends at once has to find itself pending to drain.
+        started?.start()
+        return phase
     }
 
     public fun phase(): RestartPhase = synchronized(lock) {
@@ -107,8 +116,16 @@ public class RestartAfterCompactions(
     // A cancelled wait (a `now` that drained already) ends in the interrupt and never drains again;
     // the check under the lock covers a `now` that lands between the wait's end and this drain.
     private suspend fun drainAfterWait(shutdown: ShutdownDaemon, mode: CompactionWaitMode) {
-        runInterruptible { wait.await(mode) }
+        val waited = Cancellables.runCatchingCancellable { runInterruptible { wait.await(mode) } }
         val mine = currentCoroutineContext().job
+        waited.exceptionOrNull()?.let { failure ->
+            synchronized(lock) { if (pending === mine) pending = null }
+            log(
+                "[control] restart: the wait for compactions failed " +
+                    "(${LogSafe.str(SafeFailureText.render(failure))}); restart again, or with now=1\n",
+            )
+            return
+        }
         val still = synchronized(lock) {
             (pending === mine).also { current ->
                 if (current) {

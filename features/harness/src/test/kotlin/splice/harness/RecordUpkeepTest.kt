@@ -24,6 +24,7 @@ import splice.upstream.LifecycleScope
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
@@ -63,6 +64,24 @@ class RecordUpkeepTest(@param:TempDir private val tmp: Path) {
 
             assertEquals(1, rig.asked.count { it.session == "old" }, "the session was seen before")
         }
+
+    @Test
+    fun `an old record that cannot be read is left as it is, and its first turn does not come again`() = runBlocking {
+        val brief = rig.capability("brief")
+        rig.send(rig.head(listOf(brief)), Turn("old", opening("Fix the bug")))
+        val record = files().single()
+        val kept = Files.readString(record)
+        aged()
+        Files.setPosixFilePermissions(record, PosixFilePermissions.fromString("-w-------"))
+
+        val head = rig.head(listOf(brief))
+        rig.send(head, Turn("new", opening("Add a flag")))
+        rig.awaitUntil("the cleaning tried the record") { rig.logs.any { "record could not be read" in it } }
+        rig.send(head, Turn("new", later("Add a flag", "go on")))
+        Files.setPosixFilePermissions(record, PosixFilePermissions.fromString("rw-------"))
+
+        assertEquals(kept, Files.readString(record))
+    }
 
     @Test
     fun `a record is dated by its last use, so a session still going keeps what was placed`() = runBlocking {

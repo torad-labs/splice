@@ -1,7 +1,7 @@
 // Automatic MCP harness synchronization in the daemon lifecycle: runs once at daemon startup and
 // watches `~/.claude.json` (plus Splice's registry and registered services) for changes with a
-// debounced stat/mtime loop. Strictly opt-in: only harnesses already recorded in `McpUserRegistry`
-// are synced; unconnected harnesses (including `agy` when not opted in) are never touched.
+// debounced stat/mtime loop. It syncs the harnesses recorded in `McpUserRegistry`, and an installed `agy` that is not
+// recorded where Claude Desktop runs on splice or agy's file already has an entry of splice's (AgyAutoSyncEligibility).
 // Shares the control plane's harness sync mutex so in-daemon manual syncs and auto-syncs serialize.
 package splice.setup.mcp.sync
 

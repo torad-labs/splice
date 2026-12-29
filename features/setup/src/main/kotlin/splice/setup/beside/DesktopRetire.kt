@@ -21,7 +21,6 @@ import splice.desktop.setup.DesktopAppMode
 import splice.desktop.setup.DesktopPrograms
 import splice.sessions.command.hook.StreamDevice
 import splice.sessions.command.hook.StreamTerminal
-import splice.setup.capability.AFTER_CHANGE
 import splice.setup.desktop.ManagedSettingsInstaller
 import splice.setup.desktop.ManagedUninstallResult
 import splice.setup.desktop.SudoRunner
@@ -70,7 +69,7 @@ public class DesktopRetire(
     private fun reportManagedRevert(result: ManagedUninstallResult) {
         when (result) {
             ManagedUninstallResult.NotInstalled -> Unit
-            is ManagedUninstallResult.Uninstalled -> reportUninstalled(result)
+            is ManagedUninstallResult.Uninstalled -> result.said().forEach(output::line)
             is ManagedUninstallResult.ManualRequired -> reportRevertCommands(
                 "splice: managed settings at ${result.file} still name Splice's wrapper (${result.reason}).",
                 result.commands,
@@ -80,19 +79,6 @@ public class DesktopRetire(
                 result.commands,
             )
         }
-    }
-
-    private fun reportUninstalled(result: ManagedUninstallResult.Uninstalled) {
-        val how = if (result.usedSudo) "using sudo" else "directly"
-        val kind = if (result.dropIn) "drop-in " else ""
-        val verb = when {
-            result.removedFile -> "removed"
-            result.restoredPrior -> "restored previous"
-            else -> "stripped Splice keys from"
-        }
-        output.line("splice: $verb managed settings ${kind}at ${result.file} ($how).")
-        result.backup?.let { output.line("splice: backed up previous managed settings to $it.") }
-        output.line("splice: $AFTER_CHANGE.")
     }
 
     private fun reportRevertCommands(headline: String, commands: List<String>) {

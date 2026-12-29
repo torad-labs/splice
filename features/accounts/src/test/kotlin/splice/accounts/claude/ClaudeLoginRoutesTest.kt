@@ -85,6 +85,10 @@ class ClaudeLoginRoutesTest {
             // the page draws the field for the code from this, on every card that shows the link
             assertTrue(polled.bodyAsText().contains("\"paste_code\":true"), polled.bodyAsText())
             assertEquals(HttpStatusCode.NotFound, client.get("/api/auth/other/login/native-id").status)
+            for (invalid in listOf("""{"code":true}""", """{"code":7}""", "{}")) {
+                val refused = client.post("/api/auth/claude-splice/login/native-id/code") { setBody(invalid) }
+                assertEquals(HttpStatusCode.BadRequest, refused.status, invalid)
+            }
             val code = client.post("/api/auth/claude-splice/login/native-id/code") {
                 setBody("""{"code":"synthetic-code"}""")
             }

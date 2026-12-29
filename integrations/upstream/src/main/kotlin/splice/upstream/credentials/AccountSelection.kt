@@ -60,16 +60,6 @@ public fun interface AccountQuotaSource {
     public fun onRead(listener: Runnable): Unit = Unit
 }
 
-// V4-101: AccountNow IS GONE. This module names [splice.core.util.WallClock] directly — the same role
-// the alias stood for: a reading of calendar time in epoch milliseconds, used to compare provider
-// reset timestamps without a process-global clock in policy code.
-//
-// V4-122 reconciled the second declaration onto the core one and kept a typealias so every call site
-// (SAM conversion included) compiled unchanged. That was the right intermediate and the wrong
-// destination: an alias is still a second spelling of one role, and this row exists to leave one
-// name. The registry note that marked this pair DELIBERATELY ABSENT was correct, and it is discharged
-// by the merge rather than by prose about it.
-
 /** One OAuth identity in a head-local pool. Secrets remain behind [auth]. */
 public data class PoolAccount(
     public val label: String,
@@ -130,6 +120,8 @@ public data class PoolAccount(
         if (ended.isNotEmpty()) onEarlyReset?.heard(label, ended)
     }
 
+    /** [at] and [now] are wall time, the base a credential's hold and a provider's reset are told in. The delays
+     *  [cooldown] holds run on elapsed time. */
     internal fun acquireCredential(at: Long, now: WallClock): Lease? =
         credentialEligibility.acquire(at, now)
 

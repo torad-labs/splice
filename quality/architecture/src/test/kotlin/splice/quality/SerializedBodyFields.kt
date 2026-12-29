@@ -1,27 +1,27 @@
 package splice.quality
 
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+
 /** Explicit wire keys on properties, separate from the settings a config constructor accepts. */
 internal object SerializedBodyFields {
-    private val declaration = Regex(
-        """^@SerialName\(\s*"([^"]+)"\s*\)\s+(?:(?:public|internal|private|protected)\s+)?""" +
-            """(?:val|var)\s+(\w+)\s*:\s*([^=\n]+?)\s*=""",
-    )
-
     data class Field(val key: String, val property: String, val type: String)
 
+    /** The @SerialName properties in the body of the class whose primary constructor is [constructor], whatever stands
+     *  between the two: a supertype list, a comment, or nothing. A class with no body has none. */
     fun after(source: String, constructor: KotlinText.Span): List<Field> {
-        val body = bodyAfter(source, constructor.closerAt + 1) ?: return emptyList()
-        val members = KotlinText.splitTopLevel(body, separator = '\n').map(String::trim).filter(String::isNotEmpty)
-        return members.mapIndexedNotNull { index, member ->
-            val match = declaration.find("$member ${members.getOrNull(index + 1).orEmpty()}")
-            match?.let { Field(it.groupValues[1], it.groupValues[2], it.groupValues[3]) }
+        val closer = KotlinPsi.psi.createFile(source).findElementAt(constructor.closerAt)
+        val properties = PsiTreeUtil.getParentOfType(closer, KtClass::class.java)?.body?.properties.orEmpty()
+        return properties.mapNotNull { property ->
+            serialName(property)?.let { Field(it, property.name.orEmpty(), property.typeReference?.text.orEmpty()) }
         }
     }
 
-    private fun bodyAfter(source: String, after: Int): String? {
-        val open = (after until source.length).firstOrNull { !source[it].isWhitespace() } ?: return null
-        if (source[open] != '{') return null
-        return KotlinText.balancedSpan(source, open, '{', '}')
-            ?.let { source.substring(it.bodyStart, it.closerAt) }
+    private fun serialName(property: KtProperty): String? {
+        val annotation = property.annotationEntries.firstOrNull { it.shortName?.asString() == "SerialName" }
+        val key = annotation?.valueArguments?.single()?.getArgumentExpression() as? KtStringTemplateExpression
+        return key?.entries?.joinToString("") { it.text }
     }
 }

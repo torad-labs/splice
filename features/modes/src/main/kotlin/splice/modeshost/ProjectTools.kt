@@ -81,6 +81,7 @@ public class ProjectTools(
         return try {
             port.once(call.tool, call.input, session)
         } catch (refused: ModRefusal) {
+            // SAFE-RENDER-EXEMPT[2026-12-29]: a ModRefusal holds splice's own words, written to be shown.
             AgentToolAnswer(refused.message.orEmpty(), true)
         }
     }
@@ -175,6 +176,7 @@ public class ProjectTools(
                 log("[mods] ${SafeFailureText.render(gone)}; $tool waits for the copy that takes its place\n")
                 again(tool, input, session)
             } catch (refused: ModRefusal) {
+                // SAFE-RENDER-EXEMPT[2026-12-29]: a ModRefusal holds splice's own words, written to be shown.
                 AgentToolAnswer(refused.message.orEmpty(), true)
             }
         }

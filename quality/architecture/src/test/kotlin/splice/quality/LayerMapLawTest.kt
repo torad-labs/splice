@@ -6,8 +6,10 @@
 package splice.quality
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /** The architectural role of a Gradle module, by the key the map files it under. */
@@ -119,12 +121,15 @@ internal fun packageOwners(files: List<ScannedFile>): Pair<Map<String, Layer>, L
 internal fun unreadModules(withSources: List<String>, files: List<ScannedFile>): List<String> =
     withSources.filter { module -> files.none { it.module == module } }
 
-/** Every import that reaches a layer the importing file's layer may not reach. */
+/** Every import that reaches a layer the importing file's layer may not reach, or one of ours that no layer owns. */
 internal fun importBreaches(files: List<ScannedFile>, owners: Map<String, Layer>): List<String> =
     files.flatMap { file ->
         file.imports.mapNotNull { import ->
             val owner = ownerOf(import, owners)
             when {
+                owner == null && import.startsWith(OWN_PACKAGES) ->
+                    "${file.module}/${file.name} (${file.layer.key}) imports $import, whose package no scanned " +
+                        "module declares — its layer is unknown, so the import cannot be graded"
                 owner == null || owner in mayImport(file.layer) -> null
                 else -> {
                     val allowed = mayImport(file.layer).map { it.key }.sorted()
@@ -135,9 +140,17 @@ internal fun importBreaches(files: List<ScannedFile>, owners: Map<String, Layer>
         }
     }
 
+/** The files under [tree], a directory of [map]'s, that declare a `main` function, one entry for each. */
+internal fun processEntries(map: ProjectMap, tree: File): List<String> =
+    LawScopes.of(map, tree).files.flatMap { file ->
+        file.functions(includeNested = true, includeLocal = true)
+            .filter { it.name == "main" }
+            .map { File(file.path).canonicalFile.relativeTo(map.root.canonicalFile).invariantSeparatorsPath }
+    }
+
+private const val OWN_PACKAGES = "splice."
 private const val LAYER_MAP_RESOURCE = "/layer-map.toml"
 private const val COMPOSITION_MODULE = ":app"
-private const val PROCESS_ENTRY = "fun main("
 
 class LayerMapLawTest {
 
@@ -173,16 +186,22 @@ class LayerMapLawTest {
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
-    fun `the composition root is one file, and it is the only process entry in app`() {
+    fun `the composition root is one file, and it is the only process entry in app`(@TempDir temp: File) {
         val root = File(map.root, layerMap.compositionRootFile)
         assertTrue(root.isFile) { "composition root ${layerMap.compositionRootFile} does not exist" }
-        val entries = map.mainSources(COMPOSITION_MODULE).walk()
-            .filter { it.isFile && it.extension == "kt" && PROCESS_ENTRY in it.readText() }
-            .map { it.relativeTo(map.root).invariantSeparatorsPath }
-            .toList()
+        val entries = processEntries(map, map.mainSources(COMPOSITION_MODULE))
         assertEquals(listOf(layerMap.compositionRootFile), entries) {
             "the process entry in $COMPOSITION_MODULE must be exactly the composition root; found $entries"
         }
+
+        // Every declaration counts, however it is spaced, and a comment that names one does not.
+        val synthetic = ProjectMap.parse(temp, ":app=app", setOf("build"))
+        val tree = synthetic.mainSources(COMPOSITION_MODULE)
+        check(tree.mkdirs()) { "the fixture module directory was not created" }
+        File(tree, "Main.kt").writeText("fun main() {}\n\nfun main (args: Array<String>) {}\n")
+        File(tree, "Notes.kt").writeText("// fun main( is declared in Main.kt\nval notes = 1\n")
+        val declared = processEntries(synthetic, tree)
+        assertEquals(listOf("Main.kt", "Main.kt"), declared.map { it.substringAfterLast('/') })
     }
 
     @Test
@@ -247,6 +266,11 @@ class LayerMapLawTest {
             file(":quality-architecture", Layer.TOOLING, "splice.firchecks.sub", "splice.firchecks.Registrar"),
         )
         assertEquals(emptyList<String>(), importBreaches(allowed, owners))
+
+        // A package of ours that no scanned module declares has no layer; anyone else's is not ours to grade.
+        val unowned = file(":core", Layer.DOMAIN, "splice.core", "splice.unmapped.Generated", "kotlinx.coroutines.Job")
+        assertHit(importBreaches(listOf(unowned), owners), "splice.unmapped.Generated") { "it must fail by name" }
+        assertEquals(1, importBreaches(listOf(unowned), owners).size)
     }
 
     @Test
@@ -267,25 +291,72 @@ class LayerMapLawTest {
     }
 
     @Test
-    fun `a package declared in two layers is a breach`() {
+    fun `a package belongs to one layer, and an import to its longest declared package prefix`() {
         val files = listOf(
             ScannedFile(":core", Layer.DOMAIN, "A.kt", "splice.shared", emptyList()),
             ScannedFile(":integrations-x", Layer.ADAPTER, "B.kt", "splice.shared", emptyList()),
         )
         val (_, problems) = packageOwners(files)
         assertEquals(1, problems.size) { "expected one split package, got $problems" }
-    }
 
-    @Test
-    fun `the owner of an import is the longest declared package prefix`() {
         val owners = mapOf(
-            "splice.core" to Layer.DOMAIN,
+            "splice.core" to Layer.FEATURE,
             "splice.core.util" to Layer.DOMAIN,
             "splice.up" to Layer.ADAPTER,
         )
         assertEquals(Layer.DOMAIN, ownerOf("splice.core.util.Json", owners))
+        assertEquals(Layer.FEATURE, ownerOf("splice.core.Clock", owners))
         assertEquals(Layer.ADAPTER, ownerOf("splice.up.Client", owners))
         assertEquals(null, ownerOf("kotlinx.coroutines.Job", owners))
+    }
+
+    // MiniToml reads this map and the role registry: what it cannot read whole it refuses, so no entry is lost silently.
+    @Test
+    fun `a declaration file that cannot be read whole is refused, and a whole one keeps every value`() {
+        val whole = MiniToml.parse(
+            """
+            [x]
+            flag = true # on
+            list = [ # first
+                "a # b", # a comment, with a comma
+                false,
+            ]
+            empty = []
+            text = "\u00e9\U0001F600" # escapes
+            [[group]]
+            names = ["one"] # tail
+            [[group]]
+            names = ["two"]
+            """.trimIndent(),
+        )
+        val table = whole.tables.getValue("x")
+        assertEquals(true, table.flag("flag"))
+        assertEquals(
+            MiniToml.Items(listOf(MiniToml.Text("a # b"), MiniToml.Flag(false))),
+            table.keys["list"],
+        )
+        assertEquals(emptyList<String>(), table.strings("empty"))
+        assertEquals("\u00e9\uD83D\uDE00", table.text("text"))
+        assertEquals(listOf("one", "two"), whole.array("group").flatMap { it.strings("names").orEmpty() })
+
+        val triple = "\"\"\""
+        listOf(
+            "k = true",
+            "[x]\nk = true\nk = false",
+            "[x]\nk = true\n[y]\n[x]",
+            "[[x]]\n[x]",
+            "[x]\nk = truejunk",
+            "[x]\nk = [\"a\"] junk",
+            "[x]\nk = [\n\"a\"\n] junk",
+            "[x]\nk = $triple a$triple junk",
+            "[x]\nk = $triple a\nb$triple junk",
+            "[x]\nk = [true,,false]",
+            "[x]\nk = [,]",
+            "[x]\nk = \"\\u41\"",
+            "[x]\nk = \"\\u+041\"",
+            "[x]\nk = \"\\uD800\"",
+            "[x]\nk = \"\\U00110000\"",
+        ).forEach { text -> assertThrows(MiniToml.ParseError::class.java, { MiniToml.parse(text) }, text) }
     }
 
     @Test

@@ -18,10 +18,10 @@ private const val JOURNAL_SEGMENT_BYTES = 8 * 1024 * 1024
 
 // why: a line end is looked for past a segment's bytes only under a line longer than one; 64 KiB at a time reads it
 // without holding the line.
-private const val SCAN_BYTES = 64 * 1024
+private const val JOURNAL_SCAN_BYTES = 64 * 1024
 
 // The byte a line ends with, `\n`.
-private const val LINE_END: Byte = 10
+private const val JOURNAL_LINE_END: Byte = 10
 
 /** Where the segment whose bytes hash to [hash] is stored. */
 internal data class SegmentKey(val hash: String) {
@@ -115,7 +115,7 @@ private class JournalFile(private val file: Path) {
     fun next(): JournalCut {
         if (Files.size(file) - end < JOURNAL_SEGMENT_BYTES) return JournalCut.NotYet
         val window = read(JOURNAL_SEGMENT_BYTES)
-        val whole = window.lastIndexOf(LINE_END) + 1
+        val whole = window.lastIndexOf(JOURNAL_LINE_END) + 1
         if (whole > 0) return JournalCut.Segment(window.copyOf(whole))
         val lineEnd = lineEndFrom(end + window.size) ?: return JournalCut.Unended
         return JournalCut.Segment(read(Math.toIntExact(lineEnd + 1 - end)))
@@ -124,12 +124,12 @@ private class JournalFile(private val file: Path) {
     /** Where the first line end at or after [from] is, or null when the file has none there. */
     private fun lineEndFrom(from: Long): Long? = FileChannel.open(file, READ).use { channel ->
         channel.position(from)
-        val bytes = ByteBuffer.allocate(SCAN_BYTES)
+        val bytes = ByteBuffer.allocate(JOURNAL_SCAN_BYTES)
         var at = from
         var lineEnd: Long? = null
         while (lineEnd == null && channel.read(bytes) >= 0) {
             bytes.flip()
-            lineEnd = (0 until bytes.limit()).firstOrNull { bytes.get(it) == LINE_END }?.let { at + it }
+            lineEnd = (0 until bytes.limit()).firstOrNull { bytes.get(it) == JOURNAL_LINE_END }?.let { at + it }
             at += bytes.limit()
             bytes.clear()
         }

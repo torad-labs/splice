@@ -127,7 +127,7 @@ public class ProjectCoordinator internal constructor(
     }
 
     private fun transition(binding: ProjectBinding, worker: HelperThread, phase: String): HelperStatus {
-        val at = if (phase == "waking") worker.wakes.last() else binding.renewAt - RENEW_AFTER_MS
+        val at = if (phase == "waking") worker.wakes.last() else binding.renewAt - helperRenewAfterMs
         return if (clock() - at < LAUNCH_GRACE_MS) {
             HelperStatus(phase, worker.target)
         } else {

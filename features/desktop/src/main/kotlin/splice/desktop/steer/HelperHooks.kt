@@ -57,7 +57,7 @@ internal class HelperHooks(
         val next = plan.copy(
             worker = worker,
             bell = binding.bell?.copy(turn = event.turn),
-            renewAt = clock() + RENEW_AFTER_MS,
+            renewAt = clock() + helperRenewAfterMs,
         )
         return HelperDispatch(token, worker.target).takeIf { book.replace(binding, next) }
     }

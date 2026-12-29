@@ -34,14 +34,8 @@ public object PerfWorkBudget {
     /** Captures this admission's refusal under the budget lock for callers that expose causal diagnostics. */
     @Synchronized
     public fun acquireWithOutcome(bytes: Long, kind: Kind = Kind.OTHER): Admission {
-        require(bytes >= 0L)
-        if (bytes > LIMIT - used) {
-            lastRefusal.capture(bytes, kind)
-            return Admission(null, lastRefusal.snapshot())
-        }
-        used += bytes
-        reservations[kind.ordinal] += bytes
-        return Admission(Lease(bytes, kind), null)
+        val lease = acquire(bytes, kind)
+        return Admission(lease, if (lease == null) lastRefusal.snapshot() else null)
     }
 
     @Synchronized

@@ -192,7 +192,7 @@ public class PerfStats(
                         )
                         // The next successful row ends a prior explicit deletion, on the same file lane.
                         Files.deleteIfExists(file.parent.resolve(TURN_STATS_DELETED_MARKER))
-                        Unit
+                        appendDrops.written()
                     }.onFailure { failure ->
                         HandledFailures.record("perf_stats.append_line", failure, LogSink {})
                         appendDrops.writeFailed()
@@ -207,21 +207,29 @@ public class PerfStats(
     /** A perf-specific loss counter, separate from the lane's all-task drop count. */
     private class PerfAppendDrops(private val log: LogSink) {
         private val lost = AtomicLong()
-        private val warned = AtomicBoolean(false)
+
+        /** Each kind of loss is said once per streak. The lane taking a row ends the refusals, and only a row on disk
+         *  ends the failed writes: a full disk refuses every row the lane has taken. */
+        private val refusing = AtomicBoolean(false)
+        private val failing = AtomicBoolean(false)
 
         fun accepted(yes: Boolean) {
             if (yes) {
-                warned.set(false)
+                refusing.set(false)
                 return
             }
             val total = lost.incrementAndGet()
-            if (warned.compareAndSet(false, true)) {
+            if (refusing.compareAndSet(false, true)) {
                 report("[perf] file lane rejected a turn row ($total dropped so far); perf totals may read low\n")
             }
         }
 
+        fun written() {
+            failing.set(false)
+        }
+
         fun writeFailed() {
-            if (warned.compareAndSet(false, true)) {
+            if (failing.compareAndSet(false, true)) {
                 report("[perf] file lane failed to write a turn row; perf totals may read low\n")
             }
         }

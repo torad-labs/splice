@@ -64,16 +64,26 @@ class HolderSettlementTest {
 
     @Test
     fun anAnswerTooLongForTheFrontFailsOnlyItsOwnCall() {
-        val start = """printf '{"jsonrpc":"2.0","id":"f:1","result":"'"""
+        // the id before, between and after the other two members: a server may write them in any order
+        val answers = listOf(
+            """{"jsonrpc":"2.0","id":"f:1","result":"""" to """"}""",
+            """{"id":"f:2","jsonrpc":"2.0","result":"""" to """"}""",
+            """{"result":"""" to """","jsonrpc":"2.0","id":"f:3"}""",
+        )
         val filler = """head -c $HOLDER_BUFFER_CAP /dev/zero | tr '\0' a"""
-        val run = HolderRun("""$start; $filler; printf '"}\n'; echo next""")
+        val script = answers.joinToString("; ") { (start, end) -> "printf '$start'; $filler; printf '$end\\n'" }
+        val run = HolderRun("""$script; echo '{"jsonrpc":"2.0","id":"f:4","result":{}}'""")
         run.send("\n")
 
-        val (error, next) = run.readToEnd().trimEnd().lines()
-        assertEquals("f:1", HolderProtocol.response(error), error)
-        assertTrue(error.contains("\"error\""), error)
-        assertEquals("next", next)
+        val lines = run.readToEnd().trimEnd().lines()
+        val calls = listOf("f:1", "f:2", "f:3", "f:4")
+        assertEquals(calls, lines.map(HolderProtocol::response), "$lines")
+        assertEquals(listOf(true, true, true, false), lines.map { "\"error\"" in it }, "$lines")
         assertEquals(0, run.exitCode())
+
+        calls.forEach { settlement.acceptClient(call(it), recorded = true) }
+        lines.forEach(settlement::clientDelivered)
+        assertEquals(calls.map { HolderProtocol.Event.Settled(it) }, events(), "each call is released")
     }
 
     @Test

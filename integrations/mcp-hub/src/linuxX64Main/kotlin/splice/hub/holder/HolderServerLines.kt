@@ -48,7 +48,8 @@ internal class HolderServerLines(private val toClient: Bytes) {
 
 /** The two ends of a line too long to keep, where a JSON-RPC answer names its id. */
 private class HolderOversizedAnswer(private val head: String, private val tail: String) {
-    private val idFirst = Regex("""^\s*\{\s*(?:$VERSION_MEMBER\s*,\s*)?$ID_MEMBER\s*,\s*$ANSWER_KEY""")
+    private val idFirst =
+        Regex("""^\s*\{\s*(?:$VERSION_MEMBER\s*,\s*)?$ID_MEMBER\s*,\s*(?:$VERSION_MEMBER\s*,\s*)?$ANSWER_KEY""")
     private val answerFirst = Regex("""^\s*\{\s*(?:$VERSION_MEMBER\s*,\s*)?$ANSWER_KEY""")
     private val idLast = Regex(""",\s*$ID_MEMBER\s*(?:,\s*$VERSION_MEMBER\s*)?\}\s*$""")
 
@@ -63,7 +64,7 @@ private class HolderOversizedAnswer(private val head: String, private val tail: 
 // two 64 KiB reads below the front's own limit is the longest line it always takes.
 private const val MAX_LINE_BYTES = HOLDER_BUFFER_CAP - 2 * 64 * 1024
 
-// why: a JSON-RPC answer names its id in its first or last member, well inside this many bytes of either end.
+// why: a JSON-RPC answer has three members, so its id is beside its result, well inside this many bytes of either end.
 private const val EDGE_BYTES = 256
 private const val VERSION_MEMBER = """"jsonrpc"\s*:\s*"2\.0""""
 private const val ID_MEMBER = """"id"\s*:\s*"(f:\d+)""""

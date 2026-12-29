@@ -104,6 +104,19 @@ class TransportFaultLineTest {
         assertTrue(text.contains("10.0.0.5:9000"), text)
         assertFalse(text.contains("s3cret"), text)
         assertFalse(text.contains("/v1"), text)
+
+        // Nor does one the exception's own words carry, whoever wrote them.
+        mapOf(
+            "failed https://example.org/p?token=plumcat9" to "failed https://example.org",
+            "failed https://sam:plumcat9@example.org:8443/p, giving up" to "failed https://example.org:8443, giving up",
+            "failed http://[2001:db8::1]:8080/p?a=1,token=plumcat9" to "failed http://[2001:db8::1]:8080",
+            "failed [https://sam:plumcat9@[::1]/p?ids=[1],plumcat9]" to "failed [https://[::1]]",
+        ).forEach { (said, shown) -> assertEquals(shown, reason(IOException(said))) }
+        val ktor = "Request timeout has expired [url=http://[::1]:90/v1?k=a,plumcat9, request_timeout=9 ms]"
+        assertEquals(
+            "Request timeout has expired [url=127.0.0.1:8099, request_timeout=9 ms]",
+            reason(IOException(ktor)),
+        )
     }
 
     // V4-289 (4): a write can stall after the upstream took part of the request, so "took none" was false

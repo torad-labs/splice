@@ -5,8 +5,8 @@
 // A runner is any command (single binary or binary with arguments) that runs its trailing arguments on that platform
 // from a snapshot of the worktree and exits with the command's status. With none set, Gradle runs here.
 // Pre-push sends its CPU-heavy legs that need nothing of this machine through the same runner (legsElsewhere), and the
-// commands that take minutes of processor time (`rules`, the release rehearsal of `run`) go through it whoever starts them
-// (commandElsewhere). The checks of seconds (`typecheck`, `tests`, `dead-ends`, `no-python`, the push's lint) stay here, in the
+// commands that take minutes of processor time (the whole tree's `rules` and `tests`, the release rehearsal of `run`) go through it whoever starts them
+// (commandElsewhere). The checks of seconds (`typecheck`, `dead-ends`, `no-python`, a checkout's changed files, the push's lint) stay here, in the
 // checks group the checkout names (checksGroup), and so does everything told to run here. Both settings are opt-in and live
 // only in untracked config: with none set, everything runs here, as it always did.
 //
@@ -159,6 +159,11 @@ export function keptOffThisMachine(run: Location): boolean {
 /** Whether this checkout names a runner at all, even for a run told to stay here. */
 export function namesRunner(run: Location): boolean {
   return keptOffThisMachine({ ...run, env: { ...run.env, [BUILD_HERE]: undefined } });
+}
+
+/** Whether this command already runs where it was sent. */
+export function isPlaced({ env }: Location): boolean {
+  return env[PLACED] !== undefined;
 }
 
 /** What to put in front of a command to run it in this checkout's checks group: nothing when none is named or it is there. */

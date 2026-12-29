@@ -46,6 +46,27 @@ class RemoteSendScopeTest {
         }
     }
 
+    @Test
+    fun `a repeat of a sent id is not answered to a peer revoked while the other machines are asked`(
+        @TempDir dir: Path,
+    ) = testApplication {
+        lateinit var rig: PeerSelfRig
+        var revoking = false
+        val machine = machine { if (revoking) rig.store.revoke("gary") }
+        rig = PeerSelfRig(dir, RigOutside(machine = machine))
+        rig.peer("gary")
+        val key = rig.key("gary")
+        application { routing { rig.mount(this) } }
+        val body = """{"to":"walk-b@build-box","text":"hi","id":"tell-7"}"""
+        assertEquals(HttpStatusCode.Accepted, rig.post(client, RIG_SEND, key, body).status)
+
+        revoking = true
+        val repeat = rig.post(client, RIG_SEND, key, body)
+
+        assertEquals(HttpStatusCode.Unauthorized, repeat.status, "${repeat.body}")
+        assertEquals(setOf("error"), repeat.body.keys, "nothing of the earlier send is told")
+    }
+
     private fun machine(looking: Meanwhile) = RigMachine(listOf(RemotePeer("walk-b", "build-box")), looking)
 
     private fun sent(rig: PeerSelfRig, to: String): RigReply {

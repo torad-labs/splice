@@ -241,10 +241,12 @@ class ProviderBootIsolationLawTest {
                 "Daemon.kt",
             ).size,
         )
+        `isolating something else in the same file does not isolate a provider`()
+        `reportLocalRuntime is read to its end, whatever its signature and spacing`()
+        `every metrics key write in Daemon start is isolated on its own`()
     }
 
-    @Test
-    fun `isolating something else in the same file does not isolate a provider`() {
+    private fun `isolating something else in the same file does not isolate a provider`() {
         val exposed = listOf(
             "fun open() { serve(p); runCatchingBestEffort { log() } }",
             "fun open() { runCatchingBestEffort { serve(p) }; serve(q) }",
@@ -265,8 +267,7 @@ class ProviderBootIsolationLawTest {
         )
     }
 
-    @Test
-    fun `reportLocalRuntime is read to its end, whatever its signature and spacing`() {
+    private fun `reportLocalRuntime is read to its end, whatever its signature and spacing`() {
         val throwing = listOf(
             "fun reportLocalRuntime(x: Int = 1) {\n    log(x)\n\n    error(\"bad\")\n}",
             "fun reportLocalRuntime(x: Int) =\n    log(x) ?:\n\n    error(\"bad\")",
@@ -282,8 +283,7 @@ class ProviderBootIsolationLawTest {
         )
     }
 
-    @Test
-    fun `every metrics key write in Daemon start is isolated on its own`() {
+    private fun `every metrics key write in Daemon start is isolated on its own`() {
         val unsafeHelper = "class MetricsKey { fun writeCredentials(p: P) { credentialsFile(p) } }"
         val safeHelper = unsafeHelper.replace("credentialsFile(p)", "runCatchingBestEffort { credentialsFile(p) }")
         val bare = "MetricsKey(k).credentialsFile(p)"

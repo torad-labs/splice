@@ -191,10 +191,10 @@ class OneMissingExpiryPolicyLawTest {
             OneMissingExpiryPolicy.audit(corpus(OTHER to OLD_SPELLING_IN_PROSE)),
             "the comment recording the old spelling is not the old spelling",
         )
+        `a lifetime times one thousand is refused however the number is spelled, and no other number is`()
     }
 
-    @Test
-    fun `a lifetime times one thousand is refused however the number is spelled, and no other number is`() {
+    private fun `a lifetime times one thousand is refused however the number is spelled, and no other number is`() {
         val refused = listOf(
             "expiresIn * 1000",
             "expiresInS * 1000L",

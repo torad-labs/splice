@@ -565,6 +565,7 @@ class PublicSurfaceLawTest {
             }.keys
             assertEquals(emptySet<String>(), unread, "each of these carries its type to the consumer")
         }
+        `a signature justifies the type it means, not one of the same name elsewhere - V4-92`(File(root, "signature-justifies"))
     }
 
     @Test
@@ -616,8 +617,7 @@ class PublicSurfaceLawTest {
         }
     }
 
-    @Test
-    fun `a signature justifies the type it means, not one of the same name elsewhere - V4-92`(@TempDir root: File) {
+    private fun `a signature justifies the type it means, not one of the same name elsewhere - V4-92`(root: File) {
         with(Tree(root)) {
             write(LIB_STORE to store("public"), LIB_FAR to FAR_HIDDEN, OTHER_USE to STORE_USE)
             val hits = audit(baseline())

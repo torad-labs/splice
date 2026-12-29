@@ -8,7 +8,7 @@ import { launchOf, mustGateway } from "./lib/gateway.ts";
 test("a launch off gateway mode is refused by the names of what is wrong, without its bearer", async () => {
   const env = {
     ANTHROPIC_BASE_URL: "http://127.0.0.1:1/desktop",
-    ANTHROPIC_AUTH_TOKEN: "the-terminals-own-bearer",
+    ANTHROPIC_AUTH_TOKEN: "the-terminals",
     CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "0",
     CLAUDE_CODE_USE_VERTEX: "1",
   };

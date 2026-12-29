@@ -111,10 +111,7 @@ internal object UsageHeadAdapter {
         key = head.head.key,
         label = head.head.label,
         usage = head.sources.usage,
-        warn = UsageHeadWarn(
-            warnPct = head.usageWarning.read().warnPct,
-            warnTokens5h = head.usageWarning.read().warnTokens5h,
-        ),
+        warn = head.usageWarning.read().let { UsageHeadWarn(it.warnPct, it.warnTokens5h) },
         sinks = UsageHeadSinks(
             perf = head.sources.perf,
             perfRows = head.sources.perfRows?.let {

@@ -6,18 +6,15 @@
 //   PATCH /api/gateway/defaults  terminal/Desktop starting models and live gateway reasoning/effort defaults
 package splice.app.control.gateway
 
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -25,6 +22,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.control.GatewayPorts
+import splice.app.control.NoStoreReply
 import splice.app.control.mount.ControlGuard
 import splice.app.desktop.DaemonDesktop
 import splice.core.config.PatchResult
@@ -65,13 +63,13 @@ internal class GatewayMount(
                     Cancellables.runCatchingCancellable {
                         daemon.refreshModels()
                         val fresh = snapshot.build(daemon, opened, config)
-                        GatewayAnswer(HttpStatusCode.OK, JsonObject(fresh + ("refreshed" to JsonPrimitive(true))))
+                        NoStoreReply(HttpStatusCode.OK, JsonObject(fresh + ("refreshed" to JsonPrimitive(true))))
                     }.getOrElse { failure ->
                         val why = "gateway model refresh failed: ${SafeFailureText.render(failure)}"
-                        GatewayAnswer(HttpStatusCode.InternalServerError, errorJson(why))
+                        NoStoreReply(HttpStatusCode.InternalServerError, errorJson(why))
                     }
                 }
-                reply(call, answer.status, answer.body)
+                answer.send(call)
             }
         }
         route.patch("/api/gateway/defaults") { guard.guarded(call) { patchDefaults(call) } }
@@ -79,34 +77,34 @@ internal class GatewayMount(
 
     private suspend fun read(call: ApplicationCall) {
         val (daemon, opened) = ready(call) ?: return
-        reply(call, HttpStatusCode.OK, snapshot.build(daemon, opened, config))
+        NoStoreReply(HttpStatusCode.OK, snapshot.build(daemon, opened, config)).send(call)
     }
 
     private suspend fun patchModels(call: ApplicationCall) {
         val (daemon, opened) = ready(call) ?: return
         val body = JsonScalars.objectOrNull(json, call.receiveText())
         val answer = if (body == null) {
-            GatewayAnswer(HttpStatusCode.BadRequest, errorJson("expected a JSON object"))
+            NoStoreReply(HttpStatusCode.BadRequest, errorJson("expected a JSON object"))
         } else {
             applyModels(daemon, opened, body)
         }
-        reply(call, answer.status, answer.body)
+        answer.send(call)
     }
 
     private suspend fun applyModels(
         daemon: DaemonDesktop,
         opened: DesktopService,
         body: JsonObject,
-    ): GatewayAnswer = when (val parsed = parser.parseModels(body, opened)) {
-        is ModelPatchResult.Invalid -> GatewayAnswer(HttpStatusCode.BadRequest, errorJson(parsed.reason))
+    ): NoStoreReply = when (val parsed = parser.parseModels(body, opened)) {
+        is ModelPatchResult.Invalid -> NoStoreReply(HttpStatusCode.BadRequest, errorJson(parsed.reason))
         is ModelPatchResult.Valid -> {
             val writeError = persistModelChanges(daemon, parsed)
             if (writeError != null) {
-                GatewayAnswer(HttpStatusCode.InternalServerError, errorJson(writeError))
+                NoStoreReply(HttpStatusCode.InternalServerError, errorJson(writeError))
             } else {
                 daemon.publishAgain()
                 val fresh = snapshot.build(daemon, opened, config)
-                GatewayAnswer(HttpStatusCode.OK, JsonObject(fresh + ("applied" to JsonPrimitive(true))))
+                NoStoreReply(HttpStatusCode.OK, JsonObject(fresh + ("applied" to JsonPrimitive(true))))
             }
         }
     }
@@ -129,19 +127,19 @@ internal class GatewayMount(
         val (daemon, opened) = ready(call) ?: return
         val body = JsonScalars.objectOrNull(json, call.receiveText())
         val answer = when {
-            body == null -> GatewayAnswer(HttpStatusCode.BadRequest, errorJson("expected a JSON object"))
-            body.isEmpty() -> GatewayAnswer(HttpStatusCode.BadRequest, errorJson("no gateway defaults provided"))
+            body == null -> NoStoreReply(HttpStatusCode.BadRequest, errorJson("expected a JSON object"))
+            body.isEmpty() -> NoStoreReply(HttpStatusCode.BadRequest, errorJson("no gateway defaults provided"))
             else -> applyDefaults(daemon, opened, body)
         }
-        reply(call, answer.status, answer.body)
+        answer.send(call)
     }
 
     private suspend fun applyDefaults(
         daemon: DaemonDesktop,
         opened: DesktopService,
         body: JsonObject,
-    ): GatewayAnswer = when (val parsed = parser.parseDefaults(body)) {
-        is DefaultsParse.Invalid -> GatewayAnswer(HttpStatusCode.BadRequest, errorJson(parsed.reason))
+    ): NoStoreReply = when (val parsed = parser.parseDefaults(body)) {
+        is DefaultsParse.Invalid -> NoStoreReply(HttpStatusCode.BadRequest, errorJson(parsed.reason))
         is DefaultsParse.Valid -> executeDefaults(daemon, opened, parsed)
     }
 
@@ -149,7 +147,7 @@ internal class GatewayMount(
         daemon: DaemonDesktop,
         opened: DesktopService,
         valid: DefaultsParse.Valid,
-    ): GatewayAnswer {
+    ): NoStoreReply {
         val knobPatch = applyKnobs(valid.knobs)
         val rejection = rejectedAnswer(knobPatch) ?: applyStartingModels(opened, valid)
         if (rejection != null) return rejection
@@ -159,17 +157,17 @@ internal class GatewayMount(
             "restart_required" to JsonArray(knobPatch?.restartRequired.orEmpty().map(::JsonPrimitive)),
         )
         knobPatch?.notPersisted?.let { extras["not_persisted"] = JsonPrimitive(it) }
-        return GatewayAnswer(HttpStatusCode.OK, JsonObject(fresh + extras))
+        return NoStoreReply(HttpStatusCode.OK, JsonObject(fresh + extras))
     }
 
-    private fun rejectedAnswer(knobPatch: PatchResult?): GatewayAnswer? {
+    private fun rejectedAnswer(knobPatch: PatchResult?): NoStoreReply? {
         if (knobPatch == null || knobPatch.rejected.isEmpty()) return null
         val rejected = JsonObject(knobPatch.rejected.mapValues { JsonPrimitive(it.value) })
         val payload = JsonObject(errorJson("one or more gateway defaults were rejected") + ("rejected" to rejected))
-        return GatewayAnswer(HttpStatusCode.BadRequest, payload)
+        return NoStoreReply(HttpStatusCode.BadRequest, payload)
     }
 
-    private suspend fun applyStartingModels(opened: DesktopService, valid: DefaultsParse.Valid): GatewayAnswer? {
+    private suspend fun applyStartingModels(opened: DesktopService, valid: DefaultsParse.Valid): NoStoreReply? {
         val terminalRefusal = if (valid.hasTerminalModel) {
             opened.claude.setDefaultModel(valid.terminalModel) as? DesktopAct.Refused
         } else {
@@ -181,7 +179,7 @@ internal class GatewayMount(
             null
         }
         val refused = terminalRefusal ?: desktopRefusal
-        return refused?.let { GatewayAnswer(HttpStatusCode.fromValue(it.status), errorJson(it.why)) }
+        return refused?.let { NoStoreReply(HttpStatusCode.fromValue(it.status), errorJson(it.why)) }
     }
 
     private fun applyKnobs(knobs: Map<String, KnobInput>): PatchResult? =
@@ -203,20 +201,13 @@ internal class GatewayMount(
         val daemon = desktopSource()
         val opened = daemon?.opened
         if (daemon == null || opened == null) {
-            reply(call, HttpStatusCode.ServiceUnavailable, errorJson(GATEWAY_NOT_READY))
+            NoStoreReply(HttpStatusCode.ServiceUnavailable, errorJson(GATEWAY_NOT_READY)).send(call)
             return null
         }
         return daemon to opened
     }
 
     private fun errorJson(message: String): JsonObject = buildJsonObject { put("error", message) }
-
-    private suspend fun reply(call: ApplicationCall, status: HttpStatusCode, body: JsonObject) {
-        call.response.headers.append("Cache-Control", "no-store")
-        call.respondText(body.toString(), ContentType.Application.Json, status)
-    }
 }
-
-private data class GatewayAnswer(val status: HttpStatusCode, val body: JsonObject)
 
 private const val GATEWAY_NOT_READY = "splice gateway: the door opens once the daemon's providers are up"

@@ -64,7 +64,7 @@ class ManagedSettingsInstallerTest(@param:TempDir private val tmp: Path) {
         val installed = result as ManagedInstallResult.Installed
         val backup = installed.backup
         assertNotNull(backup)
-        assertEquals(platformDir.resolve("managed-settings.json.splice-backup-20261129-050000"), backup)
+        assertTrue(backup.toString().startsWith("$managedFile.splice-backup-20261129-050000"), backup.toString())
         assertEquals(original, Files.readString(backup!!))
 
         val merged = Json.parseToJsonElement(Files.readString(managedFile)).jsonObject
@@ -88,21 +88,22 @@ class ManagedSettingsInstallerTest(@param:TempDir private val tmp: Path) {
             commands += cmd
             val staged = Path.of(cmd[cmd.indexOf("_") + 2])
             capturedStage += Files.readString(staged)
-            PrivilegeExit(0, "")
+            CommandAfterSudo()(cmd)
         }
 
         val result = installer(directWritable = false, runner = runner).install(launch)
         assertTrue(result is ManagedInstallResult.Installed, result.toString())
         val installed = result as ManagedInstallResult.Installed
         assertTrue(installed.usedSudo)
-        assertEquals(platformDir.resolve("managed-settings.json.splice-backup-20261129-050000"), installed.backup)
+        assertEquals("""{"orgFlag":true}""", Files.readString(checkNotNull(installed.backup)))
         assertEquals(1, commands.size)
         assertEquals("sudo", commands.single().first())
         val merged = Json.parseToJsonElement(capturedStage.single()).jsonObject
         assertEquals("true", merged.getValue("orgFlag").jsonPrimitive.content)
         assertEquals(launch.toString(), merged.getValue("processWrapper").jsonPrimitive.content)
         assertEquals("merge", merged.getValue("parentSettingsBehavior").jsonPrimitive.content)
-        assertFalse(Files.exists(state.resolve(".managed-settings-stage-20261129-050000.json")))
+        assertEquals(merged, Json.parseToJsonElement(Files.readString(managedFile)))
+        Files.list(state).use { files -> assertFalse(files.anyMatch { "stage" in it.fileName.toString() }) }
     }
 
     @Test
@@ -195,7 +196,7 @@ class ManagedSettingsInstallerTest(@param:TempDir private val tmp: Path) {
         assertFalse(Files.exists(managedFile), "Splice-only managed-settings.json should be deleted")
         val backup = removed.backup
         assertNotNull(backup)
-        assertEquals(platformDir.resolve("managed-settings.json.splice-backup-20261129-050000"), backup)
+        assertTrue(backup.toString().startsWith("$managedFile.splice-backup-20261129-050000"), backup.toString())
         assertEquals(original, Files.readString(checkNotNull(backup)))
         assertEquals(ManagedUninstallResult.NotInstalled, inst.uninstall(launch))
     }
@@ -234,7 +235,7 @@ class ManagedSettingsInstallerTest(@param:TempDir private val tmp: Path) {
         val result = installer(directWritable = true).uninstall(launch)
         assertEquals(ManagedUninstallResult.NotInstalled, result)
         assertEquals(adminContent, Files.readString(managedFile))
-        assertFalse(Files.exists(platformDir.resolve("managed-settings.json.splice-backup-20261129-050000")))
+        Files.list(platformDir).use { files -> assertEquals(listOf(managedFile), files.toList()) }
     }
 
     @Test

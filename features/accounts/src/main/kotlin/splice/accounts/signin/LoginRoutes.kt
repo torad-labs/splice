@@ -31,20 +31,19 @@ public class LoginRoutes(
         val key = call.parameters["head"].orEmpty()
         val head = resolver.resolveOrRespond(call, key) ?: return
         val accounts = accounts() ?: return AccountReplies.respondUnwired(call, AccountReplies.ACCOUNTS_PORT)
-        val started = begin(accounts, head, jsonBody.parse(call))
+        val started = jsonBody.parseOptional(call)?.let { begin(accounts, head, it) }
             ?: return AccountReplies.respondError(call, "invalid login intent", HttpStatusCode.BadRequest)
         respondStart(call, started)
     }
 
     /** The login [body] asks for, or null for a body that names no intent this route knows. */
-    private suspend fun begin(accounts: ConsoleAccounts, head: AccountHead, body: JsonObject?): LoginStart? {
-        val fields = body.orEmpty()
+    private suspend fun begin(accounts: ConsoleAccounts, head: AccountHead, body: JsonObject): LoginStart? {
         val label = AccountReplies.stringField(body, AccountReplies.LABEL_FIELD)
-        val defaultSlot = (fields[AccountReplies.LABEL_FIELD] ?: JsonNull) == JsonNull
+        val defaultSlot = (body[AccountReplies.LABEL_FIELD] ?: JsonNull) == JsonNull
         return when {
-            "intent" !in fields && (defaultSlot || !label.isNullOrBlank()) ->
+            "intent" !in body && (defaultSlot || !label.isNullOrBlank()) ->
                 accounts.startLogin(head.key, label, head.restart)
-            AccountReplies.stringField(body, "intent") == "add" && AccountReplies.LABEL_FIELD !in fields ->
+            AccountReplies.stringField(body, "intent") == "add" && AccountReplies.LABEL_FIELD !in body ->
                 accounts.addLogin(head.key, head.restart)
             else -> null
         }

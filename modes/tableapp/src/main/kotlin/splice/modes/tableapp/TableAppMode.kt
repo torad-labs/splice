@@ -29,12 +29,15 @@ internal class TableAppMode : Mode {
         val title = rawTitle?.trim()?.takeIf { it.isNotEmpty() }
         val lines = buildList {
             if (title != null) add(title)
-            add(parsed.headers.joinToString(" | "))
+            add(rowText(parsed.headers))
             add(parsed.headers.joinToString(" | ") { "-".repeat(it.length.coerceAtLeast(MIN_RULE_WIDTH)) })
-            parsed.rows.forEach { row -> add(row.joinToString(" | ")) }
+            parsed.rows.forEach { row -> add(rowText(row)) }
         }
         return ModeAnswer.Text(lines.joinToString("\n"))
     }
+
+    /** One row of the answer, its cells' own pipes escaped again so they don't read as column breaks. */
+    private fun rowText(cells: List<String>): String = cells.joinToString(" | ") { it.replace("|", ESCAPED_PIPE) }
 
     private fun parseTable(markdown: String): ParsedTable? {
         val pipeLines = markdown.lines().map { it.trim() }.filter { '|' in it }
@@ -48,8 +51,10 @@ internal class TableAppMode : Mode {
         return ParsedTable(headers, rows)
     }
 
+    /** The cells of [line]. An escaped pipe is part of its cell, so it neither ends the row nor splits it. */
     private fun splitCells(line: String): List<String> =
-        line.removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
+        line.removePrefix("|").replace(CLOSING_PIPE, "").split(COLUMN_BREAK)
+            .map { it.trim().replace(ESCAPED_PIPE, "|") }
 
     private fun isSeparator(line: String): Boolean =
         '-' in line && line.all { it == '|' || it == '-' || it == ':' || it.isWhitespace() }
@@ -59,6 +64,10 @@ internal class TableAppMode : Mode {
 
     private data class ParsedTable(val headers: List<String>, val rows: List<List<String>>)
 }
+
+private const val ESCAPED_PIPE = "\\|"
+private val COLUMN_BREAK = Regex("""(?<!\\)\|""")
+private val CLOSING_PIPE = Regex("""(?<!\\)\|$""")
 
 // why: minimum dash count in the fallback Markdown separator row so short column headers stay valid GFM.
 private const val MIN_RULE_WIDTH = 3

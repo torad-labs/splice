@@ -80,6 +80,16 @@ internal class PassthroughToolSanitizer(
         }
     }
 
+    /** The client's `tool_choice` as this head sends it. A choice that names one tool names it as [sanitizeTools]
+     *  declared it, or the upstream is told to call a tool it was never offered; every other field rides. */
+    fun toolChoice(choice: JsonElement): JsonElement {
+        val stripped = cache.stripCacheControl(choice)
+        if (stripped !is JsonObject) return stripped
+        val name = stripped[NAME] as? JsonPrimitive
+        if (name == null || !name.isString) return stripped
+        return JsonObject(stripped + (NAME to JsonPrimitive(names.shorten(name.content))))
+    }
+
     private fun sanitizeTool(tool: JsonObject, clientStreams: Boolean, loaded: Boolean): JsonObject =
         buildJsonObject {
             val dropped = if (loaded) loadedToolKeys else droppedToolKeys

@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.client.ClaudeArgv
 import splice.client.Keys
 import splice.core.config.UserHome
 import splice.core.process.LaunchMarker
@@ -75,31 +76,15 @@ public class DoorOverlayMerge(
         )
     }
 
-    /** The person's arguments, sorted: each `--settings X` or `--settings=X` value before `--`, in order, and every
-     *  other argument (including `--` and everything after it), in order. [missing]: a `--settings` ends options with
-     *  no value after it. */
+    /** The person's arguments, sorted: each `--settings` option's value, in order, and every other word, in order, one
+     *  that only spells `--settings` (another option's value, or after `--`) among them. [missing]: a `--settings` ends
+     *  the arguments with no value after it. */
     private class SettingsArgs(args: List<String>) {
-        val values = mutableListOf<String>()
-        val rest = mutableListOf<String>()
-        var missing = false
-            private set
-
-        init {
-            var i = 0
-            while (i < args.size) {
-                val arg = args[i]
-                when {
-                    arg == SETTINGS_OPTIONS_END -> {
-                        rest.addAll(args.subList(i, args.size))
-                        break
-                    }
-                    arg == LaunchMarker.SETTINGS_FLAG -> args.getOrNull(++i)?.let(values::add) ?: run { missing = true }
-                    arg.startsWith(SETTINGS_EQUALS) -> values += arg.removePrefix(SETTINGS_EQUALS)
-                    else -> rest += arg
-                }
-                i++
-            }
-        }
+        private val settings = ClaudeArgv.placed(args).filter { it.name == LaunchMarker.SETTINGS_FLAG }
+        val values = settings.mapNotNull { it.value }
+        val missing = values.size < settings.size
+        val rest = settings.flatMap { it.index..it.index + it.following.size }.toSet()
+            .let { read -> args.filterIndexed { index, _ -> index !in read } }
     }
 
     /** [value] as a settings object, or null when it is not one or its file cannot be read. */
@@ -132,13 +117,14 @@ public class DoorOverlayMerge(
             "nothing was launched"
     }
 
-    /** [over] merged into [base]: objects key by key with [over]'s values winning, and hooks concatenated per event. */
+    /** [over] merged into [base]: objects key by key with [over]'s values winning, and hooks concatenated per event.
+     *  Hooks of [over]'s that are no object, which Claude Code could not run, leave [base]'s standing. */
     private fun merged(base: JsonObject, over: JsonObject): JsonObject {
         val out = base.toMutableMap()
         for ((key, value) in over) {
             val before = out[key]
             out[key] = when {
-                key == Keys.HOOKS && before is JsonObject && value is JsonObject -> hooks(before, value)
+                key == Keys.HOOKS && before is JsonObject -> (value as? JsonObject)?.let { hooks(before, it) } ?: before
                 before is JsonObject && value is JsonObject -> merged(before, value)
                 else -> value
             }
@@ -146,16 +132,12 @@ public class DoorOverlayMerge(
         return JsonObject(out)
     }
 
-    /** Each event's entries, [base]'s first, then [over]'s. */
+    /** Each event's entries, [base]'s first, then [over]'s; what is no list in [over] leaves [base]'s standing. */
     private fun hooks(base: JsonObject, over: JsonObject): JsonObject {
         val out = base.toMutableMap()
         for ((event, entries) in over) {
             val before = out[event]
-            out[event] = if (before is JsonArray && entries is JsonArray) {
-                JsonArray(before + entries)
-            } else {
-                entries
-            }
+            out[event] = if (before is JsonArray) JsonArray(before + (entries as? JsonArray).orEmpty()) else entries
         }
         return JsonObject(out)
     }
@@ -186,8 +168,6 @@ public class DoorOverlayMerge(
     }
 }
 
-private const val SETTINGS_EQUALS = "${LaunchMarker.SETTINGS_FLAG}="
-private const val SETTINGS_OPTIONS_END = "--"
 private const val ENV_KEY = "env"
 
 /** What keeps a session on the door: the variables a person's settings may never move. */

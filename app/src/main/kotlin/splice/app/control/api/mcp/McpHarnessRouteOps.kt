@@ -63,7 +63,6 @@ internal class McpHarnessRouteOps(
     }
 
     fun parseHarnesses(raw: List<String>): Set<McpHarness>? {
-        if (raw.isEmpty()) return emptySet()
         val out = LinkedHashSet<McpHarness>()
         for (token in raw) {
             if (token.equals(HARNESS_ALL_TOKEN, ignoreCase = true)) {

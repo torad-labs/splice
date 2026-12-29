@@ -73,7 +73,7 @@ internal class AccountsMount(
     private val accountEditRoutes = AccountEditRoutes(
         accountResolver,
         ConsoleAccountsSource { ports.accounts },
-        ClaudeLoginPlacesSource { ports.claudeLogins },
+        logins,
     )
 
     private val readFailures = QuotaReadFailureSource { head, label -> ports.quotaReadFailures?.failure(head, label) }

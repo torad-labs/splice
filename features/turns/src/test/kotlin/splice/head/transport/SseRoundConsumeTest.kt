@@ -43,8 +43,6 @@ import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.FailureCause
 import splice.core.failure.Tear
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.perf.UpstreamGapEnd
@@ -68,6 +66,7 @@ import splice.head.compact.CompactStats
 import splice.head.perf.PerfStats
 import splice.head.pipeline.TurnPipeline
 import splice.head.round.RunnerSignals
+import splice.head.solCatalog
 import splice.head.testVoice
 import splice.head.turn.TurnDrive
 import splice.head.turn.TurnInputs
@@ -148,11 +147,7 @@ class SseRoundConsumeTest {
     private fun provider(baseUrl: String = mock.baseUrl): Provider = TestResponsesProvider(
         tuning = ProviderTuning(
             name = ProviderName(key = "codex", label = "claudex"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
+            catalog = solCatalog(),
             pinnedModel = "gpt-5.6-sol",
             auth = ConsumeFakeAuth(),
             locations = ProviderLocations(baseUrl = baseUrl),

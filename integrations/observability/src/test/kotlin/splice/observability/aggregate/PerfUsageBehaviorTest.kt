@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.perf.OutcomeTag
+import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfObservationLimits
 
 internal class PerfUsageBehaviorTest {
@@ -62,6 +63,25 @@ internal class PerfUsageBehaviorTest {
             // The late value is in its own minute, so nothing is missing from the answer.
             assertTrue(snapshot.coverage.issues.isEmpty(), snapshot.coverage.issues.toString())
             assertTrue(original.points.none { it.metric == OUTPUT_TOKENS })
+        }
+        // The late minute's page has its turn even while the minute in progress changes under each page written of it.
+        ObservationFixture().use { fixture ->
+            fun progress() =
+                fixture.recorder.emit(fixture.scope, PerfEventKind.PROTOCOL_PROGRESS, mapOf("upstream_events" to 1.0))
+            val request = fixture.recorder.request(fixture.scope, fixture.now, fixture.wall)
+            request.finish(OutcomeTag.OK.wire)
+            fixture.advance(MINUTE)
+            progress()
+            while (true) {
+                fixture.accumulator.settleCheckpointPage(fixture.accumulator.checkpointPage() ?: break, durable = true)
+            }
+            progress()
+            val current = requireNotNull(fixture.accumulator.checkpointPage())
+            assertEquals(MINUTE, current.fromMs)
+            assertTrue(request.usage(mapOf(OUTPUT_TOKENS to 2.0)))
+            progress()
+            fixture.accumulator.settleCheckpointPage(current, durable = true)
+            assertEquals(0L, fixture.accumulator.checkpointPage()?.fromMs)
         }
     }
 

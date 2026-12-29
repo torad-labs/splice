@@ -19,20 +19,20 @@ class SpinnerTest {
         spinner.update("still working")
         spinner.stop("done")
         assertEquals("done\n", buf.toString())
-        assertFalse(buf.contains("\u001B"), buf.toString())
-        assertEquals(1, buf.count { it == '\n' })
     }
 
     @Test
     fun `TTY start redraws in place and stop leaves one completed line`() {
-        val scheduled = AtomicInteger(0)
+        val open = AtomicInteger(0)
         val idle = PulseScheduler {
-            scheduled.incrementAndGet()
-            AutoCloseable { }
+            open.incrementAndGet()
+            AutoCloseable { open.decrementAndGet() }
         }
         val buf = StringBuilder()
         val spinner = Spinner(out = buf, tty = true, scheduler = idle)
+        spinner.start("waiting")
         spinner.start("working")
+        assertEquals(1, open.get(), "a second start leaves one schedule running")
         spinner.pulse()
         spinner.stop("done")
         val text = buf.toString()
@@ -41,7 +41,7 @@ class SpinnerTest {
         assertTrue(text.contains("$GREEN✓"), text)
         assertTrue(text.endsWith("done\n"), text)
         assertEquals(1, text.count { it == '\n' })
-        assertEquals(1, scheduled.get())
+        assertEquals(0, open.get())
     }
 
     @Test

@@ -32,7 +32,6 @@ import splice.upstream.retry.InflightGate
 import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.concurrent.thread
 
 class LiveTurnsTest {
 
@@ -119,7 +118,7 @@ class LiveTurnsTest {
                 ended++
             }
         }
-        thread(block = ending::run)
+        Thread(ending).start()
         var failure: Throwable? = null
         while (!ending.isDone && failure == null) {
             failure = runCatching {

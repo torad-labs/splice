@@ -246,7 +246,8 @@ internal class ManagedHeadFactory(
     private fun accountPoolSource(key: String, wired: Wired, shared: ProviderBooks): HeadAccountPoolSource? {
         val pool = shared.stores.accounts.pool
         val (policyKey, ownsPolicy) = sharedPools.claimPolicyOwner(pool, key)
-        val limitResets = shared.quota.polling.limitResets(wired, log)
+        val limitResets = shared.quota.polling
+            .limitResets(wired, log, statePaths.stateDir.resolve("$key-unconfirmed-resets.json"))
         return if (ownsPolicy) {
             accountPools.source(pool, policyKey, accountOrders, accountPins, limitResets)
         } else {

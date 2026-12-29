@@ -150,7 +150,7 @@ public class RequestEvidenceFiles(
             segments.refresh()
         }
         restoreRetention()
-        expire(size)
+        expire(head, size)
         val file = current.getOrPut(head) {
             directory.resolve("evidence-$head-${clock().coerceAtLeast(0)}-${UUID.randomUUID()}.jsonl")
         }
@@ -167,10 +167,12 @@ public class RequestEvidenceFiles(
         return Files.exists(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) + bytes <= limit
     }
 
-    /** Makes room for [incoming] bytes, the segment written longest ago first. */
-    private fun expire(incoming: Long) {
+    /** Makes room for [incoming] bytes of [head], the segment written longest ago first. Only a line that starts a
+     *  segment needs room for one more of them. */
+    private fun expire(head: String, incoming: Long) {
         while (true) {
-            val segment = segments.oldest?.takeIf { expires(it, incoming) } ?: return
+            val started = if (head in current) 0 else 1
+            val segment = segments.oldest?.takeIf { expires(it, incoming, started) } ?: return
             val previous = checkNotNull(retention)
             retention = previous.copy(
                 expiredSegments = previous.expiredSegments + 1,
@@ -184,11 +186,11 @@ public class RequestEvidenceFiles(
         }
     }
 
-    private fun expires(segment: EvidenceSegment, incoming: Long): Boolean {
+    private fun expires(segment: EvidenceSegment, incoming: Long, started: Int): Boolean {
         val cutoff = kept.now().cutoffMs(clock())
         val old = cutoff != null && segment.modifiedMs < cutoff
         val fits = segments.bytes + incoming <= maxBytes - metadataBytes &&
-            segments.count < RequestEvidenceProofFormat.MAX_PROOF_PREFIXES
+            segments.count + started <= RequestEvidenceProofFormat.MAX_PROOF_PREFIXES
         return old || !fits
     }
 

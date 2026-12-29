@@ -154,6 +154,14 @@ class McpToolResultStoreTest {
         assertEquals(2, receiptFiles().size)
         now += 100
         assertEquals(McpToolResultStore.Read.Missing, store.read(ids.last(), arguments))
+
+        // One place and one clock reading: the receipt just stored is the one kept, whatever its file is named.
+        val one = McpToolResultStore(paths, WallClock { now }, limits.copy(maxItems = 1))
+        val pair = List(2) { id() }
+        for (latest in pair + pair) {
+            assertEquals(McpToolResultStore.Capture.Stored, one.capture(latest, "server", "tool", arguments, result))
+            assertEquals(latest, found(one.read(latest, arguments)).callbackId)
+        }
     }
 
     @Test

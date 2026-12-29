@@ -65,7 +65,7 @@ class Hub(
         clock,
         routes,
         relay,
-        HolderPersistence(::changed, ::save, ::checkpointReplacement),
+        HolderPersistence(::changed, ::save, ::writeSnapshot),
     )
     internal val replacements = HubReplacements(routes, holders, relay, timers, clock)
     internal val http = HubHttp(files, sessions, routes, holders, relay, ::save)
@@ -119,9 +119,6 @@ class Hub(
         val currentDrains = holders.replacements.all().associateBy { it.key() }
         return writeSnapshot(ReplacementCheckpointProposal(currentDrains)) == CheckpointOutcome.COMMITTED
     }
-
-    internal fun checkpointReplacement(proposal: ReplacementCheckpointProposal): CheckpointOutcome =
-        writeSnapshot(proposal)
 
     private fun writeSnapshot(proposal: ReplacementCheckpointProposal): CheckpointOutcome {
         val sessionRoutes = sessions.mapValues { (_, session) -> JsonPrimitive(session.route.key().wire()) }
@@ -184,7 +181,6 @@ class Hub(
         reconcileHolderExits()
         sessions.values
             .filter { it.route.launch.toIntOrNull()?.let(Ids::running) == false }
-            .toList()
             .forEach { session ->
                 relay.retire(session, SESSION_EXPIRED)
                 sessions.remove(session.id)
@@ -214,7 +210,7 @@ internal class HubHttp(
         val server = req.path.removePrefix(PREFIX).takeIf { req.path.startsWith(PREFIX) && it.isNotEmpty() }
             ?: return conn.reply(NOT_FOUND, Rpc.error(JsonNull, "no such path"))
         if (!files.admits(req.path, req.headers)) return conn.reply(UNAUTHORIZED)
-        val session = req.headers["mcp-session-id"]?.let(sessions::get)
+        val session = req.headers["mcp-session-id"]?.let(sessions::get)?.takeIf { it.route.server == server }
         when (req.method) {
             "POST" -> post(conn, req, server, session)
             "GET" -> open(conn, session)
@@ -229,9 +225,10 @@ internal class HubHttp(
         if (Rpc.str(msg, Rpc.METHOD) == "initialize") {
             return initialize(conn, msg, server, req.headers["x-splice-launch"].orEmpty())
         }
-        val bound = session?.takeIf { it.route.server == server }
-            ?: return conn.reply(NOT_FOUND, Rpc.error(msg[Rpc.ID] ?: JsonNull, "no such session; initialize again"))
-        dispatch(conn, req, bound, msg)
+        if (session == null) {
+            return conn.reply(NOT_FOUND, Rpc.error(msg[Rpc.ID] ?: JsonNull, "no such session; initialize again"))
+        }
+        dispatch(conn, req, session, msg)
     }
 
     private fun dispatch(conn: HttpConn, req: Request, session: Session, msg: JsonObject) {

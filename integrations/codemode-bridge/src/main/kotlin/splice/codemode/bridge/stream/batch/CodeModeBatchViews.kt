@@ -31,13 +31,10 @@ internal class CodeModeBatchViews(private val codec: CodexCodeModeHistoryCodec) 
             projected.logicalItems,
             projected.replayItems.map { CodeModeNativeSegment(it.logicalOffset, it.items) },
         )
-        val results = members.flatMap { it.accepted.snapshot().entries }.associate { (id, entry) ->
-            id to entry.restore(id)
-        }
         val state = owner.state
         val view = state.copy(
             carry = carry,
-            accepted = CodeModeAccepted(results),
+            accepted = CodeModeAccepted().merging(members.map { it.accepted }),
             issued = members.flatMap { it.issued },
             progress = state.progress.copy(
                 pending = members.flatMap { it.progress.pending },
@@ -47,6 +44,7 @@ internal class CodeModeBatchViews(private val codec: CodexCodeModeHistoryCodec) 
         view.live.nativeParent = owner.nativeParent
         view.live.nativeBatchOwner = owner
         view.live.nativeBatchMembers = members
+        view.live.omissionLogged = owner.live.omissionLogged
         return view
     }
 }

@@ -8,6 +8,7 @@ import splice.core.usage.EPOCH_MILLIS_FLOOR
 import splice.core.util.HandledFailures
 import java.time.DateTimeException
 import java.time.OffsetDateTime
+import java.util.concurrent.TimeUnit
 
 /** How the usage bodies write one value. A vendor may quote a number, so a quoted number is read as one; a text is
  *  only ever a quoted value. */
@@ -34,7 +35,6 @@ internal class QuotaScalars {
     }
 
     /** A reset instant in epoch seconds, from seconds or from milliseconds. */
-    fun epochSeconds(value: Long): Long = if (value < EPOCH_MILLIS_FLOOR) value else value / MILLIS
+    fun epochSeconds(value: Long): Long =
+        if (value < EPOCH_MILLIS_FLOOR) value else TimeUnit.MILLISECONDS.toSeconds(value)
 }
-
-private const val MILLIS = 1000L

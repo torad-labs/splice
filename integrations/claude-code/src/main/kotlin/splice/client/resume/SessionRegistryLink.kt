@@ -21,6 +21,7 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.io.PathProbe
 import java.nio.file.CopyOption
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -150,28 +151,38 @@ internal class SessionRegistryLink(
             Files.delete(dst)
             fs.move(staged, dst, ATOMIC_MOVE)
         }
-        if (commit.isFailure) {
+        commit.exceptionOrNull()?.let { cause ->
+            val unresolved = rollback(dst, moved)
+            val left = if (unresolved.isEmpty()) {
+                ""
+            } else {
+                "; ${unresolved.size} could not be put back and stay in $globalSessions " +
+                    "(${unresolved.joinToString { it.fileName.toString() }})"
+            }
             log(
-                "[sessions] migration of $dst failed " +
-                    "(${commit.exceptionOrNull()?.let { SafeFailureText.render(it) }}); " +
-                    "rolled ${moved.size} confirmed moves back; this head keeps private sessions\n",
+                "[sessions] migration of $dst failed (${SafeFailureText.render(cause)}); " +
+                    "rolled ${moved.size - unresolved.size} of ${moved.size} confirmed moves back$left; " +
+                    "this head keeps private sessions\n",
             )
-            rollback(dst, moved)
         }
         return commit.isSuccess
     }
 
-    private fun rollback(dst: Path, moved: List<Pair<Path, Path>>) {
-        HandledFailures.recordResult(
-            Cancellables.runCatchingCancellable {
-                if (!Files.exists(dst, NOFOLLOW_LINKS)) Files.createDirectories(dst)
-                moved.asReversed().forEach { (source, target) ->
-                    if (!Files.exists(source, NOFOLLOW_LINKS) && Files.exists(target, NOFOLLOW_LINKS)) {
-                        fs.move(target, source)
-                    }
-                }
-            },
-            "session_registry_link.rollback",
-        )
+    /** Puts each of the [moved] entries back in [dst] on its own, so one that cannot go back keeps none of the others
+     *  away. Returns the ones left in the global registry: another file took their name in [dst], or the move
+     *  failed. */
+    private fun rollback(dst: Path, moved: List<Pair<Path, Path>>): List<Path> {
+        val folder = Cancellables.runCatchingCancellable {
+            if (!Files.exists(dst, NOFOLLOW_LINKS)) Files.createDirectories(dst)
+        }
+        HandledFailures.recordResult(folder, "session_registry_link.rollback_folder")
+        return moved.asReversed().filterNot { (source, target) ->
+            val back = Cancellables.runCatchingCancellable {
+                if (Files.exists(source, NOFOLLOW_LINKS)) throw FileAlreadyExistsException(source.toString())
+                fs.move(target, source)
+            }
+            HandledFailures.recordResult(back, "session_registry_link.rollback")
+            back.isSuccess
+        }.map { (_, target) -> target }
     }
 }

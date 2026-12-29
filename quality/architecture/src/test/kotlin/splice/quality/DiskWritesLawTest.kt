@@ -758,7 +758,12 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         mapOf("writeAtomic0600(" to 1),
     "integrations/claude-code/src/main/kotlin/splice/client/resume/ResumeAcrossHeads.kt" to mapOf(
         "Files.copy(" to 3,
-        "Files.move(" to 3,
+        "Files.move(" to 1,
+    ),
+    // A copy made whole in its stage: its subdir and transcript take their names, a held subdir is kept beside them,
+    // and both are put back when the transcript cannot be placed.
+    "integrations/claude-code/src/main/kotlin/splice/client/resume/StagedCopy.kt" to mapOf(
+        "Files.move(" to 5,
     ),
     // The retagged copy of a resumed session, in the same disk page row as ResumeAcrossHeads.
     "integrations/claude-code/src/main/kotlin/splice/client/resume/SessionIdRetag.kt" to

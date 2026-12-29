@@ -6,8 +6,8 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Splice, freePort } from "../server/lib/harness.ts";
-import { type Launched, launch, sessionKey } from "../speed/lib/session.ts";
-import { IDLE, KEYS, type Message, PRINT, Provider, type SendOptions, Worker, blocks, capability, first, head, opening, send, today } from "./lib/capability.ts";
+import { type Launched, launch } from "../speed/lib/session.ts";
+import { IDLE, KEYS, type Message, PRINT, Provider, type SendOptions, Worker, blocks, capability, first, head, opening, presentedKey, send, today } from "./lib/capability.ts";
 
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
@@ -66,7 +66,7 @@ describe("capability-http", () => {
     expect(a.headers.authorization).toBe(`Bearer ${KEYS.WORKER_KEY}`);
     const whole = JSON.stringify(a);
     expect(whole).not.toContain(KEYS.MOCK_UPSTREAM_KEY);
-    expect(whole).not.toContain(sessionKey(on));
+    expect(whole).not.toContain(presentedKey(on));
   });
 
   test("its text reaches the provider in the first user message, after the client's own blocks", async () => {

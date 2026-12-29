@@ -10,12 +10,12 @@
 // address and key it would call, the headers it would add, and whether it would emit tool-use summaries. It records
 // that, makes one real request to that address, and prints a scripted stream.
 
-import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Splice } from "../../server/lib/harness.ts";
-import { type Block, type Message, Provider, type SeenTurn } from "./capability.ts";
+import type { Launched } from "../../speed/lib/session.ts";
+import { type Block, type Message, Provider, type SeenTurn, presentedKey } from "./capability.ts";
 
 export { sessionOf } from "./capability.ts";
 
@@ -502,15 +502,13 @@ export function naming(r: Run, session: string): [string, string][] {
 }
 
 /** `messages` sent as Claude Code sends a turn on a head, with headers of the caller's own beside them. */
-export async function sendWith(l: { sets: Record<string, string>; settings: Record<string, unknown>; cwd: string; env: Record<string, string> }, session: string, messages: Message[], extra: Record<string, string>): Promise<{ status: number; body: string }> {
-  const helper = String(l.settings.apiKeyHelper ?? "");
-  const key = spawnSync("bash", ["-c", helper], { cwd: l.cwd, env: l.env, encoding: "utf8" }).stdout.trim();
+export async function sendWith(l: Launched, session: string, messages: Message[], extra: Record<string, string>): Promise<{ status: number; body: string }> {
   const headers: Record<string, string> = {
     "content-type": "application/json",
     "anthropic-version": "2023-06-01",
     "user-agent": "claude-cli/2.1.326 (external, cli)",
     "x-app": "cli",
-    "x-api-key": key,
+    "x-api-key": presentedKey(l),
     "x-claude-code-session-id": session,
     ...extra,
   };

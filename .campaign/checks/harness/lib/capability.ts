@@ -275,6 +275,11 @@ export function unmarked(blocks: Block[]): Block[] {
   return blocks.map(({ cache_control: _, ...rest }) => rest);
 }
 
+/** The key the session's Claude Code presents: the gateway's, where the launch puts it on the gateway, else the head's own. */
+export function presentedKey(l: Launched): string {
+  return l.sets.ANTHROPIC_AUTH_TOKEN ?? sessionKey(l);
+}
+
 const DEVICE = "c0ffee".repeat(11).slice(0, 64);
 
 const TOOLS = [{ name: "Read", description: "Read a file.", input_schema: { type: "object", properties: { file_path: { type: "string" } }, required: ["file_path"] } }];
@@ -312,7 +317,7 @@ export async function send(l: Launched, session: string, messages: Message[], o:
     "anthropic-version": "2023-06-01",
     "user-agent": o.userAgent ?? INTERACTIVE,
     "x-app": "cli",
-    "x-api-key": sessionKey(l),
+    "x-api-key": presentedKey(l),
     "x-claude-code-session-id": session,
   };
   if (o.agent) headers["x-claude-code-agent-id"] = o.agent;

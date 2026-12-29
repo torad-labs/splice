@@ -1,9 +1,12 @@
 // NEW: Dec 29, 2026: a Desktop Project chat marks its mail read, and the writer's receipt has to wait for the chat's
 // helper. The mail is read from the moment the ack is taken: what happens to the chat's registration during the wait
-// takes nothing back, and a letter that comes during it is neither read nor reported as delivered. The delivery and
-// the receipt are the daemon's own; the stand-ins are the helper that comes late and the writer's socket.
+// takes nothing back, and a letter that comes during it is neither read nor reported as delivered. A daemon that stops
+// during it leaves the receipt to the next one, and of acks that meet, each tells of its own mail only. The delivery
+// and the receipt are the daemon's own; the stand-ins are the helpers and the writer's socket.
 package splice.app.desktop
 
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -12,16 +15,30 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.desktop.steer.DesktopPeerDirectDelivery
 import splice.desktop.steer.RecoveredReceiptFactory
@@ -32,24 +49,36 @@ import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.peercontrol.PeerHelpers
+import splice.sessions.peercontrol.PeerMail
 import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerSelfRoutes
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
 import splice.sessions.peercontrol.RunningHelper
+import splice.sessions.peercontrol.SentRecord
 import splice.sessions.peerhost.PeerMailbox
 import splice.sessions.registry.RouteOfPid
+import splice.sessions.registry.SessionAvailability
+import splice.sessions.registry.SessionClient
+import splice.sessions.registry.SessionProcess
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.sessions.registry.SessionStatus
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val CHAT = "dp-0123456789abcdef0123456789ab"
 private const val ACK = "/api/peers/self/inbox/ack"
+private const val SENT = "/sent"
+private const val WRITER = "gary"
+
+// why: enough acks on the way at once that some of them meet between a read of the cursor and its move.
+private const val MANY = 60L
 
 class DesktopInboxAckReceiptTest {
     @TempDir
@@ -83,15 +112,73 @@ class DesktopInboxAckReceiptTest {
         suspend fun happens()
     }
 
-    /** The chat's helper is not up when the receipt first asks for it, and is when it asks again. */
-    private class LateHelper(private val during: During) : PeerHelpers {
-        private val asked = AtomicInteger()
-
+    private abstract class NamedHelpers : PeerHelpers {
         override suspend fun start(name: String): Long? = null
 
         override suspend fun stop(name: String) = Unit
 
         override fun reload(name: String) = Unit
+    }
+
+    private class ReadyHelpers : NamedHelpers() {
+        override fun running(name: String) = RunningHelper(1L, "/run/x/$name.sock")
+    }
+
+    /** No helper runs, so a receipt waits for as long as this daemon does; [asked] is when the first one starts to. */
+    private class AbsentHelpers(private val asked: CompletableDeferred<Unit>) : NamedHelpers() {
+        override fun running(name: String): RunningHelper? {
+            asked.complete(Unit)
+            return null
+        }
+    }
+
+    /** The mailbox as an ack finds it when [other] gets in just before the ack moves the read cursor. */
+    private class Overtaken(private val inner: PeerMail, private val other: During) : PeerMail by inner {
+        private val overtaken = AtomicBoolean()
+
+        override fun ack(name: String, through: Long) = run {
+            if (overtaken.compareAndSet(false, true)) runBlocking { other.happens() }
+            inner.ack(name, through)
+        }
+    }
+
+    /** One run of the daemon over this test's files: what an earlier run held in memory, it does not know. */
+    private inner class Daemon(helpers: PeerHelpers, other: During? = null) {
+        private val store = PeerStore(dir.resolve("settings"))
+        private val mail = PeerMailbox(store, dir.resolve("state"), log)
+        private val receiving = PeerParts(
+            store,
+            SessionRegistry(dir.resolve("sessions"), RouteOfPid { SessionRoute.Unknown }),
+            writer,
+            PeerServiceSource { PeerServices(helpers, if (other == null) mail else Overtaken(mail, other)) },
+            log,
+        )
+        val delivery = DesktopPeerDirectDelivery(
+            steer = { null },
+            mail = { mail },
+            log = log,
+            store = store,
+            receiptFor = RecoveredReceiptFactory { peer, id, sender, address ->
+                receiving.desktopReceipt(peer, id, sender, address)
+            },
+        )
+        private val own = PeerSelfRoutes(receiving.copy(desktopDelivery = delivery))
+
+        fun mount(test: ApplicationTestBuilder, path: String = ACK) = test.application {
+            routing {
+                post(path) { own.ack(call, principal(call.request.headers[HttpHeaders.Authorization])) }
+                get("$path$SENT/{msgId}") {
+                    own.sent(call, principal(call.request.headers[HttpHeaders.Authorization]))
+                }
+            }
+        }
+
+        private fun principal(key: String?) = checkNotNull(store.principal(key))
+    }
+
+    /** The chat's helper is not up when the receipt first asks for it, and is when it asks again. */
+    private class LateHelper(private val during: During) : NamedHelpers() {
+        private val asked = AtomicInteger()
 
         override fun running(name: String): RunningHelper? {
             val before = asked.getAndIncrement()
@@ -108,8 +195,8 @@ class DesktopInboxAckReceiptTest {
             put("id", id)
             put("auth", "token")
             putJsonObject("from") {
-                put("name", "gary")
-                put("claimedName", "gary")
+                put("name", WRITER)
+                put("claimedName", WRITER)
                 put("check", "registered")
                 put("address", "uds:/run/x/gary.sock")
             }
@@ -138,6 +225,32 @@ class DesktopInboxAckReceiptTest {
         )
         return receiving.copy(desktopDelivery = delivery)
     }
+
+    private fun key(name: String) = "Bearer " + Files.readString(store.keyFile(name)).trim()
+
+    private suspend fun ack(client: HttpClient, through: Long, path: String = ACK): HttpStatusCode =
+        client.post(path) {
+            header(HttpHeaders.Authorization, key(CHAT))
+            contentType(ContentType.Application.Json)
+            setBody("""{"through":$through}""")
+        }.status
+
+    /** The writer is a peer here, whose send of [id] to the chat was accepted. */
+    private suspend fun writerSent(id: String) {
+        store.register(PeerRequest(WRITER, dir.toString(), listOf("*")), emptySet())
+        val chat = SessionRecord(
+            null,
+            CHAT,
+            SessionStatus(),
+            SessionRoute.Unknown,
+            SessionAvailability.LIVE,
+            SessionProcess(null, null, null, null, null),
+            SessionClient(null, null),
+        )
+        mail.recordSend(WRITER, SentRecord(id, chat, 1, SendOutcome.Submitted(id)))
+    }
+
+    private suspend fun receiptsReach(count: Int) = withTimeout(5_000L) { while (receipts.size < count) yield() }
 
     /** The answer to an ack through [through], with [during] happening while the first receipt waits. */
     private fun acked(through: Long, during: During): Pair<HttpStatusCode, String> {
@@ -193,5 +306,131 @@ class DesktopInboxAckReceiptTest {
         assertEquals(HttpStatusCode.OK to """{"read":1}""", answer)
         assertEquals(listOf("first" to DeliveryStatus.DELIVERED), receipts.toList())
         assertEquals(1L, mail.counts(CHAT).unread)
+    }
+
+    @Test
+    fun `a receipt that still waited when the daemon stopped is sent by the next one, once`() {
+        val asked = CompletableDeferred<Unit>()
+        val requests = CoroutineScope(Dispatchers.IO)
+        testApplication {
+            register()
+            val stops = Daemon(AbsentHelpers(asked))
+            letter(1L, "first")
+            letter(2L, "second")
+            stops.mount(this)
+            startApplication()
+            requests.async { ack(client, 2L) }
+            asked.await()
+            requests.cancel()
+            stops.delivery.close()
+        }
+        assertEquals(emptyList<Pair<String, DeliveryStatus>>(), receipts.toList())
+
+        val told = listOf("first" to DeliveryStatus.DELIVERED, "second" to DeliveryStatus.DELIVERED)
+        Daemon(ReadyHelpers()).delivery.use { next ->
+            next.startRecovery()
+            runBlocking { receiptsReach(2) }
+        }
+        assertEquals(told, receipts.toList())
+        assertEquals(0L, mail.counts(CHAT).unread)
+
+        letter(3L, "third")
+        val later = Daemon(ReadyHelpers())
+        later.delivery.use {
+            it.startRecovery()
+            testApplication {
+                later.mount(this)
+                assertEquals(HttpStatusCode.OK, ack(client, 3L))
+            }
+        }
+        assertEquals(1, receipts.count { it.first == "first" }, "$receipts")
+        assertEquals(1, receipts.count { it.first == "third" }, "$receipts")
+    }
+
+    @Test
+    fun `the writer reads that its letter was acknowledged while its receipt still waits`() {
+        val asked = CompletableDeferred<Unit>()
+        val requests = CoroutineScope(Dispatchers.IO)
+        testApplication {
+            register()
+            letter(1L, "first")
+            writerSent("first")
+            val daemon = Daemon(AbsentHelpers(asked))
+            daemon.mount(this)
+            startApplication()
+            suspend fun status() = Json.parseToJsonElement(
+                client.get("$ACK$SENT/first") { header(HttpHeaders.Authorization, key(WRITER)) }.bodyAsText(),
+            ).jsonObject
+
+            assertEquals("accepted", JsonScalars.str(status(), "status"))
+            requests.async { ack(client, 1L) }
+            asked.await()
+            val acknowledged = status()
+
+            assertEquals("delivered", JsonScalars.str(acknowledged, "status"), "$acknowledged")
+            assertEquals("inbox", JsonScalars.str(acknowledged["receipt"]?.jsonObject, "source"), "$acknowledged")
+            requests.cancel()
+            daemon.delivery.close()
+        }
+    }
+
+    @Test
+    fun `of two acks that meet, each tells the writers of the mail it moved past`() {
+        for ((round, acks) in listOf(2L to 1L, 1L to 2L).withIndex()) {
+            val (outer, inner) = acks
+            val at = round * 2L
+            receipts.clear()
+            testApplication {
+                register()
+                letter(at + 1L, "a$at")
+                letter(at + 2L, "b$at")
+                val daemon = Daemon(ReadyHelpers()) { ack(client, at + inner) }
+                daemon.mount(this)
+
+                assertEquals(HttpStatusCode.OK, ack(client, at + outer))
+                daemon.delivery.close()
+            }
+
+            assertEquals(listOf("a$at", "b$at"), receipts.map { it.first }.sorted())
+            assertEquals(at + 2L, mail.readCursor(CHAT))
+        }
+    }
+
+    @Test
+    fun `an ack does not tell of a letter whose command started just before it`() {
+        testApplication {
+            register()
+            letter(1L, "first")
+            letter(2L, "second")
+            val daemon = Daemon(ReadyHelpers()) { mail.ackMessage(CHAT, "first") }
+            daemon.mount(this)
+
+            assertEquals(HttpStatusCode.OK, ack(client, 2L))
+            daemon.delivery.close()
+        }
+
+        assertEquals(listOf("second" to DeliveryStatus.DELIVERED), receipts.toList())
+    }
+
+    @Test
+    fun `acks that come at once to two daemons tell of each letter once`() {
+        val ids = (1L..MANY).map { "letter-$it" }
+        testApplication {
+            register()
+            val daemons = listOf("$ACK/old", "$ACK/new").associateWith { Daemon(ReadyHelpers()) }
+            ids.forEachIndexed { n, id -> letter(n + 1L, id) }
+            daemons.forEach { (path, daemon) -> daemon.mount(this, path) }
+            startApplication()
+            coroutineScope {
+                (1L..MANY).map { seq ->
+                    val path = daemons.keys.elementAt((seq % 2L).toInt())
+                    async(Dispatchers.IO) { assertEquals(HttpStatusCode.OK, ack(client, seq, path)) }
+                }.awaitAll()
+            }
+            daemons.values.forEach { it.delivery.close() }
+        }
+
+        assertEquals(ids.sorted(), receipts.map { it.first }.sorted())
+        assertEquals(MANY, mail.readCursor(CHAT))
     }
 }

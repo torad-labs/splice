@@ -24,7 +24,7 @@ internal class DoctorWireTapChecks {
                 keep == null -> DoctorCheck(
                     "wire-tap:$key",
                     CheckStatus.FAIL,
-                    "$key sets overrides.wireTap = \"$declared\", which is not a number",
+                    "$key sets overrides.wireTap to something that is not a number",
                     "set wireTap to how many upstream request bodies to keep in memory, or remove it",
                 )
                 keep <= 0 -> null

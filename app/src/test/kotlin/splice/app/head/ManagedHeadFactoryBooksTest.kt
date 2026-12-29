@@ -180,7 +180,7 @@ class ManagedHeadFactoryBooksTest {
             excludedForRoute = setOf("claude-code"),
         )
         assertFalse(
-            Files.exists(statePaths.stateDir.resolve("anthropic-acct-b-provider-hold.json")),
+            Files.exists(statePaths.stateDir.resolve("anthropic%acct-b-provider-hold.json")),
             "second route must not create duplicate provider hold files under its own key",
         )
     }

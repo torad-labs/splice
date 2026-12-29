@@ -1,8 +1,5 @@
-// NEW: HTTP /health + TCP bind probes for the CLI cold-start path.
-// Split from DaemonLaunch.kt so the launch composer is not billed as a
-// god object (concentration HIGH, 2026-08-19). JW-01 boot-log tokens
-// stay on DaemonLaunch.daemonLaunchArgv. In integrations/daemon-client since LAYOUT-01, beside the
-// DaemonProbe it reads, so a verb outside app can ask whether the daemon is up.
+// NEW: HTTP /health + TCP bind probes for the CLI cold-start path, here so a verb outside app can ask whether the
+// daemon is up.
 package splice.daemonclient
 
 import splice.core.GATEWAY_VERSION

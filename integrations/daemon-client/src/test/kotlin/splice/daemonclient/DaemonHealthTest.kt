@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import java.net.ServerSocket
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 class DaemonHealthTest {
@@ -26,7 +25,6 @@ class DaemonHealthTest {
      *  ever sending a response, the way a daemon not yet routing /health, or one mid-shutdown, looks to a probe. */
     private fun listener(body: String = """{"version":"0.4.0"}""", answer: () -> Boolean = { true }): Int {
         val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        http.executor = Executors.newCachedThreadPool()
         http.createContext("/health") { exchange ->
             if (answer()) {
                 val bytes = body.toByteArray()

@@ -1,8 +1,6 @@
 // NEW: V4-169 (2026-09-19) — the ONE place a transcript's assistant rows are moved onto a head's
-// model. Extracted from ResumeAcrossHeads (V4-115), where it ran only on a COPY, because the shared
-// transcript tree (V4-168) gave it two more callers that both rewrite IN PLACE: the `-r SESSION_ID`
-// launch on a head that already sees the session through the shared tree, and the SessionStart
-// resume hook, which is the only moment the daemon learns which session the picker or `-c` chose.
+// model. An explicit `-r SESSION_ID` runs it on splice's own copy and leaves the original (ResumeAcrossHeads); the
+// SessionStart resume hook, the only moment the daemon learns which session the picker or `-c` chose, runs it IN PLACE.
 //
 // WHY IT EXISTS. Claude Code restores a resumed session's model from the transcript and refuses one
 // the head does not serve — "Session model <X> could not be restored", reason "is not in the
@@ -57,8 +55,6 @@ import java.security.MessageDigest
 
 /** Claude Code's transcript extension — the one declaration; ResumeAcrossHeads reads it too. */
 public const val TRANSCRIPT_SUFFIX: String = ".jsonl"
-
-/** Anthropic's model namespace: a row there is a model a client on its own login can restore. */
 
 /** The key of an assistant message's id inside its `message` object. */
 private const val MESSAGE_ID = "id"

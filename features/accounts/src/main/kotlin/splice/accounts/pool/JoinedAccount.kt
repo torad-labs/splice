@@ -17,7 +17,7 @@ internal data class AuthExclusionView(
 )
 
 /** The three yes/no/unknown facts a console row renders as booleans — grouped for the same
- *  constructor-width reason as [QuotaWindowView]. */
+ *  constructor-width reason as [HeadAccountWindow]. */
 internal data class AccountFlags(
     val available: Boolean?,
     val credentialPresent: Boolean,
@@ -39,8 +39,9 @@ internal data class JoinedAccount(
     val flags: AccountFlags,
     val labelsByHead: MutableMap<String, String?> = sortedMapOf(),
 ) {
-    /** The heads on which THIS credential is the pin: a credential two heads share can be pinned on one. */
     val gatewayLabels: MutableMap<String, String> = sortedMapOf()
+
+    /** The heads on which THIS credential is the pin: a credential two heads share can be pinned on one. */
     val pinnedHeads: MutableSet<String> = sortedSetOf()
     val heads: Set<String> get() = labelsByHead.keys
 }

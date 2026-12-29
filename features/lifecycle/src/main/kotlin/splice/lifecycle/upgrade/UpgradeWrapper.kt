@@ -18,15 +18,11 @@ import java.nio.file.StandardCopyOption
 
 internal class UpgradeWrapper(private val output: TerminalOutput, private val process: UpgradeProcess) {
 
-    /** Activates [release] at [live]. Returns the file holding the bytes [live] had before — [pristine]
-     *  when they were identical, [keepEditAt] (written here) when they differed or no pristine copy
-     *  exists — so a failed activation can put them back; null when there was no live shim. */
-    fun activate(live: Path, pristine: Path?, release: Path, keepEditAt: Path): Path? {
-        val previous = keep(live, pristine, keepEditAt)
-        replace(live, release)
+    /** Activates [release] at [live], whose bytes [keep] put in [previous]. */
+    fun activate(live: Path, pristine: Path?, release: Path, previous: Path?) {
+        LiveFile().replace(release, live)
         report(live, release, pristine, previous)
         keptEdit(live, release)
-        return previous
     }
 
     /** The release coming back kept an edit of its shim when it was left (on a host that patches the launcher,
@@ -40,7 +36,10 @@ internal class UpgradeWrapper(private val output: TerminalOutput, private val pr
         output.line("  $indent   that edit is not active, and is kept at $edited (copy it over $live to restore it)")
     }
 
-    private fun keep(live: Path, pristine: Path?, keepEditAt: Path): Path? {
+    /** Returns the file holding the bytes [live] has now — [pristine] when they are identical, [keepEditAt] (written
+     *  here) when they differ or no pristine copy exists — so a failed activation can put them back; null when there
+     *  is no live shim. Taken before [activate], so the caller holds it whatever fails after. */
+    fun keep(live: Path, pristine: Path?, keepEditAt: Path): Path? {
         if (!Files.exists(live)) return null
         val untouched = pristine != null && Files.exists(pristine) &&
             Files.readAllBytes(live).contentEquals(Files.readAllBytes(pristine))
@@ -63,17 +62,12 @@ internal class UpgradeWrapper(private val output: TerminalOutput, private val pr
         output.line(diff(release, previous))
     }
 
-    private fun replace(live: Path, release: Path) {
-        val stamp = "${ProcessHandle.current().pid()}-${System.nanoTime()}"
-        val tmp = live.resolveSibling(".${live.fileName}.upgrade-$stamp.tmp")
-        Files.copy(release, tmp, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
-        Files.move(tmp, live, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    }
-
     private fun diff(release: Path, live: Path): String {
         val out = process(listOf("diff", "-u", release.toString(), live.toString()), false).stdout
-        val counts = "release ${Files.readAllLines(release).size} lines, live ${Files.readAllLines(live).size} lines"
-        val text = out.ifBlank { "(diff unavailable: $counts)" }
+        val text = out.ifBlank { "(diff unavailable: release ${lines(release)} lines, live ${lines(live)} lines)" }
         return text.trimEnd().prependIndent("    ")
     }
+
+    // An edited launcher can hold any bytes, so its lines are counted without judging its encoding.
+    private fun lines(file: Path): Int = String(Files.readAllBytes(file)).trimEnd().lines().size
 }

@@ -15,8 +15,6 @@ import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeLimits
 import splice.upstream.codemode.CodeModeProtocol
 import splice.upstream.codemode.CodeModeResult
-import java.io.DataInputStream
-import java.io.DataOutputStream
 
 internal const val DESCRIPTION_RESULT_OUTPUT: String = "result output"
 internal const val FIELD_ARGUMENTS: String = "arguments"
@@ -49,30 +47,26 @@ internal object CodeModeWire {
     const val maxCallsPerCell: Int = 32
     const val maxToolCatalog: Int = 2_048
 
-    fun write(output: DataOutputStream, frame: JsonObject) = CodeModeTransport.write(output, frame)
-
-    fun read(input: DataInputStream): JsonObject = CodeModeTransport.read(input)
-
     /** V4-226: a worker's first frame, sent once its JVM and JavaScript engine are up and before it
      *  reads the start frame, so the parent can time its start apart from the script's advance. */
     fun readyFrame(): JsonObject = buildJsonObject { put(FIELD_TYPE, TYPE_READY) }
 
     /** V4-388: [descriptions] fill what the frame has left after the source and the tool names, in name
-     *  order and charged at their JSON-escaped size, so the encoded frame never passes [maxFrameBytes];
+     *  order and charged at their JSON-escaped size, so the addressed frame never passes [maxFrameBytes];
      *  a description that no longer fits is sent as [DESCRIPTION_OVER_BUDGET], so the cell's
      *  `ALL_TOOLS` says why the entry is bare. */
     fun startFrame(
         source: String,
         tools: Set<String>,
         descriptions: Map<String, String> = emptyMap(),
-        reserveBytes: Int = 0,
     ): JsonObject {
         CodeModeFrames.requireText(source, FIELD_SOURCE)
         require(tools.size <= maxToolCatalog) { TOO_MANY_TOOLS }
         tools.forEach(CodeModeFrames::requireToolName)
         val names = tools.sorted()
-        var budget = maxFrameBytes - reserveBytes -
+        var budget = HostProtocol.maxPayloadBytes -
             CodeModeProtocol.encodeFrame(start(source, names, names.associateWith { "" })).size
+        require(budget >= 0) { "Code-mode source and tool names exceed the frame size limit" }
         val fitted = names.associateWith { name ->
             val description = CodeModeLimits.boundedText(descriptions[name].orEmpty())
             val entry = listOf(description, DESCRIPTION_OVER_BUDGET, "").firstOrNull { escaped(it) <= budget }.orEmpty()
@@ -130,7 +124,7 @@ internal object CodeModeWire {
         for (count in maximum.size downTo 1) {
             if (CodeModeProtocol.encodeFrame(
                     callsFrame(maximum.take(count), output, error),
-                ).size <= maxFrameBytes
+                ).size <= HostProtocol.maxPayloadBytes
             ) {
                 return count
             }

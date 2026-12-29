@@ -4,92 +4,67 @@ import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.ForeignHostLog
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.failure.HeadVoice
 import splice.core.perf.TurnPerf
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.WatchdogBudget
 import splice.core.version.ClientVersionTracker
-import splice.dialect.responses.ReasoningSettings
-import splice.head.admission.AdmissionResponses
 import splice.head.turn.Materialized
 import splice.head.turn.Preparation
-import splice.head.turn.TurnPreparation
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
-import splice.upstream.retry.InflightGate
-import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
-
-private class SessionFromMetadataAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("token", "account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-}
 
 class SessionFromMetadataTest {
-    // A streaming turn with a session is the one a stop can mark (messagesHash), so a hash is the visible proof the
-    // request was placed in a session: here the only place the session is named is the body's metadata.user_id.
+    // A stop finds a turn under the session it was placed in and marks the hash of its messages: a turn in no
+    // session has neither.
     @Test
     fun `a request names its session in the body metadata, and the header stands in when the body does not`(
         @TempDir tmp: Path,
     ) = testApplication {
-        val deps = dependencies(tmp, ClientVersionTracker(testedVersion = "2.1.257"))
-        val preparation = TurnPreparation(
-            provider(),
-            deps,
-            RequestBodyReader(deps.policy.requestReadTimeoutMs),
-            AnthropicBodyParse(),
-            ClientAuth(
-                deps,
-                AdmissionResponses(HeadVoice("scripted", loginCommand = null)),
-                ForeignHostLog("the test head", deps.log),
-            ),
-        )
+        val preparation = turnPreparation(tmp, ClientVersionTracker(testedVersion = "2.1.257"))
+        val sessions = mutableMapOf<String, String?>()
         val hashes = mutableMapOf<String, String?>()
         application {
             routing {
                 post("/v1/messages") {
                     val done = preparation.prepareTurn(call, TurnPerf()) as Materialized.Done<Preparation>
                     val ready = done.value as Preparation.Ready
-                    hashes[call.request.queryParameters["case"].orEmpty()] = ready.messagesHash
+                    val case = call.request.queryParameters["case"].orEmpty()
+                    sessions[case] = ready.built.meta.scope.sessionId
+                    hashes[case] = ready.messagesHash
                     call.respondText("ok")
                 }
             }
         }
 
-        client.post("/v1/messages?case=body") {
-            header(HttpHeaders.ContentType, "application/json")
-            setBody(streaming("""{"device_id":"d","account_uuid":"a","session_id":"s-body"}"""))
+        suspend fun send(case: String, named: String?, userId: String?) {
+            val response = client.post("/v1/messages?case=$case") {
+                if (named != null) header("x-claude-code-session-id", named)
+                header(HttpHeaders.ContentType, "application/json")
+                setBody(streaming(userId))
+            }
+            assertEquals(HttpStatusCode.OK, response.status, case)
         }
-        client.post("/v1/messages?case=header") {
-            header("x-claude-code-session-id", "s-header")
-            header(HttpHeaders.ContentType, "application/json")
-            setBody(streaming(null))
-        }
-        client.post("/v1/messages?case=neither") {
-            header(HttpHeaders.ContentType, "application/json")
-            setBody(streaming("not json"))
-        }
+        val inBody = """{"device_id":"d","account_uuid":"a","session_id":"s-body"}"""
+        send("body", named = null, inBody)
+        send("both", named = "s-header", inBody)
+        send("header", named = "s-header", userId = null)
+        send("neither", named = null, "not json")
 
-        assertNotNull(hashes["body"], "the body's metadata names the session")
-        assertNotNull(hashes["header"], "no metadata: the header names it")
-        assertNull(hashes["neither"], "an unreadable user_id and no header: no session")
+        assertEquals(
+            mapOf("body" to "s-body", "both" to "s-body", "header" to "s-header", "neither" to null),
+            sessions,
+            "the body names the session, the header stands in, and an unreadable user_id names none",
+        )
+        assertEquals(setOf("body", "both", "header"), hashes.filterValues { !it.isNullOrBlank() }.keys)
+        assertNull(hashes["neither"], "no session: nothing for a stop to mark")
     }
 
     private fun streaming(userId: String?): String {
@@ -97,24 +72,4 @@ class SessionFromMetadataTest {
         return """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":16,""" +
             """"messages":[{"role":"user","content":"hello"}]$metadata}"""
     }
-
-    private fun provider() = TestResponsesProvider(
-        tuning = ProviderTuning(
-            name = ProviderName(key = "codex", label = "claudex"),
-            catalog = solCatalog(),
-            pinnedModel = "gpt-5.6-sol",
-            auth = SessionFromMetadataAuth(),
-            locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
-            watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-        ),
-        reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
-    )
-
-    private fun dependencies(tmp: Path, versions: ClientVersionTracker) = headDeps(
-        tmp = tmp,
-        upstream = UpstreamClient(totalTimeoutMs = 1_000),
-        gate = InflightGate({ 1 }),
-        log = {},
-        seams = HeadDeps.HeadSeams(clientVersions = versions),
-    )
 }

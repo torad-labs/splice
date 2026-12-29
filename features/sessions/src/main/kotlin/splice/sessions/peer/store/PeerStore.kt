@@ -25,6 +25,11 @@ internal const val WEBHOOK_SECRET = "webhook.secret"
 private const val WEBHOOK_BEARER = "webhook.bearer"
 internal const val FIRST_KEY_ID = "k1"
 
+/** Whether the reason a peer was chosen for a revoke holds in [now], the store's snapshot as the revoke commits. */
+public fun interface RevokeReason {
+    public operator fun invoke(now: PeerSnapshot): Boolean
+}
+
 /**
  * The peers a user registered, under `<settings dir>/peers/<name>/` (spec 2 and 2.1): peer.json, the one copy of each
  * peer key, the webhook secret and bearer, the map from a key's sha256 to its peer that the PEER door admits by, the
@@ -128,6 +133,14 @@ public class PeerStore(
         return snapshot.byKeyHash[keys.hash(bearer)]
     }
 
+    /** Makes [change] to a file of [name]'s that peer.json does not hold, while no register, rotate or revoke is under
+     *  way. False, and nothing done, when there is no such peer. */
+    internal suspend fun changing(name: String, change: PeerFileChange): Boolean = mutation.withLock {
+        val registered = name in snapshot.peers
+        if (registered) change.make()
+        registered
+    }
+
     /** Whether [config]'s send scope admits a resolved target, by its name, session id, or seat aliases (spec 10). */
     public fun mayReach(
         config: PeerConfig,
@@ -183,18 +196,23 @@ public class PeerStore(
      * durably tombstones `peer.json` as `REVOKED` with an empty hash so a failed delete can never resurrect the old
      * key across restart, then deletes `<settings dir>/peers/<name>/`. An unconditional revoke also cleans up a
      * leftover inactive peer directory from an earlier failed delete or rotation.
+     *
+     * [stillApplies] is asked under the store's lock, with the snapshot as it is then: a caller that chose [name] from
+     * an earlier look repeats its reason here, so a peer registered or attached since then stays.
      */
     public suspend fun revoke(
         name: String,
         threadEndedAt: Long? = null,
         expectedOwner: NativeProcess? = null,
+        stillApplies: RevokeReason? = null,
     ): Boolean = mutation.withLock {
         val snap = snapshot
         val active = name in snap.peers
         val allowed = if (active) {
-            lifecycle.canRevoke(snap, name, attachedAt[name] ?: 0L, threadEndedAt, expectedOwner)
+            lifecycle.canRevoke(snap, name, attachedAt[name] ?: 0L, threadEndedAt, expectedOwner) &&
+                stillApplies?.invoke(snap) != false
         } else {
-            lifecycle.hasLeftover(name, wellFormed(name), threadEndedAt, expectedOwner)
+            stillApplies == null && lifecycle.hasLeftover(name, wellFormed(name), threadEndedAt, expectedOwner)
         }
         if (!allowed) return@withLock false
         val current = if (active) folder.read(name) else null
@@ -268,6 +286,18 @@ public class PeerStore(
         snapshot = snap.withPeer(next, folder.config(next), codexPeers.binding(next), snap.labels[name])
         true
     }
+
+    /** Runs [work] while no peer is named [name] and none can be registered; false, with nothing run, when one is. */
+    internal suspend fun whileUnregistered(name: String, work: UnregisteredWork): Boolean = mutation.withLock {
+        val free = name !in snapshot.peers
+        if (free) work()
+        free
+    }
+}
+
+/** What must not meet a registration: it runs while no peer has the name and none can take it. */
+internal fun interface UnregisteredWork {
+    operator fun invoke()
 }
 
 /** The files under `peers/`: each peer's folder, its peer.json, its key and its webhook files. */
@@ -363,11 +393,17 @@ internal class PeerFolder(val root: Path, private val keys: PeerKeys) {
         Files.deleteIfExists(dir(name).resolve(WEBHOOK_BEARER))
     }
 
+    /** [name]'s peer.json, or null when there is none or this splice cannot use it, which is recorded with why. One of
+     *  another version is left alone even where its fields read as today's: writing it back would lose what it adds. */
     fun read(name: String): PeerFile? {
         val path = dir(name).resolve(PEER_JSON)
         if (!Files.isRegularFile(path)) return null
         return Cancellables.runCatchingBestEffort {
-            json.decodeFromString(PeerFile.serializer(), Files.readString(path))
+            val file = json.decodeFromString(PeerFile.serializer(), Files.readString(path))
+            check(file.v == PEER_FILE_VERSION) {
+                "peer '$name' has a peer.json of version ${file.v}, and this splice reads version $PEER_FILE_VERSION"
+            }
+            file
         }.onFailure { HandledFailures.record("peer_store.read", it) }.getOrNull()?.takeIf { it.name == name }
     }
 

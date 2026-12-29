@@ -116,26 +116,9 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
         client.close()
     }
 
-    // Claude Code's verbatim summarizer marker makes this a compaction (CompactClassifier); the
-    // scenario parks the upstream after its first delta ("held") until the test releases it.
-    private val body = """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":64,""" +
-        """"system":"SCENARIO:hold You are tasked with summarizing conversations for another agent.",""" +
-        """"messages":[{"role":"user","content":"compact"}]}"""
+    private val body = HELD_COMPACTION
 
-    /** A real client whose close() is a real FIN — no HTTP-client pool or cancellation semantics. */
-    private fun openCompaction(): Socket {
-        val socket = Socket("127.0.0.1", port)
-        val request = "POST /v1/messages HTTP/1.1\r\n" +
-            "Host: 127.0.0.1:$port\r\n" +
-            "Authorization: Bearer test-inference-token\r\n" +
-            "Content-Type: application/json\r\n" +
-            "x-claude-code-session-id: sess-compaction\r\n" +
-            "Content-Length: ${body.toByteArray().size}\r\n" +
-            "Connection: close\r\n\r\n" + body
-        socket.getOutputStream().write(request.toByteArray())
-        socket.getOutputStream().flush()
-        return socket
-    }
+    private fun openCompaction(): Socket = openTurn(port, "sess-compaction", body)
 
     // Waits for the work itself: the log lines, the gate and the mock change server-side (a detached drive
     // outlives its call) and none of them offers a signal to await, so this polls the CONDITION and takes as long
@@ -228,13 +211,15 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
             setBody(json)
         }.bodyAsText()
 
-    @Test
-    fun `a compaction whose client hangs up finishes detached and its answer is replayed to the retry`() = runBlocking {
+    /** One compaction whose client hangs up while the upstream is parked, now driving on detached. Returns where the
+     *  log stood before it.
+     *
+     *  V4-139: every wait on a line reads only lines logged AFTER that mark. The in-flight follower test runs first in
+     *  this class and logs the same fragments; unmarked, the detach wait passed on ITS line, the hold was released
+     *  before this compaction had detached, the turn finished attached with nothing recorded, and the retry went
+     *  upstream (4 bodies, not 3). */
+    private suspend fun detachCompaction(): Int {
         mock.resetHold()
-        // V4-139: every wait below reads only lines logged AFTER this mark. The in-flight follower
-        // test runs first in this class and logs both fragments; unmarked, the detach wait passed on
-        // ITS line, the hold was released before this compaction had detached, the turn finished
-        // attached with nothing recorded, and the retry went upstream (4 bodies, not 3).
         val mark = lines.size
         val upstreamBefore = mock.upstreamBodies.size
         val socket = openCompaction()
@@ -247,10 +232,20 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
         assertTrue(waitFor { logged("continues detached", mark) }, lines.drop(mark).joinToString())
         assertEquals(1L, mock.holdRelease.count, "the upstream must still be parked: nothing here has finished")
         assertEquals(1, gate.snapshot().inflight, "the slot travels with the detached drive, not the dead call")
+        return mark
+    }
 
+    /** Lets the upstream answer the compaction [detachCompaction] left running, and waits for its answer to be held. */
+    private suspend fun finishDetached(mark: Int) {
         mock.releaseHold()
         assertTrue(waitFor { logged("held for a byte-identical retry", mark) }, lines.drop(mark).joinToString())
         assertTrue(waitFor { gate.snapshot().inflight == 0 }, "the slot comes back when the upstream turn ends")
+    }
+
+    @Test
+    fun `a compaction whose client hangs up finishes detached and its answer is replayed to the retry`() = runBlocking {
+        val mark = detachCompaction()
+        finishDetached(mark)
         val upstreamAfterFirst = mock.upstreamBodies.size
 
         val sse = post(body)
@@ -270,17 +265,8 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
      *  same state root is what the next daemon process builds. */
     @Test
     fun `a compaction answer kept before a restart is replayed by the next head over the same state`() = runBlocking {
-        mock.resetHold()
-        val mark = lines.size
-        val upstreamBefore = mock.upstreamBodies.size
-        val socket = openCompaction()
-        assertTrue(waitFor { mock.upstreamBodies.size > upstreamBefore }, "the compaction must reach upstream")
-        assertTrue(waitFor { gate.snapshot().inflight == 1 }, "the compaction must hold a gate slot")
-        socket.close()
-        assertTrue(waitFor { logged("continues detached", mark) }, lines.drop(mark).joinToString())
-        mock.releaseHold()
-        assertTrue(waitFor { logged("held for a byte-identical retry", mark) }, lines.drop(mark).joinToString())
-        assertTrue(waitFor { gate.snapshot().inflight == 0 }, "the slot comes back when the upstream turn ends")
+        val mark = detachCompaction()
+        finishDetached(mark)
 
         head.stop()
         head = buildHead()
@@ -304,14 +290,8 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
      *  receives the whole answer from the one upstream turn. */
     @Test
     fun `a retry that arrives while the compaction is still in flight follows it on the drive's slot`() = runBlocking {
-        mock.resetHold()
-        val mark = lines.size
         val upstreamBefore = mock.upstreamBodies.size
-        val socket = openCompaction()
-        assertTrue(waitFor { mock.upstreamBodies.size > upstreamBefore }, "the compaction must reach upstream")
-        assertTrue(waitFor { gate.snapshot().inflight == 1 }, "the compaction must hold a gate slot")
-        socket.close()
-        assertTrue(waitFor { logged("continues detached", mark) }, lines.drop(mark).joinToString())
+        val mark = detachCompaction()
 
         val retry = async { post(body) }
         assertTrue(waitFor { logged("still running", mark) }, lines.drop(mark).joinToString())
@@ -325,9 +305,11 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
         assertTrue(sse.contains("event: message_stop"), "the follower gets the whole answer: $sse")
         assertEquals(upstreamBefore + 1, mock.upstreamBodies.size, "one upstream turn served both attempts")
         assertTrue(waitFor { gate.snapshot().inflight == 0 }, "every slot comes back: ${gate.snapshot()}")
-        // Logged after the response is written: the client can be back before the server gets there.
-        assertTrue(waitFor { logged("the retry cost no upstream turn", mark) }, lines.drop(mark).joinToString())
-        assertTrue(waitFor { logged("compaction answer replayed") }, lines.joinToString())
-        assertTrue(waitFor { gate.snapshot().inflight == 0 }, "the replay releases its own slot")
+        // Logged after the response is written: the client can be back before the server gets there. One line of this
+        // test's own carries both facts; other tests of the class log a replay too.
+        val replayed = waitFor {
+            lines.drop(mark).any { "compaction answer replayed" in it && "the retry cost no upstream turn" in it }
+        }
+        assertTrue(replayed, lines.drop(mark).joinToString())
     }
 }

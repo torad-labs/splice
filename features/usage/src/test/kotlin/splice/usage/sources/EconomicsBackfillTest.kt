@@ -4,14 +4,9 @@
 package splice.usage.sources
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.model.ModelRates
-import splice.core.model.TurnPrice
 import splice.core.perf.HistoryWindow
 import splice.core.perf.KeptHistory
 import splice.core.perf.PerfArchiveName
@@ -22,8 +17,6 @@ import splice.head.usage.TurnBytes
 import splice.head.usage.TurnEconomics
 import splice.head.usage.TurnTokens
 import splice.head.usage.TurnTools
-import splice.usage.economics.EconomicsRead
-import splice.usage.economics.EconomicsRow
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -47,12 +40,6 @@ private fun refusedAt(at: Long): String =
         """"upstream_req_bytes":0}"""
 
 class EconomicsBackfillTest {
-    private val card = ModelCatalog(
-        discoveryPrefix = "synthetic--",
-        models = listOf(ModelEntry("synthetic", contextWindow = 1000, rates = ModelRates(3.0, 0.3, 15.0, 6.0))),
-        defaultContextWindow = 1000,
-    )
-
     /** Oct 23, 2026: a torn row used to refuse every hour of the pass, and the refusal lapsed at each rotation, so the
      *  whole window was decoded again about once a day per head. Now it costs only the hour it was written in. */
     @Test
@@ -135,28 +122,15 @@ class EconomicsBackfillTest {
         Files.writeString(perf, live.joinToString("\n", postfix = "\n"))
         val store = store(dir)
         store.record(work())
-        val reader = EconomicsStoreSource(
-            store,
-            PerfRowsFileSource(perf, archives),
-            TurnPrice(card),
-            kept = KeptHistory { HistoryWindow(1) },
-            clock = WallClock { NOW_MS },
-        )
 
         val shown = listOf(3, 4, 8, 9, 10).map { it * HOUR_MS }
         assertEquals(
             shown,
-            reader.rows().map { it.hour },
+            source(store, perf, archives).rows().map { it.hour },
             "the hours the line could be in are left out, the ones on both sides are built, and nothing is hidden",
         )
         store.flushNow()
-        val restarted = EconomicsStoreSource(
-            store(dir),
-            PerfRowsFileSource(perf, archives),
-            TurnPrice(card),
-            kept = KeptHistory { HistoryWindow(1) },
-            clock = WallClock { NOW_MS },
-        )
+        val restarted = source(store(dir), perf, archives)
         assertEquals(shown, restarted.rows().map { it.hour }, "a restart shows the same history")
     }
 
@@ -254,7 +228,7 @@ class EconomicsBackfillTest {
         var window = HistoryWindow(35)
         val store = EconomicsStore(
             dir.resolve("widened.json"),
-            TurnPrice(card),
+            probePrice,
             WallClock { now },
             log = { },
             kept = KeptHistory { window },
@@ -263,7 +237,7 @@ class EconomicsBackfillTest {
         val head = EconomicsStoreSource(
             store,
             PerfRowsFileSource(perf),
-            TurnPrice(card),
+            probePrice,
             kept = KeptHistory { window },
             clock = WallClock { now },
         )
@@ -289,7 +263,7 @@ class EconomicsBackfillTest {
             listOf(5 * HOUR_MS, 6 * HOUR_MS, 7 * HOUR_MS, NOW_MS).joinToString("\n") { rowAt(it) } + "\n",
         )
         var now = 7 * HOUR_MS + 123
-        val store = EconomicsStore(dir.resolve("economics.json"), TurnPrice(card), WallClock { now }, log = { })
+        val store = EconomicsStore(dir.resolve("economics.json"), probePrice, WallClock { now }, log = { })
         store.record(work())
         now = NOW_MS
         store.record(work())
@@ -307,19 +281,16 @@ class EconomicsBackfillTest {
         )
     }
 
-    private fun EconomicsStoreSource.rows(): List<EconomicsRow> =
-        assertInstanceOf(EconomicsRead.Rows::class.java, read()).rows
-
-    private fun source(store: EconomicsStore, perf: Path) = EconomicsStoreSource(
+    private fun source(store: EconomicsStore, perf: Path, archives: Path? = null) = EconomicsStoreSource(
         store,
-        PerfRowsFileSource(perf),
-        TurnPrice(card),
+        PerfRowsFileSource(perf, archives),
+        probePrice,
         kept = KeptHistory { HistoryWindow(1) },
         clock = WallClock { NOW_MS },
     )
 
     private fun store(dir: Path) =
-        EconomicsStore(dir.resolve("economics.json"), TurnPrice(card), WallClock { NOW_MS }, log = { })
+        EconomicsStore(dir.resolve("economics.json"), probePrice, WallClock { NOW_MS }, log = { })
 
     private fun work() = TurnEconomics(
         "synthetic",

@@ -10,9 +10,7 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -20,28 +18,8 @@ import splice.core.turn.TurnOutcome
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.dialect.anthropic.PassthroughStreamTranslator
 import splice.dialect.anthropic.PassthroughTurnContext
-import splice.head.testVoice
 
 class PassthroughProductionWireTest {
-    private val emitters = SseEmitterFactory()
-
-    private fun collector(): Pair<MutableList<String>, SseEmitter> {
-        val frames = mutableListOf<String>()
-        val emitter = emitters.create(
-            write = { frames.add(it) },
-            model = "claude-splice--claude-fable-5",
-            usagePayload = { u ->
-                buildJsonObject {
-                    put("input_tokens", u?.inputTokens ?: 0)
-                    put("output_tokens", u?.outputTokens ?: 0)
-                }
-            },
-            streaming = StreamWiring(messageId = "msg_142"),
-            voice = testVoice,
-        )
-        return frames to emitter
-    }
-
     private fun ev(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
 
     private suspend fun drive(sink: SseEmitter, vararg evs: JsonObject): TurnOutcome =
@@ -58,7 +36,7 @@ class PassthroughProductionWireTest {
     // the TEXT block's index — proving the drop is kind-aware rather than a blanket text_delta ban.
     @Test
     fun `a text delta lands only on the text block index`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector(model = "claude-splice--claude-fable-5", messageId = "msg_142")
         drive(
             e,
             ev("""{"type":"message_start","message":{"usage":{"input_tokens":1}}}"""),

@@ -41,9 +41,11 @@ internal data class SessionReadSnapshot(
 
 internal object SessionFormatting {
 
-    fun parseList(result: JsonObject?): List<SessionSummary> {
-        val array = result?.get("seats") as? JsonArray ?: return emptyList()
-        return array.mapNotNull { entry -> (entry as? JsonObject)?.let(::parseSeatRow) }
+    /** The seats a `list` answer names, or null when it is not a whole list of named seats. */
+    fun parseList(result: JsonObject?): List<SessionSummary>? {
+        val array = result?.get("seats") as? JsonArray ?: return null
+        val rows = array.mapNotNull { entry -> (entry as? JsonObject)?.let(::parseSeatRow) }
+        return rows.takeIf { it.size == array.size }
     }
 
     fun parseMeta(name: String, statusResult: JsonObject?): SessionMeta {

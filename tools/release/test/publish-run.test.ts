@@ -4,8 +4,9 @@
 //
 // The command runs as a maintainer runs it, `bun tools/release publish 0.4.0 --run 123`. gh is GitHub's network, so a
 // stand-in on its PATH plays it: `run download` hands over the bundle, and `attestation
-// verify` refuses one file. secret-tool is stood in for too and holds nothing, so a refusal that came too late could
-// never reach the real bucket.
+// verify` refuses one file. The command is given R2 access that leads only to a listener in this test, whatever the
+// caller's shell holds, and secret-tool is stood in for too and holds nothing: a refusal that came too late could never
+// reach the real bucket, and the listener would show it.
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -31,13 +32,13 @@ function bundle(): string {
   return dir;
 }
 
-function standIns(bundleDir: string, unattested: string): string {
+function standIns(unattested: string): string {
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
   const gh = [
     "#!/usr/bin/env bash",
     'case "$1 $2" in',
-    `  "run download") for last; do :; done; cp ${bundleDir}/* "$last"/ ;;`,
+    `  "run download") for last; do :; done; cp "$PUBLISH_RUN_BUNDLE"/* "$last"/ ;;`,
     `  "attestation verify") if [ "$(basename "$3")" = "${unattested}" ]; then echo "no attestation found" >&2; exit 1; fi ;;`,
     '  *) echo "gh stand-in: $*" >&2; exit 1 ;;',
     "esac",
@@ -50,20 +51,40 @@ function standIns(bundleDir: string, unattested: string): string {
 }
 
 describe("release publish --run", () => {
-  test("a run whose bundle has a file the workflow did not attest is refused before any upload", async () => {
-    const bin = standIns(bundle(), "splice.jar");
-    const run = Bun.spawnSync([process.execPath, "tools/release", "publish", "0.4.0", "--run", "123"], {
-      cwd: REPO,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
+  // Each file in turn, the last one sha256sums.txt names included: a check that stopped at the first file would let it through.
+  test.each(["splice.jar", "splice-launch", "install.sh"])("a run whose bundle has %s unattested is refused before any upload", async (unattested) => {
+    const bin = standIns(unattested);
+    const requests: string[] = [];
+    const r2 = Bun.serve({
+      port: 0,
+      fetch(request) {
+        requests.push(`${request.method} ${new URL(request.url).pathname}`);
+        return new Response(null, { status: 500 });
+      },
     });
-    expect(run.exitCode).toBe(1);
-    const message = run.stderr.toString();
-    expect(message).toContain("splice.jar");
-    expect(message).toContain("attestation");
-    expect(message).toContain("nothing was published");
-    expect(message).not.toContain("keyring");
+    try {
+      const run = Bun.spawn([process.execPath, "tools/release", "publish", "0.4.0", "--run", "123"], {
+        cwd: REPO,
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          PUBLISH_RUN_BUNDLE: bundle(),
+          R2_ENDPOINT: `http://127.0.0.1:${r2.port}`,
+          R2_ACCESS_KEY_ID: "test",
+          R2_SECRET_ACCESS_KEY: "test",
+        },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const message = await new Response(run.stderr).text();
+      expect(await run.exited).toBe(1);
+      expect(message).toContain(`${unattested} has no build provenance attestation`);
+      expect(message).toContain("nothing was published");
+      expect(message).not.toContain("keyring");
+      expect(requests).toEqual([]);
+    } finally {
+      r2.stop(true);
+    }
   });
 });

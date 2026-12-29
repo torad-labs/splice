@@ -25,11 +25,6 @@ import splice.provider.antigravity.DesktopAcp
 import splice.provider.antigravity.peer.DesktopPeerOutcome
 import splice.provider.antigravity.peer.DesktopPeerWiring
 import splice.sessions.note.PeerNoteSocket
-import splice.sessions.note.PeerWire
-import splice.sessions.peer.helper.HelperIdentity
-import splice.sessions.peer.helper.PeerRegistryFiles
-import splice.sessions.peer.helper.PeerSockets
-import splice.sessions.peer.helper.SocketBind
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.PeerSender
@@ -44,9 +39,6 @@ import java.io.PipedOutputStream
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
-import java.nio.channels.SelectionKey
-import java.nio.channels.Selector
-import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -61,14 +53,14 @@ class DesktopPeerTimeoutAndVersionTest {
     fun `a message no session takes yet leaves its sender's connection free, is held, and is then delivered`() {
         val runtime = Files.createDirectories(tmp.resolve("runtime-wait"))
         val sessionsDir = Files.createDirectories(tmp.resolve("home-wait/.claude/sessions"))
-        val sender = bindSocket(runtime, sessionsDir, 999004L, "peer-sender-test-token")
-        val inbox = bindSocket(runtime, sessionsDir, 999005L, null)
+        val sender = PeerSocketFixture.bind(runtime, sessionsDir, 999004L, "peer-sender-test-token")
+        val inbox = PeerSocketFixture.bind(runtime, sessionsDir, 999005L, null)
         try {
             val token = "peer-wait-test-token"
             val ctx = AcpPeerContext(
                 token = token,
                 user = System.getProperty("user.name").orEmpty(),
-                sender = PeerSender(inbox.second.toString(), "s-wait"),
+                sender = PeerSender(inbox.socket.toString(), "s-wait"),
                 outbox = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(sessionsDir)),
                 queue = DesktopPeerQueue(Dispatchers.IO, LogSink {}),
                 io = Dispatchers.IO,
@@ -78,10 +70,8 @@ class DesktopPeerTimeoutAndVersionTest {
             assertEquals(listOf(DeliveryStatus.HELD, DeliveryStatus.DELIVERED), receipts.map { it.status })
             assertEquals(setOf("msg-to-1"), receipts.map { it.origMsgId }.toSet())
         } finally {
-            inbox.first.close()
-            Files.deleteIfExists(inbox.second)
-            sender.first.close()
-            Files.deleteIfExists(sender.second)
+            inbox.close()
+            sender.close()
         }
     }
 
@@ -115,21 +105,20 @@ class DesktopPeerTimeoutAndVersionTest {
         val promptMarker = project.resolve("prompt-received.txt")
         val agent = project.resolve("agent.sh")
         Files.writeString(agent, markerOnPromptScript(promptMarker))
-        val sender = bindSocket(runtime, sessionsDir, 999006L, "peer-block-test-token")
+        val sender = PeerSocketFixture.bind(runtime, sessionsDir, 999006L, "peer-block-test-token")
         try {
             val receipts = runBlockedOutput(BlockedRun(agent, project, home, runtime, sessionsDir), sender)
             assertEquals(listOf(DeliveryStatus.HELD, DeliveryStatus.DELIVERED), receipts.map { it.status })
             assertEquals(setOf("msg-blk-1"), receipts.map { it.origMsgId }.toSet())
             assertTrue("blocked-output message" in Files.readString(promptMarker), "agy was prompted with it")
         } finally {
-            sender.first.close()
-            Files.deleteIfExists(sender.second)
+            sender.close()
         }
     }
 
     private fun runBlockedOutput(
         runSpec: BlockedRun,
-        sender: Pair<ServerSocketChannel, Path>,
+        sender: BoundSocket,
     ): List<InboundFrame.Receipt> {
         val env = blockedEnv(runSpec)
         val toSession = PipedOutputStream()
@@ -158,12 +147,12 @@ class DesktopPeerTimeoutAndVersionTest {
                 while (received.receive().str("type") != "control_response") {
                     // Wait until initialize opens the session and peer UDS inbox.
                 }
-                val heldJob = async(Dispatchers.IO) { readReceipt(sender.first) }
-                sendBlockedFrame(runSpec.sessionsDir, sender.second, clock)
+                val heldJob = async(Dispatchers.IO) { sender.readReceipt() }
+                sendBlockedFrame(runSpec.sessionsDir, sender.socket, clock)
                 outBlocked.await()
                 val held = heldJob.await()
                 releaseOut.countDown()
-                val end = async(Dispatchers.IO) { readReceipt(sender.first) }.await()
+                val end = async(Dispatchers.IO) { sender.readReceipt() }.await()
                 while (received.receive().str("type") != "result") {
                     // Wait until agy has answered, so its prompt is on disk.
                 }
@@ -218,7 +207,7 @@ class DesktopPeerTimeoutAndVersionTest {
             line.reset()
             if (parsed.str("type") == "user") {
                 outBlocked.complete(Unit)
-                releaseOut.await(10, TimeUnit.SECONDS)
+                check(releaseOut.await(10, TimeUnit.SECONDS)) { "the output was never released" }
             }
             received.trySend(parsed)
         }
@@ -248,21 +237,21 @@ class DesktopPeerTimeoutAndVersionTest {
 
     /** One message to an inbox no session reads yet: its first receipt, then, once it is taken, its last. */
     private fun runWaitingDelivery(
-        sender: Pair<ServerSocketChannel, Path>,
-        inbox: Pair<ServerSocketChannel, Path>,
+        sender: BoundSocket,
+        inbox: BoundSocket,
         token: String,
         ctx: AcpPeerContext,
     ): List<InboundFrame.Receipt> = runBlocking {
         withTimeout(15_000L) {
-            val receiptJob = async(Dispatchers.IO) { readReceipt(sender.first) }
+            val receiptJob = async(Dispatchers.IO) { sender.readReceipt() }
             val serverJob = async(Dispatchers.IO) {
-                inbox.first.accept().use { channel -> DesktopPeerConnection(channel, ctx).serve() }
+                inbox.channel.accept().use { channel -> DesktopPeerConnection(channel, ctx).serve() }
             }
-            val frame = """{"msgV":1,"msg_id":"msg-to-1","type":"user","from":"uds:${sender.second}",""" +
+            val frame = """{"msgV":1,"msg_id":"msg-to-1","type":"user","from":"uds:${sender.socket}",""" +
                 """"message":{"role":"user","content":"late hello"}}"""
             val payload = """{"type":"auth","token":"$token"}""" + "\n" + frame + "\n"
             SocketChannel.open(StandardProtocolFamily.UNIX).use { client ->
-                client.connect(UnixDomainSocketAddress.of(inbox.second))
+                client.connect(UnixDomainSocketAddress.of(inbox.socket))
                 val buf = ByteBuffer.wrap(payload.toByteArray(Charsets.UTF_8))
                 while (buf.hasRemaining()) client.write(buf)
                 client.shutdownOutput()
@@ -270,7 +259,7 @@ class DesktopPeerTimeoutAndVersionTest {
             serverJob.await()
             val first = receiptJob.await()
             ctx.queue.incoming.receive().outcome.complete(DesktopPeerOutcome.Delivered)
-            listOf(first, async(Dispatchers.IO) { readReceipt(sender.first) }.await())
+            listOf(first, async(Dispatchers.IO) { sender.readReceipt() }.await())
         }
     }
 
@@ -285,7 +274,7 @@ class DesktopPeerTimeoutAndVersionTest {
         val stdin = PipedInputStream(toSession, 1 shl 16)
         val received = Channel<JsonObject>(Channel.UNLIMITED)
         val seen = mutableListOf<JsonObject>()
-        val stdout = lineSink(received)
+        val stdout = PeerSocketFixture.lineSink(received)
         var recordVersion: String? = null
         val args = listOf("--output-format", "stream-json", "--model=claude-antigravity--gem-4-neon")
         val clock = WallClock { 1_795_300_000_000L }
@@ -325,60 +314,6 @@ class DesktopPeerTimeoutAndVersionTest {
             }
         }
         return seen to recordVersion
-    }
-
-    private fun lineSink(received: Channel<JsonObject>): OutputStream = object : OutputStream() {
-        private val line = ByteArrayOutputStream()
-
-        override fun write(b: Int) {
-            if (b != '\n'.code) {
-                line.write(b)
-                return
-            }
-            received.trySend(Json.parseToJsonElement(line.toString(Charsets.UTF_8)).jsonObject)
-            line.reset()
-        }
-    }
-
-    private fun bindSocket(
-        runtime: Path,
-        sessionsDir: Path,
-        pid: Long,
-        token: String?,
-    ): Pair<ServerSocketChannel, Path> {
-        val uid = (Files.getAttribute(runtime, "unix:uid") as? Int)?.toLong()
-        val sockets = PeerSockets(runtime, uid = uid, user = System.getProperty("user.name"))
-        val path = sockets.pathFor(pid)
-        val bound = when (val attempt = sockets.bind(path)) {
-            is SocketBind.Bound -> attempt
-            is SocketBind.Refused -> error("bind failed: ${attempt.reason}")
-        }
-        if (token != null) {
-            PeerRegistryFiles(listOf(sessionsDir))
-                .writeKey(sessionsDir, HelperIdentity(pid, null, null, 0L), path, token)
-        }
-        return bound.channel to path
-    }
-
-    private fun readReceipt(server: ServerSocketChannel): InboundFrame.Receipt {
-        server.configureBlocking(false)
-        Selector.open().use { selector ->
-            server.register(selector, SelectionKey.OP_ACCEPT)
-            check(selector.select(5_000L) > 0) { "no receipt arrived" }
-        }
-        server.configureBlocking(true)
-        server.accept().use { channel ->
-            val buf = ByteBuffer.allocate(8192)
-            val out = ByteArrayOutputStream()
-            while (true) {
-                buf.clear()
-                val n = channel.read(buf)
-                if (n <= 0) break
-                out.write(buf.array(), 0, n)
-            }
-            return out.toString(Charsets.UTF_8).lines().filter(String::isNotBlank)
-                .mapNotNull(PeerWire::decode).filterIsInstance<InboundFrame.Receipt>().single()
-        }
     }
 
     private fun versionEchoScript(): String {

@@ -3,9 +3,6 @@
 // handed, so a test reads exactly what a mode would see.
 package splice.server.mod
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -20,6 +17,7 @@ import splice.core.topology.ServerConfig
 import splice.core.topology.ServerTeams
 import splice.server.ServerRig
 import splice.server.StandInHead
+import splice.server.anthropicError
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -82,17 +80,12 @@ internal class ServerModRouteTest {
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
     }
 
-    private fun error(response: HttpResponse<String>): Pair<String, String> {
-        val error = Json.parseToJsonElement(response.body()).jsonObject.getValue("error").jsonObject
-        return error.getValue("type").jsonPrimitive.content to error.getValue("message").jsonPrimitive.content
-    }
-
     @Test
     fun `a mod path asks for a key before any mode is reached`() {
         serve()
         val refused = send("GET", "/server/mod/harbor/tide")
         assertEquals(401, refused.statusCode())
-        assertEquals("authentication_error", error(refused).first)
+        assertEquals("authentication_error", anthropicError(refused).first)
         val unknown = send("GET", "/server/mod/harbor/tide", mapOf("x-api-key" to "sk-splice_nobody_secret"))
         assertEquals(401, unknown.statusCode())
         assertTrue(handed.isEmpty(), "a mode was handed a request no key opened")
@@ -168,7 +161,7 @@ internal class ServerModRouteTest {
         serve(rig.config.copy(admins = listOf("ops@team.example")))
         val member = send("GET", "/server/mod/vault/tide", mapOf("x-api-key" to rig.keyFor("ada@team.example")))
         assertEquals(403, member.statusCode())
-        val (type, message) = error(member)
+        val (type, message) = anthropicError(member)
         assertEquals("permission_error", type)
         assertTrue("ada@team.example" in message && "admins" in message, message)
 
@@ -183,7 +176,7 @@ internal class ServerModRouteTest {
         val key = mapOf("x-api-key" to rig.keyFor("ops@team.example"))
         val denied = send("GET", "/server/mod/vault/tide", key)
         assertEquals(403, denied.statusCode())
-        val (type, message) = error(denied)
+        val (type, message) = anthropicError(denied)
         assertEquals("permission_error", type)
         assertTrue("not allowed from this address" in message, message)
         assertFalse("not one of them" in message, message)
@@ -198,12 +191,12 @@ internal class ServerModRouteTest {
         val key = mapOf("x-api-key" to rig.keyFor("ada@team.example"))
         val off = send("GET", "/server/mod/ghost/tide", key)
         assertEquals(404, off.statusCode())
-        assertEquals("not_found_error", error(off).first)
+        assertEquals("not_found_error", anthropicError(off).first)
         assertEquals(404, send("GET", "/server/mod/harbor/sunk", key).statusCode())
         assertEquals(404, send("GET", "/server/mod", key).statusCode())
         val threw = send("GET", "/server/mod/throws/tide", key)
         assertEquals(500, threw.statusCode())
-        assertTrue("IllegalStateException" in error(threw).second, threw.body())
+        assertTrue("IllegalStateException" in anthropicError(threw).second, threw.body())
     }
 
     @Test
@@ -221,6 +214,6 @@ internal class ServerModRouteTest {
         val key = mapOf("x-api-key" to rig.keyFor("ada@team.example"))
         val none = send("GET", "/server/mod/harbor/tide", key)
         assertEquals(404, none.statusCode())
-        assertEquals("not_found_error", error(none).first)
+        assertEquals("not_found_error", anthropicError(none).first)
     }
 }

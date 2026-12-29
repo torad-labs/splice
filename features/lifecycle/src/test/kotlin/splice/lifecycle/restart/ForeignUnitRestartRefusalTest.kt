@@ -3,7 +3,6 @@
 // systemctl that records every call.
 package splice.lifecycle.restart
 
-import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -14,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonSettings
+import splice.lifecycle.reply
 import splice.lifecycle.start.DaemonColdStart
 import splice.lifecycle.start.HostSupervisedStart
 import splice.lifecycle.start.ManagerEnvironment
@@ -57,13 +57,6 @@ class ForeignUnitRestartRefusalTest {
         val shutdowns = AtomicInteger()
 
         fun close() = server.stop(0)
-
-        private fun HttpExchange.reply(body: String) {
-            val bytes = body.toByteArray()
-            responseHeaders.add("Content-Type", "application/json")
-            sendResponseHeaders(200, bytes.size.toLong())
-            responseBody.use { it.write(bytes) }
-        }
     }
 
     /** `cat` finds the unit, `is-active` says it runs, `restart` plays systemd; every call is kept. */

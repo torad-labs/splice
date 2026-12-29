@@ -62,7 +62,7 @@ internal class GrokForbidden(
             }
             .getOrNull()?.expiresAtMs
         val demonstrablyFresh =
-            declaredExpiryMs != null && declaredExpiryMs - clock() >= PROACTIVE_WINDOW_MS
+            declaredExpiryMs != null && declaredExpiryMs >= clock() + PROACTIVE_WINDOW_MS
         if (demonstrablyFresh) {
             log(
                 "[$LOG_TAG] upstream named this credential dead while it is valid for another " +

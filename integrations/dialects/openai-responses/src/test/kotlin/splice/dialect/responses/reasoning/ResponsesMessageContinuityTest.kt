@@ -5,13 +5,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.index.WireBlockIndex
@@ -37,7 +34,6 @@ internal class MessageWireProbe(private val delivered: DeliverySink = DeliverySi
     }
     override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) {
         toolInput.append(partialJson)
-        delivered.inputJsonDelta(index, partialJson)
     }
 }
 
@@ -102,8 +98,8 @@ class ResponsesMessageContinuityTest(@param:TempDir private val state: Path) {
         assertEquals(listOf(left, right, reason), checkNotNull(failure.partial).nativePrefix)
         val continuation = checkNotNull(provider.reanchorPolicy(built.meta))
             .continuationForFailure(ReanchorRound(built.requestBody, failure, 0))
-        assertNotNull(continuation, "complete delivered prose has a provable recovery in delivery order")
-        val added = checkNotNull(continuation).getValue("input").jsonArray
+        val added = checkNotNull(continuation) { "complete delivered prose has a provable recovery in delivery order" }
+            .getValue("input").jsonArray
             .drop(built.requestBody.getValue("input").jsonArray.size).dropLast(1).map { it.jsonObject }
         assertEquals(listOf("RightLeft", "rs_after_delivery"), project(added))
         for (view in heads.thenRestarted(provider)) {
@@ -155,19 +151,9 @@ class ResponsesMessageContinuityTest(@param:TempDir private val state: Path) {
     private fun delta(text: String, index: Int, id: String): JsonObject =
         JsonObject(DeliveryFrames.delta(text, index) + ("item_id" to JsonPrimitive(id)))
 
-    private fun added(item: JsonObject, index: Int): JsonObject = buildJsonObject {
-        put("type", "response.output_item.added")
-        put("output_index", index)
-        put("item", item)
-    }
-
-    private fun input(provider: DeliveryProvider, text: String): List<JsonObject> {
-        val body = AnthropicParse.parseAnthropicBody(
-            """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"Check the answer."},""" +
-                """{"role":"assistant","content":${JsonPrimitive(text)}},{"role":"user","content":"Continue."}]}""",
-        )
-        return provider.buildTurn(body, false, "session").requestBody.getValue("input").jsonArray.map { it.jsonObject }
-    }
+    private fun input(provider: DeliveryProvider, text: String): List<JsonObject> =
+        provider.buildTurn(DeliveryFrames.followup(text), false, "session").requestBody.getValue("input").jsonArray
+            .map { it.jsonObject }
 
     /** Adjacent prose may coalesce; reasoning remains an exact boundary between its surrounding bytes. */
     private fun project(items: List<JsonObject>): List<String> {

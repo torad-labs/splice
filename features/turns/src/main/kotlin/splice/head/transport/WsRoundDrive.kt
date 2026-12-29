@@ -1,4 +1,4 @@
-// NEW: per-round WS bookkeeping (slot/watchdog/perf/translator/zero-event).
+// NEW: per-round WS bookkeeping (slot/watchdog/perf/translator).
 // Split from WsRoundDriver (concentration, 2026-08-19) so neither file is
 // billed for the other's subsystems. Same-package.
 package splice.head.transport
@@ -13,16 +13,12 @@ import splice.core.turn.TurnOutcome
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.head.turn.TurnDrive
-import splice.head.turn.ZeroEventClassifier
 import splice.upstream.Provider
 import splice.upstream.TurnSignals
 import splice.upstream.WsRound
 import splice.upstream.WsRoundRunner
 
-internal class WsRoundDrive(
-    private val provider: Provider,
-    private val classifyZeroEvent: ZeroEventClassifier,
-) {
+internal class WsRoundDrive(private val provider: Provider) {
     /** Observe one response boundary, never update readiness for each streamed delta or body completion. */
     fun startingEvents(
         round: WsRound,
@@ -49,8 +45,10 @@ internal class WsRoundDrive(
     }
 
     /** The per-round bookkeeping mirrors the SSE path exactly — slot touch, first-byte/events
-     *  perf, zero-event classification — because the client must not be able to tell which
-     *  transport served its turn. An EVENT touches the slot (liveness) but never picks the watchdog
+     *  perf — because the client must not be able to tell which transport served its turn. Only the
+     *  zero-event classification is missing: it reads a non-SSE dead-head BODY (an HTML login page
+     *  arriving where SSE was expected), and a WebSocket round has no body, so the translator's own
+     *  verdict is the honest answer. An EVENT touches the slot (liveness) but never picks the watchdog
      *  tier: response.created is the handshake, not output, and this is the transport on which the
      *  2026-09-01 compaction stalls were measured — see Watchdog.kt. */
     suspend fun drive(
@@ -59,10 +57,6 @@ internal class WsRoundDrive(
         events: Flow<JsonObject>,
     ): WsRoundResult {
         val drive = inputs.drive
-        // No raw-text capture on this path: ZeroEventCapture's snippet exists to classify a
-        // non-SSE dead-head BODY (an HTML login page arriving where SSE was expected), and a
-        // WebSocket round has no body to misread. An empty snippet makes the classifier keep the
-        // translator's own verdict, which is the honest answer here.
         // V4-242: a round the upstream TORE before any client frame is re-served over SSE too
         // (PreContentTear). Caught here, upstream of the translator, because the translator folds an
         // I/O failure into its honest terminal.
@@ -89,11 +83,11 @@ internal class WsRoundDrive(
             clientGone = { inputs.clientGone() },
         )
         // V4-114: the re-serve decision is a VALUE ([SseReserve]), taken inside the collection, which then
-        // ends without handing the translator the deciding event. The three statements after driveTurn are
-        // exactly the ones a round about to be re-served over SSE must NOT run: the perf mark, the zero-event
-        // classification and roundEnded, which commits the chaining state. The translator still sees an
-        // ended flow, so [SseReserve.gate] keeps its closing call off the client: it must author no terminal, or
-        // the client would see that terminal followed by the SSE round's content.
+        // ends without handing the translator the deciding event. The statements after driveTurn are exactly
+        // the ones a round about to be re-served over SSE must NOT run: the perf mark, the outcome's reading
+        // and roundEnded, which commits the chaining state. The translator still sees an
+        // ended flow, so [SseReserve.gate] keeps what it writes on the way out off the client: it must author no
+        // content and no terminal, or the client would see them followed by the SSE round's own.
         val raw = provider.streamTranslator(drive.meta, signals).driveTurn(instrumented, reserve.gate(inputs.sink))
         reserve.detail?.let {
             return WsRoundResult.NeedsSse(it, reserve.reasonCode ?: "pre_output_failure", reserve.freshSocket)
@@ -103,17 +97,12 @@ internal class WsRoundDrive(
         // point of view: that caller sets `reported` only once drive() returns, and its finally
         // reports ok=false when the flag is unset. Anything thrown between a report and the return
         // would therefore report the round twice — ok=true, then ok=false clearing the chaining
-        // state for a round that completed (review 2026-08-28, PR 99). Unreachable today, since
-        // classifyZeroEvent returns early on the blank snippet this path always passes; the next
-        // edit to it is what would make the gap real. The WsRoundNeedsSse path is unaffected: that
-        // throw fires inside driveTurn's onEach, upstream of both statements either way.
-        val classified = classifyZeroEvent(drive, raw, "", inputs.eventsBase)
-        val outcome = drive.emptyReasoning.ended(if (planned) PlannedClose.ended(classified) else classified)
+        // state for a round that completed (review 2026-08-28, PR 99).
+        val outcome = drive.emptyReasoning.ended(if (planned) PlannedClose.ended(raw) else raw)
         // ok means "a clean, fully-consumed terminal" — WsRoundRunner.roundEnded's own words — and
         // this used to report it for ANY return, a FAILURE outcome included. A round that ended in
-        // a failure terminal, or that the zero-event classifier reclassified into one, still
-        // committed its chain, so the next turn anchored onto a response the server never finished
-        // building. That is the exact corruption the ok flag exists to prevent, reported by the one
+        // a failure terminal still committed its chain, so the next turn anchored onto a response the
+        // server never finished building. That is the exact corruption the ok flag exists to prevent, reported by the one
         // caller that always said yes (DR-7, grok-splice's WS map). A Success with incomplete=true
         // is still clean: the server finished the response object, it just stopped early.
         runner.roundEnded(drive.meta, ok = outcome is TurnOutcome.Success)

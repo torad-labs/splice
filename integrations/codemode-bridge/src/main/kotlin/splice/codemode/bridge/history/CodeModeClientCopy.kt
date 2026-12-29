@@ -98,13 +98,13 @@ internal class CodeModeQuietMeasure(
 
     private fun first(record: CodeModeRecord): Int? {
         val ids = record.clientIds()
-        return conversation.indexOfFirst { codec.callId(it) in ids }.takeIf { ids.isNotEmpty() && it >= 0 }
+        return conversation.indexOfFirst { codec.callId(it) in ids }.takeIf { it >= 0 }
     }
 
     /** Where [record]'s last client item ends in [conversation], or null when the client holds none of them. */
     private fun called(record: CodeModeRecord): Int? {
         val ids = record.clientIds()
-        return conversation.indexOfLast { codec.callId(it) in ids }.takeIf { ids.isNotEmpty() && it >= 0 }?.plus(1)
+        return conversation.indexOfLast { codec.callId(it) in ids }.takeIf { it >= 0 }?.plus(1)
     }
 }
 

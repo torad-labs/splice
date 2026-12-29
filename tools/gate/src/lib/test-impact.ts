@@ -367,7 +367,7 @@ function select(input: ImpactInput, scope: ScopeRules): TestImpact {
       }
     }
     for (const { path, placed } of others) {
-      if (BINARY.test(path) || PROSE.test(path) || !inTip.has(path)) continue;
+      if (BINARY.test(path) || PROSE.test(path)) continue;
       const text = tree.read(path);
       if (text.slice(0, 8000).includes("\0")) continue;
       for (const { node, fqn } of fqns) {

@@ -18,7 +18,10 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
@@ -212,10 +215,14 @@ class ClaudeHeadDaemonE2ETest {
                 """"messages":[{"role":"user","content":[""" +
                 """{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}""",
         )
-        val sent = upstream.seen[before]
-        assertTrue(sent.body.contains("cache_control"), "neutral head must preserve cache_control: ${sent.body}")
-        assertTrue(sent.body.contains("ephemeral"), sent.body)
-        assertTrue(sent.body.contains("\"name\":\"lookup\""), sent.body)
+        val sent = Json.parseToJsonElement(upstream.seen[before].body).jsonObject
+        val system = sent.blocks("system").single { it.text("text") == "sys" }
+        val tool = sent.blocks("tools").single { it.text("name") == "lookup" }
+        val message = sent.blocks("messages").single().blocks("content").single { it.text("text") == "hi" }
+        for ((where, node) in mapOf("system" to system, "tool" to tool, "message" to message)) {
+            val kind = node["cache_control"]?.jsonObject?.text("type")
+            assertEquals("ephemeral", kind, "neutral head must preserve the $where's cache_control: $sent")
+        }
     }
 
     @Test
@@ -229,7 +236,12 @@ class ClaudeHeadDaemonE2ETest {
         )
         assertTrue(body.contains("thinking_delta"), body)
         assertTrue(body.contains("ponder"), body)
-        assertTrue(body.contains("ok"), body)
+        val said = body.lineSequence().filter { it.startsWith("data: ") }
+            .map { Json.parseToJsonElement(it.removePrefix("data: ")).jsonObject }
+            .mapNotNull { it["delta"]?.jsonObject }
+            .filter { it.text("type") == "text_delta" }
+            .joinToString("") { it.text("text").orEmpty() }
+        assertEquals("ok", said, body)
         val sent = upstream.seen[before]
         assertTrue(sent.body.contains("\"type\":\"enabled\""), "must not rewrite to adaptive: ${sent.body}")
         assertTrue(sent.body.contains("1024"), sent.body)
@@ -273,15 +285,23 @@ class ClaudeHeadDaemonE2ETest {
                 if (line.startsWith("event: ")) line.removePrefix("event: ").trim() else null
             }
             .toList()
-        val substantive = names.filter { it != "ping" }
-        assertTrue(substantive.isNotEmpty(), "no SSE events: $sse")
-        assertEquals("message_start", substantive.first(), sse)
-        assertEquals("message_stop", names.last(), sse)
-        assertTrue("content_block_start" in names, sse)
-        assertTrue("content_block_delta" in names, sse)
-        assertTrue("content_block_stop" in names, sse)
-        assertTrue("message_delta" in names, sse)
+        assertEquals(
+            listOf(
+                "message_start",
+                "content_block_start",
+                "content_block_delta",
+                "content_block_stop",
+                "message_delta",
+                "message_stop",
+            ),
+            names.filter { it != "ping" },
+            sse,
+        )
     }
+
+    private fun JsonObject.blocks(key: String): List<JsonObject> = getValue(key).jsonArray.map { it.jsonObject }
+
+    private fun JsonObject.text(key: String): String? = get(key)?.jsonPrimitive?.contentOrNull
 
     private fun assertNoVendorLeak(sent: Captured) {
         val flat = sent.headers.values.flatten()

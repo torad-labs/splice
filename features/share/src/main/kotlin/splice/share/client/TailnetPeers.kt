@@ -129,7 +129,16 @@ internal class RemotePeerEntries {
  *  status that stands for it (503 unreachable, 502 an answer that is not a peer route's) and whether the ask was
  *  sent all the same, so what it asked for may have been done there. */
 public sealed class TailnetPeerReply {
-    public data class Answered(val status: Int, val body: JsonObject) : TailnetPeerReply()
+    public data class Answered(val status: Int, val body: JsonObject) : TailnetPeerReply() {
+        /** Why the machine did not do what it was asked, in its own words when it gave any; null when it did, which its
+         *  status alone says. */
+        public val refusal: String?
+            get() = if (status in HttpStatus.OK..HttpStatus.MAX_SUCCESS) {
+                null
+            } else {
+                JsonScalars.strIfString(body["error"]).ifEmpty { "HTTP $status" }
+            }
+    }
 
     public data class Unavailable(val status: Int, val reason: String, val sent: Boolean) : TailnetPeerReply()
 }

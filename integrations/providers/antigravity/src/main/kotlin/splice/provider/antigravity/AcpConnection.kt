@@ -34,7 +34,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** What the agent answered a request with. */
 internal sealed class AcpAnswer {
-    /** Its result. */
     data class Result(val result: JsonObject) : AcpAnswer()
 
     /** Its error, as the agent gave it: `-32000` is ACP's "authentication required". */
@@ -90,7 +89,14 @@ internal class AcpConnection(
 
     init {
         // Before the first request: an agent asked for nothing yet runs no tool that could be left behind.
-        started(process)
+        var taken = false
+        try {
+            started(process)
+            taken = true
+        } finally {
+            // When this throws, nobody holds the connection, so nobody else can end the agent.
+            if (!taken) ProcessTree(process).kill()
+        }
         scope.launch(io) { readAll() }
     }
 

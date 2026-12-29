@@ -69,9 +69,8 @@ public class PerfObjectiveStore(private val path: Path) : AutoCloseable {
         SecureFile.writeAtomic0600(path, encoded)
         value = normalized
         issue = null
-        return ObjectiveJson.reply(
-            buildJsonObject { put("status", OutcomeTag.OK.wire); put("revision", value.revision) },
-        )
+        // Built here and detached, so a full work budget cannot report a saved replacement as refused.
+        return buildJsonObject { put("status", OutcomeTag.OK.wire); put("revision", value.revision) }
     }
 
     @Synchronized

@@ -20,7 +20,6 @@ internal class ProfilePlugins(
     private val claudeDir: Path,
     /** Whether a kept plugin's own hooks ride with it (keep_hooks "all"). */
     private val withHooks: Boolean,
-    private val maxEntries: Int = PROFILE_MAX_ENTRIES,
 ) {
     private val json = Json { prettyPrint = true }
 
@@ -30,10 +29,10 @@ internal class ProfilePlugins(
         val plugins = folder.resolve(PLUGINS_DIR)
         if (Files.isSymbolicLink(plugins)) Files.delete(plugins)
         val staging = plugins.resolve(STAGING)
-        ProfileTree(maxEntries).clear(staging)
+        ProfileTree().clear(staging)
         val mirrors = plugins.resolve(MIRRORS_JSON)
         val before = read(mirrors) ?: JsonObject(emptyMap())
-        val cache = ProfilePluginCache(plugins.resolve(PLUGIN_CACHE), staging, before, withHooks, maxEntries)
+        val cache = ProfilePluginCache(plugins.resolve(PLUGIN_CACHE), staging, before, withHooks)
         val yours = claudeDir.resolve(PLUGINS_DIR)
         val installed = read(yours.resolve(INSTALLED_PLUGINS_JSON))
         val records = (installed?.get(PLUGIN_RECORDS) as? JsonObject).orEmpty()

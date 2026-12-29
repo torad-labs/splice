@@ -51,21 +51,8 @@ internal class PeerStdioOwner(
     /** `/launch` registers the Claude Code it starts. Claude Desktop's Code tab starts its own, so none of its sessions
      *  had a peer, and each of these tools refused them (Dec 22, 2026): one is registered here as `/launch` would, at
      *  its first call. A session looks for its own peer first, so one inside another never sends as the outer one. */
-    private fun claude(store: PeerStore, owner: NativeProcess): ResolvedPeer {
-        val existing = resolveExisting(store, listOf(owner))
-        return when {
-            existing != null -> ResolvedPeer(existing)
-            !processes.live(owner) -> ResolvedPeer(null)
-            else -> autoAttach(
-                store = store,
-                owner = owner,
-                name = "cc-${owner.pid}",
-                nativeInbox = true,
-                desktop = null,
-                harness = McpHarness.CLAUDE,
-            )
-        }
-    }
+    private fun claude(store: PeerStore, owner: NativeProcess): ResolvedPeer =
+        existingOrAttached(store, owner, "cc-${owner.pid}", nativeInbox = true, McpHarness.CLAUDE)
 
     /** Desktop `seatd-pipe` normally attaches in SessionStart; if that hook missed (daemon restart or resume overlap),
      *  auto-attach the live bridge with its native inbox so `splice-peers` self-heals instead of staying unavailable. */
@@ -82,17 +69,23 @@ internal class PeerStdioOwner(
     }
 
     private fun standalone(store: PeerStore, owner: NativeProcess): ResolvedPeer {
+        val name = names.build(McpHarness.AGY.wire, owner.pid.toString())
+        return existingOrAttached(store, owner, name, nativeInbox = false, McpHarness.AGY)
+    }
+
+    /** The peer [owner] already has, or, while it runs, one registered for it as [name]. */
+    private fun existingOrAttached(
+        store: PeerStore,
+        owner: NativeProcess,
+        name: String,
+        nativeInbox: Boolean,
+        harness: McpHarness,
+    ): ResolvedPeer {
         val existing = resolveExisting(store, listOf(owner))
         return when {
             existing != null -> ResolvedPeer(existing)
             !processes.live(owner) -> ResolvedPeer(null)
-            else -> autoAttach(
-                store = store,
-                owner = owner,
-                name = names.build(McpHarness.AGY.wire, owner.pid.toString()),
-                nativeInbox = false,
-                desktop = null,
-            )
+            else -> autoAttach(store, owner, name, nativeInbox, desktop = null, harness)
         }
     }
 

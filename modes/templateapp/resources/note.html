@@ -42,10 +42,13 @@
     if (!title.hidden) title.textContent = note.title;
   };
   window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
     const message = event.data;
     if (!message || message.jsonrpc !== "2.0") return;
-    if (message.id !== undefined && waiting.has(message.id)) {
+    // An answer names no method. The client numbers its own requests, so one of them can have the id of ours.
+    if (message.method === undefined) {
       const asked = waiting.get(message.id);
+      if (!asked) return;
       waiting.delete(message.id);
       if (message.error) asked.reject(message.error); else asked.resolve(message.result);
     } else if (message.method === "ui/notifications/tool-input") {

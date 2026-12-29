@@ -15,13 +15,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
-import splice.core.util.FormEncoding
 import splice.oauth.AuthJsonResult
-import splice.oauth.OAuthLoginAccount
 import splice.oauth.SignInPersistence
 import splice.provider.muse.MuseMintAttempt
 import splice.provider.muse.MuseMintMode
-import splice.provider.muse.MuseOAuthEndpoints
 import splice.provider.muse.MuseSubscriptionKey
 import java.nio.file.Files
 import java.nio.file.Path
@@ -29,8 +26,6 @@ import java.nio.file.Path
 class LoginMuseTest {
 
     private val loginIo = SignInPersistence()
-
-    private fun release(account: OAuthLoginAccount?) = loginIo.release(account)
 
     @Test
     fun `muse spec keeps access token and schema and mints after persist`(@TempDir tmp: Path) {
@@ -89,21 +84,15 @@ class LoginMuseTest {
         Files.writeString(musePath, "{}")
         val muse = LoginMuse(TerminalOutput {}).spec("claude-muse", musePath)
         try {
+            assertEquals("client_id=1031625952748946", muse.deviceAuth.form(muse.client.id))
             assertEquals(
-                FormEncoding.formEncode("client_id" to muse.client.id),
-                muse.deviceAuth.form(muse.client.id),
-            )
-            assertEquals(
-                FormEncoding.formEncode(
-                    "client_id" to muse.client.id,
-                    "device_code" to "DEV123",
-                    "grant_type" to MuseOAuthEndpoints.DEVICE_CODE_GRANT_TYPE,
-                ),
+                "client_id=1031625952748946&device_code=DEV123&" +
+                    "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code",
                 muse.tokenEndpoint.pollForm("DEV123", muse.client.id),
             )
             assertEquals(600L, muse.deviceAuth.parse("""{"user_code":"A","device_code":"B"}""").expiresInS)
         } finally {
-            release(muse.account)
+            loginIo.release(muse.account)
         }
     }
 
@@ -163,7 +152,7 @@ class LoginMuseTest {
             assertEquals("backup-acct", onDisk.getValue("access_token").jsonPrimitive.content)
             assertEquals("pool-key-fake", onDisk.getValue("api_key").jsonPrimitive.content)
         } finally {
-            release(spec.account)
+            loginIo.release(spec.account)
         }
     }
 

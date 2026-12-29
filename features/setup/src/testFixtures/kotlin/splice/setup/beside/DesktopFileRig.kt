@@ -71,6 +71,8 @@ public class DesktopFileRig(private val home: Path, model: String = "claude-anti
     }
 
     public fun run(extra: Map<String, String>, extraWords: List<String> = emptyList()) {
+        // A launcher that starts nothing must not be read by what an earlier run's program wrote down.
+        for (written in listOf("argv", "environment")) Files.deleteIfExists(home.resolve(written))
         val process = ProcessBuilder(listOf(launch.toString()) + words + extraWords).directory(home.toFile())
             .redirectErrorStream(true).apply {
                 environment().clear()

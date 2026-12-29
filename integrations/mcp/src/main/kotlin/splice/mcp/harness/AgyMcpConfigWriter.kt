@@ -7,6 +7,7 @@ package splice.mcp.harness
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -18,12 +19,9 @@ import splice.core.util.LogSink
 import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
 import splice.storage.io.TopologyFileTarget
-import splice.storage.mcp.MCP_BACKUP_HASH_CHARS
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
-import java.util.HexFormat
 
 private const val AGY_BACKUP_DIR = "mcp-sync-backups"
 private const val AGY_SERVERS_KEY = "mcpServers"
@@ -36,7 +34,7 @@ public data class AgySyncResult(
 
 /** Syncs Splice MCP entries into Antigravity's `mcp_config.json` in agy's native `serverUrl`/`headers` shape. */
 public class AgyMcpConfigWriter(
-    private val paths: StatePaths,
+    paths: StatePaths,
     private val staleEntries: AgyMcpStaleEntries = AgyMcpStaleEntries(),
     private val log: LogSink = LogSink {},
 ) {
@@ -72,6 +70,8 @@ public class AgyMcpConfigWriter(
     private val managedState = AgyMcpManagedState(paths)
     private val urlAuth = McpUrlAuthNormalizer()
     private val normalizer = McpEntryNormalizer()
+    private val strings = McpStringMaps()
+    private val backups = McpConfigBackup(paths.stateDir.resolve(AGY_BACKUP_DIR), "agy-mcp_config.json", "MCP sync")
 
     /** Writes [entries] (canonical Splice-planned JSON entries) into [configFile]. Returns true when modified. */
     public fun sync(configFile: Path, entries: Map<String, JsonObject>, pruneStale: Boolean = true): Boolean =
@@ -95,7 +95,7 @@ public class AgyMcpConfigWriter(
             return AgySyncResult(changed = false)
         }
         val root = parseExisting(existingText)
-        val currentServers = (root[AGY_SERVERS_KEY] as? JsonObject).orEmpty()
+        val currentServers = serversIn(root)
         val policy = SyncPolicy(pruneStale, adoptUnmanaged, sourceEntries)
         val outcome = mergeEntries(currentServers, encodedEntries, previouslyManaged, policy)
         if (!outcome.changed && existingText != null) {
@@ -104,7 +104,7 @@ public class AgyMcpConfigWriter(
         }
         val updatedRoot = buildUpdatedRoot(root, outcome.merged)
         val rendered = json.encodeToString(JsonObject.serializer(), updatedRoot) + "\n"
-        if (existingText != null) backup(existingText)
+        if (existingText != null) backups.keep(existingText)
         SecureFile.writeAtomic0600(target, rendered)
         managedState.write(outcome.managedAfter)
         return AgySyncResult(changed = true, unmanagedCollisions = outcome.unmanagedCollisions)
@@ -122,6 +122,13 @@ public class AgyMcpConfigWriter(
         if (existingText.isNullOrBlank()) return JsonObject(emptyMap())
         return JsonScalars.objectOrNull(json, existingText)
             ?: throw IOException("Existing agy mcp_config.json is malformed; refusing to overwrite")
+    }
+
+    private fun serversIn(root: JsonObject): Map<String, JsonElement> {
+        val servers = root[AGY_SERVERS_KEY]
+        if (servers == null || servers == JsonNull) return emptyMap()
+        return servers as? JsonObject
+            ?: throw IOException("mcpServers in agy mcp_config.json is not an object; refusing to overwrite")
     }
 
     private fun mergeEntries(
@@ -163,7 +170,7 @@ public class AgyMcpConfigWriter(
     ): Boolean {
         val removedManaged = mutableListOf<String>()
         val prunedDead = mutableListOf<String>()
-        val candidates = merged.entries.filter { it.key !in activeNames }.toList()
+        val candidates = merged.entries.filter { it.key !in activeNames }
         candidates.forEach { (name, element) ->
             val dead = classifyRemoval(name, element as? JsonObject, previouslyManaged, pruneStale) ?: return@forEach
             merged.remove(name)
@@ -213,7 +220,7 @@ public class AgyMcpConfigWriter(
     }
 
     private fun encodeHttp(url: String, headers: JsonObject?): JsonObject {
-        val normalized = urlAuth.normalize(url, stringMap(headers))
+        val normalized = urlAuth.normalize(url, strings.read(headers))
         return buildJsonObject {
             put("disabled", false)
             if (normalized.headers.isNotEmpty()) {
@@ -233,7 +240,7 @@ public class AgyMcpConfigWriter(
         put("command", command)
         JsonScalars.str(canonical, "cwd")?.takeIf { it.isNotBlank() }?.let { put("cwd", it) }
         put("disabled", false)
-        val env = stringMap(canonical["env"] as? JsonObject)
+        val env = strings.read(canonical["env"] as? JsonObject)
         if (env.isNotEmpty()) {
             putJsonObject("env") {
                 env.entries.sortedBy { it.key }.forEach { (k, v) -> put(k, v) }
@@ -241,25 +248,6 @@ public class AgyMcpConfigWriter(
         }
     }
 
-    private fun stringMap(obj: JsonObject?): Map<String, String> {
-        if (obj == null) return emptyMap()
-        val out = LinkedHashMap<String, String>()
-        obj.forEach { (k, v) -> JsonScalars.str(v)?.let { out[k] = it } }
-        return out
-    }
-
     private fun readExisting(file: Path): String? =
         if (!Files.isRegularFile(file)) null else Files.readString(file)
-
-    private fun backup(previous: String) {
-        val backupDir = paths.stateDir.resolve(AGY_BACKUP_DIR)
-        if (Files.isSymbolicLink(backupDir)) throw IOException("MCP sync backup directory must not be a link")
-        SecureFile.ownerOnlyDirectory(backupDir)?.let { reason ->
-            throw IOException("MCP sync backup directory is not owner-only: $reason")
-        }
-        val digest = MessageDigest.getInstance("SHA-256").digest(previous.toByteArray(Charsets.UTF_8))
-        val hash = HexFormat.of().formatHex(digest).take(MCP_BACKUP_HASH_CHARS)
-        val target = backupDir.resolve("agy-mcp_config.json.bak-$hash")
-        if (!Files.exists(target)) SecureFile.writeAtomic0600(target, previous)
-    }
 }

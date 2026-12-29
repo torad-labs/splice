@@ -26,8 +26,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.util.JsonScalars
-import splice.core.wire.HttpStatus
 import splice.http.JsonBody
 import splice.sessions.note.PeerTarget
 import splice.sessions.peer.store.PeerConfig
@@ -35,17 +33,10 @@ import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peer.store.PeerPrincipal
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerSnapshot
-import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
-import splice.sessions.registry.SessionAvailability
-import splice.sessions.registry.SessionClient
-import splice.sessions.registry.SessionProcess
 import splice.sessions.registry.SessionRecord
-import splice.sessions.registry.SessionRoute
-import splice.sessions.registry.SessionStatus
 import splice.share.client.PeerDestination
-import splice.share.client.TailnetPeerReply
 
 // why: a send under a caller's id holds one of this many locks, picked by its peer and id, so the locks take the
 // same memory however many ids pass; two ids that pick the same lock only wait out each other's send.
@@ -53,7 +44,7 @@ private const val ID_LOCKS = 256
 
 /** One send: its target as the caller named it, its text and its optional parts, and how its id met this peer's
  *  earlier sends. */
-private data class Sending(val to: String, val text: String, val request: PeerSendRequest, val turn: IdTurn)
+internal data class Sending(val to: String, val text: String, val request: PeerSendRequest, val turn: IdTurn)
 
 public class PeerSendRoute(
     private val parts: PeerParts,
@@ -70,14 +61,17 @@ public class PeerSendRoute(
     /** The sessions on the owner's other machines as rows of this machine's lists. */
     public val rows: TailnetPeerRows = TailnetPeerRows(parts, tailnet)
     private val jsonBody = JsonBody()
+    private val machines = MachineSends(parts, tailnet)
     private val idLocks = Array(ID_LOCKS) { Mutex() }
 
     public suspend fun send(call: ApplicationCall, principal: PeerPrincipal) {
         sendAnswer(principal, jsonBody.parse(call)).send(call)
     }
 
+    private fun unauthorized(): PeerAnswer = PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+
     internal suspend fun sendAnswer(principal: PeerPrincipal, body: JsonObject?): PeerAnswer {
-        val config = store.get(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+        if (store.get(principal) == null) return unauthorized()
         val to = PeerReplies.string(body, "to")?.trim()?.takeIf { it.isNotEmpty() }
         val text = PeerReplies.string(body, "text")
         if (to == null || text == null) {
@@ -86,9 +80,9 @@ public class PeerSendRoute(
         PeerReplies.textRefusal(text)?.let { return it }
         return when (val destination = tailnet.destination(to)) {
             is PeerDestination.Malformed -> PeerReplies.refuse(HttpStatusCode.BadRequest, destination.reason)
-            is PeerDestination.Here -> requested(principal, config, destination.target, text, body)
+            is PeerDestination.Here -> requested(principal, destination.target, text, body)
             is PeerDestination.Machine ->
-                requested(principal, config, destination.address, text, body, onWire(destination))
+                requested(principal, destination.address, text, body, onWire(destination))
         }
     }
 
@@ -98,7 +92,6 @@ public class PeerSendRoute(
      *  to [remote], another machine, goes there once this peer's scope and rate allow it. */
     private suspend fun requested(
         principal: PeerPrincipal,
-        config: PeerConfig,
         to: String,
         text: String,
         body: JsonObject?,
@@ -107,8 +100,12 @@ public class PeerSendRoute(
         val request = PeerSendRequests.of(body, text)
         val malformed = request.refusal(body)
         val id = request.id?.takeIf { malformed == null }
-        return oneAtATime(config.name, id) {
-            val prior = id?.let { parts.mail?.prior(config.name, it) }
+        return oneAtATime(principal.name, id) {
+            // The other machines were asked, and an earlier send under the id waited for, since the key was checked.
+            if (store.get(principal) == null) {
+                return@oneAtATime unauthorized()
+            }
+            val prior = id?.let { parts.mail?.prior(principal.name, it) }
             val turn = PeerSendRequests.turn(prior, request, to)
             when {
                 malformed != null -> PeerReplies.refuse(HttpStatusCode.BadRequest, malformed)
@@ -123,8 +120,8 @@ public class PeerSendRoute(
                         repeat = true,
                     ),
                 )
-                remote != null -> forward(config, remote, Sending(to, text, request, turn))
-                else -> here(principal, config, Sending(to, text, request, turn))
+                remote != null -> forward(principal, remote, Sending(to, text, request, turn))
+                else -> here(principal, Sending(to, text, request, turn))
             }
         }
     }
@@ -132,7 +129,7 @@ public class PeerSendRoute(
     /** A target that names no machine: a session here first, as it always was. Only when nothing here answers to it
      *  are the owner's other machines asked: one session there is sent to over the tailnet, several are answered with
      *  their addresses to choose from, and none is the local miss. */
-    private suspend fun here(principal: PeerPrincipal, config: PeerConfig, sending: Sending): PeerAnswer {
+    private suspend fun here(principal: PeerPrincipal, sending: Sending): PeerAnswer {
         val to = sending.to
         val resolution = drivers.resolve(to)
         if (resolution.target !is PeerTarget.None) return resolved(principal, resolution, sending)
@@ -140,7 +137,8 @@ public class PeerSendRoute(
         val only = found.singleOrNull()
         return when {
             found.isEmpty() -> PeerReplies.unresolved(resolution.target)
-            only != null -> forward(config, PeerDestination.Machine(only.name, only.machine, only.target), sending, to)
+            only != null ->
+                forward(principal, PeerDestination.Machine(only.name, only.machine, only.target), sending, to)
             else -> PeerReplies.choices(to, found)
         }
     }
@@ -216,13 +214,15 @@ public class PeerSendRoute(
 
     /** Scope, then rate, then the other machine: the order a local send keeps, with the other machine's own target
      *  resolution standing in for this one's. The sender is this peer's registered name, never the request's. A send
-     *  by a [plain] name the directory found meets the scope by that name, or by the whole address. */
+     *  by a [plain] name the directory found meets the scope by that name, or by the whole address. Asking the other
+     *  machines and waiting for the id's turn take a while, so the registration and its scope are read here. */
     private suspend fun forward(
-        config: PeerConfig,
+        principal: PeerPrincipal,
         remote: PeerDestination.Machine,
         sending: Sending,
         plain: String? = null,
     ): PeerAnswer {
+        val config = store.get(principal) ?: return unauthorized()
         val byName = plain != null && store.mayReach(config, plain, null, listOf(remote.peer))
         if (!byName && !store.mayReach(config, remote.address, null)) {
             return PeerReplies.refuse(HttpStatusCode.Forbidden, "the target is outside this peer's sendTo")
@@ -231,54 +231,7 @@ public class PeerSendRoute(
         if (wait is SendAllowance.Wait) {
             return PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
         }
-        val body = buildJsonObject {
-            put("from", config.name)
-            put("to", remote.to)
-            put("text", sending.text)
-            sending.request.id?.let { put("id", it) }
-        }
-        val answer = when (val reply = tailnet.send(remote.machine, body)) {
-            is TailnetPeerReply.Answered -> PeerAnswer(HttpStatusCode.fromValue(reply.status), reply.body)
-            is TailnetPeerReply.Unavailable ->
-                PeerReplies.unavailable(HttpStatusCode.fromValue(reply.status), reply.reason)
-        }
-        recordRemote(config, remote, sending, answer)
-        return answer
-    }
-
-    /** The other machine's answer kept in this peer's sent mail, as a local send's is: its id, the address it went to
-     *  and the session there, and how far it got. */
-    private fun recordRemote(
-        config: PeerConfig,
-        remote: PeerDestination.Machine,
-        sending: Sending,
-        answer: PeerAnswer,
-    ) {
-        val mail = parts.mail ?: return
-        val body = answer.body
-        val reason = JsonScalars.str(body, "reason") ?: JsonScalars.str(body, "error") ?: "HTTP ${answer.status.value}"
-        val msgId = JsonScalars.str(body, "msgId") ?: sending.request.id
-        val outcome = when {
-            answer.status.value in HttpStatus.OK..HttpStatus.MAX_SUCCESS -> SendOutcome.Submitted(
-                msgId.orEmpty(),
-                PeerSubmission.entries.firstOrNull { it.wire == JsonScalars.str(body, "status") }
-                    ?: PeerSubmission.ACCEPTED,
-            )
-            JsonScalars.str(body, "status") == UNAVAILABLE_STATUS -> SendOutcome.Failed(reason)
-            else -> SendOutcome.Refused(answer.status.value, reason)
-        }
-        val sessionId = JsonScalars.str(body["to"] as? JsonObject, "sessionId")
-        val target = SessionRecord(
-            sessionId,
-            remote.address,
-            SessionStatus(),
-            SessionRoute.Unknown,
-            SessionAvailability.LIVE,
-            SessionProcess(null, null, null, null, null),
-            SessionClient(null, null),
-        )
-        val bytes = sending.text.toByteArray(Charsets.UTF_8).size
-        mail.recordSend(config.name, SentRecord(msgId, target, bytes, outcome, sending.request.digest, sending.to))
+        return machines.send(config, remote, sending)
     }
 
     /** Scope, the pin and the id, then rate, then the helper: spec 3.3's order, after the target resolved. */
@@ -289,7 +242,7 @@ public class PeerSendRoute(
         resolution: HarnessPeerResolution,
     ): PeerAnswer {
         val snap = parts.routingSnapshot()
-        val config = snap.resolve(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+        val config = snap.resolve(principal) ?: return unauthorized()
         val refusal = refusal(config, target, sending, resolution.seat, snap)
         if (refusal != null) return refusal
         val wait = rate.take(config.name, limits.of(config.name))

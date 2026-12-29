@@ -228,13 +228,6 @@ internal class DeltaPacer(
         given != null -> given
         else -> DeltaFields.facts(frame)
     }
-
-    /** Convenience view of [factsOf] returning only the pacing shape. */
-    fun shapeOf(frame: String, modelOutput: Boolean = true, given: DeltaShape? = null): DeltaShape = when {
-        !modelOutput -> DeltaShape.HIDDEN
-        given != null -> given
-        else -> DeltaFields.facts(frame).shape
-    }
 }
 
 /** The fields of a frame's `delta` the pacer and delivery observer read. Decoded straight from the frame's text,

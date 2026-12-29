@@ -178,7 +178,7 @@ class ModSessionHandoverTest {
 
             // the heads still take turns while the server stops, and a turn can call a mod's tool
             assertEquals("running", Files.readString(verdict).trim())
-            events.runner.eventually { true.takeIf { Files.exists(stopped) } }
+            events.runner.eventually { Unit.takeIf { Files.exists(stopped) } }
         }
     }
 

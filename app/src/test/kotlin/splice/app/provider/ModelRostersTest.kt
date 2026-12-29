@@ -150,6 +150,16 @@ class ModelRostersTest {
     }
 
     @Test
+    fun `a kept list that is not a file is said to be unreadable, not missing`(@TempDir tmp: Path) = runBlocking {
+        val kept = Files.createDirectories(StatePaths(baseOverride = tmp).modelRosterFile("xai"))
+        val rosters = rosters(tmp, HeadModelsSource { _, _ -> down })
+
+        rosters.resolve(mapOf("xai" to provider))
+
+        assertTrue(lines.any { "$kept could not be read" in it }, "$lines")
+    }
+
+    @Test
     fun `an endpoint that never answers costs one deadline, and the other heads are unaffected`(@TempDir tmp: Path) =
         runBlocking {
             val never = CountDownLatch(1)
@@ -181,6 +191,19 @@ class ModelRostersTest {
                 waits,
                 "the retries double until the refresh, which asks every head, takes them over",
             )
+            loop.cancel()
+        }
+
+    @Test
+    fun `a hosted endpoint a live default follows waits as long between asks while it is down`(@TempDir tmp: Path) =
+        runBlocking {
+            val beat = HeldBeat()
+            val rosters = heldRosters(tmp, beat, HeadModelsSource { _, _ -> down })
+            val heads = mapOf("xai" to provider)
+            rosters.resolve(heads)
+            val loop = launch { rosters.start(this, heads, firstModels = setOf("xai")).join() }
+
+            assertEquals(listOf(10_000L, 20_000L, 40_000L), listOf(beat.waiting(), beat.beat(), beat.beat()))
             loop.cancel()
         }
 

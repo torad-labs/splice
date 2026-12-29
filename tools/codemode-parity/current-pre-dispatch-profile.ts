@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { capturedCommand } from "./current-command";
@@ -8,7 +8,7 @@ import type { ClientProfileProof } from "./current-client-profile";
 import type { CurrentInventory } from "./current-inventory";
 import { sha256, type Artifact, type Identity } from "./qualification";
 import { preDispatchControl } from "./current-pre-dispatch-contract";
-import { preDispatchArtifact, preDispatchBoundedArgs, preDispatchChecked, preDispatchDriver, preDispatchVerify, preDispatchWrite } from "./current-pre-dispatch-io";
+import { preDispatchArtifact, preDispatchChecked, preDispatchLaunch, preDispatchVerify, preDispatchWrite } from "./current-pre-dispatch-io";
 
 /** Executed in its own bounded process so the full canonical export is released before other verification. */
 export async function producePreDispatchProfile(options: { build: Artifact; inventory: Artifact; raw: Artifact; pid: number; directory: string }): Promise<void> {
@@ -46,12 +46,7 @@ export async function producePreDispatchProfile(options: { build: Artifact; inve
 export async function executePreDispatchProfile(options: {
   build: Artifact; inventory: Artifact; raw: Artifact; pid: number; directory: string; bun: Identity; runId: string;
 }): Promise<{ proof: Artifact; driver: Artifact; command: Artifact; files: Artifact[] }> {
-  await mkdir(options.directory);
-  const driver = await preDispatchArtifact(preDispatchDriver("profile-driver.ts"));
-  const config = await preDispatchWrite(resolve(options.directory, "profile-input.json"), options);
-  const argv = preDispatchBoundedArgs(`splice-parity-pre-dispatch-${options.runId}-2`, [options.bun.path, driver.path, config.path]);
-  const result = await capturedCommand(argv, options.directory, undefined, 195_000);
-  const command = await preDispatchWrite(resolve(options.directory, "command.json"), result); assert.equal(result.exitCode, 0, result.stderr);
+  const { config, driver, command } = await preDispatchLaunch(options, 2, "profile-driver.ts", "profile-input.json");
   const artifact = (name: string) => preDispatchArtifact(resolve(options.directory, name));
   return { proof: await artifact("profile-proof.json"), driver, command,
     files: [config, ...await Promise.all(["decoder.json", "decoder-source.ts", "merge-command.json", "export-command.json"].map(artifact))] };

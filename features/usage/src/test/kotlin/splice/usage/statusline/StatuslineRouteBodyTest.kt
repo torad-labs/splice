@@ -9,12 +9,15 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -29,6 +32,7 @@ import splice.usage.UsageHeadStatusline
 import splice.usage.UsageHeadWarn
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
+import java.net.Socket
 import java.nio.file.Path
 
 class StatuslineRouteBodyTest {
@@ -120,5 +124,26 @@ class StatuslineRouteBodyTest {
 
         assertEquals(413, response.status.value)
         assertTrue(response.bodyAsText().contains("exceeds"))
+    }
+
+    /** A real connection that names 70,000 bytes and sends none of them: a route that waited for the body would answer
+     *  408 once its read timed out. */
+    @Test
+    fun `a declared length over the cap is refused before any of the body arrives`() {
+        val route = route()
+        val server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
+            routing { post("/statusline/{head}") { route.statusline(call) } }
+        }.start()
+        try {
+            val port = runBlocking { server.engine.resolvedConnectors().single().port }
+            Socket("127.0.0.1", port).use { socket ->
+                val request = "POST /statusline/codex HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 70000\r\n\r\n"
+                socket.getOutputStream().write(request.toByteArray())
+                val status = socket.getInputStream().bufferedReader().readLine()
+                assertTrue(status.startsWith("HTTP/1.1 413 "), status)
+            }
+        } finally {
+            server.stop()
+        }
     }
 }

@@ -62,7 +62,7 @@ class SessionContinueTest {
     private var runsOn: String? = "claude-fable-5-1"
 
     /** What the registry reads once a stop the move pressed lands: idle at its prompt, unless a test says otherwise. */
-    private var stoppedTo: () -> Unit = { leadIdle() }
+    private var stoppedTo: () -> Unit = { rig.leadIs(null) }
 
     /** Where the sessions run: each on its rig's head, unless a test starts them on the door. */
     private var registry: () -> SessionRegistry = { rig.registry }
@@ -137,22 +137,19 @@ class SessionContinueTest {
 
     private fun relaunch(session: String) = runBlocking { continueOn.relaunch(session) }
 
-    /** The lead's client reports a turn in flight, as Claude Code writes it to its registry file. */
-    private fun leadWorking() {
-        val file = rig.tmp.resolve("sessions/1.json")
-        Files.writeString(file, Files.readString(file).replace("{", """{"status":"busy","""))
+    /** Background work holds the session: the refusal says that is what it waits for. */
+    private fun assertBackgroundWorkHolds(reply: JsonReply) {
+        assertEquals(HttpStatusCode.Conflict, reply.status, reply.body)
+        val body = rig.json(reply.body)
+        assertEquals("working", body.getValue("reason").jsonPrimitive.content)
+        assertTrue("background" in body.getValue("error").jsonPrimitive.content, "it says what it waits for: $body")
     }
 
-    /** The lead's client idle at its prompt with background shells running, which Claude Code 2.1.310 writes as
-     *  "shell" and counts as working in its own session list. */
-    private fun leadRunningShells() {
-        val file = rig.tmp.resolve("sessions/1.json")
-        Files.writeString(file, Files.readString(file).replace("{", """{"status":"shell","""))
-    }
-
-    private fun leadIdle() {
-        val file = rig.tmp.resolve("sessions/1.json")
-        Files.writeString(file, Files.readString(file).replace(""""status":"busy",""", ""))
+    /** [assertBackgroundWorkHolds], and the session is left where it is with nothing typed into it. */
+    private fun assertLeftToItsBackgroundWork(reply: JsonReply) {
+        assertBackgroundWorkHolds(reply)
+        assertTrue(terminal.sent.isEmpty() && terminal.pressed.isEmpty(), "nothing is typed or pressed")
+        assertTrue(terminal.opened.isEmpty(), "nothing is started")
     }
 
     @Test
@@ -357,7 +354,7 @@ class SessionContinueTest {
     @Test
     fun `a turn in flight is stopped and the words it puts back are his, answered back and never cleared`() {
         panes.remember(LEAD, leadPane)
-        leadWorking()
+        rig.leadIs("busy")
         terminal.screenText = "────────────── lead ─\n❯ the message it put back\n──────────────\n"
 
         val choice = rig.json(move(LEAD, """{"head":"codex"}""").body)
@@ -381,7 +378,7 @@ class SessionContinueTest {
     @Test
     fun `on his say-so the prompt is emptied and the move goes on, so only exit is sent`() {
         panes.remember(LEAD, leadPane)
-        leadWorking()
+        rig.leadIs("busy")
         terminal.screenText = "────────────── lead ─\n❯ the message it put back\n──────────────\n"
 
         val stale = move(LEAD, """{"head":"codex","clear":true,"draft":"a different draft","stop":true}""")
@@ -402,7 +399,7 @@ class SessionContinueTest {
         val held = rig.json(move(LEAD, """{"head":"codex"}""").body)
         assertEquals("draft", held.getValue("reason").jsonPrimitive.content)
 
-        leadWorking()
+        rig.leadIs("busy")
         stops = false
         assertEquals(HttpStatusCode.GatewayTimeout, move(LEAD, """{"head":"codex","stop":true}""").status)
         assertTrue(terminal.sent.isEmpty(), "nothing typed: not with his words, not over a running turn")
@@ -546,13 +543,13 @@ class SessionContinueTest {
     @Test
     fun `a relaunch leaves a working session, or one holding his words, where it is`() {
         panes.remember(LEAD, leadPane)
-        leadWorking()
+        rig.leadIs("busy")
         val working = relaunch(LEAD)
         assertEquals(HttpStatusCode.Conflict, working.status)
         assertEquals("working", rig.json(working.body).getValue("reason").jsonPrimitive.content)
         assertTrue(terminal.pressed.isEmpty(), "its turn is not stopped")
 
-        leadIdle()
+        rig.leadIs(null)
         terminal.screenText = "────────────── lead ─\n❯ half a thought\n──────────────\n"
         val held = relaunch(LEAD)
         assertEquals("draft", rig.json(held.body).getValue("reason").jsonPrimitive.content)
@@ -566,16 +563,11 @@ class SessionContinueTest {
     @Test
     fun `a relaunch leaves a session running background work where it is, and types nothing into it`() {
         panes.remember(LEAD, leadPane)
-        leadRunningShells()
+        rig.leadIs("shell")
 
         val reply = relaunch(LEAD)
 
-        assertEquals(HttpStatusCode.Conflict, reply.status)
-        val body = rig.json(reply.body)
-        assertEquals("working", body.getValue("reason").jsonPrimitive.content)
-        assertTrue("background" in body.getValue("error").jsonPrimitive.content, "it says what it waits for: $body")
-        assertTrue(terminal.sent.isEmpty() && terminal.pressed.isEmpty(), "nothing is typed or pressed")
-        assertTrue(terminal.opened.isEmpty(), "nothing is started")
+        assertLeftToItsBackgroundWork(reply)
     }
 
     // Continue on ends the client with /exit as a relaunch does, and /exit with background shells running stops on
@@ -584,16 +576,12 @@ class SessionContinueTest {
     @Test
     fun `Continue on leaves a session running background work where it is, and types nothing into it`() {
         panes.remember(LEAD, leadPane)
-        leadRunningShells()
+        rig.leadIs("shell")
 
         val reply = move(LEAD, """{"head":"codex","model":"gpt-6-sol"}""")
 
-        assertEquals(HttpStatusCode.Conflict, reply.status)
-        val body = rig.json(reply.body)
-        assertEquals("working", body.getValue("reason").jsonPrimitive.content)
-        assertTrue("background" in body.getValue("error").jsonPrimitive.content, "it says what it waits for: $body")
-        assertTrue(terminal.sent.isEmpty() && terminal.pressed.isEmpty(), "nothing is typed or pressed")
-        assertTrue(terminal.opened.isEmpty() && kept.isEmpty(), "nothing is started and no mark is left")
+        assertLeftToItsBackgroundWork(reply)
+        assertTrue(kept.isEmpty(), "no mark is left")
     }
 
     // A turn can leave background shells running when it stops: the move stops the turn it was pressed on, and the
@@ -601,18 +589,12 @@ class SessionContinueTest {
     @Test
     fun `a stopped turn that leaves background work running gets no exit, and the session stays where it is`() {
         panes.remember(LEAD, leadPane)
-        leadWorking()
-        stoppedTo = {
-            leadIdle()
-            leadRunningShells()
-        }
+        rig.leadIs("busy")
+        stoppedTo = { rig.leadIs("shell") }
 
         val reply = move(LEAD, """{"head":"codex","stop":true}""")
 
-        assertEquals(HttpStatusCode.Conflict, reply.status)
-        val body = rig.json(reply.body)
-        assertEquals("working", body.getValue("reason").jsonPrimitive.content)
-        assertTrue("background" in body.getValue("error").jsonPrimitive.content, "it says what it waits for: $body")
+        assertBackgroundWorkHolds(reply)
         assertEquals(listOf(SessionKey.STOP), terminal.pressed.map { it.second }, "only the turn he pressed on stops")
         assertTrue(terminal.sent.isEmpty(), "no /exit lands in the background-work question")
         assertTrue(terminal.opened.isEmpty() && kept.isEmpty(), "nothing is started and no mark is left")

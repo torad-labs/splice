@@ -20,6 +20,7 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.core.util.EnvReader
 import splice.daemonclient.HeadRuntime
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
@@ -69,8 +70,9 @@ class DoctorRuntimeSectionTest {
         heads: String,
         lineup: GatewayLineup,
         topology: Topology? = null,
+        headsRead: DaemonRead<List<HeadRuntime>>? = null,
     ): List<DoctorCheck> {
-        val reads = AnsweredDaemon(
+        val answered = AnsweredDaemon(
             DaemonAnswers(
                 health = """{"version":"0.4.0","heads":0,"readyHeads":0,"failedHeads":0}""",
                 heads = heads,
@@ -78,6 +80,9 @@ class DoctorRuntimeSectionTest {
                 trace = emptyMap(),
             ),
         )
+        val reads = object : DaemonReads by answered {
+            override fun heads(port: Int, env: EnvReader) = headsRead ?: answered.heads(port, env)
+        }
         val env = splice.core.util.EnvReader { if (it == "SPLICE_STATE_DIR") tmp.toString() else null }
         val snapshot = DaemonSnapshot(1, reads.health(1), GatewayRead.Read(lineup))
         return DoctorRuntime().runtimeChecks(snapshot, env, reads, topology)
@@ -118,6 +123,18 @@ class DoctorRuntimeSectionTest {
         assertEquals(listOf("provider codex errors", "provider codex turns"), rows.map { it.name })
         assertEquals("codex: 5 errors at the provider and 1 inside splice since the restart", rows[0].detail)
         assertTrue(rows[1].detail.startsWith("1 of last 2 turn(s) failed"), rows[1].detail)
+
+        // With the heads unread the gateway's own counters are clean, but claudex's are not known to be.
+        val clean = mapOf("codex" to HeadRuntime("codex", localOriginErrors = 0, providerErrors = 0))
+        val partial =
+            runtimeRows(tmp, heads, GatewayLineup(listOf(codex), health = clean), topology, DaemonRead.Unreadable)
+        val note = partial.first()
+        assertEquals("runtime", note.name)
+        assertTrue("/api/heads answered with a body doctor cannot read" in note.detail, note.detail)
+        assertEquals(
+            "none on the gateway since last restart",
+            partial.single { it.name == "provider codex errors" }.detail,
+        )
     }
 
     @Test

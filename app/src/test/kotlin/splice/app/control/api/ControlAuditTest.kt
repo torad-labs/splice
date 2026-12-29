@@ -79,6 +79,12 @@ class ControlAuditTest {
         audit.launch("claude-splice", listOf("claude", "--not-a-listed-flag", "PROMPT-X"))
 
         assertFalse("PROMPT-X" in lines.single(), lines.single())
+
+        // settings with a space before the brace are summarized as the others are
+        val joined = """--settings= {"env":{"KEY":"SECRET-1"}}"""
+        audit.launch("codex", listOf("claude", joined, "--settings", """ {"a":"SECRET-2"}"""))
+        assertFalse("SECRET" in lines.last(), lines.last())
+        assertEquals(2, Regex("<json \\d+ bytes sha256:").findAll(lines.last()).count(), lines.last())
     }
 
     @Test

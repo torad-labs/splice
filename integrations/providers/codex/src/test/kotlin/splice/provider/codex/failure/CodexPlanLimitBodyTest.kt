@@ -28,6 +28,11 @@ class CodexPlanLimitBodyTest {
         val text = body("\"resets_at\":${NOW_S + 40 * 24 * 3_600L}", "\"limit_window_minutes\":10080")
 
         assertEquals(NOW_S + SIX_DAYS_S + 24 * 3_600L, planLimit(text)?.resetEpochSeconds)
+
+        val endless = body("\"resets_at\":${Long.MAX_VALUE}", "\"limit_window_minutes\":10080")
+        assertEquals(NOW_S + SIX_DAYS_S + 24 * 3_600L, planLimit(endless)?.resetEpochSeconds)
+        val endlessWindow = body("\"resets_at\":${NOW_S + 100}", "\"limit_window_minutes\":${Long.MAX_VALUE}")
+        assertEquals(NOW_S + 100, planLimit(endlessWindow)?.resetEpochSeconds, "a window of any length bounds nothing")
     }
 
     @Test
@@ -40,5 +45,8 @@ class CodexPlanLimitBodyTest {
         assertNull(planLimit(burst), "another error type is not a spent plan")
         assertNull(planLimit(noReset), "no reset, no hold")
         assertNull(planLimit("upstream connect error"), "not JSON at all")
+        for (field in listOf("resets_at", "resets_in_seconds")) {
+            assertNull(planLimit(body("\"$field\":${Long.MAX_VALUE}")), "$field names no instant there is")
+        }
     }
 }

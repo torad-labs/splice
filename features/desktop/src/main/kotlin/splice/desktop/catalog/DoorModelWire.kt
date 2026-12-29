@@ -19,7 +19,9 @@ internal class DoorModelWire(private val tiers: AnthropicTiers, private val newe
         surface: ModelDiscovery = ModelDiscovery.GATEWAY,
         aliases: List<String> = emptyList(),
     ): JsonObject = buildJsonObject {
-        model.fact.source.orEmpty().forEach { (key, value) ->
+        // The provider's aliases are not ids the door reads: only [aliases], the ones it does read, are listed.
+        val source = model.fact.source.orEmpty() - "aliases"
+        source.forEach { (key, value) ->
             if (surface != ModelDiscovery.DESKTOP || key != "prefer_1m") put(key, value)
         }
         identity(this, model, id, aliases)

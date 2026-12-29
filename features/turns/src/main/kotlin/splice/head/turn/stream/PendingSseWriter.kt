@@ -125,11 +125,7 @@ internal class PendingSseWriter(
             batch.forEach { frame ->
                 // ClientChannel records a model/progress frame before attempting socket I/O.
                 consumed++
-                when (frame.kind) {
-                    Kind.MODEL -> channel.timedClientWrite(frame.text, perf, clock)
-                    Kind.PROGRESS -> channel.timedProgressWrite(frame.text, perf, clock)
-                    Kind.RAW -> Unit // Stale pre-commit transport probes never replay to a socket.
-                }
+                deliver(frame)
             }
         } catch (cancelled: CancellationException) {
             synchronized(lock) {
@@ -137,6 +133,16 @@ internal class PendingSseWriter(
                 staged.addAll(0, batch.subList(consumed, batch.size))
             }
             throw cancelled
+        }
+    }
+
+    /** Hands one staged [frame] to the channel, whose write mutex the caller holds. */
+    private suspend fun deliver(frame: Frame) {
+        when (frame.kind) {
+            Kind.MODEL -> channel.timedClientWrite(frame.text, perf, clock)
+            Kind.PROGRESS -> channel.timedProgressWrite(frame.text, perf, clock)
+            // An SSE comment is a transport probe from before the commit: never replayed to a socket or a recording.
+            Kind.RAW -> Unit
         }
     }
 
@@ -156,13 +162,7 @@ internal class PendingSseWriter(
             channel.writeMutex.withLock {
                 val batch = synchronized(lock) { staged.toList().also { staged.clear() } }
                 if (choice.await() is PendingSse.Decision.Stream) {
-                    batch.forEach { frame ->
-                        when (frame.kind) {
-                            Kind.MODEL -> channel.timedClientWrite(frame.text, perf, clock)
-                            Kind.PROGRESS -> channel.timedProgressWrite(frame.text, perf, clock)
-                            Kind.RAW -> Unit // SSE comments are transport only, not replay frames.
-                        }
-                    }
+                    batch.forEach { deliver(it) }
                 }
             }
         } finally {

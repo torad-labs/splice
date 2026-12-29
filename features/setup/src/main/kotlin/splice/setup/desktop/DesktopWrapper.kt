@@ -1,14 +1,15 @@
-// NEW: desktop-antigravity. `splice desktop wrapper [--print | --check]`: the settings Claude Desktop's Code tab needs
-// from outside splice. Desktop starts a Code tab session through a process wrapper only when Claude Code's managed
-// settings name one (`processWrapper`); splice's Desktop configuration already turns the wrapper on
-// (`claudeCodeProcessWrapperEnabled`, written by `splice desktop on`), but the managed files are the administrator's,
-// root-owned, and splice never writes them. It also needs `parentSettingsBehavior` "merge" in the source that wins.
-// Both verbs say the same things, from WrapperSettings, which the doctor and the upgrade item say too: what is wanted,
-// what splice read and which file holds each key, the places it could not read, what Desktop does (only as the
-// condition), and the file to edit. `--print` (the default) also shows the wanted keys as a file, and the commands
-// that put it in place only where nothing is at its path and no drop-in was read. `--check` exits 0 where the
-// launcher is laid, starts seats in the seatd group splice.toml's `[desktop] seat_group` names (none where it names
-// none), and the files splice read, merged, name it, and 1 otherwise: it confirms no more than that.
+// NEW: desktop-antigravity. `splice desktop wrapper [--print | --check | --install | --uninstall]`: the settings Claude
+// Desktop's Code tab needs from outside splice. Desktop starts a Code tab session through a process wrapper only when
+// Claude Code's managed settings name one (`processWrapper`); splice's Desktop configuration already turns the wrapper
+// on (`claudeCodeProcessWrapperEnabled`, written by `splice desktop on`), but the managed files are the
+// administrator's, root-owned: only `--install` and `--uninstall` change them, through ManagedSettingsInstaller. The
+// wrapper also needs `parentSettingsBehavior` "merge" in the source that wins.
+// `--print` and `--check` only read, and say the same things, from WrapperSettings, which the doctor and the upgrade
+// item say too: what is wanted, what splice read and which file holds each key, the places it could not read, what
+// Desktop does (only as the condition), and the file to edit. `--print` (the default) also shows the wanted keys as a
+// file, and the commands that put it in place only where nothing is at its path and no drop-in was read. `--check`
+// exits 0 where the launcher is laid, starts seats in the seatd group splice.toml's `[desktop] seat_group` names (none
+// where it names none), and the files splice read, merged, name it, and 1 otherwise: it confirms no more than that.
 package splice.setup.desktop
 
 import kotlinx.serialization.json.Json
@@ -56,7 +57,10 @@ internal class DesktopWrapper(
             out.line("splice: no Splice managed settings wrapper found to remove.")
             0
         }
-        is ManagedUninstallResult.Uninstalled -> printUninstalled(result)
+        is ManagedUninstallResult.Uninstalled -> {
+            result.said().forEach(out::line)
+            0
+        }
         is ManagedUninstallResult.ManualRequired -> printInstallError(
             "automatic managed settings revert requires manual action: ${result.reason}",
             result.commands,
@@ -65,20 +69,6 @@ internal class DesktopWrapper(
             "failed to revert managed settings at ${result.file}: ${result.reason}",
             result.commands,
         )
-    }
-
-    private fun printUninstalled(result: ManagedUninstallResult.Uninstalled): Int {
-        val mode = if (result.usedSudo) "using sudo" else "directly"
-        val kind = if (result.dropIn) "drop-in " else ""
-        val verb = when {
-            result.removedFile -> "removed"
-            result.restoredPrior -> "restored previous"
-            else -> "stripped Splice keys from"
-        }
-        out.line("splice: $verb managed settings ${kind}at ${result.file} ($mode).")
-        result.backup?.let { out.line("splice: backed up previous managed settings to $it.") }
-        out.line("splice: $AFTER_CHANGE.")
-        return 0
     }
 
     private fun install(): Int = when (val result = installer.install(launch)) {

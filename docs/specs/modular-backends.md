@@ -139,7 +139,10 @@ acceptance, not universal preservation. Each item declares:
 - **Target:** a **direct optional alias map** per provider, not a bare per-model `tier` field:
   ```toml
   [providers.example.aliases]
-  opus = "model-a"; sonnet = "model-b"; haiku = "model-c"; fable = "model-a"
+  opus = "model-a"
+  sonnet = "model-b"
+  haiku = "model-c"
+  fable = "model-a"
   ```
   Omitted aliases fall back explicitly to `pinned_model` (preserving single-model configs); a model
   may serve multiple aliases; validation checks referenced ids exist. The substring heuristic is

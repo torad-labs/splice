@@ -66,7 +66,7 @@ public class InvalidGrantLatch {
     /** True only when latched AND [current] matches the identity latched against — a null on
      *  either side (never latched, or the current stat failed) never suppresses. */
     public fun isLatched(current: CredentialFileIdentity?): Boolean =
-        latchedAt != null && current != null && latchedAt == current
+        current != null && latchedAt == current
 
     /** Record a confirmed invalid_grant against the file state at [identity]. */
     public fun latch(identity: CredentialFileIdentity?) {

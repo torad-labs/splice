@@ -13,6 +13,7 @@ import splice.head.wire.ClientChannel
 import splice.upstream.Provider
 import splice.upstream.retry.TurnWatchdog
 import splice.upstream.retry.WatchdogFired
+import splice.upstream.transport.HeaderRedaction
 
 private const val ROUND_FAILURE_SNIPPET = 160
 
@@ -31,9 +32,10 @@ internal class DriveSignals(
             clientGone = { channel.readerGone },
             onRoundFailure = { f ->
                 // Absorbed round failures still count for the G20 health split (code-review 2026-07-24).
+                val said = HeaderRedaction.redactText(f.evidence.message).take(ROUND_FAILURE_SNIPPET)
                 log(
                     "[${provider.key}] mid-stream ${ClientWire.ownType(f.cause).wireName} absorbed by " +
-                        "re-anchor: ${f.evidence.message.take(ROUND_FAILURE_SNIPPET)}\n",
+                        "re-anchor: $said\n",
                 )
                 if (f.cause.providerReported) health.provider() else health.local()
             },

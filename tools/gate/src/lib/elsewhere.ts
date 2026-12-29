@@ -27,6 +27,13 @@ const SYSTEM = `${type()} ${type() === "Linux" && machine() === "aarch64" ? "arm
 const LINUX_RUNNER = "splice.gradleRunnerLinux";
 const MACOS_RUNNER = "splice.gradleRunnerMacos";
 const PORTABLE_RUNNER = "splice.gradleRunnerPortable";
+/** For a job of seconds (the legs a push sends): a queue can start it beside the builds it would otherwise wait behind. */
+const SHORT_RUNNER = "splice.gradleRunnerShort";
+/** A command prefix that keeps a check of seconds on this machine inside the limit its owner set, such as a group of
+ *  processes that shares a few cores. */
+const CHECKS_GROUP = "splice.checksGroup";
+/** Set on a command that already runs where it was sent, so it is not sent again. */
+const PLACED = "SPLICE_PLACED";
 const SYSTEM_RUNNER = type() === "Darwin" ? MACOS_RUNNER : LINUX_RUNNER;
 const OTHER_RUNNER = SYSTEM_RUNNER === LINUX_RUNNER ? MACOS_RUNNER : LINUX_RUNNER;
 const NO_RUNNER = `no runner for ${SYSTEM} (git config ${SYSTEM_RUNNER}, found on PATH)`;
@@ -126,11 +133,23 @@ function runnersFor({ buildRoot, env }: Location) {
     matching: resolveRunner(namedMatching, path),
     other: resolveRunner(namedOther, path),
     portable: resolveRunner(namedPortable, path),
+    short: resolveRunner(configured(buildRoot, env, SHORT_RUNNER), path),
   };
 }
 
 export function keptOffThisMachine(run: Location): boolean {
   return runnersFor(run) !== undefined;
+}
+
+/** Whether this checkout names a runner at all, even for a run told to stay here. */
+export function namesRunner(run: Location): boolean {
+  return keptOffThisMachine({ ...run, env: { ...run.env, [BUILD_HERE]: undefined } });
+}
+
+/** What to put in front of a command to run it in this checkout's checks group: nothing when none is named or it is there. */
+export function checksGroup({ buildRoot, env }: Location): string[] {
+  const named = env.CI || env[PLACED] ? undefined : configured(buildRoot, env, CHECKS_GROUP);
+  return named === undefined ? [] : [...parseRunnerCommand(named), "env", `${PLACED}=1`];
 }
 
 /** Pure JVM and browser Gradle runs are portable across platforms; native modules, packaged host/OS E2E legs,
@@ -303,7 +322,7 @@ process.stdout.write("\\n${LEGS_MARK}" + Buffer.from(JSON.stringify(results)).to
 export async function legsElsewhere(run: Location, commands: readonly (readonly string[])[]): Promise<LegsElsewhere> {
   const runners = runnersFor(run);
   if (runners === undefined) return { kind: "here" };
-  const runner = runners.portable ?? runners.matching ?? runners.other;
+  const runner = runners.short ?? runners.portable ?? runners.matching ?? runners.other;
   // A named runner that is not installed judges nothing. These legs block a push when they run here, so a push that
   // could not send them fails and names the runner; it is never let through as sent.
   if (runner === null) return { kind: "broken", why: NO_LEGS_RUNNER, output: "" };

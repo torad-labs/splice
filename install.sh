@@ -930,6 +930,12 @@ obtain_jar() {
     verify_sum "$SHIM_TMP" "$SUMS_TMP" splice-launch
     SHIM_SRC="$SHIM_TMP"
   fi
+
+  # The launcher is checked and installed from this one copy. The one picked may be the installed launcher, which a
+  # running upgrade can replace before this script holds the lock.
+  if [ "$SHIM_SRC" != "$SHIM_TMP" ]; then
+    install -m 0755 "$SHIM_SRC" "$SHIM_TMP"
+  fi
 }
 
 # 1b. The MCP hub's pair, from wherever the jar came from: the jar's siblings, the checkout's build, or the
@@ -966,9 +972,9 @@ validate_candidate() {
   # own, and one that serves an older shim generation), so a pair that does not match on both is refused
   # here, before anything goes live, rather than found at the first launch.
   WANT_SHIM="$(jar_shim "$JAR_TMP")"
-  HAVE_SHIM="$(shim_marker "$SHIM_SRC")"
+  HAVE_SHIM="$(shim_marker "$SHIM_TMP")"
   WANT_RELEASE="$(jar_release "$JAR_TMP")"
-  HAVE_RELEASE="$(release_marker "$SHIM_SRC")"
+  HAVE_RELEASE="$(release_marker "$SHIM_TMP")"
   if [ -z "$WANT_SHIM" ] || [ "$HAVE_SHIM" != "$WANT_SHIM" ] || [ -z "$WANT_RELEASE" ] || [ "$HAVE_RELEASE" != "$WANT_RELEASE" ]; then
     echo "splice: the launcher $SHIM_SRC is ${HAVE_SHIM:-unmarked} for release ${HAVE_RELEASE:-<unmarked>}," \
       "but this jar needs ${WANT_SHIM:-a launcher it did not name} for release ${WANT_RELEASE:-<unnamed>};" \
@@ -1080,11 +1086,7 @@ acquire_lock() {
 # 2. Atomically replace each live artifact only after every download/validation succeeded.
 # A failed install leaves the previous working jar and shim untouched.
 prepare_commit() {
-  if [ "$SHIM_SRC" != "$SHIM_TMP" ]; then
-    install -m 0755 "$SHIM_SRC" "$SHIM_TMP"
-  else
-    chmod 0755 "$SHIM_TMP"
-  fi
+  chmod 0755 "$SHIM_TMP"
   chmod 0644 "$JAR_TMP"
   SHIM_DST="${SHARE_DIR}/splice-launch"
   HAD_JAR=0
@@ -1150,6 +1152,8 @@ restore_previous_artifacts() {
 # roll_back <what failed> — restore the previous installation, say which outcome actually happened,
 # and exit 1. A restore that failed keeps the backups and names the commands that finish it by hand.
 roll_back() {
+  # A signal while the install is being put back must not stop the put-back halfway (the EXIT trap would then drop the backups).
+  trap '' INT TERM HUP QUIT
   MUTATING=0
   if restore_previous_artifacts; then
     echo "splice: $1; previous installation restored" >&2

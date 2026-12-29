@@ -1,7 +1,7 @@
 # NO SWALLOWED EXCEPTIONS — TypeScript catch clauses in tools/.
 # Every catch clause must bind an error parameter (no bare `catch {}`), must not name it `_`/`_*`/
-# `ignore*`/`expected*`, must have at least one non-comment statement, and must not use a disguised
-# no-op (`void e`, `const _ = e`, `let _ = e`).
+# `ignore*`/`expected*`, must have at least one non-comment statement, must use the bound error, and must
+# not use a disguised no-op (`void e`, `const _ = e`, `let _ = e`).
 id: ts-no-swallowed-catch
 language: typescript
 severity: error
@@ -46,3 +46,18 @@ rule:
                 - pattern: void $E
                 - pattern: const _ = $E
                 - pattern: let _ = $E
+    # (e) a named error the body never reads
+    - all:
+        - has:
+            field: parameter
+            kind: identifier
+            pattern: $E
+        - not:
+            has:
+              field: body
+              has:
+                stopBy: end
+                pattern: $E
+                any:
+                  - kind: identifier
+                  - kind: shorthand_property_identifier

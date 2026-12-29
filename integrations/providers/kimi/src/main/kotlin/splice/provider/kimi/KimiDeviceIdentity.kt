@@ -1,15 +1,13 @@
 // NEW: Kimi (Moonshot) device headers — the five X-Msh-* runtime headers sent on OAuth calls and
-// upstream turns. Every header value is ASCII-sanitized: non-ASCII chars are stripped and an empty
-// result becomes "unknown", because Ktor rejects non-Latin1 header values and CJK hostnames exist in
-// the wild. These headers use only platform/version/hostname/OS data and never touch disk.
+// upstream turns. Every header value keeps its printable ASCII only and a blank result becomes
+// "unknown", because Ktor rejects control characters and non-Latin1 header values, and CJK hostnames
+// exist in the wild. These headers use only platform/version/hostname/OS data and never touch disk.
 package splice.provider.kimi
 
 import splice.core.GATEWAY_VERSION
 import splice.core.util.HandledFailures
 import java.io.IOException
 import java.net.InetAddress
-
-private const val ASCII_CEILING = 0x80
 
 public class KimiDeviceIdentity(
     private val version: String = GATEWAY_VERSION,
@@ -29,7 +27,7 @@ public class KimiDeviceIdentity(
     )
 
     private fun asciiSanitize(value: String): String =
-        value.filter { it.code < ASCII_CEILING }.ifEmpty { "unknown" }
+        value.filter { it in ' '..'~' }.trim().ifEmpty { "unknown" }
 }
 
 // FILE SCOPE ON PURPOSE: `rawHostname`'s constructor default is evaluated before an instance of

@@ -99,6 +99,11 @@ test("constant peer errors cannot hide changed Execute source, caller id, option
  expect(()=>compareClientObservations(result,result,input,trace(request),trace({...request,session_id:"target-session",execution_id:"target-execution"}))).not.toThrow();
  for(const changed of [{source:"text('wrong');"},{tool_call_id:"WRONG-CALL"},{yield_time_ms:"9999999"},{max_output_tokens:"0"},{enabled_tools:[]},{enabled_tools:[{...tool,kind:2}]}])expect(()=>compareClientObservations(result,result,input,trace(request),trace({...request,...changed}))).toThrow();
  expect(()=>compareClientObservations(result,result,input,[],[])).toThrow("omitted its actual Execute");
+ const twice={fault_mode:"wait-session-not-found",manual_open:true,steps:[{op:"execute",source:"first"},{op:"execute",source:"second"}]},both={steps:[{op:"execute",result:{ok:{}}},{op:"execute",result:{ok:{}}}],events:[]};
+ const refused={...both,steps:[both.steps[0],{op:"execute",result:{error:"refused before it was sent"}}]},sent=(...sources:string[])=>sources.flatMap(source=>trace({source,tool_call_id:"witness-call"}));
+ expect(()=>compareClientObservations(both,both,twice,sent("first","second"),sent("first","second"))).not.toThrow();
+ expect(()=>compareClientObservations(both,both,twice,sent("first"),sent("first"))).toThrow("no Execute request in the peer trace");
+ expect(()=>compareClientObservations(refused,refused,twice,sent("first"),sent("first"))).not.toThrow();
 });
 
 test("the reference driver, the inventory and Splice pin one protobuf schema",async()=>{

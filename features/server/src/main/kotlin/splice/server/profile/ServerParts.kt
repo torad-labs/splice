@@ -1,6 +1,4 @@
-// NEW: server mode (docs/specs/server-mode.md). What the listener serves from, built by ServerMode as it opens one:
-// the keys, each person's limits and settings, the heads and what carries a turn to them or to a provider, the
-// providers' servers, the server's books (F5).
+// NEW: server mode (docs/specs/server-mode.md). Built by ServerMode as it opens a listener.
 package splice.server.profile
 
 import splice.core.server.ServerModRoutes
@@ -11,6 +9,7 @@ import splice.server.caller.NativeChatAccess
 import splice.server.ledger.TurnLedger
 import splice.server.relay.TeamGateway
 import splice.server.relay.UpstreamApi
+
 /** What the listener serves from: the keys it answers, each person's limits and commands, the heads
  *  `[server] commands` names, the carriers of their turns (the relay to those heads, the gateway to providers), each
  *  person's settings, the servers behind those heads' providers, and the server's books. */

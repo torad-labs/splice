@@ -15,8 +15,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.random.Random
 
-// why: bound port probing attempts while covering transient bind failures.
-private const val PORT_TRIES = 256
+// why: this many drawn ports that cannot be used, not how many are drawn, so a large lineup still gets its ports.
+private const val PORT_MISSES = 256
 
 /** Linux's default start of the kernel's own range, and below macOS's 49152. Also used where the range is widened to
  *  nearly every port, which leaves none the kernel can't give. */
@@ -36,14 +36,16 @@ internal class CanaryPorts(private val excluded: Set<Int>) {
         val start = kernelStart()
         val ceiling = if (start - LOW_FLOOR >= MIN_ROOM) start else DEFAULT_KERNEL_START
         val floor = if (ceiling - FLOOR >= MIN_ROOM) FLOOR else LOW_FLOOR
-        val ports = generateSequence { Random.nextInt(floor, ceiling) }
-            .take(PORT_TRIES)
-            .distinct()
-            .filter { it !in excluded && binds(it) }
-            .take(count)
-            .toList()
-        return ports.takeIf { it.size == count }
+        val ports = LinkedHashSet<Int>()
+        var misses = 0
+        while (ports.size < count && misses < PORT_MISSES) {
+            val port = Random.nextInt(floor, ceiling)
+            if (!free(port) || !ports.add(port)) misses++
+        }
+        return ports.toList().takeIf { it.size == count }
     }
+
+    private fun free(port: Int): Boolean = port !in excluded && binds(port)
 
     /** Read through a buffer: these files answer only the first read, and Files.readString's first asks for one byte. */
     private fun kernelStart(): Int =

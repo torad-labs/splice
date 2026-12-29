@@ -5,25 +5,26 @@
 // reaches agy as it came, never expanded. The skill index itself is `DesktopSkillIndexTest`'s.
 package splice.provider.antigravity
 
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.provider.antigravity.peer.DesktopPeerInbox
-import splice.provider.antigravity.peer.DesktopPeerInboxFactory
+import splice.provider.antigravity.JsonFields.array
+import splice.provider.antigravity.JsonFields.obj
+import splice.provider.antigravity.JsonFields.str
+import splice.provider.antigravity.SkillFixtures.hello
+import splice.provider.antigravity.SkillFixtures.indexSent
+import splice.provider.antigravity.SkillFixtures.initialize
+import splice.provider.antigravity.SkillFixtures.rigIn
+import splice.provider.antigravity.SkillFixtures.skill
 import splice.provider.antigravity.peer.DesktopPeerMessage
 import splice.provider.antigravity.peer.DesktopPeerOutcome
-import splice.provider.antigravity.peer.DesktopPeerWiring
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -33,7 +34,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `a typed skill reaches agy expanded while the replay and transcript keep what was typed`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         val folder = skill(rig.home.resolve(".claude/skills/audit"), "Run an audit", "Audit \$ARGUMENTS carefully.")
         val seen = rig.run(ScriptedAgy()) {
             send(user("\"/audit src/a.kt\"", "u-1"))
@@ -51,7 +52,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `only Desktop sees outside targets while contained and personal links still reach agy`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         val links = Files.createDirectories(rig.project.resolve(".claude/skills"))
         val home = Files.createDirectories(rig.home.resolve(".claude/skills"))
         val commands = Files.createDirectories(rig.project.resolve(".claude/commands"))
@@ -102,7 +103,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `a command in a message with an image expands its text, appends the arguments and keeps the image`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         Files.createDirectories(rig.home.resolve(".claude/commands"))
         Files.writeString(rig.home.resolve(".claude/commands/deploy.md"), "---\ndescription: Deploy\n---\nShip it.\n")
         val blocks = """[{"type":"image","source":{"type":"base64","media_type":"image/png",""" +
@@ -121,25 +122,14 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `a peer's message naming a local skill reaches agy as it came, while a typed one expands`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         val folder = skill(rig.home.resolve(".claude/skills/probe"), "Probe it", "Probe \$ARGUMENTS now.")
-        val messages = Channel<DesktopPeerMessage>(Channel.UNLIMITED)
-        val inbox = object : DesktopPeerInbox {
-            override val socketPath: String? = null
-            override val pidDomain: String? = null
-            override val procStart: String? = null
-            override val incoming: ReceiveChannel<DesktopPeerMessage> = messages
-
-            override fun close() {
-                messages.close()
-            }
-        }
-        val peer = DesktopPeerWiring(inbox = DesktopPeerInboxFactory { _, _, _, _ -> inbox })
+        val peer = MemoryPeer()
         val message = DesktopPeerMessage("/probe peer-args")
-        rig.run(ScriptedAgy(), peer = peer) {
+        rig.run(ScriptedAgy(), peer = peer.wiring) {
             send(user("\"/probe x\"", "u-1"))
             result()
-            messages.send(message)
+            peer.messages.send(message)
             result()
             assertEquals(DesktopPeerOutcome.Delivered, message.outcome.await())
         }
@@ -150,7 +140,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `agy's own command of the same name goes to agy as typed`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         skill(rig.home.resolve(".claude/skills/goal"), "Local goal", "Local body")
         val nativeGoal = """      upd '{"sessionUpdate":"available_commands_update",""" +
             """"availableCommands":[{"name":"goal","description":"Agy goal","input":{"hint":"<goal>"}}]}'"""
@@ -163,7 +153,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `a resumed session whose agy announces no roster expands skills once agy has answered, until agy names one`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         val folder = skill(rig.home.resolve(".claude/skills/audit"), "Run an audit", "Audit \$ARGUMENTS.")
         val claims = """upd '{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"audit"}]}'""" +
             "\n" + """stop "${'$'}id" end_turn"""
@@ -183,7 +173,7 @@ internal class DesktopSkillsTest {
     @Test
     fun `an indented YAML fence does not end frontmatter or expose the remaining metadata`() {
         for ((index, fence) in listOf("---", "...").withIndex()) {
-            val rig = rig("fence-$index")
+            val rig = rigIn(tmp, "fence-$index")
             val target = skill(rig.home.resolve(".claude/skills/manual"), "Manual", "Body")
             val body = "---\ndescription: |\n  Manual\n  $fence\n  More\n$NO_MODEL\n$fence\nOnly the body.\n"
             Files.writeString(target.resolve("SKILL.md"), body)
@@ -201,7 +191,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `typing a skill reads the body as it exists at invocation`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         val file = skill(rig.home.resolve(".claude/skills/edit"), "Edit", "Old body").resolve("SKILL.md")
         rig.run(ScriptedAgy()) {
             initialize()
@@ -214,7 +204,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `reload_skills lists a skill added mid-session and its invocation then expands`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         var listed = JsonArray(emptyList())
         rig.run(ScriptedAgy()) {
             control("init-1", """{"subtype":"initialize"}""")
@@ -235,7 +225,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `system init is said on initialize, not again on the first turn, and again on the next`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         skill(rig.home.resolve(".claude/skills/audit"), "Run an audit", "Body")
         var afterAnswer: JsonObject? = null
         var firstTurn = 0
@@ -259,7 +249,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `reload_skills before initialize leaves agy closed, and initialize still opens it with Desktop's servers`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         skill(rig.home.resolve(".claude/skills/audit"), "Run an audit", "Body")
         var listed = JsonArray(emptyList())
         var newBeforeInit = -1
@@ -278,7 +268,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `slash login with an image goes to agy as typed even when a local login command exists`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         Files.createDirectories(rig.home.resolve(".claude/commands"))
         Files.writeString(rig.home.resolve(".claude/commands/login.md"), "---\ndescription: Mine\n---\nSECRET BODY\n")
         val image = """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}"""
@@ -293,7 +283,7 @@ internal class DesktopSkillsTest {
 
     @Test
     fun `a model-only skill is indexed but not typeable, and a person-only skill is typeable but not indexed`() {
-        val rig = rig()
+        val rig = rigIn(tmp)
         writeFlagged(rig.home.resolve(".claude/skills/hidden"), "Model-only skill", "user-invocable: False # model")
         writeFlagged(rig.home.resolve(".claude/skills/manual"), "Person-only skill", "$NO_MODEL # person only")
         writeFlagged(rig.home.resolve(".claude/skills/neither"), "Nobody's", "user-invocable: false", NO_MODEL)
@@ -329,31 +319,6 @@ internal class DesktopSkillsTest {
         Files.writeString(dir.resolve("SKILL.md"), "---\n$front\n---\nB\n")
     }
 
-    private suspend fun AgyDriver.initialize() {
-        control("init-1", """{"subtype":"initialize"}""")
-        answer("init-1")
-    }
-
-    /** The skill index the new agy session was opened with. */
-    private fun indexSent(rig: AgyRig): String =
-        rig.asked("session/new").single().obj("_meta").obj("antigravity").obj("systemPrompt").str("append").orEmpty()
-
-    /** A rig whose project is a repository of its own, so no folder above the test's shows up as a skill root. */
-    private fun rig(name: String = "s"): AgyRig {
-        val rig = AgyRig(tmp.resolve(name).also(Files::createDirectories))
-        Files.createDirectories(rig.project.resolve(".git"))
-        return rig
-    }
-
-    /** Writes a SKILL.md in [dir]; the skill's real folder. */
-    private fun skill(dir: Path, description: String, body: String, hint: String? = null): Path {
-        Files.createDirectories(dir)
-        val hinted = hint?.let { "\nargument-hint: \"$it\"" }.orEmpty()
-        val front = "description: " + description.replace("\n", "\n  ") + hinted
-        Files.writeString(dir.resolve("SKILL.md"), "---\n$front\n---\n$body\n")
-        return dir.toRealPath()
-    }
-
     /** The text blocks of each prompt agy was sent. */
     private fun sentText(rig: AgyRig): List<String> = rig.asked("session/prompt").flatMap { params ->
         params.array("prompt").map { it.jsonObject }
@@ -363,17 +328,6 @@ internal class DesktopSkillsTest {
 
     private fun user(content: String, uuid: String) =
         """{"type":"user","message":{"role":"user","content":$content},"parent_tool_use_id":null,"uuid":"$uuid"}"""
-
-    private fun hello(capabilities: String) =
-        """      say '{"jsonrpc":"2.0","id":'"${'$'}id"',"result":{"protocolVersion":1,""" +
-            """"agentCapabilities":{$capabilities}}}'"""
-
-    private fun JsonObject.str(key: String): String? =
-        (this[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
-
-    private fun JsonObject.obj(key: String): JsonObject = getValue(key).jsonObject
-
-    private fun JsonObject.array(key: String): JsonArray = getValue(key).jsonArray
 }
 
 private const val APPEND_OFFERED = """"_meta":{"antigravity":{"tier":true,"systemPrompt":{"append":true}}}"""

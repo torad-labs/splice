@@ -20,26 +20,38 @@ internal class PerfWholeRows(
     fun of(wanted: List<PerfRow>): List<PerfRow> {
         val asked = Collections.newSetFromMap(IdentityHashMap<PerfRow, Boolean>()).apply { addAll(wanted) }
         val found = IdentityHashMap<PerfRow, PerfRow>()
-        val channels = HashMap<Path, FileChannel>()
-        try {
-            rows.forEachIndexed { index, row ->
-                val spot = spots[index]
-                if (spot != null && row in asked) found[row] = read(channels, spot, row)
+        PerfOpenGenerations().use { opened ->
+            try {
+                rows.forEachIndexed { index, row ->
+                    val spot = spots[index]
+                    if (spot != null && row in asked) found[row] = read(opened, spot, row)
+                }
+            } catch (failure: IOException) {
+                throw PerfProjectionChanged(failure)
             }
-        } catch (failure: IOException) {
-            throw PerfProjectionChanged(failure)
-        } finally {
-            channels.values.forEach(FileChannel::close)
         }
         return wanted.map { found[it] ?: it }
     }
 
-    private fun read(channels: MutableMap<Path, FileChannel>, spot: PerfLineSpot, kept: PerfRow): PerfRow {
-        val path = spot.generation.path
-        val channel = channels.getOrPut(path) { FileChannel.open(path, StandardOpenOption.READ) }
+    private fun read(opened: PerfOpenGenerations, spot: PerfLineSpot, kept: PerfRow): PerfRow {
+        val channel = opened.at(spot.generation.path)
         val line = PerfLineReader(channel, spot.start, spot.end).next() ?: throw PerfProjectionChanged()
         val row = decode.decode(line).row
         if (row == null || row.ts != kept.ts) throw PerfProjectionChanged()
         return row
+    }
+}
+
+/** The generations one read has opened. Closing closes them all, the last opened first: one that fails to close is
+ *  reported once the others are closed. */
+private class PerfOpenGenerations : AutoCloseable {
+    private val channels = LinkedHashMap<Path, FileChannel>()
+
+    fun at(path: Path): FileChannel = channels.getOrPut(path) { FileChannel.open(path, StandardOpenOption.READ) }
+
+    override fun close() = closeEach(channels.values.iterator())
+
+    private fun closeEach(rest: Iterator<FileChannel>) {
+        if (rest.hasNext()) rest.next().use { closeEach(rest) }
     }
 }

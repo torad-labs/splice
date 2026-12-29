@@ -19,16 +19,15 @@ import splice.upstream.codemode.CodeModeToolOutputs
  */
 internal object CodeModeClientToolValues {
     fun value(result: ToolResultBlock): String? {
-        if (result.content.any { it !is TextBlock && it !is ImageBlock }) return null
         val items = result.content.map { part ->
             when (part) {
                 is TextBlock -> buildJsonObject { put("type", "input_text"); put("text", part.text) }
-                is ImageBlock -> ResponsesImages.part(part.source)
+                is ImageBlock -> ResponsesImages.part(part.source) ?: return null
                 is DocumentBlock, is RedactedThinkingBlock, is ThinkingBlock,
                 is ToolResultBlock, is ToolUseBlock, is UnknownBlock,
-                -> null
+                -> return null
             }
         }
-        return if (items.any { it == null }) null else CodeModeToolOutputs.content(items.filterNotNull())
+        return CodeModeToolOutputs.content(items)
     }
 }

@@ -217,6 +217,12 @@ class TopologyWriterRoundTripTest {
         val result = saved(broken) { it.copy(heads = clash) }
         assertEquals(listOf("heads.ex2.port"), (result as TopologyWriteResult.Refused).findings.map { it.path })
         assertEquals(broken, Files.readString(file))
+
+        val absent = saved(broken) { held ->
+            held.copy(providers = held.providers.mapValues { (_, provider) -> provider.copy(caFile = "absent.pem") })
+        }
+        assertEquals(listOf("providers.ex.ca_file"), (absent as TopologyWriteResult.Refused).findings.map { it.path })
+        assertEquals(broken, Files.readString(file), "a relative file is looked for beside splice.toml")
     }
 
     @Test

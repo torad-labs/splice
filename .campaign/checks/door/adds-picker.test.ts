@@ -17,8 +17,8 @@ import { DOOR_VARS, lane, session } from "./lib/claude.ts";
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
 
-const ASTRA = "claude-astra--gpt-6-astra";
-const TERRA = "claude-terra--gpt-6.1-terra";
+const ASTRA = "claude-astra--oai-6-astra";
+const TERRA = "claude-terra--oai-6.1-terra";
 
 const logins = `/tmp/claude-1000/adds-picker-${process.pid}`;
 let anthropic: Provider;

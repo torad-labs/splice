@@ -17,8 +17,8 @@ import { ask, lane, listedRows, session, toDoor } from "./lib/claude.ts";
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
 
-const ASTRA = "claude-astra--gpt-6-astra";
-const TERRA = "claude-terra--gpt-6.1-terra";
+const ASTRA = "claude-astra--oai-6-astra";
+const TERRA = "claude-terra--oai-6.1-terra";
 const BOREALIS_BIG = "claude-borealis--borealis-large";
 const BOREALIS_SMALL = "claude-borealis--borealis-small";
 // A local model server that declares no model in splice.toml: every model it lists is a row.
@@ -49,8 +49,8 @@ beforeAll(async () => {
   local = new Upstream("local", "local-model").start();
   terraPort = await freePort();
   const localHead = mockHead({ key: "local", command: "claude-local", port: await freePort(), url: local.url, model: "local-model" })
-    // a local server whose table declares no model: what it lists is what it serves
-    .replace(/\n\[\[providers\.local\.models\]\][\s\S]*?(?=\n\[heads\.local\])/, "\n");
+    // a local server whose table declares no model: what it lists is what it serves, once discovery there is turned on
+    .replace(/\n\[\[providers\.local\.models\]\][\s\S]*?(?=\n\[heads\.local\])/, "\n[providers.local.discovery]\nlocal = true\n");
   const toml =
     gptHead({ key: "astra", command: "claude-astra", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }) +
     slottedHead({ key: "borealis", command: "claude-borealis", port: await freePort(), url: borealis.url, big: "borealis-large", small: "borealis-small" }) +

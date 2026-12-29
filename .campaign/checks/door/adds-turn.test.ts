@@ -18,7 +18,7 @@ setDefaultTimeout(120_000);
 
 const OPUS = "claude-opus-5-5";
 const HAIKU = "claude-haiku-5-5";
-const ASTRA = "claude-astra--gpt-6-astra";
+const ASTRA = "claude-astra--oai-6-astra";
 const BOREALIS = "claude-borealis--borealis-large";
 
 const logins = `/tmp/claude-1000/adds-turn-${process.pid}`;

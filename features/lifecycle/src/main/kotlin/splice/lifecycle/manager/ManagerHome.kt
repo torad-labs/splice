@@ -89,10 +89,7 @@ public class ManagerHome(
      *  ([recorded]). Answers the SHA-256 to record for it, or null when the record keeps what it had. */
     private fun place(folder: Path, name: String, bytes: ByteArray, recorded: String?): String? {
         val target = folder.resolve(name).normalize()
-        if (!target.startsWith(folder) || target == folder) {
-            log("[manager] the manifest names $name, which is outside the manager's folder; skipped\n")
-            return null
-        }
+        if (!inside(folder, target, name)) return null
         val shipped = sha256(bytes)
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return shipped.takeIf { write(target, name, bytes) }
         val onDisk = onDisk(target)
@@ -110,6 +107,22 @@ public class ManagerHome(
                 null
             }
         }
+    }
+
+    /** Whether [target] is in [folder] by its name and, with links followed, by the folder it would be written in. */
+    private fun inside(folder: Path, target: Path, name: String): Boolean {
+        if (!target.startsWith(folder) || target == folder) {
+            log("[manager] the manifest names $name, which is outside the manager's folder; skipped\n")
+            return false
+        }
+        val real = generateSequence(target.parent) { it.parent }.first { Files.exists(it) }.toRealPath()
+        if (real.startsWith(folder.toRealPath())) return true
+        log(
+            "[manager] ${LogSafe.str(target.toString())} is not written, because its folder leads to " +
+                "${LogSafe.str(real.toString())}, outside the manager's folder. " +
+                "Put a folder there in place of the link, and the next start writes it\n",
+        )
+        return false
     }
 
     /** The SHA-256 of the regular file at [target]; null for a link, a directory or a file that cannot be read, which

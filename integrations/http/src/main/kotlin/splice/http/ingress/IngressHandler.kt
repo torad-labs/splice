@@ -22,10 +22,7 @@ import io.netty.util.ReferenceCountUtil
 import splice.core.config.IngressReadIdleMs
 import splice.core.config.MaterializedByteCap
 import splice.core.config.RequestByteCap
-import splice.core.failure.Decline
-import splice.core.memory.HeapCategory
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapWeights
 import splice.core.wire.HttpStatus
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -54,7 +51,6 @@ internal class IngressHandler(
 
     /** The admitted request whose body is still arriving; its last chunk marks it arrived. */
     private var reading: IngressRequest? = null
-    private var admittedCap = 0L
 
     override fun channelRead0(ctx: ChannelHandlerContext, msg: HttpObject) {
         if (ownership.halted.get()) {
@@ -67,13 +63,16 @@ internal class IngressHandler(
         }
         growing = null
         reading = null
-        val entry = admit(msg)
+        // ONE reading of each limit for this request, so the cap that sizes an unknown-length body is the same cap it
+        // is then judged against even if an operator changes the knob between the two.
+        val limits = BodyLimits(cap().toLong(), requestLimit(), heap, bodies)
+        val entry = admit(msg, limits)
         if (entry.refusal == null) {
             reading = entry
             if (msg is LastHttpContent) entry.arrived = true
             entry.small = declaredLength(msg) in 0L..SMALL_BODY_BYTES
             ownership.register(msg, entry)
-            if (entry.lease != null && isUndeclared(msg)) growing = ChunkedBody(entry, admittedCap)
+            if (entry.lease != null && isUndeclared(msg)) growing = ChunkedBody(entry, limits)
             ctx.fireChannelRead(msg)
             watchBody(ctx, msg)
         } else {
@@ -98,32 +97,12 @@ internal class IngressHandler(
         watchBody(ctx, msg)
     }
 
-    private fun admit(request: HttpRequest): IngressRequest {
-        // ONE reading of each for this request, so the cap that sizes an unknown-length body is the same cap it is
-        // then judged against even if an operator changes the knob between the two.
-        val capBytes = cap().toLong()
-        admittedCap = capBytes
-        val limitBytes = requestLimit()
-        val bytes = bodyBytes(request, capBytes)
-        val bodyWeight = HeapWeights.request(bytes)
-        val weight = HeapWeights.ingress(bytes)
-        val capacity = (heap.limitBytes - HeapWeights.CONNECTION_BYTES).coerceAtLeast(0L)
-        return when {
-            bytes > capBytes ->
-                IngressRequest(null, HttpStatus.CONTENT_TOO_LARGE, Decline.TooLarge(bytes = bytes, limit = capBytes))
-            bodyWeight > limitBytes ->
-                IngressRequest(null, HttpStatus.CONTENT_TOO_LARGE, Decline.Unfit(bodyWeight, limit = limitBytes))
-            // The request and its connection together outweigh the whole process heap.
-            weight > capacity ->
-                IngressRequest(null, HttpStatus.CONTENT_TOO_LARGE, Decline.Unfit(weight, limit = capacity))
-            else -> {
-                // A body that alone outweighs the share is admitted against the ledger, as every body was before the
-                // share: the share bounds a burst of bodies that fit it and turns no single body away.
-                val from = if (weight > bodies.limitBytes) heap else bodies
-                val lease = if (ownership.admitted) from.reserve(weight, HeapCategory.INGRESS) else null
-                IngressRequest(lease, if (lease == null) HttpStatus.OVERLOADED else null)
-            }
-        }
+    private fun admit(request: HttpRequest, limits: BodyLimits): IngressRequest {
+        val bytes = bodyBytes(request, limits.capBytes)
+        val refused = limits.refused(bytes)
+        if (refused != null) return IngressRequest(null, HttpStatus.CONTENT_TOO_LARGE, refused)
+        val lease = if (ownership.admitted) limits.reserve(bytes) else null
+        return IngressRequest(lease, if (lease == null) HttpStatus.OVERLOADED else null)
     }
 
     /**

@@ -86,7 +86,7 @@ abstract class CodeModeStatementStreamSupport : CodeModeBridgeTestSupport() {
                     "type" to JsonPrimitive("function_call"),
                     "call_id" to JsonPrimitive(call.id),
                     "name" to JsonPrimitive(call.name),
-                    "arguments" to JsonPrimitive("{}"),
+                    "arguments" to JsonPrimitive(call.args.toString()),
                 ),
             )
             input += JsonObject(
@@ -225,17 +225,24 @@ abstract class CodeModeStatementStreamSupport : CodeModeBridgeTestSupport() {
         }
     }
 
+    /** A client step's stream. [callback] is the tool call as the client runs it, once its block has closed. */
     protected class StepSink : WireSink by RecordingSink() {
         val callback = CompletableDeferred<SeenTool>()
+        private var tool: SeenTool? = null
         val progress = StringBuilder()
         val signatures = mutableListOf<String>()
         var sealed = false
         override suspend fun openTool(id: String, name: String): WireBlockIndex {
             sealed = true
-            callback.complete(SeenTool(id, name))
+            tool = SeenTool(id, name)
             return WireBlockIndex(1)
         }
-        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
+        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) {
+            checkNotNull(tool).args.append(partialJson)
+        }
+        override suspend fun closeBlock(index: WireBlockIndex) {
+            tool?.let(callback::complete)
+        }
         override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) {
             check(!sealed) { "progress reached a finished client step" }
             progress.append(thinking)

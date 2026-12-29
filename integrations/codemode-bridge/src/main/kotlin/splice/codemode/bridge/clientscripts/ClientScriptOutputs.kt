@@ -38,7 +38,7 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
     private val dir: Path = state.dir.resolve(OUTPUTS_DIR)
     private val journaling = state.journaling
     private val json = SpliceJson.ignoreUnknown
-    private val hot = LinkedHashMap<String, Pair<ClientScriptOutput, Int>>(HOT_INITIAL, LruSizing.LOAD_FACTOR, true)
+    private val hot = LinkedHashMap<String, HotOutput>(HOT_INITIAL, LruSizing.LOAD_FACTOR, true)
     private var hotChars = 0L
 
     // When each output found in memory was last asked for, until a trim gives its file that time. A request looks up
@@ -62,17 +62,18 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
     }
 
     fun find(callId: String): ClientScriptOutput? {
-        val held = synchronized(hot) { hot[callId]?.first } ?: return read(callId)
-        askedAt[callId] = clock.instant()
+        val now = clock.instant()
+        val held = synchronized(hot) { hot[callId]?.also { it.askedAt = now }?.output } ?: read(callId) ?: return null
+        askedAt[callId] = now
         return held
     }
 
     private fun remember(callId: String, output: ClientScriptOutput, chars: Int): Unit = synchronized(hot) {
-        hot.put(callId, output to chars)?.let { hotChars -= it.second }
+        hot.put(callId, HotOutput(output, chars, clock.instant()))?.let { hotChars -= it.chars }
         hotChars += chars
         val eldest = hot.entries.iterator()
         while (hotChars > HOT_CHARS && hot.size > 1) {
-            hotChars -= eldest.next().value.second
+            hotChars -= eldest.next().value.chars
             eldest.remove()
         }
     }
@@ -81,8 +82,8 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
         val path = file(callId)
         val text = Files.readString(path)
         json.decodeFromString(ClientScriptOutput.serializer(), text).also { found ->
-            Files.setLastModifiedTime(path, FileTime.from(clock.instant()))
             remember(callId, found, text.length)
+            date(path)
         }
     } catch (failure: NoSuchFileException) {
         HandledFailures.record("codemode.clientScripts.output_absent", failure)
@@ -95,7 +96,32 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
         null
     }
 
-    /** Saved outputs last asked for before [beforeMs] go; a conversation resumed later sends the client's copy. */
+    /** A file just read counts as asked for at once, for another daemon's trim. One that cannot be dated was still
+     *  read, and the next trim here dates it again. */
+    private fun date(path: Path) {
+        try {
+            Files.setLastModifiedTime(path, FileTime.from(clock.instant()))
+        } catch (failure: IOException) {
+            HandledFailures.record("codemode.clientScripts.output_date", failure)
+        }
+    }
+
+    /** Outputs last asked for before [beforeMs] go from memory and disk alike. */
+    fun expireBefore(beforeMs: Long) {
+        synchronized(hot) {
+            val eldest = hot.values.iterator()
+            while (eldest.hasNext()) {
+                val held = eldest.next()
+                if (held.askedAt.toEpochMilli() >= beforeMs) break
+                hotChars -= held.chars
+                eldest.remove()
+            }
+        }
+        trimBefore(beforeMs)
+    }
+
+    /** Saved outputs last asked for before [beforeMs] go from disk; a conversation resumed later sends the client's
+     *  copy. One in memory stays until it expires, so a live conversation's requests do not change. */
     fun trimBefore(beforeMs: Long) {
         try {
             dateFiles()
@@ -123,6 +149,9 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
         MessageDigest.getInstance("SHA-256").digest(callId.toByteArray()).joinToString("") { "%02x".format(it) },
     )
 }
+
+/** An output in memory, how much of the budget it takes, and when it was last asked for. */
+private data class HotOutput(val output: ClientScriptOutput, val chars: Int, var askedAt: Instant)
 
 // Inside the head's code-mode folder, so what clears or removes that work takes these with it.
 private const val OUTPUTS_DIR = "client-scripts"

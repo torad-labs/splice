@@ -9,6 +9,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { crc32 } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FINGERPRINT_CLASSES } from "../../../tools/e2e/test/recut-rehearsal.ts";
@@ -38,9 +39,11 @@ function zip(entries: { name: string; body: Buffer }[]): Buffer {
   let offset = 0;
   for (const e of entries) {
     const name = Buffer.from(e.name);
+    const sum = crc32(e.body);
     const header = Buffer.alloc(30);
     header.writeUInt32LE(0x04034b50, 0);
     header.writeUInt16LE(20, 4);
+    header.writeUInt32LE(sum, 14);
     header.writeUInt32LE(e.body.length, 18);
     header.writeUInt32LE(e.body.length, 22);
     header.writeUInt16LE(name.length, 26);
@@ -48,6 +51,7 @@ function zip(entries: { name: string; body: Buffer }[]): Buffer {
     const record = Buffer.alloc(46);
     record.writeUInt32LE(0x02014b50, 0);
     record.writeUInt16LE(20, 6);
+    record.writeUInt32LE(sum, 16);
     record.writeUInt32LE(e.body.length, 20);
     record.writeUInt32LE(e.body.length, 24);
     record.writeUInt16LE(name.length, 28);

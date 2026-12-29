@@ -91,9 +91,13 @@ internal class HelperHooks(
     private fun forward(binding: ProjectBinding, event: ProjectHook): HelperDispatch? {
         val bell = binding.bell ?: return null
         if (bell.turn != event.turn || bell.forwarded) return null
-        val destination = bell.destination ?: return null
-        if (destination == binding.main || chats.member(binding.main, destination) == null) return null
-        val next = binding.copy(bell = bell.copy(forwarded = true))
-        return HelperDispatch(bell.token, destination.target).takeIf { book.replace(binding, next) }
+        val destination = bell.destination
+        if (destination == null || destination == binding.main || chats.member(binding.main, destination) == null) {
+            book.settle(bell, null)
+            return null
+        }
+        return HelperDispatch(bell.token, destination.target).takeIf {
+            book.settle(bell, bell.copy(forwarded = true))
+        }
     }
 }

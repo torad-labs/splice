@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
+import splice.core.util.WallClock
 import splice.desktop.record.DesktopKey
 import splice.desktop.steer.HelperRequest
 import splice.desktop.steer.ProjectAddress
@@ -37,6 +38,7 @@ import java.security.Signature
 import java.util.Base64
 import java.util.UUID
 
+private const val AFTER_LAUNCH_GRACE = 31_000L
 private const val ROTATIONS = 6
 private const val SHORT_ID = 8
 private const val HELPER_API = "/api/desktop/project-helper"
@@ -46,6 +48,7 @@ private const val AGAIN = "The app was quit while you were working. Please conti
 private const val PHONE_WORDS = "Visible only in the destination chat"
 
 internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
+    private var now = 0L
     private val state get() = tempDir.resolve("state")
     private val xdg get() = tempDir.resolve("xdg")
     private val account get() = xdg.resolve("Claude-3p/local-agent-mode-sessions/test/account")
@@ -70,7 +73,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
     private suspend fun rig(): SteerRig {
         listOf(main, helper, target).forEach { record(it) }
         val origin = ProjectOrigin { _, file, id -> Files.readString(file).contains(id) }
-        return steerRig(state, keys, xdg, projectOrigin = origin)
+        return steerRig(state, keys, xdg, clock = WallClock { now }, projectOrigin = origin)
     }
 
     private inner class Calls(val http: HttpClient, val rig: SteerRig) {
@@ -108,8 +111,8 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
             assertEquals("queued", post(PHONE_API, Json.encodeToString(packet)).json().str("delivery"))
         }
 
-        suspend fun poll(chat: ProjectAddress) =
-            http.get("/hooks/steer/next?session=${chat.session}&turn=t&timeout_ms=50") {
+        suspend fun poll(chat: ProjectAddress, turn: String = "t") =
+            http.get("/hooks/steer/next?session=${chat.session}&turn=$turn&timeout_ms=50") {
                 header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
             }
 
@@ -177,6 +180,60 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 val step = calls.turn(target, "Phone inbox: " + dispatch.str("token"))
                 assertEquals("ToolSearch", step.getValue("content").jsonArray.single().jsonObject.str("name"))
                 assertEquals("msg_1", calls.turn(target, "actual words").str("id"))
+                val notice = NOTICE + target.target
+                assertEquals("end_turn", calls.turn(main, notice).str("stop_reason"))
+                assertEquals("msg_1", calls.turn(main, notice).str("id"))
+            }
+        }
+
+    @Test
+    fun `a crash during the wake names the registered helper and preserves the queued message`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                calls.start()
+                calls.queue(main, "interrupted")
+                calls.turn(helper, "Tool loaded")
+                now += AFTER_LAUNCH_GRACE
+                val receipt = client.get("$PHONE_API/interrupted") {
+                    header(HttpHeaders.Authorization, "Bearer ${daemon.mgmtToken}")
+                }.json()
+                assertEquals("queued", receipt.str("delivery"))
+                assertEquals(
+                    "Your message is saved; at the computer, choose … → Open in Claude once on this " +
+                        "Project's Phone messages (automatic) thread, not just the side panel.",
+                    receipt.str("reason"),
+                )
+                val wake = ProjectHook(main.session, "recover", "start", notice = helper.target)
+                assertEquals(helper.target, calls.hook(wake).json().str("thread"))
+                assertEquals(PHONE_WORDS, calls.poll(main, "recover").json().str("text"))
+            }
+        }
+
+    @Test
+    fun `a known miss at the end of a wake releases the next turn without another send`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                calls.start()
+                calls.queue(main, "edge")
+                calls.turn(helper, "Tool loaded")
+                val wake = ProjectHook(main.session, "first", "start", notice = helper.target)
+                val token = calls.hook(wake).json().str("token")
+                val first = calls.poll(main, "first").json().str("id")
+                val missed = calls.post("/hooks/steer/receipt", """{"id":"$first","status":"missed"}""", daemon.turnToken)
+                assertEquals(HttpStatusCode.OK, missed.status)
+                calls.hook(wake.copy(event = "finish"))
+                calls.turn(helper, "Phone inbox: $token")
+                assertEquals("end_turn", calls.turn(helper, "Tool loaded").str("stop_reason"))
+                assertEquals(helper.target, calls.hook(wake.copy(turn = "second")).json().str("thread"))
+                val next = calls.poll(main, "second").json()
+                assertNotEquals(first, next.str("id"))
+                assertEquals(PHONE_WORDS, next.str("text"))
             }
         }
 
@@ -202,6 +259,10 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 assertEquals(HttpStatusCode.NoContent, calls.poll(target).status)
                 assertEquals(HttpStatusCode.NoContent, calls.hook(event.copy(event = "clear")).status)
                 assertEquals(PHONE_WORDS, calls.poll(target).json().str("text"))
+                calls.hook(event.copy(session = main.session))
+                val status = calls.setup("status").json()
+                assertEquals("permission", status.str("status"))
+                assertEquals(helper.target, status.getValue("threads").jsonArray.single().jsonPrimitive.content)
             }
         }
 

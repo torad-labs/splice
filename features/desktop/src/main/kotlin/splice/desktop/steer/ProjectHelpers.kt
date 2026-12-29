@@ -117,9 +117,19 @@ internal class ProjectHelpers(private val directory: Path) {
             if (rows != before) {
                 SecureFile.writeAtomic0600(file, Json.encodeToString(rows))
                 FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
+                FileChannel.open(directory.parent, StandardOpenOption.READ).use { it.force(true) }
             }
             result
         }
+    }
+
+    // The new helper can connect while the main finishes. Update only the matching wake, not the
+    // worker snapshot from before the other CLI reported its result.
+    fun settle(bell: HelperBell, next: HelperBell?): Boolean = edit { rows ->
+        val index = rows.indexOfFirst { it.bell == bell }
+        if (index < 0) return@edit false
+        rows[index] = rows[index].copy(bell = next)
+        true
     }
 
     /** Compare against the observation made before a potentially slow native call or wait. */

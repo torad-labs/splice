@@ -6,8 +6,8 @@ import splice.core.util.WallClock
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
-private const val OPEN_HELPER = "Your message is saved; at the computer, choose … → Open in Claude on the " +
-    "Phone messages (automatic) thread, not just the side panel."
+private const val OPEN_HELPER = "Your message is saved; at the computer, choose … → Open in Claude once on this " +
+    "Project's Phone messages (automatic) thread, not just the side panel."
 private const val OPEN_MAIN = "Your message is saved; send a message in this Project's main chat at the computer."
 private const val LAUNCH_GRACE_MS = 30_000L
 private const val PERMISSION_EVENT = "permission"
@@ -58,7 +58,7 @@ public class ProjectCoordinator internal constructor(
     /** Never accept an instruction or target from the mod. It reports facts or asks for a reserved operation. */
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
-        if (event.event in setOf("clear", "abort", "finish")) clearPermission(event)
+        if (event.event in setOf("clear", "abort", "finish")) clearPermission(poll, event)
         val reply = when (event.event) {
             PERMISSION_EVENT, "ready", "abort" -> {
                 observe(poll, event)
@@ -66,7 +66,7 @@ public class ProjectCoordinator internal constructor(
             }
             else -> hooks.handle(poll, event)
         }
-        if (reply != null || event.event == "result") changed()
+        if (reply != null || event.event == "result" || event.event == "finish") changed()
         return reply
     }
 
@@ -97,7 +97,6 @@ public class ProjectCoordinator internal constructor(
     }
 
     private fun status(main: ProjectAddress): HelperStatus {
-        if (needsComputer(main.session)) return HelperStatus(PERMISSION_EVENT, reason = PERMISSION)
         val binding = book.read().singleOrNull { it.main == main } ?: return HelperStatus("disabled")
         val registered = listOfNotNull(binding.worker?.target, binding.parked?.target)
         return statusOf(binding).copy(threads = registered)
@@ -105,11 +104,11 @@ public class ProjectCoordinator internal constructor(
 
     private fun statusOf(binding: ProjectBinding): HelperStatus {
         val worker = binding.worker
-            ?: return HelperStatus("enrolled", reason = "Waiting for the next Project main turn.")
+        if (needsComputer(binding.main.session)) return HelperStatus(PERMISSION_EVENT, worker?.target, PERMISSION)
+        if (worker == null) return HelperStatus("enrolled", reason = "Waiting for the next Project main turn.")
         return when {
-            permission.containsKey(binding.main.session) -> HelperStatus(PERMISSION_EVENT, worker.target, PERMISSION)
             worker.phase == HelperPhase.STOPPED -> HelperStatus("stopped", worker.target, "The helper was stopped.")
-            worker.phase == HelperPhase.FAILED -> HelperStatus("failed", worker.target, OPEN_HELPER)
+            worker.phase == HelperPhase.FAILED -> HelperStatus("failed", worker.target, recovery(worker))
             worker.phase == HelperPhase.RINGING -> transition(binding, worker, "waking")
             worker.phase != HelperPhase.WORKING -> transition(binding, worker, "starting")
             else -> workingStatus(worker)
@@ -121,23 +120,28 @@ public class ProjectCoordinator internal constructor(
         return if (clock() - at < LAUNCH_GRACE_MS) {
             HelperStatus(phase, worker.target)
         } else {
-            HelperStatus("interrupted", worker.target, OPEN_MAIN)
+            HelperStatus("interrupted", worker.target, recovery(worker))
         }
     }
+
+    // A crash can sever Desktop just after the CLI took the wake, leaving a registered helper in RINGING.
+    private fun recovery(worker: HelperThread): String =
+        if (worker.target == null || chats.retired(worker)) OPEN_MAIN else OPEN_HELPER
 
     private fun workingStatus(worker: HelperThread): HelperStatus {
         val hold = worker.session?.let { held[it] }
         if (hold?.token != worker.token || !hold.live()) {
-            val reason = if (chats.retired(worker)) OPEN_MAIN else OPEN_HELPER
-            return HelperStatus("interrupted", worker.target, reason)
+            return HelperStatus("interrupted", worker.target, recovery(worker))
         }
         val retry = worker.allowance(clock()) ?: return HelperStatus("ready", worker.target)
         return HelperStatus("limited", worker.target, "Waiting for the next Desktop wake slot.", retry)
     }
 
-    private fun clearPermission(event: ProjectHook) {
-        if (permission.remove(event.session, event.turn)) inbox.notifySession(event.session)
-        if (event.event != "clear") ready.remove(event.session)
+    private fun clearPermission(poll: ProjectPoll, event: ProjectHook) {
+        val session = event.session
+        if (event.event != "clear") ready.remove(session)
+        if (permission[session] != event.turn || observedBinding(poll, session) == null) return
+        if (permission.remove(session, event.turn)) inbox.notifySession(session)
     }
 
     private fun observe(poll: ProjectPoll, event: ProjectHook) {
@@ -164,6 +168,8 @@ public class ProjectCoordinator internal constructor(
     private fun observeBound(binding: ProjectBinding, event: ProjectHook) {
         if (event.event == PERMISSION_EVENT) {
             permission[event.session] = event.turn
+        } else if (event.session == binding.main.session) {
+            binding.bell?.takeIf { it.turn == event.turn }?.let { book.settle(it, null) }
         } else {
             val worker = binding.worker ?: return
             if (worker.session != event.session) return

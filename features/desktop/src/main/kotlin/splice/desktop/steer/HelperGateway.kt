@@ -78,7 +78,7 @@ public class HelperGateway(
 
     private fun mainStep(binding: ProjectBinding, bell: HelperBell, last: String): Match? {
         val destination = bell.destination?.target
-        val fromWorker = last.contains(BELL + bell.predecessor)
+        val fromWorker = !bell.forwarded && last.contains(BELL + bell.predecessor)
         val fromThread = bell.forwarded && destination?.let { last.contains(BELL + it) } == true
         return if (fromWorker || fromThread) Match(binding, false) else null
     }
@@ -123,7 +123,7 @@ public class HelperGateway(
         val binding = match.binding
         val worker = requireNotNull(binding.worker)
         return when (worker.phase) {
-            HelperPhase.STARTING -> activate(match, worker, cli, tool)
+            HelperPhase.STARTING -> activate(worker, cli, tool)
             HelperPhase.WORKING -> if (last.contains(RESUMED)) {
                 ring(binding.copy(worker = worker.copy(rotate = true)), binding)
             } else {
@@ -133,15 +133,21 @@ public class HelperGateway(
         }
     }
 
-    private fun activate(match: Bound, worker: HelperThread, cli: String, tool: LocalTool): LocalTool? {
-        val active = worker.copy(session = cli, phase = HelperPhase.WORKING)
-        if (!book.replace(match.binding, match.binding.copy(worker = active))) return null
-        return tool
+    private fun activate(worker: HelperThread, cli: String, tool: LocalTool): LocalTool? = book.edit { rows ->
+        val at = rows.indexOfFirst { it.worker == worker }
+        if (at < 0) return@edit null
+        rows[at] = rows[at].copy(worker = worker.copy(session = cli, phase = HelperPhase.WORKING))
+        tool
     }
 
     private suspend fun delivery(match: Bound, cli: String, tool: LocalTool): LocalTool? {
         val bell = match.binding.bell ?: return null
-        if (bell.destination?.session != cli) return null
+        if (bell.destination?.session != cli) {
+            // Consume only the one completion caused by the relay. Later ordinary turns in that thread
+            // must reach the main's provider just as they did before the phone wake.
+            if (bell.forwarded && book.settle(bell, null)) coordinator.changed()
+            return null
+        }
         withTimeoutOrNull(READY_MS) { coordinator.changes.first { coordinator.accepted(bell) } }
         return tool
     }
@@ -176,8 +182,12 @@ public class HelperGateway(
         if (worker.phase != HelperPhase.WORKING) return true
         val now = clock()
         if (worker.allowance(now) != null) return false
+        if (now >= binding.renewAt) return true
+        val bell = binding.bell
+        // Rearming races the main's finish hook. Don't replace a wake before it can forward its target.
+        if (bell != null && !bell.forwarded) return false
         val pending = coordinator.dispatchable(binding)
-        return now >= binding.renewAt || (pending != null && pending.id != binding.bell?.id)
+        return pending != null && pending.id != bell?.id
     }
 
     private fun ring(next: ProjectBinding, before: ProjectBinding): LocalTool? {

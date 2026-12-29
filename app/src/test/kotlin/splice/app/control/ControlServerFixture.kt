@@ -21,6 +21,7 @@ import splice.core.version.ClientVersionTracker
 import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
 import splice.launch.wrap.WrappedClaudeLaunch
+import splice.sessions.peer.store.PeerStore
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.upstream.memory.JvmHeap
@@ -80,15 +81,23 @@ internal class ControlAuth(
         mgmtKey,
         ControlAudit(log),
         log,
-        HeapIngress(
-            JvmHeap.budget,
-            { Knob.MAX_REQUEST_BYTES.count().toInt() },
-            AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-            readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-        ),
+        fixtureIngress(),
         console = ConsoleKey(mgmtKey, clock),
     )
 }
+
+/** The guard ControlPlane builds in front of the peer routes: [store]'s peers are admitted at the peer door, each by
+ *  its own key, beside the management [key]. */
+internal fun peerGuardFor(key: MgmtKey, log: LogSink, store: PeerStore): ControlGuard =
+    ControlGuard(key, ControlAudit(log), log, fixtureIngress(), peers = store)
+
+/** The ingress every guard here reads a request through: the production cap and idle limit, each from its knob. */
+private fun fixtureIngress(): HeapIngress = HeapIngress(
+    JvmHeap.budget,
+    { Knob.MAX_REQUEST_BYTES.count().toInt() },
+    AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
+    readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
+)
 
 internal fun controlServerFor(
     port: Int,

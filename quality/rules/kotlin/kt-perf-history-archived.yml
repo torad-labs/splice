@@ -9,8 +9,9 @@
 # head's and the `splice perf` CLI's) must each say where the archive is; the value decides whether
 # it is on (the knob's 0 is the writer's off switch), the wall only refuses the call that never asked.
 #
-# Matched on the call's own text, so a nested construction (summarize(PerfRowsFileSource(...))) is
-# caught the same as a bound one, and the class declarations are not calls.
+# Matched on the callee and an argument that reads `perfArchiveDir`, so spacing cannot hide a construction and a
+# comment naming the directory does not count as passing it. A nested construction
+# (summarize(PerfRowsFileSource(...))) is caught the same as a bound one, and the class declarations are not calls.
 id: kt-perf-history-archived
 language: kotlin
 severity: error
@@ -21,6 +22,17 @@ files:
 rule:
   all:
     - kind: call_expression
-    - regex: ^(PerfStats|PerfRowsFileSource)\(
+    - has:
+        kind: simple_identifier
+        regex: ^(PerfStats|PerfRowsFileSource)$
     - not:
-        regex: perfArchiveDir
+        has:
+          kind: call_suffix
+          has:
+            kind: value_arguments
+            has:
+              kind: value_argument
+              has:
+                stopBy: end
+                kind: simple_identifier
+                regex: ^perfArchiveDir$

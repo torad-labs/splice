@@ -268,15 +268,6 @@ class ModelCatalogDaemonTest {
 
     /** A daemon started on [toml] over this test's state, [checks] run against it, and stopped. */
     private suspend fun running(toml: String, checks: suspend () -> Unit) {
-        val daemon = boot(statePaths, toml)
-        try {
-            checks()
-        } finally {
-            daemon.stop()
-        }
-    }
-
-    private suspend fun boot(statePaths: StatePaths, toml: String): Daemon {
         // Desktop's own app mode is the caller that reads the rich discovery rows, and the door is open to it.
         Files.createDirectories(statePaths.stateDir)
         Files.writeString(statePaths.desktopFile, """{"on":true}""")
@@ -286,10 +277,14 @@ class ModelCatalogDaemonTest {
             log = { logged.add(it) },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
         )
-        daemon.start()
-        runCatching { awaitListening(controlPort, claudePort, grokPort) }
-            .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
-        return daemon
+        try {
+            daemon.start()
+            runCatching { awaitListening(controlPort, claudePort, grokPort) }
+                .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
+            checks()
+        } finally {
+            daemon.stop()
+        }
     }
 
     /** [path] on the control port, asked with [key]: the terminal's for the door, the management key for /api. */

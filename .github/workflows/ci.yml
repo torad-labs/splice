@@ -493,9 +493,10 @@ jobs:
         run: ./node_modules/.bin/ast-grep scan --format github || true
 
   wrapper-validation:
-    # Validates the Gradle wrapper checksum on every pull request.
-    # This catches a tampered gradle-wrapper.jar arriving via fork PR before
-    # any build step executes it. The action discovers wrapper files recursively,
+    # Validates the Gradle wrapper checksum on every pull request, as a result of its own.
+    # It runs beside the jobs that build, not before them. What stops those from running a
+    # tampered gradle-wrapper.jar is their own setup-gradle step, which makes the same check
+    # before their first gradlew. The action discovers wrapper files recursively,
     # so no path inputs are required (repo has gradlew + wrapper jar at the root).
     runs-on: ubuntu-latest
     timeout-minutes: 5

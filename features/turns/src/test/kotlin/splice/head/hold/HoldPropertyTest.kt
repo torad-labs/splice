@@ -111,53 +111,55 @@ private object Scenarios {
 /** The design's reading of the scenario: when and how each turn's hold ends. */
 private object Model {
     fun ends(s: Scenario): List<Ended> {
-        val ended = arrayOfNulls<Ended>(s.turns)
-        val timers = List(s.turns) { timer(s, it) }
-        s.acts.forEach { act ->
-            // Every timer that fell before the act ended its turn first.
-            timers.forEachIndexed { i, t -> if (ended[i] == null && t.atMs < act.atMs) ended[i] = t }
-            val waiting = (0 until s.turns).filter { ended[it] == null }
-            apply(s, act, waiting, ended)
-        }
-        return timers.mapIndexed { i, t -> ended[i] ?: t }
+        // How each turn's hold ends as things stand: by its own times, until an act that comes first changes that.
+        val ends = MutableList(s.turns) { timer(s, it) }
+        s.acts.forEach { act -> apply(s, act, (0 until s.turns).filter { ends[it].atMs >= act.atMs }, ends) }
+        return ends
     }
 
-    private fun apply(s: Scenario, act: Act, waiting: List<Int>, ended: Array<Ended?>) {
+    private fun apply(s: Scenario, act: Act, waiting: List<Int>, ends: MutableList<Ended>) {
         when (act) {
-            is Act.TryNow -> waiting.firstOrNull()?.let { ended[it] = Ended(act.atMs, HoldEnd.RESUME) }
-            is Act.Allowed -> if (s.kind != Kind.CREDIT) resumeOldest(act.atMs, waiting, ended)
-            is Act.Served -> served(act, waiting, ended)
-            is Act.Joined -> waiting.forEach { ended[it] = Ended(act.atMs, HoldEnd.LOGIN_JOINED) }
-            is Act.Close -> closed(act, waiting, ended)
+            is Act.TryNow -> waiting.firstOrNull()?.let { ends[it] = Ended(act.atMs, HoldEnd.RESUME) }
+            is Act.Allowed -> if (s.kind != Kind.CREDIT) resumeOldest(act.atMs, waiting, ends)
+            is Act.Served -> served(s, act, waiting, ends)
+            is Act.Joined -> waiting.forEach { ends[it] = Ended(act.atMs, HoldEnd.LOGIN_JOINED) }
+            is Act.Close -> closed(act, waiting, ends)
         }
     }
 
-    private fun resumeOldest(atMs: Long, waiting: List<Int>, ended: Array<Ended?>) {
+    private fun resumeOldest(atMs: Long, waiting: List<Int>, ends: MutableList<Ended>) {
         val oldest = waiting.firstOrNull()?.takeIf { it == 0 } ?: return
-        ended[oldest] = Ended(atMs, HoldEnd.RESUME)
+        ends[oldest] = Ended(atMs, HoldEnd.RESUME)
     }
 
-    private fun served(act: Act.Served, waiting: List<Int>, ended: Array<Ended?>) {
-        if (act.login == LOGIN) {
-            waiting.forEachIndexed { j, i -> ended[i] = Ended(act.atMs + (j + 1) * SECOND, HoldEnd.RESUME) }
+    /** The waiting turns go on a second apart. Each still holds until its own second comes, so the wall, the seven days
+     *  or a later close can end it first. */
+    private fun served(s: Scenario, act: Act.Served, waiting: List<Int>, ends: MutableList<Ended>) {
+        if (act.login != LOGIN) return
+        waiting.forEachIndexed { j, i ->
+            val goesOn = Ended(act.atMs + (j + 1) * SECOND, HoldEnd.RESUME)
+            ends[i] = (bounds(s, i) + goesOn).minBy { it.atMs }
         }
     }
 
-    private fun closed(act: Act.Close, waiting: List<Int>, ended: Array<Ended?>) {
-        if (act.turn in waiting) ended[act.turn] = Ended(act.atMs, HoldEnd.CLIENT_GONE)
+    private fun closed(act: Act.Close, waiting: List<Int>, ends: MutableList<Ended>) {
+        if (act.turn in waiting) ends[act.turn] = Ended(act.atMs, HoldEnd.CLIENT_GONE)
     }
 
     /** The first of the turn's own times: its reset, its login's probe, the session's wall and its seven days. */
     private fun timer(s: Scenario, turn: Int): Ended {
-        val heldSince = turn.toLong()
-        val candidates = listOfNotNull(
+        val sends = listOfNotNull(
             s.untilMs?.let { Ended(it + 2 * SECOND + turn * SECOND, HoldEnd.RESUME) },
             probe(s, turn)?.let { Ended(it, HoldEnd.RESUME) },
-            s.wallMs?.let { Ended(it, HoldEnd.WALL) },
-            Ended(heldSince + WEEK, HoldEnd.MAX_HOLD),
         )
-        return candidates.minBy { it.atMs }
+        return (sends + bounds(s, turn)).minBy { it.atMs }
     }
+
+    /** What no hold outlives: the session's wall and the turn's seven days. */
+    private fun bounds(s: Scenario, turn: Int): List<Ended> = listOfNotNull(
+        s.wallMs?.let { Ended(it, HoldEnd.WALL) },
+        Ended(turn + WEEK, HoldEnd.MAX_HOLD),
+    )
 
     private fun probe(s: Scenario, turn: Int): Long? {
         if (turn != 0) return null

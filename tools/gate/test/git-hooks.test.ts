@@ -25,6 +25,7 @@ import {
   prePush,
   printableRemote,
   rerunTasks,
+  LINTS_AT_PUSH,
   SHIM_BEGIN,
   scanMirror,
   sharedGate,
@@ -1872,13 +1873,17 @@ describe("hook install", () => {
     expect(ran(shimText(bun, "/main/tools/gate/index.ts", "pre-push"), dir("splice-bare-"))).toBe("/main/tools/gate/index.ts hook pre-push");
   });
 
-  test("a checkout that names a runner has every tree judged by the shared gate, whatever gate the tree carries", () => {
+  test("in a checkout that names a runner, only a tree whose gate would lint each commit is judged by the shared gate", () => {
     const tree = dir("splice-tree-");
     git(tree, ["init", "-q"]);
-    mkdirSync(join(tree, "tools", "gate"), { recursive: true });
-    writeFileSync(join(tree, "tools", "gate", "index.ts"), "");
+    writeFile(tree, "tools/gate/index.ts", "");
     git(tree, ["config", "--local", "splice.gradleRunnerPortable", "job-runner --"]);
-    expect(ran(shimText(sayer(), "/shared/tools/gate/index.ts", "pre-commit"), tree)).toBe("/shared/tools/gate/index.ts hook pre-commit");
+    const shim = shimText(sayer(), "/shared/tools/gate/index.ts", "pre-commit");
+    expect(ran(shim, tree)).toBe("/shared/tools/gate/index.ts hook pre-commit");
+    // The gate under test carries the file the shim looks for, so a tree that holds this gate is judged by it.
+    writeFile(tree, LINTS_AT_PUSH, readFileSync(join(repoRoot, LINTS_AT_PUSH), "utf8"));
+    const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd: tree, stdout: "pipe" }).stdout.toString().trim();
+    expect(ran(shim, tree)).toBe(`${join(top, "tools", "gate", "index.ts")} hook pre-commit`);
   });
 
   test("install checks the shared gate out beside the repository, from a worktree too, and moves it to the commit it runs from", () => {

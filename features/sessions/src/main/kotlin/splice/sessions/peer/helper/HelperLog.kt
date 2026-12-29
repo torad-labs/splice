@@ -45,27 +45,26 @@ public class HelperLog(private val file: Path, private val clock: WallClock) {
         append(JsonWire.string(line))
     }
 
-    /** Writes the running counts, when they moved since the last time. */
+    /** Writes the running counts, when they moved since they were last written. */
     public fun flush() {
         val now = counts.toMap()
         if (now == written) return
-        written = now
         val line = buildJsonObject {
             put("at", clock())
             put("event", "counts")
             put("counts", buildJsonObject { now.toSortedMap().forEach { (event, n) -> put(event, n) } })
         }
-        append(JsonWire.string(line))
+        if (append(JsonWire.string(line))) written = now
     }
 
-    private fun append(line: String) {
-        HandledFailures.recordResult(
-            Cancellables.runCatchingCancellable {
-                fresh()
-                JsonlSink.appendLine(file, line, HELPER_LOG_MAX_BYTES)
-            },
-            "helper_log.append",
-        )
+    /** Appends [line]; whether it was written. */
+    private fun append(line: String): Boolean {
+        val appended = Cancellables.runCatchingCancellable {
+            fresh()
+            JsonlSink.appendLine(file, line, HELPER_LOG_MAX_BYTES)
+        }
+        HandledFailures.recordResult(appended, "helper_log.append")
+        return appended.isSuccess
     }
 
     /** Makes helper.log owner-only before JsonlSink appends, which would make it, and remake it after each roll, at the

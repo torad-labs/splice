@@ -159,7 +159,8 @@ class HeadServerEndingsTest {
         assertTrue(COMPACT_WORDS in laterLine, "a later prompt asks Claude Code to compact: $laterLine")
         assertFalse(COMPACT_WORDS in firstLine, "a first message cannot be compacted, so none is asked: $firstLine")
         assertTrue("first message is too long" in firstLine, "the line says it is the first message: $firstLine")
-        assertEquals(errorOf(later)?.get("type"), errorOf(first)?.get("type"), "both end with the same type")
+        val types = listOf(first, later).map { errorOf(it)?.get("type")?.jsonPrimitive?.content }
+        assertEquals(List(2) { "invalid_request_error" }, types, "both end with the overflow's own type")
     }
 }
 

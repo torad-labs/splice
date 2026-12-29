@@ -74,11 +74,11 @@ internal class PerfRequestParser(
         val orderText = params["order"]
         val order =
             if (orderText == null) TurnsOrder.NEWEST else TurnsOrder.entries.firstOrNull { it.wire == orderText }
+        val usage = params["usage"]
+        val figures = AskedFigures(usage != "0", params["peak"] == "1", usage == "names")
         val window = rowsAsked(nText)?.let { n ->
-            filter?.takeIf { order != null }?.let {
-                val usage = params["usage"]
-                val figures = AskedFigures(usage != "0", params["peak"] == "1", usage == "names")
-                AskedWindow(since, AskedRows(n, order ?: TurnsOrder.NEWEST), it, zone, figures, tags = tags)
+            order?.let { asked ->
+                filter?.let { AskedWindow(since, AskedRows(n, asked), it, zone, figures, tags = tags) }
             }
         }
         return AskRead(window, refusal(nText, read, orderText, order).takeIf { window == null })

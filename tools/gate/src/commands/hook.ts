@@ -63,7 +63,7 @@ import { commitGate } from "./hook/pre-commit.ts";
 import { prePush } from "./hook/lane.ts";
 import { gitText } from "./hook/refs.ts";
 
-export { SHIM_BEGIN, SHIM_END, HOOK_VERBS, shimText, sharedGate, installShims } from "./hook/install.ts";
+export { SHIM_BEGIN, SHIM_END, HOOK_VERBS, LINTS_AT_PUSH, shimText, sharedGate, installShims } from "./hook/install.ts";
 export {
   type Finding, changedPaths, dirtyPaths, parseScan, scanMirror, commitLegsLeg, commitGate, preCommit,
 } from "./hook/pre-commit.ts";

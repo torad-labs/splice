@@ -65,7 +65,7 @@ internal class CodexIpcSocket(private val channel: SocketChannel) : AutoCloseabl
 
     private fun writeFully(buffer: ByteBuffer) {
         while (buffer.hasRemaining()) {
-            if (channel.write(buffer) < 0) throw EOFException("the Codex IPC connection closed while writing")
+            channel.write(buffer)
         }
     }
 

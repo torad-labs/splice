@@ -35,32 +35,33 @@ class PerfAlertStalenessTest {
                 .replace("\"min_coverage\":0.9", "\"min_coverage\":0")
             assertEquals("ok", takeReply(store.update(Json.parseToJsonElement(settings).jsonObject)).text("status"))
             val source = SinkSnapshots()
-            val query = PerfQueryService(source, clock = WallClock { source.now })
-            PerfAlertEngine(query, store, PerfAlertDelivery { false }).use { engine ->
-                val pending = sample(engine, source, 120_000)
-                assertEquals("pending", pending.text("state"))
-                assertEquals(30_000.0, pending.number("observed"))
-                assertEquals(2L, pending.long("sample_count"))
-                assertEquals(0.0, pending.obj("coverage").number("fraction"))
-                assertEquals(0.0, pending.obj("coverage").number("observed_ms"))
-                assertEquals("false", pending.obj("coverage").text("complete"))
-                assertEquals("current_sink_snapshot", pending.obj("coverage").text("temporal_basis"))
-                assertEquals(120_000L, pending.obj("coverage").long("sampled_at_ms"))
-                assertEquals("current_sink_snapshot", pending.text("window_basis"))
-                assertEquals(120_000L, pending.long("data_as_of_ms"))
-                assertEquals("null", pending["settled_until_ms"].toString())
-                assertEquals("firing", sample(engine, source, 130_000).text("state"))
-                source.secondSuccess = null
-                val missing = sample(engine, source, 140_000)
-                assertEquals("insufficient_data", missing.text("state"))
-                assertEquals("sink_freshness_unknown", missing.text("reason"))
-                assertEquals("true", missing.text("active"))
-                source.firstSuccess = 150_000
-                source.secondSuccess = 150_000
-                assertEquals("firing", sample(engine, source, 150_000).text("state"))
-                source.firstSuccess = 160_000
-                source.secondSuccess = 160_000
-                assertEquals("resolved", sample(engine, source, 160_000).text("state"))
+            PerfQueryService(source, clock = WallClock { source.now }).use { query ->
+                PerfAlertEngine(query, store, PerfAlertDelivery { false }).use { engine ->
+                    val pending = sample(engine, source, 120_000)
+                    assertEquals("pending", pending.text("state"))
+                    assertEquals(30_000.0, pending.number("observed"))
+                    assertEquals(2L, pending.long("sample_count"))
+                    assertEquals(0.0, pending.obj("coverage").number("fraction"))
+                    assertEquals(0.0, pending.obj("coverage").number("observed_ms"))
+                    assertEquals("false", pending.obj("coverage").text("complete"))
+                    assertEquals("current_sink_snapshot", pending.obj("coverage").text("temporal_basis"))
+                    assertEquals(120_000L, pending.obj("coverage").long("sampled_at_ms"))
+                    assertEquals("current_sink_snapshot", pending.text("window_basis"))
+                    assertEquals(120_000L, pending.long("data_as_of_ms"))
+                    assertEquals("null", pending["settled_until_ms"].toString())
+                    assertEquals("firing", sample(engine, source, 130_000).text("state"))
+                    source.secondSuccess = null
+                    val missing = sample(engine, source, 140_000)
+                    assertEquals("insufficient_data", missing.text("state"))
+                    assertEquals("sink_freshness_unknown", missing.text("reason"))
+                    assertEquals("true", missing.text("active"))
+                    source.firstSuccess = 150_000
+                    source.secondSuccess = 150_000
+                    assertEquals("firing", sample(engine, source, 150_000).text("state"))
+                    source.firstSuccess = 160_000
+                    source.secondSuccess = 160_000
+                    assertEquals("resolved", sample(engine, source, 160_000).text("state"))
+                }
             }
         }
     }

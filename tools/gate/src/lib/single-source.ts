@@ -36,25 +36,32 @@ export type MirrorDefinitionHit = Hit;
 export const MIRROR_DEFINITION_RULE = "kt-l2-single-mirror-definition";
 export const CANONICAL_MIRROR_FILE = "features/turns/src/main/kotlin/splice/head/Mirror.kt";
 
-function declarationsOf(repoRoot: string, ruleDoc: Node, utilDoc: Node): Hit[] {
+/** Every match of [rule] in [targets] under [cwd]. [purpose] names the scan when ast-grep does not judge. */
+function scanRule(repoRoot: string, rule: Node, cwd: string, targets: readonly string[], purpose: string): Hit[] {
   const dir = mkdtempSync(join(tmpdir(), "gate-single-source-"));
   try {
-    const file = join(dir, "declarations.yml");
-    const variant = { ...ruleDoc, rule: declarationsOnly(ruleDoc.rule), utils: { [UTIL]: utilDoc.rule } };
-    writeFileSync(file, Bun.YAML.stringify(variant, null, 2));
-    const proc = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--rule", file, "--json=compact", "."], {
-      cwd: repoRoot,
+    const file = join(dir, "rule.yml");
+    writeFileSync(file, Bun.YAML.stringify(rule, null, 2));
+    const proc = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--rule", file, "--json=compact", ...targets], {
+      cwd,
       stdout: "pipe",
       stderr: "pipe",
     });
-    if (proc.exitCode !== 0 && proc.exitCode !== 1) {
-      throw new Error(`gate: ast-grep could not rerun ${String(ruleDoc.id)} (exit ${proc.exitCode}): ${proc.stderr.toString().trim()}`);
-    }
-    const hits = JSON.parse(proc.stdout.toString() || "[]") as { file: string; range: { start: { line: number } }; text: string }[];
+    const unjudged = () => new Error(`gate: ast-grep could not ${purpose} (exit ${proc.exitCode}): ${proc.stderr.toString().trim()}`);
+    // It prints its match list even when nothing matched, and exits 1 only for a match.
+    const out = proc.stdout.toString().trim();
+    if ((proc.exitCode !== 0 && proc.exitCode !== 1) || out === "") throw unjudged();
+    const hits = JSON.parse(out) as { file: string; range: { start: { line: number } }; text: string }[];
+    if (proc.exitCode === 1 && hits.length === 0) throw unjudged();
     return hits.map((h) => ({ file: h.file, line: h.range.start.line + 1, text: h.text }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+function declarationsOf(repoRoot: string, ruleDoc: Node, utilDoc: Node): Hit[] {
+  const variant = { ...ruleDoc, rule: declarationsOnly(ruleDoc.rule), utils: { [UTIL]: utilDoc.rule } };
+  return scanRule(repoRoot, variant, repoRoot, ["."], `rerun ${String(ruleDoc.id)}`);
 }
 
 /** The single-mirror exception's candidates, from the same owner shape the ast-grep wall exempts. */
@@ -96,30 +103,10 @@ function scanMirrorDefinitions(
       inside: body.not.inside,
     },
   };
-  const dir = mkdtempSync(join(tmpdir(), "gate-mirror-definitions-"));
-  try {
-    const file = join(dir, "definitions.yml");
-    writeFileSync(file, Bun.YAML.stringify(declarationRule, null, 2));
-    const proc = Bun.spawnSync(
-      [astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--rule", file, "--json=compact", ...targets],
-      { cwd, stdout: "pipe", stderr: "pipe" },
-    );
-    if (proc.exitCode !== 0 && proc.exitCode !== 1) {
-      throw new Error(`gate: ast-grep could not verify ${MIRROR_DEFINITION_RULE} (exit ${proc.exitCode}): ${proc.stderr.toString().trim()}`);
-    }
-    const hits = JSON.parse(proc.stdout.toString() || "[]") as {
-      file: string;
-      range: { start: { line: number } };
-      text: string;
-    }[];
-    return hits.map((hit) => ({
-      file: hit.file.replace(/^\.\//, "").replaceAll("\\", "/"),
-      line: hit.range.start.line + 1,
-      text: hit.text,
-    }));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  return scanRule(repoRoot, declarationRule, cwd, targets, `verify ${MIRROR_DEFINITION_RULE}`).map((hit) => ({
+    ...hit,
+    file: hit.file.replace(/^\.\//, "").replaceAll("\\", "/"),
+  }));
 }
 
 /** One finding per guarded literal that more than one declaration spells, naming each declaration. */

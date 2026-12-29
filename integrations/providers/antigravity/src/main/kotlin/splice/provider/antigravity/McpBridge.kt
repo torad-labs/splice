@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.FormEncoding
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
@@ -41,7 +42,6 @@ internal class McpBridge(
     private val servers: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val wire = McpBridgeWire("Bearer $tokenHex".toByteArray(StandardCharsets.UTF_8), servers)
     private val pending = ConcurrentHashMap<String, PendingRpc>()
-    private val ignoredReplies: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val ids = AtomicLong(0)
     private val executor = Executors.newCachedThreadPool { run ->
         Executors.defaultThreadFactory().newThread(run).apply {
@@ -61,16 +61,18 @@ internal class McpBridge(
         servers.addAll(names)
     }
 
-    fun urlFor(name: String): String = "http://127.0.0.1:$port$MCP_WIRE_PREFIX$name"
+    /** Server [name]'s own address, whatever characters the name has. */
+    fun urlFor(name: String): String = "http://127.0.0.1:$port$MCP_WIRE_PREFIX${FormEncoding.percentEncode(name)}"
 
     fun authHeader(): String = "Bearer $tokenHex"
 
-    /** Routes Desktop's `control_response` to a waiting HTTP request if it belongs to this bridge. */
+    /** Takes Desktop's `control_response` when it answers a request of this bridge's, known by its id: the waiting HTTP
+     *  request gets it, and one nobody waits for (a notification's, or a late one) ends here. False for any other. */
     fun answered(response: JsonObject?): Boolean {
-        val id = JsonScalars.str(response, "request_id") ?: return false
-        val rpc = pending.remove(id)
-        if (rpc != null) rpc.future.complete(response ?: JsonObject(emptyMap()))
-        return rpc != null || ignoredReplies.remove(id)
+        val id = JsonScalars.str(response, "request_id")?.takeIf { it.startsWith(BRIDGE_ID_PREFIX) }
+        if (response == null || id == null) return false
+        pending.remove(id)?.future?.complete(response)
+        return true
     }
 
     override fun close() {
@@ -92,10 +94,9 @@ internal class McpBridge(
     }
 
     private fun relay(exchange: HttpExchange, serverName: String, msg: JsonObject) {
-        val requestId = "mcp-${ids.incrementAndGet()}"
+        val requestId = "$BRIDGE_ID_PREFIX${ids.incrementAndGet()}"
         val rpcId = msg["id"]
         if (rpcId == null || rpcId is JsonNull) {
-            ignoredReplies.add(requestId)
             out(wire.controlRequest(requestId, serverName, msg))
             wire.send(exchange, HttpStatus.ACCEPTED, "")
             return
@@ -103,12 +104,16 @@ internal class McpBridge(
         val isInit = JsonScalars.str(msg, "method") == "initialize"
         val rpc = PendingRpc(rpcId, CompletableFuture())
         pending[requestId] = rpc
-        out(wire.controlRequest(requestId, serverName, msg))
-        val reply = awaitReply(requestId, rpc)
+        val reply = try {
+            out(wire.controlRequest(requestId, serverName, msg))
+            awaitReply(rpc)
+        } finally {
+            pending.remove(requestId)
+        }
         val mcpResponse = reply?.takeIf { JsonScalars.str(it, "subtype") == "success" }
             ?.let { (it["response"] as? JsonObject)?.get("mcp_response") as? JsonObject }
         if (mcpResponse != null) {
-            if (isInit) onConnected.connected(serverName)
+            if (isInit && mcpResponse["result"] is JsonObject) onConnected.connected(serverName)
             wire.send(exchange, HttpStatus.OK, JsonWire.string(mcpResponse))
         } else {
             val errText = JsonScalars.str(reply, "error") ?: "MCP bridge request failed"
@@ -116,26 +121,22 @@ internal class McpBridge(
         }
     }
 
-    private fun awaitReply(requestId: String, rpc: PendingRpc): JsonObject? = try {
+    private fun awaitReply(rpc: PendingRpc): JsonObject? = try {
         rpc.future.get(BRIDGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
     } catch (failure: InterruptedException) {
         HandledFailures.record("antigravity.mcp_bridge.await_interrupted", failure)
-        pending.remove(requestId)
         null
     } catch (failure: ExecutionException) {
         HandledFailures.record("antigravity.mcp_bridge.await_execution", failure)
-        pending.remove(requestId)
         null
     } catch (failure: TimeoutException) {
         HandledFailures.record("antigravity.mcp_bridge.await_timeout", failure)
-        pending.remove(requestId)
         null
     } catch (failure: CancellationException) {
         HandledFailures.record(
             "antigravity.mcp_bridge.await_cancelled",
             IllegalStateException("MCP bridge RPC cancelled", failure),
         )
-        pending.remove(requestId)
         null
     }
 
@@ -144,6 +145,9 @@ internal class McpBridge(
 
 // why: 32 random bytes encode to a 64-hex-character bearer token for the loopback MCP bridge.
 private const val BRIDGE_TOKEN_BYTES = 32
+
+// why: only the bridge names its requests so, which tells Desktop's answers to them from its answers to agy's own.
+private const val BRIDGE_ID_PREFIX = "mcp-"
 
 // why: Desktop answers mcp_message requests in milliseconds; 60 seconds bounds a stalled client.
 private const val BRIDGE_TIMEOUT_SECONDS = 60L

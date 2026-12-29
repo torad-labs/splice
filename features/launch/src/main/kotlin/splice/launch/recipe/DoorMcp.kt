@@ -12,10 +12,6 @@ import splice.storage.io.PathProbe
 import java.nio.file.Path
 
 internal class DoorMcp(private val wrap: WrappedHead, private val plugins: LaunchPlugins) {
-    /** Claude Code's switches that leave out the servers of the person's own config. The hub stands in for those, so a
-     *  launch that asks for none of them gets none from the hub either. */
-    private val withoutOwnServers = listOf("--strict-mcp-config", "--bare", "--safe-mode")
-
     /** What [door]'s launch of [claude] says of its servers in front of [asked], the person's words. [cleared] are the
      *  variables the launch takes out of [caller]'s environment. */
     fun servers(
@@ -26,7 +22,7 @@ internal class DoorMcp(private val wrap: WrappedHead, private val plugins: Launc
         asked: List<String>,
     ): HubLaunchArgs {
         val root = door.env[CONFIG_DIR] ?: caller.inheritedConfigDir?.takeUnless { CONFIG_DIR in cleared }
-        val hub = if (ownServersLeftOut(asked)) HubLaunchArgs(emptyList()) else hosted(root, caller, claude)
+        val hub = if (OwnServersAsked().leftOut(asked)) HubLaunchArgs(emptyList()) else hosted(root, caller, claude)
         // The door runs no head, so a mode's every-head value decides.
         val own = plugins.ownMcp?.added(emptyList(), "", OWN_MCP_CALLER_DOOR, asked).orEmpty()
         return hub.copy(args = hub.args + own)
@@ -50,14 +46,19 @@ internal class DoorMcp(private val wrap: WrappedHead, private val plugins: Launc
         val carried = plugins.hubLaunch?.args(launch) ?: return HubLaunchArgs(emptyList())
         return carried.copy(args = carried.args.chunked(2) { (flag, value) -> "$flag=$value" })
     }
+}
 
-    private fun ownServersLeftOut(asked: List<String>): Boolean {
-        if (ClaudeArgv.options(asked).names.any(withoutOwnServers::contains)) return true
-        val at = asked.indexOfLast { it == SETTING_SOURCES || it.startsWith("$SETTING_SOURCES=") }
-        if (at < 0) return false
-        val word = asked[at]
-        val sources = if (word == SETTING_SOURCES) asked.getOrNull(at + 1).orEmpty() else word.substringAfter('=')
-        return "user" !in sources.split(',').map(String::trim)
+/** Whether a launch, a head's or the door's, takes the servers of the person's own config. */
+internal class OwnServersAsked {
+    /** Claude Code's switches that leave out the servers of the person's own config. The hub stands in for those, so a
+     *  launch that asks for none of them gets none from the hub either. */
+    private val without = listOf("--strict-mcp-config", "--bare", "--safe-mode")
+
+    fun leftOut(asked: List<String>): Boolean {
+        val options = ClaudeArgv.placed(asked)
+        if (options.any { it.name in without }) return true
+        val sources = options.lastOrNull { it.name == SETTING_SOURCES } ?: return false
+        return "user" !in sources.value.orEmpty().split(',').map(String::trim)
     }
 }
 

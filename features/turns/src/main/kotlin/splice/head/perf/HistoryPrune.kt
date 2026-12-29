@@ -152,8 +152,12 @@ internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)
         return stamp == null || stamp >= momentMs
     }
 
+    /** The record files in [dir], under HistoryDays' own rule for a folder: only one proven absent holds nothing. A
+     *  link, or a folder that cannot be looked up or listed, ends the sweep before it deletes anything, because the
+     *  count the person agreed to was not taken there. */
     private fun records(dir: Path): List<Path> {
-        if (!Files.exists(dir)) return emptyList()
+        if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        if (Files.isSymbolicLink(dir)) throw IOException("the turn-statistics directory is a symlink")
         return try {
             Files.newDirectoryStream(dir).use { entries ->
                 entries.filter { PerfFiles.isRecord(it.fileName.toString()) }.toList()

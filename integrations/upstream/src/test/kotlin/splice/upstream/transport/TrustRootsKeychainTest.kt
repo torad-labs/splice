@@ -101,8 +101,14 @@ class TrustRootsKeychainTest {
 
         assertEquals(0, process.waitFor(), Files.readString(errors))
         val approved = listOf(
-            Held.NO_SETTINGS, Held.ANY_PURPOSE, Held.TLS_ONLY, Held.TLS_RESULT_UNSAID, Held.TLS_AND_MAIL,
-            Held.ANY_HOST_AND_ONE_HOST, Held.ANY_HOST_AND_ONE_ADDRESS, Held.ANY_KEY_USE,
+            Held.NO_SETTINGS,
+            Held.ANY_PURPOSE,
+            Held.TLS_ONLY,
+            Held.TLS_RESULT_UNSAID,
+            Held.TLS_AND_MAIL,
+            Held.ANY_HOST_AND_ONE_HOST,
+            Held.ANY_HOST_AND_ONE_ADDRESS,
+            Held.ANY_KEY_USE,
         )
         assertEquals(approved.map { it.name }, trusted, Files.readString(errors))
     }

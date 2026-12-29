@@ -202,6 +202,4 @@ private const val NAME_MAX = 64
 
 private const val KEY_PREFIX_FIELD = "prefix"
 
-// The field every answer names a person in.
-// A person, as every server answer and query names one.
 internal const val PERSON = "person"

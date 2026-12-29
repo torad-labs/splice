@@ -56,7 +56,15 @@ internal class CodexCodeModeTurnBuilder(
         val session = sessionId?.takeIf(String::isNotBlank) ?: return built
         val available = availability ?: ResponsesDynamicToolChanges.availability(body.typed, policy)
         val resolved = unscripted.without(available)
-        if (!eligible(body, built, resolved) || !CodeModePreparedSurface.permitted(policy, resolved.currentCatalog)) {
+        val upstreamModel = built.meta.route.upstreamModel
+        // The backend's flag is read once, now: see [CodeModeOnlyModels].
+        val backendOnly = CodexCodeModeModels.eligible(
+            upstreamModel,
+            CodexCodeModeModels.normalize(codeModeOnly.ids()),
+        )
+        if (!eligible(body, built, resolved, backendOnly) ||
+            !CodeModePreparedSurface.permitted(policy, resolved.currentCatalog)
+        ) {
             return built
         }
         // A client whose own tool carries the bridge's tool name takes its tools directly too: the bridge cannot
@@ -67,13 +75,13 @@ internal class CodexCodeModeTurnBuilder(
         val loaded = CodeModeLoadedTools(body, resolved)
         val parked = results.blocks(body)
         val loads = scriptCalls.loads(body)
-        val toolPolicy = catalogs.policy(body, built, resolved, requestedMode(built.meta.route.upstreamModel))
+        val toolPolicy = catalogs.policy(body, built, resolved, requestedMode(backendOnly))
         val messages = CodeModeCatalogMessages(toolPolicy.modelMessages)
         val definitions = catalogs.definitions(body, built.requestBody, resolved)
         val turn = CodexCodeModeBridge.Turn(
             sessionId = session,
             conversationKey = built.meta.scope.conversationKey ?: AgentConversationKey.of("", body.agentId),
-            model = built.meta.route.upstreamModel,
+            model = upstreamModel,
             tools = resolved.currentCatalog.map { it.name }.toSet(),
             toolResults = toolResults(body, loaded),
             rendering = CodeModeResultRendering(
@@ -126,6 +134,7 @@ internal class CodexCodeModeTurnBuilder(
         body: AnthropicTurnBody,
         built: BuiltTurn,
         availability: ResponsesDynamicToolChanges.Availability,
+        backendOnly: Boolean,
     ): Boolean {
         val choice = body.typed.toolChoice
         val choiceAllowsBridge = choice == null || (choice.name == null && choice.type in setOf("auto", "any"))
@@ -133,21 +142,12 @@ internal class CodexCodeModeTurnBuilder(
         return availability.knownDefinitions.isNotEmpty() &&
             choiceAllowsBridge &&
             !ResponsesSchemaTool().forced(body.typed) &&
-            runsCodeMode(built.meta.route.upstreamModel) &&
+            (backendOnly || CodexCodeModeModels.eligible(built.meta.route.upstreamModel, operatorModels)) &&
             isLiteRequest(built.requestBody)
     }
 
-    /** The backend's flag is read now, each turn: see [CodeModeOnlyModels]. */
-    private fun runsCodeMode(upstreamModel: String): Boolean =
-        CodexCodeModeModels.eligible(upstreamModel, operatorModels) ||
-            CodexCodeModeModels.eligible(upstreamModel, CodexCodeModeModels.normalize(codeModeOnly.ids()))
-
-    private fun requestedMode(upstreamModel: String): CodeModeToolMode =
-        if (CodexCodeModeModels.eligible(upstreamModel, CodexCodeModeModels.normalize(codeModeOnly.ids()))) {
-            CodeModeToolMode.CODE_MODE_ONLY
-        } else {
-            CodeModeToolMode.CODE_MODE
-        }
+    private fun requestedMode(backendOnly: Boolean): CodeModeToolMode =
+        if (backendOnly) CodeModeToolMode.CODE_MODE_ONLY else CodeModeToolMode.CODE_MODE
 
     private fun isLiteRequest(request: JsonObject): Boolean {
         val input = request[FIELD_INPUT] as? JsonArray ?: return false

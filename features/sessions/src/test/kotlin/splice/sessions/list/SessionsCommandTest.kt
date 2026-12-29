@@ -130,6 +130,8 @@ class SessionsCommandTest {
     fun `the send line is the console's call on the shared fixtures`(@TempDir dir: Path) {
         val fixture = checkNotNull(javaClass.getResource("send-targets.json")) { "send-targets.json" }.readText()
         val cases = Json.parseToJsonElement(fixture).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
+        val (emitted, suppressed) = cases.partition { it["call"]?.jsonPrimitive?.contentOrNull != null }
+        assertTrue(emitted.isNotEmpty() && suppressed.isNotEmpty(), "the fixtures hold both kinds of case: $cases")
         cases.forEachIndexed { at, case ->
             val sessions = Files.createDirectories(dir.resolve("case-$at"))
             val registration = buildJsonObject {
@@ -193,7 +195,6 @@ class SessionsCommandTest {
     ) {
         val registered = Files.createDirectories(home.resolve(".claude").resolve("sessions"))
         val pid = ProcessHandle.current().pid()
-        val now = System.currentTimeMillis()
         Files.writeString(
             registered.resolve("$pid.json"),
             """{"pid":$pid,"name":"here","status":"busy","updatedAt":${System.currentTimeMillis()},""" +

@@ -37,7 +37,7 @@ internal class HolderLinkRecovery(
         loss::lost,
     )
     private val controls = HolderControlLinks(context.connections, context.relay.inbound, context.timers, context.clock)
-    private val generations = HolderGenerationReads(context.routes.attestations, context.timers, context.clock)
+    private val generations = HolderGenerationReads(context.routes.attest, context.timers, context.clock)
 
     var stopping: Boolean
         get() = loss.stopping
@@ -56,7 +56,7 @@ internal class HolderLinkRecovery(
     }
 
     fun reconnect(holder: Holder, generation: String): Boolean {
-        if (!handshakes.retained(holder, generation)) return false
+        if (!handshakes.proof.retained(holder, generation)) return false
         val existing = holder.link?.takeUnless { it.closed }
         return if (existing != null) {
             true
@@ -69,7 +69,7 @@ internal class HolderLinkRecovery(
                         holder.attestedGeneration = attested
                         controls.connect(holder, link) { handshakes.recovery.recover(holder, link) }
                     } else {
-                        handshakes.reset(holder, attested)
+                        holder.resetGeneration(attested)
                         context.routes.ownership.adopt(holder.socket, prior, attested)
                         holder.attestedGeneration = attested
                         persistence.changed()
@@ -94,7 +94,7 @@ internal class HolderLinkRecovery(
 
     fun knownInit(route: Route, then: (JsonObject?, String?) -> Unit) {
         val holder = route.socket?.let(known::get)
-        val retained = holder?.takeIf { handshakes.retained(it, route.generation) }?.init
+        val retained = holder?.takeIf { handshakes.proof.retained(it, route.generation) }?.init
         when {
             retained != null -> then(retained, null)
             holder?.recoveryUncertain == true -> then(null, "the retained holder initialization is unproven")
@@ -119,11 +119,11 @@ internal class HolderLinkRecovery(
     private fun live(route: Route, holder: Holder, then: (String?) -> Unit) {
         val expected = route.generation
         if (expected != null && expected != holder.generation) {
-            if (!handshakes.baseline(holder)) handshakes.reset(holder, expected)
+            if (!handshakes.proof.baseline(holder)) holder.resetGeneration(expected)
         }
         when {
             holder.recoveryUncertain -> then("the retained holder initialization is unproven")
-            holder.ready && handshakes.retained(holder, route.generation) -> then(null)
+            holder.ready && handshakes.proof.retained(holder, route.generation) -> then(null)
             holder.connecting -> holder.waiters += then
             else -> {
                 holder.waiters += then
@@ -137,16 +137,12 @@ internal class HolderLinkRecovery(
         val link = connections.connect(holder)
         when {
             link != null -> {
-                connected(route, holder, link)
+                bound(holder, link) { handshakes.recovery.attached(route, holder, link) }
                 link.claim()
             }
             startAllowed -> context.routes.start(route) { failure -> started(route, holder, failure) }
             else -> holder.settle("${route.server} did not start")
         }
-    }
-
-    private fun connected(route: Route, holder: Holder, link: HolderLink) {
-        bound(holder, link) { handshakes.recovery.attached(route, holder, link) }
     }
 
     private fun bound(holder: Holder, link: HolderLink, activated: () -> Unit) {
@@ -169,7 +165,7 @@ internal class HolderLinkRecovery(
         holder.reverseResponseRetryCancel = context.timers.at(context.clock.now() + REVERSE_RESPONSE_RETRY) {
             holder.cancelReverseResponseRetry()
             val currentGeneration = holder.generation == generation && holder.link?.closed == false
-            if (currentGeneration && handshakes.observed(holder)) {
+            if (currentGeneration && handshakes.proof.observed(holder)) {
                 holder.resumeReverseResponses?.invoke(generation)
             }
         }
@@ -184,7 +180,7 @@ internal class HolderLinkRecovery(
     }
 
     private fun fromHolder(holder: Holder, link: HolderLink, line: String) {
-        if (holder.link === link && handshakes.observed(holder)) {
+        if (holder.link === link && handshakes.proof.observed(holder)) {
             message(holder, link, line)
         } else if (holder.link === link) {
             holder.recoveryUncertain = true
@@ -194,13 +190,18 @@ internal class HolderLinkRecovery(
 
     private fun message(holder: Holder, link: HolderLink, line: String) {
         val msg = JsonText.objectOrNull(line) ?: return
-        val id = (msg[Rpc.ID] as? JsonPrimitive)?.contentOrNull
-        when {
-            id == null || id != holder.handshakeId -> context.relay.inbound.fromHolder(holder, msg)
-            Rpc.str(msg, Rpc.METHOD) != null -> context.relay.inbound.fromHolder(holder, msg)
-            Rpc.RESULT !in msg && "error" !in msg -> context.relay.inbound.fromHolder(holder, msg)
-            else -> handshakes.recovery.received(holder, link, msg)
+        if (answersHandshake(holder, msg)) {
+            handshakes.recovery.received(holder, link, msg)
+        } else {
+            context.relay.inbound.fromHolder(holder, msg)
         }
+    }
+
+    /** Whether [msg] answers the front's own initialize, rather than a request that happens to use the same id. */
+    private fun answersHandshake(holder: Holder, msg: JsonObject): Boolean {
+        val id = (msg[Rpc.ID] as? JsonPrimitive)?.contentOrNull ?: return false
+        if (id != holder.handshakeId || Rpc.str(msg, Rpc.METHOD) != null) return false
+        return Rpc.RESULT in msg || "error" in msg
     }
 }
 

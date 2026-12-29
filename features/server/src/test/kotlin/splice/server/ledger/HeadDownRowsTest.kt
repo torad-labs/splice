@@ -3,9 +3,7 @@
 // on either route, never the upstream's.
 package splice.server.ledger
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,7 +16,6 @@ import splice.server.OpenAiRig
 import splice.server.ScriptedBox
 import splice.server.relay.ChatServer
 import splice.server.relay.HeadUpstreams
-import java.nio.file.Files
 import java.nio.file.Path
 
 internal class HeadDownRowsTest {
@@ -31,13 +28,6 @@ internal class HeadDownRowsTest {
     fun stop() {
         opened?.close()
         box.stop()
-    }
-
-    /** Every row the ledger file holds, oldest first. */
-    private fun rows(): List<JsonObject> {
-        val file = state.resolve("server").resolve("ledger.jsonl")
-        if (!Files.exists(file)) return emptyList()
-        return Files.readAllLines(file).filter(String::isNotBlank).map { Json.parseToJsonElement(it).jsonObject }
     }
 
     private fun field(row: JsonObject, name: String): String = row.getValue(name).jsonPrimitive.content
@@ -55,10 +45,11 @@ internal class HeadDownRowsTest {
         assertEquals(503, chat.statusCode())
         assertTrue("not running" in chat.body(), chat.body())
 
-        rig.await("a row for each turn") { rows().size >= 2 }
-        val byRoute = rows().associateBy { field(it, "route") }
-        assertEquals(setOf(ROUTE_MESSAGES, ROUTE_CHAT), byRoute.keys)
-        for (row in byRoute.values) {
+        // Closing the server writes every row still waiting to be, so none can come after this reading.
+        rig.close()
+        val rows = ledgerFileRows(state)
+        assertEquals(listOf(ROUTE_CHAT, ROUTE_MESSAGES), rows.map { field(it, "route") }.sorted(), rows.toString())
+        for (row in rows) {
             assertEquals("splice_error", field(row, "outcome"), row.toString())
             assertEquals("500", field(row, "status"), row.toString())
             assertEquals("carol@example.com", field(row, "person"))

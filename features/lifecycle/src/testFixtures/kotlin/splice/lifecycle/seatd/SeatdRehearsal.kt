@@ -12,34 +12,6 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.zip.GZIPOutputStream
 
-private val REHEARSAL_SYMLINKS = listOf(
-    "seat",
-    "seatd-pipe",
-    "seatd-daemon",
-    "seatd-holder",
-    "seatd-attach",
-    "seatd-send",
-    "seatd-web",
-    "seatd-workflows",
-)
-
-private val REHEARSAL_LINUX_FILES = listOf(
-    "libseatd_screen.so",
-    "seatd.service",
-    "seatd-holder.service",
-    "seatd-web.service",
-    "seatd-agy-mirror.service",
-    "seatd-workflows.service",
-)
-
-private val REHEARSAL_DARWIN_FILES = listOf(
-    "libseatd_screen.dylib",
-    "ai.torad.seatd.plist",
-    "ai.torad.seatd-holder.plist",
-    "ai.torad.seatd-web.plist",
-    "ai.torad.seatd-workflows.plist",
-)
-
 /** Offline scratch release: synthetic full-bundle archive bytes and matching pin, not a production download. */
 public class SeatdRehearsal(private val env: EnvReader) {
     public fun installer(version: String = "0.1.0"): SeatdCompanion = fixture(version) { bytes -> { bytes } }
@@ -105,7 +77,7 @@ private fun buildBundleArchive(
         "LICENSE" to "MIT (rehearsal fixture)\n".toByteArray(),
         "THIRD_PARTY_NOTICES.md" to "# Fixture notices\n".toByteArray(),
     )
-    for (extra in if (linux) REHEARSAL_LINUX_FILES else REHEARSAL_DARWIN_FILES) {
+    for (extra in SeatdBundleFiles.beside(linux)) {
         files[extra] = "fixture $extra\n".toByteArray()
     }
     val bytes = ByteArrayOutputStream()
@@ -123,7 +95,7 @@ private fun buildBundleArchive(
             tar.write(content)
             tar.closeArchiveEntry()
         }
-        for (link in REHEARSAL_SYMLINKS) {
+        for (link in SeatdBundleFiles.links) {
             val entry = TarArchiveEntry("$prefix$link", TarConstants.LF_SYMLINK).apply {
                 linkName = "seatd"
                 setModTime(0L)

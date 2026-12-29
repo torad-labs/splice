@@ -16,10 +16,8 @@ package splice.head.turn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -45,17 +43,11 @@ import splice.core.model.TurnBill
 import splice.core.model.TurnPrice
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
-import splice.core.perf.TurnPerf
 import splice.core.perf.WsAttemptTiming
 import splice.core.turn.CacheWrite
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.UsageOrigin
-import splice.core.turn.WatchdogBudget
 import splice.core.turn.noRequestUsage
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
@@ -63,33 +55,17 @@ import splice.dialect.anthropic.PassthroughQuirks
 import splice.dialect.anthropic.PassthroughStreamTranslator
 import splice.dialect.anthropic.PassthroughTurnContext
 import splice.head.admission.LocalRefusal
-import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
 import splice.head.perf.PerfStats
-import splice.head.pipeline.TurnPipeline
 import splice.head.round.ObservedRoundPost
-import splice.head.round.RunnerSignals
-import splice.head.testVoice
 import splice.head.usage.EconomicsStore
-import splice.head.usage.OutputClamp
 import splice.head.usage.TurnSpend
 import splice.head.usage.UsageStore
-import splice.head.wire.ClientChannel
-import splice.head.wire.CollectingTerminal
-import splice.head.wire.ImmediateSseWriter
-import splice.head.wire.UsagePayloadBuilder
 import splice.storage.io.AsyncFileIo
-import splice.upstream.BuiltTurn
 import splice.upstream.RoundBody
 import splice.upstream.RoundInterceptor
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.LiveLimit
-import splice.upstream.retry.TurnWatchdog
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.time.Duration.Companion.seconds
 
 /** One stamp with an observable perf row; [tag] isolates each test's files. */
 private class UsageStampRig(tmp: Path, private val tag: String, economics: EconomicsStore? = null) {
@@ -99,49 +75,8 @@ private class UsageStampRig(tmp: Path, private val tag: String, economics: Econo
     val usageStore = UsageStore(tmp.resolve("u-$tag.json"), tmp.resolve("rl-$tag.json"))
     val stamp = TurnUsageStamp(usageStore)
 
-    suspend fun drive(interceptor: RoundInterceptor? = null): TurnDrive = TurnDrive(
-        inputs = TurnInputs(
-            built = BuiltTurn(
-                requestBody = buildJsonObject { },
-                meta = TurnMeta(
-                    compact = false,
-                    reasoning = TurnReasoning(
-                        showReasoning = ReasoningDisplay.TEXT,
-                        effort = "high",
-                        summary = "detailed",
-                        budgetTokens = null,
-                    ),
-                    route = TurnRoute(
-                        stream = false,
-                        originalModel = "claude-anthropic--sonnet-4-6",
-                        upstreamModel = "sonnet-4-6",
-                        clientMaxTokens = 100,
-                    ),
-                ),
-                extraHeaders = emptyMap(),
-                toolSearch = null,
-                roundInterceptor = interceptor,
-            ),
-            slot = TurnSlot(InflightGate(LiveLimit { 1 }).admittedSlot()) {},
-            t0 = 0,
-            perf = TurnPerf(),
-            trace = null,
-            voice = testVoice,
-        ),
-        emitter = CollectingTerminal("sonnet-4-6", UsagePayloadBuilder { buildJsonObject { } }, voice = testVoice),
-        watchdog = TurnWatchdog(WatchdogBudget(10.seconds, 10.seconds, 30.seconds)),
-        pipeline = TurnPipeline(
-            CompactStats(perfFile.resolveSibling("compact-$tag.jsonl")),
-            log = log,
-            clampOutput = OutputClamp { it },
-        ),
-        signals = RunnerSignals(),
-        channel = ClientChannel(
-            ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-            Mutex(),
-            AtomicBoolean(false),
-        ),
-    )
+    suspend fun drive(interceptor: RoundInterceptor? = null): TurnDrive =
+        sonnetDrive(perfFile.resolveSibling("compact-$tag.jsonl"), log, interceptor)
 }
 
 class NoRequestAccountingTest(@param:TempDir private val tmp: Path) {

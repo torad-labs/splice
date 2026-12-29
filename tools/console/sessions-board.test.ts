@@ -9,17 +9,12 @@
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
 import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
+import { board, row } from "./sessions-fixture.ts";
 
 const MIN = 60_000;
 let reads = 0;
 /** chart-mate waits on the person: only the need float's test turns it on */
 let waiting = false;
-const row = (id: string, name: string, over: Record<string, unknown> = {}) => ({
-  session_id: id, name, head: "acme", route: "head", availability: "live", status: "idle", cwd: `/work/harbor/${name}`,
-  last: { role: "assistant", tool: null, text: `${name} finished a step.`, ts: Date.now() - MIN },
-  updated_at: new Date(Date.now() - 2 * MIN).toISOString(), status_updated_at: Date.now() - 2 * MIN,
-  project: { id: "/work/harbor", name: "harbor", label: "harbor" }, ...over,
-});
 const gone = (id: string, name: string) => row(id, name, { availability: "gone", project: { id: "/work/dock", name: "dock", label: "dock" } });
 let ended = [gone("e-1", "oldie"), gone("e-2", "elder")];
 const mark = () => `mark-${ended.length}`;
@@ -157,7 +152,11 @@ test("the ended count holds through reads that leave gone rows out, and a sessio
   try {
     const ended0 = page.locator("#railR h2", { hasText: "Ended" });
     await expect(ended0).toHaveText("Ended · 2", { timeout: 10_000 });
-    await page.waitForTimeout(6_000); // a read that sends the mark back, answered with the live rows alone
+    // a read that sends the mark back, answered with the live rows alone; the next one goes out once the page has it
+    const answeredShort = () => page.waitForResponse(async (r) => new URL(r.url()).pathname === "/api/sessions" && (await r.json()).gone_held === true, { timeout: 15_000 });
+    const { sessions } = await (await answeredShort()).json() as { sessions: { availability: string }[] };
+    bunExpect(sessions.map((one) => one.availability)).toEqual(["live", "live", "live"]);
+    await answeredShort();
     await expect(ended0).toHaveText("Ended · 2");
     ended = [...ended, gone("e-3", "latest")];
     await expect(ended0).toHaveText("Ended · 3", { timeout: 10_000 });
@@ -180,8 +179,14 @@ test("a press made while the board redraws still opens the session it was made o
   const page = await open();
   try {
     await unfoldLoose(page);
-    for (let i = 0; i < 3; i++) await page.waitForTimeout(1_700);
-    await page.locator(".srow", { hasText: "solo-run" }).click();
+    const solo = page.locator(".srow", { hasText: "solo-run" });
+    const drawn = async () => Number(/read number (\d+)/.exec(await solo.innerText())?.[1]);
+    const before = await drawn();
+    const at = (await solo.boundingBox())!;
+    await page.mouse.move(at.x + 40, at.y + 20);
+    await page.mouse.down();
+    await expect.poll(drawn, { timeout: 15_000 }).toBeGreaterThan(before);
+    await page.mouse.up();
     await expect(page.locator("#conv")).toBeVisible();
     await expect(page.locator("#title")).toHaveText("solo-run");
   } finally {
@@ -311,21 +316,10 @@ test("active project and team columns can collapse and expand in place, persisti
       project: { id: "/work/reef", name: "reef", label: "reef" },
     }),
   ];
-  const prevEnded = ended;
-  const origHandler = s.url;
-  void origHandler;
-  const localStub = stub({
-    "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
-    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]]}]),
-    "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
-    "/api/sessions": () => ({ reading: true, sessions: savedExtra }),
-    "/api/teams": () => ({ teams: [] }),
-    "/api/sessions/history": { sessions: [] },
-  });
+  const localStub = board(() => savedExtra);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   try {
-    void prevEnded;
     await page.goto(`${localStub.url}/sessions.html`);
     const reef = column(page, "reef");
     await expect(reef).toBeVisible({ timeout: 10_000 });
@@ -387,14 +381,7 @@ test("project columns and badges carry deterministic accent colours, header chev
       project: { id: "/work/orbit", name: "orbit", label: "orbit" },
     }),
   ];
-  const localStub = stub({
-    "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
-    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]]}]),
-    "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
-    "/api/sessions": () => ({ reading: true, sessions: multiSessions }),
-    "/api/teams": () => ({ teams: [] }),
-    "/api/sessions/history": { sessions: [] },
-  });
+  const localStub = board(() => multiSessions);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   try {

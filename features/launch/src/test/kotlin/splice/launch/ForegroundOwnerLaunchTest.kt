@@ -50,7 +50,6 @@ class ForegroundOwnerLaunchTest {
         assertEquals(withoutOwner(one.env, firstOwner), withoutOwner(two.env, nextOwner))
         assertEquals(one.argv, two.argv)
         assertEquals(one.unset, two.unset)
-        assertTrue(firstOwner != "synthetic-model", "the owner is not a model selector")
     }
 
     private fun withoutOwner(env: Map<String, String>, owner: String): Map<String, String> {

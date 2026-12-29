@@ -19,21 +19,12 @@ class OpenRouterProfileTest {
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
-    fun `the emitted topology actually loads`(@TempDir dir: Path) {
-        val path = dir.resolve("splice.toml")
-        Files.writeString(path, DAEMON_BLOCK + AddProfiles().toml(profile, "openrouter"))
-        val topology = TopologyLoader.loadOrMaterialize(path)
-        assertTrue(topology.heads.isEmpty(), "splice add writes no head")
-        val provider = requireNotNull(topology.providers["openrouter"]) { "openrouter provider absent" }
-        assertTrue(provider.models.isEmpty(), "cloud profiles discover models from the API instead of hardcoding rows")
-        val catalog = provider.catalogFor(GatewayProviderRoute("openrouter", provider).selection)
-        assertTrue(catalog.models.isEmpty(), "no hardcoded models before live discovery runs")
-    }
+    fun `the emitted topology actually loads`(@TempDir dir: Path) = assertProfileLoads("openrouter", dir)
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `adding OpenRouter writes no hardcoded models and discovers models live from its API`() {
-        val topology = TopologyLoader.parse(DAEMON_BLOCK + AddProfiles().toml(profile, "openrouter"))
+        val topology = TopologyLoader.parse(daemonBlock + AddProfiles().toml(profile, "openrouter"))
         val provider = topology.providers.getValue("openrouter")
         val served = GatewayProviderRoute("openrouter", provider).selection
         val listed = DiscoveredModel(
@@ -53,14 +44,9 @@ class OpenRouterProfileTest {
     @Test
     fun `openrouter profile excludes batch and free noise without hardcoding models`(@TempDir dir: Path) {
         val path = dir.resolve("splice.toml")
-        Files.writeString(path, DAEMON_BLOCK + AddProfiles().toml(profile, "openrouter"))
+        Files.writeString(path, daemonBlock + AddProfiles().toml(profile, "openrouter"))
         val provider = TopologyLoader.loadOrMaterialize(path).providers.getValue("openrouter")
         assertTrue(provider.models.isEmpty())
         assertEquals(listOf("*:batch", "*:free"), provider.discovery.exclude)
     }
 }
-
-private val DAEMON_BLOCK = """
-    [daemon]
-    control_port = 3096
-""".trimIndent() + "\n"

@@ -20,12 +20,7 @@
  *  runs each module's applies()/run(), and applies the state machine: block stops the
  *  chain and emits; inject accumulates and emits at end; warn writes to stderr.
  *
- *  ONE STRUCTURAL DIFFERENCE FROM THE ORIGINAL, and it is forced rather than chosen:
- *  Python loaded each module in-process with importlib and the whole runner was
- *  synchronous. TypeScript's equivalent loader is dynamic `import()`, which is ASYNC,
- *  so dispatch() is async and the lifecycle entrypoints await it. That is the entire
- *  cost of the language change here — the loader, the state machine and the
- *  fail-closed flag are otherwise the same design.
+ *  dispatch() is async, because modules load through dynamic `import()`; the lifecycle entrypoints await it.
  *
  *  THE MODULE CONTRACT: a module exports `applies(data): boolean` and
  *  `run(data): HookResult | null`, and MAY export `FAIL_CLOSED = true` (crash blocks
@@ -274,8 +269,7 @@ async function runModule(
 
       const result = module.run(data);
       if (result === null || result === undefined) return null;
-      // The port of `isinstance(result, HookResult)`: a module returning a bare object is
-      // ignored rather than trusted.
+      // A module that returns anything else is ignored rather than trusted.
       if (!isHookResult(result)) return null;
       return result;
     } catch (exc) {

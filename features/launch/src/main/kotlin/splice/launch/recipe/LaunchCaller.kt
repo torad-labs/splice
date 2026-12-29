@@ -33,7 +33,7 @@ public data class LaunchCaller(
 /** The caller shell's explicit launch inputs; the daemon never reads the rest of its environment. */
 public data class LaunchCallerAmbient(
     val noProxy: List<String> = emptyList(),
-    val labels: List<String> = emptyList(),
+    val labels: List<LaunchLabel> = emptyList(),
     val modsOff: String? = null,
     val noHold: Boolean? = null,
     val choices: LaunchAnswers = LaunchAnswers(),

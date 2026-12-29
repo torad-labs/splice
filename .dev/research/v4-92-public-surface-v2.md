@@ -732,6 +732,7 @@ class PublicSurfaceReportTest(@param:TempDir private val workDir: Path) {
     fun `a source compiled alone writes what the whole module wrote`() {
         assertEquals(ExitCode.OK, compile(ALONE_SOURCES).exitCode)
         val whole = written()
+        Files.delete(reports.resolve("$STORE.json"))
         val alone = compile(mapOf(STORE to ALONE_SOURCES.getValue(STORE)), listOf(out), workDir.resolve("alone"))
         assertEquals(ExitCode.OK, alone.exitCode, alone.output)
         assertEquals(whole, written(), "Store.kt alone reads One from the classes the whole compile left")

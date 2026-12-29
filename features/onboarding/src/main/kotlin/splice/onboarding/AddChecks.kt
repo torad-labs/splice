@@ -12,7 +12,6 @@ import splice.accounts.status.CredentialPresence
 import splice.core.json.SpliceJson
 import splice.core.model.ListedRows
 import splice.core.model.ListedWindows
-import splice.core.model.ModelEntry
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
@@ -26,7 +25,6 @@ import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.oauth.StoredCredential
 import splice.topology.TopologyLoader
-import java.nio.file.Path
 
 private const val HTTP_OK = 200
 private const val LIVE_MAX_TOKENS = 8
@@ -77,60 +75,65 @@ internal class AddChecks(
     /** [model] at the window the endpoint serves, when nobody declared one and that is smaller. */
     private fun adopted(model: AddModel, known: ListedModels.Listed): AddModel {
         if (model.windowDeclared) return model
-        val served = known.ceiling(model.id) ?: known.window(model.id) ?: return model
+        val served = known.ceiling(model.id) ?: return model
         return if (served in 1L until model.contextWindow) model.copy(contextWindow = served) else model
     }
 
-    /** The models the endpoint lists, with the windows a local runtime reports for the rows [c] adds. */
-    private fun servedModels(c: AddCandidate, env: EnvReader): ListedModels {
-        val local = c.resolved.provider.authKind == API_KEY && !c.resolved.provider.requiresKey
+    /** What asking the endpoint for its models takes and gave: the [env] its key is read from, the list it answered, and
+     *  whether a runtime on this machine is asked about the rows too. */
+    private data class Asked(val env: EnvReader, val listed: ListedModels, val runtime: Boolean)
+
+    /** A runtime on this machine is asked whatever the profile, as boot asks it (ProviderConfig.isLocal). One that needs
+     *  no operator key is presented only the non-secret placeholder, never a real key the operator may have stored under
+     *  the same env name. */
+    private fun asked(c: AddCandidate, env: EnvReader): Asked {
+        val keyless = keyless(c)
         val keyEnv = c.provider.auth.effectiveApiKeyEnv(c.key)
-        val checkEnv = if (local) {
+        val checkEnv = if (keyless) {
             EnvReader { name -> if (name == keyEnv) RUNTIME_KEY_PLACEHOLDER else env(name) }
         } else {
             env
         }
-        val listed = listedModels(c.provider, c.key, checkEnv)
-        if (!local && !c.provider.isLocal) return listed
+        return Asked(checkEnv, listedModels(c.provider, c.key, checkEnv), keyless || c.provider.isLocal)
+    }
+
+    private fun keyless(c: AddCandidate): Boolean =
+        c.resolved.provider.authKind == API_KEY && !c.resolved.provider.requiresKey
+
+    /** The models the endpoint lists, with the windows a local runtime reports for the rows [c] adds. */
+    private fun servedModels(c: AddCandidate, env: EnvReader): ListedModels {
+        val asked = asked(c, env)
+        if (!asked.runtime) return asked.listed
         val undeclared = c.undeclaredWindowIds
         val probeRows = c.rows.associate { row ->
             val declared = c.provider.declaredWindowFor(row.id, c.provider.contextWindow)
             row.id to declared.takeIf { row.id !in undeclared }
         }
-        val runtime = localRows(c.provider, credentials.bearer(c.provider, c.key, checkEnv), probeRows)
-        return listed.withServed(runtime.windows)
+        val runtime = localRows(c.provider, credentials.bearer(c.provider, c.key, asked.env), probeRows)
+        return asked.listed.withServed(runtime.windows)
     }
 
     /** Every check an add runs before it writes, in the order they print; [live] adds the one turn.
      *  V4-220: one list for the CLI and the console, so neither can save past a check the other runs. */
     fun all(c: AddCandidate, live: Boolean, env: EnvReader): List<AddCheck> {
-        val local = c.resolved.provider.authKind == API_KEY && !c.resolved.provider.requiresKey
-        val keyEnv = c.provider.auth.effectiveApiKeyEnv(c.key)
-        // Local runtimes need no operator key. Checks present only the non-secret placeholder,
-        // never a real key the operator may have stored under the same env name.
-        val checkEnv = if (local) {
-            EnvReader { name -> if (name == keyEnv) RUNTIME_KEY_PLACEHOLDER else env(name) }
-        } else {
-            env
-        }
-        val listed = listedModels(c.provider, c.key, checkEnv)
-        // A runtime on this machine is asked whatever the profile, as boot asks it (ProviderConfig.isLocal).
-        val runtime = if (local || c.provider.isLocal) {
+        val asked = asked(c, env)
+        val listed = asked.listed
+        val runtime = if (asked.runtime) {
             // The provider's own context_window is served over every row, so it is the window the runtime must allow.
             val windows = c.rows.associate { it.id to c.provider.declaredWindowFor(it.id, c.provider.contextWindow) }
-            localRows(c.provider, credentials.bearer(c.provider, c.key, checkEnv), windows)
+            localRows(c.provider, credentials.bearer(c.provider, c.key, asked.env), windows)
         } else {
             LocalRowsAnswer()
         }
         val refused = runtime.refused.entries.joinToString("; ") { (id, why) -> "$id: $why" }
         return listOf(credential(c, env), reachable(c.provider.baseUrl)) + AddModelChecks.rows(
             c.resolved.policy.clientRoster,
-            modelsListed(c.models, listed, c.resolved.policy.listAuthoritative),
-            modelWindows(c.rows, listed.withServed(runtime.windows), runtime.unchecked),
+            AddModelChecks.listed(c.models, listed, c.resolved.policy.listAuthoritative),
+            AddModelChecks.windows(c.rows, listed.withServed(runtime.windows), runtime.unchecked),
         ) + listOfNotNull(
             refused.ifEmpty { null }?.let { AddCheck("local runtime", false, "the runtime refuses $it") },
             runtime.unchecked?.let { AddCheck("local runtime", true, "rows not checked: $it") },
-            if (live) AddModelChecks.liveCheck(this, c, listed, checkEnv) else null,
+            if (live) AddModelChecks.liveCheck(this, c, listed, asked.env) else null,
         )
     }
 
@@ -144,7 +147,7 @@ internal class AddChecks(
 
     /** A local runtime does not ask the operator for a key; save stores its non-secret placeholder. */
     fun credential(c: AddCandidate, env: EnvReader): AddCheck =
-        if (c.resolved.provider.authKind == API_KEY && !c.resolved.provider.requiresKey) {
+        if (keyless(c)) {
             AddCheck("credential", true, "local runtime needs no operator key")
         } else {
             credential(c.key, c.provider, env)
@@ -158,17 +161,13 @@ internal class AddChecks(
         if (kind == AuthKind.Client.wire) return AddCheck("credential", true, FORWARDED_LOGIN)
         val problem = when {
             !presence.configured(key, provider, env) -> "no credential for '$key' ($kind)"
-            AuthKindRegistry.isOAuth(kind) -> oauthPath(provider)?.let { credentialFile.problem(it, kind) }
+            AuthKindRegistry.isOAuth(kind) -> credentials.pathFor(provider)?.let { credentialFile.problem(it, kind) }
             else -> null
         }
         val oauth = AuthKindRegistry.isOAuth(kind)
         val usable = if (problem == null && oauth) "usable (unexpired or refreshable)" else "present"
         return AddCheck("credential", problem == null, problem ?: usable)
     }
-
-    /** [StoredCredential] owns where a kind keeps its file (2026-09-22), so this check and
-     *  `splice models`' bearer lookup cannot drift into two answers. */
-    private fun oauthPath(provider: ProviderConfig): Path? = credentials.pathFor(provider)
 
     /** Any HTTP answer counts — an unauthenticated 401 still proves the endpoint is there. V4-266: so
      *  the line says that, not the status, which beside a green tick read as a failure (a 403). */
@@ -240,16 +239,10 @@ internal class AddChecks(
         return ListedModels.Listed(ids, windows.toMap(), aliases.distinctBy { it.first }.toMap(), maxima.toMap())
     }
 
-    fun modelsListed(models: List<String>, listed: ListedModels, authoritative: Boolean = true): AddCheck =
-        AddModelChecks.listed(models, listed, authoritative)
-
-    fun modelWindows(models: List<ModelEntry>, listed: ListedModels, unchecked: String? = null): AddCheck =
-        AddModelChecks.windows(models, listed, unchecked)
-
     /** The console's direct check supports openai-chat with a splice-held key only.
      *  The CLI instead checks the installed command after saving, through AddPorts.liveTurn. */
     fun liveTurn(provider: ProviderConfig, key: String, model: String, env: EnvReader): AddCheck {
-        val bearer = apiKey(provider, key, env)
+        val bearer = credentials.apiKey(provider, key, env)
         if (provider.dialect != Dialect.OPENAI_CHAT || bearer == null) {
             val why = "no live turn is possible for ${provider.dialect} without a splice-held key"
             return AddCheck("live turn", false, why)
@@ -271,14 +264,10 @@ internal class AddChecks(
         }
         val sent = mapOf("Authorization" to "Bearer $bearer")
         val reply = http("POST", provider.baseUrl.trimEnd('/') + "/chat/completions", sent, body.toString())
-        val detail = reply?.let { "HTTP ${it.status} (${it.body.length} bytes)" } ?: "no answer from the endpoint"
+        val detail = reply?.let { "HTTP ${it.status} (${it.body.length} characters)" } ?: "no answer from the endpoint"
         val finding = reply?.let { AddFinding(AddCause.HTTP_STATUS, it.status) } ?: AddFinding(AddCause.NO_ANSWER)
         return AddCheck("live turn", reply?.status == HTTP_OK, detail, finding.takeIf { reply?.status != HTTP_OK })
     }
-
-    /** [StoredCredential] owns this too (2026-09-22), for the same reason [oauthPath] delegates. */
-    private fun apiKey(provider: ProviderConfig, key: String, env: EnvReader): String? =
-        credentials.apiKey(provider, key, env)
 }
 
 /** What the credential check says of a provider whose models run on the Claude logins splice may use. */

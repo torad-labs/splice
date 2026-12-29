@@ -25,18 +25,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.client.SESSION_HEADER
 import splice.core.failure.HeadVoice
 import splice.core.model.ModelCatalog
@@ -45,19 +40,20 @@ import splice.core.perf.OutcomeTag
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
+import splice.head.FixedLogin
 import splice.head.HeadServer
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
 import splice.head.headStores
+import splice.head.openAiProvider
 import splice.head.perf.PerfStats
-import splice.storage.io.AsyncFileIo
+import splice.head.perf.drainedPerfRows
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -70,12 +66,6 @@ private const val INTERNAL_ERROR = 500
 // why: the second request must be inside the gate's queue before the third arrives; there is no signal for that.
 private const val QUEUE_POLL_MS = 10L
 private const val QUEUE_WAIT_SECONDS = 15
-
-private object QuietAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok", "acct")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 private fun JsonObject.text(key: String): String? = this[key]?.jsonPrimitive?.content
 
@@ -98,21 +88,7 @@ private class FullGateHead(tmp: Path) {
     private val perfFile: Path = tmp.resolve("perf.jsonl")
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
     private val head = HeadServer(
-        provider = TestResponsesProvider(
-            tuning = ProviderTuning(
-                name = ProviderName(key = "openai", label = "openai"),
-                catalog = ModelCatalog(
-                    discoveryPrefix = "claude-openai--",
-                    models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                    defaultContextWindow = 272_000,
-                ),
-                pinnedModel = "gpt-5.6-sol",
-                auth = QuietAuth,
-                locations = ProviderLocations(baseUrl = "http://127.0.0.1:${upstream.address.port}"),
-                watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-            ),
-            reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
-        ),
+        provider = openAiProvider("http://127.0.0.1:${upstream.address.port}"),
         listenPort = 0,
         deps = headDeps(
             tmp = tmp,
@@ -146,16 +122,12 @@ private class FullGateHead(tmp: Path) {
     }
 
     /** The rows written so far. */
-    fun rows(): List<JsonObject> {
-        assertTrue(AsyncFileIo.drain())
-        return Files.readString(perfFile).lineSequence().filter { it.isNotBlank() }
-            .map { Json.parseToJsonElement(it).jsonObject }.toList()
-    }
+    fun rows(): List<JsonObject> = drainedPerfRows(perfFile)
 }
 
 class GateRefusalRowTest {
-    /** The first turn holds the only slot; the second meets a full gate. The row it leaves has the refusal's own
-     *  outcome and no model, since none was chosen before the body was read. */
+    /** The first turn holds the only slot and the second waits in the only queue place, so the third is refused. The
+     *  row it leaves has the refusal's own outcome and no model, since none was chosen before the body was read. */
     @Test
     fun `a request refused because the gate is full leaves a row of its own`(@TempDir tmp: Path) {
         runBlocking {
@@ -200,7 +172,7 @@ class GateRefusalRowTest {
                             defaultContextWindow = 1_000,
                         ),
                         pinnedModel = "m",
-                        auth = QuietAuth,
+                        auth = FixedLogin(),
                         locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
                         watchdog = WatchdogBudget(1.seconds, 1.seconds, 1.seconds),
                     ),

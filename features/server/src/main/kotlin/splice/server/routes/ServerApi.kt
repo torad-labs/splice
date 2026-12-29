@@ -27,6 +27,7 @@ import splice.server.profile.SIGNIN_SOURCE
 import splice.server.profile.ServerKey
 import splice.server.profile.ServerKeys
 import splice.server.profile.ServerPeople
+import splice.server.state.ServerStateWrite
 import java.time.Duration
 import java.time.Instant
 
@@ -100,10 +101,23 @@ public class KeyApi(
         return refusal ?: keepImport(asked, actor)
     }
 
+    /** Keeps [asked]'s key, with its person on the team it names: the team is set first, so an import that sets no
+     *  team keeps no key. One refused as held already, or by a worker that has retired, changes nothing. */
     private suspend fun keepImport(asked: KeyImport, actor: AuditActor): ServerAnswer {
-        val row = keys.importKey(asked)
-            ?: return ServerAnswer.Refused(HttpStatusCode.Conflict, "that key hash or prefix already exists")
-        asked.team?.let { team -> people?.set(row.person) { it.copy(team = team) } }
+        val held = ServerAnswer.Refused(HttpStatusCode.Conflict, "that key hash or prefix already exists")
+        val refused = when {
+            keys.retired -> ServerStateWrite.retired
+            keys.holds(asked) -> held
+            !teamSet(asked) -> ServerStateWrite.retired
+            else -> null
+        }
+        if (refused != null) return refused
+        val row = keys.importKey(asked) ?: return held
+        return imported(row, asked, actor)
+    }
+
+    /** Records that [row] was imported as [asked], and answers it. */
+    private suspend fun imported(row: ServerKey, asked: KeyImport, actor: AuditActor): ServerAnswer {
         audit?.record(
             actor,
             "key.import",
@@ -120,6 +134,12 @@ public class KeyApi(
             asked.team?.let { put("team", it) }
         }
         return ServerAnswer.Done(HttpStatusCode.Created, answer)
+    }
+
+    /** Puts [asked]'s person on the team it names, when it names one; false when this worker has retired. */
+    private suspend fun teamSet(asked: KeyImport): Boolean {
+        val team = asked.team ?: return true
+        return people == null || people.set(asked.person) { it.copy(team = team) } != null
     }
 
     /** [person]'s own key after their sign-in (F2): minted for [device] with the source `signin`, living [days],

@@ -9,8 +9,8 @@
 # each head owns a REAL projects tree and cross-head resume is an explicit COPY, never a shared tree.
 #
 # WHAT THIS RULE CATCHES. The vanilla config dir spelled as a STRING LITERAL — "./.claude" or
-# "~/.claude", bare or with a path suffix — anywhere in the head launch/materialization surface. That
-# is the shape a re-introduction takes: a head's projects (or any other generated item) resolved off
+# "~/.claude", bare or with a path suffix — in any production source. That is the
+# shape a re-introduction takes: a head's projects (or any other generated item) resolved off
 # a literal that names the operator's vanilla tree. `.claude.json` is deliberately NOT matched: it is
 # a different external contract (the state file, read for MCP inherit), not the config DIRECTORY, and
 # the suffix pattern requires `/` or end after the name.
@@ -34,12 +34,6 @@
 # under the head dir resolves outside it, and (b) nothing under the fake vanilla dir was created or
 # modified except the session registry. Same-checker-twice: the lint shape blocks the spelling at
 # write time, the test catches every route at run time.
-#
-# SCOPE. Deliberately the surface that POINTS a head's config dir somewhere (the launch package, the
-# launch recipe's argv assembly, the per-head CLAUDE_CONFIG_DIR producer) rather than every main
-# source that mentions the vanilla tree. Readers that legitimately open the vanilla tree exist
-# outside it (ControlPlane's pid-to-head SessionRegistry, the `splice sessions` listing, SessionProject's
-# defaults) and are not this wall's subject; narrowing is stated here so it is a decision, not a hole.
 id: kt-no-vanilla-config-dir
 language: kotlin
 severity: error
@@ -65,7 +59,7 @@ rule:
     - kind: string_literal
     - has:
         kind: string_content
-        regex: '^(?:~/)?\.claude(?:/.*)?$'
+        regex: '^(?:~/|\./)?\.claude(?:/.*)?$'
     - not:
         inside:
           matches: single-source-declaration

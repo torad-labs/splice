@@ -19,7 +19,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.ElapsedClock
-import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.MonoClock
 
@@ -364,32 +363,29 @@ internal class ResponsesWsSession(
      * The suffix beyond [previous] that must be sent, or null to bail.
      *
      * [frameAndEpoch] already verified the prefix. An assistant `message`, call or reasoning item
-     * is server-held only when the committed response proves the bytes the client rebuilt.
+     * is server-held only when the committed response proves the bytes the client rebuilt. The answer came before
+     * anything the client adds now, so its echo must come first: a client item placed ahead of it would reach the
+     * server behind it, in an order the client's history does not have.
      */
     private fun deltaOf(
         previous: List<String>,
         current: List<JsonObject>,
         evidence: WsServerEvidence,
     ): List<JsonObject>? {
-        val send = mutableListOf<JsonObject>()
-        val matchedCalls = mutableListOf<String>()
-        val matchedReasoning = mutableListOf<String>()
-        var matchedAssistant = 0
-        var verified = true
-        for (item in current.drop(previous.size)) {
-            val assistantText = WsAssistantText.of(item)
-            if (JsonScalars.str(item[WS_FIELD_TYPE]) in observedServerItems) {
-                // Neither a shared key nor a matching call id proves these response bytes.
-                verified = verified && evidence.verifies(item)
-                evidence.trackObserved(item, matchedCalls, matchedReasoning)
-            } else if (assistantText != null) {
-                // The first-prompt key identifies a scope, not which fork's assistant spoke.
-                verified = verified && evidence.assistantTexts.getOrNull(matchedAssistant++) == assistantText
-            } else {
-                verified = verified && WsSuffixDisposition.accept(item, send)
-            }
-        }
-        return send.takeIf { verified && evidence.completeEcho(matchedAssistant, matchedCalls, matchedReasoning) }
+        val suffix = current.drop(previous.size)
+        val echoed = suffix.takeWhile { WsSuffixDisposition.isServerItem(it) || WsAssistantText.of(it) != null }
+        val fresh = suffix.drop(echoed.size)
+        val (observed, spoken) = echoed.partition(WsSuffixDisposition::isServerItem)
+        val calls = mutableListOf<String>()
+        val reasoning = mutableListOf<String>()
+        observed.forEach { evidence.trackObserved(it, calls, reasoning) }
+        val sent = mutableListOf<JsonObject>()
+        // A server item behind a client one is accepted without being sent; the size check bails on it.
+        val clientNew = fresh.all { WsSuffixDisposition.accept(it, sent) } && sent.size == fresh.size
+        // Neither a shared key nor a matching call id proves the response's bytes, and the first-prompt key
+        // identifies a scope, not which fork's assistant spoke.
+        val verified = observed.all(evidence::verifies) && spoken.map(WsAssistantText::of) == evidence.assistantTexts
+        return fresh.takeIf { clientNew && verified && evidence.completeEcho(spoken.size, calls, reasoning) }
     }
 }
 
@@ -423,5 +419,4 @@ internal const val FIELD_INPUT = "input"
 private const val FIELD_GENERATE = "generate"
 internal const val WS_FIELD_TYPE = "type"
 internal const val FIELD_ROLE = "role"
-internal const val FIELD_CALL_ID = "call_id"
 internal const val MESSAGE = "message"

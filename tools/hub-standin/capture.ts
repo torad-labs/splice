@@ -4,14 +4,15 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
-import { Probe } from "./probe";
+import { failureCode, Probe } from "./probe";
 
 type Row = Record<string, unknown>;
 export type ReaderMode = "native-json" | "jvm-core";
 /** Only fixed messages authored by this fixture are safe to copy into qualification receipts. */
 export class CaptureFailure extends Error {}
 interface Identity { readonly callbackId: string; readonly rpcId: string; readonly tool: string; readonly arguments: Row; }
-export interface DelayedCapture { readonly identity: Identity; readonly request: Promise<boolean>; }
+/** `request` is how the original HTTP request ended: ANSWERED, or the transport code it failed with. */
+export interface DelayedCapture { readonly identity: Identity; readonly request: Promise<string>; }
 export interface CaptureProof { readonly phase: string; readonly callbackId: string; readonly outcome: string; readonly packetSha256: string; readonly nativeCarrier: "PASS"; readonly coreReader: "PASS" | "PENDING"; }
 export interface CaptureEnvironment {
   readonly state: string;
@@ -93,8 +94,8 @@ export class CaptureProbe {
   async beforeRecovery(): Promise<DelayedCapture> {
     const identity = this.identity("capture", { delayMs: 6_000 });
     const request = this.probe.post(this.packet(identity), undefined, 12_000).then(
-      () => true,
-      (err) => { recordHandledError("hub-standin.capture.before-recovery", err); return false; },
+      () => "ANSWERED",
+      (err) => { recordHandledError("hub-standin.capture.before-recovery", err); return failureCode(err); },
     );
     await until(async () => (await this.events()).some((event) => event.phase === "started" && this.matches(event, identity)), "The native peer did not start its recovery call");
     const front = row(JSON.parse(await readFile(join(this.environment.state, "mcp-hub", "front.json"), "utf8")));
@@ -113,7 +114,8 @@ export class CaptureProbe {
       try { await readFile(this.path(delayed.identity), "utf8"); return true; }
       catch (err) { if (isErrno(err, "ENOENT")) return false; throw err; }
     }, "The recovered front did not capture the peer's actual delayed reply");
-    invariant(!(await delayed.request), "The old HTTP connection unexpectedly survived an abrupt front kill");
+    // A connection that outlived the kill answers, or stalls to the request's own deadline (ETIMEDOUT).
+    invariant(await delayed.request === "ECONNRESET", "The old HTTP connection was not lost to the abrupt front kill");
     await this.verify(delayed.identity, packet, "outstanding callback after cold-front recovery");
     // This is the same initialized MCP session, without a fresh initialize or a synthetic receipt write.
     await this.prove("new callbacks after cold-front recovery");
@@ -205,7 +207,7 @@ export class CaptureProbe {
       child.stderr.resume();
       const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
       child.once("error", () => { clearTimeout(timer); reject(new Error("The core reader fixture could not start")); });
-      child.once("exit", (code) => { clearTimeout(timer); if (code !== 0) reject(new Error("The real candidate core reader fixture failed"));
+      child.once("close", (code) => { clearTimeout(timer); if (code !== 0) reject(new Error("The real candidate core reader fixture failed"));
         else { try { resolve(row(JSON.parse(output))); } catch (err) { reject(new Error("The real core reader returned no complete JSON receipt", { cause: err })); } } });
     });
   }

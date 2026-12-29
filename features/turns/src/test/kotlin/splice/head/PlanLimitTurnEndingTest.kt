@@ -31,9 +31,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.client.CLIENT_WALL_HEADER
 import splice.core.failure.FailureCause
 import splice.core.failure.Lift
@@ -41,17 +38,10 @@ import splice.core.failure.LiftSource
 import splice.core.failure.LimitWindow
 import splice.core.failure.VoiceFacts
 import splice.core.perf.PerfKeys
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.WatchdogBudget
 import splice.core.usage.PlanLimit
 import splice.core.util.LocalTimeText
-import splice.core.util.WallClock
-import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesReplies
 import splice.storage.io.AsyncFileIo
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.ProviderDeviation
 import splice.upstream.failure.Replies
@@ -62,15 +52,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId
-import kotlin.time.Duration.Companion.seconds
 
 private const val TOO_MANY_REQUESTS = 429
 private const val SIX_DAYS_S = 6L * 24 * 3_600
 
 // The weekly window's own length, as a provider that read it passes it: seconds (V4-444).
 private const val SEVEN_DAYS_S = 7L * 24 * 3_600
-private const val TRACE_DAY_EPOCH_MS = 1_789_725_600_000L
-private const val TRACE_FILE = "codex-2026-09-18.jsonl"
 private const val TOKYO = "Asia/Tokyo"
 
 // ChatGPT's live weekly-limit body (Sep 28), reset made relative.
@@ -83,12 +70,6 @@ private const val BURST_RETRY_AFTER_S = 90
 
 /** A client timeout too short to hold any limit, so a limit is handed to the client rather than held. */
 private const val SHORT_WALL_MS = 10_000L
-
-private class SpentPlanAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok", "acct")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 /** A body-reading provider's reader, as codex's is (CodexReplies, pinned in provider-codex): a usage_limit_reached body
  *  with a reset ahead names a 7-day window, spent until that reset. */
@@ -122,24 +103,10 @@ private class LimitedHead(tmp: Path, upstreamBody: String, retryAfterSeconds: In
     }
     val traceDir: Path = tmp.resolve("trace")
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private val trace = splice.head.syntheticTraceStore(
-        splice.storage.ActivityDays(traceDir, "codex", 7, WallClock { TRACE_DAY_EPOCH_MS }, ownerOnly = true),
-        "codex",
-        maxBodyChars = 4096,
-        now = WallClock { TRACE_DAY_EPOCH_MS },
-    )
+    private val trace = codexDayStore(traceDir)
     private val head = HeadServer(
-        provider = TestResponsesProvider(
-            tuning = ProviderTuning(
-                name = ProviderName(key = "codex", label = "claudex"),
-                catalog = solCatalog(),
-                pinnedModel = "gpt-5.6-sol",
-                auth = SpentPlanAuth(),
-                locations = ProviderLocations(baseUrl = "http://127.0.0.1:${upstream.address.port}"),
-                watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-                loginCommand = "claudex login",
-            ),
-            reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
+        provider = claudexProvider(
+            "http://127.0.0.1:${upstream.address.port}",
             replies = Replies(ResponsesReplies, SpentPlanBody),
         ),
         listenPort = 0,
@@ -173,7 +140,7 @@ private class LimitedHead(tmp: Path, upstreamBody: String, retryAfterSeconds: In
     /** The turn records the trace holds, oldest first. */
     fun endings(): List<JsonObject> {
         assertTrue(AsyncFileIo.drain())
-        return Files.readAllLines(traceDir.resolve(TRACE_FILE))
+        return Files.readAllLines(traceDir.resolve(CODEX_DAY_FILE))
             .map { Json.parseToJsonElement(it).jsonObject }
             .filter { "outcome" in it }
     }
@@ -207,9 +174,25 @@ private fun errorWords(body: String): String? {
     return error?.get("message")?.jsonPrimitive?.content
 }
 
-/** The line each turn's client read, in the order the turns ran. */
-private fun linesRead(bodies: List<String>): List<String> =
-    bodies.map { body -> requireNotNull(errorWords(body)) { "an ending told its client nothing: $body" } }
+/** Two turns one after the other: the line each one's client read, and the record each one's trace kept. */
+private data class TwoTurns(val said: List<String>, val endings: List<JsonObject>)
+
+/** Runs two turns on [head], one after the other, and closes it. Each trace must say the line its client read. */
+private suspend fun twoTurns(head: LimitedHead): TwoTurns {
+    head.start()
+    val (read, endings) = try {
+        listOf(head.turn().bodyAsText(), head.turn().bodyAsText()) to head.endings()
+    } finally {
+        head.close()
+    }
+    val said = read.map { body -> requireNotNull(errorWords(body)) { "an ending told its client nothing: $body" } }
+    assertEquals(
+        said.map { it.removePrefix("[splice] ") },
+        endings.map { it.sentence() },
+        "each turn's trace says the line its client read",
+    )
+    return TwoTurns(said, endings)
+}
 
 class PlanLimitTurnEndingTest {
 
@@ -218,24 +201,12 @@ class PlanLimitTurnEndingTest {
         @TempDir tmp: Path,
     ) = runBlocking {
         val reset = System.currentTimeMillis() / 1_000 + SIX_DAYS_S
-        val head = LimitedHead(tmp, usageLimitBody(reset))
-        head.start()
-        val (read, endings) = try {
-            listOf(head.turn().bodyAsText(), head.turn().bodyAsText()) to head.endings()
-        } finally {
-            head.close()
-        }
+        val (said, endings) = twoTurns(LimitedHead(tmp, usageLimitBody(reset)))
 
         assertEquals(2, endings.size, endings.toString())
         assertEquals(listOf("error:plan-limit", "error:plan-limit"), endings.map { it.outcome() })
-        val said = linesRead(read)
         val instant = LocalTimeText(ZoneId.of(TOKYO)).at(reset)
         said.forEach { line -> assertTrue(instant in line, "the reset $instant is named in the head's zone: $line") }
-        assertEquals(
-            said.map { it.removePrefix("[splice] ") },
-            endings.map { it.sentence() },
-            "each turn's trace says the line its client read",
-        )
         assertEquals(said[0], said[1], "the next turn names the same instant, in the same words")
         endings.forEach { ending ->
             assertEquals(reset, ending.resetCounted(), "the row counts when the window comes back: $ending")
@@ -252,23 +223,11 @@ class PlanLimitTurnEndingTest {
     fun `a burst 429 that names no reset ends rate-limited on every turn`(
         @TempDir tmp: Path,
     ) = runBlocking {
-        val head = LimitedHead(tmp, BURST_BODY, retryAfterSeconds = BURST_RETRY_AFTER_S)
         val sentAt = System.currentTimeMillis() / 1_000
-        head.start()
-        val (read, endings) = try {
-            listOf(head.turn().bodyAsText(), head.turn().bodyAsText()) to head.endings()
-        } finally {
-            head.close()
-        }
+        val endings = twoTurns(LimitedHead(tmp, BURST_BODY, retryAfterSeconds = BURST_RETRY_AFTER_S)).endings
         val finishedAt = System.currentTimeMillis() / 1_000
 
         assertEquals(listOf("error:rate-limited", "error:rate-limited"), endings.map { it.outcome() })
-        val said = linesRead(read)
-        assertEquals(
-            said.map { it.removePrefix("[splice] ") },
-            endings.map { it.sentence() },
-            "each turn's trace says the line its client read",
-        )
         endings.forEach { ending ->
             assertNull(ending.resetCounted(), "a burst with no reset counts none, so no surface can invent one")
             assertNull(ending.windowCounted(), "and no window either: a burst spends none")

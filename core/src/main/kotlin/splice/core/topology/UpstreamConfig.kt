@@ -56,7 +56,7 @@ internal object UpstreamRules {
 
     private fun isHttpHost(uri: URI): Boolean {
         val web = uri.scheme == "http" || uri.scheme == "https"
-        val reachable = uri.port == NO_PORT || uri.port in validPortRange
+        val reachable = uri.port == PORT_NOT_STATED || uri.port in validPortRange
         return web && reachable && !uri.host.isNullOrBlank()
     }
 
@@ -107,7 +107,7 @@ public class UpstreamChecks(
 }
 
 // What java.net.URI says of an address that names no port.
-private const val NO_PORT = -1
+private const val PORT_NOT_STATED = -1
 
 /** How often a pool asks each of its servers `/health` when its provider sets no `health_seconds`. */
 internal const val DEFAULT_HEALTH_SECONDS: Int = 5

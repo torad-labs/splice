@@ -5,7 +5,7 @@ package splice.setup.claude
 import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
 import splice.core.util.JsonScalars
-import splice.setup.desktop.DoorPicker
+import splice.setup.desktop.DoorListing
 import splice.setup.desktop.DoorSaid
 
 /** `splice claude` in words. */
@@ -25,7 +25,7 @@ internal class ClaudeSaid(private val out: TerminalOutput) : DoorSaid {
     }
 
     /** The gateway's models and the providers left out of it, or [none] with no model. */
-    private fun picker(state: JsonObject, none: String) = DoorPicker(out).lines(state, MODELS_LINE, none)
+    private fun picker(state: JsonObject, none: String) = DoorListing(out).lines(state, MODELS_LINE, none)
 
     private fun text(from: JsonObject, key: String): String = JsonScalars.str(from, key).orEmpty()
 }

@@ -39,7 +39,7 @@ internal class DesktopSaid(private val out: TerminalOutput) : DoorSaid {
     private fun ownDoor(state: JsonObject) {
         out.line("Door: ${JsonScalars.str(state, "door").orEmpty()}")
         out.line("Default model: ${JsonScalars.str(state, "default_model") ?: "none: no provider is in the door"}")
-        DoorPicker(out).lines(state, heading = "Models:", none = "Models: none")
+        DoorListing(out).lines(state, heading = "Models:", none = "Models: none")
         features(state)
         val last = state["last_turn"] as? JsonObject
         if (last == null) {

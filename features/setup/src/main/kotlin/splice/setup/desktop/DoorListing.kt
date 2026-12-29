@@ -6,7 +6,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.JsonScalars
 
 /** The door's models and the providers left out of it, as `splice desktop` and `splice claude` both list them. */
-internal class DoorPicker(private val out: TerminalOutput) {
+internal class DoorListing(private val out: TerminalOutput) {
     /** What [state] serves under [heading], or [none] with no model, and what is left out and why. */
     fun lines(state: JsonObject, heading: String, none: String) {
         val models = rows(state, "models")

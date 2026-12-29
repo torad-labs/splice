@@ -30,6 +30,12 @@ internal data class Project(
     val owner: NativeProcess,
 )
 
+/** A chat's file in Desktop's folders, the local id in its name and the chat's own folder beside it. */
+private data class ChatFile(val path: Path) {
+    val local = path.fileName.toString().removePrefix("local_").removeSuffix(".json")
+    val dir: Path = path.resolveSibling(local.take(PREFIX_LENGTH))
+}
+
 /** Linux Desktop Project chats across isolated (`claude-splice/Claude-3p`) and default (`Claude-3p`) profiles. */
 internal class Projects(
     private val home: Path = UserHome.dir(),
@@ -104,15 +110,15 @@ internal class Projects(
     }
 
     private fun match(profile: Path, file: Path, session: String, spaces: List<JsonObject>): Project? {
-        val local = file.fileName.toString().removePrefix("local_").removeSuffix(".json")
-        if (!uuid.matches(local)) return null
-        val dir = file.resolveSibling(local.take(PREFIX_LENGTH))
-        val records = dir.resolve(".claude/sessions")
+        val chat = ChatFile(file)
+        if (!uuid.matches(chat.local)) return null
+        val records = chat.dir.resolve(".claude/sessions")
         if (!Files.isDirectory(records, NOFOLLOW_LINKS) || records.toRealPath() != records) return null
         val owner = Files.newDirectoryStream(records, "*.json").use { files ->
-            files.mapNotNull { record -> safeOwner(profile, record, session, dir.resolve("host-cwd")) }.singleOrNull()
+            files.mapNotNull { record -> safeOwner(profile, record, session, chat.dir.resolve("host-cwd")) }
+                .singleOrNull()
         } ?: return null
-        return describe(file, session, spaces, owner)
+        return describe(chat, session, spaces, owner)
     }
 
     private fun safeOwner(profile: Path, record: Path, session: String, cwd: Path): NativeProcess? = try {
@@ -128,12 +134,11 @@ internal class Projects(
         null
     }
 
-    private fun describe(file: Path, session: String, spaces: List<JsonObject>, owner: NativeProcess): Project? {
-        val local = file.fileName.toString().removePrefix("local_").removeSuffix(".json")
-        val dir = file.resolveSibling(local.take(PREFIX_LENGTH))
-        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null
-        val chat = Fields.read(file)
-        val matches = Fields.text(chat, "sessionId") == "local_$local" && Fields.text(chat, "cliSessionId") == session
+    private fun describe(file: ChatFile, session: String, spaces: List<JsonObject>, owner: NativeProcess): Project? {
+        if (!Files.isRegularFile(file.path, NOFOLLOW_LINKS)) return null
+        val chat = Fields.read(file.path)
+        val matches =
+            Fields.text(chat, "sessionId") == "local_${file.local}" && Fields.text(chat, "cliSessionId") == session
         if (!matches) return null
         if (chat["isArchived"] != JsonPrimitive(false) || chat["hostLoopMode"] != JsonPrimitive(true)) {
             return null
@@ -142,9 +147,10 @@ internal class Projects(
         val label = listOfNotNull(Fields.text(space, "name"), Fields.text(chat, "title"))
             .joinToString("-").lowercase().replace(Regex("[^a-z0-9]+"), "-").take(LABEL_LENGTH).trim('-')
         // A retitle preserves the inbox. Moving a chat to another project must not carry its mail across.
-        val key = "$file:${chat["spaceId"]}"
+        val key = "${file.path}:${chat["spaceId"]}"
         val suffix = UUID.nameUUIDFromBytes(key.toByteArray()).toString().replace("-", "").take(SUFFIX_LENGTH)
-        return Project("dp-$suffix", "project-$label-${local.take(PREFIX_LENGTH)}", dir.resolve("host-cwd"), owner)
+        val name = "project-$label-${file.local.take(PREFIX_LENGTH)}"
+        return Project("dp-$suffix", name, file.dir.resolve("host-cwd"), owner)
     }
 
     private fun owner(profile: Path, record: Path, session: String, cwd: Path): NativeProcess? {

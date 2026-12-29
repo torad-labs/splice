@@ -16,7 +16,7 @@ Three operations run Codex's crates in ways the fixture groups below do not:
 
 Fixture groups:
 
-- `direct-input.jsonl`: 116 complete-result comparisons for prefixes, catalog_wait and tool_search_arguments.
+- `direct-input.jsonl`: 133 complete-result comparisons for prefixes, catalog_wait and tool_search_arguments.
 - `metadata-input.jsonl` and `metadata-projections.json`: 20 actual typed model cases, compared at explicit metadata fields in parser and cache output. Jobs compare actual present fields, identities and model counts. Missing optional descendants receive no field-coverage claim. Two wider frontend/legacy-instruction differences are recorded separately and receive no CodeMode-conformance claim.
 - `typed-input.jsonl`: 43 actual typed-source inputs used by `paired-jobs.jsonl`'s 55 concrete candidate observations. Jobs contain reference selectors, not saved expected values.
 - `source-only-input.jsonl`: 51 remaining malformed or independent protocol observations. These receive no candidate runtime PASS.

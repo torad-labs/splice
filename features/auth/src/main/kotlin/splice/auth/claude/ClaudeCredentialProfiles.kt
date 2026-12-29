@@ -229,20 +229,9 @@ public class ClaudeIdentityRefresh(
             (result as? ClaudeProfileResult.Verified)?.account ?: profiles.read(key)
         }
         next.invokeOnCompletion { active.remove(key, next) }
-        val existing = active.putIfAbsent(key, next)
-        return when {
-            existing != null -> {
-                next.cancel()
-                existing
-            }
-            recheck && remembered(key) -> {
-                next.cancel()
-                CompletableDeferred(profiles.read(key))
-            }
-            else -> {
-                next.start()
-                next
-            }
-        }
+        // Decided before the read is there for another caller to wait on, so none ever waits on one cancelled here.
+        val running = active.compute(key) { _, held -> held ?: next.takeUnless { recheck && remembered(key) } }
+        if (running === next) next.start() else next.cancel()
+        return running ?: CompletableDeferred(profiles.read(key))
     }
 }

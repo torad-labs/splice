@@ -2,6 +2,11 @@
 # isolate each tick with `Cancellables.runCatchingBestEffort` (or an explicit `try` block) so one
 # transient or unexpected RuntimeException cannot silently kill the background job for the rest
 # of the daemon's lifetime.
+#
+# The isolation covers the WHOLE tick: a `try` needs a `catch` (a `finally` alone lets the failure
+# out), and work beside the isolated statement is as exposed as work with none. A `forEach` may isolate
+# each item instead, when nothing else runs in its lambda. The one statement allowed beside the isolated
+# ones is an `if` on a plain flag that ends the loop.
 id: kt-watch-loop-must-isolate-ticks
 language: kotlin
 severity: error
@@ -26,12 +31,80 @@ rule:
               stopBy: end
               kind: call_expression
               regex: 'awaitTick\s*\('
-    - not:
-        any:
-          - has:
-              stopBy: end
-              kind: try_expression
-          - has:
-              stopBy: end
-              kind: call_expression
-              regex: '\brunCatchingBestEffort\b'
+    # Reported unless the body has an isolated statement and every statement in it is allowed.
+    - any:
+        - not:
+            has:
+              kind: control_structure_body
+              any:
+                - has: {matches: isolated-step}
+                - has: {kind: statements, has: {matches: isolated-step}}
+        - has:
+            kind: control_structure_body
+            any:
+              - has: {matches: unprotected}
+              - has: {kind: statements, has: {matches: unprotected}}
+utils:
+  handled-try:
+    kind: try_expression
+    has: {kind: catch_block}
+  isolated:
+    any:
+      - matches: handled-try
+      - all:
+          - any:
+              - kind: property_declaration
+              - kind: assignment
+          - has: {matches: handled-try}
+      # The statement starts with the wrapped call. What follows it in the chain reads its Result.
+      - regex: '^(?:(?:val\s+)?\w+\s*=\s*)?(?:Cancellables\s*\.\s*)?runCatchingBestEffort\b'
+  # `heads.forEach { head -> <isolated> }`: each item is isolated, and nothing else runs in the lambda.
+  isolated-each:
+    kind: call_expression
+    regex: '^\w+\.forEach\s*\{'
+    has:
+      kind: call_suffix
+      has:
+        kind: annotated_lambda
+        has:
+          kind: lambda_literal
+          has:
+            kind: statements
+            all:
+              - has: {matches: isolated}
+              - not: {has: {not: {any: [{matches: isolated}, {matches: trivia}]}}}
+  isolated-step:
+    any:
+      - matches: isolated
+      - matches: isolated-each
+  trivia:
+    any:
+      - regex: '^[{};]$'
+      - kind: line_comment
+      - kind: multiline_comment
+  # `if (expired) { ...; return }`: the loop ends here on purpose, so no later tick is lost.
+  ends-loop:
+    kind: if_expression
+    all:
+      - has: {nthChild: 1, regex: '^!?\w+$'}
+      - has:
+          kind: control_structure_body
+          any:
+            - has: {kind: jump_expression, regex: '^(return|break)'}
+            - has:
+                kind: statements
+                has:
+                  kind: jump_expression
+                  regex: '^(return|break)'
+                  nthChild: {position: 1, reverse: true}
+      - not:
+          has:
+            kind: control_structure_body
+            nthChild: {position: 2, ofRule: {kind: control_structure_body}}
+  unprotected:
+    not:
+      any:
+        - matches: isolated-step
+        - matches: ends-loop
+        - matches: trivia
+        - kind: statements

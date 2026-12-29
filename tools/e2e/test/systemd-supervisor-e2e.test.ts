@@ -280,8 +280,9 @@ cmp "$SHARED/previous-launch" "$HOME/old-shim/claude-splice"
 if cmp -s "$SHARE/splice-launch" "$HOME/old-shim/claude-splice"; then fail "installed launcher is the old one"; fi
 cmp "$SHARE/splice.jar" "$SHARED/splice.jar"
 listeners=$LISTENERS
-upstream() { grep -c '^POST /chat/' "$OUT/mocks-requests.log" || true; }
-turns=$(upstream)
+# grep fails when the log cannot be read and when it holds none: the remembered turns above must be in it.
+upstream() { grep -c '^POST /chat/' "$OUT/mocks-requests.log"; }
+turns=$(upstream) || fail "the remembered turns are not in the upstream's log"
 if "$HOME/old-shim/claude-splice" --model "$MODEL" --resume "$SID" -p "SCENARIO:recall" \
     >"$OUT/mixed.out" 2>"$OUT/mixed.err"; then
   fail "old launcher served a turn from the candidate's daemon"
@@ -356,6 +357,11 @@ owns "$pid" 3095 "$before"
 
 scenario("systemd.uninstall", "user override survives reinstall; uninstall retires managed units and listeners", String.raw`
 boot "$LATEST_URL" "$A" "$FP_A"
+# How many listeners a port has. A table that cannot be read fails here, and is not a closed port.
+listening() {
+  awk -v p=":$(printf '%04X' "$1")$" '$4=="0A" && $2 ~ p {n++} END {print n+0}' /proc/net/tcp /proc/net/tcp6
+}
+for port in 3096 3104 3105; do test "$(listening "$port")" = 1; done
 frag=$(systemctl --user show -p FragmentPath --value splice.service)
 test "$frag" = "$UNITS/splice.service"
 if grep -rE '@ADDRESS@|@NAME@' "$UNITS"; then fail "unrendered socket unit"; fi
@@ -373,7 +379,8 @@ for unit in splice.service $SOCKETS; do
   test ! -e "$UNITS/$unit"
 done
 for port in 3096 3104 3105; do
-  test -z "$(listener "$port")" || fail "port $port still listening"
+  count=$(listening "$port") || fail "cannot read who listens on port $port"
+  test "$count" = 0 || fail "port $port still listening"
 done
 `);
 

@@ -6,6 +6,7 @@ package splice.control.mcp
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
@@ -13,7 +14,7 @@ import splice.core.wire.HttpStatus
 import kotlin.time.Duration
 
 // why: the version a client asks for in initialize; the child answers with the one it speaks, and later requests of
-// this probe name that one, as a real client's do.
+// this probe name none.
 private const val ASK_PROTOCOL = "2025-11-25"
 private const val KIND_TIMEOUT = "timeout"
 private const val KIND_SPAWN = "spawn"
@@ -52,39 +53,38 @@ public class McpProbe internal constructor(
 
     public suspend fun test(name: String): McpTestResult {
         val begin = clock.millis()
-        return run(name, begin, running(name)?.alive != true)
-    }
-
-    private suspend fun run(name: String, begin: Long, fresh: Boolean): McpTestResult {
         val notShared = status.unsharedReason(name)
-        if (notShared != null) return failed(begin, fresh, "not shared: $notShared", KIND_UNSHARED)
-        val opened = host.post(name, null, request(1, "initialize", initializeParams()))
+        if (notShared != null) return failed(name, begin, "not shared: $notShared", KIND_UNSHARED)
+        val opened = host.post(name, null, request(1L, "initialize", initializeParams()))
         val session = opened.sessionId
         if (opened.status != HttpStatus.OK || session == null) {
-            return failed(begin, fresh, wordsOf(opened), kindOf(opened, KIND_SPAWN))
+            return failed(name, begin, wordsOf(opened), kindOf(opened, KIND_SPAWN))
         }
         return try {
-            host.post(name, session, notification("notifications/initialized"))
-            list(name, session, begin, fresh)
+            host.post(name, session, codec.encode(codec.notification("notifications/initialized")))
+            list(name, session, begin)
         } finally {
             host.endSession(name, session)
         }
     }
 
-    private suspend fun list(name: String, session: String, begin: Long, fresh: Boolean): McpTestResult {
+    private suspend fun list(name: String, session: String, begin: Long): McpTestResult {
         val listed = withTimeoutOrNull(listBound) {
-            host.post(name, session, request(2, "tools/list", buildJsonObject { }))
-        } ?: return failed(begin, fresh, "no tool list within ${listBound.inWholeSeconds} s", KIND_TIMEOUT)
+            host.post(name, session, request(2L, "tools/list", buildJsonObject { }))
+        } ?: return failed(name, begin, "no tool list within ${listBound.inWholeSeconds} s", KIND_TIMEOUT)
         val tools = (codec.parse(listed.body.orEmpty())?.get("result") as? JsonObject)?.get("tools") as? JsonArray
         return if (listed.status == HttpStatus.OK && tools != null) {
-            McpTestResult(true, fresh, clock.millis() - begin, tools.size, null)
+            McpTestResult(true, started(name, begin), clock.millis() - begin, tools.size, null)
         } else {
-            failed(begin, fresh, wordsOf(listed), kindOf(listed, KIND_OTHER))
+            failed(name, begin, wordsOf(listed), kindOf(listed, KIND_OTHER))
         }
     }
 
-    private fun failed(begin: Long, fresh: Boolean, error: String, kind: String) =
-        McpTestResult(false, fresh, clock.millis() - begin, null, error, kind)
+    /** Whether the server's process was launched since [begin], even one that then failed its handshake. */
+    private fun started(name: String, begin: Long): Boolean = running(name)?.startedAt?.let { it >= begin } == true
+
+    private fun failed(name: String, begin: Long, error: String, kind: String) =
+        McpTestResult(false, started(name, begin), clock.millis() - begin, null, error, kind)
 
     /** `timeout` when the host gave up waiting (its own code), otherwise [otherwise]. */
     private fun kindOf(reply: McpReply, otherwise: String): String =
@@ -113,15 +113,6 @@ public class McpProbe internal constructor(
         )
     }
 
-    private fun request(id: Int, method: String, params: JsonObject): String = buildJsonObject {
-        put("jsonrpc", "2.0")
-        put("id", id)
-        put("method", method)
-        put("params", params)
-    }.toString()
-
-    private fun notification(method: String): String = buildJsonObject {
-        put("jsonrpc", "2.0")
-        put("method", method)
-    }.toString()
+    private fun request(id: Long, method: String, params: JsonObject): String =
+        codec.encode(codec.request(JsonPrimitive(id), method, params))
 }

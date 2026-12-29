@@ -86,10 +86,10 @@ class UpgradeDaemonRestartTest {
     @Test
     fun `a compaction in flight is waited for before the unit restarts when --wait is requested`(@TempDir home: Path) {
         val jar = home.resolve("splice.jar")
-        reads = ArrayDeque(listOf(compaction, compaction))
+        reads = ArrayDeque(listOf(compaction, compaction, InflightRead.Count(0)))
         val actual = daemon(jar).restart(jar, RestartTarget(VERSION), now = false, waitAll = true)
         assertEquals(DaemonRestarted.Serving, actual)
-        assertEquals(0, unreadAtRestart, "the unit restarted while a compaction was in flight: $lines")
+        assertEquals(0, unreadAtRestart, "the unit restarted before a look found nothing in flight: $lines")
         assertTrue(lines.any { it.contains("waiting for 1 compaction (claudex") }, "$lines")
     }
 

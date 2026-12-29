@@ -18,6 +18,7 @@ import splice.sessions.peer.codex.CodexNames
 import splice.sessions.peer.codex.CodexRequest
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.store.CodexAttach
+import splice.sessions.peer.store.CodexPeers
 import splice.sessions.peer.store.PeerRefusal
 import splice.sessions.peerhost.codex.CodexAppServers
 import splice.upstream.codemode.ProcessDispatchers
@@ -29,6 +30,7 @@ private const val ATTACH_SHAPE =
 public class PeerCodexRoutes(private val parts: PeerParts) {
     private val jsonBody = JsonBody()
     private val names = CodexNames()
+    private val rules = CodexPeers()
     private val servers = CodexAppServers(ProcessDispatchers().io())
 
     /** POST /api/peers/codex. */
@@ -38,6 +40,7 @@ public class PeerCodexRoutes(private val parts: PeerParts) {
 
     private suspend fun attached(body: JsonObject?): PeerAnswer {
         val request = request(body) ?: return PeerReplies.refuse(HttpStatusCode.BadRequest, ATTACH_SHAPE)
+        rules.malformed(request)?.let { why -> return PeerReplies.refuse(HttpStatusCode.BadRequest, why) }
         // The home's app-server must hold the thread now: one that listens nowhere, or that has not loaded it, could
         // never pass the thread a message, and its helper would end at once (Oct 30, 2026).
         servers.unreachable(request.binding)?.let { why ->
@@ -77,9 +80,8 @@ public class PeerCodexRoutes(private val parts: PeerParts) {
 
     /** The request in [body], or null when a field is missing or an owner is given but not whole. */
     private fun request(body: JsonObject?): CodexRequest? {
-        val owner = body?.get("owner") as? JsonObject
-        val process = owner?.let(::process)
-        val ownerWhole = owner == null || process != null
+        val process = (body?.get("owner") as? JsonObject)?.let(::process)
+        val ownerWhole = body?.containsKey("owner") != true || process != null
         val thread = PeerReplies.string(body, "thread")?.let(names::thread)
         val home = PeerReplies.string(body, "home")
         val peerName = PeerReplies.string(body, "peerName")

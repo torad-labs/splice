@@ -98,6 +98,12 @@ class LaunchRecipeArgsTest {
         val own = state.resolve("own-mcp-door.json").toString()
         val started = listOf("--mcp-config=$PEER", SKIP, "--settings", MARK, "--mcp-config=$own", "-n", "probe")
         assertEquals(listOf(SKIP, "-n", "probe"), LaunchRecipeArgs.callerArgs(started, state, wrapped = true))
+        // the same words as a prompt, or as another option's value, are the person's text
+        for (text in listOf(listOf("--", "--mcp-config=$PEER"), listOf("--system-prompt", "--mcp-config=$PEER"))) {
+            assertEquals(listOf(SKIP) + text, LaunchRecipeArgs.callerArgs(listOf(SKIP) + text, state, wrapped = true))
+        }
+        val prompt = listOf("--", "--mcp-config", own)
+        assertEquals(prompt, LaunchRecipeArgs.callerArgs(prompt, state, wrapped = true))
     }
 
     @Test

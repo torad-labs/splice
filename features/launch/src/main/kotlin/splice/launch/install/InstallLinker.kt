@@ -152,7 +152,7 @@ internal class InstallLinker(
 
     private fun shimRefusal(launchShim: Path): String? {
         val failure = Cancellables.runCatchingCancellable { Files.getLastModifiedTime(launchShim) }
-            .exceptionOrNull() ?: return null
+            .exceptionOrNull() ?: return unrunnable(launchShim)
         val noSuch = failure is java.nio.file.NoSuchFileException
         val entryPresent = Files.exists(launchShim, NOFOLLOW_LINKS)
         return when {
@@ -163,6 +163,11 @@ internal class InstallLinker(
                     "fix access to it and its parents, not reinstall"
         }
     }
+
+    /** A folder, or a file nobody may run, at the shim's path would leave every command linked to it dead. */
+    private fun unrunnable(launchShim: Path): String? =
+        "launch shim at $launchShim is not a program that can run; install.sh lays it afresh"
+            .takeUnless { Files.isRegularFile(launchShim) && Files.isExecutable(launchShim) }
 }
 
 /** What an install did. A refusal is a sentence splice composed from paths, command names and head keys, so the CLI

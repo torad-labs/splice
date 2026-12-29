@@ -5,6 +5,7 @@
 // by the control plane (statusline, /api/usage).
 package splice.head.usage
 
+import splice.core.usage.QuotaAccount
 import splice.core.usage.QuotaFull
 import splice.core.usage.QuotaHeaderRead
 import splice.core.usage.QuotaHeaders
@@ -76,40 +77,47 @@ public class QuotaTracker(
 
     public fun snapshot(): QuotaSnapshot? = latest.get()
 
-    /** Latest wins. Persisted at once: a snapshot arrives at most once per round or per poll. A provider's answer
-     *  that it has no usage for the account ([QuotaSnapshot.answeredEmpty]) replaces the older reading rather than
-     *  leaving it drawn as current, and keeps its time so a page can say the provider sends none (Oct 10, 2026). */
+    /** The newest reading wins, by the time it was read ([QuotaSnapshot.updatedAt]) and not by the order it got here:
+     *  the usage poll and a turn's headers arrive on different threads, and a poll that read the provider before a
+     *  turn did must not replace the turn's reading. Persisted at once: a snapshot arrives at most once per round or
+     *  per poll. A provider's answer that it has no usage for the account ([QuotaSnapshot.answeredEmpty]) replaces
+     *  the older reading rather than leaving it drawn as current, and keeps its time so a page can say the provider
+     *  sends none (Oct 10, 2026). */
     public fun record(reading: QuotaSnapshot) {
-        val before = latest.get()
-        when {
-            reading.answeredEmpty -> keep(QuotaSnapshot(updatedAt = reading.updatedAt))
-            reading.isEmpty -> return
-            else -> keep(reading.keepingModelsOf(latest.get()))
-        }
-        // A reading turns allowed when the one before it named a spent window, or there was none to name one.
-        val now = clock()
-        val wasFull = before?.currentAt(now) == null || before.fullAt(now) != null
-        val nowAllowed = !reading.isEmpty && reading.currentAt(now) != null && reading.fullAt(now) == null
-        if (wasFull && nowAllowed) {
+        if (reading.isEmpty && !reading.answeredEmpty) return
+        // Named before the lock: the login's own code answers this, and a slow answer must hold no other reading.
+        val named = accounts?.current()
+        val turnedAllowed = writes.withLock { keep(reading, named) } ?: return
+        if (turnedAllowed) {
             allowedListeners.forEach(Runnable::run)
         }
         recordedListener.get()?.run()
     }
 
-    private fun keep(snapshot: QuotaSnapshot) {
+    /** Under [writes], so memory, the files and the history always hold the same reading. Null for a reading older
+     *  than the one held, which changes nothing; otherwise whether [reading] turned the head allowed. */
+    private fun keep(reading: QuotaSnapshot, named: Pair<QuotaAccount, Path>?): Boolean? {
+        val before = latest.get()
+        if (before != null && before.updatedAt > reading.updatedAt) return null
+        val snapshot =
+            if (reading.answeredEmpty) QuotaSnapshot(updatedAt = reading.updatedAt) else reading.keepingModelsOf(before)
         latest.set(snapshot)
-        val named = accounts?.current()
-        val text = codec.encode(snapshot, named?.first)
-        val targets = listOfNotNull(file, named?.second)
-        writes.withLock {
-            if (!retired.get()) {
-                targets.forEach { target ->
-                    Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(target, text) }
-                        .onFailure { log("[quota] $target write FAILED (${SafeFailureText.render(it)})\n") }
-                }
-                history?.kept(snapshot, text)
+        if (!retired.get()) {
+            val text = codec.encode(snapshot, named?.first)
+            listOfNotNull(file, named?.second).forEach { target ->
+                Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(target, text) }
+                    .onFailure { log("[quota] $target write FAILED (${SafeFailureText.render(it)})\n") }
             }
+            history?.kept(snapshot, text)
         }
+        return turnsAllowed(before, reading)
+    }
+
+    /** A reading turns allowed when the one before it named a spent window, or there was none to name one. */
+    private fun turnsAllowed(before: QuotaSnapshot?, reading: QuotaSnapshot): Boolean {
+        val now = clock()
+        val wasFull = before?.currentAt(now) == null || before.fullAt(now) != null
+        return wasFull && !reading.isEmpty && reading.currentAt(now) != null && reading.fullAt(now) == null
     }
 
     /** This head's history under [login]'s name, for a login that joins the head while it runs. */

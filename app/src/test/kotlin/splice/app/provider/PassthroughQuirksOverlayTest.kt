@@ -91,17 +91,16 @@ class PassthroughQuirksOverlayTest {
         )
     }
 
+    private val capped = PassthroughQuirks(
+        providerTag = "muse",
+        request = PassthroughRequestQuirks(toolNameCap = 64),
+    )
+
     // V4-110: tool_name_cap overlays like every other passthrough quirk — absent keeps the head's
     // base (muse's built-in 64; 0 = no cap for a neutral head), declared wins in both directions.
     @Test
     fun `tool_name_cap absent keeps the base profile`() {
-        val muse = PassthroughQuirks(
-            providerTag = "muse",
-            request = PassthroughRequestQuirks(
-                toolNameCap = 64,
-            ),
-        )
-        assertEquals(64, assembly.passthroughQuirks(provider(QuirksConfig()), muse).request.toolNameCap)
+        assertEquals(64, assembly.passthroughQuirks(provider(QuirksConfig()), capped).request.toolNameCap)
 
         val neutral = PassthroughQuirks(providerTag = "claude-splice")
         assertEquals(0, assembly.passthroughQuirks(provider(QuirksConfig()), neutral).request.toolNameCap)
@@ -109,15 +108,9 @@ class PassthroughQuirksOverlayTest {
 
     @Test
     fun `tool_name_cap declared wins over the base in both directions`() {
-        val muse = PassthroughQuirks(
-            providerTag = "muse",
-            request = PassthroughRequestQuirks(
-                toolNameCap = 64,
-            ),
-        )
         assertEquals(
             128,
-            assembly.passthroughQuirks(provider(QuirksConfig(toolNameCap = 128)), muse).request.toolNameCap,
+            assembly.passthroughQuirks(provider(QuirksConfig(toolNameCap = 128)), capped).request.toolNameCap,
             "declared 128 must win over muse's base 64",
         )
 

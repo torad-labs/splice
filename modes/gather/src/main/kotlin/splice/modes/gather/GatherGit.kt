@@ -22,6 +22,9 @@ private const val SHORT_SHA_LEN = 12
 /** why: 8 KiB caps git ref and HEAD file reads against corrupt or adversarial files. */
 private const val MAX_REF_BYTES = 8_192
 
+/** why: 256 KiB of packed-refs holds a few thousand refs, and stops a file that is one endless line. */
+private const val MAX_PACKED_REFS_BYTES = 262_144
+
 /** why: git status --porcelain=v1 lines begin with two status columns plus one space before the path. */
 private const val PORCELAIN_PREFIX_LEN = 3
 
@@ -50,7 +53,7 @@ internal data class GitSummary(
 internal class GatherGit(private val policy: GatherPolicy, private val program: String = "git") {
     fun inspect(root: Path): GitSummary? {
         val gitDir = resolveGitDir(root) ?: return null
-        val headText = readSmall(gitDir.resolve("HEAD"))?.trim() ?: return null
+        val headText = readSmall(gitDir, "HEAD")?.trim() ?: return null
         val branch = if (headText.startsWith(REF_PREFIX)) {
             headText.removePrefix(REF_PREFIX).trim().removePrefix(HEADS_PREFIX)
         } else {
@@ -64,7 +67,7 @@ internal class GatherGit(private val policy: GatherPolicy, private val program: 
         return when {
             Files.isDirectory(dotGit) -> policy.confinedPath(root, dotGit)
             Files.isRegularFile(dotGit) -> {
-                val line = readSmall(dotGit)?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+                val line = readSmall(root, ".git")?.lineSequence()?.firstOrNull()?.trim().orEmpty()
                 val raw = if (line.startsWith(GITDIR_PREFIX)) line.removePrefix(GITDIR_PREFIX).trim() else ""
                 raw.takeIf(String::isNotEmpty)?.let { resolveExistingDir(root, it) }
             }
@@ -76,10 +79,10 @@ internal class GatherGit(private val policy: GatherPolicy, private val program: 
         if (!headText.startsWith(REF_PREFIX)) return shortHex(headText)
         val refPath = headText.removePrefix(REF_PREFIX).trim()
         if (refPath.contains("..")) return null
-        val commonText = readSmall(gitDir.resolve("commondir"))?.trim()?.takeIf(String::isNotEmpty)
+        val commonText = readSmall(gitDir, "commondir")?.trim()?.takeIf(String::isNotEmpty)
         val commonDir = commonText?.let { resolveExistingDir(gitDir, it) }
-        val direct = readSmall(gitDir.resolve(refPath))?.trim()?.let(::shortHex)
-        val common = commonDir?.let { readSmall(it.resolve(refPath))?.trim()?.let(::shortHex) }
+        val direct = readSmall(gitDir, refPath)?.trim()?.let(::shortHex)
+        val common = commonDir?.let { readSmall(it, refPath)?.trim()?.let(::shortHex) }
         return direct ?: common ?: packedRef(commonDir ?: gitDir, refPath)
     }
 
@@ -97,31 +100,15 @@ internal class GatherGit(private val policy: GatherPolicy, private val program: 
         null
     }
 
-    private fun packedRef(dir: Path, refPath: String): String? {
-        val packed = dir.resolve("packed-refs")
-        if (!Files.isRegularFile(packed)) return null
-        return try {
-            Files.newBufferedReader(packed).use { reader -> scanPackedRefs(reader, refPath) }
-        } catch (failure: IOException) {
-            HandledFailures.record("modes.gather.git.readPackedRefs", failure)
-            null
-        }
-    }
-
-    private fun scanPackedRefs(reader: java.io.BufferedReader, refPath: String): String? {
-        var line = reader.readLine()
-        var count = 0
-        var matched: String? = null
-        while (line != null && matched == null) {
-            if (++count > MAX_FILES_VISITED) break
-            if (!line.startsWith("#") && !line.startsWith("^")) {
-                val parts = line.trim().split(' ', limit = 2)
-                if (parts.size == 2 && parts[1] == refPath) matched = shortHex(parts[0])
-            }
-            line = reader.readLine()
-        }
-        return matched
-    }
+    /** The commit packed-refs gives [refPath]. A line the read stopped inside is not whole, so it is left out. */
+    private fun packedRef(dir: Path, refPath: String): String? =
+        readSmall(dir, "packed-refs", MAX_PACKED_REFS_BYTES)
+            ?.substringBeforeLast('\n', "")
+            ?.lineSequence()
+            ?.filterNot { it.startsWith("#") || it.startsWith("^") }
+            ?.map { it.trim().split(' ', limit = 2) }
+            ?.firstOrNull { it.size == 2 && it[1] == refPath }
+            ?.let { shortHex(it[0]) }
 
     private fun dirtySummary(root: Path): String? {
         val process = try {
@@ -144,14 +131,14 @@ internal class GatherGit(private val policy: GatherPolicy, private val program: 
             HandledFailures.record("modes.gather.git.startStatusSecurity", failure)
             null
         } ?: return null
-        return statusLines(process)?.let(::summarizePorcelain)
+        return statusSummary(process)
     }
 
-    /** The status git printed, or null when git fails or is still running after [GIT_STATUS_TIMEOUT_MS]. */
-    private fun statusLines(process: Process): List<String>? {
-        val status = FutureTask<List<String>?> {
-            val lines = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readLines() }
-            lines.takeIf { process.waitFor() == 0 }
+    /** The status git printed, summed up, or null when git fails or still runs after [GIT_STATUS_TIMEOUT_MS]. */
+    private fun statusSummary(process: Process): String? {
+        val status = FutureTask<String?> {
+            val summary = process.inputStream.bufferedReader(Charsets.UTF_8).useLines(::summarizePorcelain)
+            summary.takeIf { process.waitFor() == 0 }
         }
         Thread.ofVirtual().start(status)
         return try {
@@ -170,15 +157,20 @@ internal class GatherGit(private val policy: GatherPolicy, private val program: 
         }
     }
 
-    private fun summarizePorcelain(lines: List<String>): String {
-        val visible = lines.filter { line ->
-            val path = line.drop(PORCELAIN_PREFIX_LEN).trim()
-            val fileName = path.substringAfterLast('/')
-            line.length >= PORCELAIN_PREFIX_LEN && !policy.isSensitiveName(fileName)
+    /** Counts [lines] as they come, so a status of any length is never held whole. */
+    private fun summarizePorcelain(lines: Sequence<String>): String {
+        var untracked = 0
+        var changed = 0
+        for (line in lines) {
+            val fileName = line.drop(PORCELAIN_PREFIX_LEN).trim().substringAfterLast('/')
+            val visible = line.length >= PORCELAIN_PREFIX_LEN && !policy.isSensitiveName(fileName)
+            when {
+                !visible -> Unit
+                line.startsWith("??") -> untracked++
+                else -> changed++
+            }
         }
-        if (visible.isEmpty()) return "clean"
-        val untracked = visible.count { it.startsWith("??") }
-        val changed = visible.size - untracked
+        if (changed + untracked == 0) return "clean"
         val parts = buildList {
             if (changed > 0) add("$changed changed")
             if (untracked > 0) add("$untracked untracked")
@@ -186,14 +178,18 @@ internal class GatherGit(private val policy: GatherPolicy, private val program: 
         return "dirty (${parts.joinToString(", ")})"
     }
 
-    private fun readSmall(path: Path): String? = try {
+    private fun readSmall(dir: Path, file: String, maxBytes: Int = MAX_REF_BYTES): String? = try {
+        val path = dir.resolve(file)
         if (Files.isRegularFile(path)) {
-            Files.newInputStream(path).use { it.readNBytes(MAX_REF_BYTES).decodeToString() }
+            Files.newInputStream(path).use { it.readNBytes(maxBytes).decodeToString() }
         } else {
             null
         }
     } catch (failure: IOException) {
         HandledFailures.record("modes.gather.git.readSmallIo", failure)
+        null
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("modes.gather.git.readSmallPath", failure)
         null
     } catch (failure: SecurityException) {
         HandledFailures.record("modes.gather.git.readSmallSecurity", failure)

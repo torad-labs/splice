@@ -13,7 +13,6 @@ import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServedTarget
 import splice.auth.WiredAccounts
-import splice.core.auth.ClientAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.topology.DialectWires
@@ -23,7 +22,6 @@ import splice.desktop.ProviderLogin
 import splice.head.GatewayTurn
 import splice.head.ProviderHealth
 import splice.usage.quota.HeadUsageSource
-import splice.usage.sources.UsageStoreSource
 
 internal class ServedProviderRoute(
     override val key: String,
@@ -60,8 +58,7 @@ internal class ServedProviderRoute(
 
     override val reasoningEffort: Boolean? get() = ctx.providerCfg.quirks.reasoningEffort
 
-    override val usage: HeadUsageSource =
-        UsageStoreSource(route.books.stores.usageStore, route.books.stores.quota, route.books.quota.pollers)
+    override val usage: HeadUsageSource get() = route.sources.usage
 
     override val books: GatewayBooks = GatewayBooks(
         provider = key,
@@ -75,7 +72,7 @@ internal class ServedProviderRoute(
         accounts = route.accounts,
     )
 
-    override val forwardsClientAuth: Boolean get() = route.wired.auth is ClientAuthProvider
+    override val forwardsClientAuth: Boolean get() = route.prepared.forwardClientAuth
 
     override val usesLogin: Boolean
         get() = logins.usesLogin(forwardsClientAuth, ctx.providerCfg.auth.kind)

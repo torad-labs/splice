@@ -60,12 +60,12 @@ internal class BootCanary(
         return try {
             launch(topology, scratch, headPorts)
         } finally {
-            scratch.delete()
+            deleteRoot(scratch.root)
         }
     }
 
     private fun prepare(root: Path, port: Int): CanaryScratch? = try {
-        CanaryScratch(root, port)
+        CanaryScratch(root, port).also(CanaryScratch::create)
     } catch (failure: IOException) {
         HandledFailures.record("cli.boot_canary.scratch", failure)
         deleteRoot(root)

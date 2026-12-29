@@ -1,5 +1,5 @@
 // NEW: Oct 16, 2026 — the console pilot's five rows (ConsolePilot): the CLI's order, and the open page's ask, answer,
-// focus and leave. All five take the management key, which both the CLI and the console already carry.
+// focus and leave. Each is guarded: the CLI brings the management key, the console a key of its own.
 package splice.app.control.mount
 
 import io.ktor.server.request.receiveText

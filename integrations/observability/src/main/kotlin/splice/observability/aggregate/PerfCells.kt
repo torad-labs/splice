@@ -80,7 +80,7 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
             expiredBefore = maxOf(expiredBefore ?: Long.MIN_VALUE, cutoff)
             markDirty(minute(at))
         }
-        val staleClean = entries.keys.filter { it.minute < cutoff && !dirtyPages.contains(it.minute) }
+        val staleClean = entries.keys.filter { it.minute < cutoff }
         if (staleClean.isNotEmpty()) {
             staleClean.forEach(entries::remove)
             memory?.release(staleClean.size * PerfObservationLimits.AGGREGATE_CELL_BYTES)
@@ -94,17 +94,8 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
 
     fun settlePage(minute: Long, generation: Long, durable: Boolean, empty: Boolean = false) {
         capacity.changed()
-        if (empty) {
-            if (dirtyPages.discardEmpty(minute, generation)) issues.mark("checkpoint_page_empty", minute)
-            return
-        }
-        if (!durable || !dirtyPages.acknowledge(minute, generation)) return
-        if (minute < retentionFrom) {
-            val stale = entries.keys.filter { it.minute == minute }
-            stale.forEach(entries::remove)
-            memory?.release(stale.size * PerfObservationLimits.AGGREGATE_CELL_BYTES)
-            if (stale.isNotEmpty()) expiredBefore = maxOf(expiredBefore ?: Long.MIN_VALUE, retentionFrom)
-        }
+        val settled = (empty || durable) && dirtyPages.settle(minute, generation)
+        if (settled && empty) issues.mark("checkpoint_page_empty", minute)
     }
 
     /** Hands the losses to the page that will report them; [returnLosses] takes them back when it was not written. */
@@ -119,20 +110,11 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
         losses.mark(code, minute)
     }
 
-    fun copyMinute(minute: Long): PerfCells {
-        val result = PerfCells(null)
-        entries.forEach { (key, cell) -> if (key.minute == minute) result.entries[key] = cell.copy() }
-        result.issues.addAll(issues)
-        result.expiredBefore = expiredBefore
-        result.retentionFrom = retentionFrom
-        result.evictedMinutes.addAll(evictedMinutes)
-        return result
-    }
-
-    fun copy(): PerfCells {
+    /** Detached cells of [minute], or of every minute when it is null. */
+    fun copy(minute: Long? = null): PerfCells {
         // The process-wide snapshot permit reserves this temporary map and its returned DTO generation together.
         val result = PerfCells(null)
-        entries.forEach { (key, cell) -> result.entries[key] = cell.copy() }
+        entries.forEach { (key, cell) -> if (minute == null || key.minute == minute) result.entries[key] = cell.copy() }
         result.issues.addAll(issues)
         result.expiredBefore = expiredBefore
         result.retentionFrom = retentionFrom

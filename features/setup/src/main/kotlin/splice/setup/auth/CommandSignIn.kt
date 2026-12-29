@@ -16,7 +16,9 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LocalTimeText
+import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
+import splice.daemonclient.ControlReply
 import splice.daemonclient.LocalDaemon
 import splice.storage.process.ProcessRunner
 import java.time.Instant
@@ -28,7 +30,7 @@ internal class CommandSignIn(
     private val io: CoroutineDispatcher,
     private val output: TerminalOutput,
 ) {
-    suspend fun inTerminal(login: String, env: EnvReader = EnvReader(System::getenv)): SignInResult {
+    suspend fun inTerminal(login: String, env: EnvReader): SignInResult {
         val exit = withContext(io) {
             ProcessRunner().interactive(listOf(COMMAND_SHELL, "-c", login)).start().waitFor()
         }
@@ -54,24 +56,31 @@ internal class CommandSignIn(
         val key = local.key()
             ?: return Renewed.NotSignedIn(NO_DAEMON)
         val base = local.url("/api/auth")
-        val reply = ControlPlaneClient.send("$base/$head/refresh", "POST", key, RENEW_TIMEOUT_MS)
-            ?.let { ControlPlaneClient.send(base, "GET", key) }
+        val refreshed = ControlPlaneClient.send("$base/$head/refresh", "POST", key, RENEW_TIMEOUT_MS)
             ?: return Renewed.NotSignedIn(DAEMON_NO_ANSWER)
-        return stateOf(reply.body)
+        if (refreshed.status != HttpStatus.OK) return refused(refreshed)
+        return held(base, key, renewed = flag(JsonScalars.objectOrNull(Json, refreshed.body), "ok"))
     }
 
-    /** What the daemon's /api/auth [body] says of this head: signed in until when, or why not. */
-    private fun stateOf(body: String): Renewed {
-        val auth = Cancellables.runCatchingCancellable { Json.parseToJsonElement(body) as? JsonObject }
-            .fold(
-                onSuccess = { it?.get(head) as? JsonObject },
-                onFailure = { failure ->
-                    HandledFailures.record("cli.command_sign_in.parse_auth", failure)
-                    null
-                },
-            )
+    private fun held(base: String, key: String, renewed: Boolean): Renewed {
+        val state = ControlPlaneClient.send(base, "GET", key) ?: return Renewed.NotSignedIn(DAEMON_NO_ANSWER)
+        return if (state.status == HttpStatus.OK) stateOf(state.body, renewed) else refused(state)
+    }
+
+    private fun refused(reply: ControlReply): Renewed {
+        val error = JsonScalars.str(JsonScalars.objectOrNull(Json, reply.body), "error")
+        return Renewed.NotSignedIn(error ?: "splice's daemon answered HTTP ${reply.status}")
+    }
+
+    private fun flag(answer: JsonObject?, name: String): Boolean =
+        (answer?.get(name) as? JsonPrimitive)?.booleanOrNull == true
+
+    /** What the daemon's /api/auth [body] says of this head: signed in until when, or why not. A key it still holds
+     *  from before proves no sign-in: the command has to have given one now ([renewed]). */
+    private fun stateOf(body: String, renewed: Boolean): Renewed {
+        val auth = JsonScalars.objectOrNull(Json, body)?.get(head) as? JsonObject
             ?: return Renewed.NotSignedIn("splice's daemon does not know $head")
-        if ((auth["present"] as? JsonPrimitive)?.booleanOrNull == true) {
+        if (renewed && flag(auth, "present")) {
             val expires = JsonScalars.str(auth, "expires_at")?.let { at ->
                 Cancellables.runCatchingBestEffort { Instant.parse(at) }.fold(
                     onSuccess = { it },

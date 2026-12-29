@@ -70,13 +70,13 @@ class AccountsCommandTest {
                 transport = object : AvailabilityTransport {
                     override fun get(path: String): ControlReply {
                         seen += path
-                        return ControlReply(status, """{"error":"not ready"}""")
+                        return ControlReply(status, """{"providers":[]}""")
                     }
                 },
             )
 
-            assertNull(source.read())
-            assertEquals(listOf(AVAILABILITY_PATH), seen)
+            assertNull(source.read(), "a refusal is no report, even when its body reads as one")
+            assertEquals(listOf("/api/accounts/availability"), seen)
         }
     }
 

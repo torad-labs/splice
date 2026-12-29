@@ -48,6 +48,9 @@ public class WrapperSettings(private val reading: ManagedReading, private val la
     /** Whether the files splice read, merged, give both keys as wanted. */
     public val right: Boolean get() = values.keys.all(::holds)
 
+    /** The files whose values for the two keys the merged files give. */
+    public val holders: List<Path> get() = values.keys.mapNotNull { reading.held(it)?.file }.distinct()
+
     /** Whether the main file is to be created whole: nothing is at its path and splice read no drop-in. */
     public val creates: Boolean get() = state == ManagedFile.Absent && reading.read.isEmpty()
 

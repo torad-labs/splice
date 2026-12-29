@@ -87,7 +87,8 @@ function rig() {
   const file = join(root, "sandbox.json");
   const state = (): SandboxState => JSON.parse(readFileSync(file, "utf8"));
   const pids = () => readFileSync(join(bin, "pids"), "utf8").trim().split("\n").map(Number);
-  return { person, root, file, begin, run, state, pids };
+  const standIns = () => Bun.spawnSync(["pgrep", "-af", bin]).stdout.toString();
+  return { person, root, file, begin, run, state, pids, standIns };
 }
 
 linux("a root whose own folders or files are links that lead out of it is refused before anything is written", async () => {
@@ -103,13 +104,14 @@ linux("a root whose own folders or files are links that lead out of it is refuse
 }, 60_000);
 
 linux("a start that can't keep its record ends the Desktop, the daemon and the display it began", async () => {
-  const { file, run, pids } = rig();
+  const { file, run, pids, standIns } = rig();
   mkdirSync(file);
   const { status, error } = await run("start");
   expect(status).not.toBe(0);
   expect(error).toContain("EISDIR");
-  expect(pids()).toHaveLength(3);
-  expect(pids().filter(lives)).toEqual([]);
+  // Desktop can be ended before its stand-in wrote its number, so what still runs is asked of the system.
+  expect(pids().length).toBeGreaterThanOrEqual(2);
+  expect(standIns()).toBe("");
 }, 60_000);
 
 linux("stop and relaunch end only processes they started, and a stopped sandbox keeps no record of them", async () => {

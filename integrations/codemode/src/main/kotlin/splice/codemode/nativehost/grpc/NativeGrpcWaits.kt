@@ -61,31 +61,30 @@ internal class NativeGrpcWaits(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: StatusRuntimeException) {
-            run.span?.outcome("bad")
-            val fatal = NativeGrpcDeadlines.invalidatesSession(error, run.session.route != null)
-            completed(
-                run,
-                NativeGrpcFrames.failed(run.operation, NativeGrpcErrors.render(error, "wait"), preserveCell = !fatal),
-            )
-            if (fatal) sink.invalidate(run.session, error)
+            failed(run, error, endsSession = NativeGrpcErrors.endsSession(run.session, error))
         } catch (error: NativeGrpcProtocolException) {
-            run.span?.outcome("bad")
-            completed(
-                run,
-                NativeGrpcFrames.failed(run.operation, error.diagnostic, preserveCell = !error.invalidatesSession),
-            )
-            if (error.invalidatesSession) sink.invalidate(run.session, error)
+            failed(run, error, error.invalidatesSession)
         } catch (error: IOException) {
-            run.span?.outcome("bad")
-            completed(run, NativeGrpcFrames.failed(run.operation, NativeGrpcErrors.render(error, "wait")))
-            sink.invalidate(run.session, error)
+            failed(run, error, endsSession = true)
         } catch (error: IllegalArgumentException) {
-            run.span?.outcome("bad")
-            completed(run, NativeGrpcFrames.failed(run.operation, NativeGrpcErrors.render(error, "wait")))
-            sink.invalidate(run.session, error)
+            failed(run, error, endsSession = true)
         } finally {
             release(run)
         }
+    }
+
+    private fun failed(run: NativeGrpcWaitRun, error: Throwable, endsSession: Boolean) {
+        run.span?.outcome("bad")
+        if (endsSession) sink.withdraw(run.session)
+        completed(
+            run,
+            NativeGrpcFrames.failed(
+                run.operation,
+                NativeGrpcErrors.render(error, "wait"),
+                preserveCell = !endsSession,
+            ),
+        )
+        if (endsSession) sink.invalidate(run.session, error)
     }
 
     private fun release(run: NativeGrpcWaitRun) {

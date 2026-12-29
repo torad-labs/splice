@@ -44,14 +44,10 @@ class DaemonMaterializerTest {
 
         val why = refused.message.orEmpty()
         assertTrue("cannot execute a staged hook" in why, "it is refused for the hook, not for its setup: $why")
-    }
 
-    @Test
-    fun `the same head is written where the wired exec can run its hooks`(@TempDir tmp: Path) {
-        val head = tmp.resolve(".claude-head")
-
+        // the same head is written where the wired exec can run its hooks
+        val head = tmp.resolve(".claude-head-runs")
         materializer(tmp, HookExec { _, _ -> null }).materialize(captureSpec(head))
-
         val settings = Files.readString(head.resolve("settings.json"))
         assertTrue("UserPromptSubmit" in settings, "the hook that catches a pasted credential is registered: $settings")
     }

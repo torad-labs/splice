@@ -151,7 +151,8 @@ internal class HeadRetirement(
         val refusals = if (manifest == null) {
             listOf("its backup at $dir cannot be read")
         } else {
-            backup.conflicts(manifest).map { "$it changed since it was retired, so restore leaves it" }
+            backup.conflicts(manifest).map { "$it changed since it was retired, so restore leaves it" } +
+                backup.damaged(dir, manifest).map { "the backup's copy at $it is not what was retired" }
         }
         refusals.forEach { said.add("`${record.command}` stays retired: $it") }
         return manifest != null && refusals.isEmpty() && restored(record, dir, manifest, said)

@@ -31,14 +31,14 @@ internal object SharedCodeModeWorker {
     fun run(input: DataInputStream, output: DataOutputStream) {
         HostWorkerDispatcher(output).use { host ->
             // Hosts are cold. Only a session's first cell opens and warms its own isolate.
-            CodeModeWire.write(output, CodeModeWire.readyFrame())
+            CodeModeTransport.write(output, CodeModeWire.readyFrame())
             readFrames(input, host)
         }
     }
 
     private fun readFrames(input: DataInputStream, host: HostWorkerDispatcher) {
         try {
-            while (true) host.dispatch(HostProtocol.parse(CodeModeWire.read(input)))
+            while (true) host.dispatch(HostProtocol.parse(CodeModeTransport.read(input)))
         } catch (failure: IOException) {
             // EOF or a corrupt transport closes the addressed contexts and executor through use.
             HandledFailures.record("codemode.sharedWorker.readFrames", failure)
@@ -116,7 +116,7 @@ internal class HostWorkerDispatcher(
         CodeModeFatalFrame.create(CodeModeInfrastructureCategory.PROTOCOL, CodeModeInfrastructureClass.IO)
 
     private fun respond(frame: HostFrame, reply: JsonObject) {
-        writes.withLock { CodeModeWire.write(output, HostProtocol.reply(frame, reply)) }
+        writes.withLock { CodeModeTransport.write(output, HostProtocol.reply(frame, reply)) }
     }
 
     private fun selectCell(id: Long, owner: Long, type: String): HostWorkerCell? = if (type == "start") {

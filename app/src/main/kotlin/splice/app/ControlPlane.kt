@@ -1,12 +1,3 @@
-// PORT-OF: splice/app/Daemon.kt (start()'s ControlServer construction + bind-failure guard) @
-// ed5c868 — invariants unchanged: the 14-argument ControlServer construction, the LaunchService
-// materializer it takes, and the boundary-guarded srv.start() bind. Returns the started
-// ControlServer, or null when the bind failed (another process owns the control port) — the
-// caller's responsibility is to stop what it already started and exit cleanly in that case.
-// 2026-10-13: the MCP host wiring left for ControlMcpWiring.kt, the LaunchService for ControlLaunchWiring.kt, the
-// session source and driver for ControlSessions.kt, the readings and /health body for ControlHealth.kt, the guard and
-// restart successor for ControlServerParts.kt, the console stores for ControlStores.kt and the plugin-flag checks for
-// ControlPluginFlags.kt, each by its own seam with its state and its order unchanged (concentration).
 package splice.app
 
 import kotlinx.coroutines.cancel
@@ -450,7 +441,7 @@ internal class ControlPlane(
                 wiring.keys(),
                 quotaReadFailures,
                 topology.declaredHeads,
-                topology.snapshot?.let(ModelsWiring::localRuntimes),
+                topology.snapshot?.let(::ProbedLocalRuntimes),
             ),
             setup = wiring.setup(
                 KeyRotation(daemon.mgmtKey, daemon.mcpAccess, statePaths, log),

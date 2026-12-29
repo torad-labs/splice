@@ -135,20 +135,18 @@ internal class McpHubWiring(
     }
 
     private fun environ(pid: Long): Map<String, String> {
-        if (darwin.here) return darwinEnviron(pid)
+        // empty when ps could not read it
+        if (darwin.here) return variables(darwin.environ(pid)?.decodeToString().orEmpty())
         return try {
-            proc.environment(pid).decodeToString()
-                .split(NUL_SEPARATOR)
-                .filter { it.contains('=') }
-                .associate { it.substringBefore('=') to it.substringAfter('=') }
+            variables(proc.environment(pid).decodeToString())
         } catch (failure: IOException) {
             HandledFailures.record("mcp_hub_wiring.read_proc_environ", failure)
             emptyMap()
         }
     }
 
-    /** The block ps gives, split as the Linux read splits /proc/<pid>/environ; empty when ps could not read it. */
-    private fun darwinEnviron(pid: Long): Map<String, String> = darwin.environ(pid)?.decodeToString().orEmpty()
+    /** An environment block's NAME=value entries, which ps and /proc/<pid>/environ both end with a NUL. */
+    private fun variables(block: String): Map<String, String> = block
         .split(NUL_SEPARATOR)
         .filter { it.contains('=') }
         .associate { it.substringBefore('=') to it.substringAfter('=') }

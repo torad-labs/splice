@@ -101,12 +101,12 @@ internal class KeyCommand(
     // catch at all. runCatchingCleanup's set is exactly the store's (I/O, (de)serialization,
     // IllegalArgument, IllegalState; cancellation still propagates). The store builds those texts from
     // the name and SafeFailureText alone, so they print as written; anything else is SafeFailureText's.
-    private fun refusal(failure: Throwable): String =
+    internal fun refusal(failure: Throwable): String =
         (failure as? IllegalStateException)?.message ?: SafeFailureText.render(failure)
 
-    private fun readValue(flags: List<String>): String? = when {
-        STDIN_FLAG in flags -> readKeyStdin()
-        VALUE_FLAG in flags -> flags.getOrNull(flags.indexOf(VALUE_FLAG) + 1)
+    private fun readValue(flags: List<String>): String? = when (flags.firstOrNull()) {
+        STDIN_FLAG -> readKeyStdin()
+        VALUE_FLAG -> flags.getOrNull(1)
             ?: run {
                 err.line("splice key set: --value needs an argument (prefer --stdin; --value shows in ps)")
                 null

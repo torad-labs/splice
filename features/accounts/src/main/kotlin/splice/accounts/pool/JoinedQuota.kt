@@ -8,18 +8,13 @@ import kotlinx.serialization.json.putJsonArray
 import splice.core.usage.ModelQuota
 import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaJson
-import splice.core.usage.QuotaWindowView as PlanWindow
-
-/** One quota window's percent, reset and (V4-132) its own reported LENGTH — [AccountPool]'s own
- *  [splice.upstream.credentials.AccountView] carries the same three fields; this is the console-payload copy of
- *  that shape, grouped so [JoinedQuota] carries five-hour and seven-day as ONE field each instead of three. */
-internal data class QuotaWindowView(val usedPercent: Double?, val resetEpochSeconds: Long?, val windowSeconds: Long?)
+import splice.core.usage.QuotaWindowView
 
 /** A joined row's plan, its two quota windows, and when they were read, from whichever source carried them. */
 internal data class JoinedQuota(
     val plan: String?,
-    val fiveHour: QuotaWindowView,
-    val sevenDay: QuotaWindowView,
+    val fiveHour: HeadAccountWindow,
+    val sevenDay: HeadAccountWindow,
     /** Epoch SECONDS the quota was read, from whichever source carried it — null when it didn't. */
     val observedAtEpochSeconds: Long?,
     /** Each model's own weekly window, where the provider reports one (Claude). */
@@ -49,8 +44,9 @@ internal data class JoinedQuota(
     /** V4-407: whether a window may count as the plan's usage now. The figures still ship either way: the Accounts
      *  page shows an old reading with its age, while the nearest limit reads current windows only, so a reading
      *  hours old is never ranked as the fleet's limit. */
-    private fun current(window: QuotaWindowView, nowSeconds: Long): Boolean {
+    private fun current(window: HeadAccountWindow, nowSeconds: Long): Boolean {
         val used = window.usedPercent ?: return false
-        return PlanWindow(used.toInt(), window.resetEpochSeconds, observedAtEpochSeconds).currentAt(nowSeconds) != null
+        val read = QuotaWindowView(used.toInt(), window.resetEpochSeconds, observedAtEpochSeconds)
+        return read.currentAt(nowSeconds) != null
     }
 }

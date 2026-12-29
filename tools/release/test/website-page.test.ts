@@ -9,6 +9,7 @@ import { launchBrowser } from "../../lib/browser.ts";
 
 const BUILD = join(import.meta.dir, "../downloads/website/build.ts");
 const CARD = join(import.meta.dir, "../downloads/website/social-card.html");
+const BRAND = join(import.meta.dir, "../../../app/src/main/resources/console/brand");
 const root = mkdtempSync(join(tmpdir(), "splice-site-page-"));
 const WORDS = "What the film says";
 let browser: Browser;
@@ -39,6 +40,7 @@ beforeAll(async () => {
   const built = Bun.spawnSync([process.execPath, BUILD, join(root, "site"), "--media", root], { stderr: "pipe" });
   if (built.exitCode !== 0) throw new Error(built.stderr.toString());
   cpSync(CARD, join(root, "site/social-card.html"));
+  cpSync(BRAND, join(root, "site/console/brand"), { recursive: true });
   server = Bun.serve({ port: 0, fetch: (request) => {
     const path = new URL(request.url).pathname;
     return new Response(Bun.file(join(root, "site", path === "/" ? "index.html" : path)));
@@ -115,7 +117,7 @@ describe("a copy button", () => {
 describe("the accounts band's rotation", () => {
   test("plays when its view is opened, not while another view stands in front of it", async () => {
     const page = await open({ height: 2400 });
-    await page.locator("#accounts").evaluate("(el) => el.scrollIntoView({ behavior: 'instant' })");
+    await page.locator("#accounts").evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
     await page.waitForFunction(`document.querySelector(".ac-in").classList.contains("is-seen")`);
     await page.waitForTimeout(1_500);
     const seen = await page.evaluate<string[]>(`new Promise((done) => {
@@ -149,7 +151,7 @@ describe("the apps band's tabs", () => {
     const page = await open({ reducedMotion: "reduce" });
     const group = page.getByRole("radiogroup", { name: "Where the app runs" });
     expect(await group.count()).toBe(1);
-    const names = await Promise.all((await group.getByRole("radio").all()).map((radio) => radio.evaluate<string>("(el) => el.labels[0].textContent")));
+    const names = await Promise.all((await group.getByRole("radio").all()).map((radio) => radio.evaluate((el) => el.labels[0].textContent)));
     expect(names).toEqual(["On your own machine", "On a team server", "Gemini"]);
     await page.context().close();
   }, 30_000);
@@ -159,7 +161,7 @@ describe("the trust band's dot", () => {
   test("travels along its wire, across on a wide page and down on a phone", async () => {
     for (const [width, along] of [[1440, "x"], [390, "y"]] as const) {
       const page = await open({ width });
-      await page.locator(".tr-wire").evaluate("(el) => el.scrollIntoView({ block: 'center', behavior: 'instant' })");
+      await page.locator(".tr-wire").evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
       await page.waitForTimeout(1_500);
       // the dot's middle on the wire's length and off its side, at the start, midway and at the end of a run
       const [start, middle, end] = await page.evaluate<Array<{ x: number; y: number; long: number }>>(`(() => {

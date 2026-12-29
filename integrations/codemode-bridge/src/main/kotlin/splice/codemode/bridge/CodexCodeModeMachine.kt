@@ -115,7 +115,8 @@ internal class CodexCodeModeMachine(
             val streaming = cell as? CodeModeStreamingCell
             val sourceText = recovery?.text(streaming) ?: streaming?.deliveredText
             val observation = cell?.let(nativeSteps::observation)
-            val progress = observation?.deliveredText().orEmpty()
+            val receipts = record.deliveredOnly
+            val progress = observation?.deliveredText(receipts).orEmpty()
             val text = (sourceText.orEmpty() + progress).takeIf(String::isNotEmpty) ?: sourceText
             val native = streaming?.deliveredNative
             val issued = CodeModeIssuedStep(record.progress.lastDigest, calls.map(CodeModePending::copy), text, native)
@@ -130,8 +131,8 @@ internal class CodexCodeModeMachine(
                 checkIssuable(it, cell)
                 it.update { copy(issued = this.issued + issued) }
             }
+            observation?.delivered(receipts.size)
         }
-        cell?.let(nativeSteps::observation)?.delivered()
         return replay(served, sink, cell)
     }
 

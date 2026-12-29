@@ -36,7 +36,6 @@ internal class CodeModeNativeSteps(
         val notification = CodeModeExecNotification(callId, text)
         // No undo: the cell has already moved past this step, so a failed save leaves it for the record's next one.
         registry.changes.save(request.record, growthBytes = notification.bytes) { notification.append(it) }
-        observation(cell)?.notification(text)
         request.sink.addTextBlock(text)
     }
 

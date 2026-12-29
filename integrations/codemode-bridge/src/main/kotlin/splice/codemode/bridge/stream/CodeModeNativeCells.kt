@@ -1,9 +1,12 @@
 package splice.codemode.bridge.stream
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
 import splice.codemode.bridge.CodeModeExtra
 import splice.codemode.bridge.CodeModeToolPolicy
 import splice.codemode.bridge.stream.interrupt.CodeModeNativeInterrupts
 import splice.codemode.bridge.stream.session.CodeModeNativeServices
+import splice.core.util.JsonScalars
 import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeInvocationAction
 import splice.upstream.codemode.CodeModeResult
@@ -113,7 +116,7 @@ internal class CodeModeNativeObservation(
     private val bufferedYield = NativeYieldBuffer()
     private var reobservingDeferred = false
     private var steering = false
-    private val notifications = StringBuilder()
+    private var deliveredCount = 0
     val cellId: String get() = cell.cellId
 
     override suspend fun <T> withInvocationContext(id: String, action: CodeModeInvocationAction<T>): T =
@@ -163,14 +166,15 @@ internal class CodeModeNativeObservation(
         return merged
     }
 
-    fun notification(text: String) {
-        notifications.append(text)
+    /** Both notify delivery paths append to the record, even when progress arrives before this observation exists. */
+    fun deliveredText(receipts: List<JsonElement>): String = buildString {
+        for (index in deliveredCount until receipts.size) {
+            append(checkNotNull(JsonScalars.str(receipts[index].jsonObject, "content")))
+        }
     }
 
-    fun deliveredText(): String = notifications.toString()
-
-    fun delivered() {
-        notifications.setLength(0)
+    fun delivered(count: Int) {
+        deliveredCount = count
     }
 
     fun defer(step: CodeModeStep.Yielded) {

@@ -1,11 +1,11 @@
-// capability-config: a capability is a table in splice.toml, and boot fails closed on one that is wrong. Every finding
-// is listed at once, each naming its capability and the key or value at fault, and the daemon does not start. A
-// well-formed file boots, `splice status` lists what is declared, and a capability switched on for no head is
+// capability-config: a capability is a table in splice.toml. One that is wrong is off and the rest runs (0.8.0): every
+// finding is said at once, each naming its capability and the key or value at fault, in the daemon log, `splice
+// status`, `splice doctor` and `splice check-config`. A well-formed file boots, `splice status` lists what is declared, and a capability switched on for no head is
 // declared and off. (docs/specs/harness.md, decision 1.)
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { Splice, freePort } from "../server/lib/harness.ts";
+import { capabilitiesListed, expectTold } from "../server/lib/off.ts";
 import { launch } from "../speed/lib/session.ts";
 import { KEYS, Provider, Worker, blocks, capability, first, head } from "./lib/capability.ts";
 
@@ -22,8 +22,9 @@ afterAll(async () => {
   for (const each of [up, brief, idle]) each.stop();
 });
 
-/** A capability's table with every key well-formed, and `change` written over it. A key set to null is left out. */
-function table(name: string, change: Record<string, string | null> = {}): string {
+/** A capability's table with every key well-formed, its worker at `url`, and `change` written over it. A key set to
+ *  null is left out. */
+function table(name: string, url: string, change: Record<string, string | null> = {}): string {
   const keys: Record<string, string | null> = {
     heads: '["astra"]',
     call: '"rule"',
@@ -35,7 +36,7 @@ function table(name: string, change: Record<string, string | null> = {}): string
     timeout_s: "30",
     on_failure: '"open"',
     send: '["first_user_message"]',
-    worker: '{ kind = "http", url = "http://127.0.0.1:9/work" }',
+    worker: `{ kind = "http", url = "${url}" }`,
     ...change,
   };
   const lines = Object.entries(keys)
@@ -44,7 +45,7 @@ function table(name: string, change: Record<string, string | null> = {}): string
   return `\n[capabilities.${name}]\n${lines.join("\n")}\n`;
 }
 
-/** Declarations splice refuses, and the word its finding has to carry beside the capability's name. */
+/** Wrong declarations, and the word its finding has to carry beside the capability's name. */
 const WRONG: { name: string; change: Record<string, string | null>; says: string }[] = [
   { name: "extra-key", change: { colour: '"cyan"' }, says: "colour" },
   { name: "no-such-head", change: { heads: '["nowhere"]' }, says: "nowhere" },
@@ -67,19 +68,21 @@ const WRONG: { name: string; change: Record<string, string | null>; says: string
 ];
 
 describe("capability-config", () => {
-  test("a wrong declaration stops the daemon from starting, and every finding is listed at once", async () => {
-    const s = await Splice.create(
-      head({ key: "astra", command: "claude-astra", port: await freePort(), url: up.url }) + table("well-formed") + WRONG.map((w) => table(w.name, w.change)).join(""),
+  test("a wrong declaration is off and every finding is said at once, while the well-formed one runs", async () => {
+    const s = await Splice.boot(
+      head({ key: "astra", command: "claude-astra", port: await freePort(), url: up.url }) +
+        table("well-formed", brief.url) +
+        WRONG.map((w) => table(w.name, brief.url, w.change)).join(""),
       KEYS,
     );
     live.push(s);
-    await expect(s.start()).rejects.toThrow();
-    const lines = readFileSync(s.log, "utf8").split("\n");
-    for (const w of WRONG) {
-      expect(lines.some((line) => line.includes(w.name) && line.includes(w.says)), `a finding that names ${w.name} and ${w.says}`).toBe(true);
-    }
-    expect(lines.some((line) => line.includes("well-formed"))).toBe(false);
-  }, 120_000);
+    const places = expectTold(s, ...WRONG.map((w) => [w.name, w.says]));
+    expect([...places["the daemon log"]!, ...places["splice check-config"]!].filter((line) => line.includes("well-formed")), "no finding names it").toEqual([]);
+    expect(capabilitiesListed(s)).toEqual(["well-formed"]);
+    const { session, sent } = await first(await launch(s, "claude-astra"), "Add a --json flag to the status command.");
+    expect(sent.status).toBe(200);
+    expect(brief.of(session).map((a) => a.body.capability), "no wrong declaration's worker is asked").toEqual(["well-formed"]);
+  }, 300_000);
 
   test("a well-formed file boots, and splice status lists each capability, the heads it is on for, and its worker", async () => {
     const s = await Splice.boot(

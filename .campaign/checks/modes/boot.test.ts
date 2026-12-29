@@ -1,14 +1,16 @@
-// modes-boot: splice checks every mode it carries and every `[modes.<name>]` table at boot, and fails closed. A mode
-// whose folder is broken (a tool without its description file, a server another mode has, a schema that is not an
-// object), a table naming no mode, a key the table does not take, a value of the wrong type and a head splice.toml
-// does not declare are each a finding; every one is listed at once, the daemon does not start, and `splice
-// check-config` refuses the same file with the same findings. No finding quotes a value. A mode of kind "mcp" and a
-// well-formed table boot.
+// modes-boot: splice checks every mode it carries and every `[modes.<name>]` table at boot. A wrong part is off and
+// said, and the rest runs (0.8.0): a mode whose folder is broken (a tool without its description file, a server another
+// mode has, a schema that is not an object) is not served, a table with a wrong key or value turns its mode off, and a
+// table naming no mode or a head splice.toml does not declare sets nothing. Every one is said at once in the daemon
+// log, `splice status`, `splice doctor` and `splice check-config`. No finding quotes a value. A mode of kind "mcp"
+// and a well-formed table boot.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { KEYS, Provider, first, head } from "../harness/lib/capability.ts";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
+import { expectTold } from "../server/lib/off.ts";
 import { Upstream } from "../server/lib/upstream.ts";
+import { launch } from "../speed/lib/session.ts";
 import { Tree, modesTable, requireTemplate } from "./lib/modes.ts";
 
 const LONG = 3_600_000;
@@ -24,8 +26,12 @@ afterAll(() => up?.stop());
 
 const astra = async () => mockHead({ key: "astra", command: "claude-astra", port: await freePort(), url: up.url, model: "astra-large" });
 
-/** The daemon log's lines since `from`. */
-const linesOf = (log: string, from = 0) => readFileSync(log, "utf8").slice(from).split("\n");
+interface Listed {
+  name: string;
+  heads: Record<string, { on: boolean }>;
+}
+
+const listed = async (s: Splice) => ((await (await s.api("/api/modes")).json()) as { modes: Listed[] }).modes;
 
 describe("modes-boot: splice.toml", () => {
   test("a well-formed [modes.template] boots", async () => {
@@ -33,24 +39,22 @@ describe("modes-boot: splice.toml", () => {
     await s.dispose();
   }, 300_000);
 
-  test("a table naming no mode, an unknown key, a wrong type and an undeclared head refuse boot, all at once, quoting no value", async () => {
-    const s = await Splice.create(
-      (await astra()) + modesTable("ghost", "on = true") + modesTable("template", 'on = "certainly"', 'colour = "vermilion"', "heads = { nohead = true }"),
+  test("a table naming no mode, an unknown key, a wrong type and an undeclared head are left out and said, all at once, quoting no value", async () => {
+    const s = await Splice.boot(
+      (await astra()) + modesTable("ghost", "on = true") + modesTable("template", 'on = "certainly"', 'colour = "vermilion"', "heads = { astra = true, nohead = true }"),
     );
     try {
-      await expect(s.start()).rejects.toThrow();
-      const lines = linesOf(s.log);
-      const finding = (says: RegExp) => lines.some((l) => says.test(l));
-      expect(finding(/modes\.ghost/), "the table naming no mode").toBe(true);
-      expect(finding(/modes\.template\.colour/), "the key the table does not take").toBe(true);
-      expect(finding(/modes\.template\.on\b/), "on that is not true or false").toBe(true);
-      expect(finding(/nohead/), "the head splice.toml does not declare").toBe(true);
-      expect(lines.some((l) => l.includes("certainly") || l.includes("vermilion")), "no finding quotes a value").toBe(false);
-
-      const r = s.cli(["check-config"]);
-      expect(r.code).toBe(3);
-      const said = `${r.out}${r.err}`;
-      for (const word of ["modes.ghost", "modes.template.colour", "modes.template.on", "nohead"]) expect(said).toContain(word);
+      // a switch nobody can read is never on: the head the table names is off with it
+      const template = (await listed(s)).find((m) => m.name === "template")!;
+      expect(template.heads.astra!.on).toBe(false);
+      const places = expectTold(
+        s,
+        ["modes.ghost", "names no mode"],
+        ["template", "off", "colour"],
+        ["template", "off", "on is not true or false"],
+        ["nohead", "no provider"],
+      );
+      expect(Object.values(places).flat().filter((l) => l.includes("certainly") || l.includes("vermilion")), "no finding quotes a value").toEqual([]);
     } finally {
       await s.dispose();
     }
@@ -80,31 +84,38 @@ describe("modes-boot: the modes splice carries", () => {
     await s.dispose();
   }, LONG);
 
-  test("broken modes refuse boot, each named with what is wrong, all at once, and check-config says the same", async () => {
+  test("broken modes are not served, each said with what is wrong, all at once, and the whole ones are", async () => {
     tree.copyMode("template", "nofiles");
     tree.remove("modes/nofiles/tools/say_back.md");
     tree.copyMode("template", "twin");
     tree.edit("modes/twin/mode.toml", (t) => t.replace(/^server\s*=.*$/m, 'server = "echo"'));
     tree.copyMode("template", "badschema");
     tree.write("modes/badschema/tools/say_back.json", '"a string, not an object"\n');
+    const provider = new Provider("the provider").start();
     try {
       tree.jar();
       const H = await tree.harness();
-      const s = await H.Splice.create(await astra());
+      // twin is switched on: off for its fault, it must still offer nothing
+      const s = await H.Splice.boot(head({ key: "astra", command: "claude-astra", port: await freePort(), url: provider.url }) + modesTable("twin", "on = true"), KEYS);
       try {
-        await expect(s.start()).rejects.toThrow();
-        const lines = linesOf(s.log);
-        const finding = (...words: string[]) => lines.some((l) => words.every((w) => l.includes(w)));
-        expect(finding("nofiles", "say_back.md"), "the tool without its description file").toBe(true);
-        expect(finding("twin", "server"), "the server two modes share").toBe(true);
-        expect(finding("badschema", "say_back.json"), "the schema that is not an object").toBe(true);
-        const r = s.cli(["check-config"]);
-        expect(r.code).toBe(3);
-        for (const name of ["nofiles", "twin", "badschema"]) expect(`${r.out}${r.err}`).toContain(name);
+        const names = (await listed(s)).map((m) => m.name);
+        expect(names).toContain("echo");
+        expect(names.filter((n) => ["nofiles", "twin", "badschema"].includes(n))).toEqual([]);
+        const { session, sent } = await first(await launch(s, "claude-astra"), "Plan the move.");
+        expect(sent.status).toBe(200);
+        const offered = (provider.of(session).at(-1)!.body.tools as { name: string }[]).map((t) => t.name);
+        expect(offered.filter((n) => n.endsWith("__say_back"))).toEqual(["mcp__echo__say_back"]);
+        expectTold(
+          s,
+          ["nofiles", "off", "say_back.md"],
+          ["twin", "off", "server echo is also mode echo's server"],
+          ["badschema", "off", "say_back.json"],
+        );
       } finally {
         await s.dispose();
       }
     } finally {
+      provider.stop();
       tree.restore();
     }
   }, LONG);

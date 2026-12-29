@@ -327,6 +327,30 @@ internal class GatewayMountTest {
     }
 
     @Test
+    fun `a custom filter without its list is refused naming the list, not taken as serving nothing`() = runBlocking {
+        for (body in listOf(
+            """{"provider":"codex","mode":"custom","enabled_ids":null}""",
+            """{"provider":"codex","mode":"custom"}""",
+            """{"providers":{"codex":{"mode":"custom","enabled_ids":null}}}""",
+        )) {
+            val refused = patchModels(body)
+            assertEquals(HttpStatusCode.BadRequest, refused.status, body)
+            assertTrue("enabled_ids" in jsonObj(refused).getValue("error").jsonPrimitive.content, body)
+        }
+    }
+
+    @Test
+    fun `a refused starting model says which defaults of the same request were saved`() = runBlocking {
+        val refused = patchDefaults("""{"effort":"low","terminal_starting_model":"no-such-model"}""")
+
+        assertFalse(refused.status == HttpStatusCode.OK, refused.bodyAsText())
+        val saved = jsonObj(refused).getValue("saved").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("effort"), saved)
+        val now = jsonObj(getGateway()).getValue("defaults").jsonObject.getValue("effort").jsonPrimitive.content
+        assertEquals("low", now, "what the answer says was saved is what is served")
+    }
+
+    @Test
     fun `resolveSeatd detects standalone symlinked seatd on PATH or binDir instead of reporting missing`(
         @TempDir isolated: Path,
     ) {

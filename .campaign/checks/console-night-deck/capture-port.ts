@@ -4,14 +4,10 @@
 // stub daemon with a made-up world, night and day, at 1440 and 3840 px. Everything shown is made up.
 //
 //   bun .campaign/checks/console-night-deck/capture-port.ts --out <folder>
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACCOUNTS, browser, daemon, HOUR, NARROW, NOW, open, ROOT, WIDE, world } from "./lib/deck.ts";
-
-const out = process.argv[process.argv.indexOf("--out") + 1] || "build/night-deck-captures/port-here";
-const dir = join(ROOT, out);
-rmSync(dir, { recursive: true, force: true });
-mkdirSync(dir, { recursive: true });
+import { ACCOUNTS, browser, daemon, HOUR, NARROW, NOW, open, WIDE, world } from "./lib/deck.ts";
+import { pictures } from "./lib/pictures.ts";
 
 const sec = (ms: number) => Math.floor(ms / 1000);
 const other = (head: string, provider: string, kind: string, label: string, name: string, over: Record<string, unknown> = {}) => ({
@@ -72,6 +68,7 @@ const SCENES: { name: string; file: string; full?: boolean; steps?: Step }[] = [
   { name: "settings-modes", file: "settings.html", steps: async (p) => { await p.locator('[data-part="modes"]').scrollIntoViewIfNeeded(); await p.locator('[data-part="modes"]').click(); await p.waitForTimeout(700); } },
 ];
 
+const dir = pictures("build/night-deck-captures/port-here", SCENES.map((s) => s.name));
 const report: string[] = [];
 const b = await browser();
 const d = daemon(WORLD);

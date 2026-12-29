@@ -2,7 +2,8 @@
 // tools/gate — the repository's gate CLI. Dispatch only: every verb's behaviour lives in
 // src/commands/<verb>.ts, and everything two verbs share lives in src/lib/.
 import { layout } from "./src/lib/repo.ts";
-import { BUILD_HERE, commandElsewhere, inChecksGroup } from "./src/lib/elsewhere.ts";
+import { BUILD_HERE, inChecksGroup } from "./src/lib/elsewhere.ts";
+import { placeTreeCheck } from "./src/tree-check.ts";
 import { ci, usage as ciUsage } from "./src/commands/ci.ts";
 import { allowlist, usage as allowlistUsage } from "./src/commands/allowlist.ts";
 import { attribution, usage as attributionUsage } from "./src/commands/attribution.ts";
@@ -59,10 +60,11 @@ if (!selected) {
   process.exit(2);
 }
 let status: number | undefined;
-if (Bun.env[BUILD_HERE] || (TAKES_SECONDS.has(verb) && argv[0] !== "--guard")) {
+if ((verb === "rules" || verb === "tests") && (argv.length === 0 || (argv.length === 1 && argv[0] === "--all"))) {
+  const placed = await placeTreeCheck(verb, argv[0] === "--all");
+  if (typeof placed === "number") status = placed;
+  else argv.splice(0, argv.length, ...placed);
+} else if (Bun.env[BUILD_HERE] || (TAKES_SECONDS.has(verb) && argv[0] !== "--guard")) {
   status = await inChecksGroup({ buildRoot: layout().repoRoot, env: Bun.env }, [process.execPath, Bun.main, verb, ...argv]);
-} else if (verb === "rules" && argv.length === 0) {
-  // The walls over the whole tree take minutes of processor time, so they go to the machine this checkout names.
-  status = await commandElsewhere({ buildRoot: layout().repoRoot, env: Bun.env }, ["bun", "tools/gate", "rules"], { typed: "bun tools/gate rules" });
 }
 process.exit(status ?? await selected.exec(argv));

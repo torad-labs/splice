@@ -121,8 +121,7 @@ public class PlaygroundRoute(
         return runValidated(probe, parsed)
     }
 
-    /** The request body; null for one that is not JSON and for one missing head/prompt, which get the same
-     *  answer, one 400 naming the shape expected, so the parse failure has nothing more to say. */
+    /** The request body; null for one that is not JSON of its shape. */
     private fun playgroundBody(body: String): PlaygroundBody? = try {
         json.decodeFromString(PlaygroundBody.serializer(), body)
     } catch (failure: IllegalArgumentException) {

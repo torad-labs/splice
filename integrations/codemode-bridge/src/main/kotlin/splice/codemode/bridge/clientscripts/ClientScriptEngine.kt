@@ -3,6 +3,7 @@ package splice.codemode.bridge.clientscripts
 import splice.codemode.bridge.CODE_MODE_WAIT_TOOL_NAME
 import splice.codemode.bridge.CodexCodeModeRegistry
 import splice.codemode.bridge.catalog.CodeModeCatalogMessages
+import splice.codemode.bridge.stream.CodeModeArgumentException
 import splice.codemode.bridge.stream.CodeModeNativeInvocation
 import splice.codemode.bridge.stream.CodeModeNativeInvocations
 import splice.codemode.bridge.stream.CodeModeOuterCall
@@ -24,8 +25,9 @@ internal class ClientScriptEngine(private val host: CodeModeRuntimeRun, private 
 
     /** The model's exec or wait read as the engine's own options; one written wrong fails with its own diagnostic. */
     fun read(run: ClientScriptRun): CodeModeNativeInvocation {
-        val unsupported = CodeModeOuterCall(run.call.raw).unsupported()
-        require(unsupported == null) { unsupported.orEmpty() }
+        CodeModeOuterCall(run.call.raw).unsupported()?.let { unsupported ->
+            throw CodeModeArgumentException(unsupported, IllegalArgumentException(unsupported))
+        }
         return if (run.call.name == CODE_MODE_WAIT_TOOL_NAME) {
             CodeModeNativeInvocations.wait(run.call.input)
         } else {

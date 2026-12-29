@@ -97,7 +97,7 @@ public class PeerRegistryFiles(internal val directories: List<Path>) {
 
 /** One running helper's registration in every registry directory: published at start, refreshed by the heartbeat,
  *  withdrawn at exit. */
-public class PeerRegistryRecord(
+internal class PeerRegistryRecord(
     private val files: PeerRegistryFiles,
     private val peer: RecordPeer,
     private val identity: HelperIdentity,

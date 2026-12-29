@@ -24,20 +24,23 @@ internal object ModelRosters {
 
     private const val RAW_QUOTE = "\"\"\""
 
+    private val STARTER_DECLARATION = Regex("\\bval\\s+$STARTER_MARKER\\b[^=\\n]*=\\s*")
     private val TABLE = Regex("^[ \\t]*(\\[\\[?)([^\\[\\]\\n]+)\\]\\]?[ \\t]*\\z")
     private val PRICE_FIELD = Regex("\"(?:rates|prices|input|output|cache_read)\"\\s*:")
 
     data class Starter(val text: String?, val problems: List<String>)
 
     fun extractStarterToml(source: String, label: String): Starter {
-        val anchor = source.indexOf(STARTER_MARKER)
-        val open = if (anchor < 0) -1 else source.indexOf(RAW_QUOTE, anchor)
+        // The declaration itself: a comment or a reference that names the starter says nothing of its text.
+        val declaration = STARTER_DECLARATION.find(KotlinText.blankComments(source))
+        val value = declaration?.range?.last?.plus(1)
+        val open = value?.takeIf { source.startsWith(RAW_QUOTE, it) } ?: -1
         val close = if (open < 0) -1 else source.indexOf(RAW_QUOTE, open + RAW_QUOTE.length)
         return when {
-            anchor < 0 ->
+            declaration == null ->
                 Starter(null, listOf("$label: $STARTER_MARKER not found — the starter roster's source is absent"))
             open < 0 ->
-                Starter(null, listOf("$label: $STARTER_MARKER is not followed by a raw string literal"))
+                Starter(null, listOf("$label: $STARTER_MARKER is not declared as a raw string literal"))
             close < 0 ->
                 Starter(null, listOf("$label: $STARTER_MARKER's raw string is unterminated"))
             else -> Starter(source.substring(open + RAW_QUOTE.length, close), emptyList())
@@ -47,7 +50,7 @@ internal object ModelRosters {
     fun starterProviders(toml: String): List<String> = toml.lines().mapNotNull { raw ->
         val line = raw.substringBefore('#')
         val header = TABLE.find(line) ?: return@mapNotNull null
-        val parts = header.groupValues[2].trim().split(".")
+        val parts = header.groupValues[2].split(".").map { it.trim() }
         parts.getOrNull(1)?.takeIf { parts.firstOrNull() == "providers" }
     }.distinct()
 
@@ -175,6 +178,12 @@ class ModelCatalogsSingleSourceLawTest {
             write(starter = STARTER_WITH_PROVIDER)
             val starterHits = audit()
             assertTrue(starterHits.any { "preselects provider" in it }, "starter provider must be RED: $starterHits")
+
+            write(starter = STARTER_WITH_PROVIDER.replace("[providers.codex]", "[providers . codex]"))
+            assertEquals(starterHits, audit(), "a spaced table header names the same provider")
+
+            write(starter = STARTER_DECOY + STARTER_WITH_PROVIDER)
+            assertEquals(starterHits, audit(), "a comment that names the starter is not its declaration")
         }
     }
 }
@@ -218,6 +227,11 @@ private val DEFAULT_TOML = ${"\"\"\""}
 [daemon]
 control_port = 3096
 ${"\"\"\""}
+"""
+
+private const val STARTER_DECOY = """
+// DEFAULT_TOML is written on the first run.
+private val OTHER = ${"\"\"\""}safe${"\"\"\""}
 """
 
 private const val STARTER_WITH_PROVIDER = """

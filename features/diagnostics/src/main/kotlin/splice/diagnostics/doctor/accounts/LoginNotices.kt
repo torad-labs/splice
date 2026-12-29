@@ -140,7 +140,7 @@ private class AskedOfLogins(
 
     /** The login an account is read by: the one whose reading of the model's week is fullest, else its first. */
     private fun read(account: List<HeadAccountView>): HeadAccountView =
-        account.maxByOrNull { week(it)?.usedPercent ?: NO_READING } ?: account.first()
+        account.maxBy { week(it)?.usedPercent ?: NO_READING }
 
     /** Whether [login] shows the model open: no hold of it on the login, and its week not used up. A login that is
      *  closed for another reason (a credential to renew) says nothing of its account's limits. */

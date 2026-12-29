@@ -89,7 +89,7 @@ internal sealed class HelperStart {
 }
 
 /** What peer.json looked like at the last look, to tell a change from a removal. */
-public enum class PeerFileState { SAME, CHANGED, GONE }
+internal enum class PeerFileState { SAME, CHANGED, GONE }
 
 internal class PeerHelper(
     private val setup: HelperSetup,
@@ -169,7 +169,7 @@ internal class PeerHelper(
 }
 
 /** The pieces a started helper serves with: its bound socket, its token, its record and its log. */
-public data class HelperParts(
+internal data class HelperParts(
     internal val server: ServerSocketChannel,
     public val socket: Path,
     internal val token: String,
@@ -180,7 +180,7 @@ public data class HelperParts(
 
 /** A helper that started: it serves its socket, keeps its record fresh, notices its peer.json change or go, and exits
  *  cleanly. */
-public class RunningHelper internal constructor(
+internal class RunningHelper(
     config: PeerConfig,
     public val parts: HelperParts,
     public val files: PeerStateFiles,

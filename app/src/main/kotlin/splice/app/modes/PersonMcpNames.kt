@@ -52,12 +52,14 @@ internal class PersonMcpNames(
         val watched = files + services.files() + (listOf(usualDesktop) + profiles).map(desktop::configIn)
         val stamps = watched.associateWith(::stamp)
         last?.takeIf { it.stamps == stamps }?.let { return it.names }
-        val declared = read.inputs().map { it.name } + servers(usualDesktop).keys
-        val inProfiles = profiles.flatMap { profile ->
-            servers(profile).filter { (name, entry) -> !bridge.ours(name, entry) }.keys
+        val usual = servers(usualDesktop)
+        val inProfiles = profiles.map(::servers)
+        val theirs = inProfiles.filterNotNull().flatMap { held ->
+            held.filter { (name, entry) -> !bridge.ours(name, entry) }.keys
         }
-        val names = (declared + inProfiles).toSet()
-        last = Reading(stamps, names)
+        val names = (read.inputs().map { it.name } + usual?.keys.orEmpty() + theirs).toSet()
+        // One that could not be read is read again next time: it may be readable then with no file changed.
+        if (usual != null && null !in inProfiles) last = Reading(stamps, names)
         return names
     }
 
@@ -72,15 +74,15 @@ internal class PersonMcpNames(
         emptyList()
     }
 
-    /** The servers of the Desktop profile [appData]; none when it holds none or can't be read. */
-    private fun servers(appData: Path): JsonObject = try {
+    /** The servers of the Desktop profile [appData], or null when it can't be read. */
+    private fun servers(appData: Path): JsonObject? = try {
         desktop.serversIn(appData)
     } catch (failure: IOException) {
         HandledFailures.record("modes.person_mcp.servers_io", failure)
-        JsonObject(emptyMap())
+        null
     } catch (failure: UncheckedIOException) {
         HandledFailures.record("modes.person_mcp.servers_unchecked_io", failure)
-        JsonObject(emptyMap())
+        null
     }
 
     /** [path]'s modification time and size, through a link as the read follows one (a configuration a dotfile manager

@@ -53,6 +53,9 @@ internal class HostedServer(
 
     @Volatile internal var closed = false
 
+    /** Set once [close] has taken the child out of service: before that, [retirementSettled] proves nothing. */
+    @Volatile internal var retired = false
+
     @Volatile internal var process: Process? = null
 
     /** The immutable stdin writer for [process]'s exact generation. */
@@ -128,11 +131,7 @@ internal class HostedServer(
             runtime.config,
             codec,
             send,
-            HostedClientCalls.Target {
-                synchronized(stateLock) {
-                    writer?.takeIf { process === it.child && it.child.isAlive && initResult != null }
-                }
-            },
+            HostedClientCalls.Target(::readyWriter),
             log,
         ),
         ids,
@@ -177,12 +176,7 @@ internal class HostedServer(
     /** Closes new work on this live generation and atomically proves that no old wire operation remains. */
     internal val replacementFence = HostedServerLifecycle.Replacement(
         send,
-        HostedServerLifecycle.ReadyWriteTarget {
-            synchronized(stateLock) {
-                val child = process
-                writer?.takeIf { child === it.child && child.isAlive && initResult != null }
-            }
-        },
+        HostedServerLifecycle.ReadyWriteTarget(::readyWriter),
     )
     internal val serverRequests = HostedServerRequests(
         spec.name,
@@ -267,9 +261,10 @@ internal class HostedServer(
     /** Keeps the exact generation that supplied initialization for registry-bound session publication. */
     suspend fun ensureInitialized(): McpResult<HostedServerLifecycle.Initialization> = starter.ensureInitialized()
 
-    /** Forward one request; the answer comes back under [clientId] no matter how the child numbered it. */
-    suspend fun call(sessionId: String, clientId: JsonElement, request: JsonObject): JsonObject =
-        client.call(sessionId, clientId, request)
+    /** Forward one request of a session on [server], one of this process's names; the answer comes back under
+     *  [clientId] no matter how the child numbered it. */
+    suspend fun call(server: String, sessionId: String, clientId: JsonElement, request: JsonObject): JsonObject =
+        client.call(server, sessionId, clientId, request)
 
     /** Forward a client notification: initialized is the host's own (swallowed), cancelled is remapped
      *  to the host id of THAT session's request and dropped when it names none — a cancel must never
@@ -283,6 +278,11 @@ internal class HostedServer(
     /** The registry retries a closed server until this exact root, captured descendants and scope have exited. */
     internal val retirementSettled: Boolean
         get() = lifecycle.retirementSettled
+
+    /** The stdin of the live, initialized child, or null while there is none. */
+    private fun readyWriter(): McpWriteTarget? = synchronized(stateLock) {
+        writer?.takeIf { process === it.child && it.child.isAlive && initResult != null }
+    }
 
     private fun tearDown(reason: String, wait: Boolean = true): McpProcessGeneration? =
         lifecycle.tearDown(reason, wait)

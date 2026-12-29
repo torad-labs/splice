@@ -1,5 +1,6 @@
 package splice.control.mcp.hub
 
+import kotlinx.serialization.json.JsonObject
 import splice.control.mcp.JsonRpcCodec
 import splice.core.util.JsonScalars
 
@@ -8,7 +9,9 @@ internal data class ReplacementStart(
     val launch: String,
     val oldSocket: String,
     val oldGeneration: String,
-)
+) {
+    fun pin(): HubDrainPinRequest = HubDrainPinRequest(server, launch, oldSocket, oldGeneration)
+}
 
 internal data class ReplacementValues(
     val old: ReplacementStart,
@@ -16,7 +19,15 @@ internal data class ReplacementValues(
     val candidateTuple: String,
     val candidateGeneration: String,
     val claim: String?,
-)
+) {
+    fun replacement(): HubReplacement = HubReplacement(
+        old.oldSocket,
+        old.oldGeneration,
+        candidateSocket,
+        candidateTuple,
+        candidateGeneration,
+    )
+}
 
 internal data class ParsedDrainPin(
     val request: HubDrainPinRequest?,
@@ -27,15 +38,23 @@ internal data class ParsedDrainPin(
 internal data class ParsedHolderExit(val socket: String?, val generation: String?)
 
 internal class HubReplacementParser(private val codec: JsonRpcCodec) {
-    fun start(body: String): Pair<ReplacementStart?, String?> {
+    fun start(body: String): Pair<ReplacementStart?, String?> = oldHolder(codec.parse(body), "the replacement")
+
+    fun pin(body: String): ParsedDrainPin {
         val parsed = codec.parse(body)
+        val (old, error) = oldHolder(parsed, "the drain ownership claim")
+        return ParsedDrainPin(old?.pin(), JsonScalars.str(parsed, HubFields.CLAIM), error)
+    }
+
+    /** The old holder [parsed] names, or the words, opening with [subject], for the first field it lacks. */
+    private fun oldHolder(parsed: JsonObject?, subject: String): Pair<ReplacementStart?, String?> {
         val server = JsonScalars.str(parsed, HubFields.SERVER)?.takeIf { it.isNotEmpty() }
         val socket = JsonScalars.str(parsed, HubFields.OLD_SOCKET)
         val generation = JsonScalars.str(parsed, HubFields.OLD_GENERATION)
         val error = when {
-            server == null -> "the replacement names no server"
-            socket == null -> "the replacement names no old holder socket"
-            generation == null -> "the replacement names no old holder generation"
+            server == null -> "$subject names no server"
+            socket == null -> "$subject names no old holder socket"
+            generation == null -> "$subject names no old holder generation"
             else -> null
         }
         val request = if (error == null) {
@@ -49,30 +68,6 @@ internal class HubReplacementParser(private val codec: JsonRpcCodec) {
             null
         }
         return request to error
-    }
-
-    fun pin(body: String): ParsedDrainPin {
-        val parsed = codec.parse(body)
-        val server = JsonScalars.str(parsed, HubFields.SERVER)?.takeIf { it.isNotEmpty() }
-        val socket = JsonScalars.str(parsed, HubFields.OLD_SOCKET)
-        val generation = JsonScalars.str(parsed, HubFields.OLD_GENERATION)
-        val error = when {
-            server == null -> "the drain ownership claim names no server"
-            socket == null -> "the drain ownership claim names no old holder socket"
-            generation == null -> "the drain ownership claim names no old holder generation"
-            else -> null
-        }
-        val request = if (error == null) {
-            HubDrainPinRequest(
-                server.orEmpty(),
-                JsonScalars.str(parsed, HubFields.LAUNCH).orEmpty(),
-                socket.orEmpty(),
-                generation.orEmpty(),
-            )
-        } else {
-            null
-        }
-        return ParsedDrainPin(request, JsonScalars.str(parsed, HubFields.CLAIM), error)
     }
 
     fun values(body: String): ReplacementValues? {

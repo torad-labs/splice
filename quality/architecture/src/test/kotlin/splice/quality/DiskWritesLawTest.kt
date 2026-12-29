@@ -324,7 +324,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The per-session fallback models, in the session-fallbacks.json disk page row.
     "app/src/main/kotlin/splice/app/retire/HeadBackup.kt" to mapOf(
         "Files.copy(" to 3,
-        "Files.move(" to 1,
+        "Files.move(" to 2,
         "Files.createSymbolicLink(" to 2,
         "writeAtomic0600(" to 2,
     ),

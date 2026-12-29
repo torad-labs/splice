@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import ts from "typescript";
 import { childrenOf, declarationModifiers, declarationName, directChild, functionName, namedOf, propertyName } from "./kotlin-source/ast.ts";
-import { kotlinParser, TEST_ANNOTATIONS, type TsNode } from "./kotlin-source/core.ts";
+import { parseKotlin, TEST_ANNOTATIONS, type TsNode } from "./kotlin-source/core.ts";
 import { extractStringLiteral } from "./kotlin-source/strings.ts";
 import { workingTreeFiles } from "./sources.ts";
 
@@ -142,7 +142,7 @@ function readKotlin(node: TsNode, unit: Unit, values: Set<string>): void {
 }
 
 function kotlinSource(file: string, text: string): Source {
-  const tree = kotlinParser.parse(text);
+  const tree = parseKotlin(text);
   if (!tree) throw new Error(`test-worth: ${file} could not be parsed`);
   const units: Unit[] = [];
   const add = (node: TsNode, name: string | undefined, isTest: boolean): void => {

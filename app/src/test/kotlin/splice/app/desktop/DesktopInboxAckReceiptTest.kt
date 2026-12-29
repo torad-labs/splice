@@ -83,6 +83,9 @@ private const val WRITER = "gary"
 // why: enough acks on the way at once that some of them meet between a read of the cursor and its move.
 private const val MANY = 60L
 
+// why: puts one send or receipt after another by more than the clock's step.
+private const val LATER_MS = 1_000L
+
 class DesktopInboxAckReceiptTest {
     @TempDir
     lateinit var dir: Path
@@ -260,8 +263,8 @@ class DesktopInboxAckReceiptTest {
             setBody("""{"through":$through}""")
         }.status
 
-    /** The writer is a peer here, whose send of [id] to the chat was accepted. */
-    private suspend fun writerSent(id: String) {
+    /** The writer is a peer here, whose send of [id] to the chat was accepted at [at]. */
+    private suspend fun writerSent(id: String, at: Long = System.currentTimeMillis()) {
         store.register(PeerRequest(WRITER, dir.toString(), listOf("*")), emptySet())
         val chat = SessionRecord(
             null,
@@ -272,7 +275,7 @@ class DesktopInboxAckReceiptTest {
             SessionProcess(null, null, null, null, null),
             SessionClient(null, null),
         )
-        mail.recordSend(WRITER, SentRecord(id, chat, 1, SendOutcome.Submitted(id)))
+        PeerMailbox(store, dir.resolve("state"), log) { at }.recordSend(WRITER, SentRecord(id, chat, 1, SendOutcome.Submitted(id)))
     }
 
     /** What the writer reads of its send of [id]: the word for how far it got. */
@@ -297,11 +300,18 @@ class DesktopInboxAckReceiptTest {
         assertEquals(0, receipts.size)
     }
 
-    /** Both files of the chat's journal have rolled since: neither holds a letter from before. */
-    private fun journalRolledTwice() {
+    /** The writer's helper kept a `delivered` receipt at [at]; it names its letter by [id] alone. */
+    private fun writerGotReceipt(id: String, at: Long) {
+        val row = """{"seq":1,"at":$at,"kind":"receipt","origMsgId":"$id","status":"delivered"}"""
+        Files.writeString(dir.resolve("state/peers/$WRITER/journal.jsonl"), "$row\n")
+    }
+
+    /** Both files of the chat's journal have rolled since: neither holds a letter from before, and the oldest row is
+     *  from [at]. */
+    private fun journalRolledTwice(at: Long = 1_100L) {
         val chat = dir.resolve("state/peers/$CHAT")
         Files.delete(chat.resolve("journal.jsonl"))
-        Files.writeString(chat.resolve("journal.1.jsonl"), """{"seq":100,"at":1100,"kind":"webhook"}""" + "\n")
+        Files.writeString(chat.resolve("journal.1.jsonl"), """{"seq":100,"at":$at,"kind":"webhook"}""" + "\n")
     }
 
     private suspend fun receiptsReach(count: Int) = withTimeout(5_000L) { while (receipts.size < count) yield() }
@@ -496,10 +506,7 @@ class DesktopInboxAckReceiptTest {
             next.delivery.startRecovery()
             receiptsReach(2)
             // The writer's helper keeps the receipt by the letter's id, which is all a receipt names.
-            Files.writeString(
-                dir.resolve("state/peers/$WRITER/journal.jsonl"),
-                """{"seq":1,"at":1200,"kind":"receipt","origMsgId":"first","status":"delivered"}""" + "\n",
-            )
+            writerGotReceipt("first", at = System.currentTimeMillis())
 
             assertEquals(
                 setOf("first" to DeliveryStatus.DELIVERED, "first" to DeliveryStatus.HELD),
@@ -514,6 +521,54 @@ class DesktopInboxAckReceiptTest {
             assertEquals("delivered", status(client, "first"))
             next.delivery.close()
         }
+    }
+
+    @Test
+    fun `a new send is not delivered by an earlier letter's receipt while its own letter is still on its way`() =
+        testApplication {
+            val start = System.currentTimeMillis()
+            register()
+            writerSent("first", at = start)
+            letter(1L, "first")
+            val daemon = Daemon(ReadyHelpers())
+            daemon.mount(this)
+            assertEquals(HttpStatusCode.OK, ack(client, 1L))
+            writerGotReceipt("first", at = System.currentTimeMillis())
+            journalRolledTwice()
+            assertEquals("delivered", status(client, "first"), "the earlier send, which the journal no longer holds")
+
+            val resent = System.currentTimeMillis() + LATER_MS
+            writerSent("first", at = resent)
+            val beforeItsLetter = status(client, "first")
+            writerGotReceipt("first", at = resent + LATER_MS)
+            val afterALateReceipt = status(client, "first")
+            letter(101L, "first")
+            val withItsLetter = status(client, "first")
+            assertEquals(HttpStatusCode.OK, ack(client, 101L))
+
+            assertEquals(List(3) { "accepted" }, listOf(beforeItsLetter, afterALateReceipt, withItsLetter))
+            assertEquals("delivered", status(client, "first"))
+            daemon.delivery.close()
+        }
+
+    @Test
+    fun `a send whose command started stays delivered when the journal no longer holds its letter`() = testApplication {
+        val start = System.currentTimeMillis()
+        register()
+        writerSent("first", at = start)
+        letter(1L, "first")
+        val daemon = Daemon(ReadyHelpers())
+        daemon.mount(this)
+        assertEquals(HttpStatusCode.OK, ack(client, 1L))
+
+        // A second letter under the id, whose command started: it was never acknowledged in the inbox.
+        val resent = System.currentTimeMillis() + LATER_MS
+        writerSent("first", at = resent)
+        writerGotReceipt("first", at = resent + LATER_MS)
+        journalRolledTwice(at = resent + 2 * LATER_MS)
+
+        assertEquals("delivered", status(client, "first"))
+        daemon.delivery.close()
     }
 
     @Test

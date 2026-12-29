@@ -246,6 +246,37 @@ class ColdUsageReadRouteTest {
         }
     }
 
+    @Test
+    fun `a request window that cannot be read leaves the hourly totals readable and is told to the requests`(
+        @TempDir dir: Path,
+    ) = runBlocking<Unit> {
+        val fixture = Fixture(dir)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val broken = PerfRowsSource { throw java.io.IOException("the archive cannot be read") }
+        val managed = fixture.managed().let { it.copy(sources = it.sources.copy(perfRows = broken)) }
+        val head = UsageHeadAdapter.providers(providerBooks(mapOf("synthetic" to managed)))
+        try {
+            fixture.release.countDown()
+            val warmup = UsageReadWarmup(scope, head, Dispatchers.IO)
+            warmup.start()
+            val since = System.currentTimeMillis() - 60_000
+            val told = withTimeout(5_000) {
+                var failure: Throwable? = null
+                while (failure == null) {
+                    // the totals are asked first each time, as a page that opens Usage does
+                    warmup.economicsReady(head.all().single())
+                    failure = runCatching { warmup.requestsReady(head.all().single(), since) }.exceptionOrNull()
+                    kotlinx.coroutines.yield()
+                }
+                failure
+            }
+            assertEquals("the archive cannot be read", told.message)
+        } finally {
+            scope.cancel()
+            fixture.closeUnstarted()
+        }
+    }
+
     private class Fixture(dir: Path, private val projected: Boolean = false, holdWindow: Boolean = false) {
         val windowGate = CountDownLatch(if (holdWindow) 1 else 0)
         val entered = CompletableDeferred<Unit>()

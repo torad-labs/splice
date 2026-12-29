@@ -21,7 +21,7 @@ internal data class DoorAgyAsk(
     val conversationKey: String,
     val trailingToolResults: List<BridgedToolResult>,
     val latestUserContent: JsonElement,
-    val besideResults: List<JsonObject>,
+    val besideResults: List<JsonObject> = emptyList(),
 ) {
     val turnRoot: String get() = transcript.turnRoot
 
@@ -58,6 +58,7 @@ internal object DoorAgyRequestParser {
         val systemPrompt = parseSystemPrompt(request["system"])
         val results = extractToolResults(content)
         val speech = messages.map(digests::message)
+        val notes = conversation.context.mapNotNull(::parseSystemPrompt)
         return DoorAgyAsk(
             model = upstreamModel,
             effort = parseEffort(request),
@@ -67,7 +68,7 @@ internal object DoorAgyRequestParser {
                 history = handoff.history(conversation.history.mapNotNull { formatMessage(it) }),
                 earlier = conversation.history,
                 turnRoot = digests.of(listOf(systemPrompt.orEmpty()) + speech.take(conversation.turnLength)),
-                turnContext = conversation.context.mapNotNull(::parseSystemPrompt).joinToString("\n\n").ifEmpty { null },
+                turnContext = notes.joinToString("\n\n").ifEmpty { null },
                 continuation = conversation.continuation,
                 said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + speech,
             ),

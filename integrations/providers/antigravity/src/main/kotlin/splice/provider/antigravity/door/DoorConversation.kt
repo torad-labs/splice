@@ -34,7 +34,7 @@ internal class DoorConversationReader {
             lastSpeaker = index
             dialogue.add(entry)
             // Tool callbacks still belong to the request that started the work.
-            if (role == ASK_USER && !callback(entry[ASK_CONTENT])) turnLength = dialogue.size
+            if (startsTurn(role, entry[ASK_CONTENT])) turnLength = dialogue.size
         }
         val speaker = dialogue.lastOrNull() ?: return null
         // A response prefix is part of the history to continue, never another user command.
@@ -60,6 +60,8 @@ internal class DoorConversationReader {
 
     private fun speaker(role: String?, content: JsonElement?): Boolean =
         (role == ASK_USER || role == ASK_ASSISTANT) && hasContent(content, role)
+
+    private fun startsTurn(role: String?, content: JsonElement?): Boolean = role == ASK_USER && !callback(content)
 
     private fun callback(content: JsonElement?): Boolean = (content as? JsonArray).orEmpty().any {
         val block = it as? JsonObject

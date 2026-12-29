@@ -2,7 +2,7 @@
 // Resolves symlinks along every existing ancestor before any directory is created so a sandbox root that points
 // into the person's own Claude Desktop, Claude Code, splice, or keyring data is refused without writing a byte.
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -21,14 +21,14 @@ export function canonicalPath(target: string): string {
   return tail.length ? join(base, ...tail) : base;
 }
 
-/** True when `candidate` is identical to or nested inside `dir`, or `dir` is inside `candidate`. */
-function overlaps(candidate: string, dir: string): boolean {
-  const rel1 = relative(dir, candidate);
-  if (rel1 === "" || (!rel1.startsWith("..") && !isAbsolute(rel1))) return true;
-  const rel2 = relative(candidate, dir);
-  if (rel2 === "" || (!rel2.startsWith("..") && !isAbsolute(rel2))) return true;
-  return false;
+/** True when `candidate` is `dir` or nested inside it. Only a whole ".." leads out: "..backup" is a folder's name. */
+function within(candidate: string, dir: string): boolean {
+  const rel = relative(dir, candidate);
+  return rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel);
 }
+
+/** True when `candidate` is identical to or nested inside `dir`, or `dir` is inside `candidate`. */
+const overlaps = (candidate: string, dir: string): boolean => within(candidate, dir) || within(dir, candidate);
 
 /** Folders owned by the person that the sandbox may never resolve into or enclose. */
 export function protectedPersonalPaths(env: Record<string, string | undefined> = process.env): string[] {
@@ -83,4 +83,15 @@ export function assertSafeSandboxRoot(root: string, env: Record<string, string |
     }
   }
   return resolved;
+}
+
+/** Refuses a root in which one of `paths`, which the sandbox writes, is a link that leads out of it. */
+export function assertContained(root: string, paths: readonly string[]): void {
+  for (const path of paths) {
+    const at = join(root, path);
+    // A link to what isn't there yet still says where a write would make it.
+    const dangling = !existsSync(at) && lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink();
+    const real = canonicalPath(dangling ? resolve(dirname(at), readlinkSync(at)) : at);
+    if (!within(real, root)) throw new Error(`sandbox refused: ${at} leads out of the sandbox, to ${real}`);
+  }
 }

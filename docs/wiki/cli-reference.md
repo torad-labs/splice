@@ -1507,7 +1507,7 @@ A running front keeps the values it started with. A changed `mcp-front.env` take
 
 | Subcommand | Arguments, defaults and effect |
 |---|---|
-| `start [--watch] [--no-app]` | Creates the root's folders (0700), starts Xvfb (or a nested Xephyr window with `--watch`), a daemon on a generated `splice.toml` with one `sandbox` head, and, unless `--no-app`, Desktop. It prints the `sandbox.json` object: `root`, `display`, `displayPid`, `controlPort`, `headPort`, `daemonPid`, `desktopPid` (null with `--no-app`), `jar` and `watch`. |
+| `start [--watch] [--no-app]` | Creates the root's folders (0700), starts Xvfb (or a nested Xephyr window with `--watch`), a daemon on a generated `splice.toml` with one `sandbox` head, and, unless `--no-app`, Desktop. It prints the `sandbox.json` object: `root`, `display`, `displayPid`, `displayStart`, `controlPort`, `headPort`, `daemonPid`, `daemonStart`, `desktopPid` (null with `--no-app`), `desktopStart`, `jar` and `watch`. Each `…Start` is when that process began, so that a stop never ends another program that got its number. |
 | `shot [PATH]` | Captures the display with `ffmpeg` and prints the absolute path. Default is `<root>/shot-<timestamp-ms>.png`. |
 | `click <x> <y>` | Moves the pointer and clicks button 1. Both coordinates are required. |
 | `type <text>` | Types the remaining words joined by spaces. Text is required. |

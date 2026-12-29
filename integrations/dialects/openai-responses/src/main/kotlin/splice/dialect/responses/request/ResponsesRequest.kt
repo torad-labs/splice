@@ -49,25 +49,7 @@ internal data class ResponsesRequest(
     /** Related serialization controls stay one construction input while their public wire fields
      *  remain explicit in [ResponsesRequestCodec]. This keeps the closed DTO narrow and reviewable. */
     internal val serializationControls: ResponsesRequestSerializationControls = ResponsesRequestSerializationControls(),
-) {
-    val clientMetadata: JsonObject?
-        get() = serializationControls.clientMetadata
-
-    val streamOptions: JsonObject?
-        get() = serializationControls.streamOptions
-
-    val maxOutputTokens: Long?
-        get() = serializationControls.maxOutputTokens
-
-    val temperature: JsonElement?
-        get() = serializationControls.temperature
-
-    val topP: JsonElement?
-        get() = serializationControls.topP
-
-    val serviceTier: String?
-        get() = serializationControls.serviceTier
-}
+)
 
 /** Values whose public Responses names are emitted together by [ResponsesRequestCodec]. */
 internal data class ResponsesRequestSerializationControls(

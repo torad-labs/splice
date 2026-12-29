@@ -74,9 +74,8 @@ public class BudgetStore(
     public fun current(): BudgetsRead = current
 
     /** Refreshes the published policy on the startup or background I/O owner, never on admission. */
-    @Synchronized
     public fun refresh() {
-        current = read()
+        read()
     }
 
     /** The stamp of the version that can't be used whose line was logged, so each is said once. */

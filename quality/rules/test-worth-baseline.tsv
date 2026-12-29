@@ -1905,7 +1905,7 @@ no-entrance	tools/gate/test/git-hooks.test.ts	6
 no-entrance	tools/gate/test/gradle-settings.test.ts	3
 no-entrance	tools/gate/test/handled-error.test.ts	4
 no-entrance	tools/gate/test/hygiene-ratchets.test.ts	5
-no-entrance	tools/gate/test/jdk.test.ts	9
+no-entrance	tools/gate/test/jdk.test.ts	8
 no-entrance	tools/gate/test/ladder-journeys.test.ts	6
 no-entrance	tools/gate/test/landing.test.ts	11
 no-entrance	tools/gate/test/lint-staged.test.ts	4

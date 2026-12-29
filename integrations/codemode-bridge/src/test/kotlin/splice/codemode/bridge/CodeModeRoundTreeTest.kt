@@ -20,10 +20,8 @@ import splice.core.turn.TurnOutcome
 import splice.core.util.JsonWire
 import splice.upstream.InterceptedRoundPost
 import splice.upstream.RoundBody
-import splice.upstream.RoundBodyInterceptor
 import splice.upstream.RoundBodyPost
 import splice.upstream.RoundResult
-import splice.upstream.codemode.CodeModeStep
 import splice.upstream.sse.WireSink
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -59,10 +57,6 @@ internal class CodeModeRoundTreeTest : CodeModeBridgeTestSupport() {
         override suspend fun postInto(body: RoundBody, sink: WireSink): RoundResult = post(body)
     }
 
-    /** The bridge's interceptor through the entry the head uses for a round it holds as a tree. */
-    private fun treeEntry(manager: CodexCodeModeBridge): RoundBodyInterceptor =
-        manager.interceptor(turn(), disableParallel = false) as RoundBodyInterceptor
-
     @Test
     fun `a tree's request digest is the digest its rendered text had, on hard text`() {
         val identity = CodeModeTurnIdentity()
@@ -80,10 +74,7 @@ internal class CodeModeRoundTreeTest : CodeModeBridgeTestSupport() {
      *  record's issued step, without posting it. */
     @Test
     fun `a record written from a round's text is found by the same round arriving as a tree`() = runTest {
-        val script = ArrayDeque(
-            listOf(CodeModeStep.Calls(listOf(call("first", "Read"))), CodeModeStep.Completed("first")),
-        )
-        val writer = bridge(QueuedRuntime(ArrayDeque(listOf(script))))
+        val writer = oneReadBridge()
         val first = request(start)
         val firstText = JsonWire.string(first)
         val issued = RecordingSink()
@@ -137,10 +128,7 @@ internal class CodeModeRoundTreeTest : CodeModeBridgeTestSupport() {
     /** A completed record rewrites the next request; the tree and its text post the same bytes. */
     @Test
     fun `a rewritten history posts the bytes its text spelling posted`() = runTest {
-        val script = ArrayDeque(
-            listOf(CodeModeStep.Calls(listOf(call("first", "Read"))), CodeModeStep.Completed("first")),
-        )
-        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(script))))
+        val manager = oneReadBridge()
         try {
             val issued = RecordingSink()
             manager.interceptor(turn(), disableParallel = false)
@@ -151,16 +139,9 @@ internal class CodeModeRoundTreeTest : CodeModeBridgeTestSupport() {
                 .intercept(JsonWire.string(request(done)), RecordingSink()) { RoundResult.Outcome(completedOutcome()) }
             val next = request("$done," + """{"role":"user","content":"next"}""")
 
-            val textPost = CapturingPost { completedOutcome() }
-            manager.interceptor(turn(), disableParallel = false)
-                .intercept(JsonWire.string(next), RecordingSink(), textPost)
-            val treePost = CapturingPost { completedOutcome() }
-            treeEntry(manager)
-                .intercept(RoundBody.Tree(next), RecordingSink(), treePost)
-
-            val expected = textPost.posted.single().bytes()
-            assertNotEquals(JsonWire.string(next), String(expected, Charsets.UTF_8), "the fixture must rewrite")
-            assertArrayEquals(expected, treePost.posted.single().bytes())
+            val (fromText, fromTree) = postedBytes(manager, next)
+            assertNotEquals(JsonWire.string(next), String(fromText, Charsets.UTF_8), "the fixture must rewrite")
+            assertArrayEquals(fromText, fromTree)
         } finally {
             manager.onHeadStop()
         }
@@ -175,19 +156,22 @@ internal class CodeModeRoundTreeTest : CodeModeBridgeTestSupport() {
         )
         val manager = bridge(ScriptedRuntime(ArrayDeque()))
         try {
-            val textPost = CapturingPost { completedOutcome() }
-            manager.interceptor(turn(), disableParallel = false)
-                .intercept(JsonWire.string(searched), RecordingSink(), textPost)
-            val treePost = CapturingPost { completedOutcome() }
-            treeEntry(manager)
-                .intercept(RoundBody.Tree(searched), RecordingSink(), treePost)
-
-            val expected = textPost.posted.single().bytes()
-            assertEquals(listOf("developer", "user"), roles(expected))
-            assertArrayEquals(expected, treePost.posted.single().bytes())
+            val (fromText, fromTree) = postedBytes(manager, searched)
+            assertEquals(listOf("developer", "user"), roles(fromText))
+            assertArrayEquals(fromText, fromTree)
         } finally {
             manager.onHeadStop()
         }
+    }
+
+    /** The bytes [body] is posted upstream as when it arrives as its text, then when it arrives as the tree. */
+    private suspend fun postedBytes(manager: CodexCodeModeBridge, body: JsonObject): Pair<ByteArray, ByteArray> {
+        val textPost = CapturingPost { completedOutcome() }
+        manager.interceptor(turn(), disableParallel = false)
+            .intercept(JsonWire.string(body), RecordingSink(), textPost)
+        val treePost = CapturingPost { completedOutcome() }
+        treeEntry(manager).intercept(RoundBody.Tree(body), RecordingSink(), treePost)
+        return textPost.posted.single().bytes() to treePost.posted.single().bytes()
     }
 
     private fun roles(bytes: ByteArray): List<String> =

@@ -111,7 +111,8 @@ object CodeModeJournalReadProbe {
             put("uncommitted_bytes", Files.size(file) - replay.committedBytes)
             put("history_limit_bytes", HISTORY_LIMIT_BYTES)
             put("memory_bytes", state.memoryBytes)
-            put("identity_matches", state.key == key)
+            // The replay refuses a revision of another key. A file that committed none proves no identity: null.
+            put("identity_matches", true.takeIf { state.revision > 0L })
         }
     }
 

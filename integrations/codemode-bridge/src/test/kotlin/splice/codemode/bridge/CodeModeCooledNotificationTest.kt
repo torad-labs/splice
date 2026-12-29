@@ -12,10 +12,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import splice.core.turn.GatewayCustomCall
-import splice.core.turn.RoundHandoffs
-import splice.core.turn.TurnOutcome
-import splice.core.turn.Usage
 import splice.core.util.JsonScalars
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCell
@@ -35,7 +31,7 @@ class CodeModeCooledNotificationTest : CodeModeBridgeTestSupport() {
         val host = NotifyingHost()
         val bridge = bridge(host, retention = CodeModeRetention(bytes = 1))
         try {
-            val replies = ArrayDeque(listOf(outcome(outer("live", "await longBuild()")), completedOutcome()))
+            val replies = ArrayDeque(listOf(outerOutcome(outer("live", "await longBuild()")), completedOutcome()))
             bridge.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
                 RoundResult.Outcome(replies.removeFirst())
             }.turn()
@@ -81,13 +77,6 @@ class CodeModeCooledNotificationTest : CodeModeBridgeTestSupport() {
         }
         return JsonObject(root + ("input" to JsonArray(root.getValue("input").jsonArray + added))).toString()
     }
-
-    private fun outcome(call: GatewayCustomCall) = TurnOutcome.Success(
-        false,
-        false,
-        Usage(),
-        handoffs = RoundHandoffs(customCalls = listOf(call)),
-    )
 
     private class NotifyingHost : NativeCodeModeLifecycle {
         private lateinit var options: NativeCodeModeOptions

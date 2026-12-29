@@ -42,9 +42,7 @@ import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.Tear
 import splice.core.memory.HeapBudget
-import splice.core.turn.RoundHandoffs
 import splice.core.turn.TurnOutcome
-import splice.core.turn.Usage
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeResult
@@ -174,7 +172,8 @@ class CodeModeJournalRecoveryTest {
                 val file = dir.resolve("tear-$layout-$prefix.json")
                 CodeModeStateJournal.write(file, text)
                 Files.writeString(file, delta.take(prefix), StandardOpenOption.APPEND)
-                assertEquals(record.id, CodeModeStateJournal.read(file, Json).records.single().id, "prefix $prefix")
+                val kept = codec.encodeToJsonElement(CodeModeStateJournal.read(file, Json))
+                assertEquals(codec.encodeToJsonElement(checkpoint), kept, "layout $layout prefix $prefix")
                 CodeModeStateJournal.write(file, delta)
                 assertEquals("new", CodeModeStateJournal.read(file, Json).records.single().output, "retry $prefix")
             }
@@ -454,6 +453,7 @@ class CodeModeJournalRecoveryTest {
         store.save(listOf(first, second), listOf(marker), dirtyKeys = setOf("alpha"), changedRecord = first)
         val recovered = CodeModeStateJournal.read(file, codec)
         assertEquals(listOf(first.id, second.id), recovered.records.map { it.id })
+        assertEquals(listOf("recovered source", second.origin.source), recovered.records.map { it.source })
         assertEquals(listOf(first.progress.output, second.progress.output), recovered.records.map { it.output })
         assertEquals(listOf(marker), recovered.expired)
     }
@@ -956,13 +956,7 @@ class CodeModeLiveSwitchPartialAndInterruptTest : CodeModeBridgeTestSupport() {
     }
 
     private suspend fun runExec(manager: CodexCodeModeBridge, conv: CodexCodeModeBridge.Turn, callId: String) {
-        val execOutcome = TurnOutcome.Success(
-            false,
-            false,
-            Usage(),
-            handoffs = RoundHandoffs(customCalls = listOf(outer(callId))),
-        )
-        val replies = ArrayDeque(listOf(execOutcome, completedOutcome()))
+        val replies = ArrayDeque(listOf(outerOutcome(callId), completedOutcome()))
         manager.interceptor(conv, disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
             RoundResult.Outcome(replies.removeFirst())
         }

@@ -11,11 +11,8 @@ import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodeModeJournaling
 import splice.codemode.bridge.CodeModeRecords
 import splice.codemode.bridge.CodeModeRetention
-import splice.codemode.bridge.CodeModeRuntimes
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
-import splice.upstream.codemode.CodeModeCell
-import splice.upstream.codemode.CodeModeRuntime
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -26,6 +23,19 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicLong
+
+/** Another process on a store: it locks the file it is given, says so, and keeps the lock until its input ends. */
+internal object StoreLockHolder {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        FileChannel.open(Path.of(args.single()), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            checkNotNull(channel.tryLock())
+            println("locked")
+            System.out.flush()
+            System.`in`.read()
+        }
+    }
+}
 
 class CodeModeKeptStoreTest {
     private val nowMs = 1_790_000_100_000L
@@ -42,18 +52,6 @@ class CodeModeKeptStoreTest {
         override fun instant(): Instant = Instant.ofEpochMilli(current.get())
     }
 
-    private fun unusedRuntime(): CodeModeRuntimes = CodeModeRuntimes {
-        object : CodeModeRuntime {
-            override suspend fun start(
-                source: String,
-                tools: Set<String>,
-                descriptions: Map<String, String>,
-            ): CodeModeCell = error("no script execution expected in kept-store unit test")
-
-            override fun close() = Unit
-        }
-    }
-
     private fun bridge(
         dir: Path,
         legacy: Path,
@@ -61,7 +59,7 @@ class CodeModeKeptStoreTest {
         keepWork: () -> Boolean = { true },
     ): CodexCodeModeBridge = CodexCodeModeBridge(
         CodeModeBridgeConfig(
-            runtimes = unusedRuntime(),
+            runtimes = { error("no script execution expected in kept-store unit test") },
             state = CodeModeStateLocation(dir, legacy, CodeModeJournaling(keepWork)),
             retention = CodeModeRetention(),
             clock = clock,
@@ -136,16 +134,12 @@ class CodeModeKeptStoreTest {
         val clock = SteppingClock(nowMs - 20_000L)
         val bridge = bridge(dir, legacy, clock, keepWork = { keepWork })
         try {
-            val oldRecord = CodeModeRecords.of("conv-old", 1, updatedAt = nowMs - 20_000L)
-            assertTrue(bridge.registry.add(oldRecord))
-            bridge.registry.complete(oldRecord, "done")
+            completeRecord(bridge, "conv-old", nowMs - 20_000L)
             assertTrue(Files.exists(bridge.registry.files.path("conv-old")))
 
             keepWork = false
             clock.set(nowMs - 1_000L)
-            val memRecord = CodeModeRecords.of("conv-mem", 1, updatedAt = nowMs - 1_000L)
-            assertTrue(bridge.registry.add(memRecord))
-            bridge.registry.complete(memRecord, "done")
+            completeRecord(bridge, "conv-mem", nowMs - 1_000L)
             assertTrue(Files.notExists(bridge.registry.files.path("conv-mem")), "opt-out writes no journal")
 
             clock.set(nowMs)
@@ -175,26 +169,41 @@ class CodeModeKeptStoreTest {
         assertTrue(refusedOpen is CodeModeStoreRemoval.Refused, "open store must refuse removal: $refusedOpen")
         assertTrue(Files.exists(db) && Files.exists(wal) && Files.exists(legacy))
 
+        // This process and another one refuse a second lock in different ways: an exception here, no lock there.
         FileChannel.open(storeLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
-            val lock = checkNotNull(channel.tryLock())
-            try {
-                val refusedLocked = closed.removeClosedStore(openInProcess = false)
-                assertTrue(
-                    refusedLocked is CodeModeStoreRemoval.Refused,
-                    "locked store must refuse removal: $refusedLocked",
-                )
-                assertTrue(Files.exists(db) && Files.exists(wal) && Files.exists(legacy))
-                closed.clear()
-                assertTrue(Files.exists(db) && Files.exists(wal), "clear took a locked store's files")
-                assertTrue(Files.exists(legacy), "clear took a locked store's older state")
-            } finally {
-                lock.release()
-            }
+            checkNotNull(channel.tryLock()).use { assertKeptWhileLocked(closed, listOf(db, wal, legacy)) }
         }
+        lockedElsewhere(storeLock) { assertKeptWhileLocked(closed, listOf(db, wal, legacy)) }
 
         val removed = closed.removeClosedStore(openInProcess = false)
         assertEquals(CodeModeStoreRemoval.Removed(legacyRemoved = true, storeRemoved = true), removed)
         assertFalse(Files.exists(dir) || Files.exists(legacy))
+    }
+
+    private fun assertKeptWhileLocked(closed: CodeModeClosedStore, files: List<Path>) {
+        val refused = closed.removeClosedStore(openInProcess = false)
+        assertTrue(refused is CodeModeStoreRemoval.Refused, "locked store must refuse removal: $refused")
+        assertTrue(files.all { Files.exists(it) }, "a refused removal took a locked store's files")
+        closed.clear()
+        assertTrue(files.all { Files.exists(it) }, "clear took a locked store's files")
+    }
+
+    /** Runs [check] while another process holds the lock on [file]. */
+    private fun lockedElsewhere(file: Path, check: () -> Unit) {
+        val holder = ProcessBuilder(
+            "${System.getProperty("java.home")}/bin/java",
+            "-cp",
+            checkNotNull(System.getProperty("codex.testClasspath")),
+            StoreLockHolder::class.java.name,
+            file.toString(),
+        ).redirectErrorStream(true).start()
+        try {
+            assertEquals("locked", holder.inputReader().readLine())
+            check()
+        } finally {
+            holder.outputStream.close()
+            holder.waitFor()
+        }
     }
 
     @Test

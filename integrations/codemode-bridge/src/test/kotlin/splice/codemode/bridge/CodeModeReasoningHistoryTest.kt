@@ -15,13 +15,13 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.turn.RoundHandoffs
-import splice.core.turn.RoundText
+import splice.codemode.bridge.CodeModeWireItems.appended
 import splice.core.turn.TurnOutcome
-import splice.core.turn.Usage
+import splice.core.util.JsonScalars
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
@@ -45,15 +45,16 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
             val (read, edit) = start(manager)
             val late = Json.parseToJsonElement("""{"role":"system","content":"A peer's message."}""")
 
-            val outcome = resume(
+            val posted = resume(
                 manager,
                 appended(history(read, edit), late),
                 CodeModeResult(read, "A"),
                 CodeModeResult(edit, "B"),
             )
 
-            assertTrue(outcome is TurnOutcome.Success, outcome.toString())
             assertEquals(2, runtime.cell.advances, "the script got its results before the message")
+            assertTrue("both done" in scriptOutput(posted), scriptOutput(posted))
+            assertEquals(listOf(late), afterOutput(posted), "the message follows the script's output")
         }
 
     @Test
@@ -63,16 +64,23 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
         val (read, edit) = start(manager)
         val added = Json.parseToJsonElement("""{"type":"reasoning","id":"rs_added","summary":[]}""")
 
-        resume(manager, appended(history(read, edit), added), CodeModeResult(read, "A"), CodeModeResult(edit, "B"))
+        val posted = resume(
+            manager,
+            appended(history(read, edit), added),
+            CodeModeResult(read, "A"),
+            CodeModeResult(edit, "B"),
+        )
 
         assertEquals(1, runtime.cell.advances, "replay nobody put in the tail is new content")
+        assertInterrupted(posted)
+        assertEquals(listOf(added), afterOutput(posted), "the new reasoning follows the script's output")
     }
 
     @Test
     fun `a script's own preface, replayed in a history with reasoning, is not new content`() = runTest {
         val runtime = runtime()
         val manager = bridge(runtime)
-        val (read, edit) = start(manager, preface())
+        val (read, edit) = start(manager, prefacedOutcome(PREFACE, outer()))
         val replayed = Json.parseToJsonElement("""{"role":"assistant","content":"$PREFACE"}""")
 
         resume(
@@ -89,18 +97,22 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
     fun `reasoning nothing recorded before the script's preface is new content`() = runTest {
         val runtime = runtime()
         val manager = bridge(runtime)
-        val (read, edit) = start(manager, preface())
+        val (read, edit) = start(manager, prefacedOutcome(PREFACE, outer()))
         val added = Json.parseToJsonElement("""{"type":"reasoning","id":"rs_added","summary":[]}""")
         val replayed = Json.parseToJsonElement("""{"role":"assistant","content":"$PREFACE"}""")
 
-        resume(
+        val posted = resume(
             manager,
-            history(read, edit, opening = listOf(added, replayed).fold(OPENING, ::appended)),
+            history(read, edit, opening = listOf(added, replayed).fold(OPENING, CodeModeWireItems::appended)),
             CodeModeResult(read, "A"),
             CodeModeResult(edit, "B"),
         )
 
         assertEquals(1, runtime.cell.advances, "the tail starts at the baseline's end, not after the preface")
+        assertInterrupted(posted)
+        assertEquals(1, posted.count { it == added }, "the new reasoning goes out once: $posted")
+        val prefaces = posted.indices.filter { PREFACE in posted[it].toString() }
+        assertEquals(listOf(posted.indexOf(added) + 1), prefaces, "the preface goes out once, after it: $posted")
     }
 
     /** A script that asks for a Read and an Edit at once, then finishes. */
@@ -124,18 +136,39 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
         return read to edit
     }
 
-    /** The model says [PREFACE], then starts the script. */
-    private fun preface() = TurnOutcome.Success(
-        hasToolUse = false,
-        incomplete = false,
-        usage = Usage(),
-        text = RoundText(bodyText = PREFACE, emittedText = true),
-        handoffs = RoundHandoffs(customCalls = listOf(outer())),
-    )
+    /** The client's next request [body], carrying [results], succeeds: the input it posted upstream. */
+    private suspend fun resume(
+        manager: CodexCodeModeBridge,
+        body: String,
+        vararg results: CodeModeResult,
+    ): List<JsonElement> {
+        val posts = mutableListOf<String>()
+        val outcome = manager.interceptor(turn(results = results.toList()), disableParallel = false)
+            .intercept(body, RecordingSink()) {
+                posts += it
+                RoundResult.Outcome(completedOutcome())
+            }.turn()
+        assertTrue(outcome is TurnOutcome.Success, outcome.toString())
+        return Json.parseToJsonElement(posts.single()).jsonObject.getValue("input").jsonArray
+    }
 
-    private suspend fun resume(manager: CodexCodeModeBridge, body: String, vararg results: CodeModeResult) =
-        manager.interceptor(turn(results = results.toList()), disableParallel = false)
-            .intercept(body, RecordingSink()) { RoundResult.Outcome(completedOutcome()) }.turn()
+    private fun isOutput(item: JsonElement): Boolean =
+        JsonScalars.str(item as? JsonObject, "type") == "custom_tool_call_output"
+
+    private fun scriptOutput(posted: List<JsonElement>): String =
+        posted.single(::isOutput).jsonObject.getValue("output").jsonPrimitive.content
+
+    private fun afterOutput(posted: List<JsonElement>): List<JsonElement> =
+        posted.drop(posted.indexOfFirst(::isOutput) + 1)
+
+    /** The script was stopped with both client results in hand, and the model is told so. */
+    private fun assertInterrupted(posted: List<JsonElement>) {
+        val evidence = terminatedEvidence(scriptOutput(posted))
+        assertEquals("interrupted", evidence.getValue("status").jsonPrimitive.content)
+        val results = evidence.getValue("results").jsonArray
+        assertEquals(listOf("A", "B"), results.map { it.jsonObject.getValue("output").jsonPrimitive.content })
+        assertEquals(JsonArray(emptyList()), evidence["unresolved"])
+    }
 
     /** [opening], then both calls, each with its output where [outputs] has one. */
     private fun history(
@@ -151,10 +184,5 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
             )
         }
         return calls.fold(opening) { body, item -> appended(body, Json.parseToJsonElement(item)) }
-    }
-
-    private fun appended(body: String, item: JsonElement): String {
-        val root = Json.parseToJsonElement(body).jsonObject
-        return JsonObject(root + ("input" to JsonArray(root.getValue("input").jsonArray + item))).toString()
     }
 }

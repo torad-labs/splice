@@ -39,12 +39,12 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
         state.dead.set(true)
         val failure = AtomicReference<Throwable?>()
         val owns = AtomicBoolean(false)
-        val lookup = daemon(failure) {
+        val lookup = CodeModeHeldThread.daemon(failure) {
             owns.set(state.round.owns(turn("client-pending")))
         }
         state.registry.changes.edit(state.record) {
             lookup.start()
-            waiting(lookup)
+            CodeModeHeldThread.await(lookup, "the source operation must wait for the held record key", WAIT_MILLIS)
             state.record.update {
                 val pendingCall = CodeModePending(
                     "runtime-pending",
@@ -148,7 +148,7 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
         val release = CountDownLatch(1)
         val failure = AtomicReference<Throwable?>()
         val expected = IllegalStateException("synthetic scope failure")
-        val holder = daemon(failure) {
+        val holder = CodeModeHeldThread.daemon(failure) {
             first.withKey("first") {
                 first.tryKey("first") {
                     CodeModeSourceEnds.defer(CodeModeSourceLease("first", state.round, rounds))
@@ -187,13 +187,13 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
     private fun endedAfterKey(state: LiveState, site: String, ending: Runnable) {
         val readerError = AtomicReference<Throwable?>()
         val endingError = AtomicReference<Throwable?>()
-        val reader = daemon(readerError) {
+        val reader = CodeModeHeldThread.daemon(readerError) {
             readSource(state)
         }
-        val end = daemon(endingError) {
+        val end = CodeModeHeldThread.daemon(endingError) {
             state.registry.changes.edit(state.record) {
                 reader.start()
-                waiting(reader)
+                CodeModeHeldThread.await(reader, "the source operation must wait for the held record key", WAIT_MILLIS)
                 ending.run()
             }
         }
@@ -211,24 +211,13 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
     private inner class LiveState(
         retention: CodeModeRetention = CodeModeRetention(),
         writer: CodeModeStateWrite? = null,
-        beforeEnd: Runnable? = null,
     ) {
         val dead = AtomicBoolean(false)
-        var onDeath = Runnable {}
         private val config = CodeModeBridgeConfig(
             { error("no runtime is needed") },
             stateLocation(),
             retention = retention,
-            cellLease = CodeModeCellLease(
-                sessionAlive = CodeModeSessionAlive {
-                    if (dead.get()) {
-                        onDeath.run()
-                        false
-                    } else {
-                        true
-                    }
-                },
-            ),
+            cellLease = CodeModeCellLease(sessionAlive = CodeModeSessionAlive { !dead.get() }),
         )
         val registry = CodexCodeModeRegistry(config, Json, 1.hours, writer)
         val machine = CodexCodeModeMachine(config, registry, CodexCodeModeValidation(config))
@@ -254,22 +243,8 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
             }
             val rounds = ConcurrentHashMap<String, CodeModeLiveRound>()
             rounds[record.id] = round
-            record.live.sourceEnd = CodeModeSourceLease(record.id, round, rounds, beforeEnd)
+            record.live.sourceEnd = CodeModeSourceLease(record.id, round, rounds)
         }
-    }
-
-    private fun daemon(failure: AtomicReference<Throwable?>, action: Runnable): Thread = Thread(action).apply {
-        isDaemon = true
-        uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, error -> failure.set(error) }
-    }
-
-    private fun waiting(thread: Thread) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_MILLIS)
-        while (thread.isAlive && thread.state != Thread.State.WAITING) {
-            if (System.nanoTime() >= deadline) break
-            Thread.onSpinWait()
-        }
-        assertEquals(Thread.State.WAITING, thread.state, "the source operation must wait for the held record key")
     }
 }
 

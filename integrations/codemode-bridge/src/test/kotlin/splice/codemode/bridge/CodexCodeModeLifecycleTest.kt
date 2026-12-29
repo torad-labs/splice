@@ -226,10 +226,12 @@ class CodexCodeModeLifecycleTest : CodeModeBridgeTestSupport() {
         assertFalse(runtime.cell.closed)
 
         val corrected = turn(results = listOf(CodeModeResult(firstId, "A"), CodeModeResult(secondId, "B")))
-        manager.interceptor(corrected, null, disableParallel = false)
+        val resumed = manager.interceptor(corrected, null, disableParallel = false)
             .intercept(requestWithTwoResults(firstId, secondId), RecordingSink()) {
                 RoundResult.Outcome(completedOutcome())
-            }
+            }.turn()
+        assertTrue(resumed is TurnOutcome.Success, resumed.toString())
+        assertFalse((resumed as TurnOutcome.Success).usage.origin.codeModeDiverged)
         assertEquals(3, runtime.cell.advances)
     }
 

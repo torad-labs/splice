@@ -126,18 +126,33 @@ test("a signed pick applies to main steps only and a late Stop cannot cut the ne
     },
   };
   const run = (event: string, input: unknown): Promise<unknown> => hooks.get(event)!(engine, input, async e => e);
+  const stream = async (input: unknown) => {
+    const hook = hooks.get("turn.step") as unknown as (
+      engine: unknown, event: unknown, next: (event: unknown) => AsyncGenerator<unknown, unknown>,
+    ) => AsyncGenerator<unknown, unknown>;
+    const reply = hook(engine, input, async function* (sent) {
+      yield "first chunk";
+      yield "last chunk";
+      return sent;
+    });
+    expect(await reply.next()).toEqual({ done: false, value: "first chunk" });
+    expect(await reply.next()).toEqual({ done: false, value: "last chunk" });
+    const result = await reply.next();
+    expect(result.done).toBe(true);
+    return result.value;
+  };
   try {
     await run("turn.start", { turnId: "one", text: "" });
     await waiting.promise;
     const step = { turnId: "one", model: "original", effort: "high" };
-    expect(await run("turn.step", step)).toEqual({ ...step, model: "selected", effort: "low" });
+    expect(await stream(step)).toEqual({ ...step, model: "selected", effort: "low" });
     const fork = { ...step, agentId: "fork" };
-    expect(await run("turn.step", fork)).toEqual(fork);
+    expect(await stream(fork)).toEqual(fork);
     await run("turn.complete", { turnId: "one" });
     await run("turn.start", { turnId: "two", text: "" });
     first.resolve(Response.json({ stopTurn: "one" }));
     const fresh = { ...step, turnId: "two" };
-    expect(await run("turn.step", fresh)).toEqual(fresh);
+    expect(await stream(fresh)).toEqual(fresh);
     second.resolve(Response.json({ stopTurn: "two" }));
     expect(await ended.promise).toBe("two");
     expect(stopped).toEqual(["two"]);

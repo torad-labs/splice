@@ -351,9 +351,9 @@ export const register: Register = on => {
   })
 
   // A pick is frozen at turn.start. Never change a tool continuation mid-turn or a subagent's own model.
-  on('turn.step', (_, e, next) => {
-    if (e.agentId || e.turnId !== activeTurnId || !selection) return next(e)
-    return next({ ...e, ...selection })
+  on('turn.step', async function* (_, e, next) {
+    const pick = !e.agentId && e.turnId === activeTurnId ? selection : undefined
+    return yield* next(pick ? { ...e, ...pick } : e)
   })
 
   on('session.state', async ($, e, next) => {

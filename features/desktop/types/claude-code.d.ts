@@ -11,6 +11,8 @@ declare module 'claude-code' {
   }
   type SessionInfo = { transcriptPath?: string; state?: { status?: string } }
   type AgentEvent = { agentId?: string }
+  type Step = AgentEvent & { turnId: string; model: string; effort?: string | number }
+  type StepStream = AsyncGenerator<unknown, unknown, unknown>
   type ToolCall = AgentEvent & { tool: string; tool_use_id: string; message_id?: unknown; chose?: unknown }
   type Engine = {
     session: { info(): Promise<SessionInfo> }
@@ -61,7 +63,7 @@ declare module 'claude-code' {
     (event: 'session.start', hook: ($: Engine, e: unknown, next: Next) => unknown): unknown
     (event: 'session.state', hook: ($: Engine, e: { waitingFor?: string }, next: Next) => unknown): unknown
     (event: 'turn.start', hook: ($: Engine, e: AgentEvent & { turnId: string; text: string }, next: Next) => unknown): unknown
-    (event: 'turn.step', hook: ($: Engine, e: AgentEvent & { turnId: string; model: string; effort?: string | number }, next: Next) => unknown): unknown
+    (event: 'turn.step', hook: ($: Engine, e: Step, next: (e: Step) => StepStream) => StepStream): unknown
     (event: 'tool.call', hook: ($: Engine, e: ToolCall, next: Next) => unknown): unknown
     (event: 'turn.complete', hook: ($: Engine, e: AgentEvent & { turnId: string; isAborted?: boolean }, next: Next) => unknown): unknown
     (event: 'tool.run', matcher: { tool: string }, hook: ($: Engine, e: unknown, next: Next) => Promise<Answer>): unknown

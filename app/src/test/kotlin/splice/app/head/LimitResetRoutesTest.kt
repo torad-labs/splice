@@ -54,6 +54,7 @@ import splice.auth.claude.ClaudeLimitResets
 import splice.auth.claude.ClaudeLoginHeaders
 import splice.auth.claude.HeadLimitResets
 import splice.auth.claude.LoginReadAgain
+import splice.auth.claude.UnconfirmedSpends
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
@@ -117,6 +118,7 @@ class LimitResetRoutesTest {
         val client = ClaudeLimitResets(
             { agent },
             {},
+            UnconfirmedSpends(dir.resolve("unconfirmed-resets.json")),
             AuthClient { HttpClient(MockEngine { anthropic(it) }) { install(HttpTimeout) } },
         )
         val logins = if (claudeLogins) listOf(wired(LOGIN)) else emptyList()
@@ -284,6 +286,26 @@ class LimitResetRoutesTest {
             assertTrue(asked?.isString == true && asked.content.isNotBlank(), spends.toString())
             assertEquals(spends[0], spends[1], "asked again as the very same request")
         }
+
+    @Test
+    fun `asking again after a restart sends the request whose answer was lost`() {
+        spendAnswer = null
+        testApplication {
+            routes()
+            assertEquals(HttpStatusCode.Conflict, spend("""{"label":"$LOGIN","kind":"fable"}""").status)
+        }
+
+        spendAnswer = """{"result":"reset","resets_left":1}"""
+        testApplication {
+            routes()
+            assertEquals(HttpStatusCode.OK, spend("""{"label":"$LOGIN","kind":"fable"}""").status)
+            assertEquals(HttpStatusCode.OK, spend("""{"label":"$LOGIN","kind":"fable"}""").status)
+        }
+
+        val ids = spends.map { text(it, "request_id") }
+        assertEquals(ids[0], ids[1], "the lost request, sent again")
+        assertEquals(2, ids.distinct().size, "a reset asked for after the first was confirmed is a new one: $ids")
+    }
 
     @Test
     fun `a command with no Claude login says it has no resets`() = testApplication {

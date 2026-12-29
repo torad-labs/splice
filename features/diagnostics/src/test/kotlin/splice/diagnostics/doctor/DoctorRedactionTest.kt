@@ -35,6 +35,13 @@ class DoctorRedactionTest {
         assertTrue(out.contains(""""api_key": "<redacted>""""), out)
         assertTrue(out.contains(""""note":"kept"}"""), "the value after the secret survives: $out")
         assertEquals("token=<redacted> next", redaction.text("token=abc,def next"), "unquoted: masked to the space")
+        val quoted = mapOf(
+            """password="two \"odd\" words" next""" to """password="<redacted>" next""",
+            "'secret': 'it\\'s two words' next" to "'secret': '<redacted>' next",
+            """{\"token\": \"two words\", \"note\": 1}""" to """{\"token\": \"<redacted>\", \"note\": 1}""",
+            """password="cut off before its end""" to """password="<redacted>""",
+        )
+        quoted.forEach { (text, masked) -> assertEquals(masked, redaction.text(text), "the whole quoted value goes") }
     }
 
     @Test

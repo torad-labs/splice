@@ -14,7 +14,9 @@ import splice.storage.process.ProcessRequest
 import splice.storage.process.ProcessRunner
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
@@ -28,7 +30,7 @@ internal class DoctorPathCheck(private val probes: DoctorProbes) {
         val onPath = value.orEmpty().split(':')
             .filter { it.isNotEmpty() }
             .mapNotNull { probes.safePath(it) }
-            .any { it == binDir }
+            .any { it == binDir || (Files.exists(it) && resolved(it) == resolved(binDir)) }
         return if (onPath) {
             DoctorCheck("PATH", CheckStatus.OK, "$binDir is on PATH")
         } else {
@@ -69,11 +71,9 @@ internal class DoctorPathCheck(private val probes: DoctorProbes) {
     private fun linkCheck(link: Path, command: String, shim: Path?): DoctorCheck {
         // DR-69: the entry stat is the probe — NoSuch through a traversable parent is genuinely
         // not-linked; any other failure is a PRESENT-but-unreadable bin, a different diagnosis.
-        val entryStat = Cancellables
-            .runCatchingCancellable { Files.getLastModifiedTime(link, NOFOLLOW_LINKS) }
-            .exceptionOrNull()
+        val entryStat = statFailure(link, NOFOLLOW_LINKS)
         return when {
-            entryStat is java.nio.file.NoSuchFileException ->
+            entryStat is NoSuchFileException ->
                 DoctorCheck(
                     CHECK_WRAPPER,
                     CheckStatus.FAIL,
@@ -104,18 +104,34 @@ internal class DoctorPathCheck(private val probes: DoctorProbes) {
                     "'$command' exists at $link but is not a splice-managed symlink",
                     "move the foreign file aside, then: $FIX_RELINK",
                 )
-            !Files.exists(link) ->
-                DoctorCheck(
-                    CHECK_WRAPPER,
-                    CheckStatus.FAIL,
-                    "'$command' is a dangling symlink (target gone)",
-                    FIX_RELINK,
-                    DoctorFix.INSTALL_ALL,
-                    fixKind = FixKind.COMMAND,
-                )
-            else -> DoctorCheck(CHECK_WRAPPER, CheckStatus.OK, "'$command' → ${Files.readSymbolicLink(link)}")
+            else -> targetCheck(link, command)
         }
     }
+
+    /** What the link [command] runs: only proven absence is a dangling link, which linking again repairs. */
+    private fun targetCheck(link: Path, command: String): DoctorCheck {
+        val target = Files.readSymbolicLink(link)
+        return when (val failure = statFailure(link)) {
+            null -> DoctorCheck(CHECK_WRAPPER, CheckStatus.OK, "'$command' → $target")
+            is NoSuchFileException -> DoctorCheck(
+                CHECK_WRAPPER,
+                CheckStatus.FAIL,
+                "'$command' is a dangling symlink (target gone)",
+                FIX_RELINK,
+                DoctorFix.INSTALL_ALL,
+                fixKind = FixKind.COMMAND,
+            )
+            else -> DoctorCheck(
+                CHECK_WRAPPER,
+                CheckStatus.FAIL,
+                "'$command' → $target is unreadable (${SafeFailureText.render(failure)}), not missing",
+                "fix access to $target and its parents, then re-run doctor",
+            )
+        }
+    }
+
+    private fun statFailure(path: Path, vararg options: LinkOption): Throwable? =
+        Cancellables.runCatchingCancellable { Files.getLastModifiedTime(path, *options) }.exceptionOrNull()
 
     /** [path] with its links resolved; null when it does not resolve. A shim that does not resolve is the shim row's
      *  own diagnosis (missing, dangling or unreadable, each with its remedy), and a link that does not resolve cannot
@@ -159,7 +175,7 @@ internal class DoctorPathCheck(private val probes: DoctorProbes) {
                     CheckStatus.WARN,
                     "'${link.fileName}' → $shim names no head in the topology (left by a renamed or removed " +
                         "head; or give that command a head again in the topology)",
-                    "rm $link",
+                    "rm ${ShellPath(link)}",
                     fixKind = FixKind.COMMAND,
                 )
             }

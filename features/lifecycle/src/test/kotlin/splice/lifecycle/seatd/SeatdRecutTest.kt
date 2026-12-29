@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
-import splice.core.util.EnvReader
 import splice.lifecycle.upgrade.UpgradeFetch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -20,17 +19,10 @@ import java.util.concurrent.atomic.AtomicReference
 
 class SeatdRecutTest(@TempDir scratch: Path) {
     private val home = scratch
-    private val share = home.resolve("share with spaces")
-    private val bin = home.resolve("local bin")
-    private val installer = SeatdInstaller(
-        EnvReader { key ->
-            when (key) {
-                "SPLICE_SHARE_DIR" -> share.toString()
-                "SPLICE_BIN_DIR" -> bin.toString()
-                else -> null
-            }
-        },
-    )
+    private val store = SeatdStore(home)
+    private val share = store.share
+    private val bin = store.bin
+    private val installer = store.installer
     private val platform = SeatdPlatform(procRoot = Files.createDirectory(home.resolve("proc")))
     private val target = share.resolve("seatd/3.0.0/seatd")
     private val readOnly = PosixFilePermissions.fromString("r-x------")
@@ -65,7 +57,7 @@ class SeatdRecutTest(@TempDir scratch: Path) {
             }
 
             val stuck = staging(root).single()
-            failed(
+            store.failed(
                 result,
                 SeatdInstaller.Failure.ATOMIC_ACTIVATION_FAILED,
                 "existing installation was not changed",
@@ -212,10 +204,4 @@ class SeatdRecutTest(@TempDir scratch: Path) {
 
     private fun sha256(bytes: ByteArray): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-
-    private fun failed(result: SeatdInstaller.Result, kind: SeatdInstaller.Failure, vararg words: String) {
-        val failure = assertInstanceOf(SeatdInstaller.Result.Failed::class.java, result)
-        assertEquals(kind, failure.kind)
-        words.forEach { assertTrue(failure.message.contains(it), failure.message) }
-    }
 }

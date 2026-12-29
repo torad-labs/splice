@@ -62,7 +62,7 @@ internal abstract class UpgradeRig {
         calls += cmd
         when (cmd[0]) {
             "gh" -> gh.exit(cmd)
-            "diff" -> UpgradeExit(1, "--- release\n+++ live\n-echo stock\n+echo patched\n")
+            "diff" -> diff(Path.of(cmd[cmd.size - 2]), Path.of(cmd.last()))
             "systemctl" -> systemctl(cmd, unitJar)
             "env" -> if (cmd.last() == "check-config") {
                 checkNotNull(draftCheck)(Path.of(cmd[1].substringAfter("=")))
@@ -71,6 +71,12 @@ internal abstract class UpgradeRig {
             }
             else -> java(cmd)
         }
+    }
+
+    private fun diff(from: Path, to: Path): UpgradeExit {
+        val (gone, added) = Files.readAllLines(from) to Files.readAllLines(to)
+        val body = (gone - added.toSet()).map { "-$it" } + (added - gone.toSet()).map { "+$it" }
+        return UpgradeExit(if (body.isEmpty()) 0 else 1, (listOf("--- $from", "+++ $to") + body).joinToString("\n"))
     }
 
     /** Whether the candidate's `check-boot` writes the class archive it is asked for: the path of the jar it ran from,
@@ -83,10 +89,13 @@ internal abstract class UpgradeRig {
         return UpgradeExit(0, "")
     }
 
+    private fun unitState(unitJar: Path?) = if (unitJar != null && unitActive) "active\n" else "inactive\n"
+
     protected fun systemctl(cmd: List<String>, unitJar: Path?): UpgradeExit = when (cmd[2]) {
         "show" -> UpgradeExit(0, unitJar?.let { "java -jar $it daemon" } ?: "")
-        "is-active" -> UpgradeExit(0, if (unitJar != null && unitActive) "active\n" else "inactive\n")
-        else -> UpgradeExit(0, "").also { unitRestarts++ }
+        "is-active" -> UpgradeExit(0, unitState(unitJar))
+        "restart", "kill" -> UpgradeExit(0, "").also { unitRestarts++ }
+        else -> error("unexpected systemctl verb: $cmd")
     }
 
     /** What the candidate's `check-config` answers: 0 for a splice.toml it boots on, 3 with the findings it refuses. */

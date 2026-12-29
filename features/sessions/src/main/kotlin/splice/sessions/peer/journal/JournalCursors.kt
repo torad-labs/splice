@@ -5,6 +5,7 @@
 package splice.sessions.peer.journal
 
 import splice.core.util.HandledFailures
+import splice.storage.io.TopologyFileLock
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -35,8 +36,18 @@ internal class JournalCursors(dir: Path, private val files: PeerJournalFiles) {
     /** The last seq the reader acknowledged, or 0. */
     fun read(): Long = numberIn(readFile) ?: 0L
 
-    fun advanceRead(to: Long) {
-        files.writeNumber(readFile, to)
+    /** Moves the read cursor up to [to], and never back; the cursor as it then stands. Two requests can acknowledge at
+     *  once, and so can two daemons while one hands over to the next, so the read, the compare and the write are one
+     *  step under a lock they all take. */
+    fun advanceRead(to: Long): Long {
+        val before = read()
+        if (to <= before) return before
+        files.prepare()
+        return TopologyFileLock.held(readFile) {
+            val held = read()
+            if (to > held) files.writeNumber(readFile, to)
+            maxOf(held, to)
+        }
     }
 
     /** The last seq the webhook finished, or null when it never pushed or its cursor was reset. */

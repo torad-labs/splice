@@ -6,6 +6,7 @@
 package splice.launch.install
 
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.EnvReader
 import splice.terminal.ConfirmPrompt

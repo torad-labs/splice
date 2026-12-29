@@ -97,6 +97,12 @@ public class DesktopPeerDirectDelivery(
         fun entered(active: ActiveDesktopSteer): Boolean =
             handoff != null && active()?.status(message.steerId)?.delivery == SteerDelivery.ENTERED
 
+        fun waitsForMain(threads: DesktopThreadRelay): Boolean {
+            if (threads.owns(message)) return true
+            if (!recovered || handoff != null) return false
+            return threads.destination(message) != null
+        }
+
         suspend fun waitingForThread(ticket: PeerThreadTicket?) {
             val reason = when {
                 command == MailCommand.SUBMITTED -> QUEUED_REASON
@@ -297,8 +303,7 @@ public class DesktopPeerDirectDelivery(
             while (!isAlreadyRead(task.peer, task.msgId) && !settled(task)) waiter.wait(timing.steerStatusPollMs)
             return true
         }
-        if (active == null || threads.owns(task.message)) return false
-        if (task.recovered && task.handoff == null && threads.destination(task.message) != null) return false
+        if (active == null || task.waitsForMain(threads)) return false
         return trySteer(task, active)
     }
 

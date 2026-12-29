@@ -4,7 +4,7 @@
 package splice.oauth
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -38,7 +38,7 @@ class LoginIoTest {
         )
 
         val body = """{"tokens":{"access_token":"new","refresh_token":"r"},"last_refresh":"now"}"""
-        val (signedIn, _) = signIn(primary, body)
+        val (signedIn, _) = SignInPersistence().persistWithOutput(primary, body)
 
         val onDisk = read(primary)
         assertTrue(signedIn)
@@ -57,7 +57,7 @@ class LoginIoTest {
         val primary = tmp.resolve("auth.json")
         Files.writeString(primary, "{ not json")
 
-        val (signedIn, out) = signIn(primary, """{"access_token":"new"}""")
+        val (signedIn, out) = SignInPersistence().persistWithOutput(primary, """{"access_token":"new"}""")
 
         assertTrue(signedIn, out)
         assertTrue("$primary could not be read" in out && "replaces it whole" in out, out)
@@ -94,9 +94,10 @@ class LoginIoTest {
             nowIso = "2026-10-26T00:00:00Z",
         )
         val account = OAuthAccountFiles().loginAccount(AuthKind.ChatgptOAuth, primary, requestedLabel = null)
-        val signedIn = async(Dispatchers.Default) {
-            SignInPersistence().persist(primary, signIn.toString(), account)
+        val signedIn = async(start = CoroutineStart.UNDISPATCHED) {
+            SignInPersistence().persistSuspending(primary, signIn.toString(), account)
         }
+        assertTrue(signedIn.isActive, "the sign-in waits for the refresh that holds the credential's lock")
         granted.complete(Unit)
         refreshing.await()
 
@@ -110,14 +111,11 @@ class LoginIoTest {
     fun `a first sign-in into a folder that does not exist yet still signs in`(@TempDir tmp: Path) {
         val primary = tmp.resolve("auth").resolve("codex.json")
 
-        val (signedIn, out) = signIn(primary, """{"access_token":"new"}""")
+        val (signedIn, out) = SignInPersistence().persistWithOutput(primary, """{"access_token":"new"}""")
 
         assertTrue(signedIn, out)
         assertEquals("new", read(primary)["access_token"]?.jsonPrimitive?.content)
     }
-
-    private fun signIn(primary: Path, authJson: String): Pair<Boolean, String> =
-        SignInPersistence().persistWithOutput(primary, authJson)
 
     private fun read(path: Path) = Json.parseToJsonElement(Files.readString(path)).jsonObject
 }

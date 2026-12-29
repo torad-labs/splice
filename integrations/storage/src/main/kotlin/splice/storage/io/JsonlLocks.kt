@@ -25,12 +25,12 @@ internal object JsonlLocks {
         setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
 
     /** Run [held] holding [file]'s lock. It is handed null when the cross-process lock was not had within
-     *  [LOCK_WAIT_MS]: the caller then goes on without it, each as it says. */
-    inline fun <T> holding(file: Path, held: (FileLock?) -> T): T {
+     *  [waitMs]: the caller then goes on without it, each as it says. */
+    inline fun <T> holding(file: Path, waitMs: Long, held: (FileLock?) -> T): T {
         val normalized = file.toAbsolutePath().normalize()
         synchronized(monitors.computeIfAbsent(normalized) { Any() }) {
             channel(normalized).use { channel ->
-                val lock = acquire(channel)
+                val lock = acquire(channel, waitMs)
                 try {
                     return held(lock)
                 } finally {
@@ -47,10 +47,10 @@ internal object JsonlLocks {
         return FileChannel.open(lockPath, LOCK_OPTIONS, mode)
     }
 
-    /** tryLock poll to [LOCK_WAIT_MS]; null means the budget is spent. A same-JVM overlap throws instead of queueing,
+    /** tryLock poll to [waitMs]; null means the budget is spent. A same-JVM overlap throws instead of queueing,
      *  so held-is-held either way — KeyStore.acquireBounded says the same thing about the same primitive. */
-    fun acquire(channel: FileChannel): FileLock? {
-        val deadline = System.currentTimeMillis() + LOCK_WAIT_MS
+    fun acquire(channel: FileChannel, waitMs: Long): FileLock? {
+        val deadline = System.currentTimeMillis() + waitMs
         while (true) {
             val lock = try {
                 channel.tryLock()
@@ -64,12 +64,6 @@ internal object JsonlLocks {
         }
     }
 
-    // why (DR-178): three orders of magnitude above a healthy hold (stat + maybe-rename + append) and far
-    // below the multi-second parking that harms the lane. Deliberately much tighter than
-    // KeyStore's 5s, because what waits here is not one CLI command but every other writer in the
-    // process.
-    private const val LOCK_WAIT_MS = 250L
-
     // why: the interval KeyStore polls the same tryLock at.
     private const val LOCK_POLL_MS = 25L
 }
@@ -77,10 +71,16 @@ internal object JsonlLocks {
 /** A line file read or replaced whole while no [JsonlSink.appendLine] of this or another process is inside its write.
  *  When the cross-process lock is not had in time each goes on without it, as an append then appends. */
 public object JsonlWhole {
+    /** How long a file that is replaced whole waits for its lock, its appends included ([JsonlSink.appendLine]'s
+     *  `waitMs`). Going on without the lock loses a record here: a line appended between another process's read and
+     *  its replacement goes with the old file. So this outlasts a process that stalls inside its hold, and stays
+     *  within the two seconds a turn may wait for the disk. */
+    public const val WAIT_MS: Long = 2_000L
+
     /** [file]'s bytes judged by [judge] and, when it answers new contents, those put in the file's place in the same
      *  hold. A reader beside a live writer can otherwise see the front of a line still being written, and take it for
      *  a write cut short; and a line another process appends before the new contents land would be lost with the old. */
-    public fun <T> mend(file: Path, judge: JsonlMend<T>): T = JsonlLocks.holding(file) {
+    public fun <T> mend(file: Path, judge: JsonlMend<T>): T = JsonlLocks.holding(file, WAIT_MS) {
         val mended = judge(Files.readAllBytes(file))
         mended.contents?.let { SecureFile.writeAtomic0600(file, it) }
         mended.value
@@ -89,7 +89,7 @@ public object JsonlWhole {
     /** [contents] put in [file]'s place in one move. A line another process appends while the file is replaced would
      *  otherwise go to the file that is replaced, and be lost with it. */
     public fun replace(file: Path, contents: String) {
-        JsonlLocks.holding(file) { SecureFile.writeAtomic0600(file, contents) }
+        JsonlLocks.holding(file, WAIT_MS) { SecureFile.writeAtomic0600(file, contents) }
     }
 }
 

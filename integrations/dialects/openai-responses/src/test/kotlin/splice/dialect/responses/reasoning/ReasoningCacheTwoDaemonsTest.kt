@@ -9,10 +9,18 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.storage.io.JSONL_LOCK_SUFFIX
 import java.io.File
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private fun round(name: String) = StoredRound(listOf("call_$name"), listOf("cipher-$name"))
@@ -92,6 +100,29 @@ class ReasoningCacheTwoDaemonsTest(@param:TempDir private val state: Path) {
         assertEquals(keys.associateWith { setOf("cipher-first", "cipher-second", "cipher-theirs") }, restarted())
     }
 
+    /** The other daemon here is this test, holding the file's lock on a channel of its own. It stalls between its read
+     *  and its replacement until the record is in, or for longer than a telemetry line would wait for the lock. */
+    @Test
+    fun `a record added while the other daemon stalls in mending the file is kept`() {
+        val file = dir.resolve("conv-a.jsonl").apply { writeText(line("first")) }
+        val added = CountDownLatch(1)
+        val lock = dir.resolve("conv-a.jsonl$JSONL_LOCK_SUFFIX")
+        val adding = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use {
+                val mended = Files.writeString(state.resolve("mended"), "${file.readText()}\n")
+                val append = CompletableFuture.supplyAsync {
+                    files.append("conv-a", round("ours")).also { added.countDown() }
+                }
+                val _ = added.await(STALL_MS, TimeUnit.MILLISECONDS)
+                Files.move(mended, file, StandardCopyOption.ATOMIC_MOVE)
+                append
+            }
+        }
+
+        assertTrue(adding.join())
+        assertEquals(mapOf("conv-a" to setOf("cipher-first", "cipher-ours")), restarted())
+    }
+
     @Test
     fun `conversations the other daemon ends during a restore cost the rest nothing`() {
         assertTrue(files.append("kept", round("ours")))
@@ -128,3 +159,4 @@ private const val RACES = 200
 private const val RESTORES = 10
 private const val ENDED = 300
 private const val DRAIN_MS = 10_000L
+private const val STALL_MS = 600L

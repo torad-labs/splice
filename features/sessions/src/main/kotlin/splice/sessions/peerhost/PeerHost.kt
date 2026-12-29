@@ -63,7 +63,7 @@ internal class PeerHost(
 
     /** Stops every peer and waits for each to clean up. */
     public suspend fun close() {
-        val all = hosted.values.toList()
+        val all = ArrayList(hosted.values)
         all.forEach { it.stop.complete(Unit) }
         all.map { it.done }.joinAll()
     }

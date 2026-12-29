@@ -205,7 +205,7 @@ public class ModRunner(
         stopped = true
         val others = folders.fence() + projectFolders?.fence().orEmpty()
         others.forEach { it.stop(reason) }
-        val served = roster.values.toList()
+        val served = ArrayList(roster.values)
         served.forEach { if (forwarding == null) it.stop(reason) else it.handOver(reason, forwarding) }
         return served + others
     }

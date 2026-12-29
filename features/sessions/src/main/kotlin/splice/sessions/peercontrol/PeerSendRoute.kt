@@ -76,8 +76,10 @@ public class PeerSendRoute(
         sendAnswer(principal, jsonBody.parse(call)).send(call)
     }
 
+    private fun unauthorized(): PeerAnswer = PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+
     internal suspend fun sendAnswer(principal: PeerPrincipal, body: JsonObject?): PeerAnswer {
-        if (store.get(principal) == null) return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+        if (store.get(principal) == null) return unauthorized()
         val to = PeerReplies.string(body, "to")?.trim()?.takeIf { it.isNotEmpty() }
         val text = PeerReplies.string(body, "text")
         if (to == null || text == null) {
@@ -109,7 +111,7 @@ public class PeerSendRoute(
         return oneAtATime(principal.name, id) {
             // The other machines were asked, and an earlier send under the id waited for, since the key was checked.
             if (store.get(principal) == null) {
-                return@oneAtATime PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+                return@oneAtATime unauthorized()
             }
             val prior = id?.let { parts.mail?.prior(principal.name, it) }
             val turn = PeerSendRequests.turn(prior, request, to)
@@ -228,7 +230,7 @@ public class PeerSendRoute(
         sending: Sending,
         plain: String? = null,
     ): PeerAnswer {
-        val config = store.get(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+        val config = store.get(principal) ?: return unauthorized()
         val byName = plain != null && store.mayReach(config, plain, null, listOf(remote.peer))
         if (!byName && !store.mayReach(config, remote.address, null)) {
             return PeerReplies.refuse(HttpStatusCode.Forbidden, "the target is outside this peer's sendTo")
@@ -295,7 +297,7 @@ public class PeerSendRoute(
         resolution: HarnessPeerResolution,
     ): PeerAnswer {
         val snap = parts.routingSnapshot()
-        val config = snap.resolve(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+        val config = snap.resolve(principal) ?: return unauthorized()
         val refusal = refusal(config, target, sending, resolution.seat, snap)
         if (refusal != null) return refusal
         val wait = rate.take(config.name, limits.of(config.name))

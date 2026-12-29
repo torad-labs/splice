@@ -23,6 +23,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** A local Codex desktop IPC owner for one already-loaded conversation. */
 internal class CodexDesktopStandIn(
@@ -34,6 +35,9 @@ internal class CodexDesktopStandIn(
     private val streamVersion: Int = 13,
 ) : AutoCloseable {
     val requests = LinkedBlockingQueue<JsonObject>()
+
+    /** How many connections were accepted, whatever they went on to ask. */
+    val connections = AtomicInteger()
 
     private val listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
 
@@ -86,7 +90,10 @@ internal class CodexDesktopStandIn(
     private fun serve() {
         try {
             while (listener.isOpen) {
-                listener.accept().use(::serveConnection)
+                listener.accept().use { channel ->
+                    connections.incrementAndGet()
+                    serveConnection(channel)
+                }
             }
         } catch (failure: IOException) {
             // Closing the stand-in is the fixture's owner-disconnect signal.

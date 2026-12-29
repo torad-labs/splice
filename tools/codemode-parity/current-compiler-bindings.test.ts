@@ -153,7 +153,7 @@ describe("pinned compiler bindings", () => {
     const expected = await f.seal(); await writeFile(external, "changed metadata data!!");
     await expect(loadCompilerBindings(f.path, expected, f.files)).rejects.toThrow("input hash differs");
     await expect(parseCompilerBindings(compilerTextLines("DefId(0:0 ~ sample[abc]) => OwnerNodes {"), compilerTextLines(""))).rejects.toThrow("incomplete compiler output");
-    const owner = "DefId(0:0 ~ sample[abc])", hir = `${owner} => OwnerNodes {\n}`, body = `${owner}:\nThir {\n}`;
+    const owner = "DefId(0:0 ~ sample[abc])", hir = `${owner} => OwnerNodes {\n    node: Item {\n        owner_id: ${owner},\n    },\n}`, body = `${owner}:\nThir {\n}`;
     await parseCompilerBindings(compilerTextLines(hir), compilerTextLines(body));
     for (const thir of [`${owner}:`, `${body}\n${owner}:`, `${owner}:\n${body}`]) await expect(parseCompilerBindings(compilerTextLines(hir), compilerTextLines(thir))).rejects.toThrow("incomplete compiler output");
   });

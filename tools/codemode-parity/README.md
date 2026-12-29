@@ -217,6 +217,13 @@ acknowledged replay from unknown reasoning and reject an unaccepted cleared
 result as authority. These are independent checks; a passing client flow does
 not prove that an older history bug was reproduced.
 
+A new user message is not a cancellation. In `history.real-steering` the host
+finishes when it receives the last callback answer. The model must get that
+typed result before the new prompt. When the script is still running, the
+HTTP steering test checks that the foreground yields and a later wait gets
+the answer from the same cell. A client interruption marker, by contrast,
+must retain the accepted answers and identify unanswered calls.
+
 The production candidate jar carries code mode's pinned native host and no legacy GraalJS runtime
 entries; `packaging.native-host` enforces their absence. The baseline jar is the frozen pre-removal
 release named in `reference-lock.json` and still carries the legacy GraalJS worker this historical

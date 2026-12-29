@@ -7,6 +7,10 @@ package splice.core.client
  */
 public const val LAUNCH_PROOF_HEADER: String = "x-splice-launch-proof"
 
+/** The header a session started by one provider's own command (`claude-grok`, a door command) names that provider in
+ *  (ANTHROPIC_CUSTOM_HEADERS carries it), so the gateway keeps the session's own calls on it. */
+public const val LAUNCH_PROVIDER_HEADER: String = "x-splice-launch-provider"
+
 /** The header a launched session names its CLAUDE_CODE_MAX_CONTEXT_TOKENS in (ANTHROPIC_CUSTOM_HEADERS carries it), so
  *  every request says the window the process that sent it divides an env-governed id's count by. */
 public const val CLIENT_WINDOW_HEADER: String = "x-splice-client-window"

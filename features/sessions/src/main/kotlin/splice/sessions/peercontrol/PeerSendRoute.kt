@@ -107,6 +107,10 @@ public class PeerSendRoute(
         val malformed = request.refusal(body)
         val id = request.id?.takeIf { malformed == null }
         return oneAtATime(principal.name, id) {
+            // The other machines were asked, and an earlier send under the id waited for, since the key was checked.
+            if (store.get(principal) == null) {
+                return@oneAtATime PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+            }
             val prior = id?.let { parts.mail?.prior(principal.name, it) }
             val turn = PeerSendRequests.turn(prior, request, to)
             when {

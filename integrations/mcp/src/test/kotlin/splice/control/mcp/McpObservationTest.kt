@@ -46,8 +46,10 @@ class McpObservationTest : McpHostFixture() {
         val completed = events.filter { it.kind == PerfEventKind.TOOL_FINISHED }
         assertEquals(2, completed.size)
         assertEquals(2, completed.map { it.links.toolId }.toSet().size)
-        assertEquals(setOf(first, second), completed.map { it.links.sessionId }.toSet())
-        assertEquals(setOf("codex", "claude"), completed.map { it.scope.head }.toSet())
+        assertEquals(
+            setOf(first to "codex", second to "claude"),
+            completed.map { it.links.sessionId to it.scope.head }.toSet(),
+        )
         assertTrue(completed.all { it.scope.transport == "mcp" })
         completed.forEach {
             assertEquals(OutcomeTag.OK.wire, it.outcome)

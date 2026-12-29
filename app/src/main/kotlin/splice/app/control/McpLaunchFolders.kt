@@ -98,12 +98,12 @@ internal class McpLaunchFolders(
         val considered = read.map { it.plan }.filter { project == null || it.folder.normalize().startsWith(project) }
         return JsonArray(
             considered.mapNotNull { plan ->
-                val left = plan.leftOut.firstOrNull { declared.matches(it.name, it.scope, it.source) }
-                when {
-                    plan.servers.any { declared.matches(it.name, it.scope, it.source) } -> place(plan, null)
-                    left != null -> place(plan, left.reason)
-                    else -> null
-                }
+                val loaded = plan.servers.filter { declared.matches(it.name, it.scope, it.source) }
+                    .map { it.name to null }
+                val left = plan.leftOut.filter { declared.matches(it.name, it.scope, it.source) }
+                    .map { it.name to it.reason }
+                // One plugin file can declare `foo` and `alt_foo`, and both names end in `_foo`: `foo` is the shorter.
+                (loaded + left).minByOrNull { (name, _) -> name.length }?.let { (_, reason) -> place(plan, reason) }
             },
         )
     }

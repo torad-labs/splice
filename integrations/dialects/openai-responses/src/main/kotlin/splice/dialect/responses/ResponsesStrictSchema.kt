@@ -47,16 +47,16 @@ internal object ResponsesStrictSchema {
     /** [schema] rewritten into [subset]: objects closed and every key required where the subset asks, each optional
      *  field made nullable, annotations the subset does not take dropped. Null when no rewrite keeps every answer to
      *  it valid against [schema]: a keyword or format outside the subset, a reference it cannot follow, a free-form
-     *  object, or a size past its limits. */
+     *  object, a size past its limits, or a null no reader could trace to the union branch it was answered for. */
     fun rewrite(schema: JsonObject, subset: StrictSchemaSubset): Rewritten? {
         val walk = Rewrite(schema, subset)
         val rewritten = walk.root() ?: return null
-        return Rewritten(rewritten, walk.nullable).takeIf { walk.withinLimits() }
+        return Rewritten(rewritten, walk.nullable).takeIf { walk.withinLimits() && walk.restorable() }
     }
 
     /** [value], an answer to a rewritten schema, brought back to [schema], the caller's: a field the caller left
      *  optional that the answer set to null is left out. */
-    fun restore(value: JsonElement, schema: JsonObject): JsonElement = Restore(schema).of(value, schema)
+    fun restore(value: JsonElement, schema: JsonObject): JsonElement = Restore(schema).of(value, listOf(schema))
 
     private fun types(schema: JsonObject): List<String> = when (val type = schema[FIELD_TYPE]) {
         is JsonPrimitive -> listOfNotNull(type.takeIf { it.isString }?.content)
@@ -132,6 +132,8 @@ internal object ResponsesStrictSchema {
         private var properties = 0
         private var enumValues = 0
         private var chars = 0
+        private var ambiguous = false
+        private val branches = Branches(root)
 
         fun root(): JsonObject? {
             val objectRoot = types(root) == listOf(OBJECT) && UNIONS.none { it in root }
@@ -146,9 +148,14 @@ internal object ResponsesStrictSchema {
                 .all { (count, limit) -> limit == null || count <= limit }
         }
 
+        /** Whether [Restore] can bring every answer back: a nullable field leaves none, or each answer tells which
+         *  union branch it was given for. */
+        fun restorable(): Boolean = !nullable || !ambiguous
+
         private fun node(source: JsonElement?, level: Int): JsonObject? {
             val schema = (source as? JsonObject)?.takeIf { admitted(it, level) } ?: return null
             count(schema)
+            if (!branches.toldApart(schema)) ambiguous = true
             val inner = if (objectish(schema)) level + 1 else level
             val out = linkedMapOf<String, JsonElement>()
             for ((key, value) in schema) {
@@ -231,54 +238,120 @@ internal object ResponsesStrictSchema {
 
         /** Whether a reference reaches, through further references, the schema it sits in. */
         private fun circular(): Boolean {
-            val defs = ((root[DEFS] as? JsonObject).orEmpty() + (root[DEFINITIONS] as? JsonObject).orEmpty())
-            if ("#" in references(root)) return true
-            val edges = defs.mapValues { (_, schema) -> references(schema).map { it.substringAfterLast('/') } }
-            return defs.keys.any { start -> reaches(edges, start, start) }
+            val edges = mutableMapOf("#" to references(root))
+            for (table in listOf(DEFS, DEFINITIONS)) {
+                (root[table] as? JsonObject).orEmpty()
+                    .forEach { (name, schema) -> edges["#/$table/$name"] = references(schema) }
+            }
+            return edges.keys.any { start -> reaches(edges, start, start) }
         }
     }
 
+    /** The union branches a schema of [root] may stand for, and the one an answer was given for. */
+    private class Branches(private val root: JsonObject) {
+        /** The schemas an answer to one of [schemas] is held to: references followed, unions opened. */
+        fun of(schemas: List<JsonObject>): List<JsonObject> {
+            val seen = linkedSetOf<JsonObject>()
+            val pending = ArrayDeque(schemas)
+            while (pending.isNotEmpty()) {
+                val next = pending.removeFirst()
+                if (!seen.add(next)) continue
+                val ref = ref(next)
+                if (ref == null) {
+                    UNIONS.forEach { key -> pending.addAll((next[key] as? JsonArray).orEmpty().mapNotNull(::asSchema)) }
+                } else {
+                    target(root, ref)?.let(pending::add)
+                }
+            }
+            return seen.filter { ref(it) == null }
+        }
+
+        /** The object schema in [shapes] that [answer] was given for. Every key is required, so an answer holds
+         *  exactly its branch's keys; branches of the same keys differ by a literal ([toldApart]). */
+        fun answered(answer: JsonObject, shapes: List<JsonObject>): JsonObject? = shapes.firstOrNull { shape ->
+            val properties = properties(shape)
+            properties.keys == answer.keys && answer.all { (name, field) ->
+                val omitted = field is JsonNull && name !in names(shape, REQUIRED)
+                omitted || literals(properties[name])?.contains(field) ?: true
+            }
+        }
+
+        /** Whether an answer to [schema] shows which of its union branches it was given for, wherever two branches
+         *  would be brought back differently. */
+        fun toldApart(schema: JsonObject): Boolean {
+            if (UNIONS.none { it in schema }) return true
+            val seen = mutableSetOf<List<JsonObject>>()
+            var shapes = of(listOf(schema))
+            while (shapes.size > 1 && seen.add(shapes)) {
+                val sameKeys = shapes.filter { PROPERTIES in it }.groupBy { properties(it).keys }.values
+                if (sameKeys.any { group -> !distinct(group) }) return false
+                shapes = of(items(shapes))
+            }
+            return true
+        }
+
+        fun items(shapes: List<JsonObject>): List<JsonObject> = shapes.mapNotNull { asSchema(it[ITEMS]) }
+
+        private fun distinct(group: List<JsonObject>): Boolean = group.withIndex().all { (index, one) ->
+            group.drop(index + 1).all { other -> differByLiteral(one, other) || restoredAlike(one, other) }
+        }
+
+        /** Whether both branches require a property and fix it to literals they do not share. */
+        private fun differByLiteral(one: JsonObject, other: JsonObject): Boolean =
+            names(one, REQUIRED).intersect(names(other, REQUIRED).toSet()).any { name ->
+                val here = literals(properties(one)[name])
+                val there = literals(properties(other)[name])
+                here != null && there != null && here.intersect(there).isEmpty()
+            }
+
+        /** Whether both branches leave out the same nulls, at every depth. */
+        private fun restoredAlike(one: JsonObject, other: JsonObject): Boolean =
+            names(one, REQUIRED).toSet() == names(other, REQUIRED).toSet() &&
+                properties(one).all { (name, here) ->
+                    val there = properties(other)[name]
+                    here == there || listOf(here, there).none { nests(it) }
+                }
+
+        private fun nests(source: JsonElement?): Boolean =
+            asSchema(source)?.keys.orEmpty().any { it in UNIONS || it == REF || it == PROPERTIES || it == ITEMS }
+
+        /** The strings, booleans and null a schema fixes its value to, or null when it fixes none. A number is left
+         *  out: one value has several spellings. */
+        private fun literals(source: JsonElement?): Set<JsonElement>? {
+            val shape = of(listOfNotNull(asSchema(source))).singleOrNull() ?: return null
+            val values = shape[CONST]?.let { listOf(it) } ?: (shape[ENUM] as? JsonArray) ?: return null
+            return values.toSet().takeIf { fixed -> fixed.all(::spelledOneWay) }
+        }
+
+        private fun spelledOneWay(value: JsonElement): Boolean =
+            value is JsonPrimitive && (value is JsonNull || value.isString || value.booleanOrNull != null)
+
+        private fun properties(shape: JsonObject): JsonObject = asSchema(shape[PROPERTIES]) ?: JsonObject(emptyMap())
+
+        private fun asSchema(source: JsonElement?): JsonObject? = source as? JsonObject
+    }
+
     /** An answer walked alongside the caller's schema, leaving out each null its optional fields came back as. */
-    private class Restore(private val root: JsonObject) {
-        fun of(value: JsonElement, schema: JsonObject): JsonElement {
-            val node = resolved(schema)
+    private class Restore(root: JsonObject) {
+        private val branches = Branches(root)
+
+        /** [value], an answer to one of [schemas]. */
+        fun of(value: JsonElement, schemas: List<JsonObject>): JsonElement {
+            val shapes = branches.of(schemas)
             return when (value) {
-                is JsonObject -> objectOf(value, node)
-                is JsonArray -> (branches(node).firstNotNullOfOrNull { it[ITEMS] as? JsonObject })
-                    ?.let { items -> JsonArray(value.map { of(it, items) }) } ?: value
+                is JsonObject -> branches.answered(value, shapes)?.let { objectOf(value, it) } ?: value
+                is JsonArray -> branches.items(shapes).let { items -> JsonArray(value.map { of(it, items) }) }
                 is JsonPrimitive -> value
             }
         }
 
-        private fun objectOf(value: JsonObject, schema: JsonObject): JsonObject {
-            val shape = branches(schema).firstOrNull { branch ->
-                val props = (branch[PROPERTIES] as? JsonObject)?.keys ?: return@firstOrNull false
-                props.containsAll(value.keys)
-            } ?: return value
-            val props = shape[PROPERTIES] as JsonObject
+        private fun objectOf(value: JsonObject, shape: JsonObject): JsonObject {
+            val properties = shape[PROPERTIES] as? JsonObject
             val required = names(shape, REQUIRED).toSet()
             return JsonObject(
                 value.filterNot { (name, field) -> field is JsonNull && name !in required }
-                    .mapValues { (name, field) -> (props[name] as? JsonObject)?.let { of(field, it) } ?: field },
+                    .mapValues { (name, field) -> of(field, listOfNotNull(properties?.get(name) as? JsonObject)) },
             )
-        }
-
-        /** [schema] and the union branches it may stand for, references followed. */
-        private fun branches(schema: JsonObject): List<JsonObject> =
-            listOf(schema) + UNIONS.flatMap { key ->
-                (schema[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::resolved) }
-            }
-
-        /** [schema] with its reference chain followed, as far as the chain stays new. */
-        private fun resolved(schema: JsonObject): JsonObject {
-            var node = schema
-            val seen = mutableSetOf<String>()
-            var ref = ref(node)
-            while (ref != null && seen.add(ref)) {
-                node = target(root, ref) ?: return node
-                ref = ref(node)
-            }
-            return node
         }
     }
 }

@@ -73,9 +73,11 @@ internal class DoorSessionRelaunchRouteTest : SessionRelaunchRig() {
             assertEquals("The claude command is not linked; run splice install.", said(hereReply.second, "error"))
             assertEquals(HttpStatusCode.Conflict, boxReply.first, boxReply.second)
             assertEquals(
-                "The $BOX_COMMAND command is not linked; run splice install $BOX_COMMAND.",
+                "The $BOX_COMMAND command is not linked; run splice install.",
                 said(boxReply.second, "error"),
             )
+            Files.createSymbolicLink(bin.resolve(BOX_COMMAND), share.resolve("removed-release"))
+            assertEquals(boxReply, daemon.relaunch(DOOR_BOX), "a link that leads nowhere is no link")
             assertTrue(terminal.sent.isEmpty() && terminal.restarted.isEmpty(), "nothing typed, nothing started")
             assertEquals(here, panes.paneFor(DOOR_HERE), "each stays where it runs")
             assertEquals(box, panes.paneFor(DOOR_BOX), "each stays where it runs")

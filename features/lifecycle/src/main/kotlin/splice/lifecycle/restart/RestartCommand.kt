@@ -57,9 +57,9 @@ public class RestartCommand(
 
     /** [expectedVersion] is what the restarted daemon must report: this CLI's own, or the release an
      *  upgrade just activated (the old CLI running `splice upgrade` is not the version coming up).
-     *  [waitForCompactions] false is `--now`, and the upgrade's own call, which has waited already. [sockets] hands
-     *  splice's ports to systemd before a restart through splice.service, so that restart and every later one queue
-     *  the requests that arrive while the daemon is down (ListenerSockets). */
+     *  [waitForCompactions] false is the upgrade's own call, which has waited already; [now] waits for none either.
+     *  [sockets] hands splice's ports to systemd before a restart through splice.service, so that restart and every
+     *  later one queue the requests that arrive while the daemon is down (ListenerSockets). */
     public fun restart(
         expectedVersion: String = GATEWAY_VERSION,
         waitForCompactions: Boolean = true,
@@ -69,22 +69,22 @@ public class RestartCommand(
         leaveOutBroken: Boolean = false,
     ): RestartResult {
         if (now) output.line("splice: --now is no longer needed; restarting without waiting")
+        val waits = waitForCompactions && !now
         val topology = topologyRead.read() ?: return RestartResult.FAILED
         val choice = permission(topology, leaveOutBroken)
         return when (choice) {
             RestartChoice.NEEDS_ANSWER -> RestartResult.NEEDS_ANSWER
             RestartChoice.STAY -> RestartResult.FAILED
             RestartChoice.FIX -> if (repair.offer()) {
-                restart(expectedVersion, waitForCompactions, sockets, waitAll = waitAll)
+                restart(expectedVersion, waits, sockets, waitAll = waitAll)
             } else {
                 RestartResult.FAILED
             }
-            RestartChoice.GO -> {
-                val started = start(topology, expectedVersion, waitForCompactions, sockets, waitAll)
-                if (started) RestartResult.DONE else RestartResult.FAILED
-            }
+            RestartChoice.GO -> result(start(topology, expectedVersion, waits, sockets, waitAll))
         }
     }
+
+    private fun result(started: Boolean): RestartResult = if (started) RestartResult.DONE else RestartResult.FAILED
 
     private fun permission(topology: Topology, leaveOutBroken: Boolean): RestartChoice {
         if (leaveOutBroken || topology.off.isEmpty()) return RestartChoice.GO

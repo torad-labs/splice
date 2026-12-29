@@ -56,12 +56,15 @@ internal class ControlOwnership(
         adopt(server, handOn)
         val bound = boundary.runCatchingDaemonBoundary { server.start() }
             .onFailure {
-                // "another owns it" is said only while the port is not ours: start() also starts what rides on the
-                // listener after the bind, and a failure there has no second process to look for. The listener is the
-                // witness, not the exception's class: Netty's native transport words a taken port as its own error.
-                val taken = !server.bound
-                val said = if (taken) "could not bind" else "failed to start on"
-                val then = if (taken) "another owns it, exiting" else "exiting"
+                // "another owns it" is said only of a bind that was tried and failed: start() reads the key before it
+                // and starts what rides on the listener after it, and a failure there has no second process to look
+                // for. How far the server got is the witness, not the exception's class: Netty's native transport
+                // words a taken port as its own error.
+                val (said, then) = when {
+                    server.bound -> "failed to start on" to "exiting"
+                    server.triedToBind -> "could not bind" to "another owns it, exiting"
+                    else -> "failed before it opened" to "exiting"
+                }
                 log(
                     "[daemon] control plane " + said + " :${LogSafe.str(controlPort.toString())} " +
                         "(${LogSafe.str(it.message.orEmpty())}); " + then + "\n",

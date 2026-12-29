@@ -11,21 +11,8 @@ internal class HubHolderReplacements(
     private val stops: HubHolderStops,
     private val retirements: HubHolderRetirements,
 ) {
-    fun retire(
-        oldSocket: String,
-        oldGeneration: String,
-        candidateSocket: String,
-        candidateTuple: String,
-        candidateGeneration: String,
-    ): McpResult<Unit> {
-        val replacement = HubReplacement(
-            oldSocket,
-            oldGeneration,
-            candidateSocket,
-            candidateTuple,
-            candidateGeneration,
-        )
-        return when (retirements.state(replacement)) {
+    fun retire(replacement: HubReplacement): McpResult<Unit> =
+        when (retirements.state(replacement)) {
             HubRetirementState.RETIRED -> McpResult.Served(Unit)
             HubRetirementState.ROLLED_BACK -> McpResult.Refused("this replacement was already rolled back")
             HubRetirementState.RETIRING -> reconcile(replacement)
@@ -34,30 +21,15 @@ internal class HubHolderReplacements(
             )
             null -> beginRetirement(replacement)
         }
-    }
 
-    fun rollback(
-        oldSocket: String,
-        oldGeneration: String,
-        candidateSocket: String,
-        candidateTuple: String,
-        candidateGeneration: String,
-    ): McpResult<Unit> {
-        val replacement = HubReplacement(
-            oldSocket,
-            oldGeneration,
-            candidateSocket,
-            candidateTuple,
-            candidateGeneration,
-        )
-        return when (retirements.state(replacement)) {
+    fun rollback(replacement: HubReplacement): McpResult<Unit> =
+        when (retirements.state(replacement)) {
             HubRetirementState.RETIRED -> McpResult.Refused("the old holder retirement already completed")
             HubRetirementState.RETIRING -> rollbackAfterRetirementStarted(replacement)
             HubRetirementState.ROLLED_BACK -> McpResult.Served(Unit)
             HubRetirementState.UNKNOWN -> McpResult.Refused("the replacement outcome is unreadable; refusing rollback")
             null -> rollbackBeforeRetirement(replacement)
         }
-    }
 
     fun exited(socket: String, generation: String): McpResult<Unit> =
         if (liveness.confirmedExit(socket, generation)) {

@@ -31,14 +31,16 @@ internal class LocalRuntimeHealth(
         val here = runtimeUrls.filterValues(reach::isLoopback)
         if (here.isEmpty()) return emptyMap()
         val roots = here.mapValues { (_, url) -> url.trimEnd('/').removeSuffix("/v1") }
-        val replies = Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+        val executor = Executors.newVirtualThreadPerTaskExecutor()
+        val replies = try {
             val asked = roots.values.distinct().associateWith { root ->
                 CompletableFuture.supplyAsync({ http("GET", "$root/health", null) }, executor)
                     .completeOnTimeout(null, waitMs, TimeUnit.MILLISECONDS)
             }
-            val answered = asked.mapValues { it.value.join() }
+            asked.mapValues { it.value.join() }
+        } finally {
+            // not closed, which would wait for a read that ignores its interruption well past the time it was given
             executor.shutdownNow()
-            answered
         }
         return roots.mapValues { (_, root) ->
             val reply: LocalHttpReply? = replies[root]

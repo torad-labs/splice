@@ -58,10 +58,13 @@ public class ProjectCoordinator internal constructor(
         val main = request.main
         val existing = rows.firstOrNull { it.main.target == main.target || it.main.session == main.session }
         if (existing != null && existing.main != main) return@edit false
-        if (request.action == "disable") {
-            rows.removeIf { it.main == main }
-        } else if (existing == null) {
-            rows.add(ProjectBinding(main))
+        val enable = request.action == "enable"
+        if (existing == null) {
+            if (enable) rows.add(ProjectBinding(main))
+        } else if (existing.enabled != enable) {
+            // Keep the registered IDs hidden on the phone even while off. Invalidate any wake in flight.
+            val worker = existing.worker?.takeIf { it.target != null }?.park()
+            rows[rows.indexOf(existing)] = existing.copy(enabled = enable, worker = worker, bell = null)
         }
         true
     }
@@ -70,7 +73,8 @@ public class ProjectCoordinator internal constructor(
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
         if (event.event in setOf("start", "clear", "abort", "finish")) clearPermission(poll, event)
-        return when (event.event) {
+        val selection = inbox.controls.hook(poll, event)
+        val reply = when (event.event) {
             "confirm" -> confirm(poll, event)
             PERMISSION_EVENT, "ready", "abort" -> {
                 observe(poll, event)
@@ -78,7 +82,10 @@ public class ProjectCoordinator internal constructor(
             }
             else -> handleTurn(poll, event)
         }
+        return if (selection == null) reply else (reply ?: HelperDispatch()).copy(selection = selection)
     }
+
+    internal val controls: ProjectControls get() = inbox.controls
 
     private fun handleTurn(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         val reply = hooks.handle(poll, event)
@@ -161,15 +168,18 @@ public class ProjectCoordinator internal constructor(
     }
 
     private fun status(main: ProjectAddress): HelperStatus {
-        val binding = book.read().singleOrNull { it.main == main } ?: return HelperStatus("disabled")
+        val binding = book.all().singleOrNull { it.main == main } ?: return HelperStatus("disabled")
         val registered = listOfNotNull(binding.worker?.target, binding.parked?.target)
-        return statusOf(binding).copy(threads = registered)
+        val status = if (binding.enabled) statusOf(binding) else HelperStatus("disabled")
+        return status.copy(threads = registered)
     }
 
     private fun statusOf(binding: ProjectBinding): HelperStatus {
         val worker = binding.worker
         if (needsComputer(binding.main.session)) return HelperStatus(PERMISSION_EVENT, worker?.target, PERMISSION)
-        if (worker == null) return HelperStatus("enrolled", reason = "Waiting for the next Project main turn.")
+        if (worker == null || worker.phase == HelperPhase.PARKED) {
+            return HelperStatus("enrolled", reason = "Waiting for the next Project main turn.")
+        }
         return when {
             worker.phase == HelperPhase.STOPPED -> HelperStatus("stopped", worker.target, "The helper was stopped.")
             worker.phase == HelperPhase.FAILED -> HelperStatus("failed", worker.target, recovery(worker))

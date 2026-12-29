@@ -7,7 +7,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import splice.app.control.api.ControlBodies
 import splice.core.util.HandledFailures
+import splice.desktop.DesktopService
+import splice.desktop.catalog.DoorCatalog
 import splice.desktop.steer.HelperRequest
+import splice.desktop.steer.ProjectControl
+import splice.desktop.steer.ProjectControlStatus
 import splice.desktop.steer.ProjectHook
 import splice.desktop.steer.ProjectInbox
 import splice.desktop.steer.ProjectMessage
@@ -32,6 +36,13 @@ internal class ProjectInboxRoutes {
         if (inbox == null) return unavailable.send(call)
         val id = call.parameters["id"].orEmpty()
         reply(withContext(io) { inbox.status(id) }).send(call)
+    }
+
+    suspend fun control(call: ApplicationCall, desktop: DesktopService) {
+        val steer = desktop.steer ?: return unavailable.send(call)
+        val request = input<ProjectControl>(call) ?: return
+        val catalog = if (request.action == "set") DoorCatalog(desktop.lineup()) else null
+        reply(withContext(io) { steer.control(request, catalog) }).send(call)
     }
 
     suspend fun helper(call: ApplicationCall, inbox: ProjectInbox?) {
@@ -63,6 +74,7 @@ internal class ProjectInboxRoutes {
 
     private fun reply(result: ProjectResult): JsonReply = when (result) {
         is ProjectReceipt -> JsonReply(HttpStatusCode.OK, Json.encodeToString(result))
+        is ProjectControlStatus -> JsonReply(HttpStatusCode.OK, Json.encodeToString(result))
         ProjectResult.Invalid ->
             JsonReply(HttpStatusCode.BadRequest, ControlBodies.errorJson("invalid Project message"))
         ProjectResult.Unsigned ->

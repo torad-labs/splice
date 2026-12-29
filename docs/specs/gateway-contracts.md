@@ -183,8 +183,9 @@ routes the old aggregate served; the full set is whatever the mounts under
 - **Native Project helper.** `POST /api/desktop/project-helper` requires the management key. Send
   `{"action":"status","main":{"space":"…","target":"local_…","session":"…"}}` with `status`, `enable` or
   `disable`. No helper starts on install, discovery, status or signed send. Enabling a current main reserves
-  its next native turn to start **Phone messages (automatic)**. Disabling forgets the binding, never archives
-  Desktop history. Hide registered `threads` IDs, not titles, from the phone's work and conversation lists.
+  its next native turn to start **Phone messages (automatic)**. Disabling stops wakes without archiving
+  Desktop history. Hide registered `threads` IDs, not titles, from work and conversation lists even when off.
+  Turning it back on reuses the registered helper on the next ordinary main turn.
   At most two helper IDs alternate after Desktop automatically continues an interrupted turn; only one waits.
   A working helper consumes a native slot. A deliberate Stop leaves it stopped.
   Desktop owns the turn and sends its own end notice. The registered main can rearm only its own helper and
@@ -195,6 +196,21 @@ routes the old aggregate served; the full set is whatever the mounts under
   On a crash the receipt keeps the words queued and tells the person how
   to open the helper once. No window automation runs. A `limited` helper reports `retryAt` (Unix milliseconds)
   for the next allowed wake. Only `entered` confirms delivery.
+- **Project controls.** The bridge uses the management key for `POST /api/desktop/project-control`.
+  Send `{"action":"status","chat":{"space":"…","target":"local_…","session":"…"}}`. The returned
+  `turn` exists only with an authenticated, interruptible native poll. `version` starts at zero.
+  For a change, include `id` and the bridge's base64 Ed25519 `signature` over UTF-8 JSON of
+  `["splice-project-control/v1",action,chat.space,chat.target,chat.session,id,turn,String(version),model,effort]`.
+  Sign missing strings as empty and missing version as "0". No permission answers or chat text.
+  - `stop`: name only the exact displayed `turn`. Only the matching CLI may take this interrupt.
+    `stopping` is not success. Read `stop` (id, turn, status): only its matching `stopped` confirms abort.
+    `already_over` cannot affect a successor. `not_listening` and `failed` do not confirm Stop.
+  - `set`: send the current picker `version`, Desktop catalog `model` and optional supported `effort`.
+    `reset` with the current version and neither field returns to Desktop's own settings. A stale change
+    returns `changed`; a missing model or unsupported level returns `unavailable`. Neither takes effect.
+    `saved` means next turn, not applied. `selection` stays local to this chat's main loop across turns;
+    tools continue on that turn's pick and subagents keep their own. `observed` records the first routed
+    provider request for this version (turn, model, upstream, effort if sent), not the helper's local steps.
 - **Signed Project decisions.** On the inbox endpoint, add `card: {id, revision, kind, choice?}`. The full
   Desktop `cmsg_` ID belongs to one Project, local chat and successful decision tool call. For this payload
   sign UTF-8 JSON of the following string array instead of the plain-message array:

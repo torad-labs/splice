@@ -20,7 +20,11 @@ public data class ProjectHook(
 
 /** An opaque coordination message only. Human input goes exclusively to its destination's own waiter. */
 @Serializable
-public data class HelperDispatch(val token: String, val thread: String? = null)
+public data class HelperDispatch(
+    val token: String? = null,
+    val thread: String? = null,
+    val selection: ProjectPick? = null,
+)
 
 internal class HelperHooks(
     private val book: ProjectHelpers,
@@ -50,7 +54,7 @@ internal class HelperHooks(
             return null
         }
         val current = binding.worker
-        if (current != null && !expected(binding, event)) return null
+        if (current != null && current.phase != HelperPhase.PARKED && !expected(binding, event)) return null
         val plan = successor(binding) ?: return null
         val token = UUID.randomUUID().toString()
         val worker = plan.worker?.copy(token = token, phase = HelperPhase.STARTING, rotate = false)
@@ -70,6 +74,7 @@ internal class HelperHooks(
     // to the other registered ID, which was idle at restart. The retired row uses no working slot.
     private fun successor(binding: ProjectBinding): ProjectBinding? {
         val current = binding.worker ?: return binding
+        if (current.phase == HelperPhase.PARKED && chats.retired(current)) return binding.copy(worker = null)
         if (!current.rotate) return binding
         val next = binding.parked?.takeUnless(chats::retired)
         if (next != null && !chats.reusable(binding.main, next)) return null

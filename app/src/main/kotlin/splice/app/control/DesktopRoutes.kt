@@ -118,6 +118,9 @@ internal class DesktopRoutes(
         route.post("/api/desktop/off") { guard.guarded(call) { act(call) { it.switch.off() } } }
         route.post("/api/desktop/rotate-key") { guard.guarded(call) { act(call) { it.switch.rotate() } } }
         route.post("/api/desktop/publish") { guard.guarded(call) { publish(call) } }
+        route.post("/api/desktop/project-control") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { opened(call)?.let { projects.control(call, it) } }
+        }
         route.post("/api/desktop/project-helper") {
             guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.helper(call, it.projects) } }
         }
@@ -330,6 +333,10 @@ internal class DesktopRoutes(
         JsonReply(
             HttpStatusCode.OK,
             buildJsonObject {
+                if (delivered.stopTurn != null) {
+                    put("stopTurn", delivered.stopTurn)
+                    return@buildJsonObject
+                }
                 put("id", delivered.id)
                 put("text", delivered.text)
                 put("asUser", delivered.asUser)

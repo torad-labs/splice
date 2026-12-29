@@ -28,10 +28,12 @@ type CardConfirmation = {
   step?: string
 }
 type HeldItem = { id: string; text: string; asUser: boolean; turnId: string; confirmation?: CardConfirmation }
-type ProjectAction = { token: string; thread?: string }
+type ProjectPick = { model: string; effort?: string }
+type ProjectAction = { token?: string; thread?: string; selection?: ProjectPick }
 
 export const register: Register = on => {
   let activeTurnId: string | null = null
+  let selection: ProjectPick | undefined
   let relayTurn = ''
   let carrying = false
   let generation = 0
@@ -73,7 +75,7 @@ export const register: Register = on => {
     fields: Record<string, unknown>,
   ): Promise<ProjectAction | null> => {
     const auth = await authHeader(readAuth)
-    const response = await fetchFn(`${MAILBOX}/project`, {
+    const response = await fetchFn(`${MAILBOX}/project?controls=1`, {
       method: 'POST',
       headers: { authorization: auth, 'content-type': 'application/json' },
       body: JSON.stringify({ ...fields, session, turn }),
@@ -208,6 +210,7 @@ export const register: Register = on => {
     fetchFn: FetchFn,
     readAuth: ReadAuthFn,
     sleepFn: SleepFn,
+    abort: ((turnId: string) => Promise<void>) | undefined,
     myGen: number,
   ) => {
     let backoffMs = 250
@@ -216,7 +219,8 @@ export const register: Register = on => {
         const auth = await authHeader(readAuth)
         // Splice keeps one waiter for a session: a request for an ended turn would send the next turn's away.
         if (activeTurnId === null || generation !== myGen) return
-        const url = `${MAILBOX}/next?session=${encodeURIComponent(sessionId)}&turn=${encodeURIComponent(activeTurnId)}`
+        const url = `${MAILBOX}/next?session=${encodeURIComponent(sessionId)}&turn=${encodeURIComponent(activeTurnId)}` +
+          (abort ? '&controls=1' : '')
         const resp = await fetchFn(url, {
           method: 'GET',
           headers: { authorization: auth },
@@ -224,7 +228,16 @@ export const register: Register = on => {
         })
         if (resp.status === 200) {
           backoffMs = 250
-          const payload = JSON.parse(resp.text) as Partial<HeldItem>
+          const payload = JSON.parse(resp.text) as Partial<HeldItem> & { stopTurn?: string }
+          if (payload.stopTurn && abort && payload.stopTurn === activeTurnId && generation === myGen) {
+            try {
+              await abort(payload.stopTurn)
+            } catch {
+              await project(fetchFn, readAuth, sessionId, payload.stopTurn, { event: 'stop_failed' })
+              continue
+            }
+            return
+          }
           if (typeof payload.id === 'string' && typeof payload.text === 'string' && payload.text.length > 0) {
             const turnId = activeTurnId
             if (turnId === null || generation !== myGen) {
@@ -259,10 +272,13 @@ export const register: Register = on => {
   }
 
   // Claude Code refuses a module that passes its `$` to a helper declared in here, so each caller hands over functions.
-  const startLoops = (fetchFn: FetchFn, readAuth: ReadAuthFn, submitFn: SubmitFn, sleepFn: SleepFn) => {
+  const startLoops = (
+    fetchFn: FetchFn, readAuth: ReadAuthFn, submitFn: SubmitFn, sleepFn: SleepFn,
+    abort?: (turnId: string) => Promise<void>,
+  ) => {
     const myGen = ++generation
     void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
-    void runLoop(fetchFn, readAuth, sleepFn, myGen)
+    void runLoop(fetchFn, readAuth, sleepFn, abort, myGen)
   }
 
   on('session.start', async ($, e, next) => {
@@ -292,12 +308,14 @@ export const register: Register = on => {
       const info = await $.session.info()
       sessionId = sessionIdFromPath(info?.transcriptPath)
     }
-    activeTurnId = e?.turnId ?? `turn-${Date.now()}`
+    activeTurnId = e.turnId
+    selection = undefined
     mainToolDepth = 0
     if (sessionId) {
       const fetchFn: FetchFn = (u, init) => $.http.fetch(u, init)
       const readAuth: ReadAuthFn = () => $.fs.read(AUTH_FILE)
-      startLoops(fetchFn, readAuth, opts => $.prompt.submit(opts), ms => $.clock.sleep(ms))
+      startLoops(fetchFn, readAuth, opts => $.prompt.submit(opts), ms => $.clock.sleep(ms),
+        turnId => $.turn.abort({ turnId }))
       listenForThreads(
         activeTurnId,
         async () => (await $.tool.list()).some(tool => tool.name === 'mcp__session_info__send_message'),
@@ -316,7 +334,8 @@ export const register: Register = on => {
       const restarted = e.text.includes('The app was quit while you were working. Please continue from where you left off.')
       const token = e.text.match(/Phone inbox: ([0-9a-f-]{36})/)?.[1]
       const action = await send({ event: 'start', notice, restarted, token })
-      if (action && activeTurnId === turn) {
+      if (activeTurnId === turn) selection = action?.selection
+      if (action?.token && activeTurnId === turn) {
         const { thread, token } = action
         const message = 'Phone inbox: ' + token
         const brief = 'Keeps this project reachable from your phone.\n' + message
@@ -329,6 +348,12 @@ export const register: Register = on => {
       }
     }
     return next(e)
+  })
+
+  // A pick is frozen at turn.start. Never change a tool continuation mid-turn or a subagent's own model.
+  on('turn.step', (_, e, next) => {
+    if (e.agentId || e.turnId !== activeTurnId || !selection) return next(e)
+    return next({ ...e, ...selection })
   })
 
   on('session.state', async ($, e, next) => {
@@ -402,7 +427,9 @@ export const register: Register = on => {
     if (e?.agentId) return next(e)
     const aborted = e?.isAborted === true
     const ended = activeTurnId
+    if (e.turnId && ended !== e.turnId && !ended?.startsWith('busy-')) return next(e)
     activeTurnId = null
+    selection = undefined
     mainToolDepth = 0
     generation++
     notifyDrain()

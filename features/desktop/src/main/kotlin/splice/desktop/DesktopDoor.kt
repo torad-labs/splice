@@ -135,7 +135,7 @@ public class DesktopDoor(
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
         val project = if (local && !counting) {
-            if (helperStep(call, caller, ask)) return
+            if (helperStep(call, caller, ask, route)) return
             projects.witness(call, caller, request)
         } else {
             null
@@ -145,13 +145,15 @@ public class DesktopDoor(
         toProvider.send(call, caller, route, resolved, counting)
     }
 
-    private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk): Boolean {
+    private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk, route: DoorRoute): Boolean {
         if (caller !is DesktopCaller || ask.probe) return false
         val gateway = helpers ?: return false
         val headers = call.request.headers
         if (ask.autoModeReview || !headers[AGENT_HEADER].isNullOrBlank()) return false
         val cli = projects.session(headers, ask.request) ?: return false
-        return gateway.answer(call, ask, cli)
+        if (gateway.answer(call, ask, cli)) return true
+        gateway.routed(call, ask, cli, route)
+        return false
     }
 
     /** Desktop project Chat also uses Claude Code headers and tools. The Desktop key identifies the caller. */

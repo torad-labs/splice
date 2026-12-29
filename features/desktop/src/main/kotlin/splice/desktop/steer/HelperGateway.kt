@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
 import splice.desktop.DoorAsk
+import splice.desktop.DoorRoute
 import splice.head.wire.LocalTool
 import splice.head.wire.LocalToolReply
 import splice.upstream.codemode.ProcessDispatchers
@@ -64,6 +65,13 @@ public class HelperGateway(
             }
         }
         true
+    }
+
+    internal suspend fun routed(call: ApplicationCall, ask: DoorAsk, cli: String, route: DoorRoute) {
+        if (ask.toolless) return
+        withContext(io) {
+            coordinator.controls.routed(call, cli, ask, route, origin)
+        }
     }
 
     private data class Match(val binding: ProjectBinding, val helper: Boolean)
@@ -130,6 +138,7 @@ public class HelperGateway(
             } else {
                 hold(binding, worker, cli, HelperHold(worker.token, call, match.file, cli, origin), tool)
             }
+            HelperPhase.PARKED -> null
             HelperPhase.RINGING, HelperPhase.STOPPED, HelperPhase.FAILED, HelperPhase.CREATING -> null
         }
     }

@@ -77,6 +77,75 @@ test("a request that a finished turn was still preparing does not take the next 
   }
 });
 
+test("a signed pick applies to main steps only and a late Stop cannot cut the next turn", async () => {
+  const hooks = new Map<string, Hook>();
+  register(((event: string, hook: Hook) => hooks.set(event, hook)) as unknown as On);
+  const first = Promise.withResolvers<Response>();
+  const second = Promise.withResolvers<Response>();
+  const waiting = Promise.withResolvers<void>();
+  const ended = Promise.withResolvers<string>();
+  const stopped: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const { pathname, searchParams } = new URL(request.url);
+      if (pathname === "/next" && searchParams.get("controls") === "1") {
+        if (searchParams.get("turn") === "one") {
+          waiting.resolve();
+          return first.promise;
+        }
+        return second.promise;
+      }
+      if (pathname === "/project") {
+        const body = await request.json() as { turn: string; event: string };
+        if (body.event === "start" && body.turn === "one") {
+          return Response.json({ selection: { model: "selected", effort: "low" } });
+        }
+        if (body.event === "abort") ended.resolve(body.turn);
+      }
+      return new Response(null, { status: 204 });
+    },
+  });
+  const engine = {
+    session: { info: async () => ({ transcriptPath: "/chats/child.jsonl" }) },
+    fs: { read: async () => "authorization: Bearer test" },
+    clock: { sleep: (ms: number) => Bun.sleep(ms), after: (_ms: number, run: () => void) => queueMicrotask(run) },
+    tool: { list: async () => [] },
+    http: {
+      fetch: async (url: string, init: RequestInit) => {
+        const res = await fetch(url.replace("@mailbox@", server.url.origin), init);
+        return { ok: res.ok, status: res.status, text: await res.text() };
+      },
+    },
+    turn: {
+      abort: async ({ turnId }: { turnId: string }) => {
+        stopped.push(turnId);
+        await run("turn.complete", { turnId, isAborted: true });
+      },
+    },
+  };
+  const run = (event: string, input: unknown): Promise<unknown> => hooks.get(event)!(engine, input, async e => e);
+  try {
+    await run("turn.start", { turnId: "one", text: "" });
+    await waiting.promise;
+    const step = { turnId: "one", model: "original", effort: "high" };
+    expect(await run("turn.step", step)).toEqual({ ...step, model: "selected", effort: "low" });
+    const fork = { ...step, agentId: "fork" };
+    expect(await run("turn.step", fork)).toEqual(fork);
+    await run("turn.complete", { turnId: "one" });
+    await run("turn.start", { turnId: "two", text: "" });
+    first.resolve(Response.json({ stopTurn: "one" }));
+    const fresh = { ...step, turnId: "two" };
+    expect(await run("turn.step", fresh)).toEqual(fresh);
+    second.resolve(Response.json({ stopTurn: "two" }));
+    expect(await ended.promise).toBe("two");
+    expect(stopped).toEqual(["two"]);
+  } finally {
+    server.stop(true);
+  }
+});
+
 test.each(["chosen", "desk", "late"])("a %s decision uses its own signed ticket and native tool", async scenario => {
   const hooks = new Map<string, Hook>();
   register(((event: string, hook: Hook) => hooks.set(event, hook)) as unknown as On);

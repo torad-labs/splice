@@ -33,7 +33,7 @@ public data class HelperStatus(
 )
 
 @Serializable
-internal enum class HelperPhase { CREATING, STARTING, WORKING, RINGING, STOPPED, FAILED }
+internal enum class HelperPhase { CREATING, STARTING, WORKING, RINGING, STOPPED, FAILED, PARKED }
 
 @Serializable
 internal data class HelperThread(
@@ -44,6 +44,8 @@ internal data class HelperThread(
     val rotate: Boolean = false,
     val wakes: List<Long> = emptyList(),
 ) {
+    fun park(): HelperThread = copy(token = UUID.randomUUID().toString(), phase = HelperPhase.PARKED)
+
     fun allowance(now: Long): Long? {
         val hour = wakes.getOrNull(wakes.size - HOURLY_LIMIT)?.plus(1.hours.inWholeMilliseconds)
         val day = wakes.getOrNull(wakes.size - DAILY_LIMIT)?.plus(1.days.inWholeMilliseconds)
@@ -83,6 +85,7 @@ internal data class ProjectBinding(
     val bell: HelperBell? = null,
     val renewAt: Long = 0L,
     val parked: HelperThread? = null,
+    val enabled: Boolean = true,
 ) {
     fun reserve(whenMs: Long, message: ProjectMessage?): ProjectBinding {
         val current = requireNotNull(worker)
@@ -103,7 +106,9 @@ internal data class ProjectBinding(
 internal class ProjectHelpers(private val directory: Path) {
     private val file = directory.resolve("helpers.json")
 
-    fun read(): List<ProjectBinding> {
+    fun read(): List<ProjectBinding> = all().filter { it.enabled }
+
+    fun all(): List<ProjectBinding> {
         if (Files.notExists(file, NOFOLLOW_LINKS)) return emptyList()
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) throw IOException("Invalid Project helper registry")
         return try {
@@ -117,7 +122,7 @@ internal class ProjectHelpers(private val directory: Path) {
     inline fun <T> edit(block: (MutableList<ProjectBinding>) -> T): T {
         SecureFile.ownerOnlyDirectory(directory)?.let { throw IOException("Project helper privacy: $it") }
         return TopologyFileLock.held(file) {
-            val before = read()
+            val before = all()
             val rows = before.toMutableList()
             val result = block(rows)
             if (rows != before) {

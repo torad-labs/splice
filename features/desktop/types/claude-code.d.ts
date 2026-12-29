@@ -14,6 +14,7 @@ declare module 'claude-code' {
   type ToolCall = AgentEvent & { tool: string; tool_use_id: string; message_id?: unknown; chose?: unknown }
   type Engine = {
     session: { info(): Promise<SessionInfo> }
+    turn: { abort(input: { turnId: string }): Promise<void> }
     prompt: { submit(options: { text: string; asUser?: true; wait: false }): Promise<unknown> }
     mcp: {
       call(server: string, tool: string, args: Record<string, unknown>): Promise<{
@@ -60,8 +61,9 @@ declare module 'claude-code' {
     (event: 'session.start', hook: ($: Engine, e: unknown, next: Next) => unknown): unknown
     (event: 'session.state', hook: ($: Engine, e: { waitingFor?: string }, next: Next) => unknown): unknown
     (event: 'turn.start', hook: ($: Engine, e: AgentEvent & { turnId: string; text: string }, next: Next) => unknown): unknown
+    (event: 'turn.step', hook: ($: Engine, e: AgentEvent & { turnId: string; model: string; effort?: string | number }, next: Next) => unknown): unknown
     (event: 'tool.call', hook: ($: Engine, e: ToolCall, next: Next) => unknown): unknown
-    (event: 'turn.complete', hook: ($: Engine, e: AgentEvent & { isAborted?: boolean }, next: Next) => unknown): unknown
+    (event: 'turn.complete', hook: ($: Engine, e: AgentEvent & { turnId: string; isAborted?: boolean }, next: Next) => unknown): unknown
     (event: 'tool.run', matcher: { tool: string }, hook: ($: Engine, e: unknown, next: Next) => Promise<Answer>): unknown
     (event: 'ui.render', matcher: { component: 'ToolUse' }, hook: ($: Engine, e: ToolRow, next: Next) => unknown): unknown
   }) => unknown

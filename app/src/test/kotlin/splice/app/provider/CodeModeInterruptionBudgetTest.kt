@@ -1,4 +1,4 @@
-// When the person writes while a script waits on its tool calls, the script ends and GPT reads what it had done so far as
+// When the client explicitly interrupts a script during its tool calls, GPT reads what it had done so far as
 // the script's output: what it printed, each call that ran with its result, and the calls still open. That text has a
 // bound, and it holds whatever the script printed, however long its results are and however many calls it made. What does
 // not fit is cut or left out with a count that is true, and an emoji at the cut stays whole or goes whole.
@@ -40,7 +40,7 @@ private const val BUDGET = 4_000
 private const val MODEL = "gpt-6.1-sol"
 private const val WINDOW = 272_000L
 private const val CALLS = 60
-private const val NEW_WORDS = "Stop that and do this instead."
+private const val INTERRUPTION = "[Request interrupted by user for tool use]"
 private const val GOING_ON = "synthetic words after the script ended"
 
 class CodeModeInterruptionBudgetTest {
@@ -100,7 +100,7 @@ class CodeModeInterruptionBudgetTest {
             val talk = CodeModeConversation("synthetic-stopped-script", "Start the synthetic task.")
             val ids = talk.answered(rig.turn(talk, gpt.exec("steps")))
             talk.results(*ids.zip(answers).toTypedArray())
-            talk.user(NEW_WORDS)
+            talk.user(INTERRUPTION)
 
             val answer = rig.turn(talk, gpt.answer(GOING_ON))
             assertEquals(GOING_ON, answer.text) { "${answer.describe()}\n${ledger.summary(rig)}" }

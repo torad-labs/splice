@@ -22,7 +22,11 @@ public class ClientNotes {
     public fun without(text: String): String = TAGGED.replace(text, "").trim()
 
     /** Whether [text], sent beside a tool's result, is Claude Code's alone. */
-    public fun only(text: String): Boolean = isBoundary(text) || without(text).isEmpty()
+    public fun only(text: String): Boolean {
+        val plain = without(text)
+        return plain.isEmpty() || isBoundary(plain) || plain.startsWith(NON_USER) ||
+            plain.startsWith("[Image:") && plain.lineSequence().all(IMAGE_NOTE::matches)
+    }
 
     /** Whether [text] is the line Claude Code writes after a result that loaded a tool. It gives Claude a turn boundary
      *  there and tells the model nothing. */
@@ -38,6 +42,11 @@ public class ClientNotes {
 }
 
 private const val TOOL_LOADED = "Tool loaded."
+private const val NON_USER = "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\n"
+
+private val IMAGE_NOTE = Regex(
+    """\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+\.\d+ to map to original image\.]""",
+)
 
 private const val TYPED_MEANWHILE = "The user sent a new message while you were working:"
 

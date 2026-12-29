@@ -2,14 +2,11 @@ package splice.app
 
 import kotlinx.coroutines.CoroutineScope
 import splice.core.config.Knob
-import splice.core.prompt.SessionAddress
 import splice.core.util.LogSink
-import splice.mcp.sources.McpSessionsByPid
 import splice.sessions.activity.ALL_HEADS
 import splice.sessions.activity.ActivityStores
 import splice.sessions.activity.EdgesStored
 import splice.sessions.activity.LiveEdges
-import splice.sessions.activity.NameHolders
 import splice.sessions.teams.TEAMS_FILE
 import splice.sessions.teams.TeamStore
 import splice.storage.ACTIVITY_DIRECTORY
@@ -79,12 +76,4 @@ internal object ConsoleWiring {
         log,
         seed = splice.usage.budgets.BudgetSeedRuntime(scope),
     )
-
-    internal fun sessionAddress(statePaths: StatePaths): SessionAddress =
-        ConsoleSessionWiring.sessionAddress(statePaths)
-
-    internal fun nameHolders(statePaths: StatePaths): NameHolders = ConsoleSessionWiring.nameHolders(statePaths)
-
-    internal fun sessionsByPid(statePaths: StatePaths): McpSessionsByPid =
-        ConsoleSessionWiring.sessionsByPid(statePaths)
 }

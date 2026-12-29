@@ -14,6 +14,12 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
+
+// why: enough hooks at once that a file read and written without one shared lock loses an entry
+private const val HOOKS = 24
 
 class SessionOwnershipTest {
 
@@ -25,7 +31,11 @@ class SessionOwnershipTest {
         override fun withZone(zone: java.time.ZoneId): Clock = this
     }
 
-    private fun ownership(configDir: Path) = SessionOwnership(configDir, TickingClock(1_000), log = { log.append(it) })
+    /** Shared by every instance, as the hook route shares its own. */
+    private val locks = ConcurrentHashMap<Path, Any>()
+
+    private fun ownership(configDir: Path) =
+        SessionOwnership(configDir, TickingClock(1_000), log = { log.append(it) }, locks = locks)
 
     private fun transcript(home: Path, id: String): Path {
         val file = home.resolve("projects/-work/$id.jsonl")
@@ -48,6 +58,19 @@ class SessionOwnershipTest {
         assertEquals("newer", own.newestFor(work)?.id)
         assertEquals("elsewhere", own.newestFor(other)?.id)
         assertNull(own.newestFor(home.resolve("never").toString()))
+
+        // every hook builds an instance of its own, and none of them loses another's session
+        val start = CountDownLatch(1)
+        val ids = (1..HOOKS).map { "hook-$it" }
+        val hooks = ids.map { id ->
+            thread {
+                start.await()
+                ownership(home).record(id, home.resolve(id).toString(), transcript(home, id))
+            }
+        }
+        start.countDown()
+        hooks.forEach { it.join() }
+        assertEquals(ids, ids.filter { own.newestFor(home.resolve(it).toString())?.id == it })
     }
 
     @Test
@@ -87,6 +110,13 @@ class SessionOwnershipTest {
 
         own.record("fresh", home.toString(), transcript(home, "fresh"))
         assertEquals("fresh", own.newestFor(home.toString())?.id, "the next record overwrites the damage")
+
+        val blocked = Files.createDirectories(home.resolve("blocked"))
+        Files.createDirectories(blocked.resolve(SESSION_OWNERSHIP_FILE).resolve("his"))
+        ownership(blocked).record("lost", home.toString(), transcript(home, "lost"))
+        assertTrue(log.contains("could not be written"), log.toString())
+        val left = Files.list(blocked).use { all -> all.map { it.fileName.toString() }.toList() }
+        assertEquals(listOf(SESSION_OWNERSHIP_FILE), left, "no staged index stays behind")
     }
 
     @Test

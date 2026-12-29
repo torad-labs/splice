@@ -73,6 +73,13 @@ internal class ServerClearVerbsTest {
     }
 
     @Test
+    fun `a name with a space reaches the daemon as it was typed`() {
+        for (team in listOf("A B", "A+B")) {
+            sends("PUT /api/server/teams/$team", """{"commands":null}""", "team", "set", team, "--commands", "default")
+        }
+    }
+
+    @Test
     fun `budget remove takes both limits back and says the budget is gone`() {
         val sent = """{"scope":"person","name":"ann","daily_usd":null,"monthly_usd":null}"""
         val said = sends("PUT /api/server/budgets", sent, "budget", "remove", "--person", "ann")

@@ -11,6 +11,7 @@ import splice.auth.WiredAccountsRead
 import splice.auth.claude.ClaudeLimitResets
 import splice.auth.claude.ClaudeNativeQuota
 import splice.auth.claude.HeadLimitResets
+import splice.auth.claude.UnconfirmedSpends
 import splice.core.auth.AuthProvider
 import splice.core.usage.QuotaReadFailures
 import splice.core.util.LogSink
@@ -22,6 +23,7 @@ import splice.usage.quota.QuotaPoller
 import splice.usage.quota.QuotaProbes
 import splice.usage.quota.QuotaReadWatch
 import splice.usage.quota.UsageFields
+import java.nio.file.Path
 
 internal class HeadQuotaPolling(
     private val ctx: ProviderBuild,
@@ -42,9 +44,10 @@ internal class HeadQuotaPolling(
         }
     }
 
-    /** The limit resets of this head's Claude logins, spent only on a person's word (Nov 13, 2026). */
-    fun limitResets(wired: Wired, log: LogSink): HeadAccountResetSource {
-        val client = ClaudeLimitResets(clientUserAgent, log)
+    /** The limit resets of this head's Claude logins, spent only on a person's word (Nov 13, 2026). Those not yet
+     *  confirmed are kept in [unconfirmed]. */
+    fun limitResets(wired: Wired, log: LogSink, unconfirmed: Path): HeadAccountResetSource {
+        val client = ClaudeLimitResets(clientUserAgent, log, UnconfirmedSpends(unconfirmed))
         return HeadLimitResets(ctx.key, WiredAccountsRead { wired.liveAccounts }, accounts, client, log)
     }
 

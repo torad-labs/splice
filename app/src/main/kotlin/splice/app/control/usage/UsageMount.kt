@@ -10,7 +10,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import kotlinx.coroutines.withContext
 import splice.accounts.claude.ClaudeLoginPlacesSource
-import splice.app.ConsoleWiring
+import splice.app.ConsoleSessionWiring
 import splice.app.control.LiveBooks
 import splice.app.control.ManagedHead
 import splice.app.control.UsageHeadAdapter
@@ -88,7 +88,7 @@ internal class UsageMount(
             (config.getConfig().asMap()[Knob.MCP_SLICE.key] as? String)?.takeIf { it.isNotBlank() } ?: APP_MCP_SLICE,
             McpHolders(
                 McpAttached { ports.mcpAttached?.sessions().orEmpty() },
-                ConsoleWiring.sessionsByPid(config.statePaths),
+                ConsoleSessionWiring.sessionsByPid(config.statePaths),
             ),
         ),
         projects = projects,

@@ -65,8 +65,6 @@ import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
 import splice.core.failure.Moment
 import splice.core.failure.Position
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
@@ -98,6 +96,7 @@ import splice.head.headDeps
 import splice.head.headStores
 import splice.head.pipeline.TurnPipeline
 import splice.head.round.RunnerSignals
+import splice.head.solCatalog
 import splice.head.testVoice
 import splice.head.turn.TurnDrive
 import splice.head.turn.TurnInputs
@@ -465,11 +464,7 @@ private class WsDriverFixture(private val tmp: Path, private val baseUrl: String
         TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
-                catalog = ModelCatalog(
-                    discoveryPrefix = "claude-codex--",
-                    models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                    defaultContextWindow = 272_000,
-                ),
+                catalog = solCatalog(),
                 pinnedModel = "gpt-5.6-sol",
                 auth = WsFakeAuth(),
                 locations = ProviderLocations(baseUrl = baseUrl),

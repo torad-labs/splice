@@ -10,11 +10,6 @@ import splice.codemode.bridge.CodexCodeModeSettings
 import splice.codemode.bridge.CodexCodeModeTurnBuilder
 import splice.codemode.bridge.diagnostics.CodeModeGatewayProbeSupport
 import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
-import splice.core.turn.TurnScope
 import splice.core.util.JsonWire
 import splice.dialect.responses.request.ResponsesToolResultMedia
 import splice.provider.codex.CodexQuirks
@@ -66,12 +61,7 @@ internal class CodeModeGatewaySearchRequests(
                         ),
                     )
                 },
-                TurnMeta(
-                    false,
-                    reasoning = TurnReasoning(ReasoningDisplay.OFF, "high", null, null),
-                    route = TurnRoute(true, model, model, 100),
-                    scope = TurnScope(conversationKey = fixture.key, sessionId = "session-${fixture.nonce}"),
-                ),
+                CodeModeGatewayProbeMeta(fixture).turn(model),
             ),
         )
     }

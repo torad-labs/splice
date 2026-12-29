@@ -1,6 +1,7 @@
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -138,7 +139,7 @@ public object ClientCandidate {
             return (step.string(SESSION_FIELD) ?: "main") to (known?.wire ?: alias)
         }
 
-        private suspend fun open(name: String, input: JsonObject): JsonObject {
+        private suspend fun open(name: String, input: JsonObject): JsonElement {
             val limits = input["limits"] as? JsonObject
             val fields = linkedMapOf<String, JsonElement>("method" to str("session/open"), "sessionId" to str(name))
             if (limits != null) {
@@ -151,7 +152,7 @@ public object ClientCandidate {
             }
             result(connection.operation(JsonObject(fields)))
             sessions[name] = input
-            return ok()
+            return JsonPrimitive(true)
         }
 
         private fun pump(cell: Cell) {
@@ -164,7 +165,11 @@ public object ClientCandidate {
                             callbacks.remove(key)?.cancel()
                         } else {
                             val request = frame.getValue("request").jsonObject
-                            callbacks[key] = scope.launch { delegate(cell, id, request) }
+                            // Registered before it starts, so an end that comes at once still finds it to remove.
+                            val job = scope.launch(start = CoroutineStart.LAZY) { delegate(cell, id, request) }
+                            callbacks[key] = job
+                            job.invokeOnCompletion { callbacks.remove(key, job) }
+                            job.start()
                         }
                     }
                 } catch (failure: IOException) {
@@ -189,8 +194,6 @@ public object ClientCandidate {
                     ),
                 )
                 throw cancelled
-            } finally {
-                callbacks.remove(id.toString())
             }
         }
 
@@ -198,7 +201,7 @@ public object ClientCandidate {
             event(
                 obj(
                     "type" to str("notification"),
-                    "call_id" to str(cell.config.string("tool_call_id") ?: "witness-call"),
+                    "call_id" to request.getValue("callId"),
                     SESSION_FIELD to str(cell.session),
                     "cell_alias" to str(cell.alias),
                     CELL_ID_FIELD to str(cell.wire),
@@ -289,7 +292,8 @@ public object ClientCandidate {
 
         private suspend fun wait(input: JsonObject): JsonElement {
             val (session, wire) = cell(input)
-            val existing = cells[input.string("cell") ?: "last"]
+            // A cell another session owns is asked for by its wire id in the session the step names, as Codex asks.
+            val existing = cells[input.string("cell") ?: "last"]?.takeIf { it.session == session }
             val budget = input.number("yield_time_ms") ?: BigInteger.valueOf(DEFAULT_WAIT_YIELD_MS)
             if (existing == null) return result(connection.operation(NativeRequests.wait(session, wire, budget)))
             input.number("preempt_after_ms")?.let { delayMs ->
@@ -325,7 +329,7 @@ public object ClientCandidate {
         }
 
         private suspend fun sessionStep(input: JsonObject, session: String): JsonElement = when (input.string("op")) {
-            "open" -> open(session, input).getValue("ok")
+            "open" -> open(session, input)
             "shutdown" -> {
                 result(connection.operation(NativeRequests.session("session/shutdown", session)))
                 JsonPrimitive(null as String?)

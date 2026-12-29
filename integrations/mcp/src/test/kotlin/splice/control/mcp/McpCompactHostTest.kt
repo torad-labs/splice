@@ -82,8 +82,6 @@ class McpCompactHostTest {
             }
 
             override fun resources(): JsonArray = JsonArray(emptyList())
-
-            override fun read(uri: String): JsonArray? = null
         }
         val host = makeHost(JsonObject(emptyMap())) { name, _, _ -> largeServer.takeIf { name == "big" } }
         val init = host.compact.post("big", null, MCP_HOST_INIT)
@@ -142,15 +140,19 @@ class McpCompactHostTest {
                 """"params":{"name":"call_tool","arguments":{"tool":"screen_3","arguments":{}}}}"""
             val callBody = compact.post("catalog", sid, callReq).body.orEmpty()
             assertTrue("upstream:screen_3" in callBody, callBody)
-            assertTrue(seenCalls.any { "sid=up-sess-1" in it }, "seenCalls=$seenCalls")
+            assertEquals(
+                listOf("initialize sid=null", "tools/list sid=up-sess-1", "tools/call sid=up-sess-1"),
+                seenCalls,
+            )
             assertEquals(HttpStatus.NOT_FOUND, compact.post("loop", null, MCP_HOST_INIT).status)
         }
 
     private fun fakeUpstreamTransport(seenCalls: MutableList<String>): CompactHttpExchange =
-        CompactHttpExchange { method, url, headers, body ->
-            seenCalls += "$method $url sid=${headers["Mcp-Session-Id"]}"
+        CompactHttpExchange { _, _, headers, body, _ ->
             val parsed = body?.let { json.parseToJsonElement(it).jsonObject }
-            when (JsonScalars.str(parsed, "method")) {
+            val method = JsonScalars.str(parsed, "method")
+            seenCalls += "$method sid=${headers["Mcp-Session-Id"]}"
+            when (method) {
                 "initialize" -> CompactHttpReply(
                     HttpStatus.OK,
                     "application/json",

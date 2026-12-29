@@ -15,13 +15,17 @@ import splice.http.JsonBody
 
 private const val SESSION_FIELD = "session"
 
+private const val INVALID_SESSION =
+    "'$SESSION_FIELD' must be the id of a session; leave it out to change the whole command's login"
+
 public class SwitchRoute(private val resolver: AccountHeadResolver) {
     private val jsonBody = JsonBody()
 
     /** POST /api/auth/{head}/switch (FEATURES.md §4.5 "Manual switch"): a REAL pin in
      *  [splice.upstream.credentials.AccountPool] — [select] tries it FIRST, ahead of the primary preference, from
      *  the next turn. Body: `{"label": "...", "session": "..."}`: the label is required, and a session id pins that
-     *  session alone while the rest of the head keeps its policy (spec section 11). Without one the pin is head-wide.
+     *  session alone while the rest of the head keeps its policy (spec section 11). Without the field the pin is
+     *  head-wide; a value that is no session id is a 400, never a head-wide pin.
      *  A head with no pool (one login, or an
      *  unpooled kind) answers 400 naming it, never a silent no-op.
      *
@@ -36,13 +40,7 @@ public class SwitchRoute(private val resolver: AccountHeadResolver) {
      *  of that model that still goes elsewhere is no surprise. */
     public suspend fun switchAccount(call: ApplicationCall) {
         val target = pinTarget(call) ?: return
-        val body = jsonBody.parse(call)
-        val label = AccountReplies.stringField(body, AccountReplies.LABEL_FIELD)
-        val session = AccountReplies.stringField(body, SESSION_FIELD)?.takeIf(String::isNotBlank)
-        if (label.isNullOrBlank()) {
-            AccountReplies.respondError(call, "body must name a 'label'", HttpStatusCode.BadRequest)
-            return
-        }
+        val (label, session) = pinRequest(call) ?: return
         val account = target.head.activePool?.view(null)?.accounts?.firstOrNull { it.label == label }
         val refusal = account?.let { refusalFor(target.head, it) }
         if (refusal != null) {
@@ -74,10 +72,15 @@ public class SwitchRoute(private val resolver: AccountHeadResolver) {
     /** DELETE /api/auth/{head}/switch: drops the pin, so [select] follows the pool's own policy from
      *  the next turn. Idempotent — `{"ok":true}` whether or not anything was pinned — and the same
      *  named 400 as the pin for a head with no pool. `?session=<id>` drops that
-     *  session's pin alone and leaves the head-wide one. */
+     *  session's pin alone and leaves the head-wide one; a blank id is a 400. */
     public suspend fun unpinAccount(call: ApplicationCall) {
         val target = pinTarget(call) ?: return
-        target.pin.unpin(call.request.queryParameters[SESSION_FIELD]?.takeIf(String::isNotBlank))
+        val session = call.request.queryParameters[SESSION_FIELD]
+        if (session != null && session.isBlank()) {
+            AccountReplies.respondError(call, INVALID_SESSION, HttpStatusCode.BadRequest)
+            return
+        }
+        target.pin.unpin(session)
         AccountReplies.respond(call, buildJsonObject { put("ok", true) }.toString(), status = HttpStatusCode.OK)
     }
 
@@ -96,6 +99,20 @@ public class SwitchRoute(private val resolver: AccountHeadResolver) {
         return account.quota.holds.wholeLogin?.let { plan -> HeldWords().planSpent(label, plan) }
     }
 
+    /** The login the body names and the session it is for (null: the whole command), or null once the 400 is sent. */
+    private suspend fun pinRequest(call: ApplicationCall): PinRequest? {
+        val body = jsonBody.parse(call)
+        val label = AccountReplies.stringField(body, AccountReplies.LABEL_FIELD)
+        val session = AccountReplies.stringField(body, SESSION_FIELD)
+        val invalid = when {
+            label.isNullOrBlank() -> "body must name a 'label'"
+            SESSION_FIELD in body.orEmpty() && session.isNullOrBlank() -> INVALID_SESSION
+            else -> return PinRequest(label, session)
+        }
+        AccountReplies.respondError(call, invalid, HttpStatusCode.BadRequest)
+        return null
+    }
+
     private suspend fun pinTarget(call: ApplicationCall): PinTarget? {
         val key = call.parameters["head"].orEmpty()
         val head = resolver.resolveOrRespond(call, key) ?: return null
@@ -106,6 +123,8 @@ public class SwitchRoute(private val resolver: AccountHeadResolver) {
         }
         return PinTarget(head, pin)
     }
+
+    private data class PinRequest(val label: String, val session: String?)
 
     /** A resolved head and the pin its pool carries: the same object, seen as the two things the route needs. */
     private data class PinTarget(val head: AccountHead, val pin: HeadAccountPinSource)

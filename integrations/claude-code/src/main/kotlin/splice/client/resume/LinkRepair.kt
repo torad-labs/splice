@@ -16,9 +16,9 @@ public const val LINK_REPAIR_OPTION: String = "--back-up-and-link"
  * The caller sees both paths. An intervening replacement invalidates approval. */
 public class LinkRepair {
     public fun offer(file: Path, target: Path? = null): String {
-        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return "Only a regular file can be backed up here."
         val original = file.toAbsolutePath()
         val destination = target?.toAbsolutePath() ?: original
+        ineligible(original, destination)?.let { return it }
         val token = try {
             stamp(original, destination)
         } catch (failure: IOException) {
@@ -41,17 +41,21 @@ public class LinkRepair {
         }
     }
 
-    private fun matches(file: Path, target: Path, token: String): Boolean {
-        if (!file.isAbsolute || !target.isAbsolute) return false
-        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return false
-        val name = file.fileName.toString()
-        val valid = when {
-            file == target -> name == "claude"
-            name !in setOf("sessions", "projects") -> false
-            else -> file.fileName == target.fileName && Files.isDirectory(target, NOFOLLOW_LINKS)
+    /** Why [file] cannot be backed up and linked to [target], or null when it can. */
+    private fun ineligible(file: Path, target: Path): String? {
+        val names = if (file == target) setOf("claude") else setOf("sessions", "projects")
+        return when {
+            !Files.isRegularFile(file, NOFOLLOW_LINKS) -> "Only a regular file can be backed up here."
+            file.fileName.toString() !in names || file.fileName != target.fileName ->
+                "Only claude, sessions and projects can be linked, each to a destination of its own name."
+            file != target && !Files.isDirectory(target, NOFOLLOW_LINKS) ->
+                "$target is not a folder, so $file cannot be linked to it."
+            else -> null
         }
-        return valid && stamp(file, target) == token
     }
+
+    private fun matches(file: Path, target: Path, token: String): Boolean =
+        file.isAbsolute && target.isAbsolute && ineligible(file, target) == null && stamp(file, target) == token
 
     private fun repair(file: Path, target: Path, token: String, out: TerminalOutput): Int {
         if (!matches(file, target, token)) {

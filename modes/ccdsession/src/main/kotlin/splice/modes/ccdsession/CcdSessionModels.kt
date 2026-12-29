@@ -58,8 +58,17 @@ internal data class SuggestedTask(
     val claim: TaskClaim? = null,
 )
 
-/** Who holds an in-flight task ([surface]: console, phone) and since when. */
-internal data class TaskClaim(val surface: String, val at: Instant, val dismissOnRelease: Boolean = false)
+/** Who holds an in-flight task ([surface]: console, phone) and since when. Only the holder is told [id], so a
+ *  `released` names the claim it gives back; a claim an earlier build kept has none and ends with its lease. */
+internal data class TaskClaim(
+    val surface: String,
+    val at: Instant,
+    val id: String,
+    val dismissOnRelease: Boolean = false,
+)
+
+/** What a surface says came of a task: [outcome], the session a `started` began and the claim a `released` gives back. */
+internal data class TaskResolution(val outcome: String, val startedSessionId: String?, val claimId: String?)
 
 internal data class ChapterMark(
     val sessionId: String,

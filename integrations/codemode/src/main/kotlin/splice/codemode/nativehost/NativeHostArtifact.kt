@@ -35,29 +35,41 @@ public class NativeHostArtifact(
         val temporary = createDirectory()
         val name = if (bundle.platform.startsWith("windows")) "codex-code-mode-host.exe" else "codex-code-mode-host"
         val target = temporary.resolve(name)
-        // Oct 29, 2026: the daemon never reaches close(), so every restart left its unpacked host in /tmp (246
-        // folders, 12.6 GB, since Oct 24). The JVM removes both at exit, a normal one or SIGTERM, in reverse order of
-        // registration: the host first, then its folder. A JVM killed outright still leaves them.
-        temporary.toFile().deleteOnExit()
-        target.toFile().deleteOnExit()
         try {
             unpack(bundle.payload, target, bundle.sha256)
         } catch (error: IOException) {
             // Every later script tries again, so a partial copy left here would fill the space each retry needs.
-            Files.deleteIfExists(target)
-            Files.delete(temporary)
+            removeAtExit(listOf(target, temporary).filterNot { removed(it, error) })
             throw error
         }
+        removeAtExit(listOf(target, temporary))
         directory = temporary
         executable = target
         return target
     }
 
+    /** Whether [path] is gone. What kept it is told along with [failure], which stays the reason nothing was unpacked. */
+    private fun removed(path: Path, failure: IOException): Boolean = try {
+        Files.deleteIfExists(path)
+        true
+    } catch (error: IOException) {
+        failure.addSuppressed(error)
+        false
+    }
+
+    /** Oct 29, 2026: the daemon never reaches close(), so every restart left its unpacked host in /tmp (246 folders,
+     *  12.6 GB, since Oct 24). The JVM removes [paths] at exit, a normal one or SIGTERM, in reverse order of
+     *  registration, so what is inside a folder comes before the folder here and is registered after it. A JVM killed
+     *  outright still leaves them, and a path stays registered for the JVM's life, so only one left on disk is. */
+    private fun removeAtExit(paths: List<Path>) {
+        paths.asReversed().forEach { it.toFile().deleteOnExit() }
+    }
+
     private fun unpack(source: URL, target: Path, expected: String) {
         val digest = MessageDigest.getInstance("SHA-256")
-        val resource = source.openStream()
-        GZIPInputStream(resource).use { input ->
-            java.security.DigestInputStream(input, digest).use { verified ->
+        // The gzip header is read while GZIPInputStream is built, so the stream under it is closed on its own.
+        source.openStream().use { resource ->
+            java.security.DigestInputStream(GZIPInputStream(resource), digest).use { verified ->
                 Files.newOutputStream(target).use(verified::transferTo)
             }
         }

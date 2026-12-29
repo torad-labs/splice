@@ -28,6 +28,7 @@ import splice.head.turn.KIMI_MODEL
 import splice.head.turn.Preparation
 import splice.head.turn.TurnPreparation
 import splice.head.turn.kimiTestProvider
+import splice.head.turn.prepared
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
@@ -44,18 +45,18 @@ class SuggestionStaysOffLiveTest {
 
     @Test
     fun `the request for the person's next message is no live reply`() {
-        assertNull(hub.begin(prepared("""{"role":"user","content":[{"type":"text","text":"$SUGGESTION"}]}"""), "x"))
+        assertNull(hub.begin(request("""{"role":"user","content":[{"type":"text","text":"$SUGGESTION"}]}"""), "x"))
     }
 
     @Test
     fun `the person's own message after a suggestion is one`() {
         val history = """{"role":"user","content":"$SUGGESTION"},{"role":"assistant","content":"run it"}"""
-        val reply = hub.begin(prepared("""$history,{"role":"user","content":"hello"}"""), "x")
+        val reply = hub.begin(request("""$history,{"role":"user","content":"hello"}"""), "x")
         assertEquals(SESSION, reply?.facts?.session)
     }
 
     /** A streamed request with [messages], prepared by the preparation a head runs. */
-    private fun prepared(messages: String): Preparation.Ready {
+    private fun request(messages: String): Preparation.Ready {
         val deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 1_000),

@@ -138,9 +138,7 @@ internal class GatewayProviderSnapshots {
             put("account_detail", leftOut.reason)
             put("desktop_only", false)
             put("books_key", BooksKeys(daemon.topology).forProvider(leftOut.provider))
-            put("mode", rule.effectiveMode.wire)
-            putJsonArray("enabled_ids") { rule.enabledIds.forEach { add(JsonPrimitive(it)) } }
-            putJsonArray("disabled_ids") { rule.disabledIds.forEach { add(JsonPrimitive(it)) } }
+            putPolicyFields(this, rule)
             put("total_count", 0)
             put("served_count", 0)
             putJsonArray("latest_ids") { }

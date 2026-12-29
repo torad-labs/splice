@@ -94,9 +94,9 @@ internal object NativeGrpcValues {
             value
         }
         Descriptors.FieldDescriptor.JavaType.LONG -> long(field, value)
-        Descriptors.FieldDescriptor.JavaType.INT, Descriptors.FieldDescriptor.JavaType.DOUBLE,
-        Descriptors.FieldDescriptor.JavaType.FLOAT,
-        -> number(field, value)
+        Descriptors.FieldDescriptor.JavaType.INT -> number(field, value).toInt()
+        Descriptors.FieldDescriptor.JavaType.DOUBLE -> number(field, value).toDouble()
+        Descriptors.FieldDescriptor.JavaType.FLOAT -> number(field, value).toFloat()
         Descriptors.FieldDescriptor.JavaType.BOOLEAN, Descriptors.FieldDescriptor.JavaType.STRING,
         Descriptors.FieldDescriptor.JavaType.MESSAGE,
         -> value
@@ -118,19 +118,6 @@ internal object NativeGrpcValues {
         else -> error("Invalid native gRPC integer field: ${field.fullName}")
     }
 
-    private fun <T : Any> number(field: Descriptors.FieldDescriptor, value: T): Number {
-        val number = value as? Number ?: error("Invalid native gRPC numeric field: ${field.fullName}")
-        return when (field.javaType) {
-            Descriptors.FieldDescriptor.JavaType.INT -> number.toInt()
-            Descriptors.FieldDescriptor.JavaType.DOUBLE -> number.toDouble()
-            Descriptors.FieldDescriptor.JavaType.FLOAT -> number.toFloat()
-            Descriptors.FieldDescriptor.JavaType.LONG,
-            Descriptors.FieldDescriptor.JavaType.BOOLEAN,
-            Descriptors.FieldDescriptor.JavaType.STRING,
-            Descriptors.FieldDescriptor.JavaType.BYTE_STRING,
-            Descriptors.FieldDescriptor.JavaType.ENUM,
-            Descriptors.FieldDescriptor.JavaType.MESSAGE,
-            -> error("Invalid native gRPC numeric field: ${field.fullName}")
-        }
-    }
+    private fun <T : Any> number(field: Descriptors.FieldDescriptor, value: T): Number =
+        value as? Number ?: error("Invalid native gRPC numeric field: ${field.fullName}")
 }

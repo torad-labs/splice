@@ -13,5 +13,6 @@ class SseFramingTest {
         assertEquals(SseFraming.KEEPALIVE_COMMENT, format.comment("keepalive"))
         assertEquals(SseFraming.PING_COMMENT, format.comment("ping"))
         assertEquals("event: resync\ndata: {}\n\n", format.event("resync", "{}"))
+        assertEquals("event: note\ndata: a\ndata: \ndata: b\ndata: c\n\n", format.event("note", "a\n\nb\r\nc"))
     }
 }

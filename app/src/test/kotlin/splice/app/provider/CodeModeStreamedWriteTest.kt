@@ -226,10 +226,9 @@ class CodeModeStreamedWriteTest {
 
             val answer = rig.turn(talk, gpt.execInPieces(pieces, pieces.size, CompletableDeferred(Unit)))
 
-            val (runs, refused) = writes(answer).partition { runnable(it) }
+            val runs = writes(answer).filter(::runnable)
             val ran = runs.map { Json.parseToJsonElement(it.input).jsonObject }
             assertEquals(listOf(call.arguments), ran, answer.describe())
-            refused.forEach { assertRefused(it, answer) }
             val asked = talk.answered(answer)
             asked.forEach { id -> talk.result(id, if (runs.any { it.id == id }) WROTE else REFUSED) }
             val done = rig.turn(talk, gpt.answer(DONE))

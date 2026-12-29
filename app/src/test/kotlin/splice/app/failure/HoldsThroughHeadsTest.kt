@@ -745,7 +745,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
                 held = health.held,
             )[1]
             assertTrue("1 turn held until ${times.at(reset.epochSecond)}" in row, row)
-            assertTrue(" MB kept" in row, row)
+            assertTrue(" MiB kept" in row, row)
             stream.hangUp()
         }
     }

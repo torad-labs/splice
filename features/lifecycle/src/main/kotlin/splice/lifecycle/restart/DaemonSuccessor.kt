@@ -32,11 +32,8 @@ public class DetachedDaemonSuccessor(
     private val env: EnvReader = EnvReader(System::getenv),
 ) : DaemonSuccessor {
     override fun start(): Boolean {
-        if (jar == null || !Files.isRegularFile(jar)) {
-            log("[control] restart: the running jar is not readable; leaving the daemon up\n")
-            return false
-        }
-        if (!Files.isReadable(jar)) {
+        val runnable = jar?.takeIf { Files.isRegularFile(it) && Files.isReadable(it) }
+        if (runnable == null) {
             log("[control] restart: the running jar is not readable; leaving the daemon up\n")
             return false
         }
@@ -50,8 +47,8 @@ public class DetachedDaemonSuccessor(
             }
             val _ = ProcessRunner().spawn(
                 SpawnRequest(
-                    command = command(jar),
-                    context = ProcessContext(install.home, selectors(jar)),
+                    command = command(runnable),
+                    context = ProcessContext(install.home, selectors(runnable)),
                     output = ProcessBuilder.Redirect.appendTo(bootLog.toFile()),
                     error = null,
                 ),

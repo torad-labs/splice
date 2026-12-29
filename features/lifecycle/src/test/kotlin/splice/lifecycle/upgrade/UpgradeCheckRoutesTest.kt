@@ -36,6 +36,9 @@ class UpgradeCheckRoutesTest {
     private var now = 1_000_000L
     private var shim: String? = launchShim("0.4.1")
     private var sums: String? = null
+
+    /** The release the site publishes as soon as one read has its shim. */
+    private var next: String? = null
     private var hold: CountDownLatch? = null
     private var entered = CountDownLatch(1)
 
@@ -50,7 +53,7 @@ class UpgradeCheckRoutesTest {
         hold?.await(WAIT_S, TimeUnit.SECONDS)
         when (url.substringAfterLast('/')) {
             SUMS_ASSET -> (sums ?: shim?.let { "${sha(it)}  $SHIM_ASSET\n" })?.toByteArray()
-            SHIM_ASSET -> shim?.toByteArray()
+            SHIM_ASSET -> shim?.toByteArray().also { next?.let { shim = it } }
             else -> null
         }
     }
@@ -167,19 +170,21 @@ class UpgradeCheckRoutesTest {
         mount()
         client.post("/api/upgrade/check")
         val fetches = asked.size
+        shim = launchShim("0.4.2")
         now += 4_000
         val again = client.post("/api/upgrade/check")
         assertEquals(HttpStatusCode.OK, again.status)
         assertEquals("0.4.1", again.state().getValue("latest").jsonPrimitive.content)
         assertEquals(fetches, asked.size)
         now += 6_000
-        assertEquals(HttpStatusCode.OK, client.post("/api/upgrade/check").status)
+        assertEquals("0.4.2", client.post("/api/upgrade/check").state().getValue("latest").jsonPrimitive.content)
     }
 
     @Test
     fun `a tap while a read is running shares its answer`() = testApplication {
         mount()
         hold = CountDownLatch(1)
+        next = launchShim("0.4.2")
         coroutineScope {
             val first = async(Dispatchers.IO) { client.post("/api/upgrade/check") }
             assertTrue(entered.await(WAIT_S, TimeUnit.SECONDS), "the first read started")

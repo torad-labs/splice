@@ -9,7 +9,7 @@ import {
   stopProcessSync,
   waitForReady,
 } from "./daemon.ts";
-import { freePort } from "./ports.ts";
+import { freePort } from "./testing/ports.ts";
 
 function withTempDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "tools-lib-daemon-"));

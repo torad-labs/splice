@@ -16,7 +16,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { waitForDaemonHealth } from "../../e2e/src/lib/private-daemon.ts";
-import { freePort } from "../../lib/ports.ts";
+import { freePort } from "../../lib/testing/ports.ts";
 import { assertSafeSandboxRoot } from "./paths.ts";
 
 export const DESKTOP_BIN = "/usr/lib/claude-desktop/claude-desktop";

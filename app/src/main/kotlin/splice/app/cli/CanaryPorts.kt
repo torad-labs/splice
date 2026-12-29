@@ -18,7 +18,8 @@ import kotlin.random.Random
 // why: bound port probing attempts while covering transient bind failures.
 private const val PORT_TRIES = 256
 
-/** Linux's default start of the kernel's own range, and below macOS's 49152. */
+/** Linux's default start of the kernel's own range, and below macOS's 49152. Also used where the range is widened to
+ *  nearly every port, which leaves none the kernel can't give. */
 private const val DEFAULT_KERNEL_START = 32_768
 
 /** Above the ports people give their own servers. */
@@ -32,7 +33,8 @@ internal class CanaryPorts(private val excluded: Set<Int>) {
     private val kernelRange = Path.of("/proc/sys/net/ipv4/ip_local_port_range")
 
     fun pick(count: Int): List<Int>? {
-        val ceiling = kernelStart()
+        val start = kernelStart()
+        val ceiling = if (start - LOW_FLOOR >= MIN_ROOM) start else DEFAULT_KERNEL_START
         val floor = if (ceiling - FLOOR >= MIN_ROOM) FLOOR else LOW_FLOOR
         val ports = generateSequence { Random.nextInt(floor, ceiling) }
             .take(PORT_TRIES)
@@ -43,9 +45,10 @@ internal class CanaryPorts(private val excluded: Set<Int>) {
         return ports.takeIf { it.size == count }
     }
 
+    /** Read through a buffer: these files answer only the first read, and Files.readString's first asks for one byte. */
     private fun kernelStart(): Int =
         if (Files.isReadable(kernelRange)) {
-            Files.readString(kernelRange).trim().split(Regex("\\s+")).first().toInt()
+            Files.newBufferedReader(kernelRange).use { it.readLine() }.split(Regex("\\s+")).first().toInt()
         } else {
             DEFAULT_KERNEL_START
         }

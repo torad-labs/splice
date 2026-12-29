@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isErrno } from "../gate/src/lib/handled-error";
-import { freePort } from "../lib/ports.ts";
+import { freePort } from "../lib/testing/ports.ts";
 import { startOwnedDaemon } from "./interactive-gateway";
 
 // A stand-in daemon on the configured control and head ports. Honest, when told so, it reports its own pid; otherwise it

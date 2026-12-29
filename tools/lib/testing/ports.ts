@@ -8,7 +8,10 @@ import { createServer } from "node:net";
 
 const RANGE = "/proc/sys/net/ipv4/ip_local_port_range";
 // Linux's default, and below macOS's 49152.
-const ceiling = existsSync(RANGE) ? Number(readFileSync(RANGE, "utf8").trim().split(/\s+/)[0]) : 32_768;
+const DEFAULT_START = 32_768;
+const start = existsSync(RANGE) ? Number(readFileSync(RANGE, "utf8").trim().split(/\s+/)[0]) : DEFAULT_START;
+// A range widened to nearly every port leaves none the kernel can't give.
+const ceiling = start > 5_000 ? start : DEFAULT_START;
 // One build machine's range starts at 10240, which leaves nothing above 20000.
 const floor = ceiling > 21_000 ? 20_000 : 4_000;
 

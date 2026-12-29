@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { freePort } from "../../../lib/ports.ts";
+import { freePort } from "../../../lib/testing/ports.ts";
 import { FolderMcp, makeJar, makeTs, prepareMcp } from "./folder-fixtures.ts";
 import { BASIC, ModRun, step, until } from "./run.ts";
 

@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { stopChild } from "../../fixtures/owned-nohup.ts";
 import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
-import { freePorts } from "../../../lib/ports.ts";
+import { freePorts } from "../../../lib/testing/ports.ts";
 import { daemonEnv, sanitizedHostEnv } from "../daemon-env.ts";
 import { consoleKey } from "../lib/console-key.ts";
 import { DaemonStartError, waitForDaemonHealth, withDaemonHome } from "../lib/private-daemon.ts";

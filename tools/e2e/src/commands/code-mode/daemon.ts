@@ -1,7 +1,7 @@
 import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dumps, obj } from "../../compat/python-json.ts";
-import { freePorts } from "../../../../lib/ports.ts";
+import { freePorts } from "../../../../lib/testing/ports.ts";
 import { type PyServer } from "../../compat/python-http.ts";
 import {
   get, isOSError, isValueError, osError, popen, pyEq, SubprocessError, TimeoutExpired, truthy, ValueError,

@@ -14,7 +14,7 @@ import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatc
 import { assertNativeSequential } from "./interactive-sequential";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 import { waitForDaemonHealth } from "../e2e/src/lib/private-daemon.ts";
-import { freePort } from "../lib/ports.ts";
+import { freePort } from "../lib/testing/ports.ts";
 
 // why: Claude Code 2.1.355 where its installer keeps it, in the home of whoever runs the qualification. The installer keeps
 // only its last few versions, so a later qualification has to move this to one that is installed.

@@ -6,7 +6,7 @@ import { copyFileSync, existsSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDaemon as launchDaemon } from "../lib/daemon.ts";
 import { readMgmtKey } from "../lib/state.ts";
-import { freePort } from "../lib/ports.ts";
+import { freePort } from "../lib/testing/ports.ts";
 import { homeEnv, writeText, type Home } from "./home.ts";
 
 /** The stand-in's own key (tools/e2e/docker/mock_chat.ts takes only this one), given to the daemon in its env. */

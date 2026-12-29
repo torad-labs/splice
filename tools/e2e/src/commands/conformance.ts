@@ -37,7 +37,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
-import { freePorts } from "../../../lib/ports.ts";
+import { freePorts } from "../../../lib/testing/ports.ts";
 import { daemonEnv } from "../daemon-env.ts";
 import { DaemonStartError, waitForDaemonHealth } from "../lib/private-daemon.ts";
 

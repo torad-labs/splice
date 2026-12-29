@@ -11,7 +11,7 @@ import {
 import {
   Headers, httpRequest, threadingHTTPServer, type Methods,
 } from "../src/compat/python-http.ts";
-import { freePort } from "../../lib/ports.ts";
+import { freePort } from "../../lib/testing/ports.ts";
 
 interface HttpGolden {
   getResponse: string;
@@ -278,7 +278,20 @@ describe("python-http golden parity", () => {
   });
 
   test("Headers are case-insensitive on get, preserve wire order on items", async () => {
-    const headers = new Headers([["X-A", "1"], ["x-a", "2"], ["B", "3"]]);
+    let headers = new Headers([]);
+    const received: Methods = {
+      GET: (h) => {
+        headers = new Headers(h.headers.items());
+        h.sendResponse(200);
+        h.endHeaders();
+      },
+    };
+    const server = await threadingHTTPServer("127.0.0.1", 0, received, "HTTP/1.0");
+    try {
+      await rawExchange(server.serverPort, "GET / HTTP/1.0\r\nX-A: 1\r\nx-a: 2\r\nB: 3\r\n\r\n");
+    } finally {
+      await server.serverClose();
+    }
     expect(headers.get("x-a")).toBe("1");
     expect(headers.get("X-A")).toBe("1");
     expect(headers.get("missing", "d")).toBe("d");

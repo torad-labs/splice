@@ -11,7 +11,7 @@ import { isErrno, recordHandledError } from "../gate/src/lib/handled-error.ts";
 import { layout } from "../gate/src/lib/repo.ts";
 import { homeAt, homeEnv, isOwnHome, makeHome, pidsOf, PREFIX, type Home } from "./home.ts";
 import { startProbe, stopProbe } from "./probe.ts";
-import { freePort } from "../lib/ports.ts";
+import { freePort } from "../lib/testing/ports.ts";
 import { Daemon, providers, standIn, toml } from "./splice.ts";
 import { send } from "./traffic.ts";
 

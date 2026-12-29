@@ -20,7 +20,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
-import { freePort } from "../lib/ports.ts";
+import { freePort } from "../lib/testing/ports";
 
 const BUILT = resolve(import.meta.dir, "../../integrations/mcp-hub/build/bin/linuxX64");
 const FRONT = join(BUILT, "frontReleaseExecutable/splice-mcp-front.kexe");

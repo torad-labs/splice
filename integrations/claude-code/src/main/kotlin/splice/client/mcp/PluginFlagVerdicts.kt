@@ -21,7 +21,7 @@ import java.nio.file.Path
 // why: proof (f) ran on this version by hand, so it holds before splice's own check has recorded it. It is the
 // one version that shortcut covers, and it stays here when the Claude Code version splice is tested on moves on:
 // a newer one holds only once the check has recorded it.
-public const val PLUGIN_FLAG_PROVEN_VERSION: String = "2.1.296"
+internal const val PLUGIN_FLAG_PROVEN_VERSION: String = "2.1.296"
 private const val VERSIONS_KEY = "versions"
 private const val HOLDS_KEY = "holds"
 private const val CHECKED_AT_KEY = "checked_at"

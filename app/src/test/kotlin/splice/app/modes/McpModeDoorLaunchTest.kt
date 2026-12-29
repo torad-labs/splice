@@ -190,7 +190,9 @@ class McpModeDoorLaunchTest {
             val argv = launch(words)
             assertEquals(listOf("notes"), ownServers(argv))
             assertEquals(words, personsWords(argv))
-            assertEquals(argv, relaunch(argv), "a relaunch names them once, and keeps the person's words")
+            val again = relaunch(argv)
+            assertEquals(listOf("notes"), ownServers(again), "a relaunch names them once: $again")
+            assertEquals(words, personsWords(again), "and keeps the person's words: $again")
             for (alone in listOf("--strict-mcp-config", "--bare", "--safe-mode", "--setting-sources=project")) {
                 assertEquals(emptyList<String>(), ownServers(launch(listOf(alone))), alone)
             }

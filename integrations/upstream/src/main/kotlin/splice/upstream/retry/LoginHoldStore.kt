@@ -22,6 +22,7 @@ import splice.core.util.LogSink
 import splice.storage.auth.CredentialFileIdentity
 import splice.storage.io.SecureFile
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** A login's hold as it is kept between restarts: until when, after how many refusals in a row, the block its provider
@@ -44,18 +45,18 @@ public interface LoginHoldStore {
     public fun save(hold: SavedLoginHold?)
 }
 
-/** [LoginHoldStore] over one small JSON file, 0600 and written atomically like every state file. A file that cannot be
- *  read loads as none, and the provider says again. The log names the failure's class, never the file or what it
+/** [LoginHoldStore] over one small JSON file, 0600 and written atomically like every state file. No file is a login with
+ *  nothing kept, and says nothing. Any other file that cannot be read, one its folder will not let splice reach
+ *  included, loads as none, is logged, and the provider says again. The log names the failure's class, never the file or what it
  *  holds. */
 public class FileLoginHoldStore(private val path: Path, private val log: LogSink) : LoginHoldStore {
-    override fun load(): SavedLoginHold? {
-        if (!Files.exists(path)) return null
-        return Cancellables.runCatchingCancellable {
-            parse(Json.parseToJsonElement(Files.readString(path)).jsonObject)
-        }.onFailure {
+    override fun load(): SavedLoginHold? = Cancellables.runCatchingCancellable {
+        parse(Json.parseToJsonElement(Files.readString(path)).jsonObject)
+    }.onFailure {
+        if (it !is NoSuchFileException) {
             log("[login-hold] ignoring an unreadable hold (${it::class.simpleName}); the provider will say again\n")
-        }.getOrNull()
-    }
+        }
+    }.getOrNull()
 
     override fun save(hold: SavedLoginHold?) {
         Cancellables.runCatchingCancellable {

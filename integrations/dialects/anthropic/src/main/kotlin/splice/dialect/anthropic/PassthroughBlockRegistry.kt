@@ -98,12 +98,6 @@ internal class PassthroughBlockRegistry(
                     ),
                 )
             }
-            // DR-118: encrypted reasoning must SURVIVE the proxy — Claude Code replays assistant
-            // turns from what it received, and Anthropic requires redacted_thinking back verbatim,
-            // so a dropped block 400s the next signed-thinking request upstream. Data rides
-            // content_block_start (the WireSink contract). A raw-capable sink keeps the real
-            // lifecycle and index; legacy sinks use the complete one-shot fallback.
-            "redacted_thinking" -> openRawBlock(cb, sink)
             // DR-119: the server-tool result surface rides VERBATIM on the neutral head (CH-2 —
             // a head that declares nothing gets its bytes forwarded as sent); Claude Code renders
             // the search and keeps citations only if these blocks reach the transcript. Kimi's
@@ -128,10 +122,14 @@ internal class PassthroughBlockRegistry(
     }
 
     private suspend fun openServerToolBlock(cb: JsonObject?, sink: WireSink): Block {
-        if (quirks.dropServerToolBlocks || cb == null) return Block(Kind.IGNORED, null)
+        if (quirks.dropServerToolBlocks) return Block(Kind.IGNORED, null)
         return openRawBlock(cb, sink)
     }
 
+    /** DR-118: encrypted reasoning must SURVIVE the proxy — Claude Code replays assistant turns from what it
+     *  received, and Anthropic requires redacted_thinking back verbatim, so a dropped block 400s the next
+     *  signed-thinking request upstream. Data rides content_block_start (the WireSink contract). A raw-capable
+     *  sink keeps the real lifecycle and index; legacy sinks use the complete one-shot fallback. */
     private suspend fun openRawBlock(cb: JsonObject?, sink: WireSink): Block {
         if (cb == null) return Block(Kind.IGNORED, null)
         val wire = sink.openRawBlock(cb)
@@ -264,7 +262,6 @@ internal class PassthroughBlockRegistry(
             // an upstream that SIGNS and VERIFIES must never receive this back — a block truncated
             // before its signature would otherwise persist a forged one into the transcript.
             sink.signatureDelta(wire, SYNTHETIC_SIGNATURE)
-            block.signatureSeen = true
         }
         sink.closeBlock(wire)
     }

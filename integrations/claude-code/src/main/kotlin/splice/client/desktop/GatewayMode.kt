@@ -33,12 +33,12 @@ public class GatewayMode {
     /** What a gateway-mode launch takes out of the environment it inherits: every way past the gateway, and every
      *  model list but the gateway's. */
     public val unset: List<String> =
-        (providerSwitches + ALL_SWITCHES).distinct() + CREDENTIALS + FIRST_PARTY_ENV + ClaudeModelLists.variables
+        providerSwitches + CREDENTIALS + FIRST_PARTY_ENV + ClaudeModelLists.variables
 
     /** [unset] as a settings file's `env` spells it taken out: a person's settings `env` is applied over the process
      *  environment, so a variable this launch unsets can come back from there. Each switch is `0`, which Claude Code
      *  reads as off, and every other variable is empty, which it reads as not set (#791). No value here is a secret. */
-    public val cleared: Map<String, String> = unset.associateWith { if (it in ALL_SWITCHES) SWITCH_OFF else "" }
+    public val cleared: Map<String, String> = unset.associateWith { if (it in discoverySwitches) SWITCH_OFF else "" }
 
     /** The settings a head's session in gateway mode is handed over its head folder's: the folder keeps the key helper
      *  its head's sessions read their turn key with, since a session launched before, by this splice or an older one,
@@ -55,7 +55,7 @@ public class GatewayMode {
      *  no provider switch. */
     public fun on(env: Map<String, String>): Boolean =
         env[GATEWAY_BASE_URL] != null && env[GATEWAY_TOKEN] != null && env[GATEWAY_DISCOVERY] == "1" &&
-            ALL_SWITCHES.none { env[it].orEmpty() !in setOf("", "0") }
+            discoverySwitches.none { env[it].orEmpty() !in setOf("", "0") }
 }
 
 /** Where a gateway-mode session sends its turns, its key, and the switch that has it ask the gateway for `/model`. */
@@ -77,10 +77,6 @@ public const val PROMPT_CACHE_TTL_1H: String = "1h"
  *  client, where it is that variable's declared companion): set only by a head's launch that reaches Anthropic, and
  *  taken out of a session on the gateway, which is not Anthropic. */
 public const val FIRST_PARTY_ENV: String = "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL"
-
-// Claude Code's provider switches: discovery does not run while one is set.
-private val ALL_SWITCHES =
-    listOf("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE")
 
 // How a settings file turns a provider switch off.
 private const val SWITCH_OFF = "0"

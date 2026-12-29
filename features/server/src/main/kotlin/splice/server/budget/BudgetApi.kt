@@ -18,7 +18,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
-import splice.core.config.KnobWords
 import splice.core.topology.identity.ServerOwnerIds
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
@@ -49,12 +48,21 @@ public class BudgetApi internal constructor(
         actor: String = CONTROL_ACTOR,
     ): ServerAnswer = when (val read = read(body)) {
         is BudgetAsk.Unread -> refused(read.why)
-        is BudgetAsk.Read -> save(read.setting, actor)
-        is BudgetAsk.Removal -> remove(read.setting, actor)
+        is BudgetAsk.Read -> change(read.patch, actor)
     }
 
-    private suspend fun remove(setting: BudgetSetting, actor: String): ServerAnswer {
-        if (!book.remove(setting)) return ServerStateWrite.retired
+    private suspend fun change(patch: BudgetPatch, actor: String): ServerAnswer = when (val came = book.change(patch)) {
+        is BudgetChange.Saved -> saved(came.setting, actor)
+        is BudgetChange.Removed -> removed(came.setting, actor)
+        BudgetChange.Unset -> {
+            val whose = "${patch.scope} ${LogSafe.str(patch.name)}"
+            refused("$whose has no budget: name a daily_usd, a monthly_usd or both")
+        }
+        BudgetChange.BadAction -> refused("action must be block or warn")
+        BudgetChange.Retired -> ServerStateWrite.retired
+    }
+
+    private suspend fun removed(setting: BudgetSetting, actor: String): ServerAnswer {
         log("[server] budget of ${setting.scope} ${LogSafe.str(setting.name)} removed\n")
         val reply = buildJsonObject {
             put("scope", setting.scope)
@@ -65,42 +73,23 @@ public class BudgetApi internal constructor(
         return ServerAnswer.Done(HttpStatusCode.OK, reply)
     }
 
-    private suspend fun save(setting: BudgetSetting, actor: String): ServerAnswer {
-        val set = book.set(setting) ?: return ServerStateWrite.retired
-        log("[server] budget of ${set.scope} ${LogSafe.str(set.name)} set\n")
-        val reply = row(gate.readings().first { it.setting == set })
-        audit?.record(actor, "budget.set", "${set.scope}:${set.name}", reply)
+    private suspend fun saved(setting: BudgetSetting, actor: String): ServerAnswer {
+        log("[server] budget of ${setting.scope} ${LogSafe.str(setting.name)} set\n")
+        val reply = row(gate.reading(setting))
+        audit?.record(actor, "budget.set", "${setting.scope}:${setting.name}", reply)
         return ServerAnswer.Done(HttpStatusCode.OK, reply)
     }
 
-    /** The budget [body] asks for, or why it is none. */
+    /** The change [body] asks for, or why it is none. */
     private fun read(body: JsonObject?): BudgetAsk {
         val scope = SpendScope.entries.firstOrNull { it.wire == JsonScalars.str(body, "scope") }
             ?: return BudgetAsk.Unread("scope must be person or team")
         val name = nameOf(scope, JsonScalars.str(body, "name"))
             ?: return BudgetAsk.Unread(if (scope == SpendScope.PERSON) INVALID_OWNER_NAME else "name must be a team")
-        return settingOf(scope, name, body)
-    }
-
-    /** The budget of [name] [body] sets, keeping the limits and action it had where [body] names none. */
-    private fun settingOf(scope: SpendScope, name: String, body: JsonObject?): BudgetAsk {
-        val was = book.of(scope, name)
-        val daily = limit(body?.get(DAILY), was?.dailyUsd)
-        val monthly = limit(body?.get(MONTHLY), was?.monthlyUsd)
-        val action = JsonScalars.str(body, "action") ?: was?.action ?: KnobWords.BUDGET_BLOCK
-        return when {
-            daily == null || monthly == null -> BudgetAsk.Unread(NOT_A_LIMIT)
-            daily.value == null && monthly.value == null -> unlimited(scope, name, was)
-            action !in ACTIONS -> BudgetAsk.Unread("action must be block or warn")
-            else -> BudgetAsk.Read(BudgetSetting(scope.wire, name, daily.value, monthly.value, action))
-        }
-    }
-
-    /** What a request that leaves the budget of [name] no limit asks: to remove the one that [was] set, if any. */
-    private fun unlimited(scope: SpendScope, name: String, was: BudgetSetting?): BudgetAsk {
-        if (was != null) return BudgetAsk.Removal(was)
-        val whose = "${scope.wire} ${LogSafe.str(name)}"
-        return BudgetAsk.Unread("$whose has no budget: name a daily_usd, a monthly_usd or both")
+        val daily = limit(body?.get(DAILY))
+        val monthly = limit(body?.get(MONTHLY))
+        if (daily == null || monthly == null) return BudgetAsk.Unread(NOT_A_LIMIT)
+        return BudgetAsk.Read(BudgetPatch(scope.wire, name, daily, monthly, JsonScalars.str(body, "action")))
     }
 
     private fun nameOf(scope: SpendScope, name: String?): String? = when (scope) {
@@ -108,13 +97,13 @@ public class BudgetApi internal constructor(
         SpendScope.TEAM -> name?.trim()?.takeIf(String::isNotEmpty)
     }
 
-    /** The limit a request [asked] for, none when it takes the limit back, else the one it [had]: wrapped, so a limit
-     *  the request could not give as a positive number is null itself. */
-    private fun limit(asked: JsonElement?, had: Double?): Limit? {
-        if (asked == null) return Limit(had)
-        if (asked is JsonNull) return Limit(null)
-        val number = (asked as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.takeIf { it > 0.0 }
-        return number?.let(::Limit)
+    /** What a request [asked] of a limit: to keep it when it names none, to take it back when it names null, else to
+     *  set it; null when what it names is not a positive amount. */
+    private fun limit(asked: JsonElement?): LimitAsk? {
+        if (asked == null) return LimitAsk(keeps = true)
+        if (asked is JsonNull) return LimitAsk(keeps = false)
+        val number = (asked as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull
+        return number?.takeIf { it > 0.0 && it.isFinite() }?.let { LimitAsk(keeps = false, value = it) }
     }
 
     private fun row(reading: BudgetReading): JsonObject = buildJsonObject {
@@ -131,15 +120,9 @@ public class BudgetApi internal constructor(
 
     private fun refused(why: String): ServerAnswer = ServerAnswer.Refused(HttpStatusCode.BadRequest, why)
 
-    /** A limit as a request leaves it: [value] USD, or none. */
-    private data class Limit(val value: Double?)
-
-    /** A budget as a request asked for it, or why it is none. */
+    /** The change a request asked for, or why it is none. */
     private sealed class BudgetAsk {
-        data class Read(val setting: BudgetSetting) : BudgetAsk()
-
-        /** [setting] was set, and the request takes back every limit it has. */
-        data class Removal(val setting: BudgetSetting) : BudgetAsk()
+        data class Read(val patch: BudgetPatch) : BudgetAsk()
 
         data class Unread(val why: String) : BudgetAsk()
     }
@@ -147,6 +130,5 @@ public class BudgetApi internal constructor(
 
 private const val DAILY = "daily_usd"
 private const val MONTHLY = "monthly_usd"
-private val ACTIONS = setOf(KnobWords.BUDGET_BLOCK, KnobWords.BUDGET_WARN)
 private const val NOT_A_LIMIT = "daily_usd and monthly_usd must each be a positive number, or null for no limit"
 private const val INVALID_OWNER_NAME = "name must be an email or a plain owner ID such as docs-bot"

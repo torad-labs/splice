@@ -24,11 +24,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.api.ControlAudit
-import splice.app.control.mount.ControlGuard
 import splice.app.control.peer.PeersMount
-import splice.core.config.Knob
-import splice.core.failure.HeadVoice
+import splice.app.control.peerGuardFor
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.Utf8Digest
@@ -39,8 +36,6 @@ import splice.desktop.steer.RecoveredReceiptFactory
 import splice.desktop.steer.SignedSteerPaths
 import splice.desktop.steer.SignedSteerVerifier
 import splice.desktop.steer.SteerDelivery
-import splice.head.admission.AdmissionErrorBody
-import splice.http.ingress.HeapIngress
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerLabel
 import splice.sessions.peer.store.PeerOutbox
@@ -66,7 +61,6 @@ import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.upstream.memory.JvmHeap
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -379,8 +373,6 @@ class DesktopPeerDirectDeliveryTest {
     @Test
     fun `unknown steer needs a matching start otherwise stays unread`() = testApplication {
         val fx = peerFixture("unknown-once")
-        val project = Files.createDirectories(fx.auditFile.parent.resolve(".claude/projects/fixture"))
-        val transcript = Files.createFile(project.resolve("${fx.cliId}.jsonl"))
         fx.writeJournal(1L, "msg-unk-audit", "eli", "Landed before stop")
         fx.writeJournal(2L, "msg-unk-wake", "eli", "Lost on stop")
         val steer = desktopSteer(fx, AtomicLong(10_000L))
@@ -409,6 +401,9 @@ class DesktopPeerDirectDeliveryTest {
                 put("origin", buildJsonObject { put("kind", "plugin"); put("name", "splice-steer") })
                 put("prompt", handed1.text)
             }
+            // A new chat's first transcript appears only after the message was handed to it.
+            val project = Files.createDirectories(fx.auditFile.parent.resolve(".claude/projects/fixture"))
+            val transcript = project.resolve("${fx.cliId}.jsonl")
             Files.writeString(transcript, """{"type":"attachment","uuid":"other","attachment":$attachment}""" + "\n")
             Files.writeString(fx.auditFile, lifecycle("other"))
             steer.recordReceipt(handed1.id, SteerDelivery.UNKNOWN)
@@ -613,18 +608,7 @@ class DesktopProjectDiscoveryTest {
         val delivery = DesktopProjectDelivery { peer, _, _, text, _ -> delivered += peer to text }
         val parts = PeerParts(store, registry, outbox, PeerServiceSource { services }, log, desktopDelivery = delivery)
         val key = MgmtKey(StatePaths(baseOverride = root.resolve("control")))
-        val guard = ControlGuard(
-            key,
-            ControlAudit(log),
-            log,
-            HeapIngress(
-                JvmHeap.budget,
-                { Knob.MAX_REQUEST_BYTES.count().toInt() },
-                AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-                readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-            ),
-            peers = store,
-        )
+        val guard = peerGuardFor(key, log, store)
         val discovery = DesktopProjectChatDiscovery(
             EnvReader { k -> if (k == "XDG_CONFIG_HOME") xdg.toString() else null },
             log,

@@ -25,9 +25,6 @@ class Bytes {
         size = 0
     }
 
-    /** The bytes from [from] on, as their own buffer. */
-    fun tail(from: Int): Bytes = Bytes().also { it.append(data, size - from, from) }
-
     /** The index after the last newline in the first [limit] bytes, or 0 when there is none. */
     fun wholeLines(limit: Int = size): Int {
         for (i in limit - 1 downTo 0) if (data[i] == NEWLINE) return i + 1

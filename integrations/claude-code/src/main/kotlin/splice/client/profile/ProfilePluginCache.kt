@@ -35,7 +35,6 @@ internal class ProfilePluginCache(
     private val before: JsonObject,
     /** Whether a kept plugin's own hooks ride with it (keep_hooks "all"). */
     private val withHooks: Boolean,
-    private val maxEntries: Int = PROFILE_MAX_ENTRIES,
 ) {
     private val json = Json { prettyPrint = true }
 
@@ -49,29 +48,46 @@ internal class ProfilePluginCache(
         val source = JsonScalars.str(held, INSTALL_PATH)?.let { Paths.get(it) }?.takeIf { Files.isDirectory(it) }
         if (held == null || source == null) return null
         val version = JsonScalars.str(held, INSTALL_VERSION) ?: source.fileName.toString()
-        val target = cache.resolve(id.substringAfter(PLUGIN_AT, NO_MARKETPLACE)).resolve(id.substringBefore(PLUGIN_AT))
+        val mirror = cache.resolve(id.substringAfter(PLUGIN_AT, NO_MARKETPLACE)).resolve(id.substringBefore(PLUGIN_AT))
             .resolve(version).normalize().takeIf { it.startsWith(cache) && it != cache } ?: return null
-        keep(source, target)
+        val digest = digest(source)
+        val target = free(mirror, digest)
+        keep(source, target, digest)
         return JsonObject(held + (INSTALL_PATH to JsonPrimitive(target.toString())))
+    }
+
+    /** [mirror], or a name of its own beside it when this launch already gave that place to another install: one
+     *  plugin version can be installed twice, from two folders. */
+    private fun free(mirror: Path, digest: String): Path {
+        val held = JsonScalars.str(placed[mirror.toString()])
+        if (held == null || held == digest) return mirror
+        return mirror.resolveSibling("${mirror.fileName}-${digest.take(MIRROR_NAME_DIGITS)}")
     }
 
     /** The mirrors an earlier launch made that this one no longer keeps, taken away. */
     fun dropUnkept() {
-        val gone = before.keys.filter { it !in placed }.map { Paths.get(it) }
-        gone.filter { it.startsWith(cache) && it != cache && inside(it) }.forEach(ProfileTree(maxEntries)::clear)
+        before.keys.filter { it !in placed }.map { Paths.get(it) }.filter(::inCache).forEach(ProfileTree()::clear)
+    }
+
+    /** Whether [path] is below the cache as the disk has it: the cache itself, or a path that steps back out of it, is
+     *  no mirror. */
+    private fun inCache(path: Path): Boolean {
+        val root = PathProbe.real(plugins()).resolve(cache.fileName)
+        val entry = PathProbe.realEntry(path) ?: return false
+        return path == path.normalize() && entry != root && entry.startsWith(root)
     }
 
     /** [target] a mirror of [source]: left as it is while it mirrors the same thing, rebuilt and swapped in
      *  otherwise. */
-    private fun keep(source: Path, target: Path) {
+    private fun keep(source: Path, target: Path, digest: String) {
         val key = target.toString()
-        val digest = digest(source)
         val current = JsonScalars.str(before[key]) == digest && Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)
         if (key !in placed && !current) place(source, target)
         placed[key] = JsonPrimitive(digest)
     }
 
-    /** [target] rebuilt from [source] aside, then moved into place whole; the one it replaces taken away after. */
+    /** [target] rebuilt from [source] aside, then moved into place whole; the one it replaces taken away after, or put
+     *  back when the new one can't take its place. */
     private fun place(source: Path, target: Path) {
         within(staging)
         val built = Files.createTempDirectory(staging, MIRROR_PREFIX)
@@ -80,8 +96,13 @@ internal class ProfilePluginCache(
         val old = staging.resolve("${built.fileName}$OLD_SUFFIX")
             .takeIf { Files.exists(target, LinkOption.NOFOLLOW_LINKS) }
             ?.also { Files.move(target, it, StandardCopyOption.ATOMIC_MOVE) }
-        Files.move(built, target, StandardCopyOption.ATOMIC_MOVE)
-        old?.let(ProfileTree(maxEntries)::clear)
+        try {
+            Files.move(built, target, StandardCopyOption.ATOMIC_MOVE)
+        } catch (failure: IOException) {
+            old?.let { Files.move(it, target, StandardCopyOption.ATOMIC_MOVE) }
+            throw failure
+        }
+        old?.let(ProfileTree()::clear)
     }
 
     /** [dir] made a real folder in the profile's plugins folder: a link on the way, which could lead out of it, is
@@ -150,8 +171,7 @@ internal class ProfilePluginCache(
         return HexFormat.of().formatHex(bytes)
     }
 
-    private fun entries(dir: Path): List<Path> =
-        Files.list(dir).use { stream -> stream.limit(maxEntries.toLong()).sorted().toList() }
+    private fun entries(dir: Path): List<Path> = Files.list(dir).use { stream -> stream.sorted().toList() }
 
     private fun read(file: Path): JsonObject? = (DesktopSettingsRead(file).read() as? SettingsRead.Held)?.file
 }
@@ -166,5 +186,8 @@ private const val NO_MARKETPLACE = "unknown"
 // How a mirror being built, and one waiting to go, are named in the staging folder.
 private const val MIRROR_PREFIX = "mirror-"
 private const val OLD_SUFFIX = "-old"
+
+// why: enough of the digest to tell two installs of one plugin version apart in a folder's name.
+private const val MIRROR_NAME_DIGITS = 12
 
 private const val MIRROR_DIGEST_ALGORITHM = "SHA-256"

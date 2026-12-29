@@ -1,11 +1,11 @@
 package splice.dialect.responses.reasoning
 
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 
 /** Terminal additions require the owned raw exec and every confirmed tail item in delivery order. */
 internal class ResponsesNativeTail {
+    private val matching = ResponsesNativeMatching()
     private var anchor: JsonObject? = null
 
     fun seal(call: JsonObject) {
@@ -32,7 +32,7 @@ internal class ResponsesNativeTail {
         }
         return when {
             matched.filterNotNull() != observed -> null
-            terminal.map(::identity).distinct().size != terminal.size -> null
+            terminal.map(matching::identity).distinct().size != terminal.size -> null
             !added.all { encryptedReasoning(it.value) } -> null
             else -> NativeTailUpdate(terminal.mapIndexed { index, item -> matched[index] ?: item }, added)
         }
@@ -46,33 +46,12 @@ internal class ResponsesNativeTail {
     }
 
     private fun matches(terminal: List<JsonObject>, observed: List<JsonObject>): List<JsonObject?> {
-        val known = observed.associateBy(::identity)
-        val anonymous = anonymousMatches(observed, terminal)
+        val known = observed.associateBy(matching::identity)
+        val anonymous = matching.anonymous(observed, terminal)
         return terminal.map { candidate ->
-            known[
-                identity(
-                    candidate,
-                ),
-            ]?.takeIf { it == candidate } ?: anonymous[candidate]
+            known[matching.identity(candidate)]?.takeIf { it == candidate } ?: anonymous[candidate]
         }
     }
-
-    private fun anonymousMatches(observed: List<JsonObject>, terminal: List<JsonObject>): Map<JsonObject, JsonObject> {
-        val anonymous = observed.filter { JsonScalars.str(it, "id") == null }.groupBy(::messageKey)
-        val candidates = terminal.groupBy(::messageKey)
-        return anonymous.filterKeys { it != null }.filterValues { it.size == 1 }.mapNotNull { (key, entries) ->
-            candidates[key]?.singleOrNull()?.let { it to entries.single() }
-        }.toMap()
-    }
-
-    private fun messageKey(item: JsonObject): String? =
-        if (JsonScalars.str(item, "type") == NATIVE_MESSAGE_TYPE && JsonScalars.str(item, "role") == "assistant") {
-            ResponsesMessageText.text(item).takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
-
-    private fun identity(item: JsonObject): JsonElement = item["id"] ?: item
 
     private fun encryptedReasoning(item: JsonObject): Boolean {
         if (JsonScalars.str(item, "type") != "reasoning") return false

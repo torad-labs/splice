@@ -35,6 +35,7 @@ import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -184,12 +185,25 @@ public class PeerMailbox(
         checkNotNull(removed) { "Peer revoked, but its helper is still closing; the mailbox was not purged" }
     }
 
-    private fun removeMailbox(name: String, dir: Path) {
-        check(store.get(name) == null) { "Peer registered again; the new mailbox was not purged" }
-        journals.remove(name)
-        if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) return
-        val paths = Files.walk(dir).use { stream -> stream.sorted(Comparator.reverseOrder()).toList() }
+    /** Deletes [dir] once it is out of the way: the folder leaves its name in one move, while nothing can register the
+     *  name, so a peer registered after that starts with a folder and a helper.lock of its own. */
+    private suspend fun removeMailbox(name: String, dir: Path) {
+        var taken: Path? = null
+        val free = store.whileUnregistered(name) {
+            journals.remove(name)
+            if (Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) taken = takeAway(dir)
+        }
+        check(free) { "Peer registered again; the new mailbox was not purged" }
+        val folder = taken ?: return
+        val paths = Files.walk(folder).use { stream -> stream.sorted(Comparator.reverseOrder()).toList() }
         paths.forEach { Files.deleteIfExists(it) }
+    }
+
+    /** Moves [dir] into a new owner-only folder beside it, whose dot no peer name has; that folder. */
+    private fun takeAway(dir: Path): Path {
+        val folder = Files.createTempDirectory(dir.parent, ".purged-")
+        Files.move(dir, folder.resolve(dir.fileName), StandardCopyOption.ATOMIC_MOVE)
+        return folder
     }
 
     override fun webhookChanged(name: String) {

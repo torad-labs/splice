@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -116,6 +117,52 @@ class DesktopSetupDaemonTest {
                 post(mgmt, "/api/desktop/on", "{}")
                 fixture.assertProfile(wrapped = true)
             }
+        }
+    }
+
+    @Test
+    fun `a sibling Desktop on a configuration of its own is not Claude (Splice)`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val xdg = Files.createDirectories(tmp.resolve("config"))
+        val fixture = mapOf(
+            "HOME" to home.toString(),
+            "XDG_CONFIG_HOME" to xdg.toString(),
+            "SPLICE_STATE_DIR" to tmp.resolve("state").toString(),
+        )
+        val theirs = "0b7e3c1a-1111-4c2d-9e8f-123456789abc"
+        val sibling = Files.createDirectories(xdg.resolve("work/Claude-3p/configLibrary"))
+        Files.writeString(
+            sibling.resolve("_meta.json"),
+            """{"appliedId":"$theirs","entries":[{"id":"$theirs","name":"Work Bedrock"}]}""",
+        )
+        Files.writeString(sibling.resolve("$theirs.json"), """{"inferenceProvider":"bedrock"}""")
+        withDaemon(tmp, home, EnvReader { fixture[it] }) { _, mgmt ->
+            post(mgmt, "/api/desktop/on")
+            assertEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
+            assertTrue(xdg.resolve("claude-splice").toFile().deleteRecursively())
+            assertNotEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
+        }
+    }
+
+    @Test
+    fun `on is refused, saying why, when a file stands where Desktop's folder goes`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val xdg = Files.createDirectories(tmp.resolve("config"))
+        val fixture = mapOf(
+            "HOME" to home.toString(),
+            "XDG_CONFIG_HOME" to xdg.toString(),
+            "SPLICE_STATE_DIR" to tmp.resolve("state").toString(),
+        )
+        val inTheWay = Files.writeString(xdg.resolve("Claude-3p"), "theirs")
+        withDaemon(tmp, home, EnvReader { fixture[it] }) { _, mgmt ->
+            val answer = client.post("http://127.0.0.1:$controlPort/api/desktop/on") {
+                header("Authorization", "Bearer $mgmt")
+                setBody("""{"replace_default":true}""")
+            }
+            assertEquals(409, answer.status.value, answer.bodyAsText())
+            assertTrue("$inTheWay is not a folder" in answer.bodyAsText(), answer.bodyAsText())
+            assertEquals("theirs", Files.readString(inTheWay))
+            assertEquals("off", get(mgmt, "/api/desktop").str("mode"))
         }
     }
 
@@ -377,11 +424,15 @@ class DesktopSetupDaemonTest {
     private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, desktopHome: Path, statePaths: StatePaths) {
         assertEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
         assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
+        assertEquals("null", get(mgmt, "/api/desktop").str("mcp_servers_loaded"), "no start of it has been seen")
         val isolatedLib = desktopHome.resolve("claude-splice/Claude-3p/configLibrary")
         discovered(statePaths, requestHeaders(isolatedLib.resolve("$SIDE_BY_SIDE_CONFIG_ID.json")))
         val activeState = get(mgmt, "/api/desktop")
         assertEquals("true", activeState.str("relaunched"))
         assertEquals("true", activeState.str("picker_current"))
+        assertEquals("true", activeState.str("mcp_servers_loaded"))
+        val rotated = post(mgmt, "/api/desktop/rotate-key").str("said")
+        assertTrue("credential helper gives it the new key" in rotated, rotated)
         post(mgmt, "/api/desktop/off")
         assertEquals("off", get(mgmt, "/api/desktop").str("mode"))
         assertFalse(Files.exists(desktopHome.resolve("Claude-3p")))

@@ -81,16 +81,23 @@ internal class NativeCellStarter(
             scope.launch {
                 try {
                     HandledFailures.recordResult(
-                        Cancellables.runCatchingBestEffort {
-                            NativeFrames.value(started.operation.response.await())
-                            started.host.send(NativeRequests.control("operation/abandon", started.operation.id))
-                        },
+                        Cancellables.runCatchingBestEffort { release(started) },
                         "codemode.nativeCellStarter.abandon",
                     )
                 } finally {
                     lease.close()
                 }
             }
+        }
+    }
+
+    /** No cell will read what the host sent for this one, so its events go too, once the host's side is abandoned. */
+    private suspend fun release(started: NativePendingStart) {
+        val accepted = NativeFrames.value(started.operation.response.await())
+        try {
+            started.host.send(NativeRequests.control("operation/abandon", started.operation.id))?.join()
+        } finally {
+            JsonScalars.str(accepted, "cellId")?.let { started.host.events.release(started.sessionId, it) }
         }
     }
 

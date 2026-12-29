@@ -110,7 +110,6 @@ internal class DetachedCompaction(
         hold: CompletableDeferred<HeldReply?>,
         held: HeldCollectAnswer,
     ): Job {
-        var completed = false
         var kept = false
         var launched = false
         val claimed = AtomicBoolean(false)
@@ -131,17 +130,16 @@ internal class DetachedCompaction(
                     }) {
                         Cancellables.withCleanup({ inputs.slot.held.release() }) {
                             Cancellables.withCleanup({
-                                kept = keepRecording(drive, completed)
+                                // A drive cut after its clean ending and before its answer was read has none to keep.
+                                kept = keepRecording(drive, completed = answer != null)
                                 replay.answers.finish(key, hold, answer, keep = kept)
                                 if (drive.channel.detached.get()) drive.collectPerf.publish(drive)
                             }) {
                                 Cancellables.withCleanup({ drive.channel.flushQuietly() }) {
-                                    Cancellables.withCleanup({ completed = true }) {
-                                        // A head-owned cut writes a collected reply too. Give followers the same
-                                        // error, not a missing answer that suggests a retry after a tool effect.
-                                        sealedDrive.driveSealingCancellation(drive, seal = false)
-                                        answer = held(drive)
-                                    }
+                                    // A head-owned cut writes a collected reply too. Give followers the same
+                                    // error, not a missing answer that suggests a retry after a tool effect.
+                                    sealedDrive.driveSealingCancellation(drive, seal = false)
+                                    answer = held(drive)
                                 }
                             }
                         }

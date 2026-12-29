@@ -35,7 +35,7 @@ public data class PlaygroundTarget(
     public val observer: ProviderReplyObserver?,
     /** The head's budget and records, so a send is weighed and written like a request; null on a bare provider. */
     public val sends: CompareSends? = null,
-    /** The command's pool has no login a turn could go as now, so a turn would wait. */
+    /** Every login of the command's pool is signed out or refused, so no turn could go as one of them now. */
     public val poolClosed: Boolean = false,
 )
 

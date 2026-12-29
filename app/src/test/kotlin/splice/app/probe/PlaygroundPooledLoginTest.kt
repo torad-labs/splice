@@ -54,7 +54,7 @@ class PlaygroundPooledLoginTest {
                 extraHeaders = CredentialHeaders { mapOf("x-synthetic-login" to "two") },
             ),
         )
-        val pool = AccountPool(
+        fun pool(signedIn: Boolean) = AccountPool(
             logins.map { login ->
                 PoolAccount(
                     label = login.label,
@@ -62,12 +62,13 @@ class PlaygroundPooledLoginTest {
                     auth = login.auth,
                     quota = AccountQuotaSource { null },
                     cooldown = RateLimitCooldown(ElapsedClock { 0L }),
+                    credentialPresent = signedIn,
                     extraHeaders = login.extraHeaders,
                 )
             },
             WallClock { System.currentTimeMillis() },
         ).also { it.order = listOf("two", "one") }
-        val registry = registered(root).also { it.logins("claudex", pool, logins) }
+        val registry = registered(root).also { it.logins("claudex", pool(signedIn = true), logins) }
         var sent: HttpRequestData? = null
         val engine = MockEngine { request ->
             sent = request
@@ -89,9 +90,9 @@ class PlaygroundPooledLoginTest {
                 val echoed = PlaygroundFixture.reply(outcome).request.jsonObject
                 assertEquals("two", echoed["account"]?.jsonPrimitive?.content)
 
-                // With every login out a turn would wait: the send says so and never goes as the default login.
+                // With every login of the pool signed out, the send says so and never goes as the default login.
                 sent = null
-                pool.members.forEach { it.cooldown.markUnavailable(60_000L) }
+                registry.logins("claudex", pool(signedIn = false), logins)
                 val closed = PlaygroundFixture.failure(probe.run(PlaygroundHead("claudex", one), "hi", null))
                 assertTrue("no login of 'claudex' can serve" in closed.message, closed.message)
                 assertNull(sent, "nothing was sent")

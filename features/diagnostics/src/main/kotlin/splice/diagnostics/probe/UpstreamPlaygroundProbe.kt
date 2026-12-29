@@ -106,7 +106,7 @@ public class UpstreamPlaygroundProbe(
             )
         if (target.poolClosed) {
             return PlaygroundFailure(
-                "no login of '${head.key}' can serve now; Accounts says when the first comes back",
+                "no login of '${head.key}' can serve now; Accounts says what each one needs",
                 PlaygroundFailureKind.NO_CREDENTIAL,
             )
         }

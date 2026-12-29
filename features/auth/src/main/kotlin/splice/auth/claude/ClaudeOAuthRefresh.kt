@@ -36,6 +36,7 @@ import splice.core.util.LoopbackOverride
 import splice.core.util.WallClock
 import splice.core.wire.HttpStatus
 import splice.oauth.AuthHttpClientFactory
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 // why: Claude Code's own token endpoint and OAuth client, read from the installed 2.1.289 binary's config block.
@@ -88,7 +89,7 @@ public class ClaudeOAuthRefresh(
     private fun refused(status: Int, body: String): RefreshAttempt<Nothing> {
         val detail = "token refresh refused with $status"
         val dead = status == HttpStatus.UNAUTHORIZED || status == HttpStatus.FORBIDDEN ||
-            (status == HttpStatus.BAD_REQUEST && INVALID_GRANT_REASON in body)
+            (status == HttpStatus.BAD_REQUEST && errorCode(body) == INVALID_GRANT_REASON)
         return when {
             dead -> RefreshAttempt.InvalidGrant(detail)
             status == HttpStatus.TOO_MANY_REQUESTS || status >= HttpStatus.INTERNAL_SERVER_ERROR ->
@@ -96,6 +97,8 @@ public class ClaudeOAuthRefresh(
             else -> RefreshAttempt.Denied(detail)
         }
     }
+
+    private fun errorCode(body: String): String? = JsonScalars.str(JsonScalars.objectOrNull(json, body), "error")
 
     private fun body(refreshToken: String): JsonObject = buildJsonObject {
         put("grant_type", "refresh_token")
@@ -120,15 +123,18 @@ public class ClaudeOAuthRefresh(
         return RefreshAttempt.Denied(why)
     }
 
-    /** All three fields or nothing: a rotation missing any of them is not a credential. */
-    private fun rotated(fields: JsonObject): ClaudeRefreshedTokens? = text(fields, "access_token")?.let { access ->
-        text(fields, "refresh_token")?.let { refreshed ->
-            text(fields, "expires_in")?.toLongOrNull()?.let { expiresIn ->
-                ClaudeRefreshedTokens(access, refreshed, clock() + expiresIn.seconds.inWholeMilliseconds)
+    /** All three fields or nothing: a rotation missing any of them is not a credential. Both tokens are JSON strings
+     *  and the lifetime is one the clock can still count to, so no other value is ever written over a login. */
+    private fun rotated(fields: JsonObject): ClaudeRefreshedTokens? = token(fields, "access_token")?.let { access ->
+        token(fields, "refresh_token")?.let { refreshed ->
+            val now = clock()
+            val longest = (Long.MAX_VALUE - now).milliseconds.inWholeSeconds
+            JsonScalars.long(fields, "expires_in")?.takeIf { it in 1..longest }?.let { lifetime ->
+                ClaudeRefreshedTokens(access, refreshed, now + lifetime.seconds.inWholeMilliseconds)
             }
         }
     }
 
-    private fun text(fields: JsonObject, key: String): String? =
-        JsonScalars.str(fields, key)?.takeIf { it.isNotBlank() }
+    private fun token(fields: JsonObject, key: String): String? =
+        JsonScalars.strIfString(fields[key]).takeIf(String::isNotBlank)
 }

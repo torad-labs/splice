@@ -20,10 +20,12 @@ class McpCompactHttpExchangeTest {
     @Test
     @Timeout(HANG_BACKSTOP_S)
     fun `a request its caller gave up on closes its connection`() = runBlocking {
-        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             server.soTimeout = READ_WAIT_MS
             val url = "http://127.0.0.1:${server.localPort}/mcp"
-            val asked = async(Dispatchers.IO) { JdkCompactHttpExchange().exchange("POST", url, emptyMap(), "{}") }
+            val asked = async(Dispatchers.IO) {
+                JdkCompactHttpExchange().exchange("POST", url, emptyMap(), "{}") { false }
+            }
             server.accept().use { connection ->
                 connection.soTimeout = READ_WAIT_MS
                 val sent = connection.getInputStream()

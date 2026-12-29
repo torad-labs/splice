@@ -3,13 +3,10 @@ package splice.codemode.bridge
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.core.reasoning.ReasoningReplay
 import splice.dialect.responses.request.AssistantPhase
@@ -20,7 +17,6 @@ import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.sse.WireSink
 import java.nio.file.Files
-import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 
 // why: 48 pairs expose repeated prefixes while the whole old journal remains below its 8 MiB compaction floor.
@@ -31,14 +27,14 @@ abstract class CodeModeTailJournalSupport : CodeModeSealedItemSupport() {
         val tailSent = CompletableDeferred<Unit>()
         val terminalRelease = CompletableDeferred<Unit>()
         val continuation = CompletableDeferred<String>()
-        val journal = TailJournalBytes(stateFiles.dir)
+        val journal = TailJournalBytes(stateFiles)
         val completed = outer(source = script).let {
             it.copy(raw = JsonObject(it.raw + ("status" to JsonPrimitive("completed"))))
         }
         val reason = reasoning("prefix-r")
-        private val preface = message("preface-a", "A")
+        private val preface = message("preface-a", "A", "completed")
         private val following = List(GROWING_TAIL_PAIRS) { index ->
-            reasoning("tail-r-$index") to message("tail-b-$index", body(index))
+            reasoning("tail-r-$index") to message("tail-b-$index", body(index), "completed")
         }
         val tail = following.flatMap { if (includeProse) listOf(it.first, it.second) else listOf(it.first) }
         val text = "A" + if (includeProse) following.indices.joinToString("") { body(it) } else ""
@@ -105,32 +101,6 @@ abstract class CodeModeTailJournalSupport : CodeModeSealedItemSupport() {
             put("summary", JsonArray(emptyList()))
             put("content", JsonArray(emptyList()))
         }
-
-        private fun message(id: String, text: String): JsonObject = buildJsonObject {
-            put("type", "message")
-            put("id", id)
-            put("status", "completed")
-            put("role", "assistant")
-            put("phase", "commentary")
-            put("content", JsonArray(listOf(buildJsonObject { put("type", "output_text"); put("text", text) })))
-        }
-
-        private fun event(type: String, index: Int, item: JsonObject): JsonObject = buildJsonObject {
-            put("type", type)
-            put("output_index", index)
-            put("item", item)
-        }
-
-        private fun prose(index: Int, item: JsonObject, text: String): List<JsonObject> = listOf(
-            event("response.output_item.added", index, item),
-            buildJsonObject {
-                put("type", "response.output_text.delta")
-                put("output_index", index)
-                put("item_id", item.getValue("id"))
-                put("delta", text)
-            },
-            event("response.output_item.done", index, item),
-        )
     }
 
     protected suspend fun completeTailSource(manager: CodexCodeModeBridge, post: TailPost, read: SeenTool): SourceRun {
@@ -147,20 +117,11 @@ abstract class CodeModeTailJournalSupport : CodeModeSealedItemSupport() {
         return SourceRun(calls, outcome)
     }
 
-    protected suspend fun restoredTailInput(manager: CodexCodeModeBridge, client: String): JsonArray {
-        var posted: JsonObject? = null
-        manager.interceptor(turn(), disableParallel = false).intercept(client, SourceSink()) {
-            posted = Json.parseToJsonElement(it).jsonObject
-            RoundResult.Outcome(completedOutcome())
-        }
-        return checkNotNull(posted).getValue("input").jsonArray
-    }
-
     protected fun canonicalPreface(): JsonObject = ResponsesAssistantText.item("A", AssistantPhase.COMMENTARY)
 }
 
 /** Filesystem bytes, including checkpoint replacements, rather than a count of persistence methods or writes. */
-class TailJournalBytes(private val directory: Path) {
+class TailJournalBytes(private val state: CodeModeStateFiles) {
     private var identity: Any? = null
     private var size = 0L
     var persisted = 0L
@@ -168,8 +129,9 @@ class TailJournalBytes(private val directory: Path) {
 
     fun observe() {
         synchronized(this) {
-            if (!Files.exists(directory)) return
-            val file = Files.list(directory).use { it.toList().singleOrNull() } ?: return
+            val journals = state.files()
+            if (journals.isEmpty() && identity == null) return
+            val file = journals.single()
             val attributes = Files.readAttributes(file, BasicFileAttributes::class.java)
             val next = attributes.size()
             persisted += if (identity == attributes.fileKey() && next >= size) next - size else next

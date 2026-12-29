@@ -67,7 +67,8 @@ class CodexCodeModeTransitionPersistenceTest : CodeModeBridgeTestSupport() {
         val privateMessage = (privateOutcome as TurnOutcome.Failure).evidence.message
         assertTrue("IllegalStateException: message withheld" in privateMessage, privateMessage)
         assertTrue(" at CodexCodeModeTransitionPersistenceTest.kt:" in privateMessage, privateMessage)
-        assertFalse("PRIVATE_TOOL_RESULT" in privateMessage, "private worker text must never enter the log")
+        assertFalse("PRIVATE_TOOL_RESULT" in privateMessage, "exception payload must stay private: $privateMessage")
+        assertTrue(logLines.none { "PRIVATE_TOOL_RESULT" in it }, "private worker text entered the log: $logLines")
     }
 
     @Test
@@ -196,16 +197,18 @@ class CodexCodeModeTransitionPersistenceTest : CodeModeBridgeTestSupport() {
         record.update { copy(progress = progress.copy(lastDigest = "next-request-digest")) }
         val machine = CodexCodeModeMachine(config, registry, CodexCodeModeValidation(config))
         stateFiles.block()
+        val failedSink = RecordingSink()
         var failed = false
         try {
-            machine.emit(record, record.visiblePending(), RecordingSink())
+            machine.emit(record, record.visiblePending(), failedSink)
         } catch (failure: CodeModePersistenceException) {
             HandledFailures.record("test.transition_persistence.expected_save_failure", failure)
             failed = true
         } finally {
             stateFiles.unblock()
         }
-        assertTrue(failed, "the issued-step save really failed before any client callback")
+        assertTrue(failed, "the issued-step save really failed")
+        assertTrue(failedSink.tools.isEmpty(), "no callback reaches the client before its step is saved")
         assertEquals(1, record.issued.size, "a failed save cannot leave a replayable in-memory step")
         machine.emit(record, record.visiblePending(), RecordingSink())
         assertEquals(2, registry.recordsFor(key).single().issued.size)
@@ -218,18 +221,9 @@ class CodexCodeModeTransitionPersistenceTest : CodeModeBridgeTestSupport() {
      *  now waits for the key the reader's save holds. */
     @Test
     fun `a driver change waits while a staged source client boundary saves its record`() {
-        val saving = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val hold = AtomicBoolean(false)
-        val writer = CodeModeStateWrite { path, text ->
-            if (hold.compareAndSet(true, false)) {
-                saving.countDown()
-                release.await(WAIT_SECONDS, TimeUnit.SECONDS)
-            }
-            CodeModeStateJournal.write(path, text)
-        }
+        val gate = SaveGate()
         val config = CodeModeBridgeConfig({ error("no script runs in this test") }, stateLocation())
-        val registry = CodexCodeModeRegistry(config, Json, 5.minutes, writer)
+        val registry = CodexCodeModeRegistry(config, Json, 5.minutes, gate.writer)
         val record = CodeModeRecords.of("alpha", 1)
         assertTrue(registry.add(record))
         val machine = CodexCodeModeMachine(config, registry, CodexCodeModeValidation(config))
@@ -242,25 +236,23 @@ class CodexCodeModeTransitionPersistenceTest : CodeModeBridgeTestSupport() {
         )
         val pool = Executors.newFixedThreadPool(2)
         try {
-            hold.set(true)
+            gate.hold.set(true)
             val reader = pool.submit { commitSourceBoundary(registry, record) }
-            assertTrue(saving.await(WAIT_SECONDS, TimeUnit.SECONDS), "the reader's save never reached the disk")
+            assertTrue(gate.saving.await(WAIT_SECONDS, TimeUnit.SECONDS), "the reader's save never reached the disk")
             val driverThread = CompletableFuture<Thread>()
             val driver = pool.submit {
                 driverThread.complete(Thread.currentThread())
                 runBlocking { machine.emit(record, listOf(call), RecordingSink()) }
             }
             val thread = driverThread.get(WAIT_SECONDS, TimeUnit.SECONDS)
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-            while (thread.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.onSpinWait()
-            assertEquals(Thread.State.WAITING, thread.state, "the driver never waited for the record's key")
+            awaitPendingKey(thread, "the driver never waited for the record's key")
             assertTrue(record.issued.isEmpty(), "the driver changed the record while the reader's save held its key")
-            release.countDown()
+            gate.release.countDown()
             reader.get(WAIT_SECONDS, TimeUnit.SECONDS)
             driver.get(WAIT_SECONDS, TimeUnit.SECONDS)
             assertEquals(1, record.issued.size)
         } finally {
-            release.countDown()
+            gate.release.countDown()
             pool.shutdownNow()
         }
     }
@@ -270,18 +262,9 @@ class CodexCodeModeTransitionPersistenceTest : CodeModeBridgeTestSupport() {
         val advancing = CountDownLatch(1)
         val advance = CountDownLatch(1)
         val advanced = CountDownLatch(1)
-        val saving = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val hold = AtomicBoolean(false)
-        val writer = CodeModeStateWrite { path, text ->
-            if (hold.compareAndSet(true, false)) {
-                saving.countDown()
-                check(release.await(WAIT_SECONDS, TimeUnit.SECONDS))
-            }
-            CodeModeStateJournal.write(path, text)
-        }
+        val gate = SaveGate()
         val config = CodeModeBridgeConfig({ error("no runtime starts") }, stateLocation())
-        val registry = CodexCodeModeRegistry(config, Json, 5.minutes, writer)
+        val registry = CodexCodeModeRegistry(config, Json, 5.minutes, gate.writer)
         val record = CodeModeRecords.of("pending-race", 1)
         assertTrue(registry.add(record))
         val cell = object : CodeModeCell {
@@ -303,22 +286,22 @@ class CodexCodeModeTransitionPersistenceTest : CodeModeBridgeTestSupport() {
                 runBlocking { machine.advance(firstStep(record)) }
             }
             assertTrue(advancing.await(WAIT_SECONDS, TimeUnit.SECONDS), "the worker never reached its advance")
-            hold.set(true)
+            gate.hold.set(true)
             val reader = pool.submit { commitSourceBoundary(registry, record) }
-            assertTrue(saving.await(WAIT_SECONDS, TimeUnit.SECONDS), "the source reader never held its save")
+            assertTrue(gate.saving.await(WAIT_SECONDS, TimeUnit.SECONDS), "the source reader never held its save")
             advance.countDown()
             assertTrue(advanced.await(WAIT_SECONDS, TimeUnit.SECONDS), "the worker never left its advance latch")
             val thread = driverThread.get(WAIT_SECONDS, TimeUnit.SECONDS)
-            awaitPendingKey(thread)
+            awaitPendingKey(thread, "acceptCalls must wait for the source reader's key")
             assertTrue(record.progress.pending.isEmpty(), "acceptCalls changed pending while the save held its key")
-            release.countDown()
+            gate.release.countDown()
             reader.get(WAIT_SECONDS, TimeUnit.SECONDS)
             driver.get(WAIT_SECONDS, TimeUnit.SECONDS)
             assertEquals(1, record.progress.pending.size)
             assertEquals(1, stateFiles.records().single().getValue("pending").jsonArray.size)
         } finally {
             advance.countDown()
-            release.countDown()
+            gate.release.countDown()
             pool.shutdownNow()
         }
     }
@@ -332,10 +315,24 @@ class CodexCodeModeTransitionPersistenceTest : CodeModeBridgeTestSupport() {
         registry.changes.save(record) {}
     }
 
-    private fun awaitPendingKey(thread: Thread) {
+    /** A state writer that keeps one save, the next after [hold] is set, off the disk until [release]. */
+    private class SaveGate {
+        val saving = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val hold = AtomicBoolean(false)
+        val writer = CodeModeStateWrite { path, text ->
+            if (hold.compareAndSet(true, false)) {
+                saving.countDown()
+                check(release.await(WAIT_SECONDS, TimeUnit.SECONDS)) { "the held save was never released" }
+            }
+            CodeModeStateJournal.write(path, text)
+        }
+    }
+
+    private fun awaitPendingKey(thread: Thread, problem: String) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
         while (thread.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.onSpinWait()
-        assertEquals(Thread.State.WAITING, thread.state, "acceptCalls must wait for the source reader's key")
+        assertEquals(Thread.State.WAITING, thread.state, problem)
     }
 
     private fun assertPersistenceFailure(round: RoundResult) {

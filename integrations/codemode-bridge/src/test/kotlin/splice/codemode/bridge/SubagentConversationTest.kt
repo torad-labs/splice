@@ -10,7 +10,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.codemode.bridge.CodeModeWireItems.body
+import splice.codemode.bridge.CodeModeWireItems.output
+import splice.codemode.bridge.CodeModeWireItems.read
+import splice.codemode.bridge.CodeModeWireItems.user
 import splice.codemode.bridge.state.CodeModeTurnIdentity
+import splice.core.turn.TurnOutcome
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeStep
 
@@ -70,15 +75,27 @@ class SubagentConversationTest : CodeModeBridgeTestSupport() {
         assertTrue(secondPosted, "the second subagent's request went upstream instead of replaying the first's step")
         assertNotEquals(firstId, secondId, "each subagent got a callback of its own script")
 
-        val resumed = RecordingSink()
-        manager.interceptor(ofAgent(turn(firstId, "A"), "agent-a"), disableParallel = false)
-            .intercept(body(listOf(OPENING, user("start"), read(firstId), output(firstId, "A"))), resumed) {
-                RoundResult.Outcome(completedOutcome())
-            }
-        assertEquals(2, runtime.cells[0].advances, "the first subagent's script advanced on its own callback")
+        val first = resume(manager, "agent-a", firstId, "A")
+        assertTrue(first is TurnOutcome.Success && !first.hasToolUse, first.toString())
+        assertEquals(listOf("A"), received(runtime.cells[0]), "the first script got its own result")
         assertEquals(1, runtime.cells[1].advances, "the second subagent's script stayed parked")
+
+        val second = resume(manager, "agent-b", secondId, "B")
+        assertTrue(second is TurnOutcome.Success && !second.hasToolUse, second.toString())
+        assertEquals(listOf("B"), received(runtime.cells[1]), "the second script got its own result")
+        assertEquals(listOf(2, 2), runtime.cells.map { it.advances }, "each script advanced on its own callback alone")
         assertTrue(logLines.none { "abandoned record" in it }, logLines.joinToString("\n"))
     }
+
+    /** [agentId] sends back [result] for its script's Read call [id]. */
+    private suspend fun resume(manager: CodexCodeModeBridge, agentId: String, id: String, result: String): TurnOutcome =
+        manager.interceptor(ofAgent(turn(id, result), agentId), disableParallel = false)
+            .intercept(body(listOf(OPENING, user("start"), read(id), output(id, result))), RecordingSink()) {
+                RoundResult.Outcome(completedOutcome())
+            }.turn()
+
+    /** The result texts [cell] was given, in order. */
+    private fun received(cell: ScriptedCell): List<String> = cell.results.flatten().map { it.output }
 
     /** [turn] as the head builds it for a request headed with [agentId]. */
     private fun ofAgent(turn: CodexCodeModeBridge.Turn, agentId: String) =
@@ -90,13 +107,4 @@ class SubagentConversationTest : CodeModeBridgeTestSupport() {
             CodeModeStep.Completed("done"),
         ),
     )
-
-    private fun body(items: List<String>): String = """{"input":[${items.joinToString(",")}]}"""
-
-    private fun user(text: String): String = """{"role":"user","content":"$text"}"""
-
-    private fun read(id: String): String = """{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"}"""
-
-    private fun output(id: String, text: String): String =
-        """{"type":"function_call_output","call_id":"$id","output":"$text"}"""
 }

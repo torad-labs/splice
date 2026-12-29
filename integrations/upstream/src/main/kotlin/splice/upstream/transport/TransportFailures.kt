@@ -42,11 +42,6 @@ public object FailureChain {
 }
 
 public class TransportFailures {
-    /** The failure's links, bounded ([FailureChain.links]) — Ktor wraps engine exceptions, so the class
-     *  that decides "retryable transport" or "DNS" is never the one thrown. Every rule below reads the
-     *  links through this one, lazily, so the phase and DNS rules cannot drift apart. */
-    private fun causeChain(e: Throwable): Sequence<Throwable> = FailureChain.links(e)
-
     /** Per-node classification, split out of [classifyTransport] so the loop shape and the
      *  allowlist `when` each stay under detekt's CyclomaticComplexMethod ceiling. */
     private fun transportPhaseOf(t: Throwable): TransportFailurePhase? = when {
@@ -66,7 +61,8 @@ public class TransportFailures {
             t is java.net.http.HttpConnectTimeoutException ||
             t is io.ktor.client.network.sockets.ConnectTimeoutException
 
-    /** The first link of [causeChain] that classifies as a transport failure — the retryable
+    /** The first of the failure's links ([FailureChain.links]) that classifies as a transport failure: Ktor wraps
+     *  engine exceptions, so the class that decides is rarely the one thrown. The retryable
      *  set by phase instead of a bare Boolean. Deliberately conservative — everything else
      *  (TLS trust failures, protocol errors, the HttpTimeout plugin's overall budget) still
      *  fails the turn. Not an added/removed exception type — a pure reclassification of the
@@ -77,10 +73,10 @@ public class TransportFailures {
         // written whole (RequestSendState). A refusal after that has no phase of its own: the upstream
         // may hold the whole request, so it keeps the POST_SEND every failure this seam cannot place gets
         // (rethrowUnlessRetryableTransport), and with it the possible-duplicate label.
-        if (causeChain(e).any { it is RequestWriteStalled || it is RefusedBeforeSend }) {
+        if (FailureChain.links(e).any { it is RequestWriteStalled || it is RefusedBeforeSend }) {
             TransportFailurePhase.CONNECT
         } else {
-            causeChain(e).firstNotNullOfOrNull { transportPhaseOf(it) }
+            FailureChain.links(e).firstNotNullOfOrNull { transportPhaseOf(it) }
         }
 
     /** Whether [e] says no connection was made to the server at all: a refusal, a name that did not resolve, a
@@ -89,7 +85,7 @@ public class TransportFailures {
      *  reading of "took no connection" for every request the daemon sends a provider's server: a head's turn
      *  (RouteMoves) and one the server listener relays itself (ShareRelay.outward). */
     public fun neverConnected(e: Throwable): Boolean =
-        causeChain(e).none { it is RequestWriteStalled || it is RefusedBeforeSend } &&
+        FailureChain.links(e).none { it is RequestWriteStalled || it is RefusedBeforeSend } &&
             classifyTransport(e) == TransportFailurePhase.CONNECT
 
     /**

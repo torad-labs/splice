@@ -18,7 +18,6 @@ import splice.core.failure.Tear
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerfTiming
 import splice.core.util.Cancellables
-import splice.core.util.ERR_SNIPPET
 import splice.core.util.WallClock
 import splice.upstream.retry.Exchange
 import splice.upstream.retry.HoldAsk
@@ -26,7 +25,6 @@ import splice.upstream.retry.HoldEnd
 import splice.upstream.retry.HoldMoves
 import splice.upstream.retry.How
 import splice.upstream.retry.MAX_AMENDS
-import splice.upstream.retry.MAX_ATTEMPTS_OUTSIDE_HOLDS
 import splice.upstream.retry.RetryEngine
 import splice.upstream.retry.RetryStep
 import splice.upstream.retry.Spend
@@ -118,10 +116,7 @@ internal class RetrySteps(
         val asked = Asked(TORN_BEFORE_CLIENT, Position(Moment.BEFORE_COMMIT, streamBegan = false))
         val step = next(asked.cause, asked.at, ctx, state)
         if (step !is RetryStep.Again || step.how != How.SAME) return ended
-        ctx.onRetry(
-            "stream torn before first client frame, reissue ${state.ledger.attempts}/$MAX_ATTEMPTS_OUTSIDE_HOLDS: " +
-                "${e::class.simpleName} ${TransportFaultLine.of(e, ctx.target).take(ERR_SNIPPET)}",
-        )
+        RetryNotes.thrown(e, ctx, state, phase = null)
         state.lastTear = StreamTornBeforeClient(e)
         state.lastThrown = null
         return sendAgain(step, asked, ctx, state, RetryKind.ORDINARY)
@@ -136,6 +131,8 @@ internal class RetrySteps(
     }
 
     private fun next(cause: FailureCause, at: Position, ctx: PostContext, state: RetryState): RetryStep {
+        // One reading, so the two deadlines of one decision cannot disagree about the time.
+        val holdWallLeftMs = state.retry.waits.holdWallLeftMs()
         val facts = TurnFacts(
             pooled = ctx.pooled,
             // The account handoff knows which login is free: a pooled post hands the turn to it, and holds where none is.
@@ -145,8 +142,8 @@ internal class RetrySteps(
             continuesReasoning = false,
             canContinue = false,
             deadlines = TurnFacts.Deadlines(
-                minOf(budget.leftMs(ctx, state.t0), state.retry.waits.holdWallLeftMs()),
-                state.retry.waits.holdWallLeftMs(),
+                minOf(budget.leftMs(ctx, state.t0), holdWallLeftMs),
+                holdWallLeftMs,
                 noHold = state.retry.waits.noHold,
             ),
             earliestLift = null,

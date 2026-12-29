@@ -31,10 +31,9 @@ import splice.core.perf.PerfKeys
 import splice.core.perf.PerfRowWire
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
-import java.io.InputStreamReader
-import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -47,6 +46,11 @@ import kotlin.time.Duration.Companion.minutes
 // it first (PerfStats.record), so the walk to it ends at the row's second character.
 private const val STAMP_KEY = "\"${PerfRowWire.TS}\":"
 private const val LOCAL_STEP_KEY = "\"${PerfKeys.LOCAL_STEP}\":1"
+
+// why: one read of a record file, so a scan of hundreds of megabytes does not ask the disk for a line at a time.
+private const val RECORD_CHUNK_BYTES = 64 * 1024
+
+private const val LINE_FEED: Byte = 10
 
 // why: a record is charged to the minute it was written in; the header says why not the day.
 private val RECORD_MINUTE_MS = 1.minutes.inWholeMilliseconds
@@ -135,7 +139,7 @@ public class HistoryDays(private val zone: ZoneId = ZoneId.systemDefault()) {
             while (true) {
                 val line = lines.next() ?: break
                 // A local step is no request: it takes disk, so a cut still frees it, but it is no row of the count.
-                minutes.charge(record.minuteOf(line), record.onDisk(line), if (record.isLocalStep(line)) 0 else 1)
+                minutes.charge(record.minuteOf(line), lines.onDisk, if (record.isLocalStep(line)) 0 else 1)
             }
         }
         return minutes.build()
@@ -195,9 +199,6 @@ internal class RecordLine {
         val at = line.indexOf(LOCAL_STEP_KEY).takeIf { it >= 0 } ?: return false
         return line.getOrNull(at + LOCAL_STEP_KEY.length)?.isDigit() != true
     }
-
-    /** The bytes a line occupies, with the newline the reader stripped charged back to it. */
-    fun onDisk(line: String): Long = line.toByteArray(Charsets.UTF_8).size + 1L
 }
 
 /**
@@ -206,17 +207,45 @@ internal class RecordLine {
  * loop. The handle is this object's, so every caller opens it with `use`.
  */
 internal class RecordLines(file: Path) : Closeable {
-    private val reader = InputStreamReader(
-        Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS),
-        Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPLACE)
-            .onUnmappableCharacter(CodingErrorAction.REPLACE),
-    ).buffered()
+    private val input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)
+    private val chunk = ByteArray(RECORD_CHUNK_BYTES)
+    private var at = 0
+    private var end = 0
+    private val held = ByteArrayOutputStream()
+
+    /** The bytes the line [next] answered last occupies in the file, its line end included. */
+    var onDisk: Long = 0
+        private set
 
     /** The next line, or null once the file is read. */
-    fun next(): String? = reader.readLine()
+    fun next(): String? {
+        held.reset()
+        while (filled()) {
+            val from = at
+            while (at < end && chunk[at] != LINE_FEED) at += 1
+            held.write(chunk, from, at - from)
+            if (at < end) {
+                at += 1
+                return line(held.size() + 1)
+            }
+        }
+        return if (held.size() == 0) null else line(held.size())
+    }
 
-    override fun close() = reader.close()
+    private fun line(bytes: Int): String {
+        onDisk = bytes.toLong()
+        return held.toString(Charsets.UTF_8).removeSuffix("\r")
+    }
+
+    /** Whether [chunk] holds bytes past [at], reading the next ones when it does not. */
+    private fun filled(): Boolean {
+        if (at < end) return true
+        at = 0
+        end = input.read(chunk).coerceAtLeast(0)
+        return end > 0
+    }
+
+    override fun close() = input.close()
 }
 
 // why: no records at all, which is what a file splice could not open contributes to a reading.

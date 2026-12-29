@@ -1,23 +1,6 @@
-// NEW: the TOML topology schema (shape proven by spike P0-TOML incl. @SerialName mapping;
-// .dev/research/spikes/ktoml.md). Loaded once at daemon start by :app — adding a
-// provider or head is an operator action and implies a restart (no hot topology). V4-162: the
-// context windows are the one exception, re-read while the daemon runs (see withoutWindows).
-// 2026-08-16 (HD-M8): the file's top-level functions were relocated without changing any body.
-// The extensions on types THIS file owns became members of those types, so `provider.catalogFor(...)`
-// and `topology.configOverrides()` read exactly as before; the three operator-facing diagnostics
-// became members of TopologyMessages; effectiveApiKeyEnv became a member of AuthConfig, which is
-// the type it interrogates.
-// 2026-08-17 (HD-20): the last MEMBER extension here — `DaemonConfig.putFoldOverrides`, declared
-// inside Topology — moved down onto DaemonConfig itself, the type it always read. Same body, same
-// name, byte-identical call site.
-// 2026-08-18 (HD-25): three passengers left this file, no schema type was shredded. QuirksConfig +
-// ToolSurfaceConfig -> QuirksConfig.kt (nothing here ever read a quirk); TopologyMessages + the port
-// range -> TopologyMessages.kt (no call site holds a Topology); configOverrides +
-// putLegacyProviderOverrides + putFoldOverrides -> TopologyKnobLayer.kt (the one place this package
-// hardcoded splice.core.config's key vocabulary). What STAYS is the schema graph and its invariants:
-// Topology with the four pure folds over `heads` (three of them asserting uniqueness across it), and
-// ProviderConfig/HeadConfig/AuthConfig/Dialect, which carry the referential-integrity invariant that
-// HeadConfig.provider is a key into Topology.providers.
+// The TOML topology schema: the graph of heads and providers splice.toml declares. HeadConfig.provider is a key into
+// Topology.providers, which is why a catalog joins the two here (ProviderConfig.catalogFor). Loaded once at daemon
+// start, so adding a provider or a head takes a restart; Topology.withoutLiveKeys names what a running daemon re-reads.
 package splice.core.topology
 
 import kotlinx.serialization.SerialName
@@ -46,9 +29,10 @@ import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
 import splice.core.topology.catalog.FirstModelSelection
 import splice.core.topology.catalog.PoolCatalogRows
 import splice.core.topology.catalog.ProviderCatalogWindows
+import splice.core.topology.catalog.RuntimeListedWindow
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.topology.telemetry.TelemetryConfig
-import splice.core.util.TopologySlotsFailure
+import splice.core.topology.toml.TomlKeys
 
 @Serializable
 public data class Topology(
@@ -188,13 +172,14 @@ public data class Topology(
     /** This topology without every key the running daemon re-reads live: the context windows, and since Oct 12 the
      *  [compaction] table (§7, the console edits it) and `[daemon] mcp_share` (MCP hub step 3: the sharing choice
      *  applies to new connections, never after a restart), and since Oct 13 `[daemon] update_channel` and `auto_update`,
-     *  which the daemon's updater reads from the file at each check. Two files equal here differ only in what a running daemon
-     *  already applies, so the edit needs no restart and the daemon runs the newer one. What is off is not compared:
-     *  its line numbers move with any edit above them. */
+     *  which the daemon's updater reads from the file at each check, as the price table's fetch reads `refresh_prices`
+     *  at each look. Two files equal here differ only in what a running daemon already applies, so the edit needs no
+     *  restart and the daemon runs the newer one. What is off is not compared: its line numbers move with any edit
+     *  above them. */
     public fun withoutLiveKeys(): Topology =
         withoutWindows().copy(
             compaction = CompactionConfig(),
-            daemon = daemon.copy(mcpShare = null, updateChannel = null, autoUpdate = null),
+            daemon = daemon.copy(mcpShare = null, updateChannel = null, autoUpdate = null, refreshPrices = null),
             extensions = extensions.copy(off = emptyList()),
         )
 }
@@ -353,19 +338,9 @@ public data class ProviderConfig(
             }
         }
 
-    /**
-     * [extraHeaders] with TOML key quoting removed — THE accessor every consumer must use.
-     *
-     * `extra_headers = { "anthropic-version" = "..." }` is valid TOML and the natural thing to
-     * write (a header name contains a dash), but ktoml hands back the key WITH its quote
-     * characters, which would put a literally malformed name on the wire. Bare keys parse clean;
-     * both forms must behave identically, so the quotes are stripped here rather than in each
-     * consumer. Header names never legitimately contain a double quote.
-     */
     init {
         if (auth.kind == AuthKind.Client.wire) {
-            val credential = extraHeaders.keys.any { raw ->
-                val header = raw.trim('"')
+            val credential = ownHeaders.keys.any { header ->
                 header.equals("Authorization", ignoreCase = true) || header.equals("x-api-key", ignoreCase = true)
             }
             if (credential) {
@@ -382,10 +357,7 @@ public data class ProviderConfig(
                 "code_mode_models must list at least one non-blank model id",
             )
         }
-        val slots = modelSlots.keys.map { it.trim('"', '\'').lowercase() }
-        if (slots.any { it !in headModelSlots }) throw TopologySlotsFailure(TopologySlotsFailure.Problem.UNKNOWN)
-        if (slots.distinct().size != slots.size) throw TopologySlotsFailure(TopologySlotsFailure.Problem.DUPLICATE)
-        if (modelSlots.values.any(String::isBlank)) throw TopologySlotsFailure(TopologySlotsFailure.Problem.BLANK_ID)
+        ModelSlotRules(modelSlots).check()
     }
 
     /** gateway-no-heads: the tier-to-id map a headless gateway turn consumes, mirroring HeadConfig.tierModels(). */
@@ -411,10 +383,21 @@ public data class ProviderConfig(
         return "code_mode is only supported with $named"
     }
 
-    /** Every header this table sets on each request: the Via line when [sendVersion] is on, then [extraHeaders] with
-     *  key quoting removed, so a Via written in extra_headers is the one that rides. */
+    /** Every header this table sets on each request: the Via line when [sendVersion] is on, then [ownHeaders], so a Via
+     *  written in extra_headers, in any case, is the one that rides. */
     public val staticHeaders: Map<String, String>
-        get() = via + extraHeaders.mapKeys { (key, _) -> key.trim('"') }
+        get() {
+            val own = ownHeaders
+            return via.filterKeys { name -> own.keys.none { it.equals(name, ignoreCase = true) } } + own
+        }
+
+    /** [extraHeaders] by the names they ride under. A header name holds a dash, so it is often written quoted, and ktoml
+     *  hands a quoted key back WITH its quotes, which would put a malformed name on the wire. */
+    private val ownHeaders: Map<String, String>
+        get() {
+            val keys = TomlKeys()
+            return extraHeaders.mapKeys { (name, _) -> keys.unquote(name) }
+        }
 
     /** [forwardHeaders] as the list a head forwards from. custom-provider (cp-identity): with [sendVersion] the
      *  session's wrapper header rides too ([SPLICE_WRAPPER_HEADER]); without it that header never does, whatever the
@@ -478,6 +461,7 @@ public data class ProviderConfig(
         val resolved = FirstModelSelection(head).resolve(discovery, liveDiscovered, selectedModels)
         val selection = pool?.resolve(resolved) ?: resolved
         val catalogWindows = ProviderCatalogWindows(this)
+        val caps = ProviderWindowCaps(this)
         return ModelCatalog(
             // The pinned row's window IS the launch env, so the catalog needs it to know what the
             // client believes about every OTHER row (ModelCatalog.clientContextWindowFor).
@@ -486,7 +470,7 @@ public data class ProviderConfig(
             models = if (window == null) {
                 selectedModels
             } else {
-                selectedModels.map { it.copy(contextWindow = headWindow(it, window, facts)) }
+                selectedModels.map { it.copy(contextWindow = caps.headWindow(it, window, facts)) }
             },
             defaultContextWindow = catalogWindows.default(window, selectedModels),
             windows = catalogWindows.at(window, facts),
@@ -619,13 +603,6 @@ public data class ProviderConfig(
         val declaredOnly = roster.isNotEmpty() && !discovery.selectsModels(this, head)
         return if (served || declaredOnly) roster else roster + pinnedOnly(pinned)
     }
-
-    /** A forwarded client login keeps each native row's declared window as its ceiling: a head-wide
-     *  window may narrow it, never widen it. Translated providers still replace declared targets with
-     *  the head's window. An undeclared model stays below its published backend ceiling; an unpublished
-     *  window takes the head's. The client uses each resulting row window as its usage-scaling divisor. */
-    private fun headWindow(entry: ModelEntry, window: Long, discovered: List<DiscoveredModel>): Long =
-        ProviderWindowCaps(this).headWindow(entry, window, discovered)
 }
 
 private class ProviderWindowCaps(private val provider: ProviderConfig) {
@@ -638,19 +615,18 @@ private class ProviderWindowCaps(private val provider: ProviderConfig) {
         }
     }
 
+    /** A forwarded client login keeps each native row's declared window as its ceiling: a head-wide
+     *  window may narrow it, never widen it. Translated providers still replace declared targets with
+     *  the head's window. An undeclared model stays below its published backend ceiling; an unpublished
+     *  window takes the head's. The client uses each resulting row window as its usage-scaling divisor. */
     fun headWindow(entry: ModelEntry, window: Long, discovered: List<DiscoveredModel>): Long {
         val ceiling = when {
             provider.clientPicksModels -> entry.contextWindow.takeIf { it > 0 }
-            provider.isLocal -> localServedWindow(entry, discovered)
+            provider.isLocal -> RuntimeListedWindow(discovered).of(entry.id)
             provider.models.any { it.id == entry.id } -> null
             else -> publishedWindow(entry, discovered)
         }
         return if (ceiling != null) minOf(window, ceiling) else window
-    }
-
-    private fun localServedWindow(entry: ModelEntry, discovered: List<DiscoveredModel>): Long? {
-        val bare = ModelTierSuffix.strip(entry.id)
-        return discovered.firstOrNull { bare in it.spellings }?.contextWindow?.takeIf { it > 0 }
     }
 
     private fun publishedWindow(entry: ModelEntry, discovered: List<DiscoveredModel>): Long? {
@@ -658,10 +634,6 @@ private class ProviderWindowCaps(private val provider: ProviderConfig) {
         return model?.maxContextWindow?.takeIf { it > 0 } ?: model?.contextWindow?.takeIf { it > 0 }
     }
 }
-
-// Dialect / AuthConfig / ClaudeWrapperConfig / ClaudeSharingDefaults live in
-// TopologySchema.kt (concentration, 2026-08-19); HeadModel / HeadConfig in HeadConfig.kt
-// (concentration, 2026-09-23). Same-package FQCNs are unchanged.
 
 internal const val DEFAULT_WINDOW_FLOOR: Long = 200_000
 internal val headModelSlots = setOf("opus", "sonnet", "haiku", "fable")

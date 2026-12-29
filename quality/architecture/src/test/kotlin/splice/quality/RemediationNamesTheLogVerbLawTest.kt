@@ -12,7 +12,7 @@
 // ControlServer.kt into api/AuthRoutes.kt. A law that sweeps every module cannot be outrun by the
 // next move, and the sweep costs the same.
 //
-// WHAT COUNTS. String LITERALS only, from comment-stripped sources: prose in a comment is prose,
+// WHAT COUNTS. String LITERALS only, never one inside a comment: prose in a comment is prose,
 // and the path literals the logger and doctor build ("daemon.log", "daemon.log.1") are not
 // remediations. A literal violates when it names the file, tells the reader to go at it with an
 // imperative (check, see, look at, tail, read, inspect, open, cat), and does not also name
@@ -41,20 +41,19 @@ internal object RemediationNamesTheLogVerb {
 
     private val IMPERATIVE = Regex("\\b(check|see|look at|tail|read|inspect|open|cat)\\b", RegexOption.IGNORE_CASE)
 
-    /** The string literals of one comment-stripped source, quotes excluded. */
+    /** The string literals of one source, quotes excluded; a string inside a comment is prose. */
     fun literals(source: String): List<String> {
-        val stripped = KotlinText.stripComments(source)
-        val kinds = KotlinText.kinds(stripped, comments = false)
+        val kinds = KotlinText.kinds(source)
         val out = mutableListOf<String>()
         var i = 0
-        while (i < stripped.length) {
+        while (i < source.length) {
             if (kinds[i] != KotlinText.STRING) {
                 i += 1
                 continue
             }
             val start = i
-            while (i < stripped.length && kinds[i] == KotlinText.STRING) i += 1
-            out += stripped.substring(start, i).trim('"', '\'')
+            while (i < source.length && kinds[i] == KotlinText.STRING) i += 1
+            out += source.substring(start, i).trim('"', '\'')
         }
         return out
     }

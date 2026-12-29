@@ -55,6 +55,8 @@ private const val PID_LOAD = 0.75f
 public class DarwinPs(
     /** Whether this host is macOS. Elsewhere every read answers null and no ps runs. */
     public val here: Boolean = System.getProperty("os.name").orEmpty().startsWith("Mac"),
+    /** The ps every read runs. A test passes a program of its own, to choose what happens to a process between reads. */
+    private val program: String = PS,
 ) {
     private val starts = ByBirth<String>()
     private val environs = ByBirth<ByteArray>()
@@ -78,14 +80,19 @@ public class DarwinPs(
     }
 
     /** [pid]'s environment as /proc/<pid>/environ spells it (NUL-separated NAME=value), empty when macOS hides it,
-     *  or null off macOS or when ps cannot read the process. */
+     *  or null off macOS or when ps cannot read the process. It is null too when the process [pid] had at the start is no
+     *  longer the one at the end: what ps printed can then be another process's. */
     public fun environ(pid: Long): ByteArray? {
         if (!here) return null
         val born = bornAt(pid)
         environs[pid, born]?.let { return it }
         val read = readEnviron(pid)
-        if (read != null && stillBorn(pid, born)) environs.put(pid, born, read)
-        return read
+        return when {
+            // no birth to compare: the read is all there is, and is not remembered
+            read == null || born == null -> read
+            stillBorn(pid, born) -> read.also { environs.put(pid, born, it) }
+            else -> null
+        }
     }
 
     private fun readEnviron(pid: Long): ByteArray? {
@@ -103,7 +110,7 @@ public class DarwinPs(
      *  output is drained concurrently with the wait, so an environment longer than the pipe holds cannot stall it. */
     private fun ps(arguments: List<String>): String? = try {
         val request = ProcessRequest(
-            listOf(PS) + arguments,
+            listOf(program) + arguments,
             PS_TIMEOUT_MS,
             context = ProcessContext(environment = mapOf("LC_ALL" to "C", "TZ" to "UTC")),
         )

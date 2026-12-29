@@ -5,6 +5,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -142,14 +143,14 @@ public class SignedSteerVerifier(
             .mapNotNull { path -> loadSingleKey(factory, path) }
     }
 
-    private fun loadSingleKey(factory: KeyFactory, path: Path): PublicKey? {
-        val der = decodePem(Files.readString(path)) ?: return null
-        return try {
-            factory.generatePublic(X509EncodedKeySpec(der))
-        } catch (failure: GeneralSecurityException) {
-            HandledFailures.record("desktop.steer.key_decode", failure)
-            null
-        }
+    private fun loadSingleKey(factory: KeyFactory, path: Path): PublicKey? = try {
+        decodePem(Files.readString(path))?.let { der -> factory.generatePublic(X509EncodedKeySpec(der)) }
+    } catch (failure: GeneralSecurityException) {
+        HandledFailures.record("desktop.steer.key_decode", failure)
+        null
+    } catch (failure: IOException) {
+        HandledFailures.record("desktop.steer.key_read", failure)
+        null
     }
 
     private fun verifyWithKey(key: PublicKey, payload: ByteArray, signature: ByteArray): Boolean =

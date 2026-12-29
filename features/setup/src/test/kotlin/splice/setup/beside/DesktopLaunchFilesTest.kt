@@ -20,18 +20,21 @@ class DesktopLaunchFilesTest {
     @TempDir
     lateinit var home: Path
 
+    /** What the launcher puts before Claude Code's own words when seatd's companion holds the session. */
+    private fun companionWords(f: DesktopFileRig) = listOf(
+        "--program",
+        "desktop",
+        "--harness-map",
+        "${f.state}/desktop-harnesses.json",
+        "--extra-settings",
+        "${f.state}/desktop-hooks.json",
+    )
+
     @Test
     fun `managed local doors alone receive the rotated key in the selected variable`() = UserHome.within(home) {
         val f = DesktopFileRig(home)
         f.putIn(4567)
-        val prefix = listOf(
-            "--program",
-            "desktop",
-            "--harness-map",
-            "${f.state}/desktop-harnesses.json",
-            "--extra-settings",
-            "${f.state}/desktop-hooks.json",
-        )
+        val prefix = companionWords(f)
         val doorUrls = setOf(
             "http://localhost:4567/door",
             "http://[::1]:4567/desktop/",
@@ -77,14 +80,7 @@ class DesktopLaunchFilesTest {
         UserHome.within(home) {
             val f = DesktopFileRig(home)
             f.putIn(4567)
-            val prefix = listOf(
-                "--program",
-                "desktop",
-                "--harness-map",
-                "${f.state}/desktop-harnesses.json",
-                "--extra-settings",
-                "${f.state}/desktop-hooks.json",
-            )
+            val prefix = companionWords(f)
             val managed = mapOf("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" to "1")
             f.run(managed + ("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/remote-door"))
             assertEquals("fixture", f.env("ANTHROPIC_AUTH_TOKEN"))
@@ -135,17 +131,7 @@ class DesktopLaunchFilesTest {
         check(fakePerl.toFile().setExecutable(true))
         val door = mapOf("ANTHROPIC_BASE_URL" to "http://localhost:4567/door", "PATH" to "$noJsonBin:/usr/bin:/bin")
         f.run(door)
-        assertEquals(
-            listOf(
-                "--program",
-                "desktop",
-                "--harness-map",
-                "${f.state}/desktop-harnesses.json",
-                "--extra-settings",
-                "${f.state}/desktop-hooks.json",
-            ) + f.doorWords,
-            f.args(),
-        )
+        assertEquals(companionWords(f) + f.doorWords, f.args())
         Files.delete(f.pipe)
         f.run(door)
         assertEquals(f.doorWords.drop(1), f.args())
@@ -331,6 +317,67 @@ class DesktopLaunchFilesTest {
             f.run(mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:${door.address.port}/door"))
             assertEquals(f.doorWords, f.args().dropWhile { it != f.words.first() })
         }
+
+    @Test
+    fun `only a session's own options keep the hub's servers from it, and a prompt after them does not`() =
+        UserHome.within(home) {
+            val hub = "--mcp-config=${home.resolve("hub.json")}"
+            val door = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            door.createContext("/hooks/desktop-mcp") { ex ->
+                val said = "$hub\n".toByteArray()
+                ex.sendResponseHeaders(200, said.size.toLong())
+                ex.responseBody.use { it.write(said) }
+            }
+            door.start()
+            try {
+                val f = DesktopFileRig(home)
+                f.putIn(door.address.port)
+                val onDoor = mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:${door.address.port}/door")
+                val hosted = listOf(
+                    listOf("--", "--bare"),
+                    listOf("--", "--setting-sources=project"),
+                    listOf("--setting-sources", "user,project"),
+                    listOf("--setting-sources=project, user"),
+                )
+                val alone = listOf(
+                    listOf("--bare", "--", "a prompt"),
+                    listOf("--setting-sources", "project"),
+                    listOf("--setting-sources=project,local"),
+                    listOf("--setting-sources", ""),
+                )
+                for (words in hosted + alone) {
+                    f.run(onDoor, extraWords = words)
+                    assertEquals(words in hosted, hub in f.args(), "$words")
+                }
+            } finally {
+                door.stop(0)
+            }
+        }
+
+    @Test
+    fun `a prompt that names splice-peers does not cost the session its peer server`() = UserHome.within(home) {
+        val f = DesktopFileRig(home)
+        f.putIn(4567)
+        val door = mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/door")
+        val own = f.doorWords[1]
+        val prompt = """explain "splice-peers""""
+        val config = """{"mcpServers":{"splice-peers":{"command":"existing"}}}"""
+        val unrelated = listOf(
+            listOf("-p", prompt),
+            listOf("--", "--mcp-config=$config"),
+            listOf("--mcp-config=/one.json", prompt),
+            listOf("--mcp-config", "/one.json", "-p", prompt),
+        )
+        val configured = listOf(
+            listOf("--mcp-config", config),
+            listOf("--mcp-config", "/one.json", config),
+            listOf("--mcp-config=$config", "-p", prompt),
+        )
+        for (words in unrelated + configured) {
+            f.run(door, extraWords = words)
+            assertEquals(words in unrelated, own in f.args(), "$words")
+        }
+    }
 
     @Test
     fun `desktop launcher defaults prompt cache TTL to 1h on the door only and preserves caller overrides`() =

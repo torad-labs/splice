@@ -75,9 +75,8 @@ class CodexCodeModeSourceTerminalTest : CodeModeStatementStreamSupport() {
                 client.start()
                 withTimeout(5_000) { client.join() }
                 withTimeout(5_000) { stopped.await() }
-                val registry = registryOf(manager)
                 withTimeout(5_000) {
-                    while (registry.startup.entries.isNotEmpty()) kotlinx.coroutines.yield()
+                    while (manager.registry.startup.entries.isNotEmpty()) kotlinx.coroutines.yield()
                     val lostPhase = CodeModePhase.LOST.name
                     while (JsonScalars.str(stateFiles.records().singleOrNull()?.get("phase")) != lostPhase) {
                         kotlinx.coroutines.yield()
@@ -91,9 +90,6 @@ class CodexCodeModeSourceTerminalTest : CodeModeStatementStreamSupport() {
                 manager.onHeadStop()
             }
         }
-
-    private fun registryOf(manager: CodexCodeModeBridge): CodexCodeModeRegistry =
-        manager.registry
 
     @ParameterizedTest
     @ValueSource(strings = ["blank-id", "changed-id"])
@@ -129,7 +125,7 @@ class CodexCodeModeSourceTerminalTest : CodeModeStatementStreamSupport() {
                 assertEquals(PersistedCause.CODE_MODE_PROTOCOL, (outcome as TurnOutcome.Failure).cause.persisted)
                 assertFalse(outcome.evidence.message.contains("upstream source failed"))
                 assertTrue(
-                    registryOf(manager).startup.entries.isEmpty(),
+                    manager.registry.startup.entries.isEmpty(),
                     "rejection before ready must release admission",
                 )
             } finally {

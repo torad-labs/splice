@@ -10,8 +10,9 @@
 // file WRITES when its code, comments and strings blanked, calls a JDK or Kotlin primitive that
 // creates, replaces, appends, copies, moves or links a file, opens a channel with any option but a
 // bare READ, or redirects a process into a file; or when a string literal holds a shell redirect into
-// a quoted, expanded path (`>> \"\$B\"`), which the shell the file spawns writes. A HELPER that writes
-// whatever path its caller names is not a site: its callers are, found by the helper's call pattern.
+// a quoted, expanded path (`>> \"\$B\"`), which the shell the file spawns writes. In a HELPER's file a write to
+// a path its caller names is not a site: its callers are, found by the helper's call pattern. Any other write
+// in that file is a site like everyone else's.
 //
 // DISPOSITION. The section names each writing file by its file name (its module path when two writing
 // files share a name). FAIL-CLOSED BOTH WAYS: UNLISTED, a writing file the section does not name, fails
@@ -51,10 +52,16 @@ internal object DiskWrites {
             """\bRedirect\s*\.\s*(?:to|appendTo)\s*\(""",
     )
 
-    /** A channel writes unless its only option is READ. */
+    /** A channel writes unless its only option is READ, which is what it opens with when it is given none. */
     private val CHANNEL = Regex("""\b(?:FileChannel\s*\.\s*open|Files\s*\.\s*newByteChannel)\s*\(""")
     private val READ_OPTION = Regex("""\bREAD\b""")
     private val WRITE_OPTION = Regex("""\b(?:WRITE|APPEND|CREATE|CREATE_NEW|TRUNCATE_EXISTING|DELETE_ON_CLOSE)\b""")
+
+    /** How far before a call its `fun` or `class` stands. */
+    private const val DECLARATION_SPAN = 20
+    private val COPIES = setOf("Files.copy(", "Files.move(")
+    private val DECLARES = Regex("\\b(?:fun|class)\\s+$")
+    private val ROOT = Regex("\\s*(?:this\\s*\\.\\s*)?([A-Za-z_]\\w*)\\s*(\\(?)")
 
     /** A shell redirect into a quoted, expanded path, as Kotlin spells it inside a string literal. */
     private val SHELL_REDIRECT = Regex("""(?<![0-9&])>>?\s*\\"\\\$""")
@@ -88,9 +95,10 @@ internal object DiskWrites {
             ),
             Helper(
                 "integrations/storage/src/main/kotlin/splice/storage/io/JsonlLocks.kt",
-                Regex("""\bJsonlWhole\s*\.\s*replace\s*\("""),
-                "a JSONL file replaced whole under the lock its appends hold (#525: two daemons keep records in " +
-                    "one file while one retires); the lock is the same `.lock` JsonlSink keeps beside the file",
+                Regex("""\bJsonlWhole\s*\.\s*(?:replace|mend)\s*\("""),
+                "a JSONL file replaced whole, or mended after a write that was cut short, under the lock its appends " +
+                    "hold (#525: two daemons keep records in one file while one retires); the lock is " +
+                    "the same `.lock` JsonlSink keeps beside the file",
             ),
             Helper(
                 "integrations/storage/src/main/kotlin/splice/storage/ActivityDays.kt",
@@ -230,16 +238,16 @@ internal object DiskWrites {
 
         fun site(path: String, source: String): Site? {
             val helper = rules.helpers.firstOrNull { it.path == path }
-            if (helper != null) {
-                helperFiles += helper
-                return null
-            }
             val code = KotlinText.blankCommentsAndStrings(source)
-            val hits = (primitives(path, code) + channels(code) + helperCalls(code) + shellRedirects(source))
-                .sortedBy { it.first }
+            val calls = helperCalls(code)
+            val found = primitives(path, code) + channels(code) + calls.map { it.second } + shellRedirects(source)
+            // A helper's own calls keep no helper from being stale: a caller has to be in another file.
+            if (helper == null) called += calls.map { it.first } else helperFiles += helper
+            val forwards = if (helper == null) null else Forwards(source)
+            val hits = found.filterNot { forwards?.covers(it) == true }.sortedBy { it.first }
             val first = hits.firstOrNull() ?: return null
-            val calls = hits.groupBy({ it.second }, { KotlinText.lineOf(source, it.first) })
-            return Site(path, KotlinText.lineOf(source, first.first), first.second, calls)
+            val lines = hits.groupBy({ it.second }, { KotlinText.lineOf(source, it.first) })
+            return Site(path, KotlinText.lineOf(source, first.first), first.second, lines)
         }
 
         fun stale(): MutableList<String> {
@@ -268,21 +276,48 @@ internal object DiskWrites {
         private fun channels(code: String): List<Pair<Int, String>> = CHANNEL.findAll(code).mapNotNull { match ->
             val close = KotlinText.closeParen(code, match.range.last) ?: code.length
             val args = code.substring(match.range.last, close)
-            val readOnly = READ_OPTION.containsMatchIn(args) && !WRITE_OPTION.containsMatchIn(args)
+            val given = KotlinText.splitTopLevel(args.drop(1)).count { it.isNotBlank() }
+            val readOnly = given == 1 || (READ_OPTION.containsMatchIn(args) && !WRITE_OPTION.containsMatchIn(args))
             if (readOnly) null else match.range.first to match.value.replace(SPACE, "")
         }.toList()
 
-        private fun helperCalls(code: String): List<Pair<Int, String>> = rules.helpers.flatMap { helper ->
-            helper.call.findAll(code).map { match ->
-                called += helper
-                match.range.first to match.value.replace(SPACE, "")
-            }.toList()
+        private fun helperCalls(code: String): List<Pair<Helper, Pair<Int, String>>> = rules.helpers.flatMap { helper ->
+            helper.call.findAll(code).map { helper to (it.range.first to it.value.replace(SPACE, "")) }.toList()
         }
 
         private fun shellRedirects(source: String): List<Pair<Int, String>> {
             val kinds = KotlinText.kinds(source)
             return SHELL_REDIRECT.findAll(source).filter { kinds[it.range.first] == KotlinText.STRING }
                 .map { it.range.first to "a shell redirect" }.toList()
+        }
+    }
+
+    /** Which writes of one helper file go where its caller says: to a parameter of the function or class around the
+     *  write, or to a path built from one. */
+    private class Forwards(source: String) {
+        private val scopes = KotlinScopes(source)
+
+        /** [hit]: a write's offset and its call. The helper's own declaration writes nothing. */
+        fun covers(hit: Pair<Int, String>): Boolean {
+            val (at, call) = hit
+            val open = scopes.code.indexOf('(', at)
+            if (DECLARES.containsMatchIn(scopes.code.substring(0, at).takeLast(DECLARATION_SPAN))) return true
+            if (open < 0 || !call.endsWith('(')) return false
+            if (call.startsWith('.')) return scopes.operandBefore(at)?.let { !it.call && named(it.name, it.at) } == true
+            val target = scopes.arguments(open).getOrNull(if (call in COPIES) 1 else 0)
+            return target != null && callerNamed(target)
+        }
+
+        /** Whether the path at [range] starts from a parameter, or is what a call makes of one. */
+        private fun callerNamed(range: IntRange): Boolean {
+            val root = ROOT.matchAt(scopes.code, range.first) ?: return false
+            if (root.groupValues[2].isEmpty()) return named(root.groupValues[1], root.groups[1]!!.range.first)
+            return scopes.arguments(root.range.last).any(::callerNamed)
+        }
+
+        private fun named(name: String, at: Int): Boolean {
+            val binding = scopes.resolve(name, at) ?: return false
+            return binding.parameter || binding.init?.let(::callerNamed) == true
         }
     }
 }
@@ -324,14 +359,15 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The per-session fallback models, in the session-fallbacks.json disk page row.
     "app/src/main/kotlin/splice/app/retire/HeadBackup.kt" to mapOf(
         "Files.copy(" to 3,
-        "Files.move(" to 1,
+        "Files.move(" to 2,
         "Files.createSymbolicLink(" to 2,
         "writeAtomic0600(" to 2,
     ),
     "app/src/main/kotlin/splice/app/head/SessionFallbackStore.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpConfigWriter.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpConfigWriter.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpManagedState.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/mcp/src/main/kotlin/splice/mcp/harness/CodexMcpTomlWriter.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/CodexMcpTomlWriter.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/McpConfigBackup.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/mcp/src/main/kotlin/splice/mcp/harness/NativeCodexMcpFiles.kt" to mapOf("writeAtomic0600(" to 2),
     // Codex peer hooks installed or migrated by `splice setup` / `splice setup --update`, in the ~/.codex/hooks.json disk page row.
     "features/sessions/src/main/kotlin/splice/sessions/peercontrol/CodexPeerHooks.kt" to
@@ -363,9 +399,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/desktop/src/main/kotlin/splice/desktop/harness/DesktopHarnessFile.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/catalog/DesktopCodeWindows.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopPrograms.kt" to mapOf("writeAtomic(" to 4),
-    "features/desktop/src/main/kotlin/splice/desktop/setup/ClientScriptMod.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/desktop/src/main/kotlin/splice/desktop/setup/ModAssets.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteer.kt" to mapOf("writeAtomic0600(" to 1),
-    "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteerMod.kt" to mapOf("writeAtomic0600(" to 2),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsWrite.kt" to mapOf("writeAtomic(" to 1),
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsPriorStore.kt" to mapOf(
@@ -393,10 +428,9 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The console launch page, 0600, documented in the console-open.html disk page row.
     "features/setup/src/main/kotlin/splice/setup/status/ConsoleCommand.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/config/ConfigService.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/storage/src/main/kotlin/splice/storage/retired/CommandRetirements.kt" to mapOf(
-        "writeAtomic0600(" to 1,
-    ),
-    "integrations/storage/src/main/kotlin/splice/storage/retired/RetiredHeads.kt" to mapOf("writeAtomic0600(" to 1),
+    // Both retirement records: command-retirements.json and retired-heads.json.
+    "integrations/storage/src/main/kotlin/splice/storage/retired/RetirementRecords.kt" to
+        mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/speed/SessionSpeeds.kt" to mapOf("writeAtomic0600(" to 1),
     // Opt-in user MCP server registry and its content-addressed backups, in the mcp-registry.json disk page row.
     "integrations/storage/src/main/kotlin/splice/storage/mcp/McpUserRegistry.kt" to mapOf("writeAtomic0600(" to 2),
@@ -466,10 +500,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Dec 24, 2026: the stops of a plan limit splice acted on, in the session-wakes.jsonl disk page row.
     "app/src/main/kotlin/splice/app/control/wake/WakeLedger.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/config/TurnKey.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt" to mapOf(
-        "Files.move(" to 1,
-        "Files.writeString(" to 1,
-    ),
+    "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt" to mapOf("writeAtomic0600(" to 1),
     // Empty seatd mirror exclusion in each private, short-lived agy workspace.
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyScratch.kt" to
         mapOf("Files.createFile(" to 1),
@@ -554,14 +585,14 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     ),
     // The Antigravity shim install.sh lays, laid again by `splice install --all` and an upgrade's aftercare (Nov 23).
     "features/launch/src/main/kotlin/splice/launch/install/GeminiShim.kt" to mapOf("writeAtomic(" to 1),
-    "features/launch/src/main/kotlin/splice/launch/install/CommandLinks.kt" to mapOf("Files.move(" to 1),
+    "features/launch/src/main/kotlin/splice/launch/install/CommandLinks.kt" to mapOf("Files.move(" to 2),
     "features/launch/src/main/kotlin/splice/launch/install/InstallLinker.kt" to mapOf("Files.createSymbolicLink(" to 1),
-    "features/launch/src/main/kotlin/splice/launch/install/UninstallCommand.kt" to mapOf(
+    "features/launch/src/main/kotlin/splice/launch/install/OwnedLinkRemoval.kt" to mapOf(
         "Files.createLink(" to 1,
         "Files.createSymbolicLink(" to 1,
         "Files.move(" to 1,
     ),
-    "features/launch/src/main/kotlin/splice/launch/recipe/DoorSettingsFiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/launch/src/main/kotlin/splice/launch/recipe/DoorSettingsFiles.kt" to mapOf("writeAtomic0600(" to 3),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/start/DaemonLaunch.kt" to mapOf("a shell redirect" to 2),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/restart/DaemonSuccessor.kt" to mapOf(
         "Redirect.appendTo(" to 1,
@@ -616,7 +647,11 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.write(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRuns.kt" to mapOf("Files.writeString(" to 1),
+    // A run's record, written beside its name and renamed in, so a reader never meets half of it.
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRuns.kt" to mapOf(
+        "Files.move(" to 1,
+        "Files.writeString(" to 1,
+    ),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeWrapper.kt" to mapOf("Files.copy(" to 1),
     "features/models/src/main/kotlin/splice/models/discovery/RosterCache.kt" to mapOf("writeAtomic0600(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/activity/ActivityStores.kt" to mapOf("ActivityDays(" to 2),
@@ -629,7 +664,12 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // PeerHelper.kt's; helper.json went to HelperFiles.kt and helper.log to HelperLog.kt on Oct 27, 2026, unchanged.
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/HelperFiles.kt" to mapOf("writeAtomic0600(" to 1),
     // Oct 28, 2026: the one peer host's host.lock, host.json and start requests, in the peer-host disk page row.
-    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostFiles.kt" to mapOf("writeAtomic0600(" to 2),
+    // A request is claimed by a move, and put back by a create that never replaces a newer one.
+    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostFiles.kt" to mapOf(
+        "Files.move(" to 1,
+        "createNew0600(" to 1,
+        "writeAtomic0600(" to 2,
+    ),
     "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostRun.kt" to mapOf("FileChannel.open(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/HelperLog.kt" to mapOf(
         "JsonlSink.appendLine(" to 1,
@@ -640,14 +680,20 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/PeerRegistryRecord.kt" to mapOf(
         "writeAtomic0600(" to 2,
     ),
-    // A peer's journal, outbox log and two cursors: every write package C makes is in this one file.
+    // A peer's journal, outbox log, cursors and acknowledged.json: every write package C makes is in this one file.
     "features/sessions/src/main/kotlin/splice/sessions/peer/journal/PeerJournalFiles.kt" to mapOf(
         "JsonlSink.appendLine(" to 1,
         "Files.move(" to 1,
         "createNew0600(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt" to mapOf("writeAtomic0600(" to 4),
+    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt" to mapOf("writeAtomic0600(" to 2),
+    // One webhook's secret and bearer, and their copies at the documented names, in the disk page's webhook row.
+    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerWebhookFiles.kt" to mapOf(
+        "writeAtomic0600(" to 1,
+    ),
+    // A purged peer's state folder, moved aside whole before it is deleted, in the disk page's state/peers rows.
+    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerMailbox.kt" to mapOf("Files.move(" to 1),
     // A peer's own send limit (Oct 27, 2026), in the disk page's limit.json row.
     "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerLimits.kt" to mapOf("writeAtomic0600(" to 1),
     // Server mode's keys and people (Nov 15, 2026), in the disk page's server/keys.json row.
@@ -668,7 +714,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/server/src/main/kotlin/splice/server/audit/ServerAudit.kt" to mapOf("JsonlSink.appendLine(" to 1),
     // Server mode's atomic folder writes for hourly usage export and durable state snapshots.
     "features/server/src/main/kotlin/splice/server/storage/AtomicFolderWrite.kt" to mapOf("writeAtomic0600(" to 1),
-    "features/server/src/main/kotlin/splice/server/backup/ServerBackupStore.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/server/src/main/kotlin/splice/server/backup/ServerBackupStore.kt" to mapOf("writeAtomic0600(" to 2),
     "features/turns/src/main/kotlin/splice/head/compact/Compact.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "features/turns/src/main/kotlin/splice/head/compact/CompactionRecordings.kt" to mapOf("writeAtomic0600(" to 1),
     // A thread's capability record (Nov 17, 2026), in the disk page's `heads/<head>/capabilities/` row.
@@ -728,7 +774,10 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/MaterializeFiles.kt" to mapOf(
         "Files.move(" to 1,
     ),
-    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf("writeAtomic0600(" to 3),
+    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf(
+        "Files.move(" to 1,
+        "writeAtomic0600(" to 1,
+    ),
     // splice's /login, the one file it lays in the person's Claude folder: created only where nothing is there, and
     // one of splice's own written again (door-default, decision 5).
     "integrations/claude-code/src/main/kotlin/splice/client/login/DoorLogin.kt" to mapOf(
@@ -741,6 +790,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.writeString(" to 2,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/login/LoginOutcomeFile.kt" to mapOf(
+        "Files.move(" to 1,
         "writeAtomic0600(" to 1,
     ),
     // Terminal launch profiles (issue #791): a profile's own Claude folder, rebuilt before each `--profile` launch: its
@@ -753,7 +803,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/profile/ProfileLinks.kt" to
         mapOf("Files.createSymbolicLink(" to 2),
     "integrations/claude-code/src/main/kotlin/splice/client/profile/ProfilePluginCache.kt" to
-        mapOf("Files.createSymbolicLink(" to 2, "Files.move(" to 2, "writeAtomic0600(" to 1),
+        mapOf("Files.createSymbolicLink(" to 2, "Files.move(" to 3, "writeAtomic0600(" to 1),
     "integrations/claude-code/src/main/kotlin/splice/client/profile/ProfilePlugins.kt" to
         mapOf("writeAtomic0600(" to 1),
     "integrations/claude-code/src/main/kotlin/splice/client/resume/ResumeAcrossHeads.kt" to mapOf(
@@ -803,7 +853,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The re-linked entries, and the stage-and-swap (HeadRealDir) of the commands and skills dirs.
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/GlobalEntryLinks.kt" to mapOf(
         "Files.createSymbolicLink(" to 2,
-        "Files.move(" to 2,
+        "Files.move(" to 4,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/HeadCommandsDir.kt" to mapOf(
         "writeAtomic0600(" to 1,
@@ -816,7 +866,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/WrappedHead.kt" to mapOf(
         "Files.createSymbolicLink(" to 1,
         "Files.copy(" to 1,
-        "Files.move(" to 1,
+        "Files.move(" to 2,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/WrapStateStore.kt" to mapOf(
         "writeAtomic0600(" to 2,
@@ -826,18 +876,17 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
             "JsonlSink.appendLine(" to 1,
             "createNew0600(" to 1,
             "JsonlWhole.replace(" to 1,
+            "JsonlWhole.mend(" to 1,
         ),
     "integrations/oauth/src/main/kotlin/splice/oauth/LoginIo.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthSlotEdits.kt" to mapOf("Files.move(" to 1),
+    // A rename moves an added login's usage and name files beside its credential, or puts them back.
+    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthSlotEdits.kt" to mapOf("Files.move(" to 3),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthAccountWrites.kt" to mapOf(
         "Files.move(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    // OAuth slot aliases: one owner-only save and one move on explicit selector changes, in the .name disk row.
-    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthPrimaryAccount.kt" to mapOf(
-        "Files.move(" to 1,
-        "writeAtomic0600(" to 1,
-    ),
+    // OAuth slot aliases: one owner-only save, in the .name disk row.
+    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthPrimaryAccount.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthLoginReservation.kt" to mapOf("FileChannel.open(" to 1),
     // One file per finished script the client ran: the output the model was given, so later requests repeat it exactly.
     "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/clientscripts/ClientScriptOutputs.kt" to
@@ -1017,7 +1066,11 @@ class DiskWritesLawTest {
         with(Tree(root)) {
             write("Quiet.kt" to QUIET)
             assertHit(audit(readmeNaming("Quiet.kt")), "STALE", "Quiet.kt") {
-                "a READ channel, a comment and a string naming Files.write are no write"
+                "a READ channel, one opened with no option, a comment and a string naming Files.write are no write"
+            }
+            write("Channel.kt" to CHANNEL_WITH_OPTIONS)
+            assertHit(audit(readmeNaming()), "UNLISTED", "Channel.kt", "FileChannel.open(") {
+                "options this law cannot read may write"
             }
             write("Shell.kt" to SHELL)
             assertHit(audit(readmeNaming()), "UNLISTED", "Shell.kt", "shell redirect") {
@@ -1031,6 +1084,14 @@ class DiskWritesLawTest {
         with(Tree(root, DiskWrites.Rules(listOf(secure), listOf(stdin), helped))) {
             write("SecureFile.kt" to STORE, "Stored.kt" to HELPED, "Pipe.kt" to PIPE)
             assertEquals(emptyList<String>(), audit(readmeNaming("Stored.kt")), "the helper's caller is the site")
+            // Only what goes where the caller says is forwarded: a path the helper's file picks itself is its own
+            // write.
+            write("SecureFile.kt" to STORE + STAGED + FIXED_WRITE, "Stored.kt" to HELPED, "Pipe.kt" to PIPE)
+            val fixed = audit(readmeNaming("Stored.kt"))
+            assertHit(fixed, "UNLISTED", "SecureFile.kt:15", "Files.writeString(") {
+                "a fixed path beside the forwards"
+            }
+            assertHit(fixed, "UNRECORDED", "SecureFile.kt", "\"Files.writeString(\" to 1") { "and only that one" }
             write("SecureFile.kt" to STORE, "Pipe.kt" to QUIET)
             val stale = audit(readmeNaming())
             assertHit(stale, "STALE HELPER", "called nowhere") { "a helper no file calls is STALE" }
@@ -1134,7 +1195,25 @@ class DiskWritesLawTest {
             // Files.write(p, b) in a comment writes nothing
             val said = "Files.writeString(p, x) in a string writes nothing, nor does a -> ${'$'}b"
             fun read(p: Path) = FileChannel.open(p, StandardOpenOption.READ).use { it.size() }
+            fun size(p: Path) = FileChannel.open(p).use { it.size() }
         """.trimIndent()
+
+        val CHANNEL_WITH_OPTIONS = """
+            package splice.core
+            import java.nio.channels.FileChannel
+            import java.nio.file.OpenOption
+            import java.nio.file.Path
+            fun open(p: Path, options: Set<OpenOption>) = FileChannel.open(p, options)
+        """.trimIndent()
+
+        /** Forwards of a helper: a staged sibling of the caller's path, moved over it. */
+        const val STAGED = "\n\nclass Staged(private val dir: java.nio.file.Path) {\n" +
+            "    fun put(name: String) {\n        val staged = beside(dir.resolve(name))\n" +
+            "        Files.write(staged, ByteArray(0))\n        Files.move(staged, dir)\n    }\n}\n"
+
+        /** A write of the helper file's own, to a path no caller named. */
+        const val FIXED_WRITE = "\nval fixed = Path.of(\"/var/lib/fixed\")\n" +
+            "fun note(p: Path) = Files.writeString(fixed, \"x\")\n"
 
         val SHELL = """
             package splice.core

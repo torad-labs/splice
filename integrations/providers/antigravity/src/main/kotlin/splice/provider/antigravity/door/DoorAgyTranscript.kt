@@ -17,7 +17,10 @@ internal data class DoorAgyTranscript(
     val systemOnlyPrefix: String?,
     val said: List<String>,
     val history: String?,
-    val earlier: List<JsonObject> = emptyList(),
+    val earlier: List<JsonObject>,
+    val turnRoot: String,
+    val turnContext: String?,
+    val continuation: Boolean,
 ) {
     // The same history feeds sizing, direct prompts, resumed turns and the long-message bridge.
     val openingPrefix: String? = listOfNotNull(systemOnlyPrefix, history)

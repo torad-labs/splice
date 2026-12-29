@@ -15,9 +15,9 @@
 // [ClientFrameEmitted] are both `() -> Boolean`, are both about the same client, and are read
 // within a few lines of each other on the retry path. They are OPPOSITE in effect: clientGone true
 // means abandon the turn, clientFrameEmitted true means it is too late to retry it. Swapping them
-// compiles today and produces the two worst outcomes this gateway has (a healthy turn abandoned,
-// or duplicate output on the wire after a re-issue). Two types make that swap a compile error;
-// one shared `BooleanSupplier` would have been strictly worse than the lambdas it replaced.
+// would produce the two worst outcomes this gateway has (a healthy turn abandoned, or duplicate
+// output on the wire after a re-issue). Two types make that swap a compile error, which one shared
+// `BooleanSupplier` would not.
 //
 // The same census discipline applies to what is NOT here. `TurnDriver.watchdogFired: () -> Boolean`
 // asks a DIFFERENT question from [WatchdogProbe] (`did it fire` vs `with what reason`), returns a

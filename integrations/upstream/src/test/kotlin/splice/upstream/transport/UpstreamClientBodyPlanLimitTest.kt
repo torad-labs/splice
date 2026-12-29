@@ -1,6 +1,5 @@
 package splice.upstream.transport
 
-import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
@@ -11,9 +10,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
 import splice.core.failure.Lift
@@ -22,9 +18,7 @@ import splice.core.failure.LimitWindow
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.usage.PlanLimit
-import splice.core.util.ElapsedClock
 import splice.core.util.LocalTimeText
-import splice.upstream.Waiter
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.ProviderDeviation
 import splice.upstream.failure.Replies
@@ -34,13 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
 private const val MS = 1_000L
-private const val SIX_DAYS_S = 6L * 24 * 3_600
 private val ISO_INSTANT = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}""")
-
-// The body ChatGPT sent on the live weekly limit (Sep 28), reset made relative.
-private fun liveBody(reset: Long) =
-    """{"error":{"type":"usage_limit_reached","plan_type":"pro","resets_at":$reset,""" +
-        """"resets_in_seconds":$SIX_DAYS_S,"limit_window_minutes":10080}}"""
 
 /** V4-377 at the transport: a provider whose reader names its spent window in the 429 BODY (its Replies'
  *  deviation since failure-handling slice 3, which CodexReplies implements; the login provider's
@@ -49,12 +37,6 @@ private fun liveBody(reset: Long) =
  *  provider itself (Oct 26), as UpstreamClientPlanLimitTest shows for the header-named window. The
  *  double reads the body the way codex does, so the vendor parse itself is pinned in provider-codex. */
 class UpstreamClientBodyPlanLimitTest {
-
-    private val auth = object : RefreshableAuthProvider {
-        override suspend fun credentials(): Credentials? = Credentials.ApiKey("k", "x-api-key", "")
-        override suspend fun refresh(): Credentials? = null
-        override suspend fun describe(): AuthDescription = AuthDescription(true, "body-reader", emptyMap())
-    }
 
     /** A body-reading provider's reader: the live body names a 7-day window; anything else names none. */
     private val bodyReader = Replies(
@@ -65,27 +47,17 @@ class UpstreamClientBodyPlanLimitTest {
                 FailureCause.Provider.Limited(lift, LimitWindow.WEEKLY)
             }
 
-            override fun planLimit(reply: FailedReply): PlanLimit? =
-                Regex(""""resets_at":(\d+)""").find(reply.body)?.groupValues?.get(1)?.toLong()
-                    ?.takeIf { reply.body.contains("usage_limit_reached") && it > reply.answeredAt.epochSecond }
-                    ?.let { PlanLimit("seven_day", it) }
+            override fun planLimit(reply: FailedReply): PlanLimit? = weeklyLimitIn(reply)
         },
     )
 
     private fun ctx(replies: Replies, notices: MutableList<String>) = PostContext(
         url = "https://api.example.test/v1/responses",
-        auth = auth,
+        auth = bodyReaderAuth,
         extraHeaders = { emptyMap() },
         replies = replies,
         recovery = PostRecovery(clientFrameEmitted = { false }),
         observers = PostObservers(onRetry = { notices.add(it) }),
-    )
-
-    private fun client(engine: MockEngine, clock: ElapsedClock = ElapsedClock { 0L }) = UpstreamClient(
-        totalTimeoutMs = 900_000L,
-        client = HttpClient(engine),
-        pacing = RetryPacing(waiter = Waiter { }),
-        clock = clock,
     )
 
     private fun resetInSixDays(): Long = System.currentTimeMillis() / MS + SIX_DAYS_S
@@ -99,7 +71,7 @@ class UpstreamClientBodyPlanLimitTest {
             respond(liveBody(reset), HttpStatusCode.TooManyRequests, headersOf())
         }
         val notices = mutableListOf<String>()
-        val client = client(engine)
+        val client = planLimitClient(engine)
 
         val failure = assertEnds<UpstreamFailed> {
             client.posted(ctx(bodyReader, notices), "{}") { error("unreachable") }
@@ -127,7 +99,7 @@ class UpstreamClientBodyPlanLimitTest {
         val engine = MockEngine {
             respond(burst, HttpStatusCode.TooManyRequests, headersOf())
         }
-        val client = client(engine)
+        val client = planLimitClient(engine)
 
         val failure = assertEnds<UpstreamFailed> {
             client.posted(ctx(bodyReader, mutableListOf()), "{}") { error("unreachable") }

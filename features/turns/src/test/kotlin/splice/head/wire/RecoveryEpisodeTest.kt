@@ -7,10 +7,8 @@ package splice.head.wire
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -28,13 +26,7 @@ import java.time.Instant
 
 class RecoveryEpisodeTest {
     private val frames = mutableListOf<String>()
-    private val emitter = SseEmitterFactory().create(
-        write = { frames.add(it) },
-        model = "m",
-        usagePayload = { buildJsonObject { put("input_tokens", 0) } },
-        streaming = StreamWiring(messageId = "msg_fixed"),
-        voice = testVoice,
-    )
+    private val emitter = fixedEmitter(frames)
 
     /** A server error that broke the answer off, which the turn picks up from where it stopped. */
     private val midAnswer = WaitLine(FailureCause.Provider.ServerError(ServerFault.INTERNAL), Recovery.Resume)

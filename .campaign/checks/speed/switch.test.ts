@@ -4,6 +4,7 @@
 // is refused, naming what it does offer.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { CodexBackend, FAST, FAST_ONLY, ULTRAFAST, gptEnv, gptHead } from "./lib/codex.ts";
 import { ask, launch, prompt, type Launched } from "./lib/session.ts";
@@ -18,11 +19,14 @@ beforeAll(async () => {
     { slug: "gpt-6-astra", tiers: [FAST, ULTRAFAST] },
     { slug: "gpt-6.1-terra", tiers: [FAST_ONLY] },
   ]);
-  const logins = `/tmp/claude-1000/speed-switch-${process.pid}`;
-  const toml =
+  s = await Splice.create("", gptEnv(backend.url));
+  // in the home, which goes when the check ends
+  const logins = join(s.home, "logins");
+  s.writeConfig(
     gptHead({ key: "astra", command: "claude-astra", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }) +
-    gptHead({ key: "terra", command: "claude-terra", port: await freePort(), backend: backend.url, model: "gpt-6.1-terra", dir: logins });
-  s = await Splice.boot(toml, gptEnv(backend.url));
+    gptHead({ key: "terra", command: "claude-terra", port: await freePort(), backend: backend.url, model: "gpt-6.1-terra", dir: logins }),
+  );
+  await s.start();
   astra = await launch(s, "claude-astra");
   terra = await launch(s, "claude-terra");
 }, 300_000);

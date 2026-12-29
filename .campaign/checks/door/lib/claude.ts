@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import { join } from "node:path";
 import { type Recipe, doorTurn, recipe } from "../../desktop/lib/desktop.ts";
 import { type Splice, type Turn, jar, json } from "../../server/lib/harness.ts";
-import type { Launched, Skill } from "../../speed/lib/session.ts";
+import { type Launched, type Skill, readSkill } from "../../speed/lib/session.ts";
 
 /** The variables that put Claude Code on the door. */
 export const DOOR_VARS = ["CLAUDE_CODE_USE_MANTLE", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK"];
@@ -159,18 +159,6 @@ export function picker(x: Session): { model: string; label?: string; description
   return p.options;
 }
 
-function read(file: string): Skill {
-  const text = readFileSync(file, "utf8");
-  const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
-  if (!m) return { meta: {}, body: text };
-  const meta: Record<string, string> = {};
-  for (const line of (m[1] ?? "").split("\n")) {
-    const i = line.indexOf(":");
-    if (i > 0) meta[line.slice(0, i).trim()] = line.slice(i + 1).trim().replace(/^["']|["']$/g, "");
-  }
-  return { meta, body: m[2] ?? "" };
-}
-
 /** The one file splice lays in the person's own Claude folder: its `/login`, by its path from that folder. */
 export const SPLICE_LOGIN = "commands/login.md";
 
@@ -180,7 +168,7 @@ export const SPLICE_LOGIN = "commands/login.md";
  *  session on a trust dialog. Neither counts. Null when the session has none. */
 export function slash(x: Session, name: string): Skill | null {
   for (const file of [join(x.dir, "commands", `${name}.md`), join(x.dir, "skills", name, "SKILL.md")]) {
-    if (existsSync(file)) return read(file);
+    if (existsSync(file)) return readSkill(file);
   }
   return null;
 }

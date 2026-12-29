@@ -114,7 +114,7 @@ public class TranscriptReader(
     private val tail = TranscriptTail(opener, TranscriptTailAssembly(TranscriptLineParser(::parse), redaction))
     private val titles = TranscriptTitle(opener, TranscriptLineParser(::parse), redaction)
     private val back = TranscriptBackPage(opener, TranscriptLineParser(::parse), redaction)
-    private val seek = TranscriptSeek(opener)
+    private val seek = TranscriptSeek(opener, TranscriptLineParser(::parse))
 
     override fun last(sessionId: String, roots: List<Path>, cwd: String?): TranscriptMessage? =
         tailOf(sessionId, roots, cwd)?.message

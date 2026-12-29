@@ -12,15 +12,16 @@ import splice.upstream.sse.WireSink
 /** [round] with every typed write also put into [message]. */
 internal class AgentTyped(private val round: WireSink, private val message: MessageAssembly) : WireSink by round {
     override suspend fun openText(): WireBlockIndex = round.openText().also {
-        message.opened(it.value, block(TYPED_TEXT, mapOf(TYPED_TEXT to text(""))))
+        message.opened(it.value, block(TYPED_TEXT, mapOf(TYPED_TEXT to JsonPrimitive(""))))
     }
 
     override suspend fun openThinking(): WireBlockIndex = round.openThinking().also {
-        message.opened(it.value, block(TYPED_THINKING, mapOf(TYPED_THINKING to text(""), TYPED_SIGNATURE to text(""))))
+        val empty = JsonPrimitive("")
+        message.opened(it.value, block(TYPED_THINKING, mapOf(TYPED_THINKING to empty, TYPED_SIGNATURE to empty)))
     }
 
     override suspend fun openTool(id: String, name: String): WireBlockIndex = round.openTool(id, name).also {
-        val fields = mapOf("id" to text(id), "name" to text(name), "input" to JsonObject(emptyMap()))
+        val fields = mapOf("id" to JsonPrimitive(id), "name" to JsonPrimitive(name), "input" to JsonObject(emptyMap()))
         message.opened(it.value, block("tool_use", fields))
     }
 
@@ -28,22 +29,22 @@ internal class AgentTyped(private val round: WireSink, private val message: Mess
         round.openRawBlock(contentBlock)?.also { message.opened(it.value, contentBlock) }
 
     override suspend fun textDelta(index: WireBlockIndex, text: String) {
-        message.added(index.value, block("text_delta", mapOf(TYPED_TEXT to text(text))))
+        message.added(index.value, block("text_delta", mapOf(TYPED_TEXT to JsonPrimitive(text))))
         round.textDelta(index, text)
     }
 
     override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) {
-        message.added(index.value, block("thinking_delta", mapOf(TYPED_THINKING to text(thinking))))
+        message.added(index.value, block("thinking_delta", mapOf(TYPED_THINKING to JsonPrimitive(thinking))))
         round.thinkingDelta(index, thinking)
     }
 
     override suspend fun signatureDelta(index: WireBlockIndex, signature: String) {
-        message.added(index.value, block("signature_delta", mapOf(TYPED_SIGNATURE to text(signature))))
+        message.added(index.value, block("signature_delta", mapOf(TYPED_SIGNATURE to JsonPrimitive(signature))))
         round.signatureDelta(index, signature)
     }
 
     override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) {
-        message.added(index.value, block("input_json_delta", mapOf("partial_json" to text(partialJson))))
+        message.added(index.value, block("input_json_delta", mapOf("partial_json" to JsonPrimitive(partialJson))))
         round.inputJsonDelta(index, partialJson)
     }
 
@@ -53,12 +54,12 @@ internal class AgentTyped(private val round: WireSink, private val message: Mess
     }
 
     override suspend fun addTextBlock(text: String) {
-        if (text.isNotEmpty()) message.whole(block(TYPED_TEXT, mapOf(TYPED_TEXT to text(text))))
+        if (text.isNotEmpty()) message.whole(block(TYPED_TEXT, mapOf(TYPED_TEXT to JsonPrimitive(text))))
         round.addTextBlock(text)
     }
 
     override suspend fun addRedactedThinking(data: String) {
-        message.whole(block("redacted_thinking", mapOf("data" to text(data))))
+        message.whole(block("redacted_thinking", mapOf("data" to JsonPrimitive(data))))
         round.addRedactedThinking(data)
     }
 
@@ -72,10 +73,8 @@ internal class AgentTyped(private val round: WireSink, private val message: Mess
         round.discard()
     }
 
-    private fun text(value: String): JsonPrimitive = JsonPrimitive(value)
-
     private fun block(type: String, fields: Map<String, JsonElement>): JsonObject =
-        JsonObject(mapOf(TYPED_TYPE to text(type)) + fields)
+        JsonObject(mapOf(TYPED_TYPE to JsonPrimitive(type)) + fields)
 }
 
 private const val TYPED_TYPE = "type"

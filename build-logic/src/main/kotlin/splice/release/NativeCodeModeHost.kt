@@ -37,7 +37,7 @@ abstract class NativeCodeModeHost : DefaultTask() {
             check(manifest.isFile && payload.isFile) {
                 "Missing pinned native code-mode host for $platform; add its verified artifact before packaging"
             }
-            verify(manifest, payload)
+            verify(platform, manifest, payload)
             val target = output.resolve("splice/codemode/native/$platform")
             target.mkdirs()
             manifest.copyTo(target.resolve(manifest.name))
@@ -56,9 +56,12 @@ abstract class NativeCodeModeHost : DefaultTask() {
         source.resolve("LICENSE").copyTo(license)
     }
 
-    private fun verify(manifest: File, payload: File) {
+    private fun verify(platform: String, manifest: File, payload: File) {
         val metadata = Properties().apply { manifest.inputStream().use(::load) }
         check(metadata.getProperty("protocolVersion") == "1") { "Unsupported native host protocol" }
+        val target = metadata.getProperty("target")
+        val expected = IsolatePlatforms.targets.getValue(platform)
+        check(target == expected) { "The native host for $platform is built for $target, not $expected" }
         val digest = MessageDigest.getInstance("SHA-256")
         GZIPInputStream(payload.inputStream()).use { input ->
             DigestInputStream(input, digest).use { verified ->

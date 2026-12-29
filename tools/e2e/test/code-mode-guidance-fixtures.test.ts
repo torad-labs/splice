@@ -3,6 +3,7 @@
 // Python file in FILES is covered (an unlisted fixture fails closed), and keep the shlex.split
 // transcription in code-mode-guidance.ts aligned with CPython's words.
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FILES, GuidanceWorkspace } from "../src/commands/code-mode.ts";
@@ -13,9 +14,20 @@ const golden = JSON.parse(
   readFileSync(join(import.meta.dir, "fixtures/python-compat/guidance-defs-golden.json"), "utf8"),
 ) as typeof GUIDANCE_DEFS;
 
+/** The bytes CPython scanned for the golden facts. A changed source needs a new scan of it, not only a new digest here. */
+const SCANNED_SHA256 = {
+  "app/config.py": "5f4024932e7fe1c8f03a807d116af073a099c9285bac72fbe87e1a6ba6ef25fc",
+  "app/limits.py": "6606d35734116ae67b259fcd4eae5c836b9744c1e98b858c4a667bc74e14a688",
+  "app/service.py": "eb16dc9a48795795e8996629d746d25357a006e065cd57b7ac63f83d1edf549f",
+  "app/worker.py": "451371438982bf9d91bc3b7f1b10f65f2f26ba523769c51cf9bc00db11a11638",
+  "tests/test_limits.py": "369e7b1e8566a938bbcc92f63146fa1fda82fc029d5749774f39ca599cdd8a5d",
+};
+
 describe("code-mode guidance fixture scan", () => {
   test("every Python fixture in FILES has a scan entry and no extra entries exist", () => {
-    const pythonPaths = FILES.map(([path]) => path).filter((path) => path.endsWith(".py"));
+    const python = FILES.filter(([path]) => path.endsWith(".py"));
+    const pythonPaths = python.map(([path]) => path);
+    expect(Object.fromEntries(python.map(([path, source]) => [path, createHash("sha256").update(source).digest("hex")]))).toEqual(SCANNED_SHA256);
     expect(Object.keys(GUIDANCE_DEFS).sort()).toEqual([...pythonPaths].sort());
     for (const path of pythonPaths) expect(guidanceDefs(path)).toEqual(golden[path] as typeof golden[string]);
   });

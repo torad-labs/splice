@@ -82,6 +82,9 @@ function buildTopologyToml(profile: ProviderProfile, controlPort: number, headPo
   ].join("\n");
 }
 
+/** What the stand-in provider page shows to paste, and the only code the stand-in Claude Code takes. */
+const PASTE_CODE = "synthetic-paste-code#synthetic-state";
+
 function installStandInClaude(binDir: string, profile: ProviderProfile): void {
   const script = join(binDir, "claude");
   const page = `${profile.providerPage}?code=true&client_id=synthetic-client&response_type=code&state=synthetic-state`;
@@ -98,6 +101,7 @@ function installStandInClaude(binDir: string, profile: ProviderProfile): void {
       "IFS= read -r code || exit 1",
       'if [ "$MODE" = "refuse" ]; then echo "Login failed: synthetic provider refused authorization"; exit 1; fi',
       'if [ "$MODE" = "expire" ]; then echo "Login failed: authorization code expired"; exit 1; fi',
+      `if [ "$code" != "${PASTE_CODE}" ]; then echo "Login failed: not the code this page gave"; exit 1; fi`,
       'TOKEN=$(cat "$HOME/bin/claude-token")',
       'EMAIL=$(cat "$HOME/bin/claude-email")',
       'UUID=$(cat "$HOME/bin/claude-uuid")',
@@ -322,7 +326,7 @@ async function exercise(
       if (!code || code !== standIn.lastDeviceCode()?.userCode) return route.abort();
       body = `<p id="code">${code}</p>`;
     } else {
-      body = '<code id="paste-code">synthetic-paste-code#synthetic-state</code>';
+      body = `<code id="paste-code">${PASTE_CODE}</code>`;
     }
     await route.fulfill({ status: 200, contentType: "text/html", body });
   }
@@ -366,7 +370,8 @@ async function exercise(
         requireCheck(accounts.some(r => r.primary && r.credential_present === false),
           "primary sign out lost its empty slot");
       } else {
-        requireCheck(!accounts.some(r => !r.selector_key && r.label === removed.label),
+        // Claude Code's own place is listed under a selector even when empty, and may share a removed login's label.
+        requireCheck(!accounts.some(r => r.label === removed.label && r.selector_key === removed.selector_key),
           "removed login remained as a signed-out slot");
       }
     }
@@ -752,7 +757,7 @@ export async function signin(argv: readonly string[]): Promise<number> {
   }
 
   jarPath = journeyJar(jarPath);
-  const jarSha256 = createHash("sha256").update(readFileSync(jarPath)).digest("hex");
+  const jarSha256 = existsSync(jarPath) ? createHash("sha256").update(readFileSync(jarPath)).digest("hex") : null;
   async function check(kind: string): Promise<KindReport> {
     const profile = PROFILES[kind];
     if (!profile) {

@@ -63,8 +63,7 @@ public class ClientAuthProvider(
         }
     }
 
-    /** Nothing to refresh. Returning the same forward-mode marker keeps the transport's retry path
-     *  intact (it re-reads credentials and tries once more) without pretending a rotation happened. */
+    /** Nothing to refresh: the login is the caller's, so the answer is the same forward-mode marker. */
     override suspend fun refresh(): Credentials = Credentials.ClientForwarded
 
     /** A refused login here is the CALLER's credential being rejected upstream, never a stale splice token,

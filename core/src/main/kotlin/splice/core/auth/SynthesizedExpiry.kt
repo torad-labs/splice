@@ -3,9 +3,6 @@
 // mtime+4h; codex had the identical hole and kimi floored to 0 (a refresh per call). One helper so
 // a fourth provider cannot invent a fourth behaviour. The synthesized ceiling is only ever a floor
 // on STALENESS — it can force an extra refresh, never suppress one.
-// Named object since the 2026-08-16 style migration (HD-M8): both arguments are epoch millis, so
-// there is no receiver type. The TTL stays a top-level `const val` — the law's sanctioned home for
-// constants, and grok imports it directly.
 package splice.core.auth
 
 /** 4h: long enough that a healthy file never re-refreshes inside a session, short enough that a

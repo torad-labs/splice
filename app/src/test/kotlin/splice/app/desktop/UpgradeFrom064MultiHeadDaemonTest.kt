@@ -166,9 +166,11 @@ class UpgradeFrom064MultiHeadDaemonTest {
         return said
     }
 
-    /** The lines from the team's begin marker to its end marker. */
-    private fun block(text: String): List<String> = text.lines().let { lines ->
-        lines.subList(lines.indexOf(BEGIN_MARK), lines.indexOf(END_MARK) + 1)
+    /** The bytes from the team's begin marker through the line of its end marker, cut after each line feed, so a line
+     *  keeps whatever ends it. */
+    private fun block(text: String): List<String> {
+        val end = text.indexOf('\n', text.indexOf(END_MARK)) + 1
+        return text.substring(text.indexOf(BEGIN_MARK), end).split(Regex("(?<=\n)")).filter(String::isNotEmpty)
     }
 
     /** A line of the block a move takes to the provider. */

@@ -46,7 +46,6 @@ internal class McpToolResultFiles(
     }
 
     fun bytes(path: Path): ByteArray? {
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
         val attributes = when (val read = readAttributes(path, "basic:isRegularFile,size")) {
             is ReceiptAttributes.Found -> read.attributes
             is ReceiptAttributes.Absent -> return null
@@ -72,7 +71,6 @@ internal class McpToolResultFiles(
 
     /** Refusals invalidate an older receipt even when a caller's new byte limit is smaller than that file. */
     fun present(path: Path): Boolean {
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return false
         val attributes = when (val read = readAttributes(path, "basic:isRegularFile")) {
             is ReceiptAttributes.Found -> read.attributes
             is ReceiptAttributes.Absent -> return false
@@ -81,7 +79,7 @@ internal class McpToolResultFiles(
         return true
     }
 
-    /** The entry vanished between the existence check and the read: absence is the receipt's normal outcome. */
+    /** No entry is a receipt's normal absence; one that can't be inspected is a failure, never an absence. */
     private fun readAttributes(path: Path, names: String): ReceiptAttributes = try {
         ReceiptAttributes.Found(Files.readAttributes(path, names, LinkOption.NOFOLLOW_LINKS))
     } catch (failure: NoSuchFileException) {
@@ -93,7 +91,8 @@ internal class McpToolResultFiles(
         Files.setLastModifiedTime(path, FileTime.fromMillis(atMs))
     }
 
-    fun prune(nowMs: Long) {
+    /** Drops what the limits no longer allow, oldest first, and [incoming], the receipt just written, last. */
+    fun prune(nowMs: Long, incoming: Path? = null) {
         removeAbandonedWrites()
         val entries = Files.list(directory).use { listed ->
             listed.filter {
@@ -102,7 +101,8 @@ internal class McpToolResultFiles(
                 ) && Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS)
             }
                 .map { Entry(it, Files.getLastModifiedTime(it, LinkOption.NOFOLLOW_LINKS).toMillis(), Files.size(it)) }
-                .toList().sortedWith(compareBy(Entry::atMs, { it.path.fileName.toString() }))
+                .toList()
+                .sortedWith(compareBy({ it.path == incoming }, Entry::atMs, { it.path.fileName.toString() }))
         }
         val kept = entries.filter { entry ->
             val expired = nowMs - entry.atMs >= limits.maxAgeMs

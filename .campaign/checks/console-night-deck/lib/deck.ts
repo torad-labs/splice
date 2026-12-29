@@ -144,13 +144,13 @@ export interface Want {
   composer: boolean;
 }
 
-/** The page at 1440 and at 3840 (night), and once in day: no page error, the six tabs in order with [want.current]
+/** The page at 1440 and at 3840, in night and in day: no page error, the six tabs in order with [want.current]
  *  marked, the rails and composer [want] names and no others, nothing past the right edge, and the 3840 page drawn at
  *  the 1440 page's size (the nav as tall on both). Nov 21, 2026: this asked for the nav twice as tall at 3840, which
  *  is what the person on a 3840 px screen called gigantic; a wider window now shows more of the page, never a larger one. */
 export async function expectFrame(b: Browser, d: Daemon, file: string, want: Want): Promise<void> {
   const seen: Frame[] = [];
-  for (const [size, theme] of [[NARROW, "night"], [WIDE, "night"], [NARROW, "day"]] as const) {
+  for (const [size, theme] of [[NARROW, "night"], [WIDE, "night"], [NARROW, "day"], [WIDE, "day"]] as const) {
     const o = await open(b, d, file, size, theme);
     try {
       const f = await frame(o.page);
@@ -159,7 +159,7 @@ export async function expectFrame(b: Browser, d: Daemon, file: string, want: Wan
       expect(f.tabs.map((t) => t.href)).toEqual(SIX.map((s) => `${s.toLowerCase()}.html`));
       expect(f.tabs.filter((t) => t.current).map((t) => t.text)).toEqual(want.current ? [want.current] : []);
       expect({ railL: f.railL, railR: f.railR, composer: f.composer }).toEqual({ railL: want.railL, railR: want.railR, composer: want.composer });
-      expect(f.scrollW, `${file} overflows sideways at ${size.width}`).toBeLessThanOrEqual(f.innerW);
+      expect(f.scrollW, `${file} overflows sideways at ${size.width} (${theme})`).toBeLessThanOrEqual(f.innerW);
       expect(f.theme).toBe(theme);
       seen.push(f);
     } finally {

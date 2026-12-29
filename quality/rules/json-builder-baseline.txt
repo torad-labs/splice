@@ -61,7 +61,6 @@ integrations/storage/src/main/kotlin/splice/storage/mcp/McpUserRegistry.kt	1
 integrations/topology/src/main/kotlin/splice/topology/TopologyWriter.kt	1
 integrations/upstream/src/main/kotlin/splice/upstream/codemode/CodeModeProtocol.kt	1
 integrations/upstream/src/main/kotlin/splice/upstream/failure/ErrorMessage.kt	1
-integrations/upstream/src/main/kotlin/splice/upstream/failure/OpenAiErrorEnvelope.kt	1
 integrations/upstream/src/main/kotlin/splice/upstream/sse/SseDecode.kt	1
 modes/ccdsession/src/main/kotlin/splice/modes/ccdsession/CcdSessionCodec.kt	1
 modes/visual/src/main/kotlin/splice/modes/visual/VisualPages.kt	1

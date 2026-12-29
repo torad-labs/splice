@@ -1,34 +1,63 @@
 # Turn-scoped summary dedup rides on ONE SharedSummaryParts instance per turn: every continuation
-# round's translator must receive the SAME object (TurnMeta carries it; continuationRequest reuses
-# the meta). A second construction — or re-assigning it on a copy() — gives that round its own
-# private dedup state, which is the 2026-07-26 mirror duplication (89-102 duplicated summary
+# round's translator must receive the SAME object (TurnScope carries it; continuationRequest reuses
+# the turn's meta, and its scope with it). A second construction — or re-assigning it on a copy() — gives that
+# round its own private dedup state, which is the 2026-07-26 mirror duplication (89-102 duplicated summary
 # sections per claudex session) with every unit test still green.
 #
-# TurnMeta's default argument is the ONLY sanctioned construction site (Turn.kt), and it is a
+# The default argument of TurnScope.summaryParts is the ONLY sanctioned construction site (Turn.kt), and it is a
 # default precisely so no caller ever passes this argument. HeadServerFoldTest pins the runtime
-# behaviour end-to-end; this wall pins the shape that would break it.
+# behaviour end-to-end; this wall pins the shape that would break it. ConversationSummaryParts' bounded
+# construction (`SharedSummaryParts(maxParts, maxBytes)`) is the conversation-lifetime owner, not a turn's.
 id: kt-shared-summary-parts-single-source
 language: kotlin
 severity: error
-message: "SharedSummaryParts is constructed ONCE per turn (TurnMeta's default) — a second instance, or re-assigning it on a copy(), gives a round private dedup state and re-opens the 2026-07-26 mirror duplication."
+message: "SharedSummaryParts is constructed ONCE per turn (TurnScope's default) — a second instance, or re-assigning it on a copy(), gives a round private dedup state and re-opens the 2026-07-26 mirror duplication."
 files:
   - "**/src/main/**/*.kt"
   - "**/src/main/**/*.kts"
 rule:
   any:
-    # bare construction, except as the default of the `summaryParts` constructor parameter: TurnMeta's default is the
-    # one construction, exempt by that shape and not by the file that holds it
+    # bare construction, except as the default of TurnScope's own `summaryParts` constructor parameter: that is the
+    # one construction, exempt by its owner and its shape and not by the file that holds it
     - pattern: SharedSummaryParts()
       not:
         inside:
           kind: class_parameter
-          stopBy: end
           has:
             kind: simple_identifier
             regex: '^summaryParts$'
+          inside:
+            kind: primary_constructor
+            inside:
+              kind: class_declaration
+              has:
+                kind: type_identifier
+                regex: '^TurnScope$'
     # fully-qualified construction — a DIFFERENT node (navigation_expression) the bare
     # pattern cannot reach; this is the exact shape used to red-proof the wiring test.
     - pattern: $$$.SharedSummaryParts()
-    # re-assignment on a copy(): meta.copy(summaryParts = …) hands one round its own state
-    # without constructing anything. Named explicitly in the 2026-07-26 review.
+    # re-assignment on a copy(): scope.copy(summaryParts = …) hands one round its own state
+    # without constructing anything. A constructor parameter that happens to share the name is not a copy.
+    - kind: value_argument
+      has:
+        kind: simple_identifier
+        regex: '^summaryParts$'
+        precedes:
+          regex: '^=$'
+      inside:
+        kind: value_arguments
+        inside:
+          kind: call_suffix
+          inside:
+            kind: call_expression
+            any:
+              - has:
+                  kind: simple_identifier
+                  regex: '^copy$'
+              - has:
+                  kind: navigation_expression
+                  has:
+                    kind: navigation_suffix
+                    regex: '^\??\.copy$'
+    # and on a property that has become mutable
     - pattern: summaryParts = $ANY

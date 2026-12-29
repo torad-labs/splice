@@ -18,9 +18,6 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.CatalogWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -40,12 +37,6 @@ private const val MESSAGES_API_LIMIT = 32 * 1024 * 1024L
 
 // why: a walker died with the request at 8,350,828 bytes; one more 1440x900 screenshot crossed 8 MiB
 private const val PAST_THE_OLD_CAP = 9 * 1024 * 1024
-
-private class BodyLimitAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 /** A head on its DEFAULT policy admits what Claude Code itself admits. The 8 MiB default cut a
  *  screenshot-heavy session at a quarter of the Messages API's 32 MB, and Claude Code printed its own
@@ -75,7 +66,7 @@ class RequestBodyLimitTest {
                 name = ProviderName(key = "codex", label = "claudex"),
                 catalog = catalog,
                 pinnedModel = "gpt-5.6-sol",
-                auth = BodyLimitAuth(),
+                auth = SignedInAuth(),
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
                 watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
                 loginCommand = "claudex login",

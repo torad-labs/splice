@@ -89,52 +89,38 @@ step "topology written: the runtime row as setup writes it" write_runtime_topolo
 
 # ── 3. install and cold start, as a user would ─────────────────────────────────────────────────
 install_runtime() {
-  { [ -f "$CANDIDATE_JAR" ] && [ -f "$ARTIFACTS/splice-launch" ]; } || { echo "no artifacts in $ARTIFACTS"; return 1; }
-  local installer="$REPO/install.sh"
-  [ -f "$ARTIFACTS/install.sh" ] && installer="$ARTIFACTS/install.sh"
-  SPLICE_JAR="$CANDIDATE_JAR" SPLICE_SHIM="$ARTIFACTS/splice-launch" bash "$installer" </dev/null || return 1
-  [ -x "$HOME/.local/bin/claude-boreal" ] || { echo "claude-boreal wrapper not linked"; return 1; }
+  install_candidate claude-boreal || return 1
   # RuntimeHeadAdd plants a placeholder key the same way: the endpoint takes none.
-  printf '%s' "no-key" | splice key set BOREAL_API_KEY --stdin || return 1
-  splice version
+  printf '%s' "no-key" | splice key set BOREAL_API_KEY --stdin
 }
 step "install.sh from artifacts: claude-boreal linked" install_runtime
 
 runtime_cold_start() {
   splice restart </dev/null || return 1
-  wait_health 60 || return 1
-  ss -ltn | grep -E ":$RUNTIME_HEAD_PORT " || { echo "head port not listening"; return 1; }
+  wait_health 60 1 || return 1
+  listening "$CONTROL_PORT" "$RUNTIME_HEAD_PORT"
 }
 step "daemon cold start: the runtime head ready" runtime_cold_start
 
 # ── 4. the real client, print mode: no unrecognized_model line, the answer alone ────────────────
-boreal() { # output-format stdout-file stderr-file
+print_turn() { # output-format — its streams go to p-<format>.stdout and p-<format>.stderr
   DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-    timeout 120 claude-boreal -p "Say hello." --output-format "$1" </dev/null > "$2" 2> "$3"
-}
-text_turn() {
-  boreal text "$OUT/p-text.stdout" "$OUT/p-text.stderr"
+    timeout 120 claude-boreal -p "Say hello." --output-format "$1" </dev/null > "$OUT/p-$1.stdout" 2> "$OUT/p-$1.stderr"
   local rc=$?
-  echo "claude-boreal -p exit $rc"
+  echo "claude-boreal -p --output-format $1 exit $rc"
   [ $rc -eq 0 ]
 }
 # step runs its command in a subshell, so each turn's first log line is taken here, in the main shell.
 TEXT_FROM="$(wc -l < "$RUNTIME_LOG")"
-step "real Claude Code: claude-boreal -p answers" text_turn
+step "real Claude Code: claude-boreal -p answers" print_turn text
 step "print mode: no [claude-code:unrecognized_model] line" bun "$RUNTIME_TS" quiet "$OUT/p-text.stderr"
 step "print mode: stdout is the answer alone" bun "$RUNTIME_TS" answer "$OUT/p-text.stdout"
 step "the runtime got its own model id and nothing it refuses, answered 200" \
   bun "$RUNTIME_TS" served "$RUNTIME_LOG" "$RUNTIME_MODEL" "$TEXT_FROM"
 
 # ── 5. the client compacts at the runtime's own window: its window for the row and the counts ──────
-json_turn() {
-  boreal json "$OUT/p-json.stdout" "$OUT/p-json.stderr"
-  local rc=$?
-  echo "claude-boreal -p --output-format json exit $rc"
-  [ $rc -eq 0 ]
-}
 JSON_FROM="$(wc -l < "$RUNTIME_LOG")"
-step "real Claude Code: claude-boreal -p --output-format json answers" json_turn
+step "real Claude Code: claude-boreal -p --output-format json answers" print_turn json
 step "the client compacts at the runtime's own window, $RUNTIME_SERVED, through its window and the scaled counts" \
   bun "$RUNTIME_TS" window "$OUT/p-json.stdout" "$RUNTIME_SERVED" "$RUNTIME_LOG" "$JSON_FROM"
 

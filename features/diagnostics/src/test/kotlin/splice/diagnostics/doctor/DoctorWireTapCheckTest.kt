@@ -46,27 +46,9 @@ class DoctorWireTapCheckTest {
         .configurationChecks(DoctorTopology.Parsed(TopologyLoader.parse(toml)), Paths.get("/tmp/splice.toml"))
         .filter { it.name.startsWith("wire-tap:") }
 
-    private fun head(key: String, wireTap: String?, port: Int = 3901, provider: Boolean = true): String = buildString {
-        if (provider) {
-            append(
-                """
-                [providers.cloud]
-                dialect = "openai-chat"
-                base_url = "https://openrouter.ai/api/v1"
-                auth = { kind = "api-key", env = "K" }
-                [[providers.cloud.models]]
-                id = "m1"
-                context_window = 8192
-
-                """.trimIndent() + "\n",
-            )
-        }
-        append("[heads.$key]\n")
-        append("provider = \"cloud\"\n")
-        append("port = $port\n")
-        append("discovery_prefix = \"claude-$key--\"\n")
-        append("pinned_model = \"m1\"\n")
+    private fun head(key: String, wireTap: String?): String = buildString {
+        append(CloudToml.provider)
+        append(CloudToml.head(key))
         if (wireTap != null) append("[heads.$key.overrides]\nwireTap = $wireTap\n")
-        append("\n")
     }
 }

@@ -402,8 +402,9 @@ test("a read that changes nothing leaves an open glass as the person has it, wit
     await expect.poll(reads, { timeout: 20_000 }).toBeGreaterThanOrEqual(before + 2);
     await expect(glass(page).locator(".hd[data-kept]")).toHaveCount(1);
     await expect(menu.locator("button[role=menuitem]", { hasText: "Home login" })).toBeVisible();
+    const written = sent("PUT", "/api/teams/t1").length;
     await menu.locator("button", { hasText: "Home login" }).click();
-    await expect.poll(() => sent("PUT", "/api/teams/t1").map((b) => (b as { slots: { id: string; account?: string }[] }).slots.find((x) => x.id === "builder")?.account).pop()).toBe("home");
+    await expect.poll(() => sent("PUT", "/api/teams/t1").slice(written).map((b) => (b as { slots: { id: string; account?: string }[] }).slots.find((x) => x.id === "builder")?.account)).toEqual(["home"]);
   } finally {
     await page.close();
   }
@@ -762,16 +763,15 @@ test("long session/worktree names and subtitles stay clipped inside Suggested te
         }
       }
       // Check loose-session chips inside .tm-more also stay clipped inside their card
-      const looseCard = document.querySelector('[data-open="loose"]');
-      const looseRect = looseCard?.getBoundingClientRect();
-      const looseChipOverflow = looseCard && looseRect
-        ? Math.max(0, ...[...looseCard.querySelectorAll(".chips > span")].map((el) => el.getBoundingClientRect().right - looseRect.right))
-        : 0;
+      const looseCard = document.querySelector('[data-open="loose"]')!;
+      const looseRect = looseCard.getBoundingClientRect();
+      const looseChipOverflow = Math.max(...[...looseCard.querySelectorAll(".chips > span")].map((el) => el.getBoundingClientRect().right - looseRect.right));
       return { pageOverflow, cardOverflows, overlaps, looseChipOverflow: Math.round(looseChipOverflow * 10) / 10 };
     });
 
     for (const width of [1440, 1920, 3600]) {
       await page.setViewportSize({ width, height: 1080 });
+      await expect(page.locator('[data-open="loose"] .chips > span:visible')).toHaveCount(6);
       const res = await checkLayout();
       bunExpect(res.pageOverflow).toBeLessThanOrEqual(1);
       bunExpect(res.overlaps).toBe(0);

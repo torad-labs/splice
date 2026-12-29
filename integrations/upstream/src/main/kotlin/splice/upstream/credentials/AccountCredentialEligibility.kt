@@ -73,11 +73,16 @@ internal class AccountCredentialEligibility(
 
     /** The provider refused this login: held from later turns, and with [block], until its owner acts. */
     fun reject(lease: Lease, block: AccountBlock? = null) {
-        scheduleFailure(lease, block)
+        while (true) {
+            val current = reconcile()
+            if (current.generation != lease.generation) return
+            val updated = current.failed(lease, block, evidence)
+            if (state.compareAndSet(current, updated)) return
+        }
     }
 
     fun missing(lease: Lease) {
-        if (evidence.tracksIdentity) scheduleFailure(lease) else markLegacyMissing(lease)
+        if (evidence.tracksIdentity) reject(lease) else markLegacyMissing(lease)
     }
 
     fun release(lease: Lease) {
@@ -143,15 +148,6 @@ internal class AccountCredentialEligibility(
             val current = reconcile()
             val updated = current.adopted(saved, evidence, at)
             if (updated == current) return
-            if (state.compareAndSet(current, updated)) return
-        }
-    }
-
-    private fun scheduleFailure(lease: Lease, block: AccountBlock? = null) {
-        while (true) {
-            val current = reconcile()
-            if (current.generation != lease.generation) return
-            val updated = current.failed(lease, block, evidence)
             if (state.compareAndSet(current, updated)) return
         }
     }

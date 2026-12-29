@@ -17,19 +17,23 @@ import { dirname, join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { waitForDaemonHealth } from "../../e2e/src/lib/private-daemon.ts";
 import { freePort } from "../../lib/testing/ports.ts";
-import { assertSafeSandboxRoot } from "./paths.ts";
+import { assertContained, assertSafeSandboxRoot } from "./paths.ts";
 
 export const DESKTOP_BIN = "/usr/lib/claude-desktop/claude-desktop";
 export const REPO_ROOT = resolve(dirname(import.meta.path), "..", "..", "..");
 
+/** Each pid is kept with when its process began (startOf): the system gives an ended one's number to another. */
 export interface SandboxState {
   root: string;
   display: string;
   displayPid: number;
+  displayStart: string | undefined;
   controlPort: number;
   headPort: number;
   daemonPid: number;
+  daemonStart: string | undefined;
   desktopPid: number | null;
+  desktopStart: string | undefined;
   jar: string;
   watch: boolean;
 }
@@ -49,6 +53,13 @@ export function readState(root: string): SandboxState {
 export function writeState(state: SandboxState): void {
   writeFileSync(stateFile(state.root), JSON.stringify(state, null, 2) + "\n", "utf8");
 }
+
+/** The folders a start makes in the root, and what is written in them by name. */
+const FOLDERS = ["home", "home/.claude", "config", "data", "cache", "runtime", "splice-home", "splice-state", "splice-config", "logs"];
+const WRITTEN = [
+  ...FOLDERS, "config/Claude", "config/Claude-3p", "splice-config/splice.toml", "sandbox.json",
+  "logs/display.log", "logs/daemon.log", "logs/desktop.log",
+];
 
 /** The jar :app:shadowJar writes (`archiveFileName` in app/build.gradle.kts). */
 const BUILD_JAR = "app-all.jar";
@@ -148,6 +159,24 @@ function alive(pid: number | null | undefined): boolean {
     if (isErrno(err, "EPERM")) return true;
     throw err;
   }
+}
+
+/** When a process began, in clock ticks since boot; undefined once it is gone. */
+export function startOf(pid: number): string | undefined {
+  let stat: string;
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "ESRCH")) return undefined;
+    throw err;
+  }
+  // The 22nd field. The second, the program's name, can hold spaces and brackets of its own.
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+}
+
+/** Stops a process of the state file, unless it has ended and its number is another's now. */
+export function stopRecorded(pid: number | null, start: string | undefined): void {
+  if (pid !== null && startOf(pid) === start) stopProcess(pid);
 }
 
 export function stopProcess(pid: number | null | undefined): void {
@@ -325,8 +354,9 @@ export async function startSandbox(opts: {
   upstreamUrl?: string;
 }): Promise<SandboxState> {
   const safeRoot = assertSafeSandboxRoot(opts.root);
+  assertContained(safeRoot, WRITTEN);
   const jar = resolveJar();
-  for (const sub of ["home", "home/.claude", "config", "data", "cache", "runtime", "splice-home", "splice-state", "splice-config", "logs"]) {
+  for (const sub of FOLDERS) {
     mkdirSync(join(safeRoot, sub), { recursive: true, mode: 0o700 });
   }
   const controlPort = await freePort();
@@ -340,14 +370,18 @@ export async function startSandbox(opts: {
     const daemonPid = await startDaemon(safeRoot, jar, controlPort, headPort, opts.upstreamUrl);
     started.push(daemonPid);
     const desktopPid = opts.launchApp === false ? null : launchDesktop(safeRoot, disp.display);
+    if (desktopPid !== null) started.push(desktopPid);
     const state: SandboxState = {
       root: safeRoot,
       display: disp.display,
       displayPid: disp.pid,
+      displayStart: startOf(disp.pid),
       controlPort,
       headPort,
       daemonPid,
+      daemonStart: startOf(daemonPid),
       desktopPid,
+      desktopStart: desktopPid === null ? undefined : startOf(desktopPid),
       jar,
       watch: Boolean(opts.watch),
     };
@@ -388,9 +422,11 @@ export function stopSandbox(root: string, removeRoot = false): void {
   const file = stateFile(root);
   if (existsSync(file)) {
     const state = readState(root);
-    stopProcess(state.desktopPid);
-    stopProcess(state.daemonPid);
-    stopProcess(state.displayPid);
+    stopRecorded(state.desktopPid, state.desktopStart);
+    stopRecorded(state.daemonPid, state.daemonStart);
+    stopRecorded(state.displayPid, state.displayStart);
+    // They are gone, so the record of them goes too.
+    rmSync(file);
   }
   if (removeRoot && existsSync(root)) {
     rmSync(root, { recursive: true, force: true });

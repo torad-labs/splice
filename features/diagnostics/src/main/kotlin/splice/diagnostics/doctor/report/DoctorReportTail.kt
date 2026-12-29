@@ -26,12 +26,13 @@ internal class DoctorReportTail(
 ) {
     private val payloads = DoctorLogPayloads()
 
-    fun logs(): LogTail {
+    /** The lines, naming heads and providers as [names] does everywhere else in the report. */
+    fun logs(names: SafeNames): LogTail {
         val read = files.tails(statePaths.logsDir.resolve("daemon.log"), LOG_TAIL_BYTES)
         return LogTail(
             lines = buildJsonArray {
                 read.generations.flatMap(payloads::mask).takeLast(LOG_TAIL_LINES)
-                    .forEach { add(JsonPrimitive(redaction.text(it))) }
+                    .forEach { add(JsonPrimitive(redaction.text(names.scrub(it)))) }
             },
             error = read.error,
         )

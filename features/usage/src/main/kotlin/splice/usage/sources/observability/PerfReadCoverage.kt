@@ -78,9 +78,11 @@ internal class PerfReadCoverage(private val from: Long, private val until: Long,
             fromMs = from.takeIf { bounded },
             untilMs = until.takeIf { bounded },
         )
-        issueBytes += PerfHistorySize.issue(spanned) - PerfHistorySize.issue(kept)
+        issueBytes -= PerfHistorySize.issue(kept)
         val wide = PerfReadIssueKey(spanned.code, spanned.source, null, spanned.fromMs, spanned.untilMs)
-        issues[wide] = issues[wide]?.let { it.copy(count = maxOf(it.count, spanned.count)) } ?: spanned
+        val present = issues[wide]
+        if (present == null) issueBytes += PerfHistorySize.issue(spanned)
+        issues[wide] = present?.copy(count = maxOf(present.count, spanned.count)) ?: spanned
     }
 }
 

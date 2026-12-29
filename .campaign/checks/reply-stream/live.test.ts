@@ -5,61 +5,31 @@
 // from a head on another dialect streams the same way.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { type Door, slottedHead, turnOn } from "../desktop/lib/desktop.ts";
-import { Splice, freePort } from "../server/lib/harness.ts";
-import { Upstream } from "../server/lib/upstream.ts";
-import { ClientTurn, Follower, SlowAnthropic, anthropicKeyHead, received } from "./lib/live.ts";
+import { ANT, ASTRA, TwoHeads } from "./lib/heads.ts";
+import { ClientTurn, received } from "./lib/live.ts";
 
 setDefaultTimeout(180_000);
 
-const ASTRA = "claude-astra--astra-large";
-const ANT = "claude-ant--claude-opus-5-5";
-
-let astra: Upstream;
-let ant: SlowAnthropic;
-let s: Splice;
-let d: Door;
-const followers: Follower[] = [];
-
-beforeAll(async () => {
-  astra = new Upstream("astra", "astra-large", { words: 12, gapMs: 60 }).start();
-  ant = new SlowAnthropic("ant", { gapMs: 60, thoughts: 6, words: 12 }).start();
-  s = await Splice.boot(
-    slottedHead({ key: "astra", command: "claude-astra", port: await freePort(), url: astra.url, big: "astra-large", small: "astra-small" }) +
-      anthropicKeyHead({ key: "ant", command: "claude-ant", port: await freePort(), url: ant.url, model: "claude-opus-5-5" }),
-  );
-  d = turnOn(s, "--model", ASTRA);
-}, 900_000);
-
-afterAll(async () => {
-  for (const f of followers) f.close();
-  await s?.dispose();
-  astra?.stop();
-  ant?.stop();
-});
-
-async function follow(session: string, key?: string | null): Promise<Follower> {
-  const f = await Follower.open(s, session, key);
-  followers.push(f);
-  return f;
-}
+const heads = new TwoHeads({ gapMs: 60, thoughts: 6, words: 12 }, { words: 12, gapMs: 60 });
+beforeAll(() => heads.boot(), 900_000);
+afterAll(() => heads.dispose());
 
 const nonEmpty = <T extends { text: string; thinking: string; tool?: unknown }>(bs: T[]) => bs.filter((b) => b.text || b.thinking || b.tool);
 
 describe("live-feed", () => {
   test("the route opens only with the management key", async () => {
-    const none = await follow(crypto.randomUUID(), null);
+    const none = await heads.follow(crypto.randomUUID(), null);
     expect(none.status).toBe(401);
-    const wrong = await follow(crypto.randomUUID(), "not-the-key");
+    const wrong = await heads.follow(crypto.randomUUID(), "not-the-key");
     expect(wrong.status).toBe(401);
-    const ok = await follow(crypto.randomUUID());
+    const ok = await heads.follow(crypto.randomUUID());
     expect(ok.status).toBe(200);
     expect(ok.contentType).toContain("text/event-stream");
   });
 
   test("a session splice has not seen is no error: hello names no turn and the stream stays open", async () => {
     const session = crypto.randomUUID();
-    const f = await follow(session);
+    const f = await heads.follow(session);
     expect(f.status).toBe(200);
     expect(await f.hello()).toEqual({ session, live: [] });
     expect(f.events[0]!.event).toBe("hello");
@@ -69,10 +39,10 @@ describe("live-feed", () => {
 
   test("a follower sees the turn, its thinking and text in order, the tool start and the end, as the client got them", async () => {
     const session = crypto.randomUUID();
-    const f = await follow(session);
+    const f = await heads.follow(session);
     expect(await f.hello()).toEqual({ session, live: [] });
     const t0 = Date.now();
-    const t = ClientTurn.send(d.url, d.key, { model: ANT, session, thinking: true, tools: true });
+    const t = ClientTurn.send(heads.d.url, heads.d.key, { model: ANT, session, thinking: true, tools: true });
     await t.done;
     expect(t.status).toBe(200);
     const message = t.message()!;
@@ -109,12 +79,12 @@ describe("live-feed", () => {
 
     // what the follower was sent, put together, is what the client received, block by block and in the same order
     const got = received(t);
-    expect(got.some((b) => b.text === ant.text())).toBe(true);
+    expect(got.some((b) => b.text === heads.ant.text())).toBe(true);
     expect(got.some((b) => b.tool?.name === "Read")).toBe(true);
     expect(nonEmpty(f.blocks(id))).toEqual(got);
 
     // the follower was sent no key, no header, no signature and no tool input
-    for (const secret of [s.mgmtKey(), d.key, "mock-upstream-key", ant.signature, ant.toolMarker, "x-claude-code-session-id", "anthropic-version", "authorization"]) {
+    for (const secret of [heads.s.mgmtKey(), heads.d.key, "mock-upstream-key", heads.ant.signature, heads.ant.toolMarker, "x-claude-code-session-id", "anthropic-version", "authorization"]) {
       expect(f.raw).not.toContain(secret);
     }
 
@@ -126,14 +96,14 @@ describe("live-feed", () => {
   test("the next turn comes on the same stream with an id of its own, and another session's turns never show", async () => {
     const session = crypto.randomUUID();
     const other = crypto.randomUUID();
-    const f = await follow(session);
+    const f = await heads.follow(session);
     await f.hello();
-    const first = ClientTurn.send(d.url, d.key, { model: ANT, session, content: "first" });
-    const elsewhere = ClientTurn.send(d.url, d.key, { model: ANT, session: other, content: "another session" });
+    const first = ClientTurn.send(heads.d.url, heads.d.key, { model: ANT, session, content: "first" });
+    const elsewhere = ClientTurn.send(heads.d.url, heads.d.key, { model: ANT, session: other, content: "another session" });
     await Promise.all([first.done, elsewhere.done]);
     const a = await f.turnOf(first.message()!);
     await f.endOf(String(a.turn));
-    const second = ClientTurn.send(d.url, d.key, { model: ANT, session, content: "second" });
+    const second = ClientTurn.send(heads.d.url, heads.d.key, { model: ANT, session, content: "second" });
     await second.done;
     const b = await f.turnOf(second.message()!);
     await f.endOf(String(b.turn));
@@ -148,11 +118,11 @@ describe("live-feed", () => {
   test("a subagent's turn carries its agent id", async () => {
     const session = crypto.randomUUID();
     const agent = `agent-${crypto.randomUUID().slice(0, 8)}`;
-    const f = await follow(session);
+    const f = await heads.follow(session);
     await f.hello();
-    const main = ClientTurn.send(d.url, d.key, { model: ANT, session, content: "main thread" });
+    const main = ClientTurn.send(heads.d.url, heads.d.key, { model: ANT, session, content: "main thread" });
     await main.done;
-    const sub = ClientTurn.send(d.url, d.key, { model: ANT, session, agent, content: "subagent work" });
+    const sub = ClientTurn.send(heads.d.url, heads.d.key, { model: ANT, session, agent, content: "subagent work" });
     await sub.done;
     expect((await f.turnOf(main.message()!)).agent).toBeNull();
     expect((await f.turnOf(sub.message()!)).agent).toBe(agent);
@@ -160,9 +130,9 @@ describe("live-feed", () => {
 
   test("a reply from a head on another dialect streams the same way", async () => {
     const session = crypto.randomUUID();
-    const f = await follow(session);
+    const f = await heads.follow(session);
     await f.hello();
-    const t = ClientTurn.send(d.url, d.key, { model: ASTRA, session, content: "hello there" });
+    const t = ClientTurn.send(heads.d.url, heads.d.key, { model: ASTRA, session, content: "hello there" });
     await t.done;
     expect(t.status).toBe(200);
     const turn = await f.turnOf(t.message()!);
@@ -171,12 +141,12 @@ describe("live-feed", () => {
     const end = await f.endOf(id);
     expect(end).toEqual({ turn: id, stop_reason: t.stopReason(), error: null });
     const got = received(t);
-    expect(got.map((b) => b.text).join("")).toContain(astra.reply());
+    expect(got.map((b) => b.text).join("")).toContain(heads.astra.reply());
     expect(nonEmpty(f.blocks(id))).toEqual(got);
   });
 
   test("a quiet stream sends a ping comment every 15 s", async () => {
-    const f = await follow(crypto.randomUUID());
+    const f = await heads.follow(crypto.randomUUID());
     await f.hello();
     await f.until("a ping", (me) => me.comments.includes("ping"), 20_000);
     expect(f.ended).toBe(false);

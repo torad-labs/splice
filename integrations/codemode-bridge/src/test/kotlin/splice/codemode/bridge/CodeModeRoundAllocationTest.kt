@@ -19,10 +19,8 @@ import splice.core.perf.InputDigest
 import splice.core.util.JsonWire
 import splice.upstream.InterceptedRoundPost
 import splice.upstream.RoundBody
-import splice.upstream.RoundBodyInterceptor
 import splice.upstream.RoundBodyPost
 import splice.upstream.RoundResult
-import splice.upstream.codemode.CodeModeStep
 import splice.upstream.sse.WireSink
 import java.lang.management.ManagementFactory
 
@@ -145,10 +143,7 @@ internal class CodeModeRoundAllocationTest : CodeModeBridgeTestSupport() {
     /** A completed script's record replaces its client callbacks in the request that follows it. */
     @Test
     fun `a whole round whose history a completed record rewrites`(reporter: TestReporter) = runTest {
-        val script = ArrayDeque(
-            listOf(CodeModeStep.Calls(listOf(call("first", "Read"))), CodeModeStep.Completed("first")),
-        )
-        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(script))))
+        val manager = oneReadBridge()
         try {
             val next = completeOneScript(manager)
             val wire = CodexCodeModeWire(Json, log = {})
@@ -207,10 +202,6 @@ internal class CodeModeRoundAllocationTest : CodeModeBridgeTestSupport() {
         assertEquals(expected, digests.toList(), "each iterator owns its digest and encoder")
         assertEquals(emptyList<String>(), InputDigest.hexItems(emptyList()).toList())
     }
-
-    /** The bridge's interceptor through the entry the head uses for a round it holds as a tree. */
-    private fun treeEntry(manager: CodexCodeModeBridge): RoundBodyInterceptor =
-        manager.interceptor(turn(), disableParallel = false) as RoundBodyInterceptor
 
     /** Runs one script to completion, and returns the request that follows it. */
     private suspend fun completeOneScript(manager: CodexCodeModeBridge): String {

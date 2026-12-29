@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.memory.HeapReservations
 import splice.core.util.WallClock
 import splice.storage.ActivityDays
 import splice.storage.DayFiles
@@ -50,11 +49,13 @@ class MessageEdgeStoreCacheTest {
         val path = dir.resolve("edges-2026-09-18.jsonl")
         assertTrue(AsyncFileIo.drain())
         Files.writeString(path, row("a").trimEnd())
-        assertEquals(listOf("a"), store.edges().map { it.id })
-        assertEquals(store.edges(), store.edges())
+        val first = store.edges()
+        assertEquals(listOf(MessageEdge("sender", "recipient", CACHE_DAY, "a")), first)
+        assertEquals(first, store.edges())
+        assertEquals(first, store.edges())
         assertEquals(1, codec.parses)
         Files.writeString(path, "\n", APPEND)
-        assertEquals(listOf("a"), store.edges().map { it.id })
+        assertEquals(first, store.edges())
         assertEquals(1, codec.parses)
         Files.writeString(path, "{", APPEND)
         assertEquals(listOf("a"), store.edges().map { it.id })
@@ -123,16 +124,12 @@ class MessageEdgeStoreCacheTest {
     private fun store(
         codec: CountingCodec,
         clock: WallClock = WallClock { CACHE_DAY },
-        heap: HeapReservations? = null,
-        maxBytes: Long = EDGE_CACHE_BYTES,
     ): MessageEdgeStore = MessageEdgeStore(
         ActivityDays(dir, EDGES_PREFIX, 2, clock),
         DayFiles(dir, EDGES_PREFIX),
         RetentionDays { 2 },
         EdgesStored { true },
         codec,
-        heap,
-        maxBytes,
     )
 
     private class CountingCodec : MessageEdgeDecode {

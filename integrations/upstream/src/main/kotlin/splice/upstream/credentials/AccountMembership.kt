@@ -9,7 +9,6 @@ internal class AccountMembership(accounts: List<PoolAccount>) {
     val primary: PoolAccount = this.accounts.single(PoolAccount::primary)
 
     init {
-        require(this.accounts.isNotEmpty()) { "account pool must not be empty" }
         require(byLabel.size == this.accounts.size) { "account labels must be unique" }
     }
 }

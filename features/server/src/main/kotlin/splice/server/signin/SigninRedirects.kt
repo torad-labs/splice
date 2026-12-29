@@ -24,9 +24,9 @@ internal object SigninRedirects {
         if (text.length > RETURN_PATH_LIMIT || !local) return null
         val uri = parse(text)?.takeUnless { it.isAbsolute || it.rawAuthority != null } ?: return null
         val path = uri.path
-        return uri.toASCIIString().takeUnless {
-            path.startsWith("//") || path.any { char -> char == '\\' || char.isISOControl() }
-        }
+        val unsafe = path.startsWith("//") || path.any { char -> char == '\\' || char.isISOControl() }
+        // The length is taken again here: percent-encoding makes a character outside ASCII several times as long.
+        return uri.toASCIIString().takeUnless { unsafe || it.length > RETURN_PATH_LIMIT }
     }
 
     private fun parse(text: String): URI? = try {
@@ -37,6 +37,6 @@ internal object SigninRedirects {
     }
 }
 
-// why: a dashboard path rides in the provider's redirect and in a signed cookie; 1 KiB holds any real deep link and
-// keeps both well under the 4 KiB a browser keeps for one cookie.
+// why: a dashboard path rides in the provider's redirect and in a signed cookie; 1 KiB, as the cookie carries it,
+// holds any real deep link and keeps both well under the 4 KiB a browser keeps for one cookie.
 private const val RETURN_PATH_LIMIT = 1_024

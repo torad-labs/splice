@@ -33,7 +33,6 @@ import splice.core.util.ERR_SNIPPET
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The WebSocket upstream: every conversation's sockets, with no cap, plus the one operation the head
@@ -64,9 +63,13 @@ public class WsUpstream(
 
     private val logKeys = WsLogKeys()
     private val pool = WsConnectionPool(log, logKeys, connector, maxSocketAgeMs, idleCloseMs, clock)
-    private val opener = WsRoundOpener(log, firstEventTimeoutMs, pool, sendTimeoutMs)
+    private val opener = WsRoundOpener(log, firstEventTimeoutMs, sendTimeoutMs)
     private val stream = WsRoundStream(log, pool)
-    private val sweeping = AtomicBoolean(false)
+
+    /** The background sweep, held while a socket is open. A stopped head's transport opens no more, so once its last
+     *  socket is closed nothing scheduled keeps the transport alive. */
+    private var sweeping: AutoCloseable? = null
+    private val sweepLock = Any()
 
     /** Where the background sweep is scheduled. A test in this module sets one that keeps the task, before the first
      *  round, so it can run the sweep after moving its clock. */
@@ -101,9 +104,8 @@ public class WsUpstream(
         session: String? = null,
         frameFor: RoundFrame,
     ): Flow<JsonObject>? {
-        // Started by the first round, the first moment a socket can exist to sweep.
-        if (sweeping.compareAndSet(false, true)) sweeps.every(SWEEP_PERIOD_MS, ::sweepOnce)
         val conn = pool.acquire(key, session, handshake.headers, handshake.wssUrl) ?: return null
+        keepSweeping()
         // Between winning the busy flag and handing back a flow there are two suspension points,
         // and a cancellation at either one used to propagate BEFORE any flow existed — so
         // onCompletion never ran, the busy flag stayed set, and every later round for this key lost
@@ -118,10 +120,18 @@ public class WsUpstream(
                 pool.release(key, conn)
                 return null
             }
-            val first = if (opener.sendFrame(conn, key, frame)) opener.awaitFirstEvent(conn, key) else null
+            val first = if (opener.sendFrame(conn, frame)) opener.awaitFirstEvent(conn) else null
             first?.let { stream.roundFlow(conn, key, it, isTerminal) }?.also { handedOff = true }
         } finally {
             if (!handedOff) pool.failRound(conn, key)
+        }
+    }
+
+    /** After the socket joined the pool: a sweep that just found the pool empty has either seen this socket or already
+     *  let its schedule go, and this starts the next one. */
+    private fun keepSweeping() {
+        synchronized(sweepLock) {
+            if (sweeping == null) sweeping = sweeps.every(SWEEP_PERIOD_MS, ::sweepOnce)
         }
     }
 
@@ -130,6 +140,12 @@ public class WsUpstream(
         Cancellables.runCatchingBestEffort(pool::sweep).onFailure {
             val why = "${it::class.simpleName}: ${it.message?.take(ERR_SNIPPET)}"
             log("[ws] warning: the idle sweep failed ($why); it runs again\n")
+        }
+        synchronized(sweepLock) {
+            if (pool.openCount() == 0) {
+                sweeping?.close()
+                sweeping = null
+            }
         }
     }
 }

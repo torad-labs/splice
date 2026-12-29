@@ -58,8 +58,9 @@ internal object SchemaText {
         is JsonPrimitive -> if (value.isString) bytes(value.content) * ESCAPE_WIDTH + 2 else value.content.length
     }
 
+    /** RFC 6901 writes an array index in ASCII digits alone; `toIntOrNull` takes a sign and other digits too. */
     private fun arrayIndex(token: String): Int? =
-        token.takeUnless { it.startsWith("+") || (it.startsWith("0") && it.length != 1) }?.toIntOrNull()
+        token.takeIf { it.all { char -> char in '0'..'9' } && (it == "0" || !it.startsWith("0")) }?.toIntOrNull()
 
     private fun percentDecode(fragment: String): String? {
         val source = fragment.toByteArray(Charsets.UTF_8)

@@ -39,7 +39,7 @@ export function page(rows: Receipt[], spliceTurns: number, disconnects = { exa: 
   <p>Unexpected MCP disconnects since tracking began &nbsp; Exa <strong>${number(disconnects.exa)}</strong> &nbsp; Eli Brain <strong>${number(disconnects.brain)}</strong></p>
   <div><table><thead><tr>${["Local time","Route / origin","Gap","Fresh","Read","Output","Warm drop","Event","Process log","Execution","Prompt changes"].map(x=>"<th>"+x+"</th>").join("")}</tr></thead>
   <tbody>${rows.map(row => `<tr><td>${new Date(row.at*1000).toLocaleString("en-US",{hour12:false})}</td>
-  <td>${escape(row.transport + " / " + (row.origin ?? "unknown"))}</td><td>${!row.snapshot?.inputOnly || row.gap == null ? "—" : number(row.gap)+"s"}</td>
+  <td>${escape(row.transport + " / " + (row.origin ?? "unknown"))}</td><td>${row.gap == null ? "—" : number(row.gap)+"s"}</td>
   <td>${number(row.fresh)}</td><td class="${row.cached===0?"zero":""}">${number(row.cached)}</td>
   <td>${number(row.output)}</td><td class="zero">${escape(row.drop ?? "—")}</td>
   <td>${escape(row.events?.join(" + ") || row.trigger)}</td><td>${escape(row.ownerBoundary ?? "unknown")}</td>

@@ -13,8 +13,12 @@ declare module 'claude-code' {
   type AgentEvent = { agentId?: string }
   type Engine = {
     session: { info(): Promise<SessionInfo> }
-    prompt: { submit(options: { text: string; asUser: boolean; wait: false }): Promise<unknown> }
+    prompt: { submit(options: { text: string; asUser?: true; wait: false }): Promise<unknown> }
+    mcp: {
+      call(server: string, tool: string, args: Record<string, unknown>): Promise<{ isError: boolean }>
+    }
     tool: {
+      list(): Promise<Array<{ name: string }>>
       register(spec: {
         name: string
         description: string
@@ -36,7 +40,7 @@ declare module 'claude-code' {
         init?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number },
       ): Promise<{ status: number; ok: boolean; text: string }>
     }
-    clock: { sleep(ms: number): Promise<unknown> }
+    clock: { sleep(ms: number): Promise<unknown>; after(ms: number, fn: () => void): unknown }
     ui: {
       resolve(e: ToolRow): { Box: Element; Text: Element; Code: Element }
       invalidate(event: 'ui.render'): unknown

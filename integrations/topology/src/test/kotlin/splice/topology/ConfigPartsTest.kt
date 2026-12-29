@@ -5,7 +5,9 @@ package splice.topology
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import splice.core.topology.GatewayMove
 import splice.core.topology.TopologyFinding
+import splice.topology.toml.TomlMove
 
 private val FILE = """
     # mine
@@ -49,6 +51,16 @@ class ConfigPartsTest {
         val left = parts.removed(listOf("daemon.nonsense", "projects./home/me/my.app"))
         assertEquals(FILE.replace("nonsense = [\n  1,\n]\n", "").replace(PROJECT, ""), left)
         assertEquals(FILE, parts.removed(listOf("providers.unknown")), "a part the file does not hold changes nothing")
+
+        val quoted = "[projects.\"/a'b\"]\nsystem_prompt = \"x\"\n"
+        val beside = ConfigParts(quoted + "[projects.\"/ab\"]\nsystem_prompt = \"y\"\n")
+        assertEquals(quoted, beside.removed(listOf("projects./ab")), "a quote in a name is part of the name")
+        assertEquals(2, beside.lineOf("projects.\"/a'b\".system_prompt"))
+        assertEquals(4, beside.lineOf("projects.'/ab'.system_prompt"))
+
+        val dotted = listOf("[providers]", "\"a.b\".dialect = \"openai-chat\"")
+        val move = GatewayMove("providers.\"a.b\"", "context_window", "5", keepsSource = true)
+        assertEquals(dotted + "\"a.b\".context_window = 5", TomlMove(dotted).candidate(move, null))
     }
 
     @Test

@@ -1,6 +1,6 @@
 // setup band: the three steps are radios, so they switch with no script. This only plays the opening of a step (is-opening on
-// the panel that opens, is-fresh on the steps that changed, for 600 ms) and opens the Install step when the header's Install
-// button, or a page opened at #setup-install, asks for it.
+// the panel that opens, is-fresh on the steps that changed, for 600 ms) and opens the Install step when an Install link (to
+// #setup, or to the step itself at #setup-install) or a page opened at either asks for it.
 (function () {
   "use strict";
   var win = document.querySelector(".su-win");
@@ -53,9 +53,10 @@
     radios[0].dispatchEvent(new Event("change", { bubbles: true }));
   }
   document.addEventListener("click", function (e) {
-    var a = e.target instanceof Element ? e.target.closest('a[href="#setup-install"]') : null;
+    var a = e.target instanceof Element ? e.target.closest('a[href="#setup"], a[href="#setup-install"]') : null;
     if (a) showInstall();
   });
-  window.addEventListener("hashchange", function () { if (location.hash === "#setup-install") showInstall(); });
-  if (location.hash === "#setup-install") showInstall();
+  function atInstall() { return location.hash === "#setup" || location.hash === "#setup-install"; }
+  window.addEventListener("hashchange", function () { if (atInstall()) showInstall(); });
+  if (atInstall()) showInstall();
 })();

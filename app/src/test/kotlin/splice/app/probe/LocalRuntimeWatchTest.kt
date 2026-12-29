@@ -9,9 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.ThrowingSupplier
 import splice.core.topology.AuthConfig
-import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.Dialect
-import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.LogSink
@@ -33,23 +31,12 @@ import kotlin.concurrent.thread
 class LocalRuntimeWatchTest {
     private val logged = mutableListOf<String>()
 
-    private fun local(port: Int) = ProviderConfig(
-        dialect = Dialect.OPENAI_CHAT,
-        baseUrl = "http://127.0.0.1:$port/v1",
-        auth = AuthConfig(kind = "api-key", env = "TEST_LOCAL_KEY"),
-    )
-
-    private fun head(provider: String, port: Int) = HeadConfig(
-        provider = provider,
-        port = port,
-        discoveryPrefix = "$provider--",
-        pinnedModel = "m",
-        claude = ClaudeWrapperConfig(command = "claude-$provider"),
-    )
-
     private val topology = Topology(
-        providers = mapOf("boreal-rt" to local(8099), "glml-rt" to local(8101)),
-        heads = linkedMapOf("boreal" to head("boreal-rt", 3108), "glml53" to head("glml-rt", 3111)),
+        providers = mapOf("boreal-rt" to localRuntime(8099), "glml-rt" to localRuntime(8101)),
+        heads = linkedMapOf(
+            "boreal" to localRuntimeHead("boreal-rt", 3108),
+            "glml53" to localRuntimeHead("glml-rt", 3111),
+        ),
     )
 
     private fun watch(http: LocalHttp) = LocalRuntimeWatch(
@@ -74,13 +61,16 @@ class LocalRuntimeWatchTest {
 
     @Test
     fun `a read never waits on a probe that is still running`() {
+        val probed = CountDownLatch(1)
         val wedged = CountDownLatch(1)
         val watch = watch { _, _, _ ->
+            probed.countDown()
             wedged.await(WEDGE_S, TimeUnit.SECONDS)
             null
         }
         val probing = thread { watch.checkNow() }
         try {
+            assertTrue(probed.await(WEDGE_S, TimeUnit.SECONDS), "the probe is running before the read is timed")
             val bound = Duration.ofMillis(READ_BOUND_MS)
             val read = assertTimeoutPreemptively(bound, ThrowingSupplier { watch.notAnswering() })
             assertEquals(emptyMap<String, String>(), read, "the probe has not landed, so nothing is claimed yet")
@@ -108,8 +98,11 @@ class LocalRuntimeWatchTest {
             local = true,
         )
         val mixed = Topology(
-            providers = mapOf("boreal-rt" to local(8099), "remote-rt" to remoteProvider),
-            heads = linkedMapOf("boreal" to head("boreal-rt", 3108), "remote" to head("remote-rt", 3112)),
+            providers = mapOf("boreal-rt" to localRuntime(8099), "remote-rt" to remoteProvider),
+            heads = linkedMapOf(
+                "boreal" to localRuntimeHead("boreal-rt", 3108),
+                "remote" to localRuntimeHead("remote-rt", 3112),
+            ),
         )
         val probeInputs = LocalProbeInputs(
             LocalHttp { method, url, _ ->

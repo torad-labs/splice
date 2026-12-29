@@ -27,7 +27,7 @@ class IdSlotRequestTest {
     fun `an opted-in head sends the leased slot as id_slot`() {
         val built = build(SlotAffinity { 4 })
 
-        assertEquals(built.lease?.slot, built.req["id_slot"]?.jsonPrimitive?.int)
+        assertEquals(checkNotNull(built.lease).slot, built.req.getValue("id_slot").jsonPrimitive.int)
     }
 
     @Test

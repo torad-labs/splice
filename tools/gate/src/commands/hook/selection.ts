@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ModuleGraph, parseModuleGraph } from "../../lib/selector.ts";
+import { type ModuleGraph, ownerOf, parseModuleGraph } from "../../lib/selector.ts";
 import { gradleModules, type GradleModule } from "../../lib/modes.ts";
 import { confineTo, type ImpactInput, testImpact, type TestImpact } from "../../lib/test-impact.ts";
 import { type CatalogText } from "../../lib/catalog-scope.ts";
@@ -19,13 +19,9 @@ const ROOT_SCRIPT_TASKS = ["help"];
 
 export { gradleModules, type GradleModule };
 
-/** The gradle project a repo-relative file belongs to: the module with the longest directory prefix. */
+/** The gradle project a repo-relative file belongs to. */
 export function moduleOf(modules: readonly GradleModule[], file: string): string | undefined {
-  let best: GradleModule | undefined;
-  for (const m of modules) {
-    if (file.startsWith(`${m.dir}/`) && (best === undefined || m.dir.length > best.dir.length)) best = m;
-  }
-  return best?.path;
+  return ownerOf(modules, file)?.path;
 }
 
 /** The gradle tasks that check one Kotlin file, or undefined when no check covers it. */

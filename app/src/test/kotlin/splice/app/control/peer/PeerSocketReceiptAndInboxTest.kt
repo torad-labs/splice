@@ -22,7 +22,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -34,20 +33,16 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.api.ControlAudit
-import splice.app.control.mount.ControlGuard
-import splice.core.config.Knob
-import splice.core.failure.HeadVoice
+import splice.app.control.peerGuardFor
 import splice.core.mcp.McpHarness
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.head.admission.AdmissionErrorBody
-import splice.http.ingress.HeapIngress
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.PeerTargets
 import splice.sessions.peer.helper.PeerHelperFixture
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.helper.SocketBind
+import splice.sessions.peer.helper.StartedPeerHelper
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.store.PeerLabel
@@ -71,12 +66,9 @@ import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.upstream.memory.JvmHeap
-import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
-import splice.sessions.peer.helper.RunningHelper as BoundHelper
 
 private const val SOCKET_POLL_MS = 10L
 private const val SOCKET_WAIT_MS = 5_000L
@@ -109,8 +101,8 @@ class PeerSocketReceiptAndInboxTest {
         )
         env.store.register(PeerRequest("shell-target", dir.toString(), listOf("*")), emptySet())
         assertTrue(env.store.inboxRouting.usesReturnHelper("agy-peer"))
-        val returnHelper = startHelper(dir, env.registryDir, env.sockets, "agy-peer", anchor = pid)
-        val targetHelper = startHelper(dir, env.registryDir, env.sockets, "shell-target", anchor = pid + 1)
+        val returnHelper = PeerHelperFixture.start("agy-peer", dir, env.registryDir, env.sockets, anchor = pid)
+        val targetHelper = PeerHelperFixture.start("shell-target", dir, env.registryDir, env.sockets, anchor = pid + 1)
         val nativeSocket = env.sockets.pathFor(pid + 2)
         val nativeServer = assertInstanceOf(SocketBind.Bound::class.java, env.sockets.bind(nativeSocket)).channel
         val records = listOf(
@@ -119,14 +111,14 @@ class PeerSocketReceiptAndInboxTest {
                 checkNotNull(env.store.get("shell-target")).sessionId,
                 "shell-target",
                 pid + 1,
-                targetHelper.parts.socket.toString(),
+                targetHelper.socket.toString(),
                 null,
             ),
         )
         val helpers = MapHelpers(
             mapOf(
-                "agy-peer" to RunningHelper(pid, returnHelper.parts.socket.toString()),
-                "shell-target" to RunningHelper(pid + 1, targetHelper.parts.socket.toString()),
+                "agy-peer" to RunningHelper(pid, returnHelper.socket.toString()),
+                "shell-target" to RunningHelper(pid + 1, targetHelper.socket.toString()),
             ),
         )
         val mount = mountOf(dir, env.store, env.registryDir, records, helpers)
@@ -151,28 +143,28 @@ class PeerSocketReceiptAndInboxTest {
             PeerRequest("worker-b", dir.toString(), listOf("*"), label = PeerLabel("worker-seat", "worker-seat")),
             emptySet(),
         )
-        val helperA = startHelper(dir, env.registryDir, env.sockets, "shell-a", anchor = pid + 10)
-        val helperB = startHelper(dir, env.registryDir, env.sockets, "worker-b", anchor = pid + 11)
+        val helperA = PeerHelperFixture.start("shell-a", dir, env.registryDir, env.sockets, anchor = pid + 10)
+        val helperB = PeerHelperFixture.start("worker-b", dir, env.registryDir, env.sockets, anchor = pid + 11)
         val records = listOf(
             record(
                 checkNotNull(env.store.get("shell-a")).sessionId,
                 "shell-a",
                 pid + 10,
-                helperA.parts.socket.toString(),
+                helperA.socket.toString(),
                 null,
             ),
             record(
                 checkNotNull(env.store.get("worker-b")).sessionId,
                 "worker-b",
                 pid + 11,
-                helperB.parts.socket.toString(),
+                helperB.socket.toString(),
                 null,
             ),
         )
         val helpers = MapHelpers(
             mapOf(
-                "shell-a" to RunningHelper(pid + 10, helperA.parts.socket.toString()),
-                "worker-b" to RunningHelper(pid + 11, helperB.parts.socket.toString()),
+                "shell-a" to RunningHelper(pid + 10, helperA.socket.toString()),
+                "worker-b" to RunningHelper(pid + 11, helperB.socket.toString()),
             ),
         )
         val mount = mountOf(dir, env.store, env.registryDir, records, helpers)
@@ -186,8 +178,8 @@ class PeerSocketReceiptAndInboxTest {
     }
 
     private data class AgyHandles(
-        val returnHelper: BoundHelper,
-        val targetHelper: BoundHelper,
+        val returnHelper: StartedPeerHelper,
+        val targetHelper: StartedPeerHelper,
         val nativeServer: ServerSocketChannel,
     )
 
@@ -197,8 +189,8 @@ class PeerSocketReceiptAndInboxTest {
         handles: AgyHandles,
         records: List<SessionRecord>,
     ) = coroutineScope {
-        val returnJournal = PeerJournal(handles.returnHelper.files.dir, log)
-        val targetJournal = PeerJournal(handles.targetHelper.files.dir, log)
+        val returnJournal = PeerJournal(handles.returnHelper.dir, log)
+        val targetJournal = PeerJournal(handles.targetHelper.dir, log)
         val returnSrv = launch { serveHelper(handles.returnHelper, returnJournal, env.wire, records) }
         val targetSrv = launch { serveHelper(handles.targetHelper, targetJournal, env.wire, records) }
         try {
@@ -224,12 +216,12 @@ class PeerSocketReceiptAndInboxTest {
     private suspend fun verifyShellRoundTrip(
         client: HttpClient,
         env: SocketEnv,
-        helperA: BoundHelper,
-        helperB: BoundHelper,
+        helperA: StartedPeerHelper,
+        helperB: StartedPeerHelper,
         records: List<SessionRecord>,
     ) = coroutineScope {
-        val journalA = PeerJournal(helperA.files.dir, log)
-        val journalB = PeerJournal(helperB.files.dir, log)
+        val journalA = PeerJournal(helperA.dir, log)
+        val journalB = PeerJournal(helperB.dir, log)
         val srvA = launch { serveHelper(helperA, journalA, env.wire, records) }
         val srvB = launch { serveHelper(helperB, journalB, env.wire, records) }
         try {
@@ -254,28 +246,20 @@ class PeerSocketReceiptAndInboxTest {
     }
 
     private suspend fun serveHelper(
-        helper: BoundHelper,
+        helper: StartedPeerHelper,
         journal: PeerJournal,
         wire: PeerNoteSocket,
         records: List<SessionRecord>,
     ) {
-        val sender = PeerSender(helper.parts.socket.toString(), helper.config.name)
+        val sender = PeerSender(helper.socket.toString(), helper.name)
         val inbox = PeerInbox(journal, wire, sender, log)
         val source = object : SessionSource {
             override fun read(): List<SessionRecord> = records
 
             override fun list(): SessionListing = SessionListing(records)
         }
-        helper.server(inbox, PeerTargets(source), Dispatchers.IO, user).serve()
+        helper.serve(inbox, PeerTargets(source), Dispatchers.IO, user)
     }
-
-    private fun startHelper(
-        dir: Path,
-        registryDir: Path,
-        sockets: PeerSockets,
-        name: String,
-        anchor: Long,
-    ): BoundHelper = PeerHelperFixture.start(name, dir, registryDir, sockets, anchor)
 
     private fun record(
         sessionId: String,
@@ -309,19 +293,7 @@ class PeerSocketReceiptAndInboxTest {
         val wire = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(registryDir))
         val services = PeerServices(helpers, PeerMailbox(store, dir.resolve("state"), log))
         val parts = PeerParts(store, registry, wire, PeerServiceSource { services }, log)
-        val guard = ControlGuard(
-            key,
-            ControlAudit(log),
-            log,
-            HeapIngress(
-                JvmHeap.budget,
-                { Knob.MAX_REQUEST_BYTES.count().toInt() },
-                AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-                readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-            ),
-            peers = store,
-        )
-        return PeersMount(parts, guard)
+        return PeersMount(parts, peerGuardFor(key, log, store))
     }
 
     private suspend fun postPeer(
@@ -342,13 +314,6 @@ class PeerSocketReceiptAndInboxTest {
         val response = client.get(path) { header(HttpHeaders.Authorization, "Bearer $key") }
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
         return Json.parseToJsonElement(response.bodyAsText()).jsonObject
-    }
-
-    private suspend fun oneFrame(server: ServerSocketChannel): JsonObject = withTimeout(SOCKET_WAIT_MS) {
-        val bytes = runInterruptible(Dispatchers.IO) {
-            server.accept().use { Channels.newInputStream(it).readAllBytes() }
-        }
-        Json.parseToJsonElement(bytes.decodeToString().trim().lines().last()).jsonObject
     }
 
     private inner class SocketEnv(dir: Path, val pid: Long) {

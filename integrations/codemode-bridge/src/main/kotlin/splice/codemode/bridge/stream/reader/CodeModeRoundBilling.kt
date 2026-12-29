@@ -4,7 +4,6 @@ package splice.codemode.bridge.stream.reader
 import splice.codemode.bridge.CodeModePersistenceException
 import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodexCodeModeRegistry
-import splice.codemode.bridge.stream.CodeModeOutcomeAccumulator
 import splice.codemode.bridge.stream.CodeModeStreams
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
@@ -23,12 +22,7 @@ internal class CodeModeOwedRound(private val release: RowRelease, private val st
     /** Releases the row with [round] merged into the step's usage the way [CodeModeStreams.billFinished] merges a
      *  round that finished in time, or with none when the round left nothing to bill. */
     fun settle(round: Usage?) {
-        val usage = round?.let {
-            val accumulated = CodeModeOutcomeAccumulator()
-            accumulated.absorb(TurnOutcome.Success(hasToolUse = false, incomplete = false, usage = it))
-            (accumulated.finishLocal(step) as? TurnOutcome.Success)?.usage
-        }
-        release.release(usage)
+        release.release(round?.followedBy(step.usage))
     }
 }
 

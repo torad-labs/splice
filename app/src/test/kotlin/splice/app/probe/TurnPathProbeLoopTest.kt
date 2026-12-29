@@ -53,6 +53,8 @@ class TurnPathProbeLoopTest {
     private val answeringFailure = AtomicReference<String?>(null)
     private val answered = AtomicInteger()
     private var answeringThread: Thread? = null
+    private val unanswered = CopyOnWriteArrayList<Socket>()
+    private var hangingThread: Thread? = null
 
     @AfterEach
     fun tearDown() {
@@ -60,6 +62,10 @@ class TurnPathProbeLoopTest {
             HandledFailures.recordResult(runCatching { it.close() }, "test.turn_probe.close_socket")
         }
         answeringConnection.getAndSet(null)?.close()
+        // Its acceptor ends first, so no connection is taken in after the ones it holds are closed.
+        hangingThread?.join(TEST_PROBE_TIMEOUT_MS.toLong())
+        assertFalse(hangingThread?.isAlive == true, "the hanging fixture's acceptor outlived its listener")
+        unanswered.forEach { it.close() }
         answeringThread?.join(TEST_PROBE_TIMEOUT_MS.toLong())
         assertFalse(answeringThread?.isAlive == true) { "answering fixture did not stop: ${answerDiagnostics()}" }
     }
@@ -69,7 +75,7 @@ class TurnPathProbeLoopTest {
      *  V4-307: it answers on its accept thread. A thread started per connection could be refused at a
      *  full build scope (one capped at 512 tasks); runCatching kept the loop alive but left that socket
      *  open and unanswered, which the probe reads as exactly the wedge this server exists NOT to be. */
-    private fun answeringServer(): Int {
+    private fun answeringServer(answer: String = CLOSED_400): Int {
         val ss = ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress()).also(sockets::add)
         val ready = CountDownLatch(1)
         answeringThread = thread(isDaemon = true, name = "turn-probe-answer-accept") {
@@ -87,7 +93,7 @@ class TurnPathProbeLoopTest {
                             // leave the POST body unread and reset the client's recovery response.
                             consumeProbe(c.getInputStream().buffered())
                             answeringStage.set("writing response")
-                            c.getOutputStream().write(CLOSED_400.toByteArray())
+                            c.getOutputStream().write(answer.toByteArray())
                             answered.incrementAndGet()
                             answeringStage.set("answered")
                         }
@@ -125,14 +131,15 @@ class TurnPathProbeLoopTest {
     /** The wedge: accepts the connection and never writes a byte. */
     private fun hangingServer(): Int {
         val ss = ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress()).also(sockets::add)
-        thread(isDaemon = true) {
+        hangingThread = thread(isDaemon = true, name = "turn-probe-hang-accept") {
             while (!ss.isClosed) {
                 HandledFailures.recordResult(
-                    runCatching { ss.accept() }, // hold it open, say nothing
+                    // Kept, so it stays open and silent until the teardown: one nobody holds may be closed by the GC.
+                    runCatching { unanswered += ss.accept() },
                     "test.turn_probe.hanging_accept",
                 )
             }
-        }.name = "turn-probe-hang-accept"
+        }
         return ss.localPort
     }
 
@@ -166,6 +173,12 @@ class TurnPathProbeLoopTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    /** RED before: any bytes at all read as an answer. */
+    @Test
+    fun `an answer that is not HTTP is no sign of life`() {
+        assertFalse(TurnPathProbe(answeringServer("not http\r\n\r\n"), timeoutMs = TEST_PROBE_TIMEOUT_MS).alive())
     }
 
     @Test

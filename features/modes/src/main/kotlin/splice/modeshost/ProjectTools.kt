@@ -81,6 +81,7 @@ public class ProjectTools(
         return try {
             port.once(call.tool, call.input, session)
         } catch (refused: ModRefusal) {
+            // SAFE-RENDER-EXEMPT[2026-12-29]: a ModRefusal holds splice's own words, written to be shown.
             AgentToolAnswer(refused.message.orEmpty(), true)
         }
     }
@@ -103,8 +104,7 @@ public class ProjectTools(
     }
 
     private suspend fun offered(raw: Path, session: AgentSession, head: String, modes: DaemonModes): AgentOffer {
-        val root = projects.projectRoot(raw)
-        if (!projects.serve(raw)) return AgentOffer()
+        val root = projects.admitted(raw) ?: return AgentOffer()
         folders.ready(root, FIRST_LOAD_MS)
         val caller = ModeSessions.caller(session.caller)
         val archives = caller?.let { asking -> jars.catalog(root).filter { modes.state(it, head, asking).on } }
@@ -176,6 +176,7 @@ public class ProjectTools(
                 log("[mods] ${SafeFailureText.render(gone)}; $tool waits for the copy that takes its place\n")
                 again(tool, input, session)
             } catch (refused: ModRefusal) {
+                // SAFE-RENDER-EXEMPT[2026-12-29]: a ModRefusal holds splice's own words, written to be shown.
                 AgentToolAnswer(refused.message.orEmpty(), true)
             }
         }

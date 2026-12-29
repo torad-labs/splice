@@ -129,6 +129,7 @@ internal class ModsMount(
             try {
                 action(mods)
             } catch (refused: ModRefusal) {
+                // SAFE-RENDER-EXEMPT[2026-12-29]: a ModRefusal holds splice's own words, written to be shown.
                 error(call, status(refused.kind), refused.message.orEmpty())
             } catch (failure: IOException) {
                 error(

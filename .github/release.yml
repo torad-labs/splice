@@ -21,7 +21,7 @@ changelog:
     - title: Gateway
       labels: [gateway]
     - title: Web UI
-      labels: [console]
+      labels: [webui]
     - title: Documentation
       labels: [documentation]
     - title: CI & release engineering

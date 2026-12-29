@@ -3,7 +3,7 @@
    band is on screen, and rests on the first row under reduced motion. */
 .dk-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pg-sp-6) var(--pg-cg); margin-top: var(--pg-sp-5); }
 @container pg (min-width: 1000px) { .dk-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: start; } }
-.dk-steps { counter-reset: dk; display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+.dk-steps { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
 .dk-step { display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: var(--pg-sp-3); padding-block: var(--pg-sp-4); border-bottom: 1px solid var(--rule); }
 .dk-n { display: grid; place-items: center; inline-size: 2.25rem; block-size: 2.25rem; font: var(--weight-strong) var(--pg-t-2)/1 var(--font-mono); color: var(--ink-strong); background: var(--control-fill); border: 1px solid var(--boundary); border-radius: var(--corner-round); }
 .dk-body { min-width: 0; }

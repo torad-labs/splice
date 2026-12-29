@@ -13,7 +13,7 @@ import splice.core.util.EnvReader
 import java.nio.file.Files
 import java.nio.file.Path
 
-private const val SECRET = "synthetic-url-secret"
+private const val URL_CANARY = "synthetic-url-secret"
 
 class BootCanarySecretsTest {
     /** The scratch splice.toml the candidate was started on, for a person's file whose one provider has [lines]. */
@@ -59,11 +59,11 @@ class BootCanarySecretsTest {
         val text = scratchConfig(
             root,
             """
-            |base_url = "https://host.invalid?mail=a@b&token=$SECRET"
-            |models_url = "https://user:$SECRET@host.invalid/models?mail=a@b&token=$SECRET"
+            |base_url = "https://host.invalid?mail=a@b&token=$URL_CANARY"
+            |models_url = "https://user:$URL_CANARY@host.invalid/models?mail=a@b&token=$URL_CANARY"
             """.trimMargin(),
         )
-        assertFalse(SECRET in text, "a secret crossed into the scratch config")
+        assertFalse(URL_CANARY in text, "a secret crossed into the scratch config")
         assertTrue("base_url = \"https://host.invalid\"" in text, text)
         assertTrue("models_url = \"https://host.invalid/models\"" in text, text)
     }
@@ -76,10 +76,10 @@ class BootCanarySecretsTest {
             |[[providers.demo.upstreams]]
             |name = "one"
             |url = "https://host.invalid/v1"
-            |health_path = "/ready?token=$SECRET"
+            |health_path = "/ready?token=$URL_CANARY"
             """.trimMargin(),
         )
-        assertFalse(SECRET in text, "a secret crossed into the scratch config")
+        assertFalse(URL_CANARY in text, "a secret crossed into the scratch config")
         assertTrue("health_path = \"/ready\"" in text, text)
     }
 
@@ -89,10 +89,10 @@ class BootCanarySecretsTest {
             root,
             """
             |base_url = "https://host.invalid/v1"
-            |served_window = { url = "https://host.invalid/props?token=$SECRET", field = "n_ctx" }
+            |served_window = { url = "https://host.invalid/props?token=$URL_CANARY", field = "n_ctx" }
             """.trimMargin(),
         )
-        assertFalse(SECRET in text, "a secret crossed into the scratch config")
+        assertFalse(URL_CANARY in text, "a secret crossed into the scratch config")
         assertFalse("served_window" in text, text)
         assertTrue("base_url = \"https://host.invalid/v1\"" in text, text)
     }

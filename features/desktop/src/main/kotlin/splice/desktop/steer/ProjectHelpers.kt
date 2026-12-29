@@ -13,6 +13,8 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.UUID
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 
 /** One exact Desktop identity. Neither a thread title nor a CLI ID inferred from its local ID is a binding. */
 @Serializable
@@ -43,22 +45,20 @@ internal data class HelperThread(
     val wakes: List<Long> = emptyList(),
 ) {
     fun allowance(now: Long): Long? {
-        val hour = wakes.getOrNull(wakes.size - HOURLY_LIMIT)?.plus(HOUR_MS)
-        val day = wakes.getOrNull(wakes.size - DAILY_LIMIT)?.plus(DAY_MS)
+        val hour = wakes.getOrNull(wakes.size - HOURLY_LIMIT)?.plus(1.hours.inWholeMilliseconds)
+        val day = wakes.getOrNull(wakes.size - DAILY_LIMIT)?.plus(1.days.inWholeMilliseconds)
         return listOfNotNull(hour, day).maxOrNull()?.takeIf { it > now }
     }
 
     fun rang(now: Long): HelperThread = copy(
         phase = HelperPhase.RINGING,
-        wakes = wakes.filter { it > now - DAY_MS } + now,
+        wakes = wakes.filter { it > now - 1.days.inWholeMilliseconds } + now,
     )
 }
 
 private const val HOURLY_LIMIT = 60
 private const val DAILY_LIMIT = 120
-private const val HOUR_MS = 3_600_000L
-private const val DAY_MS = 24 * HOUR_MS
-internal const val RENEW_AFTER_MS = 23 * HOUR_MS
+internal val RENEW_AFTER_MS = 23.hours.inWholeMilliseconds
 
 /** Saved before releasing the helper. A retry of the same report cannot reserve another successor. */
 @Serializable

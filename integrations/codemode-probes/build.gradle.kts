@@ -26,29 +26,11 @@ val probeFriendProjects = listOf(
     ":features-models",
     ":features-usage",
 )
-// The probe harness consumes production modules but nothing depends on it; its compile classpath is
-// assembled from this list so the gate's dependency graph does not treat a harness as a dependent.
-val probeCompileOnly = listOf(
-    ":app",
-    ":core",
-    ":integrations-storage",
-    ":integrations-upstream",
-    ":integrations-codemode",
-    ":integrations-codemode-bridge",
-    ":integrations-observability",
-    ":integrations-providers-codex",
-    ":integrations-dialects-openai-responses",
-    ":integrations-http",
-    ":integrations-daemon-client",
-    ":features-turns",
-    ":features-diagnostics",
-    ":features-configuration",
-    ":features-models",
-    ":features-usage",
-)
 
 dependencies {
-    probeCompileOnly.forEach { compileOnly(project(it)) }
+    // The harness consumes production modules but nothing depends on it; adding them from the list keeps the
+    // gate's dependency graph from treating a harness as a dependent.
+    probeFriendProjects.forEach { compileOnly(project(it)) }
     compileOnly(libs.kotlinx.coroutines.core)
     compileOnly(libs.kotlinx.serialization.json)
     compileOnly(libs.ktor.client.core)

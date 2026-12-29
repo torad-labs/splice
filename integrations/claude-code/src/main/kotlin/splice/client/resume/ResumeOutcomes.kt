@@ -28,9 +28,8 @@ public sealed class ResumePlan {
 /** The answer to "where did this launch's `-r SESSION_ID` come from?". A sealed OUTCOME, not an
  *  exception: every refusal is a value the caller's `when` has to handle. */
 public sealed class SessionAdoption {
-    /** The id is already in the calling head's own tree — nothing was copied. Its assistant rows were
-     *  moved onto the head's model in place (V4-169); [modelsRewritten] is 0 when they already named it,
-     *  or when the rewrite failed, which is logged and never blocks the launch. */
+    /** The id is already in the calling head's own tree and resumes as it is: none of its rows has to move onto the
+     *  head's model, or it could not be read for its models, which is logged and never blocks the launch. */
     public data class HeadOwned(public val transcript: Path, public val modelsRewritten: Int = 0) : SessionAdoption()
 
     /** A session this head sees through the shared tree but did not write, resumed as its copy [copyId] beside it with

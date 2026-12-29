@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.lifecycle.start.BOOT_LOG_FLAG
 import splice.storage.io.AsyncFileIo
+import splice.storage.io.FilesListing
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -62,16 +63,17 @@ class DaemonLogTest {
     // while the real loss, no daemon.log at all, went unsaid.
     @Test
     fun `a logs dir that cannot be made is said as a lost daemon log, not as an open one`(@TempDir tmp: Path) {
-        val boundary = DaemonBoundary()
+        val protection = BootProtection(FilesListing)
         val blocker = Files.writeString(tmp.resolve("a-file"), "")
         val unmakeable = blocker.resolve("logs")
 
-        val said = boundary.logsDirProblem(unmakeable)
+        val said = protection.logsDirProblem(unmakeable)
 
         assertTrue(said?.contains("could not be created") == true, said.toString())
         assertTrue(said!!.contains("no daemon.log is kept"), said)
         assertTrue(!said.contains("other local users"), said)
-        assertEquals(null, boundary.logsDirProblem(tmp.resolve("makeable")), "a dir it can make and hold says nothing")
+        val made = protection.logsDirProblem(tmp.resolve("makeable"))
+        assertEquals(null, made, "a dir it can make and hold says nothing")
     }
 
     // 3. The STAMP. daemon.log rotates by size, so one file spans days with no marker between them,

@@ -14,11 +14,12 @@ class NoteBoxTest {
         val plain = capture { NoteBox(it).render("note", listOf("hello world")) }
         val coloured = capture { NoteBox(it).render("note", listOf("$CYAN" + "hello world$RESET")) }
         assertEquals(visible(plain), visible(coloured))
-        assertTrue('\u001B' in coloured, "the coloured render must actually carry SGR")
-        assertEquals(plain.lines().size, coloured.lines().size)
-        plain.lines().zip(coloured.lines()).forEach { (a, b) ->
-            assertEquals(visible(a).length, visible(b).length, "ragged border on: $b")
-        }
+        val row = "$CYAN│$RESET $CYAN" + "hello world$RESET $CYAN│$RESET"
+        assertTrue(row in coloured.lines(), "the line keeps its colour inside the borders: $coloured")
+        assertEquals(1, visible(plain).lines().filter { it.isNotEmpty() }.map { it.length }.toSet().size, plain)
+        // 界 takes two columns and an accent written apart from its letter takes none, in a row or in the title.
+        val wide = visible(capture { NoteBox(it).render("界", listOf("界", "cafe\u0301", "\uD83D\uDE80 up")) }).lines()
+        assertEquals(listOf("╭─ 界 ──╮", "│ 界    │", "│ cafe\u0301  │", "│ \uD83D\uDE80 up │", "╰───────╯", ""), wide)
     }
 
     @Test

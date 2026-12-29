@@ -88,6 +88,29 @@ internal class ManagerStartRouteTest : SessionRelaunchRig() {
         }
     }
 
+    @Test
+    fun `the manager's files stay in its folder when a folder inside it is linked elsewhere`() = UserHome.within(home) {
+        testApplication {
+            val env = EnvReader { if (it == "HOME") home.toString() else null }
+            val state = StatePaths(baseOverride = home.resolve("state"), envReader = env)
+            val key = MgmtKey(state)
+            val mount = manager(state, key)
+            application { routing { mount.register(this) } }
+            val elsewhere = Files.createDirectories(home.resolve("elsewhere"))
+            val folder = Files.createDirectories(home.resolve(".config/splice/manager"))
+            Files.createSymbolicLink(folder.resolve(".claude"), elsewhere)
+
+            val reply = client.post("/api/manager/start") {
+                header(HttpHeaders.Authorization, "Bearer ${key.get()}")
+                setBody("""{"head":"door","model":"claude-work--shared"}""")
+            }
+
+            assertEquals(HttpStatusCode.OK, reply.status, reply.bodyAsText())
+            assertTrue(Files.isRegularFile(folder.resolve("CLAUDE.md")))
+            assertEquals(emptyList<String>(), Files.list(elsewhere).use { all -> all.map { "$it" }.toList() })
+        }
+    }
+
     private suspend fun manager(state: StatePaths, key: MgmtKey): ManagerMount {
         val shim = Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
         check(shim.toFile().setExecutable(true))

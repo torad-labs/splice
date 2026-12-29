@@ -16,7 +16,7 @@ public class TerminalSignIn(
     override val output: TerminalOutput,
     errors: TerminalOutput,
     override val specs: OAuthLoginSpecs,
-    env: EnvReader,
+    private val env: EnvReader,
 ) : SignInChannel {
     private val cli = CliSignIn(output, errors, env)
     override val observer: LoginObserver? = null
@@ -48,5 +48,5 @@ public class TerminalSignIn(
         }
 
     override suspend fun command(attempt: LoginAttempt, login: String): SignInResult =
-        CommandSignIn(attempt.headKey, attempt.providerKey, ProcessDispatchers().io(), output).inTerminal(login)
+        CommandSignIn(attempt.headKey, attempt.providerKey, ProcessDispatchers().io(), output).inTerminal(login, env)
 }

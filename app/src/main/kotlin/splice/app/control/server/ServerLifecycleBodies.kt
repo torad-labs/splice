@@ -5,6 +5,7 @@ import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -67,14 +68,18 @@ internal object ServerLifecycleBodies {
         },
     )
 
+    private fun putOutcome(body: JsonObjectBuilder, outcome: ServerLifecycleOutcome, listen: String) {
+        body.put(KEY_STARTED, outcome.started)
+        body.put(KEY_RUNNING, outcome.running)
+        body.put(KEY_RESTART_REQUIRED, outcome.restartRequired)
+        body.put(KEY_REASON, outcome.reason)
+        body.put(KEY_LISTEN, listen)
+    }
+
     fun configured(outcome: ServerLifecycleOutcome, listen: String): JsonReply {
         val body = buildJsonObject {
             put("configured", true)
-            put(KEY_STARTED, outcome.started)
-            put(KEY_RUNNING, outcome.running)
-            put(KEY_RESTART_REQUIRED, outcome.restartRequired)
-            put(KEY_REASON, outcome.reason)
-            put(KEY_LISTEN, listen)
+            putOutcome(this, outcome, listen)
         }
         return JsonReply(HttpStatusCode.OK, body.toString())
     }
@@ -83,11 +88,7 @@ internal object ServerLifecycleBodies {
         val failed = !outcome.started && !outcome.restartRequired
         val status = if (failed) HttpStatusCode.Conflict else HttpStatusCode.OK
         val body = buildJsonObject {
-            put(KEY_STARTED, outcome.started)
-            put(KEY_RUNNING, outcome.running)
-            put(KEY_RESTART_REQUIRED, outcome.restartRequired)
-            put(KEY_REASON, outcome.reason)
-            put(KEY_LISTEN, listen)
+            putOutcome(this, outcome, listen)
             if (failed) put(SERVER_ERROR_FIELD, outcome.reason ?: "server mode did not start")
         }
         return JsonReply(status, body.toString())

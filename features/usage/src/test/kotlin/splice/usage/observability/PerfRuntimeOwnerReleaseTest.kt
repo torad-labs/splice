@@ -1,5 +1,5 @@
-// NEW: Dec 29, 2026 — a runtime a session opened and dropped leaves /api/perf/runtime: sampling it once must not be what
-// keeps it in memory, and in every later sample, for the daemon's life.
+// NEW: Dec 29, 2026 — a runtime a session opened and dropped leaves /api/perf/runtime: sampling it once must not be
+// what keeps it in memory, and in every later sample, for the daemon's life.
 package splice.usage.observability
 
 import io.ktor.client.request.get
@@ -24,37 +24,38 @@ import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 import splice.observability.runtime.PerfRuntimeSource
 import splice.storage.io.PerfWorkBudget
-import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 
 private const val METRIC = "runtime_tools_active"
 
-// Collections asked for before the runtime counts as held; each waits up to COLLECTED_WAIT_MS for the reference.
-private const val COLLECTIONS = 50
-private const val COLLECTED_WAIT_MS = 100L
+// System.gc() returns when its collection is over, and a collection clears every weak reference to an object that
+// nothing holds. One is enough; the others are spare.
+private const val COLLECTIONS = 5
 
 class PerfRuntimeOwnerReleaseTest {
     private val identity = PerfIdentity("boot", "build", "version", "config")
     private val recorder = PerfRecorder(identity, NoPerfObserver, ElapsedClock { 1L }, WallClock { 1L })
     private val owners = PerfRuntimeOwners()
-    private val collected = ReferenceQueue<PerfRuntimeSource>()
+
+    /** The session's own hold on its runtime, and the only strong one here. No suspending function may take the runtime
+     *  as a value: its saved state would go on holding it from the call stack after the session let go. */
+    private var held: PerfRuntimeSource? = null
 
     private class SessionRuntime : PerfRuntimeSource {
         override fun runtime() =
             JsonObject(mapOf("measurements" to JsonObject(mapOf(METRIC to JsonPrimitive(3)))))
     }
 
-    /** Opens a session's runtime and drops it when [whileOpen] returns: nothing here holds it afterwards. */
-    private suspend fun session(whileOpen: suspend () -> Unit): WeakReference<PerfRuntimeSource> {
+    private fun openSession(): WeakReference<PerfRuntimeSource> {
         val runtime = SessionRuntime()
+        held = runtime
         owners.add(runtime)
-        whileOpen()
-        return WeakReference(runtime, collected)
+        return WeakReference(runtime)
     }
 
     private fun isCollected(runtime: WeakReference<PerfRuntimeSource>): Boolean = (1..COLLECTIONS).any {
         System.gc()
-        collected.remove(COLLECTED_WAIT_MS) === runtime
+        runtime.refersTo(null)
     }
 
     /** What each owner in the reply reported for [METRIC]; null for an owner that has no such reading. */
@@ -75,12 +76,12 @@ class PerfRuntimeOwnerReleaseTest {
                     }
                 }
             }
-            val dropped = session {
-                sampling.sample()
-                assertEquals(listOf("3.0"), readings(), "an open session's runtime is read")
-            }
+            val runtime = openSession()
+            sampling.sample()
+            assertEquals(listOf("3.0"), readings(), "an open session's runtime is read")
 
-            assertTrue(isCollected(dropped), "the sampler still holds a runtime no session has")
+            held = null
+            assertTrue(isCollected(runtime), "the sampler still holds a runtime no session has")
             sampling.sample()
             assertEquals(emptyList<String>(), readings(), "and the next sample no longer lists it")
         }

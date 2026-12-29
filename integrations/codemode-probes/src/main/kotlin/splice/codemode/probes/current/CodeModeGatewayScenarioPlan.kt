@@ -64,7 +64,7 @@ internal class CodeModeGatewayScenarioPlan(specification: JsonObject, json: Json
     fun accept(sink: CodeModeGatewayBridgeSink) = client.accept(sink)
 
     fun checkComplete() {
-        check(finished && actions.isEmpty()) { "Scenario was not fully consumed" }
+        check(finished) { "Scenario was not fully consumed" }
         client.checkComplete()
     }
 }

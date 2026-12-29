@@ -54,10 +54,24 @@ internal class NativeHostReadiness(
     }
 
     private fun manifest(root: String, platform: String): Properties {
-        val bytes = loader.getResourceAsStream(root + "host.properties")?.use { it.readNBytes(MANIFEST_BYTES + 1) }
+        val resource = loader.getResourceAsStream(root + "host.properties")
             ?: throw IOException("This splice artifact has no pinned native code-mode host for $platform")
+        val bytes = try {
+            resource.use { it.readNBytes(MANIFEST_BYTES + 1) }
+        } catch (error: IOException) {
+            // The JVM's own message may be missing.
+            throw IOException("Bundled native host manifest could not be read", error)
+        }
+        return properties(bytes)
+    }
+
+    private fun properties(bytes: ByteArray): Properties {
         if (bytes.size > MANIFEST_BYTES) throw IOException("Bundled native host manifest is too large")
-        return Properties().apply { bytes.inputStream().use(::load) }
+        return try {
+            Properties().apply { bytes.inputStream().use(::load) }
+        } catch (error: IllegalArgumentException) {
+            throw IOException("Bundled native host manifest is malformed", error)
+        }
     }
 
     private fun verify(properties: Properties) {

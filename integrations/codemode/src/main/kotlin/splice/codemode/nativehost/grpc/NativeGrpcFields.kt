@@ -67,17 +67,19 @@ internal object NativeGrpcToolNames {
 
 // PORT-OF: codex-rs/code-mode/src/grpc_session/conversion.rs at rust-v0.179.0.
 internal object NativeGrpcContent {
-    fun decode(item: DynamicMessage): JsonObject = when {
-        NativeGrpcFields.optional(item, "text") != null -> buildJsonObject {
-            put("type", "input_text")
-            put("text", NativeGrpcFields.text(NativeGrpcFields.message(item, "text"), "text"))
-        }
-        NativeGrpcFields.optional(item, "image") != null -> image(NativeGrpcFields.message(item, "image"))
-        NativeGrpcFields.optional(item, "audio") != null -> buildJsonObject {
-            put("type", "input_audio")
-            put("audio_url", NativeGrpcFields.text(NativeGrpcFields.message(item, "audio"), "audio_url"))
-        }
-        else -> throw NativeGrpcProtocolException("code-mode execution returned an empty content item")
+    fun decode(item: DynamicMessage): JsonObject = NativeGrpcFields.optional(item, "text")?.let(::text)
+        ?: NativeGrpcFields.optional(item, "image")?.let(::image)
+        ?: NativeGrpcFields.optional(item, "audio")?.let(::audio)
+        ?: throw NativeGrpcProtocolException("code-mode execution returned an empty content item")
+
+    private fun text(text: DynamicMessage): JsonObject = buildJsonObject {
+        put("type", "input_text")
+        put("text", NativeGrpcFields.text(text, "text"))
+    }
+
+    private fun audio(audio: DynamicMessage): JsonObject = buildJsonObject {
+        put("type", "input_audio")
+        put("audio_url", NativeGrpcFields.text(audio, "audio_url"))
     }
 
     private fun image(image: DynamicMessage): JsonObject = buildJsonObject {

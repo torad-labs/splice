@@ -96,6 +96,24 @@ internal class ProjectSeat(
         action(seat, "interrupt", actionId(seat, "stop:$turn"), buildJsonObject { put("turn", turn) })
     }
 
+    /** Claude reports idle when a background shell is the only work left. Its completion
+     * is another input, so keep the owner that can receive it. */
+    fun hasTasks(seat: JsonObject): Boolean {
+        val directory = Path.of(requireNotNull(JsonScalars.str(seat, "directory")))
+        val tasks = mutableSetOf<String>()
+        Files.newBufferedReader(directory.resolve("journal.ndjson")).useLines { lines ->
+            lines.filter { "taskStarted" in it || "taskEnded" in it }.forEach { line ->
+                val row = JsonScalars.strictObjectOrNull(Json, line) ?: return@forEach
+                val task = JsonScalars.str(row["payload"] as? JsonObject, "task") ?: return@forEach
+                when (JsonScalars.str(row, "fact")) {
+                    "taskStarted" -> tasks.add(task)
+                    "taskEnded" -> tasks.remove(task)
+                }
+            }
+        }
+        return tasks.isNotEmpty()
+    }
+
     private fun openTurn(directory: Path): String? {
         var current: String? = null
         Files.newBufferedReader(directory.resolve("journal.ndjson")).useLines { lines ->

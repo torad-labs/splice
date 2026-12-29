@@ -102,12 +102,16 @@ private class ProjectSlot(private val file: Path, private val seats: ProjectSeat
         sendPhone(seat, steer, offer, launch)
     }
 
-    private fun waiting(chat: ProjectChat): Boolean = chat.hasOpenCard || (status == "waiting" && chat.hasHost())
+    private fun waiting(chat: ProjectChat): Boolean =
+        chat.hasOpenCard || (status == "waiting" && chat.hosts().isNotEmpty())
 
     private fun canResume(chat: ProjectChat): Boolean {
         val enrolledIdle = host != null && status == "idle" && !chat.busy
-        val hostMayWrite = run.launch == null && !enrolledIdle
-        if (hostMayWrite && chat.hasHost()) return false
+        if (run.launch == null) {
+            val hosts = chat.hosts()
+            if (!enrolledIdle && hosts.isNotEmpty()) return false
+            if ("shell" in hosts || "waiting" in hosts) return false
+        }
         return chat.hasTranscript() && seats.available()
     }
 
@@ -217,7 +221,10 @@ private class ProjectSlot(private val file: Path, private val seats: ProjectSeat
         if (run.pending.isNotEmpty() || run.last != JsonScalars.str(body, "last")) return
         val key = requireNotNull(run.launch)
         val seat = seats.inspect(key)
-        if (seat != null) seats.retire(seat)
+        if (seat != null) {
+            if (seats.hasTasks(seat)) return
+            seats.retire(seat)
+        }
         steer.markIdle(key)
         save(ProjectRun(tip = JsonScalars.str(body, "tip")))
     }

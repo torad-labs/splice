@@ -421,6 +421,12 @@ internal class DesktopSteerHttpTest {
                 val idle = """"action":"idle","launch":"$launch","tip":"latest","last":"$latest""""
                 event(idle.replace(latest, original))
                 assertTrue(Files.readString(state.resolve("project-runs/$cli.json")).contains(launch))
+                val journal = xdg.resolve("journal.ndjson")
+                val started = """{"fact":"taskStarted","payload":{"task":"shell"}}""" + "\n"
+                Files.writeString(journal, started)
+                event(idle)
+                assertTrue(Files.readString(state.resolve("project-runs/$cli.json")).contains(launch))
+                Files.writeString(journal, started + started.replace("taskStarted", "taskEnded"))
                 assertEquals(HttpStatusCode.OK, event(idle).status)
                 val fresh = typed.replace("old", "latest")
                 assertTrue(event(fresh).bodyAsText().contains("local"))

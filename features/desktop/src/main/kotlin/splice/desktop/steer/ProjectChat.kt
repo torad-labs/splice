@@ -35,23 +35,23 @@ internal class ProjectChat(
 
     fun hasTranscript(): Boolean = Files.isRegularFile(config.resolve("projects/session/$cli.jsonl"), NOFOLLOW_LINKS)
 
-    fun hasHost(): Boolean {
+    fun hosts(): List<String> {
         val records = config.resolve("sessions")
-        if (!Files.isDirectory(records, NOFOLLOW_LINKS)) return false
+        if (!Files.isDirectory(records, NOFOLLOW_LINKS)) return emptyList()
         return Files.newDirectoryStream(records, SessionRegistrationFiles).use { paths ->
-            paths.any { file -> liveRegistration(file) }
+            paths.mapNotNull(::liveRegistration)
         }
     }
 
-    private fun liveRegistration(file: Path): Boolean {
-        val pid = SessionRegistrationFiles.pid(file) ?: return false
-        if (pid <= 0 || ProcessHandle.of(pid).isEmpty) return false
+    private fun liveRegistration(file: Path): String? {
+        val pid = SessionRegistrationFiles.pid(file) ?: return null
+        if (pid <= 0 || ProcessHandle.of(pid).isEmpty) return null
         return try {
             val row = JsonScalars.strictObjectOrNull(Json, Files.readString(file))
-            JsonScalars.str(row, "sessionId") == cli
+            JsonScalars.str(row, "status")?.takeIf { JsonScalars.str(row, "sessionId") == cli }
         } catch (gone: NoSuchFileException) {
             HandledFailures.record("desktop.project.registration_ended", gone)
-            false
+            null
         }
     }
 

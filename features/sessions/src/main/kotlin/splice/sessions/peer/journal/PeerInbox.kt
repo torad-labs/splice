@@ -109,13 +109,18 @@ public class PeerInbox(
         saved: JournalAck? = null,
     ): DeliveryStatus? {
         val verdict = decide(frame, sender, auth)
-        val to = frame.claimedAddress
-        val id = frame.msgId
         // Only a committed append or an exact duplicate can acknowledge. Don't wait for a separate
         // receipt socket: a Project or Codex driver may not finish delivery until a later turn.
-        val journaled = verdict.status == DeliveryStatus.DELIVERED
-        if (frame.journalAck && journaled) id?.let { saved?.invoke(it) }
-        val waitForDriver = !receiptOnJournal && journaled
+        if (frame.journalAck && verdict.status == DeliveryStatus.DELIVERED) {
+            frame.msgId?.let { saved?.invoke(it) }
+        }
+        return receipt(frame, verdict)
+    }
+
+    private suspend fun receipt(frame: InboundFrame.Message, verdict: Verdict): DeliveryStatus? {
+        val to = frame.claimedAddress
+        val id = frame.msgId
+        val waitForDriver = !receiptOnJournal && verdict.status == DeliveryStatus.DELIVERED
         if (to == null || id == null) {
             if (verdict.status.lost) {
                 note("a message was ${verdict.status.wire} (${verdict.detail}); its sender has no inbox to be told in")

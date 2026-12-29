@@ -30,6 +30,7 @@ private const val MAX_DETAIL_CHARS = 200
 
 // why: the wire version every Claude Code sender from 2.1.282 writes beside its message id (1.1).
 private const val WIRE_VERSION = 1
+private const val MESSAGE_ID = "msg_id"
 
 // why: the `peerProtocol` value a registration writes when it speaks this wire (1.4).
 private const val PEER_PROTOCOL = 1
@@ -143,7 +144,7 @@ public object PeerWire {
     ): String =
         buildJsonObject {
             put("msgV", WIRE_VERSION)
-            put("msg_id", msgId)
+            put(MESSAGE_ID, msgId)
             put("type", "user")
             if (journalAck) put("splice_ack", true)
             sessionId?.let { put("session_id", it) }
@@ -159,10 +160,13 @@ public object PeerWire {
         }.toString() + "\n"
 
     /** Exact, one-line reply to a single Splice send. This is not a peer delivery receipt. */
-    internal fun journalAck(id: String): ByteArray = (buildJsonObject {
-        put("type", "splice_journaled")
-        put("msg_id", id)
-    }.toString() + "\n").encodeToByteArray()
+    internal fun journalAck(id: String): ByteArray {
+        val reply = buildJsonObject {
+            put("type", "splice_journaled")
+            put(MESSAGE_ID, id)
+        }
+        return "$reply\n".encodeToByteArray()
+    }
 
     /** The receipt for the message [origMsgId], from [sender]. [detail] is cut to 200 characters. */
     internal fun encodeReceipt(
@@ -173,7 +177,7 @@ public object PeerWire {
         sender: PeerSender,
     ): String = buildJsonObject {
         put("msgV", WIRE_VERSION)
-        put("msg_id", msgId)
+        put(MESSAGE_ID, msgId)
         put("type", "control")
         put("action", "peer_message_status")
         put("status", status.wire)
@@ -216,7 +220,7 @@ public object PeerWire {
         val envelope = unwrap(content)
         val from = JsonScalars.str(obj, "from")
         return InboundFrame.Message(
-            msgId = JsonScalars.str(obj, "msg_id"),
+            msgId = JsonScalars.str(obj, MESSAGE_ID),
             claimedAddress = from ?: envelope.fromAddress,
             claimedName = envelope.fromName,
             text = envelope.text,

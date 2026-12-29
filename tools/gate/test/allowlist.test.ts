@@ -14,7 +14,7 @@
 // a credential-shaped assignment sitting in this file would trip the very scan this proves.
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AllowlistError, HEADER, OUTPUT, render } from "../src/lib/allowlist.ts";
@@ -26,7 +26,7 @@ const allowPath = join(repoRoot, OUTPUT);
 /** True when grep -vEf lets the hit THROUGH (reported); false when the allowlist exempts it. */
 function reported(hit: string, allowlist: string): boolean {
   const proc = spawnSync("grep", ["-vEf", allowlist], { input: `${hit}\n` });
-  if (proc.status !== null && proc.status > 1) throw new Error(`grep rejected ${allowlist}: ${proc.stderr}`);
+  if (proc.status !== 0 && proc.status !== 1) throw new Error(`grep did not judge ${allowlist}: ${proc.error ?? proc.signal ?? proc.stderr}`);
   return proc.status === 0;
 }
 
@@ -107,5 +107,21 @@ describe("the generator", () => {
     refuses(source('val a = "x"('), "not a valid ERE");
     refuses(`[[exemption]]\npattern = 'val a = "x"'\n`, "missing `reason`");
     refuses("# no exemptions at all\n", "refusing to emit an empty allowlist");
+  });
+
+  test("a grep that is missing or killed fails the check: it judged no pattern", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gate-allowlist-grep-"));
+    try {
+      const check = () => spawnSync(process.execPath, [join(repoRoot, "tools/gate/index.ts"), "allowlist", "--check"], { env: { PATH: join(dir, "bin") }, encoding: "utf8" });
+      mkdirSync(join(dir, "bin"));
+      const missing = check();
+      writeFileSync(join(dir, "bin", "grep"), "#!/bin/sh\nkill -TERM $$\n", { mode: 0o755 });
+      for (const ran of [missing, check()]) {
+        expect(ran.status).not.toBe(0);
+        expect(ran.stderr).toContain("grep did not judge");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1919,7 +1919,6 @@ no-entrance	tools/gate/test/packaged-worker.test.ts	6
 no-entrance	tools/gate/test/prepush-scope.test.ts	17
 no-entrance	tools/gate/test/raw-nul.test.ts	1
 no-entrance	tools/gate/test/routing.test.ts	6
-no-entrance	tools/gate/test/rules.test.ts	1
 no-entrance	tools/gate/test/run.test.ts	1
 no-entrance	tools/gate/test/selector.test.ts	3
 no-entrance	tools/gate/test/sentinel.test.ts	5

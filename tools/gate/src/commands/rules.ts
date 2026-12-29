@@ -3,16 +3,9 @@
 // hook event arrives on stdin and the decision leaves on stdout (src/lib/hook.ts;
 // .claude/settings.json routes PreToolUse to it).
 //
-// Five legs, in order, with `&&` semantics:
-//   1. `ast-grep scan` over the tree and 2. `ast-grep test --skip-snapshot-tests` — the two
-//      invocations `npm run gate:rules` used to spell (package.json:15); that script is now this
-//      verb. (A third leg once ran the dormant .rules/kotlin pack's own cases; it held 0 rule-tests
-//      and PR 1 deleted both.)
-//   3. rule ROUTING (src/lib/routing.ts): the walls leg proves the routed rules pass; it cannot
-//      prove they are ALL routed. Completeness, not conformance.
-//   4. SINGLE-SOURCE (src/lib/single-source.ts): a guarded literal has one declaration, not two.
-//   5. the CONFIG GUARD (src/lib/configguard.ts): the surface a generator weakens next when the
-//      code is walled — the detekt posture, the rule severities, and the Dependabot Kotlin scope.
+// In order, and the first that fails ends the run: `ast-grep scan` over the tree, the rules' own cases, then the checks
+// ast-grep cannot make. Rule ROUTING (src/lib/routing.ts) is one of those: the walls leg proves the routed rules pass; it
+// cannot prove they are ALL routed. Completeness, not conformance.
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { FEW_FILES_THREADS, runAstGrep, SCAN_THREADS } from "../lib/astgrep.ts";
@@ -38,6 +31,14 @@ export const usage =
  *  walks up to it. It stays at the repository root: ruleDirs and every files:/ignores: glob
  *  resolve relative to ITS directory. */
 export const ROUTED_CONFIG = "sgconfig.yml";
+
+/** The tree checks that share one report, in the order they run. Each runs only when the ones before it passed. */
+const TREE_CHECKS: readonly { readonly name: string; readonly problems: (repoRoot: string, changed?: ReadonlySet<string>) => readonly string[] }[] = [
+  { name: "static-object-ratchet", problems: staticObjectRatchetProblems },
+  { name: "hygiene-ratchets", problems: hygieneRatchetProblems },
+  { name: "raw-nul", problems: (repoRoot) => rawNulProblems(repoRoot).map((problem) => `raw-nul: ${problem}`) },
+  { name: "no-dead-ends", problems: noDeadEndsProblems },
+];
 
 const LEGS: readonly (readonly string[])[] = [
   ["scan", ...SCAN_THREADS],
@@ -114,37 +115,15 @@ export async function rules(argv: readonly string[]): Promise<number> {
   }
   console.log("config-guard: PASS");
 
-  const staticObjects = staticObjectRatchetProblems(repoRoot, changed);
-  if (staticObjects.length) {
-    for (const p of staticObjects) console.error(`  ✗ ${p}`);
-    console.error("static-object-ratchet: FAIL");
-    return 1;
+  for (const { name, problems } of TREE_CHECKS) {
+    const found = problems(repoRoot, changed);
+    if (found.length) {
+      for (const p of found) console.error(`  ✗ ${p}`);
+      console.error(`${name}: FAIL`);
+      return 1;
+    }
+    console.log(`${name}: PASS`);
   }
-  console.log("static-object-ratchet: PASS");
-
-  const hygiene = hygieneRatchetProblems(repoRoot, changed);
-  if (hygiene.length) {
-    for (const p of hygiene) console.error(`  ✗ ${p}`);
-    console.error("hygiene-ratchets: FAIL");
-    return 1;
-  }
-  console.log("hygiene-ratchets: PASS");
-
-  const rawNul = rawNulProblems(repoRoot);
-  if (rawNul.length) {
-    for (const p of rawNul) console.error(`  ✗ raw-nul: ${p}`);
-    console.error("raw-nul: FAIL");
-    return 1;
-  }
-  console.log("raw-nul: PASS");
-
-  const deadEnds = noDeadEndsProblems(repoRoot, changed);
-  if (deadEnds.length) {
-    for (const p of deadEnds) console.error(`  ✗ ${p}`);
-    console.error("no-dead-ends: FAIL");
-    return 1;
-  }
-  console.log("no-dead-ends: PASS");
   const status = Math.max(handBacks([]), tests(changed ? ["--changed"] : []));
   if (changed) console.log(`rules: read the ${changed.size} file(s) this checkout changed. The pull request's checks read the whole tree, as does bun tools/gate rules --all`);
   return status;

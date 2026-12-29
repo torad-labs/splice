@@ -152,7 +152,6 @@ class ChatStreamTranslatorTest {
         )
         val s = outcome as TurnOutcome.Success
         assertEquals("Hello world", s.text.thinkingText)
-        assertFalse(s.text.thinkingText.contains("HelloHello"))
         // Wire-level: the streamed prefix went out, the final fold emits ONLY the unseen suffix,
         // and the full "Hello world" is never re-sent (the buffer alone can't prove this).
         assertTrue(sink.calls.contains("think:Hello"))

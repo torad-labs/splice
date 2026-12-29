@@ -1364,7 +1364,7 @@ no-entrance	integrations/dialects/openai-chat/src/test/kotlin/splice/dialect/cha
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/ResponsesFunctionNamespaceTest.kt	3
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/ResponsesRepliesPropertyTest.kt	4
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheRestartTest.kt	29
-no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheTest.kt	18
+no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheTest.kt	17
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheWriteBehindTest.kt	4
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningDeliveryBoundaryTest.kt	7
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningEnvelopeLogLatchTest.kt	1
@@ -1872,7 +1872,7 @@ no-entrance	tools/codemode-parity/unaccepted-clear.test.ts	6
 no-entrance	tools/console-own/home.test.ts	3
 no-entrance	tools/console/live.test.ts	1
 no-entrance	tools/console/pilot-ticking.test.ts	2
-no-entrance	tools/cowork/main.test.ts	10
+no-entrance	tools/cowork/main.test.ts	9
 no-entrance	tools/e2e/docker/upgrade_064.test.ts	1
 no-entrance	tools/e2e/test/client-reactions.test.ts	2
 no-entrance	tools/e2e/test/code-mode-guidance-fixtures.test.ts	4
@@ -1941,7 +1941,7 @@ no-entrance	tools/instrumentation-bench/retained.test.ts	4
 no-entrance	tools/lib/browser.test.ts	4
 no-entrance	tools/lib/daemon.test.ts	2
 no-entrance	tools/lib/state.test.ts	7
-no-entrance	tools/probes/restart-drain-read.test.ts	2
+no-entrance	tools/probes/restart-drain-read.test.ts	1
 no-entrance	tools/release/test/accept.test.ts	1
 no-entrance	tools/release/test/changelog.test.ts	4
 no-entrance	tools/release/test/dist.test.ts	7

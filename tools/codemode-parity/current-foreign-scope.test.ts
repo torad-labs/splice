@@ -1,28 +1,12 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
-import { foreignMemberScope, type AstMatch, type ScopeFile } from "./current-foreign-scope";
-import { astRules } from "./current-inventory";
-
-const temporary: string[] = [];
-afterEach(async () => { await Promise.all(temporary.splice(0).map(path => rm(path, { recursive: true, force: true }))); });
+import { expect, test } from "bun:test";
+import { auditScope } from "./_scope-fixture";
 
 async function scope(sources: Record<string, string>, reverse = false) {
-  const root = await mkdtemp(resolve(tmpdir(), "splice-foreign-scope-test-")); temporary.push(root);
-  const files: ScopeFile[] = Object.entries(sources).map(([path, source]) => ({ path, source }));
-  for (const file of files) { const path = resolve(root, file.path); await mkdir(dirname(path), { recursive: true }); await writeFile(path, file.source); }
-  const proc = Bun.spawn([resolve(import.meta.dir, "../../node_modules/.bin/ast-grep"), "scan", "--inline-rules", astRules(), "--json=compact", "--no-ignore", "hidden", root], { stdout: "pipe", stderr: "pipe" });
-  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  expect(code, err).toBe(0);
-  const raw: AstMatch[] = JSON.parse(out); if (reverse) raw.reverse();
-  const result = foreignMemberScope(files, raw, root, ["codex-rs/code-mode"], [
+  const result = await auditScope(sources, [
     { path: "codex-rs/code-mode/Cargo.toml", source: '[package]\nname="codex-code-mode"\n[dependencies]\nserde_json="1"\n' },
     { path: "codex-rs/protocol/Cargo.toml", source: '[package]\nname="codex-protocol"\n[dependencies]\nserde="1"\n' },
-  ]);
-  const selected = (file: string, text: string) => raw.filter(node => node.file === resolve(root, file) && node.text.slice(0,node.text.indexOf("{")).includes(text) && node.ruleId === "function_item")
-    .map(node => result.selections.get(`${file}#function_item@${node.range.byteOffset.start}`)?.state);
-  return { ...result, selected };
+  ], reverse);
+  return { ...result, selected: (file: string, header: string) => result.functions(file, text => text.slice(0, text.indexOf("{")).includes(header)) };
 }
 
 test("associated helpers remain required through crate-root reexports and aliases", async () => {
@@ -34,6 +18,13 @@ test("associated helpers remain required through crate-root reexports and aliase
   expect(result.selected("codex-rs/protocol/src/tool_name.rs", "fn new")).toEqual(["required"]);
   expect(result.selected("codex-rs/protocol/src/tool_name.rs", "fn unused")).toEqual(["foreign-context"]);
   expect(result.unresolved).toEqual([]);
+  // `{self}` binds the module under its own name, `{self as set}` under the given one.
+  const grouped = await scope({
+    "codex-rs/code-mode/src/lib.rs": "use codex_protocol::tools::{self, Other}; use codex_protocol::kit::{self as set}; pub fn exec(_: Other) { tools::Name::new(); set::open(); }",
+    "codex-rs/protocol/src/lib.rs": "pub mod tools { pub struct Other; pub struct Name; impl Name { pub fn new() {} pub fn unused() {} } } pub mod kit { pub fn open() {} }",
+  });
+  for (const [name, state] of [["fn new", "required"], ["fn open", "required"], ["fn unused", "foreign-context"]] as const) expect(grouped.selected("codex-rs/protocol/src/lib.rs", name)).toEqual([state]);
+  expect(grouped.unresolved).toEqual([]);
 });
 
 test("serializing an inferred local DTO retains its complete wire fields and exact local serde helper", async () => {
@@ -101,6 +92,15 @@ test("a called local helper shadows the global helper while an uncalled local bo
   expect(result.selected("codex-rs/protocol/src/lib.rs","fn leaf")).toEqual(["required"]);
   expect(result.selected("codex-rs/protocol/src/lib.rs","fn unused")).toEqual(["foreign-context"]);
   expect(result.selected("codex-rs/protocol/src/lib.rs","fn unrelated")).toEqual(["foreign-context"]);
+  // An import in a function body belongs to that body: the sibling's `f` is another function.
+  const imports=await scope({
+    "codex-rs/code-mode/src/lib.rs":"pub fn exec() { codex_protocol::first(); }",
+    "codex-rs/protocol/src/lib.rs":"pub fn first() { use crate::a::run as f; use crate::c::*; f(); pick(); } pub fn second() { use crate::b::run as f; f(); } pub mod a { pub fn run() {} } pub mod b { pub fn run() {} } pub mod c { pub fn pick() {} pub fn idle() {} }",
+  });
+  expect(imports.unresolved).toEqual([]);
+  expect(imports.selected("codex-rs/protocol/src/lib.rs","fn run")).toEqual(["required","foreign-context"]);
+  expect(imports.selected("codex-rs/protocol/src/lib.rs","fn pick")).toEqual(["required"]);
+  expect(imports.selected("codex-rs/protocol/src/lib.rs","fn idle")).toEqual(["foreign-context"]);
 });
 
 test("reexport cycle resolution is independent of declaration and file order", async () => {
@@ -111,8 +111,6 @@ test("reexport cycle resolution is independent of declaration and file order", a
     "codex-rs/protocol/src/response.rs": "use crate::CellId; pub struct RuntimeResponse { id: CellId } impl RuntimeResponse { pub fn new(id: CellId) -> Self { Self { id } } }",
   };
   const forward = await scope(sources), backward = await scope(Object.fromEntries(Object.entries(sources).reverse()), true);
-  const states = (result: typeof forward) => [...result.selections].map(([id, value]) => [id, value.state]).sort(([a], [b]) => a!.localeCompare(b!));
-  expect(states(backward)).toEqual(states(forward));
   expect([...backward.selections]).toEqual([...forward.selections]);
   expect(backward.unresolved).toEqual(forward.unresolved);
   expect(forward.unresolved).toEqual([]);
@@ -138,22 +136,22 @@ test("glob reexports retain associated methods without selecting unrelated metho
 });
 
 test("unresolved project imports produce blocking diagnostics", async () => {
-  const result = await scope({
-    "codex-rs/code-mode/src/lib.rs": "use codex_protocol::missing::ToolName; pub fn exec() { ToolName::new(); }",
-    "codex-rs/protocol/src/tool_name.rs": "pub struct ToolName; impl ToolName { pub fn new() {} }",
-  });
-  expect(result.unresolved.some(issue => issue.expression === "ToolName::new" && issue.paths.includes("codex_protocol::missing::ToolName::new"))).toBe(true);
+  for (const caller of ["use codex_protocol::missing::ToolName; pub fn exec() { ToolName::new(); }", "pub fn exec() { use codex_protocol::missing::ToolName; ToolName::new(); }"]) {
+    const result = await scope({ "codex-rs/code-mode/src/lib.rs": caller, "codex-rs/protocol/src/tool_name.rs": "pub struct ToolName; impl ToolName { pub fn new() {} }" });
+    expect(result.unresolved.some(issue => issue.expression === "ToolName::new" && issue.paths.includes("codex_protocol::missing::ToolName::new"))).toBe(true);
+  }
 });
 
 test("a derived deserialize call requires the type that derives it, and one without the derive stays unresolved", async () => {
-  const sources = (derive: string) => ({
+  const sources = (derive: string, before = "") => ({
     "codex-rs/code-mode/src/lib.rs": "use codex_protocol::models::Body; pub fn exec<'de, D: serde::Deserializer<'de>>(input: D) { let _ = Body::deserialize(input); }",
-    "codex-rs/protocol/src/models.rs": `#[derive(Debug${derive})]\n#[serde(untagged)]\npub enum Body { Text(String) }`,
+    "codex-rs/protocol/src/models.rs": `${before}#[derive(Debug${derive})]\n#[serde(untagged)]\npub enum Body { Text(String) }`,
   });
   const derived = await scope(sources(", Deserialize"));
   expect(derived.unresolved).toEqual([]);
   expect([...derived.selections].some(([id, value]) => id.startsWith("codex-rs/protocol/src/models.rs#enum_item@") && value.state === "required")).toBe(true);
-  expect((await scope(sources(""))).unresolved.some(issue => issue.expression === "Body::deserialize")).toBe(true);
+  // The derive of the type written directly above is not Body's.
+  for (const before of ["", "#[derive(Deserialize)]\npub struct Above;\n"]) expect((await scope(sources("", before))).unresolved.some(issue => issue.expression === "Body::deserialize")).toBe(true);
 });
 
 test("external imports and prelude types are not unresolved project references", async () => {
@@ -168,6 +166,14 @@ test("receiver dispatch follows inherited trait methods", async () => {
   });
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn handle")).toEqual(["required"]);
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn unrelated")).toEqual(["foreign-context"]);
+  // Formatting dispatches to an implementation in whichever file holds it.
+  const formatted = await scope({
+    "codex-rs/code-mode/src/lib.rs": 'use codex_protocol::model::Item; pub fn exec(item: Item) { let _ = format!("{}", item); }',
+    "codex-rs/protocol/src/lib.rs": "pub mod model; mod display;", "codex-rs/protocol/src/model.rs": "pub struct Item;",
+    "codex-rs/protocol/src/display.rs": "use crate::model::Item; impl std::fmt::Display for Item { fn fmt(&self) {} } impl Item { fn idle(&self) {} }",
+  });
+  expect(formatted.selected("codex-rs/protocol/src/display.rs", "fn fmt")).toEqual(["required"]);
+  expect(formatted.selected("codex-rs/protocol/src/display.rs", "fn idle")).toEqual(["foreign-context"]);
 });
 test("typed serde fields retain named visitor/default helpers without selecting unrelated functions", async () => {
   const result = await scope({
@@ -177,6 +183,12 @@ test("typed serde fields retain named visitor/default helpers without selecting 
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn default_mode")).toEqual(["required"]);
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn deserialize_mode")).toEqual(["required"]);
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn unrelated")).toEqual(["foreign-context"]);
+  // A field typed by an alias carries the fields of the type behind it.
+  const aliased = await scope({
+    "codex-rs/code-mode/src/lib.rs": "use codex_protocol::Outer; pub fn exec(input: Outer) { let _ = serde_json::to_value(input); }",
+    "codex-rs/protocol/src/lib.rs": "pub struct Outer { pub inner: Alias } pub type Alias = Vec<Inner>; pub struct Inner { pub deep: bool } pub struct Idle { pub deep: bool }",
+  });
+  expect([...aliased.selections].filter(([id]) => id.includes("#field_declaration@")).map(([, value]) => value.state)).toEqual(["required", "required", "foreign-context"]);
 });
 test("const function names remain callable dependency members", async () => {
   const result = await scope({
@@ -211,6 +223,13 @@ test("typed serialization dispatch retains a handwritten serde implementation", 
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn serialize")).toEqual(["required"]);
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn helper")).toEqual(["required"]);
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn unrelated")).toEqual(["foreign-context"]);
+  // Each caller that serializes the type reaches the method, so leaving one caller out cannot hide it.
+  const twice = await scope({
+    "codex-rs/code-mode/src/lib.rs": "use codex_protocol::Payload; pub fn exec(value: Payload) { let _ = serde_json::to_string(&value); } pub fn again(value: Payload) { let _ = serde_json::to_string(&value); }",
+    "codex-rs/protocol/src/lib.rs": "pub struct Payload; impl serde::Serialize for Payload { fn serialize(&self) {} }",
+  });
+  const method = [...twice.selections].find(([id]) => id.startsWith("codex-rs/protocol/src/lib.rs#function_item@"))![1];
+  expect(new Set(method.incoming.filter(link => link.relation.startsWith("implicit handwritten serde dispatch")).map(link => link.from)).size).toBe(2);
 });
 test("sorting a typed collection retains its handwritten Ord comparator", async () => {
   const result = await scope({

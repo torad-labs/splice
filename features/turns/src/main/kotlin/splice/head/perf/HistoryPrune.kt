@@ -64,7 +64,7 @@ internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)
             val taken = take(file, momentMs)
             turns += taken.turns
             bytes += taken.bytes
-            if (taken.turns == 0L) continue
+            if (taken.rows == 0L) continue
             if (taken.wholeFile) deleted += 1 else rewritten += 1
         }
         log("[history] pruned $turns turn(s), $bytes byte(s): $deleted file(s) deleted, $rewritten rewritten\n")
@@ -77,30 +77,29 @@ internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)
         }
         val weighed = weigh(file, momentMs)
         when {
-            weighed.turns == 0L -> Unit
+            weighed.rows == 0L -> Unit
             weighed.kept == 0L -> Files.deleteIfExists(file)
             else -> rewrite(file, momentMs)
         }
-        return Taken(weighed.turns, weighed.bytes, wholeFile = weighed.kept == 0L)
+        return Taken(weighed.rows, weighed.turns, weighed.bytes, wholeFile = weighed.kept == 0L)
     }
 
     /** One read that says what a cut takes and whether anything would be left. */
     private fun weigh(file: Path, momentMs: Long): Weighed {
+        var rows = 0L
         var turns = 0L
         var bytes = 0L
         var kept = 0L
         RecordLines(file).use { lines ->
             while (true) {
                 val line = lines.next() ?: break
-                if (keeps(line, momentMs)) {
-                    kept += 1
-                } else {
-                    turns += 1
-                    bytes += lines.onDisk
-                }
+                val goes = !keeps(line, momentMs)
+                if (goes) rows += 1 else kept += 1
+                if (goes && !record.isLocalStep(line)) turns += 1
+                if (goes) bytes += lines.onDisk
             }
         }
-        return Weighed(turns, bytes, kept)
+        return Weighed(rows, turns, bytes, kept)
     }
 
     /** The kept rows, written to a sibling and moved over the original in one step. */
@@ -137,6 +136,7 @@ internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)
         return stamp == null || stamp >= momentMs
     }
 
-    private data class Weighed(val turns: Long, val bytes: Long, val kept: Long)
-    private data class Taken(val turns: Long, val bytes: Long, val wholeFile: Boolean)
+    /** The rows a cut takes, and how many of them are turns: a step splice answered itself is a row and no turn. */
+    private data class Weighed(val rows: Long, val turns: Long, val bytes: Long, val kept: Long)
+    private data class Taken(val rows: Long, val turns: Long, val bytes: Long, val wholeFile: Boolean)
 }

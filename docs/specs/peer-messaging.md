@@ -273,12 +273,14 @@ sibling, which is then renamed over the target.
 <settings dir>/peers/                       the folder holding splice.toml (usually ~/.config/splice); made by the first register (D)
   <name>/peer.json                          the registration (D writes; B and the daemon read)
   <name>/peer.key                           the peer's control-plane key, the one copy of it (D writes)
-  <name>/webhook.secret                     the webhook HMAC secret, minted at webhook set (D writes; C reads)
-  <name>/webhook.bearer                     optional bearer for the receiver, copied from --bearer-file (D writes; C reads)
+  <name>/webhook.secret                     the webhook HMAC secret, minted at webhook set (D writes; the receiver's owner reads)
+  <name>/webhook.bearer                     optional bearer for the receiver, copied from --bearer-file (D writes)
+  <name>/webhook.secret.<id>, webhook.bearer.<id>   the same two for one webhook, named in peer.json beside its URL (D writes; C reads)
 <state folder>/peers/<name>/               the state folder StatePaths resolves
   journal.jsonl                             inbound messages and receipts (C's journal; written only by the helper)
   outbox.jsonl                              sends made as this peer (C's log; written only by the daemon)
   read.cursor                               last seq the reader acknowledged (daemon writes)
+  acknowledged.json                         a Desktop chat's acknowledged messages by id, and whose receipt went (daemon writes)
   webhook.cursor                            last seq the webhook finished, pushed or failed (helper writes)
   helper.json                               {"pid":..,"procStart":"..","socket":"..","startedAt":..,"version":".."} (helper writes)
   helper.log                                counts and errors, never text or keys (helper writes)
@@ -312,7 +314,8 @@ head-isolation law is not touched. It is the one place Splice writes under `~/.c
 ```
 
 When a webhook is set, the field becomes
-`{"url":"https://…","enabled":true,"secretFile":"webhook.secret","bearerFile":"webhook.bearer"|null}`.
+`{"url":"https://…","enabled":true,"secretFile":"webhook.secret.<id>","bearerFile":"webhook.bearer.<id>"|null}`,
+with a new `<id>` at every set, so the URL and its credentials change in one write.
 
 - **`name`** matches `^[a-z][a-z0-9-]{1,31}$`. It may not be a reserved name: `system`, `user`, `operator`,
   `human`, `assistant`, `claude`, `anthropic`, `splice` or `splice-console`, or a name the install lists in

@@ -21,13 +21,21 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.time.Duration
+import java.util.UUID
+import kotlin.io.path.name
+
+private const val WRAPPED_FILE_PREFIX = "wrapped-mcp-"
+private const val WRAPPED_FILE_SUFFIX = ".json"
 
 /** The `--mcp-config` file a wrapped launch hands Claude Code: each of the operator's user-scope servers splice hosts,
  *  as the HTTP entry a head's home carries ([McpSharing.plan]). An entry passed this way replaces the user-scope one
  *  of the same name (Claude Code 2.1.296, Oct 12: one ast-grep, "Dynamically configured", its stdio command
  *  never spawned), so plain claude connects to the one hosted copy instead of starting its own, and ~/.claude.json
  *  stays as written. The entries carry the MCP-scoped bearer, so they go in an owner-only file in [dir], never in
- *  argv, which any process on the machine can read. */
+ *  argv, which any process on the machine can read. Each launch has a file of its own, since two launches of one head
+ *  in two folders name different servers: it is named for the launch's pid, or for no one when the launch gave none,
+ *  and a later launch removes it once that process is gone, or a day after it was written. */
 public class HostedMcpOverlay(
     private val home: Path,
     private val sharing: McpSharing,
@@ -36,14 +44,14 @@ public class HostedMcpOverlay(
     private val registry: McpUserRegistry = McpUserRegistry(StatePaths(homeDir = home)),
     private val services: McpServiceRegistry = McpServiceRegistry(home),
 ) {
-    /** The launch's `--mcp-config <file>`, or nothing when there is nothing to pass. */
-    public fun args(headKey: String): List<String> = arguments(file(headKey))
+    /** The `--mcp-config <file>` of the launch with pid [launch], or nothing when there is nothing to pass. */
+    public fun args(headKey: String, launch: String? = null): List<String> = arguments(file(headKey, launch))
 
-    public fun file(headKey: String): Path? = overlay(headKey, services.inputs())
+    public fun file(headKey: String, launch: String? = null): Path? = overlay(headKey, launch, services.inputs())
 
     /** An isolated head receives services, not the rest of the person's user-scope servers. */
-    public fun managedArgs(headKey: String): List<String> =
-        arguments(write(headKey, services.inputs(), emptySet()))
+    public fun managedArgs(headKey: String, launch: String? = null): List<String> =
+        arguments(write(headKey, launch, services.inputs(), emptySet()))
 
     /** Use the folder's actual winners, never reinsert a disabled service or promote an override's provenance. */
     internal fun selectedArgs(launch: HubLaunchFor, plan: McpLaunchPlan, managed: Set<String>): List<String> {
@@ -52,25 +60,35 @@ public class HostedMcpOverlay(
         }
         val head = launch.overlayHead
         val file = if (head == null) {
-            write(launch.configDir.fileName.toString(), selected, emptySet())
+            write(launch.configDir.fileName.toString(), launch.launch, selected, emptySet())
         } else {
-            overlay(head, selected, managed)
+            overlay(head, launch.launch, selected, managed)
         }
         return arguments(file)
     }
 
     private fun arguments(file: Path?): List<String> = file?.let { listOf("--mcp-config", it.toString()) }.orEmpty()
 
-    private fun overlay(headKey: String, selected: List<McpServerInput>, masked: Set<String> = emptySet()): Path? {
+    private fun overlay(
+        headKey: String,
+        launch: String?,
+        selected: List<McpServerInput>,
+        masked: Set<String> = emptySet(),
+    ): Path? {
         val local = servers().orEmpty()
         val imported = registry.entries()
         val base = (imported + local - masked).map { (name, entry) -> McpServerInput(name, entry) }
         val combined = (base + selected).associateBy { it.name }
         val pass = (imported.keys - local.keys) + selected.map { it.name }
-        return write(headKey, combined.values.toList(), combined.keys - pass)
+        return write(headKey, launch, combined.values.toList(), combined.keys - pass)
     }
 
-    private fun write(headKey: String, inputs: List<McpServerInput>, hostedOnly: Set<String>): Path? {
+    private fun write(
+        headKey: String,
+        launch: String?,
+        inputs: List<McpServerInput>,
+        hostedOnly: Set<String>,
+    ): Path? {
         val plan = sharing.plan(inputs, headKey.ifBlank { null })
         val names = plan.hosted.keys + (plan.rewritten.keys - hostedOnly)
         if (names.isEmpty()) return null
@@ -79,14 +97,30 @@ public class HostedMcpOverlay(
                 names.forEach { name -> plan.rewritten[name]?.let { put(name, it) } }
             }
         }
-        val file = dir.resolve("wrapped-mcp-${headKey.ifBlank { "claude" }}.json")
+        val owner = launch?.toLongOrNull() ?: UUID.randomUUID()
+        val file = dir.resolve("$WRAPPED_FILE_PREFIX${headKey.ifBlank { "claude" }}.$owner$WRAPPED_FILE_SUFFIX")
         return try {
+            sweep()
             SecureFile.writeAtomic0600(file, body.toString())
             file
         } catch (unwritable: IOException) {
             log("[mcp] plain claude runs its own servers: ${SafeFailureText.render(unwritable)}\n")
             null
         }
+    }
+
+    private fun sweep() {
+        if (!Files.isDirectory(dir)) return
+        Files.newDirectoryStream(dir, "$WRAPPED_FILE_PREFIX*$WRAPPED_FILE_SUFFIX").use { files ->
+            files.filter(::left).forEach(Files::deleteIfExists)
+        }
+    }
+
+    /** Whether the launch [file] was written for is over: its process is gone, or it named none and is a day old. */
+    private fun left(file: Path): Boolean {
+        val pid = file.name.removeSuffix(WRAPPED_FILE_SUFFIX).substringAfterLast('.').toLongOrNull()
+        if (pid != null) return !ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)
+        return file.toFile().lastModified() < System.currentTimeMillis() - Duration.ofDays(1).toMillis()
     }
 
     /** The person's user-scope `mcpServers`, as Claude Code reads them from ~/.claude.json while

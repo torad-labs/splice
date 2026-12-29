@@ -15,6 +15,9 @@ private const val PEER_KEY_BYTES = 32
 // why: 32 random bytes as hex for the webhook HMAC secret (3.2).
 private const val SECRET_BYTES = 32
 
+// why: tells one webhook's credential files from the last one's; 8 random bytes never repeat over a peer's webhooks.
+private const val WEBHOOK_ID_BYTES = 8
+
 internal const val KEY_PREFIX = "splp_"
 
 /** Reads a fresh bearer without letting a stdio connection adopt a different peer registration. */
@@ -56,6 +59,9 @@ internal class PeerKeys(private val random: SecureRandom) {
     fun mint(): String = KEY_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes(PEER_KEY_BYTES))
 
     fun secret(): String = HexFormat.of().formatHex(bytes(SECRET_BYTES))
+
+    /** The id one webhook's own credential files end in. */
+    fun webhookId(): String = HexFormat.of().formatHex(bytes(WEBHOOK_ID_BYTES))
 
     fun hash(key: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8)))

@@ -54,8 +54,10 @@ function copyOfTree(): string {
   const tree = join(mkdtempSync(join(tmpdir(), "signin-e2e-break-")), "tree");
   trees.push(tree);
   git(["worktree", "add", "--detach", tree, "HEAD"], ROOT);
-  const diff = spawnSync("git", ["diff", "HEAD", "--binary"], { cwd: ROOT, maxBuffer: 1 << 30 }).stdout;
-  if (diff.length > 0) git(["apply", "--binary", "--whitespace=nowarn"], tree, diff);
+  // read as bytes, so a file that is not UTF-8 arrives whole
+  const diff = spawnSync("git", ["diff", "HEAD", "--binary"], { cwd: ROOT, maxBuffer: 1 << 30 });
+  if (diff.status !== 0) throw new Error(`git diff HEAD --binary failed in ${ROOT}:\n${diff.stderr}`);
+  if (diff.stdout.length > 0) git(["apply", "--binary", "--whitespace=nowarn"], tree, diff.stdout);
   for (const f of git(["ls-files", "-o", "--exclude-standard", "-z"], ROOT).split("\0").filter(Boolean)) {
     mkdirSync(dirname(join(tree, f)), { recursive: true });
     copyFileSync(join(ROOT, f), join(tree, f));

@@ -140,10 +140,28 @@ internal class Harness(
         start: HookStarts.Start,
     ): HarnessEnd {
         val thread = request?.thread ?: return HarnessEnd.Go(emptyList())
-        // A second request of the thread ends the wait of the first: neither places anything, both go on as today.
-        waits.remove(thread)?.complete(SUPERSEDED)
+        val ended = CompletableDeferred<String>()
+        // A second request of the thread ends the wait of the first, one about to begin included: neither places
+        // anything, both go on as today.
+        waits.put(thread, ended)?.complete(SUPERSEDED)
+        return try {
+            called(CallFor(agent.head, turn, request), thread, first, start, ended)
+        } finally {
+            waits.remove(thread, ended)
+        }
+    }
+
+    /** Calls the capabilities due for [on], the request of [thread], until its wait is [ended]. */
+    private suspend fun called(
+        on: CallFor,
+        thread: String,
+        first: Boolean,
+        start: HookStarts.Start,
+        ended: CompletableDeferred<String>,
+    ): HarnessEnd {
+        val request = on.request
+        val turn = on.turn
         val hash = records.hashOf(request.firstUser)
-        val on = CallFor(agent.head, turn, request)
         // The capabilities whose rules name the request, in the order splice.toml declares them.
         val named = if (turn.holdable && !stopping.get()) {
             agent.capabilities
@@ -155,13 +173,10 @@ internal class Harness(
         val skipped = notCalled(named, on)
         val due = named.filter { it.name !in skipped }
         if (first) records.update(thread) { taken(it, due, hash, start.states) }
-        val end = if (due.isEmpty()) {
-            HarnessEnd.Go(records.of(thread).placedFor(hash) + start.contexts)
-        } else {
-            held(thread, due, on, hash, start.contexts)
-        }
+        val refused = if (due.isEmpty()) null else held(thread, due, on, ended)
+        if (refused != null) return HarnessEnd.Refused(refused)
         val notes = skipped.map { (name, why) -> "$name: $why" }
-        return if (end is HarnessEnd.Go && notes.isNotEmpty()) end.copy(skipped = notes) else end
+        return HarnessEnd.Go(records.of(thread).placedFor(hash) + start.contexts, skipped = notes)
     }
 
     /** The capabilities among [named] that are not called for [on] though their rules name it, each with the reason,
@@ -189,27 +204,22 @@ internal class Harness(
         return states.fold(taken) { acc, state -> acc.with(state) }
     }
 
+    /** Holds the turn while the capabilities [due] run; the refusal one of them makes of it, if any. */
     private suspend fun held(
         thread: String,
         due: List<Capability>,
         on: CallFor,
-        hash: String?,
-        contexts: List<String>,
-    ): HarnessEnd {
+        ended: CompletableDeferred<String>,
+    ): Decline? {
         val startedMs = clock()
-        val ended = CompletableDeferred<String>()
         val failures = mutableListOf<String>()
         on.turn.hold()
-        waits[thread] = ended
         if (stopping.get()) ended.complete(HEAD_STOPPING)
-        val outcome = try {
+        return try {
             runAll(thread, due, on, ended, failures)
         } finally {
-            waits.remove(thread, ended)
             on.turn.release(Held(due.map { it.name }, clock() - startedMs, failures.toList()))
         }
-        if (outcome == null) return HarnessEnd.Go(records.of(thread).placedFor(hash) + contexts)
-        return HarnessEnd.Refused(outcome)
     }
 
     /** Calls each capability in turn, until one refuses the turn; null when the turn goes on. A wait ended by a

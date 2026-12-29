@@ -1,10 +1,14 @@
 // NEW: V4-133, FEATURES.md §5/§6 — GET/PUT /api/budgets. "spend budgets per head and per day with
 // warn and block", one of the table-stakes items the operator kept in.
 //
-//   GET /api/budgets   {budgets: Budget[], unreadable: string|null, day_resets_at_epoch_ms: number|null, day_started_at_epoch_ms: number|null} —
+//   GET /api/budgets   {budgets: Budget[], unreadable: string|null,
+//                       wrong_rows: {command: string|null, reason: string}[], day_resets_at_epoch_ms: number|null,
+//                       day_started_at_epoch_ms: number|null} —
 //                       unreadable names why the list is empty when budgets.json does not parse (V4-296);
-//                       every head runs unbudgeted then. day_resets_at_epoch_ms is when the budget day next
-//                       rolls over, as admission draws it, so a console on another clock draws the same day
+//                       every head runs unbudgeted then. wrong_rows are the rows of a hand-edited file that are not
+//                       in force, each reason saying what holds for its command now. day_resets_at_epoch_ms is
+//                       when the budget day next rolls over, as admission draws it, so a console on another
+//                       clock draws the same day
 //   PUT /api/budgets   body {budgets: Budget[]} -> the set as SAVED (console/src/entities/budget/api:
 //                       "the store takes what the daemon now holds, rather than the request: a
 //                       value the daemon clamped or refused must not read as applied")
@@ -85,7 +89,7 @@ public class BudgetRoutes(
     /** The daemon passes its enforcement owner; an unwired or unpriced ledger never appears as zero spend. */
     public fun read(enforcement: BudgetEnforcement?): JsonReply = withStore { store ->
         val read = store.read()
-        JsonReply(HttpStatusCode.OK, payloadJson(read.budgets, read.unreadable, enforcement))
+        JsonReply(HttpStatusCode.OK, payloadJson(read, enforcement))
     }
 
     public fun write(body: String): JsonReply = write(body, null)
@@ -107,19 +111,25 @@ public class BudgetRoutes(
             return@withStore refuse(HttpStatusCode.BadRequest, notAProvider(unknown, known.orEmpty()))
         }
         Cancellables.runCatchingCancellable { store.replace(budgets) }.fold(
-            onSuccess = { JsonReply(HttpStatusCode.OK, payloadJson(it, enforcement = enforcement)) },
+            onSuccess = { JsonReply(HttpStatusCode.OK, payloadJson(BudgetsRead(it, null), enforcement)) },
             onFailure = { failure ->
                 refuse(HttpStatusCode.BadRequest, failure.message ?: "the budget write failed with no reason given")
             },
         )
     }
 
-    private fun payloadJson(
-        budgets: List<Budget>,
-        unreadable: String? = null,
-        enforcement: BudgetEnforcement? = null,
-    ): String = buildJsonObject {
-        put("unreadable", unreadable)
+    private fun payloadJson(read: BudgetsRead, enforcement: BudgetEnforcement?): String = buildJsonObject {
+        put("unreadable", read.unreadable)
+        putJsonArray("wrong_rows") {
+            read.wrongRows.forEach { row ->
+                add(
+                    buildJsonObject {
+                        put("command", row.command)
+                        put("reason", row.reason)
+                    },
+                )
+            }
+        }
         // The instant the budget day next rolls over, drawn where admission draws it. A console on another clock
         // computing its own midnight disagreed with the daemon (re-review, Oct 10); null when nothing is wired.
         put("day_resets_at_epoch_ms", enforcement?.dayResetsAtMs())
@@ -127,7 +137,7 @@ public class BudgetRoutes(
         val known = providerKeys()
         known?.let { keys -> putJsonArray("providers") { keys.forEach { add(JsonPrimitive(it)) } } }
         putJsonArray("budgets") {
-            budgets.forEach { budget ->
+            read.budgets.forEach { budget ->
                 val fields = json.encodeToJsonElement(Budget.serializer(), budget).jsonObject
                 val spend = enforcement?.spending(budget.head)
                 val row = buildJsonObject {

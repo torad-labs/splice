@@ -35,6 +35,7 @@ import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerSelfRoutes
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.ReceiptOutcome
 import splice.sessions.peerhost.PeerMailbox
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
@@ -119,6 +120,7 @@ internal class DesktopThreadRelayHttpTest : DesktopSteerHttpFixture() {
                     val held = CopyOnWriteArrayList<Pair<DeliveryStatus, String?>>()
                     delivery.deliver(fx.peer.dpPeer, "msg-busy", "eli", "Please review PR #42") { status, reason ->
                         held += status to reason
+                        ReceiptOutcome.SENT
                     }
                     delivery.deliver(fx.peer.dpPeer, "msg-idle", "eli", "Wake up", null)
                     withTimeout(5_000L) { while (held.isEmpty()) yield() }
@@ -240,7 +242,10 @@ internal class DesktopThreadRelayHttpTest : DesktopSteerHttpFixture() {
 
                     val queued = CompletableDeferred<Unit>()
                     delivery.deliver(fx.peer.dpPeer, "msg-busy", "eli", "Please review PR #42", null)
-                    delivery.deliver(fx.peer.dpPeer, "msg-idle", "eli", "Wake up") { _, _ -> queued.complete(Unit) }
+                    delivery.deliver(fx.peer.dpPeer, "msg-idle", "eli", "Wake up") { _, _ ->
+                        queued.complete(Unit)
+                        ReceiptOutcome.SENT
+                    }
                     withTimeout(5_000L) { queued.await() }
                     val old = dispatch()
                     // Neither journal file retains the original message, but the main never returned its ticket.
@@ -250,6 +255,46 @@ internal class DesktopThreadRelayHttpTest : DesktopSteerHttpFixture() {
                     assertEquals(old["text"], fresh["text"])
                     assertTrue(old.getValue("id") != fresh.getValue("id"))
                     assertEquals(0L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
+                }
+            }
+        }
+
+    @Test
+    fun `a late inbox acknowledgement leaves the newer thread ticket under the same id in place`() =
+        UserHome.within(tempDir.resolve("thread-late-ack")) {
+            testApplication {
+                val fx = threadFixture()
+                val peer = fx.peer.dpPeer
+                val mailbox = fx.peer.mailbox
+                // The inbox moved its cursor but the daemon has not yet returned that acknowledgement.
+                val old = mailbox.ack(peer, 1L)
+                val first = Files.readAllLines(fx.journal).first()
+                Files.writeString(fx.journal, first.replace(""""seq":1""", """"seq":101""") + "\n")
+                fx.delivery().use { delivery ->
+                    val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
+                    routing { rig.routes.register(this) }
+                    suspend fun request(turn: String, extra: String = "") = client.post("/hooks/steer/thread") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"session":"${fx.mainCli}","turn":"$turn","timeout_ms":1000$extra}""")
+                    }
+                    suspend fun claim(turn: String) = request(turn).let { reply ->
+                        assertEquals(HttpStatusCode.OK, reply.status)
+                        Json.parseToJsonElement(reply.bodyAsText()).jsonObject
+                    }
+
+                    delivery.deliver(peer, "msg-busy", "eli", "Please review PR #42", null)
+                    val newer = claim("now")
+                    delivery.acknowledge(peer, old.after, old.through)
+
+                    // Only a still-live ticket can accept this refusal and offer the mail on the next turn.
+                    val refused = request("now", ""","id":${newer.getValue("id")},"refused":true""")
+                    assertEquals(HttpStatusCode.NoContent, refused.status)
+                    val next = claim("next")
+                    assertEquals(newer.getValue("text"), next.getValue("text"))
+                    assertTrue(newer.getValue("id") != next.getValue("id"))
+                    assertEquals(1L, mailbox.readCursor(peer))
+                    assertEquals(1L, mailbox.counts(peer).unread)
                 }
             }
         }

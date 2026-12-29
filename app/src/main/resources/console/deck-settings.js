@@ -233,7 +233,7 @@
     return JSON.stringify({
       part, gate: gate || null, configRead: S.configRead,
       knobs: S.knobs, commands: S.commands, week: S.week, mcp: S.mcp, data: S.data,
-      projects: S.projects, alerts: S.alerts, version: S.version, running: S.running,
+      projects: S.projects, alerts: S.alerts, budgetProblems: S.budgetProblems, version: S.version, running: S.running,
       restartState: S.restartState, upgradeRun: S.upgradeRun, pending: S.pending(),
     });
   }
@@ -770,6 +770,7 @@
           return c;
         };
         ctl.append(make(null, sv, r));
+        (item.problems || []).forEach(p => r.append(h('div', 'lr-problem', p)));
         out.push(r);
         if (item.perCommand && S.knob(item.key).target !== null) out.push(perCommand(item, make));
         break;

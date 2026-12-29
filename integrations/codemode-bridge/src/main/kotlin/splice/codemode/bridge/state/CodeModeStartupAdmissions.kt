@@ -1,6 +1,7 @@
 // NEW: only proven unexecuted source is retryable; every dispatch is durably no-rerun first.
 package splice.codemode.bridge.state
 
+import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodeModeClientStart
 import splice.codemode.bridge.CodeModeDispatchStage
 import splice.codemode.bridge.CodeModePersistenceException
@@ -8,7 +9,6 @@ import splice.codemode.bridge.CodeModePhase
 import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodexCodeModeStore
 import splice.upstream.codemode.CodeModeCell
-import java.time.Clock
 
 /** Owns generation tickets and retry-proof transitions through the existing exact-key changed-cell journal. */
 internal class CodeModeStartupAdmissions(
@@ -16,9 +16,10 @@ internal class CodeModeStartupAdmissions(
     private val records: List<CodeModeRecord>,
     private val history: CodeModeExpiredHistory,
     private val store: CodexCodeModeStore,
-    private val clock: Clock,
+    private val config: CodeModeBridgeConfig,
     private val cells: MutableMap<String, CodeModeCell>,
 ) {
+    private val cleanup = CodeModeCellCleanup(config.log)
     val entries = mutableMapOf<String, Long>()
     var generation = 0L
         private set
@@ -84,12 +85,12 @@ internal class CodeModeStartupAdmissions(
         val admittedGeneration = entries.remove(record.id)
         val rejected = admittedGeneration != generation || record !in records || record.error != null
         if (rejected) {
-            cell.close()
+            cleanup.dispose(cell)
             if (record in records) {
                 CodeModeRecordErrors.replace(
                     record,
                     record.error ?: "code-mode runtime stopped during startup; source was not rerun",
-                    clock.millis(),
+                    config.clock.millis(),
                 )
                 store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
             }
@@ -102,7 +103,7 @@ internal class CodeModeStartupAdmissions(
                 store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
             } catch (failure: CodeModePersistenceException) {
                 record.update { copy(phase = CodeModePhase.LOST) }
-                cell.close()
+                cleanup.dispose(cell)
                 throw failure
             }
             cells[record.id] = cell
@@ -113,7 +114,7 @@ internal class CodeModeStartupAdmissions(
     /** The typed runtime failure proved source was never sent, including across a head stop. */
     fun failed(record: CodeModeRecord) = access.withKey(record.key) {
         entries.remove(record.id)
-        val now = clock.millis()
+        val now = config.clock.millis()
         record.update {
             copy(
                 phase = CodeModePhase.STARTING,

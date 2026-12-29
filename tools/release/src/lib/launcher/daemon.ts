@@ -36,6 +36,8 @@ export interface Daemon {
   refused: number;
   /** launch requests received, refused or not */
   launches: number;
+  /** the Content-Length of each of those launches, "" for a chunked body */
+  launchLengths: string[];
   /** Drop what the last arm recorded. A method, not an assignment: an arm that cleared a field by
    *  hand would have the compiler narrow it to `undefined` and the assertion after it to `never`. */
   forget(): void;
@@ -79,6 +81,7 @@ export function startDaemon(statePath: string, gateway: string, shimVersion: str
     if (url.pathname.startsWith("/launch/")) {
       daemon.launches += 1;
       const contentLength = request.headers.get("content-length") ?? "";
+      daemon.launchLengths.push(contentLength);
       const busy = (): Response => {
         daemon.refused += 1;
         return new Response('{"type":"error","error":{"type":"overloaded_error","message":"gateway busy; retry"}}', { status: 529 });
@@ -121,6 +124,7 @@ export function startDaemon(statePath: string, gateway: string, shimVersion: str
     ingressBudget: 0,
     refused: 0,
     launches: 0,
+    launchLengths: [],
     charged: 0,
     injectEnvKey: false,
     pwnedFile,
@@ -133,6 +137,7 @@ export function startDaemon(statePath: string, gateway: string, shimVersion: str
       daemon.ingressBudget = 0;
       daemon.refused = 0;
       daemon.launches = 0;
+      daemon.launchLengths = [];
     },
     stop() {
       for (const server of servers) server.stop(true);

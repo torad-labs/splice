@@ -150,20 +150,13 @@ function expectRolledBack(box: Box, out: string) {
 }
 
 describe("splice-launch crash-loop rollback", () => {
-  test("three crashes within the window roll back to previous and re-exec it with the sockets", async () => {
-    const box = sandbox();
+  test.each([
+    ["a regular file", false],
+    ["a release symlink", true],
+  ] as const)("three crashes within the window roll back to previous and re-exec it with the sockets, the live jar being %s", async (_form, symlinkJar) => {
+    const box = sandbox({ symlinkJar });
     expect((await runSupervisor(box)).code).toBe(7);
     expect((await runSupervisor(box)).code).toBe(7);
-    const third = await runSupervisor(box);
-
-    expect(third.code).toBe(0);
-    expectRolledBack(box, third.out);
-  });
-
-  test("rollback also works when the live jar is a release symlink", async () => {
-    const box = sandbox({ symlinkJar: true });
-    await runSupervisor(box);
-    await runSupervisor(box);
     const third = await runSupervisor(box);
 
     expect(third.code).toBe(0);
@@ -179,7 +172,7 @@ describe("splice-launch crash-loop rollback", () => {
     expect(third.code).toBe(7);
     expect(third.out).toContain("the daemon crashed 3 times within 300 seconds; no auto-rollback was applied, systemd will restart it with backoff");
     expect(readlinkSync(join(box.share, "releases", "current"))).toBe("2.0.0");
-    expect(readfileOrEmpty(join(box.share, "splice.jar"))).toBe(CURRENT_JAR);
+    expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe(CURRENT_JAR);
     expect(existsSync(box.stateFile)).toBe(false);
   });
 
@@ -226,9 +219,8 @@ describe("splice-launch crash-loop rollback", () => {
   });
 
   test("a failed HUP successor leaves the serving daemon and install running", async () => {
-    const box = sandbox({ shim: shipped });
-    write(join(box.share, "splice.jar"), "jar 2.0.0 good-old\n");
-    write(join(box.share, "releases", "2.0.0", "splice.jar"), "jar 2.0.0 good-old\n");
+    const box = sandbox();
+    installCurrent(box, "jar 2.0.0 good-old\n");
     const oldPid = join(box.dir, "old.pid");
     const finish = join(box.dir, "finish");
     const successor = join(box.dir, "successor");
@@ -275,20 +267,11 @@ exit 11
       write(finish, "");
       expect(await proc.exited).toBe(0);
     } finally {
-      if (existsSync(oldPid)) {
-        const pid = Number(readFileSync(oldPid, "utf8").trim());
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
-        }
-      }
+      // The serving daemon leaves at the finish file. It is not signalled by the PID it wrote: once it has exited,
+      // that number can be another process's.
+      write(finish, "");
       proc.kill("SIGKILL");
     }
   });
 
 });
-
-function readfileOrEmpty(path: string): string {
-  return existsSync(path) ? readFileSync(path, "utf8") : "";
-}

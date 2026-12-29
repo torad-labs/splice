@@ -28,8 +28,9 @@ internal fun openTurn(port: Int, session: String, json: String): Socket {
     return socket
 }
 
-/** Asks [cond] every [everyMs] until it holds or [capMs] has passed, and once more at the end. */
-internal suspend fun pollUntil(capMs: Long, everyMs: Long, cond: () -> Boolean): Boolean {
+/** Whether [cond] came true within [capMs], asked every [everyMs] and once more at the end: for gate, mock and file state
+ *  that changes server-side with no signal to await. */
+internal suspend fun pollUntil(capMs: Long, everyMs: Long = 50L, cond: () -> Boolean): Boolean {
     val deadline = System.currentTimeMillis() + capMs
     while (System.currentTimeMillis() < deadline) {
         if (cond()) return true

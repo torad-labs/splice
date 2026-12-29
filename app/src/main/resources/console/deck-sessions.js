@@ -143,8 +143,9 @@
     });
   }
   /** the hour of a session from its requests: per minute, working where splice served it a request */
-  // a request row names its session by the first eight characters of its id, as the old Sessions page asked for it
-  function ticksOf(id) { return perfRows.get(String(id).slice(0, 8)) || []; }
+  // perfRows is keyed by the first eight characters of a session's id, which two sessions can share: a request that names
+  // its session's whole id counts for that session alone, and an older one that does not counts for each that starts so
+  function ticksOf(id) { return (perfRows.get(String(id).slice(0, 8)) || []).filter(k => !k.id || k.id === id); }
   function histOf(s) {
     const out = new Array(WIN).fill('idle'), t = Date.now();
     for (const k of ticksOf(s.id)) { const b = WIN - 1 - Math.floor((t - k.t) / MIN); if (b >= 0 && b < WIN) out[b] = 'working'; }
@@ -250,7 +251,7 @@
       const sid = String(row.session || row.session_id || '').slice(0, 8), t = epoch(row.ts) || 0;
       if (!sid || t < since) continue;
       if (!perfRows.has(sid)) perfRows.set(sid, []);
-      perfRows.get(sid).push({ t, kind: 'tool', ok: row.outcome === 'ok', tokens: row.in_tokens ?? null });
+      perfRows.get(sid).push({ t, id: row.session_id, kind: 'tool', ok: row.outcome === 'ok', tokens: row.in_tokens ?? null });
     }
     for (const list of perfRows.values()) list.sort((a, b) => a.t - b.t);
   }

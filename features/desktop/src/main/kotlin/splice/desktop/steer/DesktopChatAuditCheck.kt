@@ -46,14 +46,6 @@ internal class DesktopChatAuditCheck(
 
     val hasNativeCommand: Boolean get() = nativeCommands.isNotEmpty()
 
-    fun confirmedAt(): Long? = deliveredWakeAt() ?: nativeStart()
-
-    private fun nativeStart(): Long? {
-        if (main == null) return null
-        check(null)
-        return nativeCommands.firstNotNullOfOrNull { id -> started[id]?.takeIf { it >= minTimestampMs } }
-    }
-
     /** Read-only reconciliation of receipts left by older versions. Never submit a command. */
     fun deliveredWakeAt(): Long? = try {
         wakeFile()?.let { file ->
@@ -112,6 +104,13 @@ internal class DesktopChatAuditCheck(
         }
         if (acceptedText != null && commands.isEmpty()) readQueuedCommands(acceptedText)
         return commandState()
+    }
+
+    /** When the newest command that carried the message started, or null while the chat's own files show no start. */
+    fun startedAt(handoff: ProjectSteerHandoff?): Long? {
+        check(handoff)
+        // A verified native command is independent of the prior prompts counted for an untagged legacy steer.
+        return (commands + nativeCommands).mapNotNull { started[it] }.maxOrNull()
     }
 
     private fun commandState(): MailCommand {

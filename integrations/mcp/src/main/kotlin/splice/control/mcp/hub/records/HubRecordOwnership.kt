@@ -123,7 +123,7 @@ internal class HubRecordOwnership(private val files: HubRecordFiles) {
         }
     }
 
-    private fun claim(body: JsonObject): HubHolderScopeClaim? {
+    fun claim(body: JsonObject): HubHolderScopeClaim? {
         val generation = JsonScalars.str(body, HubFields.GENERATION)
         val scope = JsonScalars.str(body, HubFields.SCOPE)
         if (generation == null || scope == null) return null

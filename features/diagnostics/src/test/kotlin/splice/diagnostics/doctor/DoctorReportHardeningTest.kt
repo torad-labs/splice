@@ -27,6 +27,7 @@ import splice.diagnostics.doctor.report.DoctorJsonReport
 import splice.diagnostics.doctor.report.DoctorRedaction
 import splice.diagnostics.doctor.report.DoctorReportFiles
 import splice.diagnostics.doctor.report.DoctorRun
+import splice.diagnostics.doctor.report.DoctorStateDirScan
 import splice.diagnostics.doctor.report.SafeNames
 import splice.storage.config.StatePaths
 import java.nio.file.Files
@@ -144,6 +145,10 @@ class DoctorReportHardeningTest {
         val entry = perf.getValue("codex").jsonObject
         assertEquals(1, entry.getValue("rows").jsonArray.size)
         assertEquals("rotated: dangling symlink", entry.getValue("read_error").jsonPrimitive.content)
+
+        val root = Files.createSymbolicLink(tmp.resolve("moved-state"), tmp.resolve("gone"))
+        assertEquals(1, DoctorStateDirScan(root).scan(0L).unreadable, "a state root whose target is gone is not empty")
+        assertEquals(0, DoctorStateDirScan(tmp.resolve("never-made")).scan(0L).unreadable)
     }
 
     @Test
@@ -241,6 +246,7 @@ class DoctorReportHardeningTest {
         Files.writeString(perf, """{"outcome":"error:auth-missing"}""" + "\n")
         val undated = probe.perfTailRow("codex", perf)
         assertEquals(CheckStatus.WARN, undated.status, "a failure with no time is never called old: ${undated.detail}")
+        assertTrue("last failure: at an unknown time (error:auth-missing)" in undated.detail, undated.detail)
     }
 
     @Test

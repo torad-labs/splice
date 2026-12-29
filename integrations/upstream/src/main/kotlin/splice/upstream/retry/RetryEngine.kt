@@ -173,33 +173,25 @@ private object Rows {
             }
     }
 
-    /** The leaves a wait or a login can change; the request's own verdicts go to [verdict]. */
+    /** Every leaf, once: what a wait or a login can change, a stream that broke, and the request's own [verdict]. */
     private fun provider(turn: RetryTurn, cause: FailureCause.Provider): RetryStep = when (cause) {
         is FailureCause.Provider.Limited -> RetryLimits.limited(turn, cause)
         is FailureCause.Provider.Overloaded -> RetryLimits.overloaded(turn, cause)
         is FailureCause.Provider.NeedsPayment -> RetryLimits.payment(turn, cause.lift)
-        is FailureCause.Provider.ServerError -> Streams.server(turn)
-        is FailureCause.Provider.Forbidden -> turn.switchOr(turn.end)
-        is FailureCause.Provider.AuthRejected -> Logins.rejected(turn, cause)
-        is FailureCause.Provider.Rejected, is FailureCause.Provider.Empty, is FailureCause.Provider.ReasoningCut,
-        is FailureCause.Provider.Unrecognized, is FailureCause.Provider.TooLong, is FailureCause.Provider.ModelMissing,
+        is FailureCause.Provider.Forbidden, is FailureCause.Provider.AuthRejected -> Logins.barred(turn, cause)
+        is FailureCause.Provider.ServerError, is FailureCause.Provider.Unrecognized -> Streams.failed(turn, cause)
+        is FailureCause.Provider.Empty -> Logins.empty(turn, cause)
+        is FailureCause.Provider.ReasoningCut -> Streams.cut(turn)
+        is FailureCause.Provider.Rejected, is FailureCause.Provider.TooLong, is FailureCause.Provider.ModelMissing,
         is FailureCause.Provider.Refused, is FailureCause.Provider.ToolTear,
         -> verdict(turn, cause)
     }
 
-    private fun verdict(turn: RetryTurn, cause: FailureCause.Provider): RetryStep = when (cause) {
-        is FailureCause.Provider.Rejected ->
-            if (cause.staleReasoning) turn.once(Spend.AMEND, MAX_AMENDS, How.AMEND_REASONING) else turn.end
-        is FailureCause.Provider.Empty -> Logins.empty(turn, cause)
-        is FailureCause.Provider.ReasoningCut ->
-            if (turn.ledger.count(Spend.FOLD) < MAX_FOLD_CONTINUES) turn.again(How.FOLD_CONTINUE) else RetryStep.Keep
-        is FailureCause.Provider.Unrecognized -> Streams.unrecognized(turn)
-        is FailureCause.Provider.TooLong, is FailureCause.Provider.ModelMissing, is FailureCause.Provider.Refused,
-        is FailureCause.Provider.ToolTear,
-        -> turn.end
-        is FailureCause.Provider.Limited, is FailureCause.Provider.Overloaded, is FailureCause.Provider.NeedsPayment,
-        is FailureCause.Provider.ServerError, is FailureCause.Provider.Forbidden, is FailureCause.Provider.AuthRejected,
-        -> provider(turn, cause)
+    /** The provider's word on the request itself: the same bytes meet it again, so only stale reasoning, which can be
+     *  left out of them, is sent once more. */
+    private fun verdict(turn: RetryTurn, cause: FailureCause.Provider): RetryStep {
+        val stale = (cause as? FailureCause.Provider.Rejected)?.staleReasoning == true
+        return if (stale) turn.once(Spend.AMEND, MAX_AMENDS, How.AMEND_REASONING) else turn.end
     }
 
     private fun path(turn: RetryTurn, cause: FailureCause.Path): RetryStep = when (cause) {
@@ -231,9 +223,17 @@ private object Rows {
 
 /** A stream that broke, and a failure no table names. */
 private object Streams {
+    /** A provider's failure that names nothing of the request: its own server's, or one no table names. */
+    fun failed(turn: RetryTurn, cause: FailureCause.Provider): RetryStep =
+        if (cause is FailureCause.Provider.ServerError) server(turn) else unrecognized(turn)
+
+    /** A round whose reasoning was cut goes on while its continuations last, and then the answer stands. */
+    fun cut(turn: RetryTurn): RetryStep =
+        if (turn.ledger.count(Spend.FOLD) < MAX_FOLD_CONTINUES) turn.again(How.FOLD_CONTINUE) else RetryStep.Keep
+
     /** A server error: re-sent three times while the provider's stream never began, and continued from what
      *  arrived once it did. */
-    fun server(turn: RetryTurn): RetryStep {
+    private fun server(turn: RetryTurn): RetryStep {
         if (turn.at.streamBegan) return recovered(turn)
         val n = turn.ledger.count(Spend.SERVER_RESEND)
         return if (n < SERVER_RESENDS) turn.wait(SERVER_FIRST_RESEND_MS shl n) else turn.end
@@ -251,16 +251,15 @@ private object Streams {
 
     /** The provider retired the socket at its planned lifetime: sent again on a fresh one before the stream began, and
      *  continued from what arrived after it, on the rotations' own count and at once. No failure's budget is spent. */
-    fun rotated(turn: RetryTurn): RetryStep = when {
-        turn.ledger.count(Spend.ROTATION) >= MAX_SOCKET_ROTATIONS -> turn.end
-        !turn.at.streamBegan -> turn.again(How.SAME)
-        turn.facts.canContinue -> turn.again(How.REANCHOR)
-        else -> turn.end
-    }
+    fun rotated(turn: RetryTurn): RetryStep = resumed(turn, Spend.ROTATION, MAX_SOCKET_ROTATIONS)
 
-    /** Tried once more by where it stood: sent again before the stream began, continued after it where the head can. */
-    fun unrecognized(turn: RetryTurn): RetryStep = when {
-        turn.ledger.count(Spend.UNRECOGNIZED) >= MAX_UNRECOGNIZED_RETRIES -> turn.end
+    private fun unrecognized(turn: RetryTurn): RetryStep =
+        resumed(turn, Spend.UNRECOGNIZED, MAX_UNRECOGNIZED_RETRIES)
+
+    /** Tried again by where it stood while [spend] is under [budget]: sent again before the stream began, continued
+     *  after it where the head can. */
+    private fun resumed(turn: RetryTurn, spend: Spend, budget: Int): RetryStep = when {
+        turn.ledger.count(spend) >= budget -> turn.end
         !turn.at.streamBegan -> turn.again(How.SAME)
         turn.facts.canContinue -> turn.again(How.REANCHOR)
         else -> turn.end
@@ -269,9 +268,13 @@ private object Streams {
 
 /** A login splice holds, and an answer that came back empty. */
 private object Logins {
+    /** A login that may not send this: one the provider forbids moves to another, and one it rejects is [rejected]. */
+    fun barred(turn: RetryTurn, cause: FailureCause.Provider): RetryStep =
+        if (cause is FailureCause.Provider.AuthRejected) rejected(turn, cause) else turn.switchOr(turn.end)
+
     /** A refused login: the client's own ends the turn at once, since splice never renews a login it only forwards
      *  (ClientAuthProvider), and one splice holds is renewed. */
-    fun rejected(turn: RetryTurn, cause: FailureCause.Provider.AuthRejected): RetryStep =
+    private fun rejected(turn: RetryTurn, cause: FailureCause.Provider.AuthRejected): RetryStep =
         if (cause.owner == LoginOwner.CLIENT) turn.end else refused(turn, cause)
 
     /** Renewed once, its token exchange asked again 2 s and 4 s later while the token endpoint cannot answer, then

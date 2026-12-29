@@ -78,7 +78,9 @@ export function validate(m: Manifest): Manifest {
   requireValue(m.load.kind !== 'concurrency' || m.load.value <= g.max_inflight, 'concurrency exceeds generator cap');
   requireValue(bounded(g.max_iterations, 1, 500000) && Number.isInteger(g.max_iterations), 'invalid max_iterations');
   requireValue(bounded(g.timeout_ms, 50, 120000) && bounded(g.max_wire_bytes, 1024, 64 * 1024 ** 2) && bounded(g.max_schedule_delay_ms, 1, 10000), 'invalid generator limits');
-  if (m.load.kind === 'arrival_rate') requireValue(Math.ceil(m.load.value * (m.duration_ms + m.warmup_ms) / 1000) * m.repetitions <= g.max_iterations, 'planned arrivals exceed max_iterations');
+  // The scheduler rounds each phase up on its own.
+  const slots = (duration: number) => Math.ceil(duration / (1000 / m.load.value));
+  if (m.load.kind === 'arrival_rate') requireValue((slots(m.warmup_ms) + slots(m.duration_ms)) * m.repetitions <= g.max_iterations, 'planned arrivals exceed max_iterations');
   requireValue(m.objectives && bounded(m.objectives.first_content_ms, 1, 3600000) && bounded(m.objectives.completion_ms, 1, 3600000) && (m.objectives.queue_ms === null || bounded(m.objectives.queue_ms, 0, 3600000)), 'invalid objectives');
   requireValue(m.objectives.queue_ms === null, 'queue SLO requires an instrumented queue adapter; generator delay is not server queue time');
   requireValue(JSON.stringify(m.budgets) === JSON.stringify(budget), 'budgets differ from the pre-candidate revision');
@@ -99,6 +101,7 @@ export function validate(m: Manifest): Manifest {
     if (m.role === 'baseline') requireValue(m.source_commit === '45cae7f4fcc3382ebc816fdfe52296aa8ce8a045', 'baseline must be unchanged source');
   }
   if (m.transport === 'websocket') requireValue(m.protocol === 'responses', 'WS fixture uses Responses only');
+  if (['refusal', 'retry'].includes(m.scenario)) requireValue(m.transport !== 'websocket' && m.upstream?.transport !== 'websocket', 'refusal and retry are scripted over HTTP only');
   for (const k of Object.keys(defaults().fixture)) { const n = m.fixture?.[k as keyof Manifest['fixture']]; requireValue(bounded(n, 0, 100000) && Number.isInteger(n), `invalid fixture.${k}`); }
   requireValue(m.fixture && m.fixture.chunks >= 1 && m.fixture.chunks <= 1000 && m.fixture.history_messages >= 1 && m.fixture.history_messages <= 10000, 'invalid fixture shape');
   requireValue(m.fixture.chunks === m.output_tokens_target, 'fixture emits exactly one synthetic token per chunk');

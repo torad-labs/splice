@@ -7,7 +7,6 @@ import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodeModeRecordSnapshot
 import splice.codemode.bridge.state.CodeModeKeptState
 import splice.codemode.bridge.state.CodeModeNativeChain
-import splice.codemode.bridge.state.CodeModeStateJournal
 import splice.codemode.bridge.state.collection.CodeModeRecordKeys
 import splice.core.memory.HeapLease
 
@@ -82,40 +81,25 @@ internal class CodeModeSaveSnapshots(
         val nextRecords = snapshots.map { it.snapshot }
         val roots = snapshots.filter(PreparedCell::rootChanged)
         val before = prior?.records.orEmpty().associateBy(CodeModeRecordSnapshot::id)
-        nextRecords.forEach { snapshot ->
-            val old = before[snapshot.id]
-            if (CodeModeStateJournal.same(snapshot, old)) snapshot.live.retainedBytes = old?.retainedBytes
-        }
+        val (same, cells) = snapshots.partition { it.snapshot == before[it.snapshot.id] }
+        same.forEach { it.snapshot.live.retainedBytes = before[it.snapshot.id]?.retainedBytes }
         val markers = expired.filter { it.key == key }
         val next = CodeModePersistedState(records = nextRecords, expired = markers)
             .takeUnless { it.records.isEmpty() && it.expired.isEmpty() }
         val changed = key in uncertain || next != prior
         if (!changed) return null
-        return delta(key, indexed, next, snapshots, peak)
-            ?: Prepared(key, next, peak, nativeRoots = roots, sources = snapshots)
-    }
-
-    /** Flush all live fields without checkpointing a large journal for a timestamp or late source completion. */
-    private fun delta(
-        key: String,
-        indexed: CodeModeKeptState?,
-        next: CodeModePersistedState?,
-        snapshots: List<PreparedCell>,
-        peak: HeapLease,
-    ): Prepared? {
-        val prior = indexed?.snapshot() ?: return null
-        if (key in uncertain || next == null) return null
-        val sameMetadata = next.expired == prior.expired && next.version == prior.version
-        val sameMembers = next.records.map { it.id } == indexed.records.keys.toList() && sameMetadata
-        val unchangedRoots = snapshots.none(PreparedCell::rootChanged)
-        val deltaOnly = sameMembers && unchangedRoots
-        val cells = snapshots.filterNot { CodeModeStateJournal.same(it.snapshot, indexed.records[it.record.id]) }
-        return if (deltaOnly && cells.isNotEmpty()) {
+        // Flush all live fields without checkpointing a large journal for a timestamp or late source completion.
+        val cellsOnly = key !in uncertain && roots.isEmpty() && cells.isNotEmpty() && sameMembers(prior, next)
+        return if (cellsOnly) {
             Prepared(key, null, peak, cells = cells, sources = snapshots)
         } else {
-            null
+            Prepared(key, next, peak, nativeRoots = roots, sources = snapshots)
         }
     }
+
+    private fun sameMembers(prior: CodeModePersistedState?, next: CodeModePersistedState?): Boolean =
+        prior != null && next != null && next.expired == prior.expired && next.version == prior.version &&
+            next.records.map(CodeModeRecordSnapshot::id) == prior.records.map(CodeModeRecordSnapshot::id)
 
     private fun canPrepareCells(
         record: CodeModeRecord?,
@@ -137,7 +121,7 @@ internal class CodeModeSaveSnapshots(
         val cells = indexed.dirty.values.map { live ->
             live.live.saveGeneration++
             PreparedCell(live, live.snapshot())
-        }.filterNot { CodeModeStateJournal.same(it.snapshot, indexed.records[it.snapshot.id]) }
+        }.filterNot { it.snapshot == indexed.records[it.snapshot.id] }
         if (cells.isEmpty()) {
             indexed.dirty.clear()
             return null

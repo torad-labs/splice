@@ -13,7 +13,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.codemode.bridge.state.CodeModeCellPatch
 import splice.codemode.bridge.state.CodeModeHistoryAnchor
-import splice.codemode.bridge.state.CodeModeJournalEncoding
 import splice.codemode.bridge.state.CodeModeReplayAnchors
 import splice.codemode.bridge.state.CodeModeStateDirectory
 import splice.codemode.bridge.state.CodeModeStateJournal
@@ -65,7 +64,7 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
         assertEquals(listOf(1 to 2, 3 to 1), loaded.nativeSegments.map { it.logicalOffset to it.items.size })
         val kept = listOf(CodeModeNativeSegment(1, listOf(big, small)), CodeModeNativeSegment(3, listOf(big)))
         val expected = copied.snapshot().copy(nativeSegments = kept)
-        assertTrue(CodeModeJournalEncoding.same(expected, loaded), "every other field is the stored one")
+        assertEquals(expected, loaded, "every other field is the stored one")
         assertEquals(1, lines(file), "the journal is rewritten as one checkpoint")
         assertTrue(Files.size(file) < MAX_REWRITTEN_BYTES, "the journal stayed ${Files.size(file)} bytes")
     }

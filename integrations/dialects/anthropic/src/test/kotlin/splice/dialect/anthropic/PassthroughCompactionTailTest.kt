@@ -49,12 +49,16 @@ class PassthroughCompactionTailTest {
 
     @Test
     fun `empty text and absence of a user message preserve the original request instance`() {
+        val extendable = json.parseToJsonElement(
+            """{"messages":[{"role":"user","content":"client summary"}]}""",
+        ).jsonObject
         val request = json.parseToJsonElement("""{"messages":[]}""").jsonObject
         val assistantOnly = json.parseToJsonElement(
             """{"messages":[{"role":"assistant","content":"answer"}]}""",
         ).jsonObject
 
-        assertSame(request, tail.append(request, ""))
+        assertSame(extendable, tail.append(extendable, ""))
+        assertSame(request, tail.append(request, "custom"))
         assertSame(assistantOnly, tail.append(assistantOnly, "custom"))
     }
 }

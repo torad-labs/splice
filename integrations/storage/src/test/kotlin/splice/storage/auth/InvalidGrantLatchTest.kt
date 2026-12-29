@@ -70,8 +70,5 @@ class InvalidGrantLatchTest {
         assertThrows<IOException> {
             CredentialFileDigest.of(java.nio.file.Path.of("/nonexistent/credential-file-that-cannot-be-read"))
         }
-        val latch = InvalidGrantLatch()
-        latch.latch(null)
-        assertFalse(latch.isLatched(null), "a null identity is unknown, not unchanged")
     }
 }

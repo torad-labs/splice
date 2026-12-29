@@ -3,14 +3,11 @@
 // the rest of the session while /mcp still shows the server connected, and only a relaunch recovers
 // (claude-code #60949, #55970, #59442, #55228). These cells are the three things adoption must settle:
 // a restart is invisible, an ended session stays ended, and an overflowed one still reinitializes.
-//
-// The fixture lives in the default package (McpHostFixture), which a campaign-packaged test could not
-// import; the row is named in every cell instead.
 package splice.control.mcp
 
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -28,8 +25,9 @@ class McpSessionAdoptionTest : McpHostFixture() {
         boot()
 
         assertTrue(text(call(session, 3, "echo", "after")).contains("echo=after"), "the same id still serves")
-        assertFalse(
-            text(call(session, 4, "echo")).startsWith(childBefore),
+        assertNotEquals(
+            childBefore,
+            text(call(session, 4, "echo")).substringBefore(" echo="),
             "a new child answers it: the adoption is real, not a surviving process",
         )
     }
@@ -63,8 +61,11 @@ class McpSessionAdoptionTest : McpHostFixture() {
         assertEquals(200, reply.status, reply.body)
         assertTrue(host.protocolAccepted("fake", session, "2025-06-18"))
         awaitLogged("adopted the client's session")
-        assertTrue(
-            synchronized(log) { log.toString() }.contains("negotiated 2025-11-25 where the client still names"),
+        assertEquals(200, host.post("fake", session, MCP_HOST_LIST, protocolVersion = "2025-06-18").status)
+        val said = synchronized(log) { log.toString() }
+        assertEquals(
+            1,
+            said.split("negotiated 2025-11-25 where the client still names").size - 1,
             "the version difference is logged once, where the session is adopted",
         )
     }

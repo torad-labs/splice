@@ -16,6 +16,7 @@ package splice.dialect.responses.tools
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -170,7 +171,7 @@ internal class ToolSchemaNormalizer {
     /** mcp_tool.rs:12-19 — the backend mandates `properties`; insert `{}` when absent or null. */
     private fun withRootProperties(schema: JsonObject): JsonObject {
         val p = schema[SCHEMA_PROPERTIES]
-        if (p != null && p !is JsonPrimitive) return schema
+        if (p != null && p !is JsonNull) return schema
         return JsonObject(LinkedHashMap(schema).also { it[SCHEMA_PROPERTIES] = JsonObject(emptyMap()) })
     }
 }

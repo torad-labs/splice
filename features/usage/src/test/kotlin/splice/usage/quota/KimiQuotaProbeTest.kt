@@ -11,8 +11,6 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
 import splice.core.util.WallClock
 
@@ -51,7 +49,7 @@ class KimiQuotaProbeTest {
     fun `kimi api-key GET sends x-api-key and Accept and no xAI headers`() = runTest {
         var captured: Map<String, String>? = null
         val engine = MockEngine { request ->
-            captured = probeHeaders(request.headers)
+            captured = probeHeaders(request.headers).toMap()
             respond(content = kimiBody, status = HttpStatusCode.OK)
         }
         val probe = KimiQuotaProbe(
@@ -64,23 +62,5 @@ class KimiQuotaProbeTest {
         assertEquals(15.0, snapshot!!.fiveHour!!.usedPercent, 1e-9)
         assertEquals(mapOf("x-api-key" to "kimi-secret", "Accept" to "application/json"), captured)
         assertNull(captured!!["Authorization"])
-    }
-
-    private fun probeHeaders(headers: io.ktor.http.Headers): Map<String, String> {
-        val names = listOf(
-            "Authorization",
-            "Accept",
-            "ChatGPT-Account-Id",
-            "x-api-key",
-            "x-grok-client-mode",
-            "x-grok-client-version",
-            "X-XAI-Token-Auth",
-        )
-        return names.mapNotNull { n -> headers[n]?.let { n to it } }.toMap()
-    }
-
-    private class FixedAuth(private val creds: Credentials?) : AuthProvider {
-        override suspend fun credentials(): Credentials? = creds
-        override suspend fun describe(): AuthDescription = AuthDescription(creds != null, "test")
     }
 }

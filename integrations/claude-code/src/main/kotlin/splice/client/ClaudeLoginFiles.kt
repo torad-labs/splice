@@ -13,6 +13,7 @@ import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 
 private const val SELECTED_FILE = "selected"
 internal const val CREDENTIALS_FILE = ".credentials.json"
@@ -57,14 +58,24 @@ internal class LoginStore(private val dir: Path) {
             token?.let { CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $it")) }
         }
 
+    /** Whether [label] names a stored copy other than [old]'s: on a disk that ignores case, `Work` holds the file
+     *  `work` would be. */
+    fun taken(old: String, label: String): Boolean =
+        Files.exists(credential(label)) && !Files.isSameFile(credential(label), credential(old))
+
     /** The copy and its record move to [label] byte for byte, and so does the selection when it was [old]'s. */
     fun relabel(old: String, label: String) {
         val wasSelected = selected() == old
-        SecureFile.writeAtomic0600(credential(label), Files.readString(credential(old)))
-        if (Files.exists(record(old))) SecureFile.writeAtomic0600(record(label), Files.readString(record(old)))
-        Files.delete(credential(old))
-        Files.deleteIfExists(record(old))
+        move(credential(old), credential(label))
+        if (Files.exists(record(old))) move(record(old), record(label))
         if (wasSelected) SecureFile.writeAtomic0600(dir.resolve(SELECTED_FILE), label)
+    }
+
+    /** One rename, never a copy and a delete: on a disk that ignores case the two names are one file, and the delete
+     *  took the only copy. */
+    private fun move(from: Path, to: Path) {
+        val _ = SecureFile.ownerOnlyFile(from)
+        Files.move(from, to, ATOMIC_MOVE)
     }
 
     private fun record(label: String): Path = dir.resolve("$label$ACCOUNT_FILE")

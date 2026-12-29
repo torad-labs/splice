@@ -28,9 +28,6 @@
 // evicted it whole in turn. Now a conversation freezes at its own share (ReasoningConversationBound), and
 // head-wide pressure is left for many conversations together.
 //
-// Policy + RC-4 walk live in ReasoningCachePolicy.kt so this file is the store only
-// (concentration, 2026-08-19).
-//
 // REWORKED 2026-09-26 (V4-334): a keyed conversation lasts until its compaction, as codex-rs keeps every
 // reasoning item until compaction (context_manager/history.rs:944-960), and it outlives the process. The
 // idle TTL no longer applies to it: a 31-minute pause dropped a live conversation whole, and each restart
@@ -241,16 +238,18 @@ internal class ReasoningCache(
 
     /** V4-334: [conversationKey] compacted, so its reasoning is done — the client carries on under a
      *  new opening, and codex-rs drops its reasoning items at the same point. Dropped whole, file
-     *  included. The null-key class has no conversation to end. */
+     *  included. The file goes even when this cache holds nothing of the conversation: a retiring daemon may have
+     *  written it since. The null-key class has no conversation to end. */
     fun dropConversation(conversationKey: String?) {
         if (conversationKey == null) return
         restored.value
         synchronized(lock) {
-            val convo = convos[conversationKey] ?: return@synchronized
-            log(
-                "[reasoning-cache] conversation ${conversationKey.take(KEY_LOG_CHARS)}… compacted: " +
-                    "dropped whole (${convo.rounds.size} rounds)",
-            )
+            convos[conversationKey]?.let { convo ->
+                log(
+                    "[reasoning-cache] conversation ${conversationKey.take(KEY_LOG_CHARS)}… compacted: " +
+                        "dropped whole (${convo.rounds.size} rounds)",
+                )
+            }
             holdLocked(conversationKey, null)
             writes.drop(conversationKey)
         }
@@ -265,7 +264,9 @@ internal class ReasoningCache(
         synchronized(lock) {
             val conversation = convos[conversationKey] ?: ReasoningCacheConvo()
             val moved = positions.promote(conversation, update.aliases)
-            val admitted = proofs.merge(conversation, update.proofs, maxTotalBytes - totalBytes)
+            // A conversation past its share still records a conflict: its own reserve pays for that.
+            val room = conversationBound.available(conversation, maxTotalBytes - totalBytes).coerceAtLeast(0L)
+            val admitted = proofs.merge(conversation, update.proofs, room)
             if (moved || admitted.changed) {
                 convos[conversationKey] = conversation
                 totalBytes += admitted.bytes

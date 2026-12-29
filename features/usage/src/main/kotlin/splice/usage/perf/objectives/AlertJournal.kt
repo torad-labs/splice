@@ -109,15 +109,21 @@ internal class AlertJournal(private val path: Path, admitted: Boolean) {
     ).any { it }
 
     private fun retain(candidate: AlertJournalData): AlertJournalData {
-        var result = candidate.copy(events = candidate.events.takeLast(MAX_JOURNALED_ALERT_EVENTS))
+        var result = keeping(candidate, candidate.events.takeLast(MAX_JOURNALED_ALERT_EVENTS))
         while (ObjectiveJson.codec.encodeToString(
                 result,
             ).toByteArray(Charsets.UTF_8).size > JOURNAL_LIMIT && result.events.isNotEmpty()
         ) {
-            result = result.copy(events = result.events.drop(1))
+            result = keeping(candidate, result.events.drop(1))
         }
-        return result.copy(expiredEvents = candidate.expiredEvents + candidate.events.size - result.events.size)
+        return result
     }
+
+    /** The count of expired events is part of the measured document: one more digit can cost one more event. */
+    private fun keeping(candidate: AlertJournalData, events: List<JsonObject>): AlertJournalData = candidate.copy(
+        events = events,
+        expiredEvents = candidate.expiredEvents + candidate.events.size - events.size,
+    )
 }
 
 // Keep thirty-two pending deliveries in the durable outbox so retries cannot grow the journal indefinitely.

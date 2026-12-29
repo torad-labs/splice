@@ -11,6 +11,7 @@ package splice.auth
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.auth.COMMAND_EXPIRES_FIELD
@@ -91,8 +92,10 @@ internal class CredentialCommand(private val command: String, private val io: Co
         )
         val token = (json?.get(TOKEN) as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
             ?.takeIf(String::isNotEmpty) ?: return null
-        val expires = (json[COMMAND_EXPIRES_FIELD] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            ?: return CredentialRunResult.Key(token, null)
+        val given = json[COMMAND_EXPIRES_FIELD]
+        if (given == null || given is JsonNull) return CredentialRunResult.Key(token, null)
+        // An expiry splice cannot read is no key: taken as none, the key would be used past its end.
+        val expires = (given as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
         return Cancellables.runCatchingBestEffort { OffsetDateTime.parse(expires).toInstant() }.fold(
             onSuccess = { CredentialRunResult.Key(token, it) },
             onFailure = { failure ->

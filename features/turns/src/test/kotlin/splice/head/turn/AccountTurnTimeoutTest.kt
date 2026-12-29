@@ -82,15 +82,7 @@ class AccountTurnTimeoutTest {
         val drive = rig.drive()
         val turnJob = Job()
         try {
-            val inputs = WsRoundInputs(
-                drive,
-                RoundBody.Text("{}"),
-                rig.terminal,
-                this,
-                turnJob,
-                ClientFrameEmitted { false },
-                0L,
-            )
+            val inputs = rig.inputs(drive, this, turnJob)
             assertTrue(rig.post.outcome(inputs) is TurnOutcome.Success)
             assertEquals(0L, drive.perf.snapshot().marks[PerfKeys.STREAM_END])
             // The prior POST completed; this next POST has attempt zero but no whole-turn budget left.
@@ -239,8 +231,6 @@ class AccountTurnTimeoutTest {
             provider,
             upstream,
             UsageStore(tmp.resolve("usage.json"), tmp.resolve("rate-limit.json")),
-            // V4-99 item 1: SseRoundPost's quota seam is now a required TurnQuota (non-null) rather
-            // than a nullable tracker, so the test supplies the empty one instead of null.
             TurnQuota(null, emptyMap(), null),
             SseRoundConsume(
                 provider,
@@ -258,7 +248,6 @@ class AccountTurnTimeoutTest {
             scope,
             turnJob,
             ClientFrameEmitted { false },
-            0L,
         )
 
         fun newTerminal(): CollectingTerminal =

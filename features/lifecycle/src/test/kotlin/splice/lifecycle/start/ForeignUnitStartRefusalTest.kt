@@ -3,7 +3,6 @@
 // systemctl that records every verb.
 package splice.lifecycle.start
 
-import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -13,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonSettings
+import splice.lifecycle.reply
 import splice.storage.config.RunningJar
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -37,13 +37,6 @@ class ForeignUnitStartRefusalTest {
         val port: Int = server.address.port
 
         fun close() = server.stop(0)
-
-        private fun HttpExchange.reply(body: String) {
-            val bytes = body.toByteArray()
-            responseHeaders.add("Content-Type", "application/json")
-            sendResponseHeaders(200, bytes.size.toLong())
-            responseBody.use { it.write(bytes) }
-        }
     }
 
     /** `cat` finds the unit, `is-active` says it is down, `start` plays systemd; every call is kept. */
@@ -111,6 +104,18 @@ class ForeignUnitStartRefusalTest {
         assertUnitUntouched(ctl)
         assertRefusedInTheRestartWords(cold, port)
         assertTrue("could not be read" in said(), said())
+    }
+
+    @Test
+    fun `a unit serving this home on another port is refused, and both ports are named`(@TempDir tmp: Path) {
+        val ctl = FakeSystemctl()
+        val home = Files.createDirectories(tmp.resolve("everyday"))
+        val port = FakeDaemon(OLD).also { it.close() }.port
+
+        assertFalse(coldStart(home, ctl) { UnitDaemon(home, EVERYDAY_PORT) }.ensureDaemon(port, NEW), said())
+        assertUnitUntouched(ctl)
+        assertTrue(":$EVERYDAY_PORT" in said() && ":$port" in said(), said())
+        assertFalse("runs the daemon of" in said(), "the home is the same one: ${said()}")
     }
 
     @Test

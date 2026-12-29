@@ -114,7 +114,7 @@ internal class DesktopTreeCopy(
 
     /** [dir] and everything in it taken away, when it is there; links are taken away, never followed, and a folder
      *  the copy left read-only is made writable by its owner first. */
-    private fun removeTree(dir: Path) {
+    public fun removeTree(dir: Path) {
         if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) return
         val entries = Files.walk(dir).use { stream -> stream.toList() }
         entries.filter { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) && posix(it) }.forEach { folder ->

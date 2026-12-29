@@ -32,11 +32,11 @@ function timing(value:any):boolean{
 /** Only known session/response metadata changes; runtime content and tool arguments are retained verbatim. */
 export function normalizeClientObservation(raw:any,input:any,ids=new Map<string,string>()):any{
   assert.ok(Array.isArray(raw.steps)&&Array.isArray(raw.events)&&!raw.harness_error,"client fixture failed before producing observations");
-  const cells=new Map<string,string>(),owners=new Map<string,string>(),calls=new Map<string,string>();
+  const cells=new Map<string,string>(),calls=new Map<string,string>();
   const key=(session:string,id:any)=>session+"\0"+integer(id);
   for(const event of raw.events)if(event.type==="started"){
     assert.equal(typeof event.session,"string","client witness omitted actual session binding");
-    const id=key(event.session,event.cell_id);assert.ok(!cells.has(id),"duplicate started identity within one session");cells.set(id,event.alias);owners.set(event.alias,event.session);
+    const id=key(event.session,event.cell_id);assert.ok(!cells.has(id),"duplicate started identity within one session");cells.set(id,event.alias);
   }
   const cell=(value:any,session:string)=>cells.get(key(session,value))??value;
   const runtime=(value:any,session:string):any=>{
@@ -76,7 +76,7 @@ export function normalizeClientObservation(raw:any,input:any,ids=new Map<string,
   const notifications=raw.events.filter((event:any)=>event.type==="notification").map((event:any)=>({...event,cell_id:cell(event.cell_id,event.session)}));
   return{steps,callbacks,notifications};
 }
-export function normalizedPeerTrace(rows:TraceRow[],_input:any={adapter:"connection"}):any{
+export function normalizedPeerTrace(rows:TraceRow[]):any{
   const ids=peerIdentifiers(rows);
   const meta=(value:any):any=>{
     if(!value||typeof value!=="object")return value;const result={...value};
@@ -99,9 +99,13 @@ export function normalizedPeerTrace(rows:TraceRow[],_input:any={adapter:"connect
   return{executions,completions,acknowledgements,controls};
 }
 /** Check actual peer requests against the bound fixture, as well as the other side. */
-export function assertExecuteInputs(rows:TraceRow[],input:any):void{
+export function assertExecuteInputs(rows:TraceRow[],input:any,raw:any):void{
   const attempts=(input.steps??[]).filter((step:any)=>step.op==="execute");let next=0;
   if(attempts.length&&/^(?:execute-|callback-|notification-|wait-)/.test(input.fault_mode??""))assert.ok(rows.some(row=>row.direction==="received"&&row.method==="Execute"),"scripted execution scenario omitted its actual Execute request");
+  // Only the scripted peer writes a trace. An execution that succeeded must have reached it; one refused locally need not have.
+  const results=raw.steps.filter((step:any)=>step.op==="execute"),sent=rows.filter(row=>row.direction==="received"&&row.method==="Execute").map(row=>row.value.source);
+  if(input.fault_mode)for(const source of new Set(attempts.map((step:any)=>step.source)))
+    assert.ok(sent.filter(value=>value===source).length>=attempts.filter((step:any,index:number)=>step.source===source&&Object.hasOwn(results[index]?.result??{},"ok")).length,"a successful execution has no Execute request in the peer trace");
   const unsigned=(value:any)=>value===undefined||value===null?undefined:integer(value);
   const encoded=(value:any)=>JSON.stringify(value);
   for(const row of rows.filter(row=>row.direction==="received"&&row.method==="Execute")){
@@ -157,9 +161,9 @@ export function assertClientCausality(raw:any,input:any,trace:TraceRow[]):void{
   }
 }
 export function compareClientObservations(reference:any,candidate:any,input:any,referenceTrace:TraceRow[]=[],candidateTrace:TraceRow[]=[]):string[]{
-  assertExecuteInputs(referenceTrace,input);assertExecuteInputs(candidateTrace,input);
-  assertClientCausality(reference,input,referenceTrace);assertClientCausality(candidate,input,candidateTrace);
   const expected=normalizeClientObservation(reference,input,peerIdentifiers(referenceTrace)),actual=normalizeClientObservation(candidate,input,peerIdentifiers(candidateTrace)),soft:string[]=[];
+  assertExecuteInputs(referenceTrace,input,reference);assertExecuteInputs(candidateTrace,input,candidate);
+  assertClientCausality(reference,input,referenceTrace);assertClientCausality(candidate,input,candidateTrace);
   if(input.id==="rust-client/process-provider/accepted-initial-host-loss"){
     for(let index=0;index<expected.steps.length;index++)if(expected.steps[index].op==="initial"&&actual.steps[index].op==="initial"){
       const source=expected.steps[index].result.error,target=actual.steps[index].result.error;
@@ -171,7 +175,7 @@ export function compareClientObservations(reference:any,candidate:any,input:any,
   }
   assert.deepEqual(actual,expected,"actual Rust-client/production public adapter observations differ");
   assertObservableJsonKeyOrder(actual.callbacks,expected.callbacks);
-  assert.deepEqual(normalizedPeerTrace(candidateTrace,input),normalizedPeerTrace(referenceTrace,input),"typed outgoing execution/completion/control protocol differs");
+  assert.deepEqual(normalizedPeerTrace(candidateTrace),normalizedPeerTrace(referenceTrace),"typed outgoing execution/completion/control protocol differs");
   return soft;
 }
 

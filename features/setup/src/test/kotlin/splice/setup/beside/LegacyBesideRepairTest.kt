@@ -30,19 +30,26 @@ import java.nio.file.Path
 // Pin the identifier written by pre-migration versions independently of the repair implementation.
 private const val LEGACY_SIDE_BY_SIDE_ID = "splice-side-by-side"
 
+/** A Linux home whose Claude Desktop has an empty library, and splice's state folder. */
+private class LinuxDesktop(tmp: Path, home: Path) {
+    val stateDir: Path = Files.createDirectories(tmp.resolve("state"))
+    val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+    val door = "http://127.0.0.1:3096/door"
+    val config = DesktopAppConfig(env = env, osName = "Linux").also { Files.createDirectories(it.library) }
+}
+
 class LegacyBesideRepairTest {
+    private fun linuxDesktop(tmp: Path, test: LinuxDesktop.() -> Unit) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        UserHome.within(home) { LinuxDesktop(tmp, home).test() }
+    }
+
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `repeated desktop enable after user switches from A to B restores B on off`(@TempDir tmp: Path) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
         val idA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
         val idB = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-        UserHome.within(home) {
-            val door = "http://127.0.0.1:3096/door"
-            val config = DesktopAppConfig(env = env, osName = "Linux")
-            Files.createDirectories(config.library)
+        linuxDesktop(tmp) {
             Files.writeString(config.file(idA), """{"inferenceProvider":"custom","name":"A"}""")
             Files.writeString(config.file(idB), """{"inferenceProvider":"custom","name":"B"}""")
             Files.writeString(
@@ -76,13 +83,7 @@ class LegacyBesideRepairTest {
     fun `primary legacy retirement preserves hybridPointer on off without restoring deleted legacy id`(
         @TempDir tmp: Path,
     ) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
-        UserHome.within(home) {
-            val door = "http://127.0.0.1:3096/door"
-            val config = DesktopAppConfig(env = env, osName = "Linux")
-            Files.createDirectories(config.library)
+        linuxDesktop(tmp) {
             val legacyCfgText = """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}"""
             Files.writeString(config.file(LEGACY_SIDE_BY_SIDE_ID), legacyCfgText)
             val originalMeta = """{"appliedId":"$LEGACY_SIDE_BY_SIDE_ID","hybridPointer":{"mode":"legacy"},""" +
@@ -144,14 +145,8 @@ class LegacyBesideRepairTest {
     fun `repeated desktop enable after user clears applied config restores no applied config on off`(
         @TempDir tmp: Path,
     ) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
         val idA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-        UserHome.within(home) {
-            val door = "http://127.0.0.1:3096/door"
-            val config = DesktopAppConfig(env = env, osName = "Linux")
-            Files.createDirectories(config.library)
+        linuxDesktop(tmp) {
             Files.writeString(config.file(idA), """{"inferenceProvider":"custom","name":"A"}""")
             Files.writeString(config.meta, """{"appliedId":"$idA","entries":[{"id":"$idA","name":"A"}]}""")
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
@@ -185,13 +180,7 @@ class LegacyBesideRepairTest {
         refresh: Boolean,
         @TempDir tmp: Path,
     ) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
-        UserHome.within(home) {
-            val door = "http://127.0.0.1:3096/door"
-            val config = DesktopAppConfig(env = env, osName = "Linux")
-            Files.createDirectories(config.library)
+        linuxDesktop(tmp) {
             Files.writeString(config.meta, """{"appliedId":null,"hybridPointer":{"mode":"v1"},"entries":[]}""")
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
             DesktopFixtures.within(tmp.resolve("no-managed.json")) {
@@ -233,13 +222,7 @@ class LegacyBesideRepairTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `recovery record write failure on enable leaves live Desktop _meta json untouched`(@TempDir tmp: Path) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
-        UserHome.within(home) {
-            val door = "http://127.0.0.1:3096/door"
-            val config = DesktopAppConfig(env = env, osName = "Linux")
-            Files.createDirectories(config.library)
+        linuxDesktop(tmp) {
             val originalMeta = """{"appliedId":null,"hybridPointer":{"mode":"keep-me"},"entries":[]}"""
             Files.writeString(config.meta, originalMeta)
             // Point DesktopRecords inside a regular file so persisting the recovery record fails with IOException.
@@ -257,13 +240,7 @@ class LegacyBesideRepairTest {
     fun `interrupted enable after saving recovery record leaves untouched live _meta json intact on off`(
         @TempDir tmp: Path,
     ) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
-        UserHome.within(home) {
-            val door = "http://127.0.0.1:3096/door"
-            val config = DesktopAppConfig(env = env, osName = "Linux")
-            Files.createDirectories(config.library)
+        linuxDesktop(tmp) {
             val originalMeta = """{"appliedId":null,"hybridPointer":{"mode":"pre-crash"}}"""
             Files.writeString(config.meta, originalMeta)
             val spliceId = "cccccccc-cccc-cccc-cccc-cccccccccccc"
@@ -284,14 +261,8 @@ class LegacyBesideRepairTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `refreshed migrating legacy splice-side-by-side appId preserves recorded prior selection`(@TempDir tmp: Path) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
         val priorId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-        UserHome.within(home) {
-            val door = "http://127.0.0.1:3096/door"
-            val config = DesktopAppConfig(env = env, osName = "Linux")
-            Files.createDirectories(config.library)
+        linuxDesktop(tmp) {
             Files.writeString(
                 config.file(LEGACY_SIDE_BY_SIDE_ID),
                 """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}""",

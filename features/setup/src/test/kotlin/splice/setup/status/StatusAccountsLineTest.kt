@@ -30,10 +30,9 @@ import splice.daemonclient.gateway.GatewaySource
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.probe.LocalRuntimeReach
+import splice.lifecycle.CapturedStdout
 import splice.setup.TestHost
 import splice.upstream.transport.LocalHttp
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Path
 
 /** Spec section 11: `splice status` names the account a provider's pool is on, its last switch and the reason. */
@@ -70,22 +69,11 @@ class StatusAccountsLineTest {
                 System.currentTimeMillis() - threeMinutesMs,
             ),
         )
-        val status = StatusCommand(
-            TestHost.out,
-            TestHost.err,
-            TestHost.jar,
-            healthProbe = StatusHealthProbe { HealthProbe.Up(HealthView(GATEWAY_VERSION, heads = noHeads)) },
-            accountPools = accounts(view),
-            localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
-            gateway = gateway,
-        )
-
-        val printed = UserHome.within(home) { printedBy { status.status(EnvReader { null }) } }
+        val printed = statusWith(home, view)
 
         val line = printed.lines().single { it.contains("on work") }
         assertTrue(line.contains("on work (1 of 2 open)"), line)
-        val plain = line.replace(Regex("\u001B\\[[0-9;]*m"), "").trimStart()
-        assertTrue(plain.startsWith("accounts  codex on work"), line)
+        assertTrue(line.trimStart().startsWith("accounts  codex on work"), line)
         assertTrue(line.contains("switched from primary to work 3m ago: 7d window exhausted"), line)
         // the line that names the console says the word too ("opens accounts, models and usage"), so a provider's
         // line is told by where the word stands; the head the pool is kept under is not named
@@ -105,6 +93,14 @@ class StatusAccountsLineTest {
             lastSwitch = null,
             pinnedLabel = "work",
         )
+        val printed = statusWith(home, view)
+
+        val line = printed.lines().single { it.contains("on work") }
+        assertTrue(line.contains("on work (2 of 2 open) · pinned to work"), line)
+    }
+
+    /** What `splice status` prints on a running daemon whose one provider has the pool [view]. */
+    private fun statusWith(home: Path, view: HeadAccountPoolView): String {
         val status = StatusCommand(
             TestHost.out,
             TestHost.err,
@@ -114,11 +110,7 @@ class StatusAccountsLineTest {
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = gateway,
         )
-
-        val printed = UserHome.within(home) { printedBy { status.status(EnvReader { null }) } }
-
-        val line = printed.lines().single { it.contains("on work") }
-        assertTrue(line.contains("on work (2 of 2 open) · pinned to work"), line)
+        return UserHome.within(home) { CapturedStdout.of { status.status(EnvReader { null }) } }
     }
 
     /** Exercise the same wire projection as status, including the provider's legacy books key. */
@@ -138,17 +130,5 @@ class StatusAccountsLineTest {
             }
         }
         return AccountPoolRead { _, _ -> JdkAccountPoolRead().parsed(roster.toString()) }
-    }
-
-    private fun printedBy(block: () -> Unit): String {
-        val saved = System.out
-        val captured = ByteArrayOutputStream()
-        System.setOut(PrintStream(captured, true, Charsets.UTF_8))
-        try {
-            block()
-        } finally {
-            System.setOut(saved)
-        }
-        return captured.toString(Charsets.UTF_8)
     }
 }

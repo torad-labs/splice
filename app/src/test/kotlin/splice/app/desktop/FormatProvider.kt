@@ -5,6 +5,8 @@ package splice.app.desktop
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -16,6 +18,13 @@ internal enum class Format { MESSAGES, CHAT, RESPONSES }
 /** One request a provider was sent: its [path], every header (names lowercased) and its [body]. */
 internal data class Seen(val path: String, val headers: Map<String, String>, val body: String) {
     val everything: String get() = headers.values.joinToString("\n") + "\n" + body
+
+    /** Fails unless this request was authorized with [provider]'s own [key], as a bearer in all three formats, and
+     *  holds the key nowhere in its body. */
+    fun assertAuthorizedWith(key: String, provider: String) {
+        assertEquals("Bearer $key", headers["authorization"], "$provider is called with its own key")
+        assertFalse(key in body, "$provider's key is in no request body")
+    }
 }
 
 internal class FormatProvider(private val format: Format, private val model: String, private val says: String) {

@@ -168,6 +168,9 @@ class ProjectsLinkTest {
         write(local.resolve("-home-x/abc.jsonl"), "head copy")
         write(local.resolve("-home-x/fresh.jsonl"), "only on the head")
         write(global.resolve("-home-x/abc.jsonl"), "global copy")
+        // a link to the head's own file holds no copy of it, and points at itself once the head's tree is the link
+        val linked = write(local.resolve("-home-x/linked.jsonl"), "linked")
+        Files.createSymbolicLink(global.resolve("-home-x/linked.jsonl"), linked)
         val log = mutableListOf<String>()
 
         ProjectsLink("kimi").link(global, local, log = { log += it })
@@ -176,6 +179,8 @@ class ProjectsLinkTest {
         assertEquals("global copy", Files.readString(global.resolve("-home-x/abc.jsonl")))
         assertEquals("head copy", Files.readString(global.resolve("-home-x/abc.jsonl.from-kimi")))
         assertEquals("only on the head", Files.readString(global.resolve("-home-x/fresh.jsonl")))
+        assertEquals("linked", Files.readString(global.resolve("-home-x/linked.jsonl.from-kimi")))
+        assertEquals(0, Files.list(tmp).use { s -> s.filter { it.fileName.toString().contains("migrating") }.count() })
         assertTrue(
             log.any { it.contains("parked") && it.contains("abc.jsonl.from-kimi") },
             "the parked copy must be named once in the log, got $log",
@@ -189,7 +194,7 @@ class ProjectsLinkTest {
         write(local.resolve("-home-x/abc.jsonl"), "head copy")
         write(local.resolve("-home-y/fresh.jsonl"), "only on the head")
         write(global.resolve("-home-x/abc.jsonl"), "global copy")
-        write(global.resolve("-home-x/abc.jsonl.from-kimi"), "an older parked copy")
+        val older = write(global.resolve("-home-x/abc.jsonl.from-kimi"), "an older parked copy")
         val log = mutableListOf<String>()
 
         ProjectsLink("kimi").link(global, local, log = { log += it })
@@ -201,6 +206,14 @@ class ProjectsLinkTest {
             log.any { it.contains("REFUSED") && it.contains("abc.jsonl.from-kimi") },
             "the refusal names it: $log",
         )
+
+        // a parked name that only links to the head's file is taken too: it holds no copy of its own
+        Files.delete(older)
+        Files.createSymbolicLink(older, local.resolve("-home-x/abc.jsonl"))
+        log.clear()
+        ProjectsLink("kimi").link(global, local, log = { log += it })
+        assertEquals("head copy", Files.readString(local.resolve("-home-x/abc.jsonl")))
+        assertTrue(Files.isDirectory(local, NOFOLLOW_LINKS), "the real head dir stays: $log")
     }
 
     // A failure BEFORE the aside rename: nothing was ever moved, so the head tree is byte-identical
@@ -263,6 +276,21 @@ class ProjectsLinkTest {
         assertTrue(Files.isSymbolicLink(local))
         assertEquals(before, snapshot(global))
         assertTrue(log.none { it.contains("parked") }, "a retry must not park what is already the same inode: $log")
+
+        // another process takes the head's name in that instant: the tree stays aside, and the log says where
+        val taken = tmp.resolve("taken/projects")
+        write(taken.resolve("-home-x/abc.jsonl"), "abc")
+        val squatted = fsWith(before = { source, target ->
+            if (target == taken && source.fileName.toString().contains("splice-link")) {
+                write(taken.resolve("squatter"), "theirs")
+                throw java.nio.file.FileSystemException(target.toString(), null, "injected promotion failure")
+            }
+        })
+        log.clear()
+        ProjectsLink("grok", squatted).link(global, taken, log = { log += it })
+        val aside = Files.list(taken.parent).use { s -> s.filter { "migrating" in it.toString() }.toList() }.single()
+        assertEquals("abc", Files.readString(aside.resolve("-home-x/abc.jsonl")))
+        assertTrue(log.any { "could not put the head tree back" in it && aside.toString() in it }, "$log")
     }
 
     @Test

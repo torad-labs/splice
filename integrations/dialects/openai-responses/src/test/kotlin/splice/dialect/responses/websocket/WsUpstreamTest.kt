@@ -211,7 +211,12 @@ private class Fixture {
                 now
             },
             idleCloseMs = IDLE_LIMIT,
-        ).also { it.sweeps = WsSweeps { _, task -> sweep = task } }
+        ).also {
+            it.sweeps = WsSweeps { _, task ->
+                sweep = task
+                AutoCloseable { }
+            }
+        }
         return this
     }
 

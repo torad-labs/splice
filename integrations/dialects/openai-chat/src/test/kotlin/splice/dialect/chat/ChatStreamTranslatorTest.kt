@@ -367,7 +367,7 @@ class ChatRefusalHonestyTest {
     // shipped the verdict garbled ("I can't help with that.I won't"). Whitespace frames are real:
     // tokenisers emit " " and "\n" as their own deltas.
     @Test
-    fun `whitespace-only refusal fragments are preserved verbatim`() = runTest {
+    fun `whitespace-only refusal fragments are preserved verbatim, up to the buffer cap`() = runTest {
         val outcome = driveEvents(
             ev("""{"choices":[{"delta":{"refusal":"I can't help with that."}}]}"""),
             ev("""{"choices":[{"delta":{"refusal":" "}}]}"""),
@@ -379,6 +379,13 @@ class ChatRefusalHonestyTest {
             f.evidence.message.contains("I can't help with that. I won't help with anything illegal."),
             "the separating space frame must survive: ${f.evidence.message}",
         )
+        val room = 2
+        val long = driveEvents(
+            ev("""{"choices":[{"delta":{"refusal":"${"x".repeat(BufferCapacity.MAX_BUFFERED_CHARS - room)}"}}]}"""),
+            ev("""{"choices":[{"delta":{"refusal":" no more"}}]}"""),
+            ev("""{"choices":[{"delta":{},"finish_reason":"stop"}]}"""),
+        ) as TurnOutcome.Failure
+        assertEquals("x n", long.evidence.message.takeLast(room + 1), "a refusal is kept up to the cap, no further")
     }
 
     @Test

@@ -18,6 +18,12 @@ function bounded(path: string): string {
   return readFileSync(path, "utf8");
 }
 
+function submittedPrompt(input: unknown): boolean {
+  const prompt = interruptionScenario.interruption!.resumePrompt;
+  return Array.isArray(input) && input.some(item => item?.role === "user" && (item.content === prompt ||
+    Array.isArray(item.content) && item.content.some((part: any) => part?.text === prompt)));
+}
+
 /** A reference user stop is an actual PTY key, native abort and new user turn, not a wait(terminate). */
 export function sourceInterruption(source: CliRun): ObjectValue {
   assert.deepEqual(source.scenario, interruptionScenario);
@@ -39,9 +45,7 @@ export function sourceInterruption(source: CliRun): ObjectValue {
   assert.equal(Buffer.from(resume[0]!.raw_base64, "base64").toString(), interruptionScenario.interruption!.resumePrompt);
   assert.equal(Buffer.from(submit[0]!.raw_base64, "base64").toString(), "\r");
   assert.ok(hold.startedAt <= interrupt[0]!.at_ms && interrupt[0]!.at_ms <= hold.abortedAt && hold.abortedAt <= resume[0]!.at_ms && resume[0]!.at_ms < submit[0]!.at_ms);
-  const resumedInput = source.observations[3]!.input;
-  assert.ok(resumedInput.some(item => item.role === "user" && Array.isArray(item.content) && item.content.some(part =>
-    part !== null && typeof part === "object" && !Array.isArray(part) && part.text === interruptionScenario.interruption!.resumePrompt)), "The real client did not submit the resumed user message");
+  assert.ok(submittedPrompt(source.observations[3]!.input), "The real client did not submit the resumed user message");
   const final = source.observations[4]!.input, result = final.filter(item => item.type === "custom_tool_call_output" && item.call_id === `probe-${source.scenarioId}-2`);
   assert.equal(result.length, 1); assert.ok(Array.isArray(result[0]!.output));
   const output = result[0]!.output as ObjectValue[];
@@ -56,6 +60,7 @@ export function compareInterruption(source: CliRun, candidate: ObjectValue): voi
   assert.deepEqual(candidate.outcomes, ["Cancelled", "Success"]);
   assert.deepEqual(candidate.nativeNotifications, [expected.notification], "The actual native notification must reach the active client while its yielded model continuation is held");
   assert.ok(Array.isArray(candidate.posted) && candidate.posted.length === 5, "Candidate must cancel its actual post-yield request then continue the same conversation");
+  assert.ok(submittedPrompt(candidate.posted[3]), "Candidate did not submit the resumed user message in the request after its interruption");
   const held = candidate.posted[2];
   assert.ok(Array.isArray(held) && held.every(item => item !== null && typeof item === "object" && !Array.isArray(item)), "Candidate interruption needs its own actual held model input");
   const cellId = yieldedCell(held as ObjectValue[], String(expected.callId));

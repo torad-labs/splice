@@ -20,9 +20,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.ServerAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 
 private const val CONTROL_SOCKET = "splice-control.socket"
 private const val CLAUDEX_SOCKET = "splice-head-claudex.socket"
@@ -197,21 +195,5 @@ class ListenerSocketsTest {
         assertTrue("ListenStream=127.0.0.1:3096" in rendered.lines(), rendered)
     }
 
-    private fun systemdSays(names: Collection<String>): List<String>? {
-        val run = Files.createDirectories(root.resolve("run"))
-        Files.setPosixFilePermissions(run, PosixFilePermissions.fromString("rwx------"))
-        val builder = ProcessBuilder(listOf("systemd-analyze", "--user", "verify") + names).redirectErrorStream(true)
-        builder.environment().putAll(
-            mapOf(
-                "HOME" to Files.createDirectories(root.resolve("home")).toString(),
-                "XDG_CONFIG_HOME" to root.resolve("config").toString(),
-                "XDG_DATA_HOME" to root.resolve("data").toString(),
-                "XDG_RUNTIME_DIR" to run.toString(),
-            ),
-        )
-        val process = runCatching { builder.start() }.getOrNull() ?: return null
-        val answer = process.inputStream.bufferedReader().use { it.readText() }
-        process.waitFor(30, TimeUnit.SECONDS)
-        return answer.lines().filter { line -> names.any { it in line } }
-    }
+    private fun systemdSays(names: Collection<String>): List<String>? = SystemdAnalyze(root).complaints(names)
 }

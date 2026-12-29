@@ -5,9 +5,8 @@
 //   repo   the git root of the row's cwd (RepoResolver: trusted roots only, worktrees folded into their
 //          shared repo, an outside cwd reported as itself). The key is left off a row
 //          with no cwd, because the console types it optional and non-nullable.
-//   team   the id of the first unarchived team the session is bound in, by created time then id
-//          (V4-131, TeamStore.bindingsOf), or null when it is bound in none or the team store is
-//          unwired. Always present, so the console groups every row.
+//   team_name  the name of the first unarchived team the session is bound in, by created time then id
+//          (V4-131), or null when it is bound in none or the team store is unwired. Always present.
 //   route  `head` | `door` | `direct` | `unknown`: the registry's SessionRoute, decided where the launch record and
 //          the process environment are read. `head` folds the last two into "unknown head", and reads `door` on a
 //          door row, whose turns run on whichever head their model names.

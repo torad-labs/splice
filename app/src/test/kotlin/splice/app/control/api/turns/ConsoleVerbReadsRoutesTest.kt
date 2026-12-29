@@ -14,7 +14,6 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -33,39 +32,28 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
-import splice.app.control.HeadSources
 import splice.app.control.ManagedHead
-import splice.app.control.UsageWarning
-import splice.app.control.UsageWarningSource
+import splice.app.control.StandInHead
+import splice.app.control.awaitPort
 import splice.app.control.controlServerFor
+import splice.app.control.emptySources
 import splice.app.control.fixture
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
-import splice.core.testing.TestPorts
+import splice.app.control.managedStandIn
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.head.wire.WireTap
 import splice.head.wire.WireTaps
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import splice.usage.testing.PerfRowsFixture
 import java.nio.file.Files
 import java.nio.file.Path
 
 private const val TIMEOUT_MS = 10_000L
-private const val POLL_MS = 25L
 private const val HEAD_KEY = "claude"
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -109,7 +97,7 @@ class ConsoleVerbReadsRoutesTest {
 
     @Test
     fun `a call without the management key is refused on every read, wired or not`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         wireAll()
         reads.forEach { read ->
             assertEquals(HttpStatusCode.Unauthorized, req { get(read) }.status, "$read answered with no key")
@@ -121,7 +109,7 @@ class ConsoleVerbReadsRoutesTest {
 
     @Test
     fun `with the key, each read serves what its verb prints`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         wireAll()
 
         val trace = req { get("$url/api/heads/$HEAD_KEY/trace?turn=t-1") { auth() } }
@@ -139,7 +127,7 @@ class ConsoleVerbReadsRoutesTest {
     }
 
     private suspend fun perfOwnership(nested: String) {
-        awaitPort()
+        control.awaitPort()
         Files.writeString(
             perfFile,
             "{\"ts\":1000,\"outcome\":\"ok\",\"model\":\"synthetic\",\"turn\":\"trace-record\"," +
@@ -161,7 +149,7 @@ class ConsoleVerbReadsRoutesTest {
 
     @Test
     fun `an unwired port answers a named 503, never an empty payload`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.traceDir = null
         control.fixture.wires = null
         reads.forEach { read ->
@@ -201,39 +189,6 @@ class ConsoleVerbReadsRoutesTest {
         header("Authorization", "Bearer $key")
     }
 
-    private fun managedHead(): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = HEAD_KEY
-            override val label: String = key
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = object : AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = AuthDescription(false, "test", emptyMap())
-        },
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-            perfRows = PerfRowsFixture.open(perfFile),
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-    )
-
-    private suspend fun awaitPort() {
-        val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (TestPorts.listening(port)) return
-            delay(POLL_MS)
-        }
-        error("the control server never bound :$port")
-    }
+    private fun managedHead(): ManagedHead =
+        managedStandIn(StandInHead(HEAD_KEY), sources = emptySources().copy(perfRows = PerfRowsFixture.open(perfFile)))
 }

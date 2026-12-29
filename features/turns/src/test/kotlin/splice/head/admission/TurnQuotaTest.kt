@@ -5,6 +5,7 @@
 // first would stamp the wrong account's anthropic-ratelimit-* headers on the client, and the first case below fails on it.
 package splice.head.admission
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
@@ -72,6 +73,7 @@ class TurnQuotaTest {
         val pool = pool(primary, backup)
         pool.members.first { it.label == "primary" }.cooldown.markUnavailable(60_000L)
         pool.select(session)
+        assertEquals("backup", pool.view(session).selectedLabel, "the account in use is the one without a tracker")
         assertSame(primary, TurnQuota(pool, mapOf("primary" to primary), primary).forSession(session, null))
     }
 

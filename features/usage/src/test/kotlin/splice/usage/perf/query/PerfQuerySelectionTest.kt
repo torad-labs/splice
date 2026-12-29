@@ -35,15 +35,21 @@ class PerfQuerySelectionTest {
             requireNotNull(
                 PerfQueryParser.parse(mapOf("objective" to "latency", "from" to "0", "until" to "100"), 100).query,
             )
-        val known = service.summary(query)
-        assertEquals("revision-one", JsonScalars.str(known.getValue("query").jsonObject, "objective_revision"))
-        assertEquals("unavailable", JsonScalars.str(known.getValue("goodput").jsonObject, "status"))
-        assertEquals("error", JsonScalars.str(service.summary(query.copy(objectiveId = "missing")), "status"))
-        assertEquals(
-            "error",
-            JsonScalars.str(service.summary(query.copy(objective = objective.copy(revision = "old"))), "status"),
-        )
-        PerfWorkBudget.release(known)
+        val (known, missing, mismatched) = service.use {
+            Triple(
+                it.summary(query),
+                it.summary(query.copy(objectiveId = "missing")),
+                it.summary(query.copy(objective = objective.copy(revision = "old"))),
+            )
+        }
+        try {
+            assertEquals("revision-one", JsonScalars.str(known.getValue("query").jsonObject, "objective_revision"))
+            assertEquals("unavailable", JsonScalars.str(known.getValue("goodput").jsonObject, "status"))
+            assertEquals("error", JsonScalars.str(missing, "status"))
+            assertEquals("error", JsonScalars.str(mismatched, "status"))
+        } finally {
+            listOf(known, missing, mismatched).forEach(PerfWorkBudget::release)
+        }
     }
 
     @Test

@@ -21,8 +21,10 @@ import splice.core.topology.identity.ServerOwnerIds
 import splice.core.topology.metering.ServerMeteringChecks
 import splice.core.topology.routing.ServerRoutingChecks
 import splice.core.topology.validPortRange
+import splice.core.util.HandledFailures
 import splice.core.util.LoopbackOverride
 import splice.core.wire.HttpStatus
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -74,15 +76,21 @@ internal class ServerChecks(
         val pem = server.pem(dir) ?: return half
         val unread = "this file cannot be read; fix the path (a relative one is under splice.toml's directory) or " +
             "the file's permissions"
-        val key = when {
-            !Files.isReadable(pem.key) -> unread
-            !String(Files.readAllBytes(pem.key), Charsets.ISO_8859_1).contains(PKCS8_BEGIN) -> TLS_KEY_FORM
-            else -> null
-        }
+        val key = if (readable(pem.key)) keyText(pem.key) else null
         return listOfNotNull(
-            TopologyFinding(SERVER_TLS_CERT, unread).takeUnless { Files.isReadable(pem.cert) },
-            key?.let { TopologyFinding(SERVER_TLS_KEY, it) },
+            TopologyFinding(SERVER_TLS_CERT, unread).takeUnless { readable(pem.cert) },
+            TopologyFinding(SERVER_TLS_KEY, unread).takeIf { key == null },
+            TopologyFinding(SERVER_TLS_KEY, TLS_KEY_FORM).takeIf { key?.contains(PKCS8_BEGIN) == false },
         )
+    }
+
+    private fun readable(pem: Path): Boolean = Files.isRegularFile(pem) && Files.isReadable(pem)
+
+    private fun keyText(key: Path): String? = try {
+        String(Files.readAllBytes(key), Charsets.ISO_8859_1)
+    } catch (failure: IOException) {
+        HandledFailures.record("server_checks.read_tls_key", failure)
+        null
     }
 
     private fun people(): List<TopologyFinding> {

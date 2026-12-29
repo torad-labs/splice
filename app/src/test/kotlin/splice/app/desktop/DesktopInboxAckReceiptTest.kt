@@ -174,11 +174,15 @@ class DesktopInboxAckReceiptTest {
     private inner class Daemon(helpers: PeerHelpers, other: During? = null) {
         val store = PeerStore(dir.resolve("settings"))
         private val mail = PeerMailbox(store, dir.resolve("state"), log)
+
+        // One for the whole run: [Overtaken] remembers that [other] happened, and an ack that is itself the other one
+        // must find that, or each starts the next until no thread is left for any test.
+        private val services = PeerServices(helpers, if (other == null) mail else Overtaken(mail, other))
         private val receiving = PeerParts(
             store,
             SessionRegistry(dir.resolve("sessions"), RouteOfPid { SessionRoute.Unknown }),
             writer,
-            PeerServiceSource { PeerServices(helpers, if (other == null) mail else Overtaken(mail, other)) },
+            PeerServiceSource { services },
             log,
         )
         val delivery = DesktopPeerDirectDelivery(
@@ -398,7 +402,8 @@ class DesktopInboxAckReceiptTest {
             }
         }
         assertEquals(1, receipts.count { it.first == "first" }, "$receipts")
-        assertEquals(1, receipts.count { it.first == "third" }, "$receipts")
+        // The third was still unread when recovery looked, so its writer may first have been told that it is held.
+        assertEquals(1, receipts.count { it == "third" to DeliveryStatus.DELIVERED }, "$receipts")
     }
 
     @Test

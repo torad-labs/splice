@@ -37,7 +37,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as pathResolve } from "node:path";
-import { astGrepBin, SCAN_THREADS } from "./astgrep.ts";
+import { astGrepBin, FEW_FILES_THREADS } from "./astgrep.ts";
 import { isErrno, recordHandledError } from "./handled-error.ts";
 import { findRepoRoot } from "./repo.ts";
 import {
@@ -115,7 +115,7 @@ function resolveProposed(p: string): string {
 
 /** Any failure to RUN the scanner throws, which is what routes pretooluse to its fail-closed branch. */
 function scanAstGrep(r: Roots, targets: string[], cwd: string): Match[] {
-  const proc = spawnSync(astGrepBin(r.root), ["scan", ...SCAN_THREADS, "--config", r.sgconfig, "--json=compact", ...targets], {
+  const proc = spawnSync(astGrepBin(r.root), ["scan", ...FEW_FILES_THREADS, "--config", r.sgconfig, "--json=compact", ...targets], {
     cwd,
     encoding: "utf8",
     timeout: SCAN_TIMEOUT * 1000,

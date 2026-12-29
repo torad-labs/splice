@@ -1,7 +1,8 @@
 // NEW: server mode (docs/specs/server-mode.md, F3 and F5). What the decode accepts in `[server.reference]`,
-// `[server.teams]`, `[server.export]` and `[server.budgets]` but the daemon could not act on: a negative price, a team
-// with no name, an export to nowhere it can write, a bucket with no way to sign, a budget that is no amount or no
-// action. Each is a boot finding beside every other, naming its key; a key's secret is named by its variable only.
+// `[server.teams]`, `[server.export]` and `[server.budgets]` but the daemon could not act on: a price that is negative
+// or no number, a team with no name, a domain on two teams, an export to nowhere it can write, a bucket with no way to
+// sign, a budget that is no amount or no action. Each is a boot finding beside every other, naming its
+// key; a key's secret is named by its variable only.
 package splice.core.topology
 
 import splice.core.config.KnobWords
@@ -19,7 +20,7 @@ public class ServerLedgerChecks(private val server: ServerConfig) {
             "cached_usd_per_mtok" to card.cachedUsdPerMtok,
             "output_usd_per_mtok" to card.outputUsdPerMtok,
         )
-        return prices.filterValues { it != null && it < 0.0 }.keys.map {
+        return prices.filterValues { it != null && !(it.isFinite() && it >= 0.0) }.keys.map {
             TopologyFinding("$REFERENCE.$it", "must be a price in dollars per million tokens, 0 or more")
         }
     }
@@ -27,7 +28,10 @@ public class ServerLedgerChecks(private val server: ServerConfig) {
     private fun teams(): List<TopologyFinding> {
         val unnamed = server.teams.byDomain.any { (domain, team) -> keys.unquote(domain).isBlank() || team.isBlank() }
         val why = "each domain needs a team, as in { \"team.example\" = \"core\" }"
-        return listOfNotNull(TopologyFinding("$TABLE.teams.by_domain", why).takeIf { unnamed })
+        val contested = server.teams.contested.map {
+            "gives '$it' more than one team, by spellings that are one domain; keep one"
+        }
+        return (listOfNotNull(why.takeIf { unnamed }) + contested).map { TopologyFinding("$TABLE.teams.by_domain", it) }
     }
 
     private fun export(): List<TopologyFinding> {

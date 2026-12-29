@@ -36,6 +36,7 @@ class TomlTreeTest {
             Json.parseToJsonElement("""{"x#y]":{"n":1000},"a":{"b":{}},"c":[{"d":{}},{"d":{}}]}"""),
             TomlTree.read(headers),
         )
+        assertEquals(Json.parseToJsonElement("""{"a":{"":{"b":1}}}"""), TomlTree.read("a.\"\".b = 1\n"))
         assertEquals(
             Json.parseToJsonElement("""{"n":[0,-1,1.5,20.0],"s":"A"}"""),
             TomlTree.read("n = [0, -1, 1.5, 2e1]\ns = \"\\u0041\"\n"),
@@ -52,6 +53,7 @@ class TomlTreeTest {
             "[x garbage]", "[x] garbage", "[[x]", "[x]]", "name = \"x\" garbage",
             "[a]\nx = 1\n[a]\ny = 2", "[[a]]\n[a]", "a = { x = 1, x = 2 }", "s = \"\\u+041\"",
             "a = t_rue", "a = 1__2", "a = _1", "a = 1_", "a = 1f", "a = 01", "a = NaN",
+            "a..b = 1", ".a = 1", "a. = 1", " = 1", "[]", "[a..b]", "[[a.]]",
         )
         assertEquals(emptyList<String>(), broken.filter { TomlTree.read("$it\n") != null })
     }

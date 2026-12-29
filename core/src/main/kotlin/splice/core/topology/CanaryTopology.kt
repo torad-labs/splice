@@ -12,12 +12,12 @@ private val DROPPED_KNOBS = setOf("controlPort", "port", "grokPort")
  *  section survives, every listener moves to a free scratch port, and startup work is switched off. */
 public class CanaryTopology(private val topology: Topology) {
     /** This topology with [controlPort] and each head's [headPorts] substituted, and everything unsafe or outbound
-     *  dropped. */
+     *  dropped. A head [headPorts] leaves out fails here, since its own port is the live daemon's. */
     public fun sanitized(controlPort: Int, headPorts: Map<String, Int>): Topology = Topology(
         daemon = DaemonConfig(controlPort = controlPort, refreshPrices = false, antigravity = false),
         defaults = knobMap(topology.defaults),
         providers = topology.providers.mapValues { (_, provider) -> providerConfig(provider) },
-        heads = topology.heads.mapValues { (key, head) -> headConfig(head, headPorts[key] ?: head.port) },
+        heads = topology.heads.mapValues { (key, head) -> headConfig(head, headPorts.getValue(key)) },
     )
 
     private fun providerConfig(provider: ProviderConfig): ProviderConfig = provider.copy(
@@ -26,7 +26,7 @@ public class CanaryTopology(private val topology: Topology) {
         extraHeaders = emptyMap(),
         caFile = null,
         modelsUrl = provider.modelsUrl?.let(::url),
-        upstreams = provider.upstreams.map { it.copy(url = url(it.url)) },
+        upstreams = provider.upstreams.map { it.copy(url = url(it.url), healthPath = it.healthPath?.let(::url)) },
         overrides = knobMap(provider.overrides),
         servedWindow = null,
         systemPrompt = null,
@@ -66,7 +66,7 @@ public class CanaryTopology(private val topology: Topology) {
         }
     }.toMap()
 
-    /** URLs without userinfo, query or fragment, any of which can carry a password or token. */
+    /** URLs and paths without userinfo, query or fragment, any of which can carry a password or token. */
     private fun url(raw: String): String {
         // The query and fragment go first: either may hold an `@` or a `/`, which would read as the authority's.
         val address = raw.substringBefore('?').substringBefore('#')

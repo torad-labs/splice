@@ -13,6 +13,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 private const val HEAD = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n"
@@ -43,10 +46,16 @@ class JdkLocalHttpTest {
     @Test
     fun `an interrupted request reads as no answer and leaves its thread interrupted`() {
         OneAnswer(HEAD).use { server ->
-            Thread.currentThread().interrupt()
-            val reply = JdkLocalHttp()("GET", server.url, null)
-            val stillInterrupted = Thread.interrupted()
+            val asked = FutureTask {
+                val reply = JdkLocalHttp()("GET", server.url, null)
+                reply to Thread.currentThread().isInterrupted
+            }
+            val caller = thread(isDaemon = true, name = "local-http-caller") { asked.run() }
+            // Interrupted sooner, while the connection opens, the JDK keeps the flag by itself.
+            assertTrue(server.answered.await(HANG_BACKSTOP_S, TimeUnit.SECONDS), "the request never reached the server")
+            caller.interrupt()
 
+            val (reply, stillInterrupted) = asked.get(HANG_BACKSTOP_S, TimeUnit.SECONDS)
             assertNull(reply)
             assertTrue(stillInterrupted, "the interrupt was swallowed")
         }
@@ -56,6 +65,9 @@ class JdkLocalHttpTest {
     private class OneAnswer(private val answer: String) : AutoCloseable {
         private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val connections = CopyOnWriteArrayList<Socket>()
+
+        /** Open once a request was read and [answer] written. */
+        val answered = CountDownLatch(1)
         val url = "http://127.0.0.1:${server.localPort}/v1/models"
 
         init {
@@ -67,6 +79,7 @@ class JdkLocalHttpTest {
                         val _ = socket.getInputStream().read()
                         socket.getOutputStream().write(answer.toByteArray())
                         socket.getOutputStream().flush()
+                        answered.countDown()
                     }
                     HandledFailures.recordResult(served, "test.local_http.serve")
                 }

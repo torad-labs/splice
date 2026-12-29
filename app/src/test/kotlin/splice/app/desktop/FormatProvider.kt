@@ -37,6 +37,9 @@ internal class FormatProvider(private val format: Format, private val model: Str
     /** When set, every turn is refused with this status and body. */
     @Volatile var refusing: Pair<Int, String>? = null
 
+    /** The `Retry-After` a refusal states, in seconds: from 25 up, splice holds the turn rather than retrying quietly. */
+    @Volatile var retryAfter: String? = null
+
     @Volatile var roster: List<String> = listOf(model)
 
     @Volatile var reasoning: String? = null
@@ -78,7 +81,10 @@ internal class FormatProvider(private val format: Format, private val model: Str
         val refused = refusing
         val auth = headers["authorization"].orEmpty()
         when {
-            refused != null -> reply(ex, refused.first, JSON, refused.second)
+            refused != null -> {
+                retryAfter?.let { ex.responseHeaders.add("Retry-After", it) }
+                reply(ex, refused.first, JSON, refused.second)
+            }
             refusedTokens.any { it in auth } -> reply(ex, 401, JSON, UNAUTHORIZED)
             "\"stream\":true" in body.replace(" ", "") -> streamed(ex)
             else -> reply(ex, 200, JSON, whole())

@@ -185,7 +185,8 @@ private const val COMMAND_KIND = COMMAND_AUTH_WIRE
 
 /** The field the expiry rides under, and the key a credential command prints it by. */
 public const val COMMAND_EXPIRES_FIELD: String = "expires_at"
-private const val COMMAND_ERROR_FIELD = "error"
+/** The field a failed command's words ride under. */
+public const val COMMAND_ERROR_FIELD: String = "error"
 
 /** What a provider on a credential command says of a person it holds no key for, which is also why a turn has no
  *  key when the command failed and said nothing. */

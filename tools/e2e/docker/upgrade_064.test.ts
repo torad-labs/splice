@@ -161,7 +161,8 @@ test("a launch that puts a key where it does not belong is refused, and no key i
     });
     file(join(home, "recipe.json"), { unset: ["ANTHROPIC_API_KEY"], env: {
       ANTHROPIC_BASE_URL: "http://127.0.0.1:3096/door", CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
-      ANTHROPIC_MODEL: "pinned", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "272000", ANTHROPIC_AUTH_TOKEN: keys.terminal,
+      ANTHROPIC_MODEL: "pinned", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "272000", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "272000",
+      ANTHROPIC_AUTH_TOKEN: keys.terminal,
       CLAUDE_CONFIG_DIR: cfg, ...change.env,
     } });
     const result = await lib(["head-contract", "claudex", "pinned", "272000", "rows", home, join(home, "recipe.json"), "3096", join(home, "mgmt-key")]);
@@ -273,9 +274,11 @@ claude = { command = "claude-boreal" }
 `;
     const heads = { heads: [{ key: "boreal", running: true }] };
     const head = { CLAUDE_CONFIG_DIR: cfg, ANTHROPIC_MODEL: "claude-boreal--boreal", ANTHROPIC_BASE_URL: door,
-      CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "128000" };
+      CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "128000",
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "128000" };
     expect(await launched(example, heads, head)).toMatchObject({ code: 0 });
-    for (const bad of [{ CLAUDE_CODE_MAX_CONTEXT_TOKENS: "0" }, { CLAUDE_CODE_MAX_CONTEXT_TOKENS: "64000" }, { ANTHROPIC_BASE_URL: "http://other:1/door" }]) {
+    for (const bad of [{ CLAUDE_CODE_MAX_CONTEXT_TOKENS: "0" }, { CLAUDE_CODE_MAX_CONTEXT_TOKENS: "64000" },
+      { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "64000" }, { ANTHROPIC_BASE_URL: "http://other:1/door" }]) {
       expect(await launched(example, heads, { ...head, ...bad })).toMatchObject({ code: 1, out: expect.stringContaining("MISMATCH") });
     }
   } finally {

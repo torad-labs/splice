@@ -6,7 +6,7 @@ package splice.diagnostics.doctor
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -195,16 +195,18 @@ internal object DoctorTierChecks {
             DaemonRead.Unreadable
         }
 
+    /** Every missing or mistyped field throws IllegalArgumentException, which [read] answers as unreadable. */
     private fun parse(body: String): Map<String, Map<String, String>> =
-        json.parseToJsonElement(body).jsonObject.getValue("heads").jsonArray.associate { entry ->
+        requireNotNull(json.parseToJsonElement(body).jsonObject["heads"]).jsonArray.associate { entry ->
             val head = entry.jsonObject
-            checkNotNull(JsonScalars.str(head, "head")) to head.getValue("models").jsonArray.mapNotNull { value ->
+            val models = requireNotNull(head["models"]).jsonArray
+            requireNotNull(JsonScalars.str(head, "head")) to models.mapNotNull { value ->
                 val row = value.jsonObject
                 val slot = JsonScalars.str(row, "slot")
-                if (row.getValue("resolved").jsonPrimitive.boolean || slot == null) {
+                if (requireNotNull(row["resolved"]?.jsonPrimitive?.booleanOrNull) || slot == null) {
                     null
                 } else {
-                    slot to checkNotNull(JsonScalars.str(row, "id"))
+                    slot to requireNotNull(JsonScalars.str(row, "id"))
                 }
             }.toMap()
         }

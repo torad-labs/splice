@@ -60,9 +60,9 @@ test("a request that a finished turn was still preparing does not take the next 
   const run = (event: string, input: object, next: () => Promise<unknown> = async () => undefined) =>
     hooks.get(event)!(engine, input, next);
   try {
-    await run("turn.start", { turnId: "one" });
+    await run("turn.start", { turnId: "one", text: "" });
     await run("turn.complete", {});
-    await run("turn.start", { turnId: "two" });
+    await run("turn.start", { turnId: "two", text: "" });
     await secondTurnWaits.promise;
     const tool = run("tool.call", {}, () => outcome.promise);
     firstRead.resolve();
@@ -129,7 +129,7 @@ test.each(["session.start", "turn.start"])("%s keeps signed prompts and idle thr
     },
   };
   const run = (event: string, nextHook: () => Promise<unknown> = async () => undefined) =>
-    hooks.get(event)!(engine, {}, nextHook);
+    hooks.get(event)!(engine, event === "turn.start" ? { turnId: "one", text: "" } : {}, nextHook);
   try {
     await run(start);
     await run("tool.call", () => entered.promise);

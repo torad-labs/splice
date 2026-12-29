@@ -129,7 +129,7 @@ internal class TomlPatch(private val text: String, private val wanted: JsonObjec
         for (edit in edits.distinct().sortedWith(compareBy(TomlEdit::start, TomlEdit::end))) {
             if (edit.start < cursor) continue
             out.append(text, cursor, edit.start).append(edit.text)
-            cursor = maxOf(cursor, edit.end)
+            cursor = edit.end
         }
         out.append(text, cursor, text.length)
         val open = out.isNotEmpty() && !out.endsWith("\n")

@@ -57,6 +57,7 @@ import splice.upstream.ProviderTuning
 import splice.upstream.RoundBody
 import splice.upstream.WsRound
 import splice.upstream.WsRoundRunner
+import splice.upstream.failure.SentKey
 import splice.upstream.retry.InflightGate
 import splice.upstream.retry.TurnWatchdog
 import java.nio.file.Path
@@ -161,7 +162,7 @@ class LiveTurnProviderActivityTest {
             TearAwareEvents(rig.provider, {}).run(
                 drive,
                 body,
-                ZeroEventCapture(),
+                ZeroEventCapture(SentKey { _, _ -> true }),
                 ClientFrameEmitted { false },
             ).toList()
         }

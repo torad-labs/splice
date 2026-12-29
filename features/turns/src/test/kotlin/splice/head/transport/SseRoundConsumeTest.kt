@@ -77,6 +77,7 @@ import splice.upstream.RoundResult
 import splice.upstream.StreamRead
 import splice.upstream.StreamTranslator
 import splice.upstream.TurnSignals
+import splice.upstream.failure.SentKey
 import splice.upstream.retry.TurnWatchdog
 import splice.upstream.sse.WireSink
 import splice.upstream.transport.BodyChannelSource
@@ -161,7 +162,8 @@ class SseRoundConsumeTest {
         val drive = drive(perf = perf)
         val body = ByteChannel(autoFlush = true)
         val reader = async(start = CoroutineStart.UNDISPATCHED) {
-            TearAwareEvents(provider(), {}).run(drive, body, ZeroEventCapture(), ClientFrameEmitted { true }).toList()
+            val capture = ZeroEventCapture(SentKey { _, _ -> true })
+            TearAwareEvents(provider(), {}).run(drive, body, capture, ClientFrameEmitted { true }).toList()
         }
         try {
             delay(5_000)
@@ -201,7 +203,7 @@ class SseRoundConsumeTest {
             val events = TearAwareEvents(provider(), {}).run(
                 drive,
                 body,
-                ZeroEventCapture(),
+                ZeroEventCapture(SentKey { _, _ -> true }),
                 ClientFrameEmitted { true },
             ).onEach { if (observed++ == 0) delay(2_500) }.toList()
             assertEquals(2, events.size)

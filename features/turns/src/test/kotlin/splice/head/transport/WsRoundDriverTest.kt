@@ -118,6 +118,7 @@ import splice.upstream.credentials.AccountQuotaSource
 import splice.upstream.credentials.PoolAccount
 import splice.upstream.credentials.Selection
 import splice.upstream.failure.Replies
+import splice.upstream.failure.SentKey
 import splice.upstream.retry.RateLimitCooldown
 import splice.upstream.retry.TurnWatchdog
 import splice.upstream.sse.WireSink
@@ -625,7 +626,7 @@ class WatchdogProgressRoundTest {
         val events = TearAwareEvents(provider, {}).run(
             inputs.drive,
             channel,
-            ZeroEventCapture(),
+            ZeroEventCapture(SentKey { _, _ -> true }),
             inputs.frameEmittedThisRound,
         )
         val signals = splice.upstream.TurnSignals(

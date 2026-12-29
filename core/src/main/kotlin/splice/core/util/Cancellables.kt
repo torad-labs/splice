@@ -101,8 +101,9 @@ public object Cancellables {
 /**
  * One safely rendered handled failure recorded by [HandledFailures].
  *
- * [detail] comes exclusively from [SafeFailureText.render] and [site] from [SafeFailureText.site],
- * so no raw credential or file bytes can enter diagnostics or the in-memory ring buffer.
+ * [detail] is [SafeFailureText.render]'s text, or the exception's own name from [HandledFailures.recordTypeOnly], and
+ * [site] is [SafeFailureText.site]'s, so no raw credential or file bytes can enter diagnostics or the in-memory ring
+ * buffer.
  */
 public data class HandledFailureRecord(
     public val operation: String,
@@ -135,13 +136,36 @@ public object HandledFailures {
         failure: Throwable,
         log: LogSink = LogSink(DaemonLog::write),
     ): HandledFailureRecord {
+        requireHandled(operation, failure)
+        return keep(operation, failure, SafeFailureText.render(failure), log)
+    }
+
+    /**
+     * [record] for a failure thrown by code splice did not write, such as a mode's: whatever its type, its message can
+     * quote anything that code held, so the line names the exception and where it was thrown and never its words.
+     */
+    public fun recordTypeOnly(
+        operation: String,
+        failure: Throwable,
+        log: LogSink = LogSink(DaemonLog::write),
+    ): HandledFailureRecord {
+        requireHandled(operation, failure)
+        val name = failure::class.simpleName ?: "an exception"
+        return keep(operation, failure, name + SafeFailureText.anySite(failure), log)
+    }
+
+    /** What is never recorded goes on up, and an interrupt is put back, before anything of [failure] is read. */
+    private fun requireHandled(operation: String, failure: Throwable) {
         if (failure is CancellationException) throw failure
         if (failure is Error) throw failure
         if (failure is InterruptedException) Thread.currentThread().interrupt()
         require(operation.isNotBlank()) { "HandledFailures.record requires a non-blank operation" }
+    }
+
+    private fun keep(operation: String, failure: Throwable, detail: String, log: LogSink): HandledFailureRecord {
         val record = HandledFailureRecord(
             operation = operation,
-            detail = SafeFailureText.render(failure),
+            detail = detail,
             site = SafeFailureText.site(failure),
             timestampMs = System.currentTimeMillis(),
         )

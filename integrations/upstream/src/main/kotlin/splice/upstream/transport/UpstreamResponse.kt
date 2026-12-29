@@ -55,7 +55,7 @@ public class UpstreamResponse(
             HandledFailures.record("upstream.response.error_body_unopened", failure)
             return REST_OMITTED
         }
-        return LimitedBodyReader().read(channel, maxBytes)
+        return LimitedBodyReader(sent).read(channel, maxBytes)
     }
 
     /**
@@ -119,8 +119,9 @@ public fun interface BodyChannelSource {
     public suspend fun open(): ByteReadChannel
 }
 
-/** The bounded error-body walk, split from [UpstreamResponse] for the torn-peer test (DR-21). */
-internal class LimitedBodyReader {
+/** The bounded error-body walk, split from [UpstreamResponse] for the torn-peer test (DR-21). A body that lost its end
+ *  loses the credential [sent] here, while the cut that may have split it is still known. */
+internal class LimitedBodyReader(private val sent: SentKey) {
     suspend fun read(channel: ByteReadChannel, maxBytes: Int): String {
         val output = ByteArrayOutputStream(minOf(maxBytes, ERROR_READ_BUFFER_BYTES))
         val buffer = ByteArray(ERROR_READ_BUFFER_BYTES)
@@ -154,7 +155,8 @@ internal class LimitedBodyReader {
 
     private fun limitedText(output: ByteArrayOutputStream, truncated: Boolean): String =
         buildString {
-            append(output.toString(Charsets.UTF_8))
+            val text = output.toString(Charsets.UTF_8)
+            append(if (truncated) sent.maskCut(text) else text)
             if (truncated) append(REST_OMITTED)
         }
 }

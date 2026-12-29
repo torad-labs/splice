@@ -271,6 +271,8 @@ test("a second model switch waits for the first save, and an older read never dr
   const read = Promise.withResolvers<void>();
   const isRead = (r: Request) => r.method() === "GET" && new URL(r.url()).pathname === "/api/gateway";
   try {
+    // Chromium's cache holds the second of two equal reads back until the first is answered; a routed page has no cache
+    await page.route("**/api/gateway", (route) => route.continue());
     await page.goto(`${s.url}/gateway.html`);
     const claude = page.locator('[data-provider="claude"]');
     const hideOpus = claude.getByRole("switch", { name: "Hide Claude Opus 5.5" });

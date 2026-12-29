@@ -279,10 +279,12 @@ internal class ProjectsLink(
         }
         HandledFailures.recordResult(undone, "projects_link.rollback_migration")
         val links = "${created.size} global links"
-        val cause = undone.exceptionOrNull()?.let(SafeFailureText::render)
+        val cause = undone.exceptionOrNull()
         return when {
-            cause != null && asideDone -> "could not put the head tree back ($cause), so it is kept at $aside"
-            cause != null -> "could not remove all of its $links ($cause); a retry skips them"
+            cause != null && asideDone ->
+                "could not put the head tree back (${SafeFailureText.render(cause)}), so it is kept at $aside"
+            cause != null ->
+                "could not remove all of its $links (${SafeFailureText.render(cause)}); a retry skips them"
             asideDone -> "put the head tree back (its $links stay; a retry skips them)"
             else -> "unlinked its $links"
         }

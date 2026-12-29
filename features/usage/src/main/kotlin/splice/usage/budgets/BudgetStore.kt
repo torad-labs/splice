@@ -5,7 +5,7 @@
 // SecureFile's temp-then-atomic-move (0600 — a daily USD ceiling is the operator's own spend
 // policy, not public), the same shape splice.sessions.teams.TeamStore already uses for a small
 // operator-edited list: a backup copy taken first, reads served from a memory cache and re-read
-// only when the file's mtime moves (a hand edit is seen without a restart). Unlike TeamStore this
+// only when the file is another one or was written again (a hand edit is seen without a restart). Unlike TeamStore this
 // route is a WHOLE-SET REPLACE (the console always PUTs the complete list it wants), so there is
 // no delta to protect: a read degrades to empty on a file that will not parse (GET must always
 // answer something, and names why beside it; the daemon's log says it once per version, V4-296) and
@@ -26,8 +26,8 @@ import splice.core.util.DaemonLog
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
+import splice.usage.SettingsFileStamp
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -64,7 +64,7 @@ public class BudgetStore(
         encodeDefaults = true
     }
     private var cached: List<Budget> = emptyList()
-    private var cachedStamp: Long? = null
+    private var cachedStamp: Map<String, Any>? = null
 
     @Volatile
     private var current = BudgetsRead(emptyList(), null)
@@ -78,8 +78,8 @@ public class BudgetStore(
         current = read()
     }
 
-    /** The stamp of the version that does not parse whose line was logged, so each is said once. */
-    private var saidStamp: Long? = null
+    /** The stamp of the version that can't be used whose line was logged, so each is said once. */
+    private var saidStamp: Map<String, Any>? = null
 
     /** Every budget, in the order the operator last saved them. */
     @Synchronized
@@ -163,7 +163,12 @@ public class BudgetStore(
      *  replaced by an empty list, the same law splice.sessions.teams.TeamStore keeps. */
     private fun load(): Result<List<Budget>> {
         val now = stamp()
-        if (now == null) return Result.success(emptyList())
+        if (now == null) {
+            // One that is gone is no longer the one in memory.
+            cached = emptyList()
+            cachedStamp = null
+            return Result.success(cached)
+        }
         if (now == cachedStamp) return Result.success(cached)
         return Cancellables.runCatchingCancellable {
             json.decodeFromString(BudgetsDocument.serializer(), Files.readString(file)).budgets
@@ -173,7 +178,7 @@ public class BudgetStore(
         }
     }
 
-    private fun stamp(): Long? =
+    private fun stamp(): Map<String, Any>? =
         // No file yet is the empty store, not a failure.
-        PathProbe.modified(file)?.toMillis()
+        SettingsFileStamp.of(file)
 }

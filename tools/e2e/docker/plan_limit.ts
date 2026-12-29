@@ -27,7 +27,7 @@
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { errorMessage } from "../../gate/src/lib/handled-error.ts";
-import { check, CheckFailed, runVerb } from "./lib.ts";
+import { check, CheckFailed, runVerb, type Verbs } from "./lib.ts";
 
 const UNIFIED_RESET = "anthropic-ratelimit-unified-reset";
 const UNIFIED_STATUS = "anthropic-ratelimit-unified-status";
@@ -163,7 +163,7 @@ function handOverHeaders(answer: Answer, expected: NativeReply, label: string): 
     `${label}: the hand-over should carry exactly ${handOver.join(", ")}, got ${carried.join(", ")}`);
 }
 
-const verbs: Record<string, (argv: readonly string[]) => Promise<void> | void> = {
+const verbs: Verbs = {
   async probe(argv) {
     const [port, out, log] = argv;
     check(port && out && log, "usage: probe <port> <out> <upstream-log>");

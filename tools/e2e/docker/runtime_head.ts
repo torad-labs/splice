@@ -21,7 +21,7 @@
  *  Contract as lib.ts: evidence on stdout and exit 0, or the reason and exit 1.
  */
 import { appendFileSync, readFileSync } from "node:fs";
-import { check, runVerb } from "./lib.ts";
+import { check, runVerb, type Verbs } from "./lib.ts";
 
 export const ANSWER = "Hello from the runtime.";
 /** 24576 x 200000 / 245760 = 20000 exactly: scaled to a presented row's 200k, the count stays whole. */
@@ -61,7 +61,7 @@ function completion(model: string, stream: boolean): Response {
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 
-const verbs: Record<string, (argv: string[]) => void | Promise<void>> = {
+const verbs: Verbs = {
   serve(argv) {
     const [log] = argv;
     check(log, "usage: serve <log>");

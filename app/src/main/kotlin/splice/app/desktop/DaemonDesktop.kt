@@ -113,7 +113,6 @@ internal class DaemonDesktop(
     private val offParts: DesktopOffParts = DesktopOffParts { topology.off },
     /** The time the steer mailbox reads for its records and polls. */
     private val steerClock: WallClock = WallClock(System::currentTimeMillis),
-    private val projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
 ) : DesktopPolicyTarget, HarnessTarget {
     fun off() = offParts()
 
@@ -202,6 +201,7 @@ internal class DaemonDesktop(
         controlPort: Int,
         rosters: ModelRosters,
         poolRosters: PoolCatalogRosters,
+        projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
     ) {
         val machine = ShareMachine(log).name()
         val catalog = PublishedCatalog(CatalogFile(statePaths.modelCatalogFile, log), io)

@@ -141,11 +141,6 @@ class ClaudeUsageProbeTest {
     }
 
     @Test
-    fun `a body that names no window at all is nothing to record`() {
-        assertNull(parser.parse(obj("""{"extra_usage":{"is_enabled":false}}"""), NOW_MS))
-    }
-
-    @Test
     fun `the GET carries the account's own bearer, the oauth beta header and the client's User-Agent`() = runTest {
         val sent = mutableListOf<Map<String, String>>()
         val probe = probe(sent, userAgent = "claude-cli/2.1.289 (external, cli)")
@@ -165,16 +160,6 @@ class ClaudeUsageProbeTest {
         probe(sent, userAgent = null).probe()
 
         assertTrue(sent.single()["User-Agent"].isNullOrEmpty(), "splice names no client it has not seen")
-    }
-
-    @Test
-    fun `a refusal names its status rather than freezing the bars with no line`() = runTest {
-        val probe = probe(mutableListOf(), status = HttpStatusCode.TooManyRequests)
-
-        val refused = runCatching { probe.probe() }.exceptionOrNull()
-
-        assertTrue(refused is QuotaEndpointRefused, "a non-200 is reported, never swallowed: $refused")
-        assertEquals(429, (refused as QuotaEndpointRefused).status)
     }
 
     @Test

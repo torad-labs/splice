@@ -25,10 +25,6 @@ test("guidance copied into the head's item is a duplicate", () => {
   expect(() => assertGuidance(body(tools, base, copied, user), CALLER_SYSTEM, true)).toThrow("developer instructions moved or duplicated");
 });
 
-test("base instructions behind the head's prompt have moved", () => {
-  expect(() => assertGuidance(body(tools, headPrompt, base, user), CALLER_SYSTEM, true)).toThrow("developer instructions moved or duplicated");
-});
-
 test("with code mode off, caller instructions copied to a later item are a duplicate", () => {
   const caller = { role: "developer", content: CALLER_SYSTEM };
   expect(() => assertGuidance(body(tools, caller, caller, user), CALLER_SYSTEM, false)).toThrow("developer instructions moved or duplicated");

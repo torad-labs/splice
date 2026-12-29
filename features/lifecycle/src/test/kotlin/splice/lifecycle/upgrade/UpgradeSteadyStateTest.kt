@@ -27,6 +27,7 @@ internal class UpgradeSteadyStateTest : UpgradeRig() {
         assertIntact(intact)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the previous release survives the prune and debris does, until the next upgrade replaces it`(
         @TempDir home: Path,

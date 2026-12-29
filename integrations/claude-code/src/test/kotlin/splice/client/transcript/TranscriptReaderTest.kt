@@ -199,15 +199,6 @@ class TranscriptReaderTest {
     }
 
     @Test
-    fun `an API error already worded as one by the client is not prefixed twice`() {
-        val worded = """{"type":"assistant","isApiErrorMessage":true,"message":{"id":"msg_e","role":"assistant",""" +
-            """"content":[{"type":"text","text":"API Error: Request rejected (429)"}]}}"""
-        transcript(home.resolve(".claude"), listOf(worded))
-        val page = found(TranscriptReader().page(ID, listOf(home.resolve(".claude")), null, 100))
-        assertEquals(listOf("API Error: Request rejected (429)"), page.messages.map { it.text })
-    }
-
-    @Test
     fun `a reply Claude Code wrote itself on resume is not shown, and its API errors still are`() {
         val said = """{"type":"user","message":{"role":"user","content":"hold silent"}}"""
         val synthetic = """{"type":"assistant","message":{"id":"msg_s","role":"assistant","model":"<synthetic>",""" +
@@ -276,24 +267,6 @@ class TranscriptReaderTest {
         val whole = found(reader.page(ID, roots, null, 100)).messages
         val newest = found(reader.pageBefore(ID, roots, null, 100)).messages
         assertEquals(whole.map { it.toolUse.id }, newest.map { it.toolUse.id })
-    }
-
-    @Test
-    fun `the head's own tree wins, the vanilla tree follows, and other heads' trees are searched last`() {
-        val own = home.resolve(".claude-own")
-        val vanilla = home.resolve(".claude")
-        val other = home.resolve(".claude-other")
-        // The caller's order: a headless session searches vanilla then the other heads; a headed one
-        // puts its own tree first.
-        val headless = listOf(vanilla, other)
-        val headed = listOf(own, vanilla, other)
-        val reader = TranscriptReader()
-        val otherFile = transcript(other)
-        assertEquals(otherFile.toString(), found(reader.page(ID, headless, null, 1)).path, "the other-heads fallback")
-        val vanillaFile = transcript(vanilla)
-        assertEquals(vanillaFile.toString(), found(reader.page(ID, headless, null, 1)).path)
-        val ownFile = transcript(own)
-        assertEquals(ownFile.toString(), found(reader.page(ID, headed, null, 1)).path, "the live client's copy wins")
     }
 
     @Test

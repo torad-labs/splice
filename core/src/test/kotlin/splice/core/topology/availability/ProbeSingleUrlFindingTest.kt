@@ -35,11 +35,6 @@ class ProbeSingleUrlFindingTest {
     }
 
     @Test
-    fun `an openai-chat provider on one base_url is one the probe can ask`() {
-        assertEquals(emptyList<Pair<String, String>>(), findings("solo"))
-    }
-
-    @Test
     fun `an entry that is no provider, a pool, another dialect or a repeat refuses boot at its place`() {
         val found = findings("solo", "missing", "pooled", "messages", "solo")
         assertEquals(

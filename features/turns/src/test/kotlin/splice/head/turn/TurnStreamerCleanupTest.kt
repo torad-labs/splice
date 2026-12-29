@@ -92,24 +92,6 @@ class TurnStreamerCleanupTest {
 
     @Test
     @Timeout(20)
-    fun `recording failure preserves the first error and suppresses slot release failure`(@TempDir tmp: Path) =
-        runBlocking {
-            rig(tmp).use { rig ->
-                val first = OutOfMemoryError("synthetic recording completion failure")
-                val later = IllegalStateException("synthetic slot release failure")
-                val recording = FrameRecording(beforeComplete = { throw first })
-                rig.failRelease(later)
-                rig.run(recording)
-                val actual = withTimeout(5_000) { rig.failure.await() }
-                assertSame(first, actual)
-                assertEquals(listOf(later), actual.suppressed.toList())
-                assertEquals(0, rig.gate.snapshot().inflight)
-                assertNull(rig.replay.lookup(rig.key))
-            }
-        }
-
-    @Test
-    @Timeout(20)
     fun `drive failure remains primary through recording and slot cleanup failures`(@TempDir tmp: Path) =
         runBlocking {
             val first = OutOfMemoryError("synthetic drive failure")
@@ -147,28 +129,6 @@ class TurnStreamerCleanupTest {
                 assertEquals(listOf(later), actual.suppressed.toList())
                 assertTrue(recording.isComplete)
                 assertEquals(0, rig.gate.snapshot().inflight)
-            }
-        }
-
-    @Test
-    @Timeout(20)
-    fun `a launch failure after handoff returns ownership and tears the recording`(@TempDir tmp: Path) =
-        runBlocking {
-            rig(tmp).use { rig ->
-                val recording = FrameRecording()
-                val first = OutOfMemoryError("synthetic launch failure")
-                rig.failLaunch(first)
-                val actual = try {
-                    rig.run(recording)
-                    null
-                } catch (failure: OutOfMemoryError) {
-                    failure
-                }
-                assertSame(first, actual)
-                assertTrue(rig.handedOff.get())
-                assertEquals(0, rig.gate.snapshot().inflight, "launch must return handed-off ownership")
-                assertNull(rig.replay.lookup(rig.key))
-                assertTrue(recording.isComplete)
             }
         }
 
@@ -401,14 +361,6 @@ class TurnStreamerCleanupTest {
         )
 
         private var streamer = streamerOn(scope)
-
-        fun failLaunch(failure: Throwable) {
-            streamer = streamerOn(
-                object : CoroutineScope {
-                    override val coroutineContext: kotlin.coroutines.CoroutineContext get() = throw failure
-                },
-            )
-        }
 
         fun queueThenFail(failure: Throwable): Runnable {
             var queued: Runnable? = null

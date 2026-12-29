@@ -696,6 +696,7 @@ class HeadServerStopDrainTest {
     // The drain used to wait on the gate alone, so the engine stopped here and cut the client's body.
     // Under a machine busy enough to delay this thread past the pacing window the tail is already written when the
     // stop begins; the row then passes without exercising the window, and never fails falsely.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a stop waits for a response still being written after its turn released the gate`(
         @TempDir tmp: Path,

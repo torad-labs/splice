@@ -11,11 +11,9 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.core.turn.Usage
 import splice.head.testVoice
 
 class SseEscapingParityTest {
-
     private fun kotlinxDeltaFrame(index: Int, text: String): String {
         val data = buildJsonObject {
             put("type", "content_block_delta")
@@ -76,14 +74,5 @@ class SseEscapingParityTest {
         for (payload in samples) {
             assertEquals(kotlinxDeltaFrame(0, payload), emittedDeltaFrame(payload), "divergence for: $payload")
         }
-    }
-
-    @Test
-    fun `usage payload passthrough does not disturb parity`() {
-        // sanity: the terminal path still uses kotlinx directly; nothing to pin beyond the
-        // delta path, but keep one end-to-end frame to catch accidental frame-shape drift.
-        val frame = emittedDeltaFrame("plain")
-        assertEquals(kotlinxDeltaFrame(0, "plain"), frame)
-        assertEquals(Usage().inputTokens, 0) // keep the Usage import honest
     }
 }

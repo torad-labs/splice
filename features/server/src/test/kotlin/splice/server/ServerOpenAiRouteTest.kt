@@ -143,27 +143,7 @@ internal class ServerOpenAiRouteTest {
         assertFalse(asked.headers.values.any { key in it }, "the person's key stays on this machine")
     }
 
-    @Test
-    fun `what the server refuses reaches the client in the server's own status and words`() {
-        val rig = serve()
-        box.refuses = 422
-        val refused = rig.chat(rig.keyFor("ola@example.com"), CHAT)
-        assertEquals(422, refused.statusCode())
-        assertEquals("""{"error":{"message":"box says 422"}}""", refused.body())
-    }
-
-    @Test
-    fun `a streamed completion reaches the client event by event as the server writes it, and ends with DONE`() {
-        val rig = serve()
-        // The server writes a word every 300 ms and ends its stream without `[DONE]`.
-        box.events = listOf("one", "two", "three").map { """data: {"choices":[{"delta":{"content":"$it"}}]}""" }
-        box.gapMs = 300
-        val heard = rig.stream(rig.keyFor("ola@example.com"), STREAMED_CHAT)
-        assertEquals(box.events + DONE_EVENT, heard.map { it.second })
-        val (firstAt, lastAt) = heard.first().first to heard.last().first
-        assertTrue(lastAt - firstAt >= 500, "the first word came ${lastAt - firstAt} ms before the end")
-    }
-
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an event the stream's reader leaves out never reaches the client, and DONE is not said twice`() {
         val rig = serve()

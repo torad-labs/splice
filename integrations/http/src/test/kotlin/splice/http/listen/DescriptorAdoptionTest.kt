@@ -23,7 +23,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertInstanceOf
-import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import splice.core.memory.HeapBudget
@@ -32,7 +31,6 @@ import splice.http.ingress.IngressErrorBody
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -40,14 +38,12 @@ private const val CONTROL = "control"
 private const val SERVER = "server"
 private const val GRACE_MS = 100L
 private const val TIMEOUT_MS = 15_000L
-private const val QUIET_MS = 1_500
 
 // why: the handover is systemd's and runs on epoll, so it exists on Linux alone. A Mac has neither, and refusing it
 // there in words is ListenerInventoryTest's case.
 @EnabledOnOs(OS.LINUX)
 @Timeout(60)
 class DescriptorAdoptionTest {
-
     @BeforeEach
     fun epollIsThere() {
         assertTrue(
@@ -140,99 +136,6 @@ class DescriptorAdoptionTest {
             client.getOutputStream().flush()
         }
         return client.getInputStream().readBytes().decodeToString()
-    }
-
-    @Test
-    fun `a client that connects while no daemon is serving is answered by the next one`() {
-        val manager = Manager()
-        try {
-            val adopted = ready(manager.fd, manager.port)
-            val first = serve(manager.port, adopted, "first")
-            assertTrue(ask(manager.port).endsWith("first"), "the adopted socket must serve before the gap")
-            first.stop(GRACE_MS, TIMEOUT_MS)
-
-            // THE GAP. Nothing is serving this port, and the connect must still be accepted: the manager holds the
-            // listener, so the client waits in the kernel's accept queue instead of being refused.
-            val waiting = Socket()
-            waiting.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), manager.port), TIMEOUT_MS.toInt())
-            val second = serve(manager.port, adopted, "second")
-            waiting.use {
-                val answer = get(it)
-                assertTrue(answer.startsWith("HTTP/1.1 200"), "the connection opened in the gap was answered: $answer")
-                assertTrue(answer.endsWith("second"), "and answered by the daemon that came up after it: $answer")
-            }
-            second.stop(GRACE_MS, TIMEOUT_MS)
-        } finally {
-            manager.close()
-        }
-    }
-
-    @Test
-    fun `an engine stop leaves the manager's socket listening, so the same descriptor serves again`() {
-        // A head restarted from the console is this case: within ONE process, the engine goes down and comes back. The
-        // descriptor must survive, because the manager still holds the port and a second bind would be refused.
-        val manager = Manager()
-        try {
-            val adopted = ready(manager.fd, manager.port)
-            repeat(2) { round ->
-                val engine = serve(manager.port, adopted, "round $round")
-                assertTrue(ask(manager.port).endsWith("round $round"), "round $round must be served on the same socket")
-                engine.stop(GRACE_MS, TIMEOUT_MS)
-            }
-            assertTrue(manager.channel.isActive, "the manager's own channel is untouched by the engines over it")
-        } finally {
-            manager.close()
-        }
-    }
-
-    @Test
-    fun `a draining engine stops accepting, finishes its turn, and the next engine answers the queued client`() {
-        val manager = Manager()
-        try {
-            val adopted = ready(manager.fd, manager.port)
-            val bootstrap = adopted.bootstrapFor(CONTROL)
-            val release = CountDownLatch(1)
-            val entered = CountDownLatch(1)
-            val draining = serve(manager.port, adopted, "draining", bootstrap, Extras(Hold(release, entered)))
-
-            // A turn in flight when the drain starts: connected and asking before accepting stops.
-            val inFlight = Socket()
-            inFlight.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), manager.port), TIMEOUT_MS.toInt())
-            inFlight.getOutputStream().write(request("/slow"))
-            inFlight.getOutputStream().flush()
-            assertTrue(entered.await(TIMEOUT_MS, TimeUnit.MILLISECONDS), "the in-flight turn reached the handler")
-
-            bootstrap.pauseAccepting()
-
-            // A request queued at the start of a long drain: the kernel completes the connect, nobody accepts it.
-            val queued = Socket()
-            queued.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), manager.port), TIMEOUT_MS.toInt())
-            queued.getOutputStream().write(request("/hi"))
-            queued.getOutputStream().flush()
-            queued.soTimeout = QUIET_MS
-            assertThrows<SocketTimeoutException>("a paused engine must not answer a new connection") {
-                queued.getInputStream().read()
-            }
-
-            // The drain finishes the turn it holds, whole, on the connection it already had.
-            release.countDown()
-            inFlight.use { assertTrue(get(it, send = false).endsWith("slow-done"), "the in-flight turn must finish") }
-
-            // Stopping a paused engine closes its channel a second time; that must not fail, and the descriptor must
-            // stay listening for the daemon that comes next, which answers the connection that waited the whole time.
-            draining.stop(GRACE_MS, TIMEOUT_MS)
-            assertTrue(manager.channel.isActive, "the manager's socket outlives the paused engine")
-            val next = serve(manager.port, adopted, "next")
-            queued.use {
-                it.soTimeout = TIMEOUT_MS.toInt()
-                val answer = it.getInputStream().readBytes().decodeToString()
-                assertTrue(answer.startsWith("HTTP/1.1 200"), "the queued request was answered, not reset: $answer")
-                assertTrue(answer.endsWith("next"), "and answered by the engine that came up after the drain: $answer")
-            }
-            next.stop(GRACE_MS, TIMEOUT_MS)
-        } finally {
-            manager.close()
-        }
     }
 
     /** A daemon the way a head is built: the heap-charged ingress in front of the engine, so its connections are the

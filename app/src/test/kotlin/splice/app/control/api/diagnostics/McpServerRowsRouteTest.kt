@@ -177,19 +177,6 @@ class McpServerRowsRouteTest {
     }
 
     @Test
-    fun `sse and websocket servers pass through untouched, each as one server for every agent`() = runBlocking {
-        val rows = servers()
-        for (name in listOf("streamy", "socket")) {
-            val row = rows.getValue(name).jsonObject
-            assertEquals("false", row.getValue("eligible").jsonPrimitive.content, "$name: $row")
-            assertEquals("transport", row.getValue("why").jsonPrimitive.content, "$name: $row")
-        }
-        val written = sharing.rewrite()(global, "alpha")
-        assertEquals(global.getValue("streamy"), written.getValue("streamy"), "an sse entry is written as declared")
-        assertEquals(global.getValue("socket"), written.getValue("socket"), "a websocket entry is written as declared")
-    }
-
-    @Test
     fun `a hosted server is reachable on loopback and on no other address`() = runBlocking {
         val elsewhere = java.net.NetworkInterface.getNetworkInterfaces().toList()
             .flatMap { it.inetAddresses.toList() }

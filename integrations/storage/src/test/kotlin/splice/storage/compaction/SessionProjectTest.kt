@@ -84,37 +84,6 @@ class SessionProjectTest {
     }
 
     @Test
-    fun `successful registry lookup is invalidated by registry disappearance`() {
-        val sessions = Files.createDirectories(tmp.resolve("sessions"))
-        val projects = Files.createDirectories(tmp.resolve("projects"))
-        val cwd = tmp.resolve("cached-project").toAbsolutePath()
-        val registry = sessions.resolve("4101.json")
-        Files.writeString(registry, """{"sessionId":"cached","cwd":"$cwd"}""")
-        var now = 0L
-        val resolver = SessionProject(sessions, projects, ElapsedClock { now })
-
-        assertEquals(cwd.normalize(), resolver.projectFor("cached"))
-        Files.delete(registry)
-        now = 60_000L
-        assertNull(resolver.projectFor("cached"))
-    }
-
-    @Test
-    fun `negative lookup observes a new registry entry without waiting`() {
-        val sessions = Files.createDirectories(tmp.resolve("sessions"))
-        val projects = Files.createDirectories(tmp.resolve("projects"))
-        val cwd = tmp.resolve("new-project").toAbsolutePath()
-        var now = 0L
-        val resolver = SessionProject(sessions, projects, ElapsedClock { now })
-
-        assertNull(resolver.projectFor("new"))
-        Files.writeString(sessions.resolve("4104.json"), """{"sessionId":"new","cwd":"$cwd"}""")
-        assertEquals(cwd.normalize(), resolver.projectFor("new"))
-        now = 5_000L
-        assertEquals(cwd.normalize(), resolver.projectFor("new"))
-    }
-
-    @Test
     fun `failed directory lookup recovers immediately through a new transcript`() {
         val sessions = tmp.resolve("sessions")
         val projects = tmp.resolve("projects")

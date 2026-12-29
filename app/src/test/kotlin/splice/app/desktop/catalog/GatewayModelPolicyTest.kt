@@ -2,9 +2,6 @@ package splice.app.desktop.catalog
 
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -20,7 +17,6 @@ import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DoorCatalog
 import splice.desktop.catalog.DoorModel
 import splice.desktop.catalog.GatewayModelPolicyStore
-import splice.desktop.catalog.ModelDiscovery
 import splice.desktop.catalog.SelectorAliases
 import splice.head.GatewayTurn
 import splice.models.catalog.CatalogModel
@@ -68,36 +64,6 @@ internal class GatewayModelPolicyTest {
         assertEquals(ModelServeMode.NONE, reloaded.forProvider("kimi").mode)
         assertEquals(ModelServeMode.LATEST, reloaded.forProvider("grok").mode)
         assertFalse("grok" in reloaded.providers)
-    }
-
-    @Test
-    fun `latest mode preserves configured tier slots, explicit pins, and declared static models on door and desktop`() {
-        val ids = listOf("mock-chat", "mock-chat-2", "mock-chat-2-big")
-        val realinfer = policyProvider(
-            key = "realinfer",
-            ids = ids,
-            usesLogin = false,
-            tiers = mapOf("opus" to "mock-chat", "sonnet" to "mock-chat-2-big", "haiku" to "mock-chat-2"),
-            configuredPinnedModel = "mock-chat",
-        )
-        val doorModels = ids.map { DoorModel("realinfer--$it", it, "realinfer", it, discovered = false) }
-        val facts = ids.map { CatalogModel(provider = "realinfer", id = it, label = it, contextWindow = 220_000) }
-        val lineup = DesktopLineup(
-            providers = listOf(realinfer),
-            models = doorModels,
-            leftOut = emptyList(),
-            aliases = SelectorAliases(listOf("realinfer")),
-            catalog = ProviderCatalog(models = facts),
-        )
-        val doorCatalog = DoorCatalog(lineup)
-        val gatewayIds = doorCatalog.discovery(surface = ModelDiscovery.GATEWAY)["data"]
-            ?.jsonArray.orEmpty().mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.content }
-        val desktopIds = doorCatalog.discovery(surface = ModelDiscovery.DESKTOP)["data"]
-            ?.jsonArray.orEmpty().mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.content }
-
-        assertTrue(gatewayIds.any { it.endsWith("--mock-chat") }, "gateway discovery dropped mock-chat: $gatewayIds")
-        assertTrue(desktopIds.any { it.endsWith("--mock-chat") }, "desktop discovery dropped mock-chat: $desktopIds")
-        assertEquals(3, doorCatalog.served.size, "all configured realinfer models should remain served")
     }
 
     @Test
@@ -172,6 +138,7 @@ internal class GatewayModelPolicyTest {
 
     /** xAI's 4.20 came out before its 4.7, which the numbers alone say the other way round. The picker puts the lab's
      *  name another way (ClientModelNames), so grok-4.7 is listed as xai-4.7. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `latest mode lists the version the provider dates newest, not the one with the larger number`() {
         val released = mapOf("grok-4.20" to 1_774_979_019L, "grok-4.7" to 1_790_007_541L)

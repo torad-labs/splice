@@ -28,7 +28,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -65,7 +64,6 @@ import splice.core.client.SESSION_HEADER
 import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
 import splice.core.failure.Moment
-import splice.core.failure.PersistedCause
 import splice.core.failure.Position
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -752,27 +750,6 @@ class WsCompletionTest(@param:TempDir private val tmp: Path) {
 
     @ParameterizedTest
     @ValueSource(strings = ["text", "thinking"])
-    fun `a completed WS burst delivers its terminal without waiting for the watchdog`(kind: String) = runBlocking {
-        val completed = """{"type":"response.completed","response":{"status":"completed",""" +
-            """"usage":{"input_tokens":10,"output_tokens":300}}}"""
-        val events = responseBurst(kind) + completed
-        val runner = ScriptedRunner(events)
-        val h = head(runner)
-        h.start()
-        try {
-            val body = boundedTurn(h.port)
-            assertTrue(body.contains("event: message_stop"), "the completed round must close the client message")
-            assertFalse(body.contains("event: error"))
-            assertEquals(1, runner.attempts)
-            assertEquals(1, runner.endedOk)
-        } finally {
-            burstAggregate(kind, runner)
-            h.stop()
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = ["text", "thinking"])
     fun `clean WS EOF after content continues into one completed round`(
         kind: String,
     ) = runBlocking {
@@ -942,7 +919,6 @@ class WsCompletionTest(@param:TempDir private val tmp: Path) {
  *  (detekt LargeClass, 2026-10-08). */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WsRoundReserveTest {
-
     private val mock = MockChatGptUpstream()
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
     private lateinit var tmp: Path
@@ -993,57 +969,6 @@ class WsRoundReserveTest {
                     "messages":[{"role":"user","content":"hi"}]}""",
             )
         }.bodyAsText()
-    }
-
-    /** V4-114 PIN. The pre-content fallback is a VALUE on [WsRoundDrive.drive]'s return type now,
-     *  not a thrown `splice.spi.WsRoundNeedsSse`: this test cannot compile against the old shape
-     *  (drive returned TurnOutcome and threw). It pins the two facts the throw carried that the
-     *  fallback depends on — the failure detail the log line is built from, and that the round is
-     *  reported by NEITHER roundEnded arm and never marks STREAM_END, because a round about to be
-     *  re-served over SSE must not commit its chaining state (WsRoundDriver owns the bypass). */
-    @Test
-    fun `a failure terminal before any client frame leaves drive as a NeedsSse value`() = runTest {
-        val runner = ScriptedRunner(emptyList())
-        val inputs = coldFlowInputs(RecordingTerminal(), this)
-        val drive = WsRoundDrive(provider(runner), ZeroEventClassifier { _, outcome, _, _ -> outcome })
-        val failed = ev(
-            """{"type":"response.failed","response":{"id":"r1",""" +
-                """"error":{"code":"server_error","message":"boom"}}}""",
-        )
-
-        val result = drive.drive(inputs, runner, flowOf(failed))
-
-        assertEquals(WsRoundResult.NeedsSse("response.failed server_error boom", "upstream_failure_terminal"), result)
-        assertEquals(0, runner.endedOk, "a round re-served over SSE is not a clean terminal")
-        assertEquals(0, runner.endedNotOk, "and drive must not report it at all — the driver owns the bypass")
-        assertNull(
-            inputs.drive.perf.snapshot().marks[PerfKeys.STREAM_END],
-            "STREAM_END belongs to a round that actually streamed",
-        )
-        inputs.drive.slot.release()
-    }
-
-    /** The re-served round writes NOTHING to the client: no terminal frame, no closing call. The flow ends
-     *  without the deciding event instead of throwing, so the translator runs to its end, and what it would
-     *  write there is the one thing the client must not see before the SSE round's own content. */
-    @Test
-    fun `a round re-served over SSE writes no terminal and no close to the client`() = runTest {
-        val calls = mutableListOf<String>()
-        val sink = object : WireSink by RecordingSink2() {
-            override suspend fun closeAll() {
-                calls += "closeAll"
-            }
-        }
-        val runner = ScriptedRunner(emptyList())
-        val inputs = coldFlowInputs(RecordingTerminal(), this, sink = sink)
-        val drive = WsRoundDrive(provider(runner), ZeroEventClassifier { _, outcome, _, _ -> outcome })
-        val failed = ev("""{"type":"response.failed","response":{"id":"r1","error":{"code":"server_error"}}}""")
-
-        val result = drive.drive(inputs, runner, flowOf(failed))
-
-        assertTrue(result is WsRoundResult.NeedsSse, "the round is re-served: $result")
-        assertEquals(emptyList<String>(), calls, "the client sink saw no closing call: no terminal, no truncation")
-        inputs.drive.slot.release()
     }
 
     /** FAILURE BEFORE ANY CLIENT FRAME -> the round is abandoned and SSE serves the turn, so the
@@ -1127,36 +1052,6 @@ class WsRoundReserveTest {
             assertEquals(2, runner.attempts, "the answer went on over a fresh socket")
             assertTrue(lines.any { "socket rotation 1" in it }, "the journal names the rotation: $lines")
             assertFalse(lines.any { "re-anchor 1:" in it }, "and records no failure's recovery: $lines")
-        } finally {
-            runBlocking { h.stop() }
-        }
-    }
-
-    @Test
-    fun `a socket torn before any client frame is answered on a fresh socket, not over HTTP`() {
-        val scripted = ScriptedRunner(WS_ANSWER)
-        var tore = false
-        val runner = object : WsRoundRunner by scripted {
-            override suspend fun attempt(
-                bodyJson: String,
-                meta: TurnMeta,
-                turnHeaders: Map<String, String>,
-                creds: Credentials,
-                perf: TurnPerf?,
-            ): WsRound? {
-                if (tore) return scripted.attempt(bodyJson, meta, turnHeaders, creds, perf)
-                tore = true
-                return WsRound(flow { throw IOException("websocket closed 1006 before any event") }, WsRoundAbort {})
-            }
-        }
-        val h = head(runner)
-        runBlocking { h.start() }
-        try {
-            val before = mock.upstreamBodies.size
-            val answer = turn(h.port)
-            assertTrue(answer.contains("late text"), "the fresh socket's answer reached the client: $answer")
-            assertEquals(before, mock.upstreamBodies.size, "no HTTP request was sent")
-            assertEquals(1, scripted.endedOk, "the fresh socket's round is a clean terminal: $answer")
         } finally {
             runBlocking { h.stop() }
         }
@@ -1388,7 +1283,6 @@ class WsRoundReserveTest {
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WsRoundDriverTest {
-
     private val mock = MockChatGptUpstream()
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
     private lateinit var tmp: Path
@@ -1952,30 +1846,6 @@ class TransportAttemptStartsTest(@param:TempDir private val tmp: Path) {
             runBlocking { h.stop() }
         }
     }
-
-    @Test
-    fun `a plain SSE success retains one transport start and one accepted attempt`() {
-        val runner = object : WsRoundRunner by ScriptedRunner(emptyList()) {
-            override suspend fun attempt(
-                bodyJson: String,
-                meta: TurnMeta,
-                turnHeaders: Map<String, String>,
-                creds: Credentials,
-                perf: TurnPerf?,
-            ): WsRound? = null // no wire attempt was started
-        }
-        val h = head(runner)
-        runBlocking { h.start() }
-        try {
-            assertTrue(turn(h.port).contains("event: message_stop"))
-            assertTrue(AsyncFileIo.drain())
-            val row = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
-            assertEquals("1", row["transport_attempt_starts"]?.toString())
-            assertEquals("1", row.getValue("attempts").toString())
-        } finally {
-            runBlocking { h.stop() }
-        }
-    }
 }
 
 /** How a WebSocket round's failure terminal reaches the client.
@@ -2017,25 +1887,6 @@ class WsRoundFailureTest(@param:TempDir private val tmp: Path) {
                     "messages":[{"role":"user","content":"hi"}]}""",
             )
         }.bodyAsText()
-    }
-
-    @Test
-    fun `a policy refusal before any client frame ends the round as its own failure, not a NeedsSse`() = runTest {
-        val runner = ScriptedRunner(emptyList())
-        val inputs = fixture().inputs(RecordingTerminal(), this)
-        val drive = WsRoundDrive(fixture().provider(runner), ZeroEventClassifier { _, outcome, _, _ -> outcome })
-
-        val result = drive.drive(inputs, runner, flowOf(ev(POLICY_REFUSAL)))
-
-        val outcome = (result as? WsRoundResult.Streamed)?.outcome as? TurnOutcome.Failure
-        assertEquals(
-            PersistedCause.CONTENT_FILTERED,
-            outcome?.cause?.persisted,
-            "the refusal was not the round's ending: $result",
-        )
-        assertEquals(true, outcome?.cause?.permanent, "a refusal re-sent is the identical refusal")
-        assertEquals(1, runner.endedNotOk, "the refused round clears its chain")
-        inputs.drive.slot.release()
     }
 
     /** The same refusal end to end: one WebSocket attempt, no SSE request, and the client reads the

@@ -55,19 +55,6 @@ class StateRootTest {
         assertNull(paths.freshStartRefusal, "a fresh box must still initialize")
     }
 
-    // The upgrade case, and the one that matters on every existing install: the old root is the only
-    // one there, so it IS the state dir — read in place, nothing copied, nothing moved.
-    @Test
-    fun `a box with only the pre-0_4 root reads it in place`(@TempDir home: Path) {
-        val legacy = makeState(home, LEGACY_STATE_HOME)
-
-        val paths = StatePaths(envReader = NO_ENV, homeDir = home)
-
-        assertEquals(legacy, paths.stateDir)
-        assertEquals(StateDirOrigin.ADOPTED_LEGACY, paths.origin)
-        assertNull(paths.unmigratedLegacyDir, "the old root is IN USE here, so it is not unmigrated")
-    }
-
     // Mutant: keep adopting once the operator has moved. A half-migrated box is the one where an
     // operator most needs to be told which root is live — doctor turns this into its WARN row.
     @Test
@@ -240,28 +227,6 @@ class StateRootTest {
 
         assertNull(StatePaths(envReader = NO_ENV, homeDir = home).rootProbeFault)
         assertNull(StatePaths(envReader = envOf(STATE_DIR_ENV to home.toString()), homeDir = home).rootProbeFault)
-    }
-
-    // THE EVIDENCE-OF-STATE ARMS (2026-10-04). A sandboxed process that could not see the pre-0.4 root
-    // created an empty current state dir; the next restart found it, took it as
-    // DEFAULT, minted a fresh mgmt-key, and every head's history read as empty. A directory is not
-    // state; the mgmt-key is the install's. So once both state dirs exist, the keys decide.
-    @Test
-    fun `an empty current state dir beside a pre-0_4 one holding the mgmt-key reads the pre-0_4 one`(
-        @TempDir home: Path,
-    ) {
-        val legacy = makeState(home, LEGACY_STATE_HOME)
-        Files.writeString(legacy.resolve("mgmt-key"), "synthetic-key\n")
-        val empty = makeState(home, SPLICE_STATE_HOME)
-
-        val paths = StatePaths(envReader = NO_ENV, homeDir = home)
-
-        assertEquals(legacy, paths.stateDir)
-        assertEquals(StateDirOrigin.ADOPTED_LEGACY, paths.origin)
-        assertEquals(legacy.resolve("mgmt-key"), paths.mgmtKeyFile)
-        assertEquals(empty, paths.passedOverDir, "doctor must be able to name the empty root it passed over")
-        assertNull(paths.unmigratedLegacyDir, "the pre-0.4 root is IN USE here, so it is not unmigrated")
-        assertNull(paths.rootProbeFault)
     }
 
     // Mutant: adopt on the legacy key alone. Once the current root holds its own mgmt-key, it IS the

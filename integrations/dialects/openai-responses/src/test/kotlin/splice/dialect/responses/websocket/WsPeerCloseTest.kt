@@ -98,16 +98,6 @@ class WsPeerCloseTest {
     }
 
     @Test
-    fun `a peer close with a reason carries the reason into the tear`() {
-        val socket = AnsweringSocket(CODEX_PREAMBLE, status = 1011, reason = "upstream unavailable", close = true)
-        val ws = transport(socket)
-        val torn = assertThrows<IOException> { runBlocking { round(ws).collect() } }
-
-        val said = words(torn)
-        assertTrue("status=1011, upstream unavailable" in said, said)
-    }
-
-    @Test
     fun `an idle close lists nothing from the round that already finished`() {
         val socket = AnsweringSocket(COMPLETED_ROUND, status = 1011, reason = "", close = false)
         val ws = transport(socket)

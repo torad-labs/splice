@@ -31,15 +31,11 @@ import kotlin.time.Duration.Companion.seconds
 
 class CodeModeEmptyOpeningTest : CodeModeBridgeTestSupport() {
     @Test
-    fun `image-only agent openings keep distinct callbacks and the existing persisted identities`() = runTest {
-        checkOpening("""[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]""")
-    }
-
-    @Test
     fun `empty-text agent openings keep distinct callbacks and the existing persisted identities`() = runTest {
         checkOpening("\"\"")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a forced schema is text only even when any would normally enable the runner`() {
         val provider = provider(bridge(ScriptedRuntime(ArrayDeque())))

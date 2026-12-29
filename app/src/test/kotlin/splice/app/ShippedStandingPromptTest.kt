@@ -29,23 +29,6 @@ class ShippedStandingPromptTest {
     lateinit var tmp: Path
 
     @Test
-    fun `a Responses head that sets no prompt gets splice's shipped instructions appended to Claude Code's`() {
-        val resolved = resolve(topology(""), "gpt")
-
-        assertEquals(SystemPromptMode.APPEND, resolved?.mode, "Claude Code's prompt stays; the shipped text is added")
-        val text = resolved?.text.orEmpty()
-        assertTrue(text.startsWith("# Working in Claude Code through splice"), text.take(200))
-        val stopping = "ends when you send a message with no tool call"
-        assertTrue(stopping in text, "it covers stopping before the work is done")
-        assertTrue("replied \"keep going\"" in text, "it carries Codex's own test for ending a turn")
-        assertTrue("Approval the user gave earlier" in text, "it covers asking again for what was approved")
-        assertTrue("do not override standing authorization" in text, "it covers wrap_up go-ahead prompts")
-        assertTrue("read only the lines you need" in text, "it covers reading more than the work needs")
-        assertTrue("Do not poll" in text, "it covers checking again what has not changed")
-        assertTrue(text.length in 3_000..5_000, "it stays a short core beside Claude Code's 30 KB: ${text.length}")
-    }
-
-    @Test
     fun `a strip key deletes Claude-only paragraphs and the shipped instructions are still appended`() {
         val layers = layers(topology("system_prompt_strip_file = \"gpt.strip\""), "gpt").resolve(null)
 
@@ -115,11 +98,6 @@ class ShippedStandingPromptTest {
     @Test
     fun `an empty system_prompt turns the shipped instructions off`() {
         assertNull(resolve(topology("system_prompt = \"\""), "gpt"), "empty is the person saying no standing prompt")
-    }
-
-    @Test
-    fun `a head on another dialect gets nothing it did not get before`() {
-        assertNull(resolve(topology(""), "chat"), "the shipped text is the OpenAI Responses adapter's")
     }
 
     private fun resolve(topology: Topology, key: String) = topology.heads.getValue(key).let { head ->

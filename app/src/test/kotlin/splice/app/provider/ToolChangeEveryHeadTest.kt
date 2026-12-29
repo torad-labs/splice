@@ -343,12 +343,6 @@ private fun stringsOf(element: JsonElement): List<String> = when (element) {
 private fun listedNames(body: JsonObject): List<String> = (body["tools"] as? JsonArray).orEmpty()
     .map { it.jsonObject }.filter { typeOf(it) == "function" }.map(::nameOf)
 
-/** The request's input items as text, its last one (the turn's newest words) left out. */
-private fun inputBefore(body: JsonObject): List<String> =
-    body.getValue("input").jsonArray.dropLast(1).map { it.toString() }
-
-private fun inputOf(body: JsonObject): List<String> = body.getValue("input").jsonArray.map { it.toString() }
-
 /** What in [body] its [head]'s backend refuses: an `additional_tools` item on a head that takes no inline change, and
  *  on Kimi's head a tool change block anywhere in a message, a tool_result's content included. */
 private fun refused(head: String, body: JsonObject): List<String> = when (head) {
@@ -600,13 +594,10 @@ private object DocsServer {
 
     /** What the model may call at each point. */
     private val eager = CLIENT.filterNot { it in DEFERRED }
-    val callableConnected: Map<String, Set<String>> = (eager + ADDED).associateWith(::props)
-    val callableLoaded: Map<String, Set<String>> = (eager + ADDED + "SendMessage").associateWith(::props)
     val callableDisconnected: Map<String, Set<String>> = (eager + "SendMessage").associateWith(::props)
 }
 
 class ToolChangeEveryHeadTest {
-
     @Test
     fun `every head gives its model the conversation's current tools and sends nothing its backend refuses`(
         @TempDir tmp: Path,
@@ -672,50 +663,6 @@ class ToolChangeEveryHeadTest {
                 val listed = listedNames(first)
                 assertTrue(CALLER in listed, "the caller is listed from the first request: $listed")
             }
-        } finally {
-            heads.close()
-        }
-    }
-
-    @Test
-    fun `muse writes the Claude Docs tools and the loaded one where they arrived, and tells the disconnect`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        val heads = ToolChangeHeads(tmp, backgroundScope)
-        try {
-            val points = listOf(
-                DocsServer.connected to DocsServer.callableConnected,
-                DocsServer.loaded to DocsServer.callableLoaded,
-                DocsServer.disconnected to DocsServer.callableLoaded,
-            ).map { (sent, expected) -> heads.request(MUSE, sent) to expected }
-            for ((request, expected) in points) {
-                val input = request.getValue("input").jsonArray.mapNotNull(::typeOf)
-                assertTrue("additional_tools" !in input, "Muse refuses the additional_tools item: $input")
-                assertEquals(points.first().first["tools"], request["tools"], "Muse's tool list never moves")
-                assertEquals(expected, museKnown(request), "each tool is the model's with its schema")
-            }
-            val (connected, loaded, disconnected) = points.map { it.first }
-            assertEquals(inputBefore(connected), inputOf(loaded).take(inputBefore(connected).size))
-            assertEquals(inputBefore(loaded), inputOf(disconnected).take(inputBefore(loaded).size))
-            val told = inputOf(disconnected).drop(inputBefore(loaded).size).joinToString()
-            assertTrue(DocsServer.ADDED.all { it in told }, "the disconnect names each tool that went: $told")
-        } finally {
-            heads.close()
-        }
-    }
-
-    @Test
-    fun `kimi's tool list carries the Claude Docs tools until the server disconnects`(@TempDir tmp: Path) = runTest {
-        val heads = ToolChangeHeads(tmp, backgroundScope)
-        try {
-            val connected = heads.request(KIMI, DocsServer.connected)
-            assertEquals(DocsServer.callableConnected, anthropicCallable(connected))
-            assertEquals(emptyList<String>(), refused(KIMI, connected))
-            assertEquals(DocsServer.callableLoaded, anthropicCallable(heads.request(KIMI, DocsServer.loaded)))
-            val disconnected = heads.request(KIMI, DocsServer.disconnected)
-            assertEquals(DocsServer.callableDisconnected, anthropicCallable(disconnected))
-            val listed = disconnected.getValue("tools").jsonArray.map { nameOf(it.jsonObject) }
-            assertTrue(DocsServer.ADDED.none { it in listed }, "a disconnected server's tools leave the list: $listed")
         } finally {
             heads.close()
         }

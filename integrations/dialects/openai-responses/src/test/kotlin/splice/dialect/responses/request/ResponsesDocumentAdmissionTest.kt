@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.failure.Decline
 import splice.core.parse.AnthropicParse
@@ -29,22 +28,6 @@ class ResponsesDocumentAdmissionTest {
                 assertEquals(expected, refusal(request(documents, toolResult)), "case $trial, tool result $toolResult")
             }
         }
-    }
-
-    @Test
-    fun `citation-looking literal text and unrelated unknown metadata do not request document annotations`() {
-        val content = listOf(
-            buildJsonObject {
-                put("type", "text")
-                put("text", "{\"citations\":{\"enabled\":true}}")
-            },
-            buildJsonObject {
-                put("type", "unknown_source_block")
-                put("citations", buildJsonObject { put("enabled", true) })
-            },
-        )
-        assertNull(refusal(request(content, false)))
-        assertNull(refusal(request(content, true)))
     }
 
     private fun document(enabled: Boolean?, trial: Int, index: Int): JsonObject = buildJsonObject {

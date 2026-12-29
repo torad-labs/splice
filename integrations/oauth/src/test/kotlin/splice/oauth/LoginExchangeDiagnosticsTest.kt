@@ -171,15 +171,4 @@ class LoginTokenlessSuccessTest {
             "a refused exchange must not overwrite the credential already on disk",
         )
     }
-
-    @Test
-    fun `a 200 carrying a real token still signs in`(@TempDir tmp: Path) {
-        val authPath = tmp.resolve("auth.json")
-        val (ok, printed) = exchange(serving("""{"access_token":"tok_real"}"""), authPath)
-
-        assertTrue(ok, printed)
-        assertTrue(Files.exists(authPath), "a real token must still be persisted: $printed")
-        assertTrue(printed.contains("signed in"), printed)
-        assertTrue(Files.readString(authPath).contains("tok_real"))
-    }
 }

@@ -110,6 +110,7 @@ describe("gw-heads", () => {
     expect(now).toBe(was);
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a session a head's command starts is still that head's", async () => {
     const p = stand();
     standing.push(p);
@@ -126,6 +127,7 @@ describe("gw-heads", () => {
     expect(entry!.head === "astra" || door.command === "claude-astra").toBe(true);
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("claude on its own head, on the person's own Claude login, carries no list of splice's", async () => {
     expect(lane(s).lane).toBe("head");
     const x = await launchOf(s, "claude");

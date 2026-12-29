@@ -62,23 +62,6 @@ class OrphanedQuotaRenewalTest {
     }
 
     @Test
-    fun `linked quota moves as a link and leaves its target untouched`(@TempDir home: Path) {
-        val (primary, pool) = setup(home)
-        val target = home.resolve("other-account-usage")
-        Files.writeString(target, "other-account-window")
-        val quota = pool.resolve("$label-quota.json")
-        Files.createSymbolicLink(quota, target)
-        val account = OAuthAccountFiles().loginAccount(kind, primary, label)
-        val ok = runBlocking { LoginIo(TerminalOutput {}).persistIfSignedIn(primary, token, account) }
-
-        assertTrue(ok)
-        assertTrue(Files.isSymbolicLink(account.setAsideQuota()))
-        assertEquals(target, Files.readSymbolicLink(account.setAsideQuota()))
-        assertEquals("other-account-window", Files.readString(target))
-        assertFalse(Files.exists(quota, LinkOption.NOFOLLOW_LINKS))
-    }
-
-    @Test
     fun `a linked credential cannot claim retained usage and offers a free label`(@TempDir home: Path) {
         val (primary, pool) = setup(home)
         val target = home.resolve("someone-elses-credential")

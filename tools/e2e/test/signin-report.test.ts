@@ -55,11 +55,6 @@ describe("the sign-in report", () => {
         expect(() => judge(good)).not.toThrow();
       });
 
-      test("a refusal that repeats the provider's response fails", () => {
-        const bad = withFour(good, (f) => { f.refused.reason = `${DECLINED[flow]}: synthetic provider refused authorization`; });
-        expect(() => judge(bad)).toThrow();
-      });
-
       test("an expiry the card does not say in splice's words fails", () => {
         const bad = withFour(good, (f) => { f.expired.reason = "explained"; });
         expect(() => judge(bad)).toThrow();

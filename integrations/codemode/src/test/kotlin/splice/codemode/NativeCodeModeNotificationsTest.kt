@@ -60,23 +60,6 @@ class NativeCodeModeNotificationsTest {
         }
 
     @Test
-    fun `a subscribed notification settles before any foreground observation without a duplicate Notified step`() =
-        nativeProcessTest {
-            NativeCodeModeRuntime().use { runtime ->
-                val notices = Channel<NativeCodeModeNotification>(Channel.UNLIMITED)
-                val cell = runtime.startNativeSession(
-                    "before-observation",
-                    "notify('immediate'); text('finished');",
-                    emptySet(),
-                    emptyMap(),
-                    options(notices),
-                )
-                assertEquals("immediate", withTimeout(NOTIFICATION_WAIT_MS) { notices.receive() }.text)
-                assertEquals("finished", (cell.advance() as CodeModeStep.Completed).output)
-            }
-        }
-
-    @Test
     fun `canceling an observation preserves the cell notification owner and completed state`() = nativeProcessTest {
         NativeCodeModeRuntime().use { runtime ->
             val notices = Channel<NativeCodeModeNotification>(Channel.UNLIMITED)

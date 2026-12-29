@@ -216,6 +216,7 @@ class DesktopMcpModeDaemonTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `feed PUT and MCP agree on deep values and on Unicode in keys and values`(@TempDir tmp: Path) {
         daemon(tmp, FEEDS_MODE) { fixture ->
@@ -278,6 +279,7 @@ class DesktopMcpModeDaemonTest {
                 hooks.resolve("register.ts"),
                 """
                 export function register(on) {
+                  on("mod.stop", () => Bun.sleep(1500));
                   on("tool.call", { server: "harbor", tool: "dock" }, async () =>
                     ({ content: [{ type: "text", text: "docked" }] }));
                 }
@@ -296,8 +298,11 @@ class DesktopMcpModeDaemonTest {
                 ProjectBridge(fixture).use { it.initialize() }
                 grant(false)
                 bridge.refused()
+                // Trusted again while the withdrawn mod is still stopping: the call waits for the next one.
+                awaitHarbor(fixture, present = false)
                 grant(true)
                 bridge.dock()
+                awaitHarbor(fixture, present = true)
                 Files.move(mod, tmp.resolve("removed"))
                 awaitHarbor(fixture, present = false)
                 bridge.refused()

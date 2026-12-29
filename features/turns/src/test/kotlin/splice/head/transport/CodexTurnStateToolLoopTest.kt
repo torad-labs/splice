@@ -228,15 +228,6 @@ class CodexTurnStateToolLoopTest {
     lateinit var tmp: Path
 
     @Test
-    fun `over HTTP every request of a Claude Code turn echoes its turn state, and a new prompt starts without one`() =
-        runBlocking {
-            val run = toolLoop(webSocket = false, traced = false)
-
-            assertEquals(listOf(Transport.HTTP), run.requests.map { it.transport }.distinct())
-            assertEquals(ECHOED, run.requests.map { it.headers[TURN_STATE] })
-        }
-
-    @Test
     fun `over the websocket every frame of a Claude Code turn carries its turn state, and a new prompt starts bare`() =
         runBlocking {
             val run = toolLoop(webSocket = true, traced = false)

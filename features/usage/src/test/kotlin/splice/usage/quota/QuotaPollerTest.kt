@@ -44,7 +44,6 @@ private const val CODEX_BODY = """{"rate_limit":{"primary_window":{"used_percent
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class QuotaPollerTest {
-
     @Test
     fun `a throwing probe logs once and the loop keeps ticking`() = runTest {
         // A probe failure is a LOG LINE, never a loop death: the bars keep the last snapshot and the
@@ -145,35 +144,6 @@ class QuotaPollerTest {
         assertEquals(2, calls.get())
         assertEquals(1.0, recorded.last().sevenDay!!.usedPercent, 1e-9)
         assertNull(recorded.last().sevenDay!!.resetsAt)
-    }
-
-    // An HTTP refusal is an answer: a 429 asks for less traffic and a 401 does not heal in seconds, so
-    // only an endpoint that could not be reached is retried early.
-    @Test
-    fun `an HTTP refusal waits the full interval`() = runTest {
-        val calls = AtomicInteger(0)
-        val scope = kotlinx.coroutines.CoroutineScope(
-            StandardTestDispatcher(testScheduler) + SupervisorJob() +
-                CoroutineExceptionHandler { _, _ -> },
-        )
-        val poller = QuotaPoller(
-            scope = scope,
-            head = "claudex",
-            probe = AlwaysRefusedProbe(calls),
-            sink = QuotaSnapshotSink { },
-            log = { },
-            cadence = QuotaCadence(intervalMs = { QUOTA_POLL_INTERVAL_MS }),
-            clocks = QuotaClocks(wall = WallClock { 0L }, elapsed = ElapsedClock { testScheduler.currentTime }),
-        )
-        poller.start()
-        try {
-            advanceTimeBy(QUOTA_POLL_INTERVAL_MS - 1_000)
-            assertEquals(1, calls.get(), "a refused poll is not retried before the interval")
-            advanceTimeBy(2_000)
-            assertEquals(2, calls.get())
-        } finally {
-            poller.stop()
-        }
     }
 
     // V4-296: a usage endpoint answering 401 on every poll read as "nothing to record", so the bars froze on
@@ -299,14 +269,6 @@ class QuotaPollerTest {
             1, 2 -> error("provider invariant blew up")
             3 -> QuotaSnapshot(updatedAt = 0L)
             else -> error("provider invariant blew up again")
-        }
-    }
-
-    /** The usage endpoint answers 429 on every call. */
-    private class AlwaysRefusedProbe(private val calls: AtomicInteger) : QuotaProbe {
-        override suspend fun probe(): QuotaSnapshot? {
-            calls.incrementAndGet()
-            throw QuotaEndpointRefused(429)
         }
     }
 

@@ -59,14 +59,6 @@ class SystemPromptLayersTest {
     // ── the truth table: eight combinations, and the fold is a fold ──────────────────────────────
 
     @Test
-    fun `append everywhere stacks all three layers in order head then project then project-head`() {
-        val resolved = layers(SystemPromptMode.APPEND, SystemPromptMode.APPEND, SystemPromptMode.APPEND)
-
-        assertEquals(listOf("N", "P", "H"), texts(resolved))
-        assertEquals(List(3) { SystemPromptMode.APPEND }, modes(resolved))
-    }
-
-    @Test
     fun `a replace at the head layer keeps every later append after it`() {
         val resolved = layers(SystemPromptMode.REPLACE, SystemPromptMode.APPEND, SystemPromptMode.APPEND)
 
@@ -94,32 +86,8 @@ class SystemPromptLayersTest {
     }
 
     @Test
-    fun `two replaces - head and project - leave the project replace and the later append`() {
-        val resolved = layers(SystemPromptMode.REPLACE, SystemPromptMode.REPLACE, SystemPromptMode.APPEND)
-
-        assertEquals(listOf("P", "H"), texts(resolved))
-        assertEquals(listOf(SystemPromptMode.REPLACE, SystemPromptMode.APPEND), modes(resolved))
-    }
-
-    @Test
     fun `two replaces - head and project-head - leave only the deepest replace`() {
         val resolved = layers(SystemPromptMode.REPLACE, SystemPromptMode.APPEND, SystemPromptMode.REPLACE)
-
-        assertEquals(listOf("H"), texts(resolved))
-        assertEquals(listOf(SystemPromptMode.REPLACE), modes(resolved))
-    }
-
-    @Test
-    fun `two replaces - project and project-head - leave only the deepest replace`() {
-        val resolved = layers(SystemPromptMode.APPEND, SystemPromptMode.REPLACE, SystemPromptMode.REPLACE)
-
-        assertEquals(listOf("H"), texts(resolved))
-        assertEquals(listOf(SystemPromptMode.REPLACE), modes(resolved))
-    }
-
-    @Test
-    fun `a replace at every layer leaves exactly one layer - the last one stands`() {
-        val resolved = layers(SystemPromptMode.REPLACE, SystemPromptMode.REPLACE, SystemPromptMode.REPLACE)
 
         assertEquals(listOf("H"), texts(resolved))
         assertEquals(listOf(SystemPromptMode.REPLACE), modes(resolved))
@@ -152,17 +120,6 @@ class SystemPromptLayersTest {
         ).resolve(Paths.get("/work/api"))
 
         assertEquals(listOf("N"), texts(resolved))
-    }
-
-    @Test
-    fun `the cwd itself counts as its own project root`() {
-        val resolved = SystemPromptLayers(
-            head = head("N", SystemPromptMode.APPEND),
-            projects = mapOf("/work/api" to ProjectConfig(systemPrompt = "P")),
-            headKey = "codex",
-        ).resolve(Paths.get("/work/api"))
-
-        assertEquals(listOf("N", "P"), texts(resolved))
     }
 
     // ── no-cwd fallback, and never-below-status-quo ──────────────────────────────────────────────

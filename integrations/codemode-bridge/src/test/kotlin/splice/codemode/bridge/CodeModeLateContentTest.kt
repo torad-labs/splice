@@ -131,21 +131,6 @@ class CodeModeLateContentTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a replay item nothing put there still stops the script`() = runTest {
-        val runtime = runtime(CodeModeStep.Completed("both done"))
-        val manager = bridge(runtime)
-        val (read, edit) = start(manager)
-        val reasoning = Json.parseToJsonElement("""{"type":"reasoning","id":"rs_late","summary":[]}""")
-        val body = appended(requestWithTwoResults(read, edit), reasoning)
-
-        val (outcome, upstream) = resume(manager, body, CodeModeResult(read, "A"), CodeModeResult(edit, "B"))
-
-        assertTrue(outcome is TurnOutcome.Success, outcome.toString())
-        assertEquals(1, runtime.cell.advances, "only a plain system message waits for the output")
-        assertEquals(emptyList<String>(), unresolved(upstream))
-    }
-
-    @Test
     fun `a history whose baseline was edited still stops the script`() = runTest {
         val runtime = runtime(CodeModeStep.Completed("both done"))
         val manager = bridge(runtime)

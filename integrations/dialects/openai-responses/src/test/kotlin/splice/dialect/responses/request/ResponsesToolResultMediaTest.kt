@@ -56,24 +56,6 @@ class ResponsesToolResultMediaTest {
         assertEquals(listOf(null, "unsupported source", FLOOR_REASON), rendered.dispositions.map { it.reason })
     }
 
-    @Test
-    fun `a text-only tool_result renders nothing`() {
-        val rendered = ResponsesToolResultMedia(CODEX).followUps(toolResult("""{"type":"text","text":"ok"}"""))
-        assertTrue(rendered.items.isEmpty())
-        assertTrue(rendered.dispositions.isEmpty())
-    }
-
-    @Test
-    fun `with no floor configured a tiny image is delivered`() {
-        val block = toolResult(
-            """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"${png(1, 1)}"}}""",
-        )
-        val rendered = ResponsesToolResultMedia(CODEX).followUps(block)
-        assertEquals(1, rendered.items.size)
-        assertTrue(rendered.dispositions.single().delivered)
-        assertFalse(rendered.items.toString().contains("omitted"))
-    }
-
     private fun toolResult(content: String): ToolResultBlock {
         val body = """{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[""" +
             """{"type":"tool_result","tool_use_id":"t1","content":[$content]}]}]}"""

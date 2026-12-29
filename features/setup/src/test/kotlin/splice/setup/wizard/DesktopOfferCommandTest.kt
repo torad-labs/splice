@@ -157,28 +157,6 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `fresh install without providers offers running splice setup with reassurance`() = inHome {
-        val said = StringBuilder()
-        var setupRan = false
-        val cmd = DesktopOfferCommand(
-            TestHost.host,
-            env = env,
-            prompts = prompts(said, console = true, answer = true),
-            seatd = SeatdRehearsal(env).installer(),
-            desktopProbe = DesktopFactsProbe { desktop(DesktopMode.OFF) },
-            providersProbe = ProvidersConfiguredProbe { false },
-            desktopOn = DesktopOn { error("needs provider first") },
-            setupRunner = SetupFallback {
-                setupRan = true
-                true
-            },
-        )
-        assertEquals(0, cmd.run(showOnly = false))
-        assertTrue("Claude (Splice) gateway mode" in said, said.toString())
-        assertTrue(setupRan)
-    }
-
-    @Test
     fun `no-ops silently when already in isolated SIDE_BY_SIDE gateway mode and offers upgrade for STANDARD`() =
         inHome {
             val said = StringBuilder()

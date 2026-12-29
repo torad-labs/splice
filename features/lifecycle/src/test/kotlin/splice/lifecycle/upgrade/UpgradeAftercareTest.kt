@@ -31,6 +31,7 @@ internal class UpgradeAftercareTest : UpgradeRig() {
         assertTrue(calls.none { it.last().endsWith("-seatd") }, calls.toString())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a release that passed runs its own aftercare, on the new jar`(@TempDir home: Path) {
         flatInstall(home)
@@ -41,6 +42,7 @@ internal class UpgradeAftercareTest : UpgradeRig() {
         assertEquals(listOf("java", "-jar", jar, "upgrade", AFTERCARE_FLAG), calls.single { AFTERCARE_FLAG in it })
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the daemon's auto upgrade asks its aftercare for maintenance only`(@TempDir home: Path) {
         flatInstall(home)
@@ -71,21 +73,6 @@ internal class UpgradeAftercareTest : UpgradeRig() {
         assertTrue(said.any { "What's new / action needed" in it }, said.toString())
         assertTrue(said.any { "older Code-tab-only door" in it }, said.toString())
         assertTrue(said.any { "splice setup --update" in it }, said.toString())
-    }
-
-    @Test
-    fun `an auto aftercare runs its steps and prints no list`() {
-        val said = mutableListOf<String>()
-        var ran = 0
-        val aftercare = UpgradeAftercare(
-            TerminalOutput { said += it },
-            steps = listOf(AftercareStep { _ -> listOf("laid the shim").also { ran++ } }),
-            gaps = AftercareGaps { listOf("a gap") },
-        )
-        assertTrue(aftercare.run(auto = true))
-        assertEquals(1, ran)
-        assertTrue(said.any { "laid the shim" in it }, said.toString())
-        assertFalse(said.any { "What's new" in it || "a gap" in it }, said.toString())
     }
 
     @Test

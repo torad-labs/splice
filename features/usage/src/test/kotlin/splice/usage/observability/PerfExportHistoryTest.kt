@@ -1,5 +1,6 @@
 package splice.usage.observability
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -25,6 +26,7 @@ import java.nio.file.Path
  * minute reached history and the accumulator refused 90% of what it was given.
  */
 class PerfExportHistoryTest {
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `with Prometheus on, a busy daemon keeps every minute in history and its scrape counts every request`(
         @TempDir root: Path,
@@ -88,7 +90,8 @@ class PerfExportHistoryTest {
         }
 
         private fun checkpoint() {
-            requireNotNull(PerfWorkPhase.tryCheckpoint()).use { collection.checkpoint(it) }
+            // As the live producer does: the exporter's own five-second sample may hold the phase.
+            runBlocking { PerfWorkPhase.checkpoint() }.use { collection.checkpoint(it) }
             AsyncFileIo.awaitFile(paths.perfAggregatesDir.resolve("checkpoint.json"))
         }
 

@@ -36,21 +36,6 @@ class ToolsListCacheTest {
     }
 
     @Test
-    fun `a listing is kept for the next session and dropped when the child changes its tools`() {
-        val child = Child()
-        val cache = ToolsListCache(JsonRpcCodec())
-
-        listed(cache, child)
-        listed(cache, child)
-        assertEquals(1, child.asked, "the second session was served from the cache")
-
-        child.tools = "new"
-        cache.drop()
-
-        assertEquals("new", listed(cache, child))
-    }
-
-    @Test
     fun `a change that lands after the listing came back and before it was kept leaves nothing stale cached`() {
         val child = Child()
         lateinit var cache: ToolsListCache

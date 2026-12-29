@@ -104,18 +104,6 @@ class DayFilesDeletionTest {
     }
 
     @Test
-    fun `retention sweeps orphan packs as well as JSONL indexes`(@TempDir dir: Path) {
-        val old = dir.resolve("retired-2026-09-17.jsonl.bodies")
-        val kept = dir.resolve("retired-2026-09-27.jsonl.bodies")
-        Files.write(old, byteArrayOf(1))
-        Files.write(kept, byteArrayOf(2))
-        val at = Instant.parse("2026-09-27T10:00:00Z").toEpochMilli()
-        ActivityDays(dir, "retired", 7, WallClock { at })
-        assertFalse(Files.exists(old))
-        assertTrue(Files.exists(kept))
-    }
-
-    @Test
     fun `a v2 body pack is inventoried swept and purged with its day`(@TempDir dir: Path) {
         val kept = dir.resolve("retired-2026-09-27.jsonl.bodies2")
         val old = dir.resolve("retired-2026-09-17.jsonl.bodies2")

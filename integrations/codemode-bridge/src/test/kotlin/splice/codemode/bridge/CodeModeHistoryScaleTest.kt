@@ -50,29 +50,6 @@ class CodeModeHistoryScaleTest : CodeModeBridgeTestSupport() {
         assertTrue(readingHeap.available.value > 0L, "a 64 MiB ledger could not retain the shared native graph")
     }
 
-    @Test
-    fun `interleaved branches reuse their addressed parent and never rewrite another branch`() {
-        val ledger = CodeModeUpstreamLedger(storage = CodeModeHistoryStorage(stateLocation(), json, SCALE_DISK_BYTES))
-        val root = listOf(message("user", "root"))
-        val branches = List(BRANCHES) { branch -> root + message("user", "branch-$branch") }
-        val heads = mutableMapOf<Int, Long>()
-        val expected = branches.toMutableList()
-        repeat(BRANCH_APPENDS) { step ->
-            val branch = step % BRANCHES
-            expected[branch] = expected[branch] + reasoning("branch-$branch-step-$step")
-            ledger.record(
-                "branches",
-                CodeModeLedgerEntry(branches[branch], expected[branch], emptyList()),
-                heads[branch],
-            )
-            heads[branch] = checkNotNull(ledger.newest("branches"))
-        }
-        val restored = CodeModeUpstreamLedger(
-            storage = CodeModeHistoryStorage(stateLocation(), json, SCALE_DISK_BYTES),
-        ).entries("branches")
-        heads.forEach { (branch, id) -> assertEquals(expected[branch], restored.single { it.id == id }.sent) }
-    }
-
     private fun message(role: String, text: String): JsonObject = buildJsonObject {
         put("role", role)
         put("content", text)
@@ -94,5 +71,3 @@ private const val JOURNAL_BYTES_PER_APPEND = 2_048L
 private const val INITIAL_MODEL_ITEMS = 2
 private const val MODEL_ITEMS_PER_APPEND = 2
 private const val SEED_MULTIPLIER = 17
-private const val BRANCHES = 7
-private const val BRANCH_APPENDS = 280

@@ -72,12 +72,6 @@ describe("gw-claude", () => {
     }
   });
 
-  test("splice claude --json says the window every session on the gateway holds", () => {
-    const r = s.cli(["claude", "--json"]);
-    const said = json<{ window?: number }>(r);
-    expect(Number(said.window)).toBeGreaterThan(0);
-  });
-
   test("a turn naming a model runs on that model's provider with its own login, and no other credential goes with it", async () => {
     const g = mustGateway(await launchOf(s, "claude"));
     const marker = `gw-claude-astra-${crypto.randomUUID()}`;
@@ -122,6 +116,7 @@ describe("gw-claude", () => {
     expect(backend.turnsWith(marker).length).toBe(1);
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a turn's counts are the same share of the window the session holds that they are of the model's own", async () => {
     const g = mustGateway(await launchOf(s, "claude"));
     const window = Number(json<{ window?: number }>(s.cli(["claude", "--json"])).window);

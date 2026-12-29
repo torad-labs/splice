@@ -339,8 +339,8 @@ export async function runUnderSlot(options: SlotOptions): Promise<number> {
     } else if (label === "gate-of-record") {
       maxWorkers = GATE_OF_RECORD_WORKERS;
     }
-    // The PR rehearsal makes five sequential slot calls on one runner (three tag mutants, stage, installer).
-    const rehearsal = label === "release-verify" && env.GITHUB_EVENT_NAME === "pull_request";
+    // The rehearsal makes five slot calls on one runner (three tag mutants, stage, installer).
+    const rehearsal = label === "release-verify";
     const daemon = env.CI ? [rehearsal ? "--daemon" : "--no-daemon"] : localDaemon(label, machine);
     child = spawnGradle(options.layout.buildRoot, [...daemon, ...args], env, buildgate, label, joint ? { lock, label } : undefined, maxWorkers);
     if (received) signalGroup(child, received);

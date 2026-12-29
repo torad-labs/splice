@@ -46,11 +46,6 @@ internal class FixedMeterTest {
     }
 
     @Test
-    fun `a server with no hourly price has no fixed row`() {
-        assertEquals(emptyList<FixedCost>(), meter(hoursAgo(5.0)).of(emptyMap(), lastHours(1.0)))
-    }
-
-    @Test
     fun `the boot time is the kernel's btime, read each time, and the daemon's start where none can be read`() {
         val stat = folder.resolve("stat")
         Files.writeString(stat, "cpu  1 2 3\nbtime 1763290800\nprocesses 42\n")

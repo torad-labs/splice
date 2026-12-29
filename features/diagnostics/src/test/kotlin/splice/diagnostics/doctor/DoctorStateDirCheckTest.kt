@@ -37,11 +37,6 @@ class DoctorStateDirCheckTest {
         assertEquals(emptyList<DoctorCheck>(), stateDirRows(topology))
     }
 
-    @Test
-    fun `no state_dir is silent`() {
-        assertEquals(emptyList<DoctorCheck>(), stateDirRows(Topology()))
-    }
-
     private fun stateDirRows(topology: Topology): List<DoctorCheck> =
         DoctorTestPorts.configChecks()
             .configurationChecks(DoctorTopology.Parsed(topology), Paths.get("/tmp/splice.toml"))

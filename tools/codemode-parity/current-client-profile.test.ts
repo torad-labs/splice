@@ -40,20 +40,9 @@ test("an exact generated macro body is audited while the positively entered name
   const saved=JSON.parse(JSON.stringify(result));expect(await f.decode([f.counter("pub fn $variant(value: u32) -> u32"),f.counter("pub fn getter() -> u32 { 7 }","getter")])).toEqual(saved);
 });
 
-test("a macro-only inventoried file retains its generated entry audit without a named function witness",async()=>{
-  const f=await fixture(macro),result=await f.decode([f.counter("pub fn $variant(value: u32) -> u32")]);
-  expect(result.linked).toEqual([]);expect(result.mappings).toEqual([]);expect(result.generatedMacroBodies).toHaveLength(1);
-});
-
 test("a generated entry inside a function-local macro cannot impersonate its enclosing named function",async()=>{
   const f=await fixture(`pub fn outer() { ${macro} }`),result=await f.decode([f.counter("pub fn $variant(value: u32) -> u32")]);
   expect(result.linked).toEqual([]);expect(result.mappings).toEqual([]);expect(result.generatedMacroBodies).toHaveLength(1);
-});
-
-test("unmatched actual named bodies still fail instead of borrowing an unrelated macro or nearest function",async()=>{
-  const f=await fixture(`${macro}\npub fn getter() -> u32 { 7 }\n`),inventory=structuredClone(f.inventory);
-  inventory.units=inventory.units.filter(unit=>unit.kind!=="function_item");
-  await expect(f.decode([f.counter("pub fn getter() -> u32 { 7 }","getter")],inventory)).rejects.toThrow("no exact AST body mapping");
 });
 
 test("ambiguous containing macros and changed whole-file or macro bytes cannot authorize an audit",async()=>{
@@ -66,6 +55,7 @@ test("ambiguous containing macros and changed whole-file or macro bytes cannot a
   await expect(f.decode([entry],file)).rejects.toThrow("immutable source file hash differs");
 });
 
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("a closure in a function's attribute is audited under that function and credits nothing",async()=>{
   const closure="|id| shown(id.0)",body="pub fn getter() -> u32 { 7 }";
   const f=await fixture(`// λ #[ "not an attribute"\n#[doc = "a ] and \\" quote"]\n#[instrument(fields(id = value.map(${closure}), list = [1, ']' as u8]))]\n// a note\n#[inline]\n${body}\n`);

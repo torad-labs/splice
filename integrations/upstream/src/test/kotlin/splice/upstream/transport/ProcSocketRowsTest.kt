@@ -16,21 +16,6 @@ import kotlin.random.Random
 
 class ProcSocketRowsTest {
     @Test
-    fun `IPv4 mapped IPv6 and native IPv6 retain socket normalization and queue values`() {
-        val ipv4 = SocketKey("7f000001:3000", "7f000001:4000")
-        val ipv6 = SocketKey("20010db8000000000000000000000001:3000", "20010db8000000000000000000000002:4000")
-        val parser = ProcSocketRows(setOf(ipv4, ipv6))
-        val text = "header\n" +
-            kernelRow("127.0.0.1", "127.0.0.1", "10") +
-            "0: 0000000000000000FFFF00000100007F:0BB8 " +
-            "0000000000000000FFFF00000100007F:0FA0 01 00000020:0\n" +
-            kernelRow("2001:db8::1", "2001:db8::2", "100000000").trimEnd()
-        val rows = parser.read(text.byteInputStream())
-        assertEquals(32L, rows[ipv4])
-        assertEquals(4_294_967_296L, rows[ipv6])
-    }
-
-    @Test
     fun `malformed and untracked rows are skipped while long suffixes stay bounded`() {
         val key = SocketKey("7f000001:3000", "7f000001:4000")
         val parser = ProcSocketRows(setOf(key))

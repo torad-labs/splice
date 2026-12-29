@@ -24,6 +24,7 @@ class ExportCheckpointAdmissionTest {
      * Dec 17, 2026: a sample that met a checkpoint was skipped, every later sample met the same checkpoint, and the
      * live scrape answered 503 stale from 25 minutes after start. A sample that meets a checkpoint now waits for it.
      */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a sample that meets a checkpoint waits for it and the scrape becomes ready`() {
         val checkpoint = requireNotNull(PerfWorkPhase.tryCheckpoint())

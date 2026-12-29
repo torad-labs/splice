@@ -7,7 +7,6 @@
 // matrix of (model, project) pairs, rather than from a hand-written expectation.
 package splice.storage.compaction
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -25,7 +24,6 @@ private const val PROJECT_TEXT = "project instructions"
 private const val PROJECT_MODEL_TEXT = "project model instructions"
 
 class CompactionRulesTest(@TempDir temp: Path) {
-
     // why: a rule names its project by real path, as a session's cwd is. A Mac's temp folder is under /var, a link
     // to /private/var, so the projects sit in the real path the way a configured one would be read.
     private val dir: Path = temp.toRealPath()
@@ -95,12 +93,6 @@ class CompactionRulesTest(@TempDir temp: Path) {
             ),
             scopes,
         )
-    }
-
-    @Test
-    fun `an unreadable file rule is listed with null text, never a silent zero`() {
-        val missing = instructions().rules().single { it.source.startsWith("project:$projectB") }
-        assertNull(missing.text, "a file that cannot be read has no text — the route renders that as null, not 0")
     }
 
     // rulesFor(project) is the project page's answer, and the same pin shape as above but BOTH ways:

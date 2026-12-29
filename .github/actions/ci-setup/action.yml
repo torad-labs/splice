@@ -20,6 +20,9 @@ runs:
     - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
       with:
         cache-read-only: ${{ inputs.cache-write != 'true' }}
+        # The clean-up before a save dropped the build plugins' 61 .pom and .module files, so every job fetched them again.
+        # On Dec 29, 2026 two of forty full runs died on one of those fetches, and Gradle's start took 29 to 50 s, not 17.
+        cache-cleanup: never
     - uses: ./.github/actions/zig-compiler
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:

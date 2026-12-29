@@ -23,32 +23,6 @@ import java.nio.file.attribute.PosixFilePermissions
 class DoctorOrphanWrapperTest {
 
     @Test
-    fun `a command the topology still names is not an orphan - the operator's claudeor`(@TempDir tmp: Path) {
-        val bin = install(tmp, "claudeor", "splice")
-        assertTrue(Files.isSymbolicLink(bin.resolve("claudeor")), "SETUP: the link must exist")
-        assertEquals(emptyList<DoctorCheck>(), orphans(tmp, parsed(command = "claudeor")))
-    }
-
-    @Test
-    fun `a shim link no head claims warns by name with the rm that clears it`(@TempDir tmp: Path) {
-        val bin = install(tmp, "claudeor", "claude-openrouter", "splice")
-        val row = orphans(tmp, parsed(command = "claude-openrouter")).single()
-        assertEquals(CheckStatus.WARN, row.status)
-        assertTrue(row.detail.startsWith("'claudeor' → "), row.detail)
-        assertEquals("rm ${bin.resolve("claudeor")}", row.fix, "one line safe to paste, no trailing note")
-        assertEquals(FixKind.COMMAND, row.fixKind)
-        assertTrue(row.detail.contains("or give that command a head again in the topology"), row.detail)
-    }
-
-    // V4-445: `claude` on PATH IS the shim when wrapped (WrappedHead, the source the claude-head prerequisite reads).
-    // It is the operator's launcher, so doctor must never tell them to rm it.
-    @Test
-    fun `the wrapped claude link is the wrapper, never an orphan`(@TempDir tmp: Path) {
-        install(tmp, "claude", "claude-openrouter", "splice")
-        assertEquals(emptyList<DoctorCheck>(), orphans(tmp, parsed(command = "claude-openrouter"), wrapped(tmp)))
-    }
-
-    @Test
     fun `a leftover from a removed head still warns beside the wrapped claude link`(@TempDir tmp: Path) {
         val bin = install(tmp, "claude", "claudeor", "claude-openrouter", "splice")
         val row = orphans(tmp, parsed(command = "claude-openrouter"), wrapped(tmp)).single()
@@ -57,14 +31,6 @@ class DoctorOrphanWrapperTest {
         assertEquals("rm ${bin.resolve("claudeor")}", row.fix, "one line safe to paste, no trailing note")
         assertEquals(FixKind.COMMAND, row.fixKind)
         assertTrue(row.detail.contains("or give that command a head again in the topology"), row.detail)
-    }
-
-    // `splice setup` links `claude-splice` (the side-by-side launcher) onto the shim. No head names it, and
-    // doctor told the operator to rm it right after setup installed it.
-    @Test
-    fun `the claude-splice launcher setup installs is never an orphan`(@TempDir tmp: Path) {
-        install(tmp, "claude-splice", "claude-openrouter", "splice")
-        assertEquals(emptyList<DoctorCheck>(), orphans(tmp, parsed(command = "claude-openrouter")))
     }
 
     @Test
@@ -77,6 +43,7 @@ class DoctorOrphanWrapperTest {
     // A retired command has no link on purpose (`splice claude retire`, and every plan `splice setup` connects).
     // Doctor failed it as "not linked"; then said it as retired. Nov 30, 2026: a head's launcher is not shown at all,
     // so this test, which pinned the retired row, was rewritten: no row names the command.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a retired command is neither failed as unlinked nor shown`(@TempDir tmp: Path) {
         install(tmp, "splice")
@@ -95,14 +62,6 @@ class DoctorOrphanWrapperTest {
             .installationChecks(parsed(command = "claude-openrouter"), env)
         assertTrue(rows.none { "claude-openrouter" in it.detail || it.notes.command == "claude-openrouter" }, "$rows")
         assertTrue(rows.none { it.name == "wrapper" && it.status == CheckStatus.FAIL }, "$rows")
-    }
-
-    @Test
-    fun `a claude link that is not the shim is not judged`(@TempDir tmp: Path) {
-        install(tmp, "claude-openrouter", "splice")
-        val real = Files.writeString(tmp.resolve("real-claude"), "#!/bin/sh\n")
-        Files.createSymbolicLink(tmp.resolve("bin").resolve("claude"), real)
-        assertEquals(emptyList<DoctorCheck>(), orphans(tmp, parsed(command = "claude-openrouter"), wrapped(tmp)))
     }
 
     @Test

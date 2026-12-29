@@ -210,6 +210,7 @@ internal class ServerAliasClientTest {
 
     // The operator's words reach the head in a header, which carries visible ASCII alone; the notice is encoded on the
     // way and the head reads it back as written.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a notice in Portuguese is the answer to an older laptop's Messages turn at the alias and at its own path`() {
         val words = "Atualize o cliente — versão {version}; mínimo {minimum}."

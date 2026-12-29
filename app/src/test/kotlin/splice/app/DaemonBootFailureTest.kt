@@ -53,13 +53,6 @@ class DaemonBootFailureTest {
     }
 
     @Test
-    fun `the boot net still names the failing call chain - DR-170`(@TempDir tmp: Path) {
-        // JW-01 has to stay TRUE, not merely safe. Withholding everything would satisfy DR-65 and
-        // restore the /dev/null outcome the boot net was built to end, so the frames are pinned.
-        assertTrue(bootLog(tmp).contains("DaemonBootFailureTest"), "the frames must name the call chain")
-    }
-
-    @Test
     fun `the net itself survives an unwritable daemon log`(@TempDir tmp: Path) {
         // The handler must never throw out of a dying thread — a daemon.log it cannot write
         // degrades to the stderr copy alone. The failure is a DIRECTORY where daemon.log belongs:

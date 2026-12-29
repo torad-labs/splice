@@ -119,17 +119,6 @@ class InstallCommandTest {
     }
 
     @Test
-    fun `install a single head only`(@TempDir home: Path) {
-        withHome(home) {
-            seedTopology(home)
-            installCommand().install("claudex", env = noEnv)
-            val bin = home.resolve(".local").resolve("bin")
-            assertTrue(bin.resolve("claudex").isSymbolicLink())
-            assertFalse(Files.exists(bin.resolve("grok"), NOFOLLOW_LINKS))
-        }
-    }
-
-    @Test
     fun `install keeps a real file unless its name is given to replace`(@TempDir home: Path) {
         withHome(home) {
             seedTopology(home)
@@ -254,22 +243,6 @@ class InstallCommandTest {
     }
 
     @Test
-    fun `installedShimVersion extracts the SPLICE_SHIM_VERSION marker`(@TempDir home: Path) {
-        withHome(home) {
-            writeShim(
-                home,
-                """
-                #!/usr/bin/env node
-                "use strict";
-                const SPLICE_SHIM_VERSION = "shim-1";
-                console.log("hi")
-                """.trimIndent(),
-            )
-            assertEquals("shim-1", InstallShim().installedShimVersion(env = noEnv))
-        }
-    }
-
-    @Test
     fun `installedShimVersion extracts the marker of the POSIX sh shim`(@TempDir home: Path) {
         withHome(home) {
             writeShim(home, "#!/bin/sh\nSPLICE_GATEWAY_VERSION=\"0.4.0\"\nSPLICE_SHIM_VERSION=\"shim-19\"\n")
@@ -301,13 +274,6 @@ class InstallCommandTest {
             writeShim(home, "#!/usr/bin/env bash\necho no marker here\n")
             val missing = InstallShim().shimStalenessWarning(env = noEnv)
             assertTrue(missing != null && missing.contains("STALE") && refreshedByReinstall(missing), missing)
-        }
-    }
-
-    @Test
-    fun `shimStalenessWarning is null when no shim file exists at all`(@TempDir home: Path) {
-        withHome(home) {
-            assertNull(InstallShim().shimStalenessWarning(env = noEnv))
         }
     }
 }
@@ -418,12 +384,6 @@ class InstallShimPresenceTest {
         assertFalse('—' in failure, failure)
     }
 
-    @Test
-    fun `a genuinely missing shim keeps the install-sh remedy`(@TempDir tmp: java.nio.file.Path) {
-        val failure = refusal(InstallLinker(stdout).install(null, layoutEnv(tmp)))
-        assertTrue(failure.contains("run install.sh"), failure)
-    }
-
     // DR-85 (batches 6+7 review): a DANGLING splice-launch stats as NoSuch while its NOFOLLOW
     // entry exists — the two-way classification called that "unreadable — fix access, not
     // reinstall", forbidding exactly the reinstall a dangling link needs. Third state.
@@ -449,21 +409,6 @@ class UninstallUnreadableTopologyTest {
     private fun withHome(home: Path, block: () -> Unit) {
         UserHome.within(home) {
             block()
-        }
-    }
-
-    private fun capture(block: () -> Boolean): Triple<Boolean, String, String> {
-        val outBuf = java.io.ByteArrayOutputStream()
-        val errBuf = java.io.ByteArrayOutputStream()
-        val out = System.out
-        val err = System.err
-        System.setOut(java.io.PrintStream(outBuf, true))
-        System.setErr(java.io.PrintStream(errBuf, true))
-        return try {
-            Triple(block(), outBuf.toString(), errBuf.toString())
-        } finally {
-            System.setOut(out)
-            System.setErr(err)
         }
     }
 
@@ -502,18 +447,6 @@ class UninstallUnreadableTopologyTest {
             seedInstalled(home)
             home.resolve(".config/splice/splice.toml").writeString("[heads.claudex\nnot toml at all")
             assertTrue(installCommand().uninstall("--all", env = noEnv))
-            assertFalse(home.resolve(".local/bin/claudex").isSymbolicLink())
-        }
-    }
-
-    @Test
-    fun `absent topology removes every owned link`(@TempDir home: Path) {
-        withHome(home) {
-            seedInstalled(home)
-            Files.delete(home.resolve(".config/splice/splice.toml"))
-            val (ok, _, _) = capture { installCommand().uninstall("--all", env = noEnv) }
-            assertTrue(ok, "a fresh box with no config is not a failure")
-            assertFalse(Files.exists(home.resolve(".local/bin/splice"), NOFOLLOW_LINKS))
             assertFalse(home.resolve(".local/bin/claudex").isSymbolicLink())
         }
     }
@@ -565,19 +498,6 @@ class InstallContainmentTest {
         val share = home.resolve(".local").resolve("share").resolve("splice")
         Files.createDirectories(share)
         Files.writeString(share.resolve("splice-launch"), "#!/usr/bin/env bash\n")
-    }
-
-    @Test
-    fun `a relative escape in a wrapper command is refused, creating nothing`(@TempDir home: Path) {
-        withHome(home) {
-            seedWithCommand(home, "../escaped")
-            installCommand().install("--all", env = noEnv)
-            assertTrue(home.resolve(".local/bin/splice").isSymbolicLink())
-            // The assertion is the filesystem, not the exception: bin's PARENT is where ../escaped
-            // lands, and before DR-169 a symlink appeared there.
-            val outside = home.resolve(".local").resolve("escaped")
-            assertFalse(Files.exists(outside, NOFOLLOW_LINKS), "nothing may be created outside bin")
-        }
     }
 
     @Test

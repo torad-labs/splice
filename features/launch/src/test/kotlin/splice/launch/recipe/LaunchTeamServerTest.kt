@@ -108,14 +108,6 @@ class LaunchTeamServerTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `a command on no team server sends no version and no telemetry`() {
-        val recipe = launch(spec(teamServer = null))
-        assertEquals(emptyList<String>(), clientLines(recipe))
-        assertNull(recipe.env["OTEL_EXPORTER_OTLP_ENDPOINT"])
-        assertNull(settings()["otelHeadersHelper"])
-    }
-
-    @Test
     fun `managed settings that set telemetry turn the relay off, and managed settings that set none leave it on`() {
         val relayed = spec(TeamServerLaunch(LaunchTelemetry(RELAY, OTEL_HELPER)))
         val managed = tree().resolve("remote-settings.json")

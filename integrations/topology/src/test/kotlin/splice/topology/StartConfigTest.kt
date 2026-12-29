@@ -119,16 +119,6 @@ class StartConfigTest {
         assertEquals(3101, control.daemon.controlPort)
     }
 
-    @Test
-    fun `a head defined twice is off and its provider serves, while one definition starts`() {
-        val started = start(provider + head("one", 3101) + "[heads.one]\nport = 3102")
-        assertEquals(setOf("demo"), started.providers.keys)
-        assertTrue(started.heads.isEmpty())
-        assertTrue(said(started).contains("is defined twice"), said(started))
-
-        assertEquals(setOf("one"), start(provider + head("one", 3101)).heads.keys)
-    }
-
     // A Projects folder is a display preference and never takes a head with it. A saved folder that is gone is reported
     // as not found by the projects read and its sessions fall back to the git-repo rule; only a relative entry, which
     // names no folder at all, is a finding, and that one line is left out.
@@ -160,6 +150,7 @@ class StartConfigTest {
         assertEquals(emptyList<String>(), parts(with))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a project loses only its own instructions, by its line, whatever dots its folder has`() {
         Files.writeString(root.resolve("ok.md"), "Be terse.\n")

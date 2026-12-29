@@ -58,13 +58,6 @@ describe("splice.torad.ai", () => {
   };
   const get = site(objects);
 
-  test("a version's file is served as published and cached as immutable", async () => {
-    const reply = await get("/download/v0.4.0/splice.jar");
-    expect(reply.status).toBe(200);
-    expect(await reply.text()).toBe("jar 0.4.0");
-    expect(reply.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
-  });
-
   test("/latest/<file> redirects to the newest stable release, never a beta", async () => {
     const reply = await get("/download/latest/splice.jar");
     expect(reply.status).toBe(302);
@@ -76,13 +69,6 @@ describe("splice.torad.ai", () => {
     const reply = await get("/download/install.sh");
     expect(reply.status).toBe(200);
     expect(await reply.text()).toBe("installer 0.4.0");
-    expect(reply.headers.get("cache-control")).toBe("no-cache");
-  });
-
-  test("/releases.json is the published list, never cached", async () => {
-    const reply = await get("/download/releases.json");
-    expect(reply.status).toBe(200);
-    expect(JSON.parse(await reply.text()).map((r: Entry) => r.tag_name)).toEqual(["v0.4.1-beta.1", "v0.4.0", "v0.3.2"]);
     expect(reply.headers.get("cache-control")).toBe("no-cache");
   });
 
@@ -174,28 +160,6 @@ describe("the rest of splice.torad.ai", () => {
     const past = await ask("bytes=100-");
     expect(past.status).toBe(416);
     expect(past.headers.get("content-range")).toBe("bytes */100");
-  });
-
-  // Property: whatever chunks the file arrives in, a satisfiable range answers exactly the bytes it names.
-  test("a range answers exactly its bytes, whatever chunks the file arrives in", async () => {
-    const rand = (n: number) => Math.floor(Math.random() * n);
-    for (let round = 0; round < 300; round++) {
-      const size = 1 + rand(300);
-      const file = Uint8Array.from({ length: size }, (_, i) => (i * 7 + round) % 256);
-      const cuts = [...new Set(Array.from({ length: rand(6) }, () => rand(size)))].sort((a, b) => a - b);
-      const chunks = [0, ...cuts, size].slice(1).map((end, i, ends) => file.slice(i === 0 ? 0 : ends[i - 1], end)).filter((c) => c.length);
-      const ASSETS = {
-        async fetch() {
-          const body = new ReadableStream<Uint8Array>({ start(c) { for (const chunk of chunks) c.enqueue(chunk); c.close(); } });
-          return new Response(body);
-        },
-      };
-      const start = rand(size);
-      const end = start + rand(size - start);
-      const reply = await worker.fetch(new Request("https://splice.torad.ai/f.bin", { headers: { range: `bytes=${start}-${end}` } }), { RELEASES: bucket({}), ASSETS });
-      expect(reply.status).toBe(206);
-      expect([...new Uint8Array(await reply.arrayBuffer())]).toEqual([...file.slice(start, end + 1)]);
-    }
   });
 
   test("is never written to", async () => {

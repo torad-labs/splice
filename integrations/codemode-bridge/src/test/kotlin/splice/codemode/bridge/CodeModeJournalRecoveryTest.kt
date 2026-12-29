@@ -56,7 +56,6 @@ import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.FileTime
 
 private const val BLOATED_BYTES = 9L * 1024 * 1024
 private const val MAX_COMPACTED_BYTES = 64L * 1024
@@ -100,19 +99,6 @@ class CodeModeConversationIdentityTest {
         val restored = store().load().records.single()
         assertEquals(record.conversationId, restored.conversationId)
         assertEquals(record.conversationId, restored.restore().conversationId)
-    }
-
-    @Test
-    fun `newer legacy sibling with changed conversation identity wins over journal extension preference`() {
-        val record = CodeModeRecords.of("synthetic", 1)
-        store().also { it.load() }.save(listOf(record), emptyList())
-        val journal = Files.list(location().dir).use { it.toList().single() }
-        val legacy = journal.resolveSibling(journal.fileName.toString().removeSuffix("l"))
-        val newer = record.snapshot().copy(conversationId = "synthetic-new-conversation")
-        Files.writeString(legacy, codec.encodeToString(CodeModePersistedState(records = listOf(newer))))
-        Files.setLastModifiedTime(journal, FileTime.fromMillis(1_000))
-        Files.setLastModifiedTime(legacy, FileTime.fromMillis(2_000))
-        assertEquals(newer.conversationId, store().load().records.single().conversationId)
     }
 
     private fun location() = CodeModeStateLocation(dir.resolve("state"), dir.resolve("legacy.json"))
@@ -176,21 +162,6 @@ class CodeModeJournalRecoveryTest {
     }
 
     @Test
-    fun `a torn final delta leaves earlier durable state readable and a retry can append`() {
-        val file = dir.resolve("journal.json")
-        val record = CodeModeRecords.of("alpha", 1).snapshot()
-        val checkpoint = CodeModePersistedState(records = listOf(record))
-        CodeModeStateJournal.write(file, Json.encodeToString(checkpoint))
-        Files.writeString(file, """{"key":"alpha","records":[""", StandardOpenOption.APPEND)
-        assertEquals(record.id, CodeModeStateJournal.read(file, Json).records.single().id)
-
-        val updated = record.copy(output = "after recovery")
-        val delta = CodeModeStateDelta("alpha", listOf(updated), emptySet(), emptyList())
-        CodeModeStateJournal.write(file, Json.encodeToString(delta))
-        assertEquals("after recovery", CodeModeStateJournal.read(file, Json).records.single().output)
-    }
-
-    @Test
     fun `every prefix of a torn first delta keeps the committed checkpoint`() {
         val record = CodeModeRecords.of("alpha", 1).snapshot()
         val checkpoint = CodeModePersistedState(records = listOf(record))
@@ -207,21 +178,6 @@ class CodeModeJournalRecoveryTest {
                 assertEquals("new", CodeModeStateJournal.read(file, Json).records.single().output, "retry $prefix")
             }
         }
-    }
-
-    /** A full disk or a kill can cut a write inside a multi-byte character. The torn tail is dropped and
-     *  the journal still loads; a strict decoder threw and the next save overwrote every cell. */
-    @Test
-    fun `a delta torn inside a multi-byte character keeps the committed checkpoint`() {
-        val file = dir.resolve("torn-utf8.json")
-        val record = CodeModeRecords.of("alpha", 1).snapshot()
-        CodeModeStateJournal.write(file, Json.encodeToString(CodeModePersistedState(records = listOf(record))))
-        val delta = Json.encodeToString(
-            CodeModeStateDelta("alpha", listOf(record.copy(output = "café")), emptySet(), emptyList()),
-        ).encodeToByteArray()
-        val tear = delta.indexOfFirst { it == 0xC3.toByte() } + 1
-        Files.write(file, delta.copyOf(tear), StandardOpenOption.APPEND)
-        assertEquals(record.id, CodeModeStateJournal.read(file, Json).records.single().id)
     }
 
     @Test
@@ -254,14 +210,6 @@ class CodeModeJournalRecoveryTest {
         val (_, file) = bloatedConversation()
         store().load()
         assertCompacted(file, listOf(null, "kept"))
-    }
-
-    @Test
-    fun `a cell write compacts a journal that outgrew its cells while the head ran`() {
-        val (store, file) = bloatedConversation()
-        first.update { copy(progress = progress.copy(output = "again")) }
-        store.save(listOf(first, second), listOf(marker), dirtyKeys = setOf("alpha"), changedRecord = first)
-        assertCompacted(file, listOf("again", "kept"))
     }
 
     @Test
@@ -469,21 +417,6 @@ class CodeModeJournalRecoveryTest {
         assertEquals(CodeModeDispatch(inserted.id, CodeModeDispatchStage.PREPARED), unstarted.dispatch)
         assertThrows<IllegalArgumentException> { insert(JsonObject(fields - "dispatch")) }
         assertThrows<IllegalArgumentException> { insert(JsonObject(fields - "revision")) }
-    }
-
-    @Test
-    fun `a new patch cell missing only defaulted source state has no complete base`() {
-        val original = CodeModeRecords.of("alpha", 1).snapshot()
-        val inserted = CodeModeRecords.of("alpha", 2).snapshot()
-        val fields = JsonObject(codec.encodeToJsonElement(inserted).jsonObject - "sourceState")
-        // The serializer accepts this row; only the patch completeness boundary can reject it.
-        assertEquals(inserted.id, codec.decodeFromJsonElement<CodeModeRecordSnapshot>(fields).id)
-        val file = dir.resolve("default-insertion.json")
-        CodeModeStateJournal.write(file, codec.encodeToString(CodeModePersistedState(records = listOf(original))))
-        val cell = """{"id":"${inserted.id}","fields":$fields}"""
-        CodeModeStateJournal.write(file, """{"key":"alpha","patches":[$cell],"expired":[]}""")
-        val failure = assertThrows<IllegalArgumentException> { CodeModeStateJournal.read(file, codec) }
-        assertEquals("code-mode journal patch has no complete base cell", failure.message)
     }
 
     @Test

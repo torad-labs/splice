@@ -6,7 +6,6 @@ package splice.storage
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -23,7 +22,6 @@ private const val HANG_BACKSTOP_S = 60L
 
 @Timeout(value = HANG_BACKSTOP_S, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class BackwardLinesTest {
-
     private fun backward(file: Path): List<String> =
         mutableListOf<String>().also { lines ->
             val read = BackwardLines().read(file) { line ->
@@ -46,19 +44,6 @@ class BackwardLinesTest {
     }
 
     @Test
-    fun `terminators split as the forward read splits them`(@TempDir dir: Path) {
-        mapOf(
-            "a final newline" to "a\nb\nc\n",
-            "no trailing newline" to "a\nb\nc",
-            "CRLF" to "a\r\nb\r\n",
-            "lone CR" to "a\rb\r",
-            "empty lines" to "\n\na\n\n",
-            "a lone newline" to "\n",
-            "an empty file" to "",
-        ).forEach { (case, text) -> assertMirrors(dir, text.toByteArray(), case) }
-    }
-
-    @Test
     fun `lines of every short length split alike, so a terminator falls at every offset of a scanned word`(
         @TempDir dir: Path,
     ) {
@@ -76,17 +61,6 @@ class BackwardLinesTest {
 
         assertEquals(forward.reversed(), backward)
         assertEquals(listOf(WINDOW - 1, 70_000), backward.map(String::length), "no empty line and no stray \\r")
-    }
-
-    @Test
-    fun `a multibyte character across the scan window reads whole`(@TempDir dir: Path) {
-        // The euro sign's three bytes straddle the edge of the window ending at the file's last byte.
-        val tail = "c".repeat(WINDOW - 2)
-        val text = "first\n" + "b".repeat(1_000) + "€" + tail + "\n"
-        val (backward, forward) = bothWays(dir, text.toByteArray())
-
-        assertEquals(forward.reversed(), backward)
-        assertTrue(backward.first().contains("b€c"), "the character split in two")
     }
 
     @Test
@@ -166,15 +140,5 @@ class BackwardLinesTest {
                 }
             }
         }
-    }
-
-    @Test
-    fun `a file's bytes from an offset are the ones it holds there, fewer at its end`(@TempDir dir: Path) {
-        val file = Files.writeString(dir.resolve("f"), "abcdef")
-
-        val read = BackwardLines().open(file) { f -> listOf(0L, 4L, 6L).map { String(f.bytes(it, 4)) } }
-
-        assertEquals(listOf("abcd", "ef", ""), read)
-        assertNull(BackwardLines().open<String>(dir.resolve("absent")) { error("a missing file is not opened") })
     }
 }

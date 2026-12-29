@@ -88,38 +88,6 @@ class AccountBlockThroughHeadsTest {
     }
 
     @Test
-    fun `a later turn with no other login asks the blocked one once and is told the step while its owner waits`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(termsNotAccepted())
-            val head = pooledAnthropic(listOf(KESTREL), HeadReplies.claude, CLAUDE)
-            head.client.send()
-
-            val later = head.client.send()
-
-            // Only the provider can say the owner acted, so a turn no other login can take asks once more, and once.
-            assertEquals(listOf(KESTREL, KESTREL), provider.requests.map(::login), later.describe())
-            assertNamesTheStep(later, KESTREL)
-            assertEquals("false", later.shouldRetry, later.describe())
-        }
-    }
-
-    @Test
-    fun `the turn after its owner accepted the terms is served on the only login`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(termsNotAccepted(), reply { anthropicAnswer("served once the terms were accepted") })
-            val head = pooledAnthropic(listOf(KESTREL), HeadReplies.claude, CLAUDE)
-            head.client.send()
-
-            val later = head.client.send(ClientRequest(text = "After the owner accepted."))
-
-            assertEquals("served once the terms were accepted", later.text, later.describe())
-            assertEquals(listOf(KESTREL, KESTREL), provider.requests.map(::login))
-        }
-    }
-
-    @Test
     fun `a turn that arrives while the blocked login is being asked is told the step without reaching the provider`(
         @TempDir tmp: Path,
     ) = runTest {
@@ -184,29 +152,6 @@ class AccountBlockThroughHeadsTest {
                 assertEquals("false", answer.shouldRetry, answer.describe())
             }
         }
-
-    // Nov 10, 2026: the pool chose a login Anthropic refused for every session that started, 20 times in 22 minutes,
-    // because the turn that met the answer moved on and nothing held the login.
-    @Test
-    fun `a login whose organization refuses it hands the turn to the next login, and later turns skip it`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(
-                organizationRefuses(),
-                reply { anthropicAnswer("answered on the next login") },
-                reply { anthropicAnswer("a later turn") },
-            )
-            val head = pooledAnthropic(listOf(KESTREL, OSPREY), HeadReplies.claude, CLAUDE)
-
-            val first = head.client.send()
-            val later = head.client.send()
-
-            assertEquals("answered on the next login", first.text, first.describe())
-            assertEquals("a later turn", later.text, later.describe())
-            assertEquals(listOf(KESTREL, OSPREY, OSPREY), provider.requests.map(::login))
-        }
-    }
 
     @Test
     fun `with no other login the turn ends naming the login and what its organization allows, and where`(

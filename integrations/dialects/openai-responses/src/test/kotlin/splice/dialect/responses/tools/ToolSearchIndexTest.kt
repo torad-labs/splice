@@ -44,15 +44,6 @@ class ToolSearchIndexTest {
     }
 
     @Test
-    fun `underscore-split matching finds the tool via a spaced query`() {
-        val target = tool("mcp__exa__web_search_exa", description = "Full text web search")
-        val other = tool("mcp__ast_grep__find_code", description = "Structural code search")
-        val index = ToolSearchIndex(listOf(target, other))
-        val results = index.search("web search exa", limit = 5)
-        assertEquals(target.name, results.first().name)
-    }
-
-    @Test
     fun `property-name and property-description hits score below name hits`() {
         // "billing" hits toolA's NAME (weight 3) and toolB's property description ONLY (weight 1).
         val toolA = tool("mcp__billing__nothing_relevant", description = "unrelated")

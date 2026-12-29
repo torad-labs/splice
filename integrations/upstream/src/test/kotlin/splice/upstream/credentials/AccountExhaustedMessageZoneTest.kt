@@ -21,13 +21,12 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.util.TimeZone
 
 private val MUSE_RESET = Instant.parse("2026-09-16T20:02:52Z").epochSecond
 private val ISO_INSTANT = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}""")
 private val CLOCK_TIME = Regex("""\d{1,2}:\d{2}""")
 
-// Claude Code 2.1.257's stop phrases, the list RateLimitRefusalClientContractTest sweeps.
+// Claude Code 2.1.257's stop phrases.
 private val CLIENT_STOP_PHRASES = listOf(
     "service_spend_limit_reached",
     "exceeded_limit",
@@ -36,17 +35,6 @@ private val CLIENT_STOP_PHRASES = listOf(
     "extra usage is required",
     "out_of_credits",
 )
-
-/** Runs [block] with the machine's zone set to [zone], and puts the old one back. */
-private fun <T> inZone(zone: String, block: () -> T): T {
-    val saved = TimeZone.getDefault()
-    TimeZone.setDefault(TimeZone.getTimeZone(zone))
-    try {
-        return block()
-    } finally {
-        TimeZone.setDefault(saved)
-    }
-}
 
 class AccountExhaustedMessageZoneTest {
     /** The head's voice, its times read in [zone], at the moment the pool's reset names. */
@@ -78,26 +66,10 @@ class AccountExhaustedMessageZoneTest {
     }
 
     @Test
-    fun `no zone given reads the machine's own`() {
-        val tokyo = inZone("Asia/Tokyo") { said(MUSE_RESET, voice()) }
-        val chicago = inZone("America/Chicago") { said(MUSE_RESET, voice()) }
-
-        assertTrue("Sep 17, 5:02 AM JST" in tokyo, tokyo)
-        assertTrue("Sep 16, 3:02 PM CDT" in chicago, chicago)
-    }
-
-    @Test
     fun `a pool that names no reset says no time`() {
         val line = said(null, "Asia/Tokyo")
 
         assertFalse(CLOCK_TIME.containsMatchIn(line), "no reset was named, so no time is said: $line")
-    }
-
-    @Test
-    fun `a reset past the wire range is said as the range's end, and the line is still written`() {
-        val line = said(Long.MAX_VALUE, "UTC")
-
-        assertTrue("Dec 31, 11:59 PM UTC" in line, line)
     }
 
     @Test

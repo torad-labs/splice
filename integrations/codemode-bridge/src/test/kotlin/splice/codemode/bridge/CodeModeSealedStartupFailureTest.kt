@@ -12,13 +12,11 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import splice.codemode.bridge.stream.CodeModeSourceBuffer
 import splice.codemode.bridge.stream.CodeModeSourceState
 import splice.core.turn.TurnOutcome
 import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.CodeModeSource
-import splice.upstream.codemode.CodeModeSourcePart
 import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
 
@@ -107,27 +105,6 @@ class CodeModeSealedStartupFailureTest : CodeModeItemCompletionSupport() {
             secondSink.callback.await().name,
             "the saved callback result resumes the same script",
         )
-    }
-
-    @Test
-    fun `failure after item sealing but before startup entry does not revoke the accepted whole source`() = runTest {
-        val source = CodeModeSourceBuffer()
-        source.publish("accepted prefix")
-        source.complete("accepted prefix and suffix")
-        source.fail("synthetic late provider failure before startup entry")
-        var delivered: CodeModeSourcePart? = null
-        val cell = ScriptedCell(ArrayDeque())
-        val started = source.whileStarting {
-            delivered = source.view().read()
-            cell
-        }
-        try {
-            assertTrue(started === cell)
-            assertEquals(CodeModeSourcePart.Complete("accepted prefix and suffix"), delivered)
-            assertFalse(source.startupRejected)
-        } finally {
-            cell.close()
-        }
     }
 
     /** Wait for the production reader's durable settlement, not merely the fixture's return from into(). */

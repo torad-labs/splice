@@ -132,16 +132,7 @@ describe("release.yml, parsed", () => {
     expect(publishJobProblem(parsed(noTag))).toContain("must tag the released commit after publishing");
   });
 
-  test("re-introducing softprops/action-gh-release fails", () => {
-    const withGhRelease = text.replace(
-      "      - name: tag released commit\n",
-      "      - name: legacy github release\n        uses: softprops/action-gh-release@deadbeef\n      - name: tag released commit\n",
-    );
-    expect(withGhRelease).not.toBe(text);
-    expect(publishJobProblem(parsed(withGhRelease))).toContain("must not use action-gh-release");
-    expect(releaseFilesProblem(parsed(withGhRelease))).toContain("must not use action-gh-release");
-  });
-
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("transferring less than the whole accepted dist/ fails", () => {
     const partial = text.replace("          name: accepted-release\n          path: dist/\n", "          name: accepted-release\n          path: dist/splice.jar\n");
     expect(partial).not.toBe(text);

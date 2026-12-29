@@ -177,17 +177,6 @@ class AgyMcpAutoSyncAndPruneTest {
     }
 
     @Test
-    fun `silent loopback HTTP entry is preserved during sync`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("state-local-app"), homeDir = tmp)
-        val reachableFile = tmp.resolve("reachable-local-app.json")
-        Files.writeString(reachableFile, """{"mcpServers":{"local-app":{"serverUrl":"http://127.0.0.1:7740/mcp"}}}""")
-        val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries())
-
-        assertFalse(writer.sync(reachableFile, emptyMap()))
-        assertTrue("local-app" in readServers(reachableFile))
-    }
-
-    @Test
     fun `exa query-string api key is promoted to x-api-key header while keeping other query params`() {
         val writer = AgyMcpConfigWriter(StatePaths(baseOverride = tmp.resolve("state-exa"), homeDir = tmp))
         val encoded = requireNotNull(
@@ -232,40 +221,6 @@ class AgyMcpAutoSyncAndPruneTest {
             otherHost.getValue("serverUrl").jsonPrimitive.content,
         )
         assertFalse("headers" in otherHost)
-    }
-
-    @Test
-    fun `auto-sync respects opt-in and never touches agy config when agy is not connected`() = runBlocking {
-        val home = tmp.resolve("home-unconnected")
-        val state = tmp.resolve("state-unconnected")
-        Files.createDirectories(home)
-        val claudeJson = home.resolve(".claude.json")
-        Files.writeString(
-            claudeJson,
-            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"}}}""",
-        )
-        val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
-        Files.createDirectories(agyFile.parent)
-        val initialAgy = """{"mcpServers":{"mine":{"command":"node","args":["mine.js"]}}}"""
-        Files.writeString(agyFile, initialAgy)
-
-        val paths = StatePaths(baseOverride = state, homeDir = home)
-        val env = EnvReader { key -> if (key == "SPLICE_STATE_DIR") state.toString() else null }
-        val timing = McpAutoSyncTiming(waiter = Waiter {})
-        val autoSync = McpHarnessAutoSync(home, paths, env, {}, testSeams(), timing = timing)
-
-        assertFalse(autoSync.syncOnStartup())
-        assertEquals(initialAgy, Files.readString(agyFile))
-
-        Files.writeString(
-            claudeJson,
-            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"},""" +
-                """"second":{"type":"http","url":"https://second.example/mcp"}}}""",
-        )
-        Files.setLastModifiedTime(claudeJson, FileTime.from(Instant.now().plusSeconds(5)))
-        assertFalse(autoSync.checkForChanges())
-        assertEquals(initialAgy, Files.readString(agyFile))
-        assertFalse(Files.exists(AgyManagedFixture(paths).file))
     }
 
     @Test

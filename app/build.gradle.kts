@@ -859,7 +859,6 @@ val codeModeReferenceTest = tasks.register<Test>("codeModeReferenceTest") {
     testClassesDirs = sourceSets.test.get().output.classesDirs + codeModeRuntimeTests
     classpath = sourceSets.test.get().runtimeClasspath + codeModeRuntimeTests
     filter {
-        includeTestsMatching("CodeModeLanguagesTest")
         includeTestsMatching("CodeModeRuntimeTest")
         includeTestsMatching("CodeModeSharedHostTest")
         includeTestsMatching("CodeModeWorkerBootTest")

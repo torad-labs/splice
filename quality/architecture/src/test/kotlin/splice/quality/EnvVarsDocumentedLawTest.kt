@@ -325,6 +325,7 @@ internal object EnvVarsDocumented {
 class EnvVarsDocumentedLawTest {
     private val map = ProjectMap.fromSystemProperties()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every env var read through the EnvReader seam is documented in the example config's block - V4-87`() {
         val files = KotlinText.kotlinFiles(map)

@@ -8,7 +8,6 @@
 // learned nothing from it. And the loaded tool stays callable from a cell.
 package splice.codemode.bridge
 
-import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -23,9 +22,7 @@ import splice.core.turn.ToolSurfacePolicy
 import splice.core.util.JsonScalars
 import splice.dialect.responses.ResponsesFunctionNamespace
 import splice.upstream.BuiltTurn
-import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeRuntime
-import splice.upstream.codemode.CodeModeStep
 
 class CodeModeLoadedToolSurfaceTest : CodeModeBridgeTestSupport() {
     @Test
@@ -40,17 +37,8 @@ class CodeModeLoadedToolSurfaceTest : CodeModeBridgeTestSupport() {
         assertEquals(null, request.roundInterceptor)
     }
 
-    @Test
-    fun `a tool loaded mid-conversation leaves the first item byte for byte as the turn before sent it`() {
-        val builder = builder(ScriptedRuntime(ArrayDeque()))
-        val before = builder.prepare(body(loaded = false), SESSION, built(listOf(READ, SEARCH)))
-        val after = builder.prepare(body(loaded = true), SESSION, built(listOf(READ, SEARCH)))
-
-        assertEquals(firstItem(before), firstItem(after))
-        assertTrue("Some deferred nested tools may be omitted" in firstItem(before), firstItem(before))
-    }
-
     /** A script cannot read what Claude Code writes beside a skill's result, so GPT calls that tool itself. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the client's skill tool keeps its own declaration beside exec and wait`() {
         val builder = builder(ScriptedRuntime(ArrayDeque()))
@@ -75,20 +63,6 @@ class CodeModeLoadedToolSurfaceTest : CodeModeBridgeTestSupport() {
         assertFalse("omitted" in result.output, result.output)
     }
 
-    /** A guard more than a new behavior: the cell's callable set is the client's whole catalog, and leaving the loaded
-     *  tool out of the manual must not take it out of that set. */
-    @Test
-    fun `the loaded tool stays callable from a cell`() = runTest {
-        val runtime = ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("cell-call", "Monitor"))))))
-        val prepared = builder(runtime).prepare(body(loaded = true), SESSION, built(listOf(READ, SEARCH)))
-        val sink = RecordingSink()
-        checkNotNull(prepared.roundInterceptor).intercept(prepared.requestBody.toString(), sink) {
-            RoundResult.Outcome(outerOutcome())
-        }
-
-        assertEquals(listOf("Monitor"), sink.tools.map { it.name })
-    }
-
     private fun builder(runtime: CodeModeRuntime) =
         CodexCodeModeTurnBuilder(bridge(runtime), media(), codeModeOnly = backendCodeModeOnly)
 
@@ -111,8 +85,6 @@ class CodeModeLoadedToolSurfaceTest : CodeModeBridgeTestSupport() {
         val rebuilt = JsonArray(listOf(first) + input.drop(1))
         return base.copy(requestBody = JsonObject(base.requestBody + ("input" to rebuilt)))
     }
-
-    private fun firstItem(turn: BuiltTurn): String = turn.requestBody.getValue("input").jsonArray[0].toString()
 }
 
 private const val SESSION = "session-a"

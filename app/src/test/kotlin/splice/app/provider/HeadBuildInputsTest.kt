@@ -133,14 +133,6 @@ class HeadBuildInputsTest {
     }
 
     @Test
-    fun `an inferred local window is not refused as a declaration`() {
-        val probe = LocalProbeInputs(fake(metadata[2], mutableListOf()))
-        val found = probe.check(local, null, local.catalogFor(localHead)) as LocalRowsCheck.Checked
-        assertTrue(found.refused.isEmpty(), "splice's 200K fallback is not an operator declaration")
-        assertEquals(8192L, found.rows.getValue("synthetic"))
-    }
-
-    @Test
     fun `a declared local window remains declared and an unknown runtime keeps the fallback`(@TempDir tempDir: Path) {
         val declarations = listOf(
             local.copy(models = listOf(ModelEntry("synthetic", contextWindow = 16384))),

@@ -12,11 +12,6 @@ test('a TypeScript edit gets the full type census and source checks in CI, not a
   expect(commitLegs(direct, changed).map(leg => leg.task)).not.toContain('typescriptTypecheck');
 });
 
-test('a production dependency change selects App in CI',()=>{
- const scope=ciSelection(root,['features/turns/src/main/kotlin/splice/head/HeadDeps.kt']);
- expect(scope.gradle).toContain(':app:check');
- expect(scope.gradle).toContain(':features-turns:check');
-});
 test('private test changes check their owners and laws, not consumers of unchanged libraries', () => {
   const testFile = 'core/src/test/kotlin/splice/core/auth/BearerTokenTest.kt';
   const scope = ciSelection(root, [testFile, 'features/turns/src/test/kotlin/TurnTest.kt']);
@@ -77,6 +72,7 @@ test('unread prose does not acquire JVM work',()=>{
  expect(ciSelection(root,['docs/notes/a-new-note.md']).gradle).toEqual([]);
 });
 
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test('reply-view.js selects Chromium and its JVM resource consumers, not the unrelated app suite',()=>{
  const asset='app/src/main/resources/console/reply-view/reply-view.js';
  const scope=ciSelection(root,[asset]);

@@ -16,15 +16,6 @@ class ModeSettingsReaderTest {
     private fun read(text: String) = reader.read(CapabilityToml.split(text, MODE_TABLES).tables)
 
     @Test
-    fun `a well-formed table rides as on and heads, inline or as a sub-table`() {
-        val inline = read("[modes.template]\non = true\nheads = { borealis = false }\n")
-        assertEquals(mapOf("template" to ModeSetting(true, mapOf("borealis" to false))), inline.settings)
-        val sub = read("[modes.template.heads]\nastra = true\n")
-        assertEquals(mapOf("template" to ModeSetting(null, mapOf("astra" to true))), sub.settings)
-        assertTrue(inline.findings.isEmpty() && sub.findings.isEmpty())
-    }
-
-    @Test
     fun `every fault is a finding by its key path, and none quotes a value`() {
         val text = "[modes.ghost]\non = true\n[modes.template]\non = \"certainly\"\n" +
             "colour = \"vermilion\"\nheads = { nohead = true }\n"

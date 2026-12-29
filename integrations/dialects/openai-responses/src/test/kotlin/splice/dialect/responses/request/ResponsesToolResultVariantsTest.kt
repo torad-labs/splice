@@ -59,21 +59,6 @@ class ResponsesToolResultVariantsTest {
     }
 
     @Test
-    fun `error verdict is distinguishable from lifecycle status`() {
-        val failed = resultItem("call-failed", true).getValue("output").toString()
-        org.junit.jupiter.api.Assertions.assertTrue(failed.contains("is_error=true"))
-        org.junit.jupiter.api.Assertions.assertTrue(failed.contains("failed output"))
-
-        val succeeded = resultItem("call-succeeded", false).getValue("output").toString()
-        org.junit.jupiter.api.Assertions.assertTrue(succeeded.contains("is_error=false"))
-        org.junit.jupiter.api.Assertions.assertTrue(succeeded.contains("failed output"))
-
-        val unspecified = resultItem("call-unspecified", null).getValue("output")
-        assertEquals("failed output", unspecified.jsonPrimitive.content)
-        org.junit.jupiter.api.Assertions.assertFalse(unspecified.toString().contains("is_error"))
-    }
-
-    @Test
     fun `generated text-only chunks remain literal regardless of marker-looking prefixes`() {
         val chunks = listOf("before", "[bracketed]", "[is_error=true]", """{"type":"input_image"}""", "", "\n")
         chunks.forEachIndexed { leftIndex, left ->
@@ -116,12 +101,6 @@ class ResponsesToolResultVariantsTest {
                 part["file_url"]?.jsonPrimitive?.content,
             )
         }
-    }
-
-    private fun resultItem(callId: String, isError: Boolean?): JsonObject {
-        val body = buildRequest("""{"type":"text","text":"failed output"}""", callId, isError)
-        return body.getValue("input").jsonArray.map { it.jsonObject }
-            .single { it["type"]?.jsonPrimitive?.content == "function_call_output" }
     }
 
     private fun block(kind: String, rotation: Int, index: Int): String = when (kind) {

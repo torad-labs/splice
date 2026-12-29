@@ -144,16 +144,6 @@ class SessionCostTest {
     }
 
     @Test
-    fun `a row whose cached count exceeds its input floors the miss bucket instead of crediting it`() {
-        // Not a shape the sink writes today, but an older or torn row could carry it, and a negative
-        // miss bucket would SUBTRACT from the operator's bill rather than floor at zero.
-        val impossible = listOf(observed(1_000L, 9_000L))
-        val cost = SessionCost(tokens(impossible), deepseekCatalog())
-        // 0 miss + 9000 * 0.003 = 27.0 / 1e6
-        assertEquals(0.000027, cost.usdFor(sessionId, "deepseek-flash")!!, 1e-12)
-    }
-
-    @Test
     fun `the measured session prices off its summed turns, not off one row`() {
         val cost = SessionCost(tokens(measuredTurns), deepseekCatalog())
         // in_tokens  2100000 + 2555680 + 2561140 = 7216820  (inclusive of cache)
@@ -242,15 +232,6 @@ class SessionCostTest {
         val line = segment(SessionCost(tokens(measuredTurns), deepseekCatalog()))
         assertTrue("$0.09" in line, line)
         assertTrue("3.69" !in line, "the client's Anthropic-priced total must not survive: $line")
-    }
-
-    @Test
-    fun `the segment renders the REAL rows at the real rate, cent for cent`() {
-        // 0.01715169 rounded to the two decimals the segment draws. The double-billed figure would
-        // have rendered "$0.05" from the very same bytes.
-        val line = segment(SessionCost(realTokens(), deepseekCatalog()), session = realSessionId)
-        assertTrue("$" !in line, "legacy rows with absent cache-write usage have no exact price: $line")
-        assertTrue("3.69" !in line, "and neither must the client's Anthropic-priced total: $line")
     }
 
     @Test

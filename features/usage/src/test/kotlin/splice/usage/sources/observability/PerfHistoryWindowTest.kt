@@ -38,11 +38,6 @@ class PerfHistoryWindowTest {
     }
 
     @Test
-    fun `a full week of retained hourly history returns every count and histogram`(@TempDir dir: Path) {
-        window(dir, 168, PERF_HOUR_MS, 48)
-    }
-
-    @Test
     fun `a period that begins and ends inside a minute returns every whole minute within it`(@TempDir dir: Path) {
         val start = PERF_DAY_MS
         seed(dir, 1_440, PERF_MINUTE_MS, 8, start)

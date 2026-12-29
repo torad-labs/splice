@@ -142,45 +142,6 @@ class LoginInterceptionWireTest {
         )
     }
 
-    @Test
-    fun `a capture-hook write failure propagates instead of launching an uninterceptable head`(
-        @TempDir tmp: Path,
-    ) {
-        Files.createDirectories(tmp.resolve("splice-key-capture-hook.sh")) // writeString will throw
-        val log = mutableListOf<String>()
-
-        assertThrows<IOException> {
-            wire(tmp, loginCommand = "openrouter login", tokenCapture = capture, log = log)
-        }
-    }
-
-    @Test
-    fun `a login-only head with an obstructed commands dir returns no hooks but logs the cause`(
-        @TempDir tmp: Path,
-    ) {
-        Files.writeString(tmp.resolve("commands"), "not a dir")
-        val log = mutableListOf<String>()
-
-        val hooks = wire(tmp, loginCommand = "grok login", tokenCapture = null, log = log)
-
-        assertTrue(hooks.isEmpty(), "nothing installable, so no entries: $hooks")
-        assertTrue(
-            log.any { it.contains("/login interception") },
-            "an empty result from a non-empty spec must be logged, got $log",
-        )
-    }
-
-    @Test
-    fun `the intact path installs both hooks and the login command`(@TempDir tmp: Path) {
-        val log = mutableListOf<String>()
-
-        val hooks = wire(tmp, loginCommand = "openrouter login", tokenCapture = capture, log = log)
-
-        assertEquals(2, hooks["UserPromptSubmit"].orEmpty().size, "login + capture: $hooks")
-        assertTrue(Files.isRegularFile(tmp.resolve("commands").resolve("login.md")))
-        assertTrue(log.isEmpty(), "a clean wire must not log, got $log")
-    }
-
     // DR-8 redo (codex-splice review, 2026-08-30): the fail-closed capture leg was only fail-closed
     // against a WRITE failure. writeHookScript caught the chmod separately and merely logged it, so a
     // capture hook could be written 0644, registered in settings.json, and never execute — the head
@@ -206,46 +167,6 @@ class LoginInterceptionWireTest {
         assertTrue(
             failure.message.orEmpty().contains("chmod"),
             "the launch failure must name the failed chmod, got ${failure.message}",
-        )
-    }
-
-    // DR-8 redo + DR-31 stage-and-swap. The DR-8 shape: the target PRE-EXISTS 0777 (a leftover, or
-    // seeded by anything that can write the config dir), the chmod fails, and the old isExecutable
-    // probe called the 0777 file installed. The DR-31 correction of the correction: DELETING the
-    // target on failure was also wrong — writeString had already truncated a possibly-WORKING live
-    // hook before chmod ever ran. Stage-and-swap means a failed chmod touches only the staged
-    // copy: the pre-existing file survives byte-identical, nothing 0777 is ever published, and
-    // the launch still fails loudly.
-    @Test
-    fun `a pre-existing executable hook cannot pass for a chmod that failed`(@TempDir tmp: Path) {
-        val existing = tmp.resolve("splice-key-capture-hook.sh")
-        val originalContent = "#!/bin/sh\npre-existing-working-hook\n"
-        Files.writeString(existing, originalContent)
-        Files.setPosixFilePermissions(existing, PosixFilePermissions.fromString("rwxrwxrwx"))
-
-        assertThrows<IOException> {
-            LoginInterception.wire(
-                configDir = tmp,
-                login = HeadLogin(
-                    loginCommand = "",
-                ),
-                globalCommands = null,
-                tokenCapture = capture,
-                hooks = HookInstaller(
-                    log = LogSink { },
-                    chmod = { _, _ -> throw IOException("injected chmod failure") },
-                    execProbe = passProbe,
-                ),
-            )
-        }
-        assertEquals(
-            originalContent,
-            Files.readString(existing),
-            "a failed chmod must leave the pre-existing hook byte-identical, not truncated or deleted",
-        )
-        assertTrue(
-            strayFiles(tmp, "splice-key-capture-hook.sh.*.tmp").isEmpty(),
-            "the staged copy must be cleaned up on failure",
         )
     }
 

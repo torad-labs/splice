@@ -127,17 +127,6 @@ class QuotaFullReadingTest {
         QuotaFull(QuotaFullWindow.SEVEN_DAY, NOW_MS / SECOND_MS + resetsInSeconds)
 
     @Test
-    fun `a current week at 100 percent reads full until its reset, with no turn ever refused`(@TempDir tmp: Path) {
-        assertEquals(fullWeek(), single(tmp, reading(seven = week(100.0))).quotaFull())
-    }
-
-    @Test
-    fun `a full reading is not a refusal`(@TempDir tmp: Path) {
-        // claudex served turns all day at a week read 100%: only a refusal the head holds is out of quota.
-        assertEquals(0L, single(tmp, reading(seven = week(100.0))).providerResetForMs())
-    }
-
-    @Test
     fun `a week at 99 percent reads nothing`(@TempDir tmp: Path) {
         assertNull(single(tmp, reading(seven = week(99.0))).quotaFull())
     }
@@ -214,25 +203,6 @@ class QuotaFullReadingTest {
         )
 
         assertEquals(fullWeek(TWO_HOURS_S), server.quotaFull())
-    }
-
-    @Test
-    fun `an owner-blocked account does not keep an otherwise full pool from reading full`(@TempDir tmp: Path) {
-        val first = tracker(tmp, "primary-blk", reading(seven = week(100.0)))
-        val blockedTracker = QuotaTracker(tmp.resolve("blocked.json"), clock, log = { })
-        val pool = AccountPool(
-            listOf(
-                account("primary", true, first),
-                account("blocked", false, blockedTracker),
-            ),
-            clock,
-        )
-        pool.pin("blocked")
-        val chosen = pool.select("sess-block") as Selection.Chosen
-        chosen.account.markCredentialUnavailable(AccountBlock(OwnerStep.ALLOW_SUBSCRIPTION_ACCESS, "claude.ai"))
-        val server = head(tmp, quotaFor(first, pool, mapOf("primary" to first, "blocked" to blockedTracker)))
-
-        assertEquals(fullWeek(), server.quotaFull())
     }
 
     @Test

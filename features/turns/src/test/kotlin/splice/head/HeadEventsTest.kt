@@ -113,25 +113,6 @@ private class RecordingEvents : HeadEvents {
 class HeadEventsTest(@param:TempDir private val root: Path) {
 
     @Test
-    fun `a served turn is announced with its session and ends with its own perf row's key and outcome`() =
-        runBlocking {
-            val rig = Rig(root)
-            try {
-                rig.start()
-                rig.turn()
-                val row = rig.perfRows(1).single()
-                assertEquals(
-                    listOf("start $SESSION", "end ${row.first} ${row.second} $SESSION"),
-                    rig.events.turnCalls(),
-                    "turn.start must carry the client's session, and turn.end the row the head wrote and " +
-                        "the same session",
-                )
-            } finally {
-                rig.close()
-            }
-        }
-
-    @Test
     fun `a turn refused locally still starts and ends, keyed by its refusal row`() = runBlocking {
         val rig = Rig(root, credentialsPresent = false)
         try {

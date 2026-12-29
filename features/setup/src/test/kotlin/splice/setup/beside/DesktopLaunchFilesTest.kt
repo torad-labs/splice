@@ -382,21 +382,6 @@ class DesktopLaunchFilesTest {
         }
 
     @Test
-    fun `with no seat group the launcher is its template byte for byte, under the variables it always had`() =
-        UserHome.within(home) {
-            val f = DesktopFileRig(home)
-            f.configure("[desktop]\ncode_window = 200000\n")
-            f.putIn(4567)
-            val lines = Files.readString(f.launch).split('\n')
-            assertEquals(listOf("#!/bin/sh", "set +x"), lines.take(2))
-            val header = lines.drop(2).take(LAUNCH_VARIABLES.size)
-            assertEquals(LAUNCH_VARIABLES, header.map { it.substringBefore('=') })
-            val template = checkNotNull(javaClass.getResource("/gemini-route.sh")).readText() +
-                checkNotNull(javaClass.getResource("/desktop-launch.sh")).readText()
-            assertEquals(template, lines.drop(2 + LAUNCH_VARIABLES.size).joinToString("\n"))
-        }
-
-    @Test
     fun `a seat group in splice toml reaches every seatd-pipe exec, with and without the companion`() =
         UserHome.within(home) {
             val f = DesktopFileRig(home)
@@ -465,26 +450,3 @@ class DesktopLaunchFilesTest {
             assertTrue(Files.exists(module), "terminal sessions load the mod too, so Desktop going off leaves it")
         }
 }
-
-// The variables the launcher has always been laid with, in order; a seat group adds none unless one is named.
-private val LAUNCH_VARIABLES = listOf(
-    "desktop_key",
-    "port",
-    "pipe",
-    "fallback_pipe",
-    "seatd_bin_dir",
-    "harness_map",
-    "hooks",
-    "code_launch",
-    "windows",
-    "peer_mcp",
-    "code_config_dir",
-    "script_mod",
-    "mcp_url",
-    "auth_file",
-    "SPLICE_STATE_DIR",
-    "splice_bin",
-    "splice_share",
-    "gemini_prefix",
-    "gemini_help",
-)

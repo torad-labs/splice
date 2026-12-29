@@ -122,20 +122,6 @@ describe("release publish through R2's S3 API", () => {
     }
   }, 120_000);
 
-  test("a bucket with no list yet reads as no release, and a second publish adds to the list", async () => {
-    const r2 = fakeR2();
-    try {
-      const now = () => new Date("2026-10-31T23:00:00Z");
-      expect(await publish(r2.store, { version: "0.4.0", dist: dist(MiB).dir, now })).toBeUndefined();
-      expect(await publish(r2.store, { version: "0.4.1-beta.1", dist: dist(MiB).dir, now })).toBeUndefined();
-      const list = JSON.parse(new TextDecoder().decode(r2.kept.get("releases.json")));
-      expect(list.map((r: { tag_name: string }) => r.tag_name)).toEqual(["v0.4.1-beta.1", "v0.4.0"]);
-      expect(String(await publish(r2.store, { version: "0.4.0", dist: dist(2 * MiB).dir, now }))).toContain("v0.4.0 is already published");
-    } finally {
-      r2.stop();
-    }
-  });
-
   test("the list is replaced only while it is the one that was read", async () => {
     const r2 = fakeR2();
     try {

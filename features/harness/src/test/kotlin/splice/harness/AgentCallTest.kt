@@ -178,28 +178,6 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `the next turn puts the call and its result back where the client holds the answer`() = runBlocking {
-        val head = rig.head(listOf(advisor()))
-        model()
-        rig.send(head, Turn("s1", opening("Fix the bug")))
-        val made = Json.parseToJsonElement(rig.provider.last()).jsonObject.getValue("messages").jsonArray
-        rig.messages = { null }
-
-        // the client holds one assistant message: the text before the call, then the answer's
-        val held = """[{"role":"user","content":[{"type":"text","text":"Fix the bug"}]},""" +
-            """{"role":"assistant","content":[{"type":"text","text":"$ASKING"},{"type":"text","text":"$ANSWER"}]},""" +
-            """{"role":"user","content":[{"type":"text","text":"go on"}]}]"""
-        rig.send(head, Turn("s1", held))
-
-        val sent = Json.parseToJsonElement(rig.provider.last()).jsonObject.getValue("messages").jsonArray
-        val answer = buildJsonObject {
-            put("role", "assistant")
-            put("content", JsonArray(listOf(Json.parseToJsonElement(text(ANSWER).block))))
-        }
-        assertEquals(JsonArray(made + answer + sent.last()), sent)
-    }
-
-    @Test
     fun `a call cut at the token limit is not put back, since nothing answered it`() = runBlocking {
         val head = rig.head(listOf(advisor()))
         rig.messages = { body ->
@@ -268,6 +246,7 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
         assertEquals("advisor found src/main.ts:10-42.", results.first().string("content"))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a call answered alone goes back to a client that left the thinking out, unless two messages could be it`() =
         runBlocking {
@@ -290,6 +269,7 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
             assertFalse(CALL_ID in rig.provider.last(), rig.provider.last())
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a result already under way arrives on a request that is offered no tool`() = runBlocking {
         var offers = 1

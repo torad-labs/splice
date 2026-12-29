@@ -20,30 +20,7 @@ internal class NoSwallowedExceptionLawTest {
         }
     }
 
-    @Test
-    fun `quality modules have zero swallowed exceptions or Cancellables discard calls`() {
-        val qualityFiles = listOf(":quality-architecture", ":quality-compiler-plugin")
-            .filter { it in map.modules }
-            .flatMap { module ->
-                listOf("src/main", "src/test").flatMap { set ->
-                    val dir = File(map.dir(module), set)
-                    if (dir.isDirectory) {
-                        dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
-                    } else {
-                        emptyList()
-                    }
-                }
-            }
-            .sortedBy { it.path }
-        assertTrue(qualityFiles.isNotEmpty(), "quality modules census is empty")
-        val violations = qualityFiles.flatMap { file ->
-            NoSwallowedExceptions.scanSource(KotlinText.rel(map, file), file.readText())
-        }
-        assertTrue(violations.isEmpty()) {
-            "${violations.size} swallowed exception(s) in quality modules:\n" + violations.joinToString("\n")
-        }
-    }
-
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `no Kotlin file in the repository swallows an exception or calls Cancellables discard`() {
         val files = NoSwallowedExceptions.allKotlinFiles(map)

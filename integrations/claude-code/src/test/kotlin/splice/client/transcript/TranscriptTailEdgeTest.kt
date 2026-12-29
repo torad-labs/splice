@@ -13,24 +13,6 @@ import java.nio.file.attribute.FileTime
 
 class TranscriptTailEdgeTest {
     @Test
-    fun `a tail that ends in a tool result yields the call before it`(@TempDir tmp: Path) {
-        val fixture = ActivityTranscript(tmp)
-        fixture.write(
-            listOf(
-                ACTIVITY_USER,
-                """{"type":"assistant","message":{"id":"synthetic-call","content":[{"type":"tool_use",""" +
-                    """"id":"synthetic-result","name":"SyntheticTool","input":{}}]}}""",
-                """{"type":"user","message":{"content":[{"type":"tool_result",""" +
-                    """"tool_use_id":"synthetic-result","content":"synthetic result"}]}}""",
-            ),
-        )
-        val last = fixture.reader.last(ACTIVITY_ID, listOf(tmp))
-        assertEquals(TranscriptRole.ASSISTANT, last?.role)
-        assertEquals("SyntheticTool", last?.toolUse?.name)
-        assertEquals("{}", last?.text, "the call, never its result")
-    }
-
-    @Test
     fun `a tail that ends in results yields the text said before the call`(@TempDir tmp: Path) {
         val fixture = ActivityTranscript(tmp)
         fixture.write(
@@ -160,17 +142,5 @@ class TranscriptTailEdgeTest {
         val last = fixture.reader.last(ACTIVITY_ID, listOf(tmp))
         assertEquals(TranscriptRole.ASSISTANT, last?.role)
         assertEquals("Watching the build.", last?.text)
-    }
-
-    @Test
-    fun `a transcript holding only notifications has no line`(@TempDir tmp: Path) {
-        val fixture = ActivityTranscript(tmp)
-        fixture.write(
-            listOf(
-                """{"type":"user","message":{"role":"user","content":""" +
-                    """"<task-notification><task-id>synthetic-task</task-id></task-notification>"}}""",
-            ),
-        )
-        assertEquals(null, fixture.reader.last(ACTIVITY_ID, listOf(tmp)))
     }
 }

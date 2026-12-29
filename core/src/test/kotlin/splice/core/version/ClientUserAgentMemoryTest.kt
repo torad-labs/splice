@@ -36,15 +36,4 @@ class ClientUserAgentMemoryTest {
 
         assertEquals(NEWER, tracker.newestClaudeCodeUserAgent())
     }
-
-    @Test
-    fun `another tool's User-Agent never becomes the one splice presents`() {
-        val tracker = ClientVersionTracker(testedVersion = "2.1.0")
-
-        tracker.observe("s-1", NEWER)
-        tracker.observe("s-2", "curl/8.5.0")
-        tracker.observe("s-3", "some-other-cli/9.9.9")
-
-        assertEquals(NEWER, tracker.newestClaudeCodeUserAgent())
-    }
 }

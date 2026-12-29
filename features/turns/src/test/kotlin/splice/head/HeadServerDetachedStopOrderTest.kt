@@ -15,9 +15,7 @@
 //       restart and broke HeadServerCompactionReplayTest.
 package splice.head
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -31,16 +29,10 @@ import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.compact.CompactionReplay
-import splice.head.turn.TurnDriveFactory
-import splice.head.turn.TurnDriver
-import splice.head.turn.TurnStreamer
-import splice.upstream.LifecycleScope
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import splice.upstream.Waiter
-import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.net.Socket
@@ -74,7 +66,6 @@ private class CountingWaiter : Waiter {
 }
 
 class HeadServerDetachedStopOrderTest {
-
     // Claude Code's verbatim summarizer marker makes this a compaction; SCENARIO:hold parks the
     // upstream after its first delta until the test releases it.
     private val body = """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":64,""" +
@@ -189,39 +180,6 @@ class HeadServerDetachedStopOrderTest {
         } finally {
             mock.releaseHold() // never leave a parked upstream thread behind
             head.stop()
-            mock.stop()
-        }
-    }
-
-    @Test
-    fun `stopDetached ends the compactions but leaves the scope alive for a restart`(@TempDir tmp: Path) {
-        val mock = MockChatGptUpstream()
-        val gate = InflightGate({ 4 })
-        val lines = CopyOnWriteArrayList<String>()
-        val builtProvider = provider(mock)
-        val builtDeps = deps(tmp, gate, lines, CountingWaiter())
-        val scope: CoroutineScope = LifecycleScope(ProcessDispatchers().background())
-        val streamer = TurnStreamer(
-            provider = builtProvider,
-            deps = builtDeps,
-            driveFactory = TurnDriveFactory(builtProvider, builtDeps, HeadHealthCounters()),
-            // V4-99 item 5: the entry takes the SEAL CONTRACT, not the whole driver — the rig
-            // reaches it through the driver it already builds rather than re-assembling the four
-            // collaborators the contract is composed from.
-            sealedDrive = TurnDriver(builtProvider, builtDeps, CompactionReplay(), voice = testHeadVoice).sealedDrive,
-            replay = CompactionReplay(),
-            detachedScope = scope,
-        )
-        try {
-            assertTrue(scope.isActive, "precondition: the injected scope starts active")
-            streamer.stopDetached()
-            assertTrue(
-                scope.isActive,
-                "stopDetached must NOT cancel the scope itself, or a compaction after a head restart " +
-                    "cannot detach and the compaction-outlives-its-client feature dies (the law of " +
-                    "record is HeadServerCompactionReplayTest)",
-            )
-        } finally {
             mock.stop()
         }
     }

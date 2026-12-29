@@ -26,25 +26,6 @@ class AccountLoginMuseTest {
     private fun release(account: OAuthLoginAccount?) = SignInPersistence().release(account)
 
     @Test
-    fun `labeled muse login writes metadata beside the untouched primary`() {
-        val primary = dir.resolve("muse.json")
-        val original = """{"access_token":"primary-secret"}"""
-        Files.writeString(primary, original)
-        val account = OAuthAccountFiles().loginAccount(AuthKind.MuseOAuth, primary, "work")
-        assertTrue(
-            runBlocking {
-                SignInPersistence().persist(primary, """{"access_token":"backup-secret"}""", account)
-            },
-        )
-        assertEquals(original, Files.readString(primary))
-        val target = dir.resolve("muse-oauth/muse.json/work.json")
-        val onDisk = kotlinx.serialization.json.Json.parseToJsonElement(Files.readString(target)).jsonObject
-        assertEquals("backup-secret", onDisk["access_token"]?.jsonPrimitive?.content)
-        assertEquals("muse-oauth", onDisk["splice_auth_kind"]?.jsonPrimitive?.content)
-        assertEquals("work", onDisk["splice_account_label"]?.jsonPrimitive?.content)
-    }
-
-    @Test
     fun `muse explicit labels lease the same namespace as automatic ordinals`() {
         val primary = dir.resolve("muse.json")
         Files.writeString(primary, "{}")

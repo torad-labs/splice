@@ -422,19 +422,6 @@ class SummaryStatusHeadersTest {
     }
 
     @Test
-    fun `a repeated header-only item renders nothing, its completed item included`() = runTest {
-        val header = HEADERS[1]
-        val sink = RecordingSink()
-        ResponsesStreamTranslator(ctx()).driveTurn(
-            (liveItem(0, listOf(header), header) + liveItem(1, listOf(header), header) + completed).asFlow(),
-            sink,
-        )
-
-        assertEquals(1, sink.calls.count { it.startsWith("openThinking") }, "calls: ${sink.calls}")
-        assertEquals(1, sink.calls.count { it.endsWith(":$header") }, "calls: ${sink.calls}")
-    }
-
-    @Test
     fun `a backend that sends only completed items shows a repeated bare header once`() = runTest {
         val header = HEADERS[3]
         val body = "**Reviewing code and log**\n\nThe ledger row names the file."

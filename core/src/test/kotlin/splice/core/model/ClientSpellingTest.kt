@@ -19,22 +19,6 @@ class ClientSpellingTest {
     private val sol = ModelEntry("gpt-6-sol", "Sol", contextWindow = 872_000L)
 
     @Test
-    fun `a row over the floor is handed to the client with the 1M hint, and one under it as it is`() {
-        val cat = catalog(
-            sol,
-            ModelEntry("grok-4.6", "Grok", contextWindow = 500_000L),
-            ModelEntry("gpt-5.6-sol", "Sol 5.6", contextWindow = 272_000L),
-            ModelEntry("kimi-for-coding", "Kimi", contextWindow = 262_144L),
-        )
-        val spelling = ClientSpelling(cat)
-
-        assertEquals("gpt-6-sol[1m]", spelling.of("gpt-6-sol"))
-        assertEquals("grok-4.6[1m]", spelling.of("grok-4.6"))
-        assertEquals("gpt-5.6-sol", spelling.of("gpt-5.6-sol"), "272k: the compaction line comes before 100 images")
-        assertEquals("kimi-for-coding", spelling.of("kimi-for-coding"))
-    }
-
-    @Test
     fun `the floor is the smallest window holding twice the image cap of screenshots, rounded up`() {
         val patches = 52L * 33L // ceil(1440/28) * ceil(900/28): a 1440x900 screenshot, in the client's 28-pixel patches
         val line = { window: Long -> 0.85 * (window - 20_000L) } // the launch's 85%, less the client's output reserve

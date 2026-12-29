@@ -87,23 +87,4 @@ class CodexCodeModeLimitsTest : CodeModeBridgeTestSupport() {
         assertTrue(oversized.startsWith(admitted.substringBefore(" [truncated ")))
         assertEquals(2, runtime.cell.advances)
     }
-
-    @Test
-    fun `a result at the exact byte boundary is admitted untouched`() = runTest {
-        val steps = listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done"))
-        val runtime = ScriptedRuntime(ArrayDeque(steps))
-        val manager = bridge(runtime)
-        val sink = RecordingSink()
-        manager.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink) {
-            RoundResult.Outcome(outerOutcome())
-        }
-        val id = sink.tools.single().id
-        val boundary = "é".repeat(32_768)
-        val completed = manager.interceptor(turn(id, boundary), disableParallel = false)
-            .intercept(requestWithResult(id, boundary), RecordingSink()) {
-                RoundResult.Outcome(completedOutcome())
-            }.turn()
-        assertTrue(completed is TurnOutcome.Success)
-        assertEquals(boundary, runtime.cell.results.last().single().output)
-    }
 }

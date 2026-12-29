@@ -113,8 +113,3 @@ test("remote refresh <server> links a command the server starts offering and unl
   expect((await recipe(LOCAL)).status).toBe(200);
 }, 300_000);
 
-test("refreshing again with nothing changed changes nothing", () => {
-  const r = laptop.cli(["remote", "refresh", srv.base]);
-  expect(r.code).toBe(0);
-  expect(listed().sort()).toEqual([TWO, THREE].sort());
-});

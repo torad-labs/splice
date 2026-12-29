@@ -481,6 +481,7 @@ internal object PublicSurface {
 class PublicSurfaceLawTest {
     private val map = ProjectMap.fromSystemProperties()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the unjustified public surface is exactly the recorded baseline - V4-92`() {
         val surface = PublicSurface.unjustified(map, lawText())

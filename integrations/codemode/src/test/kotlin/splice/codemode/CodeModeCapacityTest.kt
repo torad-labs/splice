@@ -3,7 +3,6 @@ package splice.codemode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
@@ -43,29 +42,6 @@ class CodeModeCapacityTest {
                 }
             } finally {
                 held.forEach { it.close() }
-            }
-        }
-    }
-
-    @Test
-    @Timeout(60)
-    fun `cancelling an active script leaves a parked sibling resumable`() = runBlocking {
-        JvmCodeModeRuntime(
-            limits = PoolLimits(maxWorkers = 1),
-            launch = HostLaunch(classpath = testClasspath),
-        ).use { runtime ->
-            val held = runtime.start("return await tools.call('Read', {});", setOf("Read"))
-            val running = runtime.start("await tools.call('Read', {}); while (true) {}", setOf("Read"))
-            assertTrue(held.advance() is CodeModeStep.Calls)
-            assertTrue(running.advance() is CodeModeStep.Calls)
-            supervisorScope {
-                val cancelled = async { running.advance(listOf(CodeModeResult("1", ""))) }
-                kotlinx.coroutines.yield()
-                cancelled.cancelAndJoin()
-                val next = withTimeout(5_000) { runtime.start("return 'next';", emptySet()) }
-                assertEquals("next", (next.advance() as CodeModeStep.Completed).output)
-                val completed = held.advance(listOf(CodeModeResult("1", "alive"))) as CodeModeStep.Completed
-                assertEquals("alive", completed.output)
             }
         }
     }

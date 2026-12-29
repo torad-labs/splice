@@ -19,6 +19,7 @@ class ExportScrapeTest {
      * The live daemon on Dec 16, 2026 answered 503 `oversize` from 18:13 on: enough heads, models and outcomes made
      * the histograms alone pass 256 KiB, and one byte over refused the whole scrape.
      */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a busy daemon's scrape answers within the cap and says how many series it left out`() {
         val snapshot = ScrapeFixtures.busyDaemon()

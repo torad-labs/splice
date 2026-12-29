@@ -36,6 +36,7 @@ internal class ServerOpenAiStreamIdleTest {
         workers.shutdownNow()
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a first chunk that only names the role is no word, so the prefill behind it is never timed`() {
         val idle: (ServerConfig) -> ServerConfig = { it.copy(streamIdleSeconds = 30) }

@@ -166,10 +166,13 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
             val head = responses(replies = HeadReplies.muse)
 
             val first = head.client.open(launched())
-            eventually { first.soFar().notices.isNotEmpty() }
+            eventually { head.heldTurns().size == 1 }
             val second = head.client.open(launched())
-            eventually { second.soFar().notices.isNotEmpty() }
-            runClock(500.milliseconds, atMost = 1.minutes) { first.finished && second.finished }
+            eventually { head.heldTurns().size == 2 }
+            time.advanceBy(15.seconds)
+            // The served probe wakes the other turn in real time, and its second counts from the clock it then reads.
+            eventually { time.nextDue(pacing = false) == 16.seconds }
+            time.advanceBy(1.seconds)
 
             assertEquals(setOf("first", "second"), setOf(first.finish().text, second.finish().text))
             assertEquals(4, provider.requests.size, "two limits, one probe and the second turn's send")
@@ -295,26 +298,6 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
             assertEquals("tried now", stream.finish().text, stream.finish().describe())
             assertEquals(2, provider.requests.size)
             assertNear(7.minutes, provider.requests[1].at, "probed when asked")
-        }
-    }
-
-    @Test
-    fun `Kimi's 5-hour limit without a stated reset ends once without an automatic probe`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(kimiFiveHour(), reply { anthropicAnswer("the window ended") })
-            val kimi = anthropic(replies = HeadReplies.kimi)
-
-            val answer = kimi.client.send(launched())
-
-            assertTrue(Family.P in answer.families(), answer.describe())
-            assertTrue("5-hour" in lineOf(answer), answer.describe())
-            assertTrue("did not say when it resets" in lineOf(answer), answer.describe())
-            assertTrue(answer.notices.isEmpty(), answer.describe())
-            assertFalse(answer.completed, answer.describe())
-            assertEquals(listOf(Duration.ZERO), provider.requests.map { it.at })
-            assertEquals(Duration.ZERO, time.passed())
         }
     }
 

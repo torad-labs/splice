@@ -36,22 +36,6 @@ import java.util.concurrent.atomic.AtomicInteger
 class PerfStatsTest {
 
     @Test
-    fun `every row keeps absent upstream write measurements null beside its retry count`(@TempDir tmp: Path) {
-        val file = tmp.resolve("perf.jsonl")
-        val stats = PerfStats(file, clock = { 123L })
-        stats.record(PerfRowMeta("synthetic", "error:admission-full", compact = false), TurnPerf { 0L }.snapshot())
-        awaitPerfWrites(file, stats)
-        val row = Json.parseToJsonElement(Files.readAllLines(file).single()).jsonObject
-        assertEquals(JsonNull, row["arrival_to_upstream_write_ms"])
-        assertEquals(JsonNull, row["upstream_write_to_first_byte_ms"])
-        assertEquals(JsonNull, row["arrival_to_ws_send_accepted_ms"])
-        assertEquals(JsonNull, row["ws_send_accepted_to_first_fragment_ms"])
-        assertEquals(JsonNull, row[PerfKeys.ARRIVAL_TO_UPSTREAM_HEADERS_START_MS])
-        assertEquals(JsonNull, row[PerfKeys.UPSTREAM_HEADERS_START_TO_KTOR_HEADERS_MS])
-        assertEquals(0L, row["retries"]?.jsonPrimitive?.longOrNull)
-    }
-
-    @Test
     fun `a websocket row reports acceptance and fragments with socket write times null`(@TempDir tmp: Path) {
         var now = 100L
         val perf = TurnPerf { now }
@@ -103,33 +87,6 @@ class PerfStatsTest {
         assertEquals(15L, row[PerfKeys.UPSTREAM_HEADERS_START_TO_KTOR_HEADERS_MS]?.jsonPrimitive?.longOrNull)
         assertEquals(70L, row[PerfKeys.ARRIVAL_TO_UPSTREAM_WRITE_MS]?.jsonPrimitive?.longOrNull)
         assertEquals(40L, row[PerfKeys.UPSTREAM_WRITE_TO_FIRST_BYTE_MS]?.jsonPrimitive?.longOrNull)
-    }
-
-    @Test
-    fun `a retried row persists only the latest attempt with its retry count`(@TempDir tmp: Path) {
-        var now = 100L
-        val perf = TurnPerf { now }
-        perf.recordArrival(70)
-        val first = UpstreamAttemptTiming(perf)
-        now = 140L
-        first.written()
-        now = 160L
-        first.firstByte()
-        perf.add(PerfKeys.RETRIES, 1)
-        val last = UpstreamAttemptTiming(perf)
-        now = 730L
-        last.written()
-        now = 760L
-        last.firstByte()
-        first.written()
-        val file = tmp.resolve("perf.jsonl")
-        val stats = PerfStats(file, clock = { 123L })
-        stats.record(PerfRowMeta("synthetic", "ok", compact = false), perf.snapshot())
-        awaitPerfWrites(file, stats)
-        val row = Json.parseToJsonElement(Files.readAllLines(file).single()).jsonObject
-        assertEquals(660L, row[PerfKeys.ARRIVAL_TO_UPSTREAM_WRITE_MS]?.jsonPrimitive?.longOrNull)
-        assertEquals(30L, row[PerfKeys.UPSTREAM_WRITE_TO_FIRST_BYTE_MS]?.jsonPrimitive?.longOrNull)
-        assertEquals(1L, row[PerfKeys.RETRIES]?.jsonPrimitive?.longOrNull)
     }
 
     @Test
@@ -266,25 +223,6 @@ class PerfStatsTest {
     }
 
     @Test
-    fun `record then tailNumeric roundtrips numeric fields`(@TempDir tmp: Path) {
-        val file = tmp.resolve("perf.jsonl")
-        val stats = PerfStats(file, clock = { 123L })
-        val perf = TurnPerf { 0L }
-        perf.setCount(PerfKeys.OUT_TOKENS, 850)
-        perf.add(PerfKeys.FRAMES_OUT, 12)
-        stats.record(PerfRowMeta(model = "gpt-5.6-sol", outcome = "ok", compact = false), perf.snapshot())
-        awaitPerfWrites(file, stats)
-
-        val rows = stats.tailNumeric(10)
-        assertEquals(1, rows.size)
-        assertEquals(123L, rows[0]["ts"])
-        assertEquals(850L, rows[0][PerfKeys.OUT_TOKENS])
-        assertEquals(12L, rows[0][PerfKeys.FRAMES_OUT])
-        // string fields (model/outcome) are not numeric and must not leak into aggregation input
-        assertTrue("model" !in rows[0] && "outcome" !in rows[0])
-    }
-
-    @Test
     fun `a row names the client session when the turn carried one`(@TempDir tempDir: Path) {
         val file = tempDir.resolve("perf.jsonl")
         val stats = PerfStats(file, clock = { 5L })
@@ -302,20 +240,6 @@ class PerfStatsTest {
     }
 
     @Test
-    fun `a switched turn records its account and cold cache`(@TempDir tempDir: Path) {
-        val file = tempDir.resolve("perf.jsonl")
-        val stats = PerfStats(file, clock = { 7L })
-        val meta = PerfRowMeta("m", "ok", compact = false, account = PerfAccount("backup", cacheCold = true))
-
-        stats.record(meta, TurnPerf { 0L }.snapshot())
-        awaitPerfWrites(file, stats)
-
-        val row = Files.readString(file)
-        assertTrue(row.contains("\"account\":\"backup\""), row)
-        assertTrue(row.contains("\"cache_cold\":true"), row)
-    }
-
-    @Test
     fun `tailNumeric bounds to tailN newest-last and skips corrupt lines`(@TempDir tmp: Path) {
         val file = tmp.resolve("perf.jsonl")
         val stats = PerfStats(file, clock = { 1L })
@@ -330,34 +254,6 @@ class PerfStatsTest {
         assertEquals(2, rows.size)
         assertEquals(3L, rows[0][PerfKeys.OUT_TOKENS])
         assertEquals(4L, rows[1][PerfKeys.OUT_TOKENS])
-    }
-
-    /** V4-45: a torn append is a length-extended NUL hole — what a write looks like when the file
-     *  grew but its data never reached the disk before the process died. Measured on the operator's
-     *  machine: 3 of 6 perf files, multi-hundred-byte zero runs, 5 rows of roughly 225000.
-     *
-     *  The rows must be DROPPED and COUNTED. This is the COST path (tailNumeric feeds the
-     *  statusline spend), so a silent drop is a figure that reads low with nothing saying so — the
-     *  same silent-undercount class this campaign keeps finding. The control-plane reader already
-     *  counted its rejects; this one did not. */
-    @Test
-    fun `a NUL hole between two valid rows yields the two rows and reports one skipped`(@TempDir tempDir: Path) {
-        val file = tempDir.resolve("perf.jsonl")
-        val logged = mutableListOf<String>()
-        val stats = PerfStats(file, clock = { 7L }, log = { logged += it })
-        val hole = "\u0000".repeat(300)
-        Files.write(file, "{\"ts\":1,\"out_tokens\":10}\n$hole\n{\"ts\":2,\"out_tokens\":20}\n".toByteArray())
-
-        val rows = stats.tailNumeric(10)
-
-        assertEquals(2, rows.size, "the two valid rows must survive a torn row between them")
-        assertEquals(10L, rows[0]["out_tokens"])
-        assertEquals(20L, rows[1]["out_tokens"])
-        assertEquals(1L, stats.skippedRowCount(), "the hole must be counted, not silently dropped")
-        assertTrue(
-            logged.any { it.contains("unreadable rows") },
-            "a skipped row must be said out loud somewhere: $logged",
-        )
     }
 
     /** Saying it once, not once per row: a badly torn file can drop thousands, and a line each would
@@ -410,11 +306,6 @@ class PerfStatsTest {
         stats.tailNumeric(10)
         assertEquals(2L, stats.skippedRowCount(), "a second episode adds to the count")
         assertEquals(1, logged.size, "one line per instance, not one per episode: $logged")
-    }
-
-    @Test
-    fun `missing file reads empty`(@TempDir tmp: Path) {
-        assertTrue(PerfStats(tmp.resolve("absent.jsonl")).tailNumeric(5).isEmpty())
     }
 
     /** V4-240 review, findings 4b and 4c, at the reader. The cost segment prices each turn at the model

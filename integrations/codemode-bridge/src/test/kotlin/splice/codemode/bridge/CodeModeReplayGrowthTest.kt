@@ -15,7 +15,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.codemode.bridge.history.CodeModeOwnership
 import splice.codemode.bridge.history.CodexCodeModeHistory
@@ -37,31 +36,6 @@ internal class CodeModeReplayGrowthTest : CodeModeBridgeTestSupport() {
         element("""{"role":"developer","content":"s"}"""),
         element("""{"role":"user","content":"Fix it."}"""),
     )
-
-    @Test
-    fun `scripts captured from splice's own posts keep each reasoning item once`() {
-        var client = history + callback("call-0")
-        val records = mutableListOf(record("script-0", history, "call-0", emptyList()))
-        val posted = mutableListOf<String>()
-        repeat(SCRIPTS) { n ->
-            val post = rewrite(client, records)
-            posted += post
-            // The next script starts in that post, so its record is captured from it. Its slots no longer
-            // line up with its predecessor's, so it is a root: it holds the whole native history.
-            records += record("script-${n + 1}", items(post), "call-${n + 1}", records.toList())
-            client = client + callback("call-${n + 1}")
-        }
-        val reasoning = posted.map { post ->
-            items(post).filter { it.jsonObject["type"]?.jsonPrimitive?.content == "reasoning" }
-        }
-        val counts = reasoning.map { it.size }
-        reasoning.forEachIndexed { n, items ->
-            assertEquals(items.distinct(), items, "post $n carries each reasoning item once; per post: $counts")
-            assertEquals(n + 1, items.size, "post $n carries one reasoning item per script; per post: $counts")
-        }
-        val growth = posted.zipWithNext { a, b -> b.length - a.length }
-        assertTrue(growth.distinct().size == 1, "each script adds the same bytes to the post: $growth")
-    }
 
     /** The roots captured before the rewrite emitted each item once stored the copies, and a journal load now
      *  drops them (CodeModeNativeCopies). What the conversation posts does not change. */

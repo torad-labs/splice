@@ -40,6 +40,7 @@ internal class ServerP3AuthDistAuditTest {
         rig.close()
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `forward_auth admits admins and allowlisted users via key or cookie and refuses others`() = runBlocking {
         val config = rig.config.copy(
@@ -73,6 +74,7 @@ internal class ServerP3AuthDistAuditTest {
         assertEquals("dev@eng.example", okDomain.headers().firstValue("X-Splice-Person").orElse(""))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a plaintext mirror cannot provide the executable installer`() = runBlocking {
         val config = rig.config.copy(client = ServerClient(downloadUrl = "http://mirror.example/splice"))
@@ -82,6 +84,7 @@ internal class ServerP3AuthDistAuditTest {
         assertTrue(response.body().contains("HTTPS client download_url"))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `client distribution advertises download_url in profile and serves one-command install script`() = runBlocking {
         val config = rig.config.copy(

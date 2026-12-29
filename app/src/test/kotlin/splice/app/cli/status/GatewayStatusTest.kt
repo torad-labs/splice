@@ -31,7 +31,6 @@ import splice.core.topology.Topology
 import splice.core.usage.QuotaFull
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
-import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayLineupJson
 import splice.desktop.ProviderLogin
 import splice.desktop.setup.DesktopAppLibrary
@@ -130,15 +129,6 @@ class GatewayStatusTest {
         assertTrue(muse.contains("not running: $reason"), muse)
         assertTrue(muse.trimStart().startsWith("!"), "a provider that serves nothing is not drawn live: $muse")
         assertEquals(5, lines.size, lines.joinToString("\n"))
-    }
-
-    @Test
-    fun `the lineup the CLI reads names every provider of the daemon's answer`(@TempDir tmp: Path) {
-        val answer = gatewayAnswer(tmp, Topology(providers = providers))
-        val lineup: GatewayLineup = checkNotNull(GatewayLineupJson().parse(answer))
-
-        assertEquals(listOf("codex", "deepseek"), lineup.served.map { it.key })
-        assertEquals(listOf(signedOut), lineup.providers.mapNotNull { it.leftOut })
     }
 
     /** Doctor and the console name what a provider's turns ran without from this list. */

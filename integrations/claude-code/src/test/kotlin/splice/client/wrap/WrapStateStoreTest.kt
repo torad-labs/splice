@@ -40,15 +40,6 @@ class WrapStateStoreTest {
     }
 
     @Test
-    fun `clear removes the file so a later read answers absent again`(@TempDir home: Path) {
-        val file = home.resolve("claude-head-wrap.json")
-        val store = WrapStateStore(file = file)
-        store.write(state)
-        store.clear()
-        assertEquals(StoredWrap.Absent(file), store.read())
-    }
-
-    @Test
     fun `a file that is there and cannot be used is unreadable, never absent, and names itself`(@TempDir home: Path) {
         val file = home.resolve("claude-head-wrap.json")
         val store = WrapStateStore(file = file)

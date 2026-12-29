@@ -42,6 +42,7 @@ class DesktopLaunchTest(@param:TempDir private val tmp: Path) {
 
     private fun nothing() = ByteArrayInputStream(ByteArray(0))
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `Gemini Code starts the native seatd translator without the gateway key`() {
         val bin = Files.createDirectories(tmp.resolve("home/.local/bin"))

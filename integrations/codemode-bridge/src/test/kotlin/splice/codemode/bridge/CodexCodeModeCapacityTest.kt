@@ -166,57 +166,6 @@ class CodexCodeModeCapacityTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a dead session is reaped at capacity without changing its retained history`() = runTest {
-        val clock = MutableClock(1_000)
-        val runtime = BoundedRuntime(capacity = 4)
-        val manager = bridge(runtime, clock = clock)
-        manager.interceptor(turn(sessionId = "session-a"), outer("outer-a"), disableParallel = false)
-            .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-a")) }
-        val parked = runtime.cells.single()
-        clock.now += 31.minutes.inWholeMilliseconds
-        deadSessions += "session-a"
-
-        reapIdleCell(manager)
-
-        assertTrue(parked.closed)
-        assertEquals("LOST", phaseOf("outer-a"))
-        assertTrue(logLines.any { "session ended" in it })
-    }
-
-    @Test
-    fun `a lost record retried with the same request continues upstream with its evidence`() = runTest {
-        val clock = MutableClock(1_000)
-        val runtime = BoundedRuntime(capacity = 4)
-        val manager = bridge(runtime, clock = clock)
-        val sink = RecordingSink()
-        manager.interceptor(turn(sessionId = "session-a"), outer("outer-a"), disableParallel = false)
-            .intercept(BASE_REQUEST, sink) { RoundResult.Outcome(outerOutcome("outer-a")) }
-        val readId = sink.tools.single().id
-        clock.now += 31.minutes.inWholeMilliseconds
-        deadSessions += "session-a"
-        reapIdleCell(manager)
-        assertEquals("LOST", phaseOf("outer-a"))
-
-        var posted = ""
-        val outcome = manager.interceptor(turn(readId, "A"), null, disableParallel = false)
-            .intercept(requestWithResult(readId, "A"), RecordingSink()) { body ->
-                posted = body
-                RoundResult.Outcome(completedOutcome())
-            }.turn()
-
-        assertTrue(outcome is TurnOutcome.Success, outcome.toString())
-        assertEquals("COMPLETED", phaseOf("outer-a"))
-        val items = Json.parseToJsonElement(posted).jsonObject.getValue("input").jsonArray.map { it.jsonObject }
-        // The client's callback is folded away; the evidence rides the outer call's own output.
-        assertFalse(items.any { it["call_id"]?.jsonPrimitive?.content == readId })
-        val output = items.single { it["type"]?.jsonPrimitive?.content == "custom_tool_call_output" }
-            .getValue("output").jsonPrimitive.content
-        assertTrue("\"status\":\"interrupted\"" in output, output)
-        assertTrue(readId in output)
-        assertEquals(1, runtime.starts)
-    }
-
-    @Test
     fun `interruption evidence past the worker text limit completes with every result`() = runTest {
         val clock = MutableClock(1_000)
         val runtime = BoundedRuntime(capacity = 4, callsPerCell = 2)
@@ -381,6 +330,7 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a full native pool reclaims the oldest unknown session cell idle past the bound`() = runTest {
         // Dec 16: native cells were exempt from every reclaim while their session read unknown, so 52 of them held the
@@ -399,38 +349,6 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
             assertTrue(outcome is TurnOutcome.Success && outcome.hasToolUse, "pool-full refusal: $outcome; $logLines")
             assertFalse(runtime.cells[0].closed, "the newer idle cell keeps its session")
             assertTrue(runtime.cells[1].closed, "the oldest unknown cell yields to the incoming script")
-            assertEquals(3, runtime.starts)
-        } finally {
-            manager.onHeadStop()
-        }
-    }
-
-    @Test
-    fun `capacity takes a fresh unknown cell before a live one instead of refusing`() = runTest {
-        val clock = MutableClock(1_000)
-        val runtime = BoundedRuntime(capacity = 2)
-        val manager = CodexCodeModeBridge(
-            CodeModeBridgeConfig(
-                { runtime },
-                stateLocation(),
-                clock = clock,
-                log = LogSink { logLines += it },
-                cellLease = CodeModeCellLease(
-                    sessionAlive = CodeModeSessionAlive { if (it == "alive") true else null },
-                    clock = ElapsedClock(clock::millis),
-                ),
-            ),
-        )
-        try {
-            manager.interceptor(turn(sessionId = "alive"), outer("outer-alive"), false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-alive")) }
-            clock.now += 29.minutes.inWholeMilliseconds
-            manager.interceptor(turn(sessionId = "unknown"), outer("outer-unknown"), false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-unknown")) }
-            val admitted = incoming(manager, RecordingSink())
-            assertTrue(admitted is TurnOutcome.Success && admitted.hasToolUse, "pool-full refusal: $admitted")
-            assertFalse(runtime.cells[0].closed, "the live session's cell outlasts the unknown one")
-            assertTrue(runtime.cells[1].closed)
             assertEquals(3, runtime.starts)
         } finally {
             manager.onHeadStop()

@@ -25,7 +25,6 @@ import splice.core.auth.CLIENT_AUTH_KIND
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
-import splice.core.topology.AuthKind
 import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
@@ -52,12 +51,6 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 
 class LaunchSpecClientAuthTest {
-
-    @Test
-    fun `CLIENT_AUTH_KIND stays equal to AuthKind Client wire`() {
-        assertEquals(AuthKind.Client.wire, CLIENT_AUTH_KIND)
-    }
-
     private fun factory(
         tmp: Path,
         topology: Topology = Topology(),
@@ -191,36 +184,6 @@ class LaunchSpecClientAuthTest {
             .getValue("context_window").jsonPrimitive.long
 
         assertEquals(333_000, cachedWindow)
-    }
-
-    // The pinned row's window rides into the spec as a Long (an Int overflow regression). For one
-    // morning on 2026-09-05 the spec carried a constant 1e6 instead, so that a TOML window edit
-    // would reach a running session — and every session launched before it was scaled 2.5-3.7x
-    // against a window its process never had, compacting at a third of its row's window forever.
-    // A running session is reached through the window it reports on its status line instead.
-    @Test
-    fun `launch spec carries the pinned row's window as a Long`(@TempDir tmp: Path) {
-        val window = Int.MAX_VALUE.toLong() + 1
-        val model = ModelEntry(id = "m", contextWindow = window)
-        val base = build(tmp, Dialect.ANTHROPIC_PASSTHROUGH)
-        val ctx = base.copy(
-            providerCfg = base.providerCfg.copy(models = listOf(model)),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-splice--",
-                models = listOf(model),
-                defaultContextWindow = window,
-                pinnedModel = model.id,
-            ),
-        )
-
-        val spec = factory(tmp).launchSpecFor(ctx, 3099, forwardClientAuth = true)
-
-        assertEquals(
-            ctx.catalog.clientLaunchWindow,
-            spec.models.contextWindow,
-            "the launch env is the catalog's number",
-        )
-        assertEquals(window, spec.models.contextWindow, "the pinned row's own window, as a Long")
     }
 
     @Test

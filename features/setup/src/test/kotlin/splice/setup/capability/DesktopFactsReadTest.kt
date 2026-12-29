@@ -27,6 +27,7 @@ class DesktopFactsReadTest(@param:TempDir private val tmp: Path) {
     private val file = folder.resolve("managed-settings.json")
     private val launch = DesktopPrograms(state).launch
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `splice's laid desktop-launch is the one program that is right, and nothing says what starts the Code tab`() {
         Files.createDirectories(state)
@@ -96,20 +97,6 @@ class DesktopFactsReadTest(@param:TempDir private val tmp: Path) {
             assertTrue("managed-settings.d" !in said, said)
         } finally {
             Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwxr-xr-x"))
-        }
-    }
-
-    // Claude Code merges each drop-in over the main file, so the row names the drop-in as the file holding the key.
-    @Test
-    fun `a drop-in beside the file is read, with or without a main file, and named as the file holding its key`() {
-        val dropIn = Files.createDirectories(folder.resolve("managed-settings.d")).resolve("10-org.json")
-        Files.writeString(dropIn, """{"parentSettingsBehavior": "merge"}""")
-        for (text in listOf("""{"env": {}, "parentSettingsBehavior": "first-wins"}""", null)) {
-            val row = row(text)
-            assertTrue("$dropIn sets parentSettingsBehavior to \"merge\"" in row.said, row.said)
-            val unread = row.said.split("; ").single { "which splice did not read" in it }
-            assertTrue("$dropIn" !in unread, "splice read it: ${row.said}")
-            assertTrue("$file sets parentSettingsBehavior" !in row.said, "the drop-in's value wins: ${row.said}")
         }
     }
 

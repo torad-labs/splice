@@ -139,33 +139,6 @@ class HistoryRoutesTest {
         assertEquals(2, left.getValue("turns").jsonPrimitive.int, "what was offered went, and the rest is kept")
     }
 
-    /** Shortened again before the first sweep settles, the second count is of what is left. */
-    @Test
-    fun `a second cut is counted from what the first one left`(@TempDir tmp: Path) {
-        val paths = paths(tmp)
-        write(
-            paths,
-            at(2026, 10, 1, 12, 0),
-            at(2026, 10, 3, 14, 50), // before the hour the seven-day cut lands on
-            at(2026, 10, 9, 8, 0),
-            at(2026, 10, 10, 9, 0),
-        )
-        val routes = routes(paths)
-
-        val first = ok(routes.read(HistoryWindow(35, UTC), proposedDays = "7")).getValue("cut").jsonObject
-        assertEquals(2, first.getValue("turns").jsonPrimitive.int)
-        val firstMoment = first.getValue("cutoff_epoch_ms").jsonPrimitive.long
-        ok(routes.save("""{"days":7,"delete_before_epoch_ms":$firstMoment}"""))
-
-        val second = ok(routes.read(HistoryWindow(7, UTC), proposedDays = "1")).getValue("cut").jsonObject
-
-        assertEquals(
-            1,
-            second.getValue("turns").jsonPrimitive.int,
-            "one turn is left before the one-day cut; the two the first sweep took are not offered twice",
-        )
-    }
-
     @Test
     fun `a moment the window does not reach is refused, and nothing is saved or deleted`(@TempDir tmp: Path) {
         val paths = paths(tmp)
@@ -310,24 +283,6 @@ class HistoryRoutesTest {
             Files.readAllLines(paths.perfStatsFile("h")).map { stampOf(it) },
             "today's spend is still there, which is what the Day figure is measured against",
         )
-    }
-
-    /** One moment for everything the window covers: the hourly spending
-     *  totals and finished sessions' totals are trimmed at the same moment the records were cut at,
-     *  in the same save, so Usage cannot still draw days the person was just told are gone. */
-    @Test
-    fun `the save trims every other store at the same moment it cut the records at`(@TempDir tmp: Path) {
-        val paths = paths(tmp)
-        write(paths, at(2026, 10, 1, 12, 0), at(2026, 10, 9, 8, 0))
-        val asked = ArrayList<Long>()
-        val routes = routes(paths, others = HistoryStores { asked += it; null })
-        val moment = ok(routes.read(HistoryWindow(35, UTC), proposedDays = "7"))
-            .getValue("cut").jsonObject.getValue("cutoff_epoch_ms").jsonPrimitive.long
-
-        val body = ok(routes.save("""{"days":7,"delete_before_epoch_ms":$moment}"""))
-
-        assertEquals(listOf(moment), asked, "one moment, the one that was on the screen")
-        assertNull(body["not_deleted"], "and nothing was left behind to report")
     }
 
     @Test

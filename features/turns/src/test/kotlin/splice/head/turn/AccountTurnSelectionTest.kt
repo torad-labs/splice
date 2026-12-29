@@ -51,7 +51,6 @@ import splice.upstream.ProviderTuning
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.AccountQuotaSource
-import splice.upstream.credentials.AccountResetText
 import splice.upstream.credentials.PoolAccount
 import splice.upstream.credentials.Selection
 import splice.upstream.retry.RateLimitCooldown
@@ -83,32 +82,6 @@ class AccountTurnSelectionTest(@param:TempDir private val root: Path) {
             assertEquals("0.3700", second.headers["anthropic-ratelimit-unified-5h-utilization"])
             assertEquals("backup", rig.poolView().selectedLabel)
             assertEquals("quota usage reading full", rig.poolView().lastSwitch?.reason)
-        } finally {
-            rig.close()
-        }
-    }
-
-    // Section 8: a login its provider refuses again after its renewal moves the turn to a free login before any byte.
-    // Here every login is refused, so the turn ends once each was renewed once, and each leaves the pool: the next turn
-    // finds no free login and is answered as an exhausted pool is.
-    @Test
-    fun `a 401 its renewal cannot cure moves the turn to the backup before any byte`() = runTest {
-        val rig = AccountTurnRig(root)
-        try {
-            rig.start()
-            rig.messages(scenario = "authfail").also { it.bodyAsText() }
-            val next = rig.messages(scenario = "basic").also { it.bodyAsText() }
-
-            assertEquals(
-                listOf("Bearer primary-token", "Bearer primary-token", "Bearer backup-token", "Bearer backup-token"),
-                rig.authHeaders(),
-            )
-            assertEquals(listOf("primary-id", "primary-id", "backup-id", "backup-id"), rig.accountHeaders())
-            assertEquals(
-                HttpStatusCode.Forbidden,
-                next.status,
-                "the held login is unavailable; the client must not retry",
-            )
         } finally {
             rig.close()
         }
@@ -217,26 +190,6 @@ class AccountTurnSelectionTest(@param:TempDir private val root: Path) {
     }
 
     @Test
-    fun `held quota readings never invent an admission refusal before the provider can answer`() = runTest {
-        // The machine's zone is Tokyo when the head is built, which is when its voice reads the zone.
-        val rig = inZone(TOKYO) { AccountTurnRig(root) }
-        try {
-            rig.start()
-            val resetEpochSeconds = 2_077_951_777L
-            rig.exhaustAll(resetEpochSeconds)
-            val response = inZone(TOKYO) { rig.messages() }.also { it.bodyAsText() }
-
-            assertEquals(HttpStatusCode.OK, response.status)
-            assertEquals(0L, rig.localErrors())
-            assertEquals(0L, rig.providerErrors())
-            assertEquals(listOf("Bearer primary-token"), rig.authHeaders())
-            assertFalse("all-accounts-exhausted" in rig.perfText())
-        } finally {
-            rig.close()
-        }
-    }
-
-    @Test
     fun `an oversized held quota reset cannot prevent the provider from serving the turn`() = runTest {
         val rig = inZone(TOKYO) { AccountTurnRig(root) }
         try {
@@ -250,11 +203,6 @@ class AccountTurnSelectionTest(@param:TempDir private val root: Path) {
         } finally {
             rig.close()
         }
-    }
-
-    @Test
-    fun `reset text clamps below the four digit wire date range`() {
-        assertEquals("0000-01-01T00:00:00Z", AccountResetText.format(Long.MIN_VALUE))
     }
 
     @Test

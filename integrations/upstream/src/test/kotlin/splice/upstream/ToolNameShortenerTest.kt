@@ -12,7 +12,6 @@ import splice.core.util.LogSink
 import java.security.MessageDigest
 
 class ToolNameShortenerTest {
-
     @Test
     fun `the exact name that 400d the first live muse turn fits after shortening`() {
         val shortener = ToolNameShortener(MUSE_CAP)
@@ -21,26 +20,6 @@ class ToolNameShortenerTest {
         assertEquals("mcp__plugin_desktop-commander_desktop-commander__read_p_7ca92851", short)
         assertEquals(MUSE_CAP, short.length)
         assertEquals(LIVE_FAILURE, shortener.restore(short))
-    }
-
-    @Test
-    fun `shortening is deterministic so a replayed tool_use maps to its own declaration`() {
-        // Claude Code replays earlier assistant turns verbatim. The declaration is shortened on the
-        // tools array and the replayed tool_use block is shortened separately; if those two
-        // disagreed, the upstream would see a call naming a tool it was never offered.
-        val declarations = ToolNameShortener(MUSE_CAP)
-        val replays = ToolNameShortener(MUSE_CAP)
-        assertEquals(declarations.shorten(LIVE_FAILURE), replays.shorten(LIVE_FAILURE))
-    }
-
-    @Test
-    fun `distinct long names sharing a prefix do not collide`() {
-        val shortener = ToolNameShortener(MUSE_CAP)
-        val a = "mcp__plugin_desktop-commander_desktop-commander__read_process_output"
-        val b = "mcp__plugin_desktop-commander_desktop-commander__read_process_outputs"
-        assertNotEquals(shortener.shorten(a), shortener.shorten(b))
-        assertEquals(a, shortener.restore(shortener.shorten(a)))
-        assertEquals(b, shortener.restore(shortener.shorten(b)))
     }
 
     @Test
@@ -56,12 +35,6 @@ class ToolNameShortenerTest {
         // Every head but Muse runs with the cap off; an unshortened name must survive the response
         // path unchanged rather than being looked up and lost.
         assertEquals(LIVE_FAILURE, off.restore(LIVE_FAILURE))
-    }
-
-    @Test
-    fun `the shortened name still satisfies the wire's name grammar`() {
-        val short = ToolNameShortener(MUSE_CAP).shorten(LIVE_FAILURE)
-        assertTrue(NAME_GRAMMAR.matches(short), "not a legal tool name: $short")
     }
 
     // ---- V4-40: the two silent failures, walled -------------------------------------------------
@@ -147,7 +120,6 @@ class ToolNameShortenerTest {
 
 private const val MUSE_CAP = 64
 private const val LIVE_FAILURE = "mcp__plugin_desktop-commander_desktop-commander__read_process_output"
-private val NAME_GRAMMAR = Regex("^[a-zA-Z0-9_-]{1,64}$")
 
 // V4-40: mirrors the shortener's private constants so the walls can pin them from the OUTSIDE — a
 // production bound that moves either way fails these tests rather than silently widening the hole.

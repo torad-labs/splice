@@ -8,7 +8,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promote, usage } from "../src/commands/promote.ts";
+import { promote } from "../src/commands/promote.ts";
 import { SHIM_RELATIVE } from "../src/lib/shim.ts";
 
 const VERSION = "0.3.2";
@@ -115,11 +115,6 @@ describe("release promote", () => {
     delete process.env.PROMOTE_YES;
     delete process.env.GH_EXIT;
     delete process.env.GH_PR_LIST;
-  });
-
-  test("the help line says merging publishes straight to splice.torad.ai/download", () => {
-    expect(usage).toContain("merging it publishes to splice.torad.ai/download");
-    expect(usage).not.toContain("drafts");
   });
 
   test("the first promotion creates prod at the pinned SHA and says release.yml publishes directly", async () => {

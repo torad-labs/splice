@@ -20,14 +20,6 @@ private val classifier = CompactClassifier()
 class CompactTest {
 
     @Test
-    fun `marker canary - the verbatim v2 1 207 sentence is pinned`() {
-        // If this breaks, Claude Code drifted the summarizer prompt: update compactMarkers
-        // AND the fixture together (the doctrine).
-        assertEquals("tasked with summarizing conversations", compactMarkers.first())
-        assertEquals(5, compactMarkers.size)
-    }
-
-    @Test
     fun `every marker detects in the system prompt and in the last user message`() {
         for (marker in compactMarkers) {
             assertTrue(

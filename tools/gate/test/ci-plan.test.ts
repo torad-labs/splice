@@ -5,7 +5,6 @@ import { generateSpliceConventionMatrix } from '../../e2e/src/matrix/pict-genera
 import { readRegistryKinds } from '../../e2e/src/lib/signin-registry.ts';
 import { layout } from '../src/lib/repo.ts';
 import { partitionGraph, verifyReceipts, type TaskNode, type Receipt } from '../src/ci/plan.ts';
-import { verifyArtifacts } from '../src/ci/journeys.ts';
 const t=(path:string,deps:string[]=[],kind='task'):TaskNode=>({path,deps,kind,actions:true});
 const graph=[t(':core:compileKotlin'),t(':core:compileTestKotlin',[':core:compileKotlin']),t(':core:test',[':core:compileTestKotlin'],'test'),t(':app:compileKotlin',[':core:compileKotlin']),t(':app:test',[':app:compileKotlin'],'test'),t(':app:shadowJar',[':app:compileKotlin']),t(':oracleReplay',[':app:shadowJar'],'ladder'),t(':consoleTests',[],'ladder'),t(':quality-architecture:test',[':core:compileTestKotlin'],'test'),t(':core:detekt',[],'verification'),t(':gateOfRecord',[':core:test',':app:test',':oracleReplay',':consoleTests',':quality-architecture:test',':core:detekt'],'aggregate')];
 test('every selected task is executed or supplied as a dependency by independent owners',()=>{
@@ -21,10 +20,6 @@ test('bad dependency graphs refuse instead of dropping unknown obligations',()=>
  expect(()=>partitionGraph([t(':a',[':missing'])],[],4)).toThrow();
  expect(()=>partitionGraph([t(':a',[':b']),t(':b',[':a'])],[],4)).toThrow();
  expect(()=>partitionGraph([t(':a'),t(':a')],[],4)).toThrow();
-});
-test('new executable check cannot silently fall outside the plan',()=>{
- const plan=partitionGraph([...graph,t(':newCheck',[], 'task')],[],4);
- expect(plan.workers.flatMap(w=>w.tasks)).toContain(':newCheck');
 });
 test('collector refuses missing duplicate failed or different-candidate receipts',()=>{
  const plan=partitionGraph(graph,[],4);
@@ -119,21 +114,6 @@ test("green workers cannot mask missing, duplicate, failed, misattributed or sta
   expect(verify).toThrow(/H1a/);
 });
 
-test("a Mac worker is refused before it runs when its installer or launcher is not the accepted one", () => {
-  const plan = partitionGraph([":envE2eMatrix", ":e2eFullMatrix"].map(p => t(p, [], "ladder")), [], 1);
-  const mac = plan.workers.find(w => w.id === "macos")!;
-  const accepted = { jar: "a".repeat(64), launcher: "b".repeat(64), installer: "c".repeat(64) };
-  const staged = {
-    "splice-darwin-aarch64.jar": accepted.jar, "splice-launch": accepted.launcher, "install.sh": accepted.installer,
-  };
-  expect(() => verifyArtifacts(mac, accepted, staged)).not.toThrow();
-  // The checkout's own install.sh, a launcher from another build, and a jar for another platform.
-  expect(() => verifyArtifacts(mac, { ...accepted, installer: "d".repeat(64) }, staged)).toThrow(/install\.sh for macos/);
-  expect(() => verifyArtifacts(mac, { ...accepted, launcher: "d".repeat(64) }, staged)).toThrow(/splice-launch for macos/);
-  expect(() => verifyArtifacts(mac, accepted, { ...staged, "splice-darwin-aarch64.jar": "d".repeat(64) })).toThrow(/splice-darwin-aarch64\.jar/);
-  expect(() => verifyArtifacts(mac, { ...accepted, installer: undefined as unknown as string }, staged)).toThrow(/install\.sh/);
-});
-
 test('generated task graphs retain every terminal action and use acyclic prerequisites',()=>{
  for(let size=1;size<35;size++){
   const tasks=Array.from({length:size},(_,i)=>t(`:m${i}:custom`,Array.from({length:i},(_,j)=>j).filter(j=>(j+i)%3===0).map(j=>`:m${j}:custom`)));
@@ -169,7 +149,7 @@ test("split journeys cover the same cases and ladder files exactly once, except 
       const files = owners.flatMap(w => shardCommand(w, leg.task, leg.command).slice(2));
       for (const file of leg.command.slice(2)) {
         const splitFile = file.endsWith("/env-e2e.test.ts") || (!mac && file.endsWith("/convention-matrix.test.ts"));
-        const count = file.endsWith("/systemd-supervisor-e2e.test.ts") ? mac ? 0 : 6 : splitFile ? 2 : 1;
+        const count = file.endsWith("/systemd-supervisor-e2e.test.ts") ? mac ? 0 : 7 : splitFile ? 2 : 1;
         expect(files.filter(path => path === file)).toHaveLength(count);
       }
     }

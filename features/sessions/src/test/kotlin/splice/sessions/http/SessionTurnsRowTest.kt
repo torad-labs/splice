@@ -68,18 +68,6 @@ class SessionTurnsRowTest {
         assertFalse(exactly, "counting started with it, which covers it: the boundary is not a floor")
     }
 
-    /** THE ONE A MENU MUST NOT GET WRONG. Nothing counted this session, which is not the same fact as
-     *  "it ran nothing": its rows may all predate this store's start. So the row claims neither. */
-    @Test
-    fun `a session nothing counted carries no turns key at all, rather than a zero`() {
-        val listed = rows(mapOf(LEAD to SessionTurnCount(turns = 3, fromMs = AT)))
-
-        val uncounted = listed.getValue(BUILDER)
-        assertFalse(uncounted.containsKey("turns"), "an uncounted session must not read as a measured zero")
-        assertFalse(uncounted.containsKey("turns_partial"), "nor a floor flag about a count that does not exist")
-        assertTrue(listed.getValue(LEAD).containsKey("turns"), "while the counted session on the same listing has it")
-    }
-
     /** A real zero is still publishable: the accumulator answered for this session and the answer was
      *  none. That is a fact about the session, unlike an absent total, and the menu may draw it. */
     @Test

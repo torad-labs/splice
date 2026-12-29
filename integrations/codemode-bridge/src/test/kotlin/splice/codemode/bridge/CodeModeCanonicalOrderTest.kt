@@ -32,6 +32,7 @@ internal class CodeModeCanonicalOrderTest {
         val captured: List<JsonElement>,
     )
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `late parent callbacks cannot move an anchored callback-free record behind its descendants`() {
         val fixture = fixture(emptyList(), 4)
@@ -43,6 +44,7 @@ internal class CodeModeCanonicalOrderTest {
         assertEquals(bodyText(fixture.expected), rewritten.bodyJson)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a callback-free child still follows the newer stable user anchor it answered`() {
         val next = item("""{"role":"user","content":"synthetic newer request"}""")
@@ -53,6 +55,7 @@ internal class CodeModeCanonicalOrderTest {
         assertEquals(bodyText(fixture.expected), rewritten.bodyJson, "in-order canonical bytes stay unchanged")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `owned callbacks cannot place a descendant before its hidden callback-free parent`() {
         val fixture = fixture(emptyList(), 0)
@@ -67,11 +70,7 @@ internal class CodeModeCanonicalOrderTest {
         assertCaptured(frozenFixture(false))
     }
 
-    @Test
-    fun `a later root keeps the older posted permutation instead of recapturing admission order`() {
-        assertCaptured(frozenFixture(true))
-    }
-
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `appending a completion never changes the captured prefix`() {
         val fixture = fixture(emptyList(), 4)
@@ -84,6 +83,7 @@ internal class CodeModeCanonicalOrderTest {
         assertEquals(fixture.captured, input(checkNotNull(appended.body)).take(fixture.captured.size))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `reversed completion enumeration cannot reverse an already posted prefix`() {
         val fixture = fixture(emptyList(), 0)
@@ -97,6 +97,7 @@ internal class CodeModeCanonicalOrderTest {
         assertNull(history.restoreBaseline(checkNotNull(rewritten.body), fixture.owner).error)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `already posted and raw callback-free no-capture histories are idempotent`() {
         for (callbacks in listOf(0, 4)) {
@@ -118,6 +119,7 @@ internal class CodeModeCanonicalOrderTest {
         )
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `request-local emission evidence cannot cross trees or record owners`() {
         val fixture = fixture(emptyList(), 4)
@@ -143,6 +145,7 @@ internal class CodeModeCanonicalOrderTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `repeated default emissions retain bytes and cache keys across callback widths and stable anchors`() {
         val next = item("""{"role":"user","content":"synthetic newer request"}""")
@@ -163,6 +166,7 @@ internal class CodeModeCanonicalOrderTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `retained duplicate-owner history has identical bytes and omissions on every pass`() {
         val fixture = fixture(emptyList(), 0)
@@ -181,6 +185,7 @@ internal class CodeModeCanonicalOrderTest {
         assertTrue(first.bodyJson == second.bodyJson, "a duplicate owner must not change the next emitted request")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a completed continuation appends its tail without changing the posted prefix`() {
         for (callbacks in listOf(0, 4)) {

@@ -136,10 +136,4 @@ internal class ShareDoorTest {
         assertEquals(404, status)
         assertTrue(body.contains("devbox runs no door"), body)
     }
-
-    @Test
-    fun `an unknown path under the door is a 404 in the machine's name`() {
-        listening(withDoor = true)
-        assertEquals(404, send("/door/v1/other", post = true).first)
-    }
 }

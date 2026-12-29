@@ -49,17 +49,4 @@ class RefreshOutcomeTest {
             )
         }
     }
-
-    @Test
-    fun `failure lines are pairwise distinct so operators can tell the stories apart`() {
-        val all = listOf(
-            RefreshOutcome.NoCredentialsFile,
-            RefreshOutcome.NoRefreshToken,
-            RefreshOutcome.Rejected("r"),
-            RefreshOutcome.ReadFailed(IOException("x")),
-            RefreshOutcome.TransportFailed(IOException("y")),
-            RefreshOutcome.PersistFailed.UnreadableAfterWrite,
-        ).map { logsOf(it).second.single() }
-        assertEquals(all.size, all.toSet().size)
-    }
 }

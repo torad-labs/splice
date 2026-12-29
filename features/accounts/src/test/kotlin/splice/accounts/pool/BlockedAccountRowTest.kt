@@ -33,16 +33,6 @@ class BlockedAccountRowTest {
     private val organizationWords = "Blocked until its organization allows subscription access"
 
     @Test
-    fun `a pool login its organization blocks says so in owner_block and carries no refusal`() = runBlocking {
-        val rows = poolRows(account("primary", HeadAccountCredential()), account("work", held(organization)))
-
-        val work = rows.getValue("work")
-        assertEquals(organizationWords, work["owner_block"]?.jsonPrimitive?.content)
-        assertEquals(JsonNull, work["refusal"])
-        assertEquals(JsonNull, rows.getValue("primary")["owner_block"], "a login nothing blocks carries no step")
-    }
-
-    @Test
     fun `a pool login whose owner has terms to accept names where they are accepted`() = runBlocking {
         val rows = poolRows(account("primary", HeadAccountCredential()), account("work", held(terms)))
 

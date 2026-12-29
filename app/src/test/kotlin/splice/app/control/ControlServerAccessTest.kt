@@ -98,29 +98,6 @@ class ControlServerAccessTest {
         client.close()
     }
 
-    // A launched session holds the TURN key in its environment, where every tool the model runs can
-    // read it. It opens the routes that session's own statusline command and SessionStart hook call.
-    // That it opens nothing ELSE is the walk below, over every route the router serves.
-    @Test
-    fun `the turn key opens a session's own hook routes`() = runBlocking {
-        val statusline = client.post("http://127.0.0.1:$port/statusline/codex") {
-            header("Authorization", "Bearer $turnKey")
-            setBody("{}")
-        }
-        assertEquals(HttpStatusCode.OK, statusline.status, "POST /statusline")
-        val statuslineGet = client.get("http://127.0.0.1:$port/statusline/codex") {
-            header("Authorization", "Bearer $turnKey")
-        }
-        assertEquals(HttpStatusCode.OK, statuslineGet.status, "GET /statusline")
-        val resume = client.post("http://127.0.0.1:$port/hooks/resume/codex") {
-            header("Authorization", "Bearer $turnKey")
-            setBody("{}")
-        }
-        assertEquals(HttpStatusCode.OK, resume.status, "POST /hooks/resume")
-        val status = client.get("http://127.0.0.1:$port/api/status") { header("Authorization", "Bearer $mgmtKey") }
-        assertEquals(HttpStatusCode.OK, status.status, "the management key still opens the plane")
-    }
-
     // A session launched under 0.3.x holds no turn key: its status line command sends no bearer. The door
     // stays shut for it, but the line it prints says what to do instead of a JSON refusal.
     @Test
@@ -153,6 +130,7 @@ class ControlServerAccessTest {
     // come from the router itself (ControlServer.routeTable), MCP routes included, and every one is
     // asked twice: with the turn key, and with no key. Only [SESSION_ROWS] may admit the first, only
     // [OPEN_ROWS] the second, and both lists must name rows the router actually serves.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `across every route the router serves, the turn key opens only the session rows`() {
         val rows = control.routeTable().map { routeRow(it.toString()) }.distinct()

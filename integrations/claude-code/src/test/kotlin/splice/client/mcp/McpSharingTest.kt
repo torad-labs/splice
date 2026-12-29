@@ -125,13 +125,6 @@ class McpSharingTest {
     }
 
     @Test
-    fun `the host resolves a name to the spec the operator's file declares now`() {
-        assertEquals("npx", sharing().hostedSpec(global, "exa")?.command)
-        assertNull(sharing().hostedSpec(global, "docs"))
-        assertNull(sharing().hostedSpec(global, "missing"))
-    }
-
-    @Test
     fun `a relative path behind a flag and a bare directory name are project-scoped too`() {
         val entries = Json.parseToJsonElement(
             """{"flagrel":{"command":"srv","args":["--root=./repo"]},

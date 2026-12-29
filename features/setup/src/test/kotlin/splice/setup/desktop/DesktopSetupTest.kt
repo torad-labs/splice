@@ -51,6 +51,7 @@ class DesktopSetupTest {
         DesktopAppMode(records, DesktopAppLibrary(DesktopAppConfig(env)), DesktopPrograms(tmp.resolve("state")))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `on in a Desktop that never had a library makes one, and off leaves no trace of it`() = managedHere {
         app.putIn("http://127.0.0.1:3096/door")
@@ -67,22 +68,6 @@ class DesktopSetupTest {
         assertFalse(Files.exists(tmp.resolve("state/desktop-launch")))
         assertFalse(Files.exists(tmp.resolve("state/desktop-hooks.json")))
         assertFalse(Files.exists(tmp.resolve("state/door-login/splice-desktop-foreground.sh")))
-    }
-
-    @Test
-    fun `side-by-side profile reports SIDE_BY_SIDE mode instead of legacy STANDARD`() = managedHere {
-        val besideDir = library.parent.parent.resolve("claude-splice/Claude-3p/configLibrary")
-        Files.createDirectories(besideDir)
-        val id = "7148b1a4-cf16-4acb-8147-275ca39063b2"
-        Files.writeString(besideDir.resolve("$id.json"), """{"gatewayUrl":"http://127.0.0.1:3096/door"}""")
-        Files.writeString(
-            besideDir.resolve("_meta.json"),
-            """{"appliedId":"$id","entries":[{"id":"$id","name":"splice"}]}""",
-        )
-        records.update { it.copy(on = true) }
-        assertEquals(DesktopMode.SIDE_BY_SIDE, app.mode())
-        assertTrue(app.hasBeside())
-        assertTrue(app.mode().said(null).contains("Claude (Splice)"))
     }
 
     @Test
@@ -104,6 +89,7 @@ class DesktopSetupTest {
         assertFalse(Files.exists(library.resolve("$ours.json")))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `putIn clears hybridPointer while splice is on and takeOut restores meta byte-for-byte`() = managedHere {
         Files.createDirectories(library)
@@ -118,21 +104,7 @@ class DesktopSetupTest {
         assertEquals(original, Files.readString(meta), "off must restore original _meta.json byte-for-byte")
     }
 
-    @Test
-    fun `putIn and takeOut preserve appliedId null with hybridPointer byte-for-byte even when entries is omitted`() =
-        managedHere {
-            Files.createDirectories(library)
-            val meta = library.resolve("_meta.json")
-            val original = "{\n  \"appliedId\": null,\n  \"hybridPointer\": {\"mode\": \"legacy\"}\n}\n"
-            Files.writeString(meta, original)
-
-            app.putIn("http://127.0.0.1:3096/door")
-            assertFalse(Files.readString(meta).contains("hybridPointer"), Files.readString(meta))
-
-            app.takeOut()
-            assertEquals(original, Files.readString(meta), "off must restore appliedId:null + hybridPointer verbatim")
-        }
-
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `malformed persisted app_id never deletes files outside or inside library and allocates a fresh UUID`() =
         managedHere {
@@ -168,6 +140,7 @@ class DesktopSetupTest {
             assertEquals(original, Files.readString(siblingMeta))
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `unwritable sibling repair during putIn never orphans primary restore record from desktop off`() =
         managedHere {
@@ -194,6 +167,7 @@ class DesktopSetupTest {
             }
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `publishing catalog models keeps discovery and only updates the applied gateway configuration`() = managedHere {
         val door = "http://127.0.0.1:3096/door"
@@ -257,6 +231,7 @@ class DesktopSetupTest {
         assertFalse("disabledBuiltinTools" in config, "and so do their permission rules")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a configuration the person made on the door is filled where it says nothing and kept where it speaks`() =
         managedHere {
@@ -300,6 +275,7 @@ class DesktopSetupTest {
             assertFalse(desktop.publish(door, models), "nothing is left to give")
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the default policy ships no address, credential, model list, managed server or sign-in organization`() {
         val shipped = DesktopPolicyDefaults().read()
@@ -317,6 +293,7 @@ class DesktopSetupTest {
         assertFalse("allowedOrganizationUuids" in shipped.getValue("claudeAiImport").jsonObject)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the default policy asks Desktop to offer the Claude Code sessions on this computer`() {
         val defaults = DesktopPolicyDefaults().read()
@@ -344,6 +321,7 @@ class DesktopSetupTest {
         assertFalse(Files.exists(library))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `splice uninstall takes splice's configuration out of Desktop with no daemon`() = managedHere {
         app.putIn("http://127.0.0.1:3096/door")

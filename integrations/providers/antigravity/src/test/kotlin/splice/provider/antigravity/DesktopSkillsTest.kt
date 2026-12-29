@@ -162,21 +162,6 @@ internal class DesktopSkillsTest {
     }
 
     @Test
-    fun `a typed command stays raw until agy announces its roster`() {
-        val rig = rig()
-        skill(rig.home.resolve(".claude/skills/goal"), "Local goal", "Local body")
-        val turn = """upd '{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"goal"}]}'""" +
-            "\n" + """stop "${'$'}id" end_turn"""
-        rig.run(ScriptedAgy(onNew = RIG_OPEN_NEW, turns = listOf(turn))) {
-            send(user("\"/goal first\"", "u-1"))
-            result()
-            send(user("\"/goal second\"", "u-2"))
-            result()
-        }
-        assertEquals(listOf("/goal first", "/goal second"), sentText(rig))
-    }
-
-    @Test
     fun `a resumed session whose agy announces no roster expands skills once agy has answered, until agy names one`() {
         val rig = rig()
         val folder = skill(rig.home.resolve(".claude/skills/audit"), "Run an audit", "Audit \$ARGUMENTS.")

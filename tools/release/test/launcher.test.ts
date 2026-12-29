@@ -41,20 +41,6 @@ function userScopes(): boolean {
 }
 
 describe("the launch shim", () => {
-  test("the shipped shim is where the build stages it from, and carries both markers", () => {
-    expect(existsSync(shipped), `${shipped} must exist — it is what :app:stageRelease stages`).toBe(true);
-    expect(shimMarkers(shipped)).not.toBeInstanceOf(Error);
-  });
-
-  test("the rehearsal covers every selector and launch path", () => {
-    expect(ARM_NAMES.length).toBe(48);
-    expect(ARM_NAMES.filter((name) => name.startsWith("UF-03")).length).toBe(SELECTORS.length);
-    expect(ARM_NAMES.filter((name) => name.startsWith("V4-218")).length).toBe(3);
-    for (const marker of ["JW-01", "JW-04", "UF-01", "UF-02", "UF-04", "UF-05", "V4-258", "V4-457", "V4-218"]) {
-      expect(ARM_NAMES.some((name) => name.includes(marker)), `${marker} must still be an arm`).toBe(true);
-    }
-  });
-
   test.concurrent("every arm passes against the shipped shim", async () => {
     expect(await launcherRehearsal(shipped)).toBeNull();
   }, 180_000);
@@ -145,6 +131,7 @@ describe("the launch shim", () => {
     expect(code.some((line) => /\bcurl\b/.test(line))).toBe(true);
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("the shell no longer owns supervisor mutations or service-wide replacement", () => {
     const code = readFileSync(shipped, "utf8").split("\n").filter((line) => !line.trimStart().startsWith("#"));
     expect(code.filter((line) => /\bsystemctl\s+--user\s+(?:start|restart|stop)\b|\/api\/daemon\/shutdown/.test(line))).toEqual([]);

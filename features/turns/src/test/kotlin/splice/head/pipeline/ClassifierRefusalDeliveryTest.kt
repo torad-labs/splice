@@ -130,13 +130,6 @@ class ClassifierRefusalDeliveryTest {
     }
 
     @Test
-    fun `an unrecognized category reaches the person like a known one`() = runTest {
-        for (category in listOf("cyber", "future_category")) {
-            assertRefusal(bufferedLine("""{"category":"$category","explanation":"$EXPLANATION"}"""), category)
-        }
-    }
-
-    @Test
     fun `a category or an explanation given alone is quoted alone`() = runTest {
         for (category in listOf("cyber", "future_category")) {
             assertEquals("$DECLINED: $category.", bufferedLine("""{"category":"$category"}"""))

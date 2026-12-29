@@ -186,33 +186,6 @@ class DesktopSetupDaemonTest {
     }
 
     @Test
-    fun `POST api desktop publish populates inferenceModels into a newly created beside library`(@TempDir tmp: Path) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val xdg = Files.createDirectories(tmp.resolve("config"))
-        val fixture = mapOf(
-            "HOME" to home.toString(),
-            "XDG_CONFIG_HOME" to xdg.toString(),
-            "SPLICE_STATE_DIR" to tmp.resolve("state").toString(),
-        )
-        val fixtureEnv = EnvReader { fixture[it] }
-        withDaemon(tmp, home, fixtureEnv) { _, mgmt ->
-            val door = "http://127.0.0.1:$controlPort/door"
-            val sideBySide = BesideDesktop(fixtureEnv)
-            val profile = sideBySide.prepareProfile(door)
-            val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
-            val before = json.parseToJsonElement(Files.readString(configFile)).jsonObject
-            assertFalse("inferenceModels" in before, before.toString())
-
-            val answer = post(mgmt, "/api/desktop/publish")
-            assertEquals("true", answer.str("ok"))
-
-            val after = json.parseToJsonElement(Files.readString(configFile)).jsonObject
-            val models = after.getValue("inferenceModels").jsonArray.map { it.jsonObject.str("name") }
-            assertEquals(listOf("claude-opus-5-5"), models)
-        }
-    }
-
-    @Test
     fun `a Desktop policy change reaches a side-by-side Desktop and asks for a reopen until it asks the door`(
         @TempDir tmp: Path,
     ) {

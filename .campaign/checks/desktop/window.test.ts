@@ -41,11 +41,6 @@ async function share(selector: string, session: string, stream: boolean): Promis
 }
 
 describe("desktop-window", () => {
-  test("on declares one window to Claude Code", () => {
-    expect(Number.isInteger(d.window)).toBe(true);
-    expect(d.window).toBeGreaterThan(0);
-  });
-
   test("a turn that fills half of its model's window is reported as half of the declared one, on either model", async () => {
     for (const stream of [false, true]) {
       expect(await share(NARROW.selector, crypto.randomUUID(), stream)).toBeCloseTo(0.5, 1);

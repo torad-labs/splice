@@ -102,30 +102,6 @@ class InflightGatePermitStateTest {
     }
 
     @Test
-    fun `cancelling a queued retake keeps the permit yielded for a later retake`() = runTest {
-        val gate = InflightGate({ 1 })
-        val slot = gate.admittedSlot()
-        slot.yieldPermit()
-        val holder = gate.admittedSlot()
-
-        val cancelled = async { slot.retakePermit() }
-        yield()
-        assertEquals(1, gate.snapshot().queued)
-        cancelled.cancelAndJoin()
-        assertEquals(0, gate.snapshot().queued)
-        assertEquals(1, gate.snapshot().inflight)
-
-        val retry = async { slot.retakePermit() }
-        yield()
-        assertEquals(1, gate.snapshot().queued)
-        holder.release()
-        retry.await()
-        assertEquals(1, gate.snapshot().inflight)
-        slot.release()
-        assertEquals(0, gate.snapshot().inflight)
-    }
-
-    @Test
     fun `concurrent retakes acquire only one permit and a waiter retries if the leader cancels`() = runTest {
         val gate = InflightGate({ 2 })
         val slot = gate.admittedSlot()

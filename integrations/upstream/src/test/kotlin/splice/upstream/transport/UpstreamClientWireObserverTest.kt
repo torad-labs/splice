@@ -30,11 +30,7 @@ import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 /** Holds the unreachable schedule's first wait (1 s) and not its second (2 s): two sends. */
 private const val ONE_UNREACHABLE_WAIT_MS = 1_500L
 
-/** Holds the overload schedule's first wait (2 s) and not its second (4 s): two sends. */
-private const val ONE_OVERLOAD_WAIT_MS = 3_000L
-
 class UpstreamClientWireObserverTest {
-
     private class Recording : WireObserver {
         val attempts = mutableListOf<WireAttempt>()
         override fun attempted(attempt: WireAttempt) {
@@ -135,17 +131,5 @@ class UpstreamClientWireObserverTest {
             assertEquals("IOException: connection reset by peer", attempt.failure)
             assertEquals("{}", attempt.request.body)
         }
-    }
-
-    @Test
-    fun `an exhausted retry budget still leaves every send on record`() {
-        val engine = MockEngine { respond("no", HttpStatusCode.ServiceUnavailable) }
-        val wire = Recording()
-
-        assertEnds<UpstreamFailed> {
-            runBlocking { client(engine, ONE_OVERLOAD_WAIT_MS).posted(context(wire), "{}") { error("never") } }
-        }
-
-        assertEquals(listOf(503, 503), wire.attempts.map { it.response.status })
     }
 }

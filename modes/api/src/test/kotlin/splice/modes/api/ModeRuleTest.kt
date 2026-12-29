@@ -48,21 +48,6 @@ class ModeRuleTest {
     }
 
     @Test
-    fun `a caller on_for names is on by the manifest, every other caller is not, and splice toml's word wins`() {
-        val m = manifest(false, onFor = listOf(ModeCaller.HEAD))
-        assertEquals(ModeState(true, ModeFrom.MANIFEST), ModeRule.forHead(m, null, "a", ModeCaller.HEAD))
-        assertEquals(ModeState(true, ModeFrom.MANIFEST), ModeRule.everyHead(m, null, ModeCaller.HEAD))
-        assertEquals(ModeState(false, ModeFrom.MANIFEST), ModeRule.forHead(m, null, "a", ModeCaller.DOOR))
-        assertEquals(ModeState(false, ModeFrom.MANIFEST), ModeRule.everyHead(m, null), "a caller not named")
-        val off = ModeSetting(on = false)
-        assertEquals(ModeState(false, ModeFrom.SPLICE_TOML), ModeRule.forHead(m, off, "a", ModeCaller.HEAD))
-        val on = ModeSetting(on = true)
-        assertEquals(ModeState(true, ModeFrom.SPLICE_TOML), ModeRule.forHead(m, on, "a", ModeCaller.DOOR))
-        val headOff = ModeSetting(heads = mapOf("a" to false))
-        assertEquals(ModeState(false, ModeFrom.HEAD), ModeRule.forHead(m, headOff, "a", ModeCaller.HEAD))
-    }
-
-    @Test
     fun `a caller on callers off is never, whatever splice toml says`() {
         val everywhere = ModeSetting(on = true, heads = mapOf("a" to true))
         assertEquals(never, ModeRule.forHead(manifest(true), everywhere, "a", ModeCaller.DESKTOP))

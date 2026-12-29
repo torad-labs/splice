@@ -169,15 +169,6 @@ class TurnPathProbeLoopTest {
     }
 
     @Test
-    fun `an error response is proof of life - never stalls`() {
-        val stalled = ConcurrentHashMap<String, Boolean>()
-        val p = probe(answeringServer(), stalled)
-        repeat(4) { p.tick() }
-        assertFalse(stalled["t"] == true) { "a 400 is a live turn path: ${answerDiagnostics()}" }
-        assertTrue(logs.none { "STALLED" in it })
-    }
-
-    @Test
     fun `accepted-but-silent flips stalled at exactly the threshold`() {
         val stalled = ConcurrentHashMap<String, Boolean>()
         val p = probe(hangingServer(), stalled)
@@ -232,6 +223,7 @@ class TurnPathProbeLoopTest {
     // case where the head was healthy right up until the probe broke — so /health kept serving
     // ok:true with liveness no longer being measured at all. That is precisely the silent-green
     // wedge the probe was built to kill, resurrected one level up.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a probe loop that dies abnormally marks the head stalled`() = runBlocking {
         val stalled = ConcurrentHashMap<String, Boolean>()

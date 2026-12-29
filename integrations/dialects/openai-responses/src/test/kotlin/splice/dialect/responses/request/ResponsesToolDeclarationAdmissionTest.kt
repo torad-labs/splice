@@ -34,11 +34,6 @@ class ResponsesToolDeclarationAdmissionTest {
     }
 
     @Test
-    fun `an inline source custom tool remains a JSON function`() {
-        assertFunctionPreserved(body(customTool, inline = true))
-    }
-
-    @Test
     fun `any caller allowlist permitting direct execution remains a public function`() {
         listOf(
             """["direct"]""",

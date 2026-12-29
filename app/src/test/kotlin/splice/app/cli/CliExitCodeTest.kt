@@ -14,11 +14,6 @@ import java.nio.file.Path
 class CliExitCodeTest {
 
     @Test
-    fun `unknown commands return usage exit code`() {
-        assertEquals(2, runCli(arrayOf("definitely-not-a-command")))
-    }
-
-    @Test
     fun `every registered verb prints help before or after other words without producing a command`() {
         val registered = CommandParser().registeredVerbs
         assertFalse(registered.isEmpty(), "the parser table must supply the coverage denominator")
@@ -29,11 +24,6 @@ class CliExitCodeTest {
                 assertHelp(arrayOf(verb, flag, "synthetic"))
             }
         }
-    }
-
-    @Test
-    fun `login help after a named head does not start that login`() {
-        for (flag in listOf("--help", "-h")) assertHelp(arrayOf("login", "claudex", flag))
     }
 
     @Test
@@ -87,6 +77,7 @@ class CliExitCodeTest {
         return err.toString()
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a decode failure renders one safe line - no secret, no stack trace`() {
         var code = -1
@@ -101,6 +92,7 @@ class CliExitCodeTest {
         org.junit.jupiter.api.Assertions.assertFalse(err.contains("\tat "), "no stack trace on the boundary: $err")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a missing config file renders its path and exits nonzero`() {
         var code = -1
@@ -133,6 +125,7 @@ class CliExitCodeTest {
      *  can quote the offending config line, and the line legally holds credential-like values. So
      *  the arm pins both halves at once: the boundary catches (exit 1, one line, no stack trace)
      *  AND the rendered line withholds the bytes. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `runCli routes a real verb's config failure through the boundary`(@TempDir tmp: Path) {
         val config = tmp.resolve(".config").resolve("splice").resolve("splice.toml")

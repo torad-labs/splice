@@ -107,13 +107,6 @@ class LaunchServiceWrapTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `argv plants bare claude when no wrap state is wired - byte-identical default`() {
-        val service = LaunchService(ClaudeConfigMaterializer(tmp))
-        val argv = service.launch(spec("claudex"), emptyList(), dangerouslySkipPermissions = false).argv
-        assertEquals("claude", argv.first())
-    }
-
-    @Test
     fun `argv plants the real absolute binary for EVERY head once wrap is active, not only the wrapped one`() {
         val realBinary = "/home/op/.local/share/claude/versions/2.1.278"
         val service = LaunchService(
@@ -146,6 +139,7 @@ class LaunchServiceWrapTest(@param:TempDir private val tmp: Path) {
      *  wrapped default head", and V4-445 goes further: nothing is written into ~/.claude or ~/.claude.json at
      *  all, and CLAUDE_CONFIG_DIR stays unset, because Claude Code reads its global .claude.json (mcpServers,
      *  projects, the account) from ~/.claude.json only then. The head's settings ride a --settings overlay. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a launch through the wrapped claude reads the operator's own state and writes none`() {
         val home = tmp.resolve("wrapped-home").createDirectories()

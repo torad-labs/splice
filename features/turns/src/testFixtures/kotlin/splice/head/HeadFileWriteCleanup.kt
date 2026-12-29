@@ -32,6 +32,8 @@ public class HeadFileWriteCleanup : TempDirDeletionStrategy {
     /** A bounded refusal is a test failure, never permission to delete past a live writer. */
     public fun awaitWrites(root: Path) {
         val deadline = System.nanoTime() + CLEANUP_WAIT_NS
+        // A store saves a second after a change. Waiting that out here cost about 500 tests a second each.
+        AsyncFileIo.expediteUnder(root)
         var pending = AsyncFileIo.pendingUnder(root)
         while (pending.count != 0) {
             val remaining = deadline - System.nanoTime()

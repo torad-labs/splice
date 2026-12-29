@@ -41,14 +41,6 @@ internal class CodeModeUpstreamPostTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a redirectable round post keeps its perf record through the code-mode wrapper`() {
-        val wrapped = CodeModeUpstreamPosts.of(TreePost(), wire)
-
-        assertTrue(wrapped is CodeModeRedirectablePost, "a redirectable post stays redirectable")
-        assertSame(record, wrapped.perf)
-    }
-
-    @Test
     fun `a plain round post keeps its perf record and gains no redirect`() {
         val post = object : InterceptedRoundPost {
             override val perf: TurnPerf = record

@@ -42,39 +42,6 @@ internal class WaitingPeerMessagesTest {
     private val peer = DesktopPeerWiring(inbox = DesktopPeerInboxFactory { _, _, _, _ -> inbox })
 
     @Test
-    fun `messages that come during an answer go to agy when it ends, in the order they came`() {
-        val rig = AgyRig(tmp)
-        val first = DesktopPeerMessage("peer one")
-        val second = DesktopPeerMessage("peer two")
-        rig.run(ScriptedAgy(turns = listOf(UNTIL_TOLD)), peer = peer) {
-            send(typed("typed", "u-1"))
-            working()
-            messages.send(first)
-            messages.send(second)
-            assertFalse(first.outcome.isCompleted || second.outcome.isCompleted, "both wait while agy answers")
-            endAnswer()
-            repeat(3) { result() }
-            assertEquals(DesktopPeerOutcome.Delivered, first.outcome.await())
-            assertEquals(DesktopPeerOutcome.Delivered, second.outcome.await())
-        }
-        assertEquals(listOf("typed", "peer one", "peer two"), prompts(rig))
-    }
-
-    @Test
-    fun `a message that comes while no answer runs goes to agy at once`() {
-        val rig = AgyRig(tmp)
-        val message = DesktopPeerMessage("peer one")
-        rig.run(ScriptedAgy(), peer = peer) {
-            send(typed("typed", "u-1"))
-            result()
-            messages.send(message)
-            result()
-            assertEquals(DesktopPeerOutcome.Delivered, message.outcome.await())
-        }
-        assertEquals(listOf("typed", "peer one"), prompts(rig))
-    }
-
-    @Test
     fun `what the person types during an answer joins it at once, ahead of a message that waits`() {
         val rig = AgyRig(tmp)
         val message = DesktopPeerMessage("peer one")

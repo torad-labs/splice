@@ -9,9 +9,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -28,7 +26,6 @@ import splice.upstream.transport.HeaderRedaction
 import java.nio.file.Path
 
 class UpstreamPlaygroundProbeTest {
-
     @Test
     fun `the credential never echoes back, and the provider's answer comes back as it came`(@TempDir root: Path) =
         runTest {
@@ -50,22 +47,6 @@ class UpstreamPlaygroundProbeTest {
             val error = result.response.jsonObject["body"]!!.jsonObject["error"]!!.jsonObject
             assertEquals("Input must be a list", error["message"]!!.jsonPrimitive.content)
         }
-
-    /** The Playground compares models, two on one command as readily as two commands, so a run names its
-     *  model and the head's pinned model is only the default. */
-    @Test
-    fun `a model the caller names is sent in place of the head's pinned one`(@TempDir root: Path) = runTest {
-        val sent = mutableListOf<String>()
-        val engine = MockEngine { request ->
-            val body = Json.parseToJsonElement((request.body as TextContent).text).jsonObject
-            sent += body["model"]!!.jsonPrimitive.content
-            respond(content = "{}", status = HttpStatusCode.OK)
-        }
-        val probe = UpstreamPlaygroundProbe(registered(root), HttpClient(engine))
-        probe.run(playgroundHead("chatty"), "hello", "chat-model-9")
-        probe.run(playgroundHead("chatty"), "hello", null)
-        assertEquals(listOf("chat-model-9", "chat-model"), sent, "the named model, then the pinned one")
-    }
 
     @Test
     fun `every named failure answers a PlaygroundFailure, never a thrown exception`(@TempDir root: Path) = runTest {

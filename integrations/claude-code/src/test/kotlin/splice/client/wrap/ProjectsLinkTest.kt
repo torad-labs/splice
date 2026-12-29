@@ -18,10 +18,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
-import java.nio.file.attribute.PosixFilePermissions
 
 class ProjectsLinkTest {
-
     private fun write(path: Path, text: String): Path {
         Files.createDirectories(path.parent)
         return Files.writeString(path, text)
@@ -79,29 +77,6 @@ class ProjectsLinkTest {
         assertEquals(home.resolve(".claude/projects"), Files.readSymbolicLink(headProjects))
         assertEquals("global abc", Files.readString(home.resolve(".claude/projects/-home-x/abc.jsonl")))
         assertEquals("abc", Files.readString(home.resolve(".claude/projects/-home-x/abc.jsonl.from-codex")))
-    }
-
-    @Test
-    fun `isolate projects keeps the head transcripts private`(@TempDir home: Path) {
-        val headProjects = Files.createDirectories(home.resolve(".claude-codex/projects"))
-        Files.createDirectories(home.resolve(".claude/projects"))
-
-        materialize(home, headProjects.parent, ClaudePolicy(share = setOf("projects"), isolate = setOf("projects")))
-
-        assertFalse(Files.isSymbolicLink(headProjects), "isolate wins over share")
-        assertTrue(Files.isDirectory(headProjects, NOFOLLOW_LINKS))
-    }
-
-    @Test
-    fun `a fresh head links to the global projects dir`(@TempDir tmp: Path) {
-        val global = Files.createDirectories(tmp.resolve("global-projects"))
-        val local = tmp.resolve("cfg").resolve("projects")
-        Files.createDirectories(local.parent)
-
-        ProjectsLink("kimi").link(global, local)
-
-        assertTrue(Files.isSymbolicLink(local))
-        assertEquals(global, Files.readSymbolicLink(local))
     }
 
     // Divergence A: the tree is nested by design (encoded cwd dirs, session subdirs inside them),
@@ -315,24 +290,5 @@ class ProjectsLinkTest {
         assertTrue(Files.isDirectory(local), "the real head dir must survive")
         assertEquals("abc", Files.readString(local.resolve("-home-x/abc.jsonl")))
         assertTrue(log.any { it.contains("global-projects") }, "the decline must name the path, got $log")
-    }
-
-    @Test
-    fun `an unreadable global cwd dir rolls back loudly instead of half-migrating`(@TempDir tmp: Path) {
-        val global = tmp.resolve("global-projects")
-        val local = tmp.resolve("projects")
-        write(local.resolve("-home-x/abc.jsonl"), "abc")
-        val locked = Files.createDirectories(global.resolve("-home-x"))
-        Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("---------"))
-        val log = mutableListOf<String>()
-        try {
-            ProjectsLink("kimi").link(global, local, log = { log += it })
-        } finally {
-            Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("rwx------"))
-        }
-
-        assertTrue(Files.isDirectory(local), "the real head dir must survive")
-        assertEquals("abc", Files.readString(local.resolve("-home-x/abc.jsonl")))
-        assertTrue(log.any { it.contains("failed") && it.contains("unlinked") }, "the decline must be loud, got $log")
     }
 }

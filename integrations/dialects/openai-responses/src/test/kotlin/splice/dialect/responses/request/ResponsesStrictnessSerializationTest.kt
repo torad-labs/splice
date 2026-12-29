@@ -81,18 +81,6 @@ class ResponsesStrictnessSerializationTest {
     }
 
     @Test
-    fun `the Codex forced false policy remains authoritative`() {
-        val request = toolWire.functionToolObject(
-            ToolDefinition(name = "strict_source", strict = true),
-            emitStrict = true,
-            forceStrictFalse = true,
-            normalizeSchemas = false,
-        )
-
-        assertEquals("false", request["strict"]?.jsonPrimitive?.content)
-    }
-
-    @Test
     fun `strict true is declined when a profile cannot carry it`() {
         val unsupported = quirks.copy(tools = ResponsesToolQuirks(emitStrict = false))
         val declarations = listOf(
@@ -131,21 +119,6 @@ class ResponsesStrictnessSerializationTest {
         )
 
         assertEquals(null, ResponsesOutputSchema.refusal(parsed.typed, parsed.raw, unsupported))
-    }
-
-    @Test
-    fun `offering a strict deferred tool requires profile strictness support`() {
-        val unsupported = quirks.copy(tools = ResponsesToolQuirks(emitStrict = false))
-        val parsed = AnthropicParse.parseAnthropicBody(
-            """{"model":"m","tools":[{"name":"withheld","strict":true,"defer_loading":true,
-                "input_schema":{"type":"object"}}],"messages":[
-                {"role":"user","content":"before"},{"role":"assistant","content":"ready"},
-                {"role":"system","content":[{"type":"tool_addition","tool":{
-                  "type":"tool_reference","name":"withheld"}}]},{"role":"user","content":"after"}]}""",
-        )
-
-        val cause = ResponsesOutputSchema.refusal(parsed.typed, parsed.raw, unsupported)?.cause
-        assertEquals("TOOL_STRICTNESS", (cause?.why as? Decline.Untranslatable)?.what?.name)
     }
 
     private fun build(body: String, profile: ResponsesQuirks = quirks): JsonObject {

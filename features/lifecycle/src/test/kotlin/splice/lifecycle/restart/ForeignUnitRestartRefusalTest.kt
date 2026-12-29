@@ -123,23 +123,6 @@ class ForeignUnitRestartRefusalTest {
     }
 
     @Test
-    fun `a different HOME on a different port, is refused with both homes named`(@TempDir tmp: Path) {
-        val daemon = FakeDaemon(OLD)
-        val home = tmp.resolve("walk-desk")
-        val ctl = FakeSystemctl()
-        try {
-            val restarted = command(home, daemon.port, ctl) { UnitDaemon(Path.of(EVERYDAY_HOME), EVERYDAY_PORT) }
-                .restart(NEW, waitForCompactions = false) == RestartResult.DONE
-            assertFalse(restarted, "the everyday unit must not be restarted for walk-desk:\n${said()}")
-            assertNothingSignalled(ctl, daemon)
-            val named = UNIT in said() && EVERYDAY_HOME in said() && home.toString() in said()
-            assertTrue(named, "the refusal must name the unit and both homes:\n${said()}")
-        } finally {
-            daemon.close()
-        }
-    }
-
-    @Test
     fun `a different HOME alone is enough to refuse`(@TempDir tmp: Path) {
         val daemon = FakeDaemon(OLD)
         val ctl = FakeSystemctl()

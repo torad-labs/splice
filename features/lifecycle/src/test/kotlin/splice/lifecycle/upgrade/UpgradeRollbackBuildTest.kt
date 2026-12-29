@@ -27,14 +27,6 @@ internal class UpgradeRollbackBuildTest : UpgradeRig() {
         checkRollbackBuild(home, expected = false)
     }
 
-    @Test
-    fun `the unchanged daemon cannot confirm a rollback even if it reports the saved fingerprint`(
-        @TempDir home: Path,
-    ) {
-        fixedServingPid = 71L
-        checkRollbackBuild(home, expected = false, reportedStamp = FixtureBuildStamp.VALUE)
-    }
-
     private fun checkRollbackBuild(
         home: Path,
         expected: Boolean,
@@ -79,6 +71,7 @@ internal class UpgradeRollbackBuildTest : UpgradeRig() {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a failed upgrade out of a saved slot restarts its jar by reported version`(@TempDir home: Path) {
         flatInstall(home)

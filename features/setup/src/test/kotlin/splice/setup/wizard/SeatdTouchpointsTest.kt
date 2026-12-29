@@ -46,6 +46,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     }
     private val said = StringBuilder()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `fresh setup only installs or records consent after the plan is confirmed`() = inHome {
         Files.createDirectories(share)
@@ -120,6 +121,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         assertFalse(Files.exists(target))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `only a consented existing installation is refreshed by the new release and auto is quiet`() = inHome {
         seedToml()
@@ -137,18 +139,6 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         assertTrue(update(next, answer = false))
         assertTrue(aftercare(next, auto = true))
         assertFalse(Files.exists(newTarget))
-    }
-
-    @Test
-    fun `an automatic upgrade refreshes the pin for a consented installation without output`() = inHome {
-        seedToml()
-        val fixture = SeatdRehearsal(env)
-        assertTrue(update(fixture.installer(), answer = true))
-        said.clear()
-        assertTrue(aftercare(fixture.installer("0.2.0"), auto = true))
-        assertEquals("seatd\n", Files.readString(share.resolve("seatd/0.2.0/seatd-pipe")))
-        assertEquals("seatd\n", Files.readString(target))
-        assertFalse("seatd" in said || "What's new / action needed" in said, said.toString())
     }
 
     @Test

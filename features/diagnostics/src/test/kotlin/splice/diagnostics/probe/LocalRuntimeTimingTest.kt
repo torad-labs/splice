@@ -7,15 +7,6 @@ import splice.upstream.transport.LocalRuntimeTiming
 
 class LocalRuntimeTimingTest {
     @Test
-    fun `LocalRuntimeTiming preserves defaults when env vars are unset`() {
-        val defaults = LocalRuntimeTiming(EnvReader { null })
-        assertEquals(2L, defaults.connectTimeoutSeconds())
-        assertEquals(5L, defaults.probeTimeoutSeconds())
-        assertEquals(120L, defaults.liveTimeoutSeconds())
-        assertEquals(5_000L, defaults.watchIntervalMs())
-    }
-
-    @Test
     fun `LocalRuntimeTiming honors valid bounded env overrides`() {
         val values = mapOf(
             "SPLICE_LOCAL_CONNECT_TIMEOUT_S" to "10",

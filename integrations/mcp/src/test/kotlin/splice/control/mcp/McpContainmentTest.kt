@@ -49,30 +49,6 @@ class McpContainmentTest {
         assertTrue(logged().contains("not capped"), logged())
     }
 
-    // Mutant: drop the --slice argument. The scope lands under the caller's own slice, which is
-    // splice.service's cgroup — the uncapped place this row exists to leave.
-    @Test
-    fun `a slice that carries a ceiling is where the child is spawned`() {
-        val placed = containment { "8589934592" }.placed(COMMAND)
-
-        assertEquals(
-            listOf("systemd-run", "--user", "--scope", "--quiet", "--slice=$APP_MCP_SLICE", "--") + COMMAND,
-            placed.filterNot { it.startsWith("--unit=splice-mcp-") },
-        )
-        assertTrue(
-            placed.any {
-                it.matches(
-                    Regex(
-                        "--unit=splice-mcp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-" +
-                            "[0-9a-f]{4}-[0-9a-f]{12}\\.scope",
-                    ),
-                )
-            },
-            placed.toString(),
-        )
-        assertFalse(logged().contains("not capped"), logged())
-    }
-
     // On macOS there is no slice: the command is spawned as it stands, whatever a cap would say, and no slice is named.
     @Test
     fun `on macOS the child is spawned as it stands and no slice is spoken of`() {

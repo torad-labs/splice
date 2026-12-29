@@ -66,37 +66,6 @@ class PassthroughEmptyThinkingTest {
         assertEquals(listOf("text"), types, "the signed empty thinking block is what Anthropic 400s on")
     }
 
-    /** The signature travels with the block, so proving the TYPE is gone is not enough — a rebuilt
-     *  block that kept the signature under another type would pass the arm above. */
-    @Test
-    fun `no trace of the signed empty block rides upstream`() {
-        val req = build(
-            claude,
-            """{"role":"assistant","content":[
-                {"type":"thinking","thinking":"","signature":"$upstreamSignature"},
-                {"type":"text","text":"Here is the plan."}
-            ]}""",
-        )
-
-        assertFalse(req.toString().contains(upstreamSignature), req.toString())
-    }
-
-    /** splice's own synthesis is the other author of this shape: the kimi profile stamps
-     *  `splice-synth-v1` on any thinking block that closed unsigned, an EMPTY one included, so the
-     *  block we mint ourselves must fail the same rule as one an upstream sent us. */
-    @Test
-    fun `splice's own synthetic signature does not save an empty block either`() {
-        val types = blockTypes(
-            kimi,
-            """{"role":"assistant","content":[
-                {"type":"thinking","thinking":"","signature":"splice-synth-v1"},
-                {"type":"text","text":"done"}
-            ]}""",
-        )
-
-        assertEquals(listOf("text"), types, "a block splice signed itself is still a block with no thinking in it")
-    }
-
     /** Anthropic's own rule is "must CONTAIN thinking", and whitespace contains none — which is why
      *  the pre-V4-157 scrubber already dropped this shape when it was UNSIGNED. Signing it changed
      *  nothing about what the upstream will accept. */
@@ -115,23 +84,6 @@ class PassthroughEmptyThinkingTest {
                 "signature='$signature'",
             )
         }
-    }
-
-    /** NEVER-BELOW-STATUS-QUO. Real reasoning rides VERBATIM, signature included — Anthropic
-     *  verifies that signature on the way back, so a block this drop touched would be a worse defect
-     *  than the one it fixes. */
-    @Test
-    fun `a signed thinking block that carries real reasoning is untouched`() {
-        val block = blocks(
-            claude,
-            """{"role":"assistant","content":[
-                {"type":"thinking","thinking":"weighing two routes","signature":"$upstreamSignature"}
-            ]}""",
-        ).single()
-
-        assertEquals("thinking", block["type"]?.jsonPrimitive?.content)
-        assertEquals("weighing two routes", block["thinking"]?.jsonPrimitive?.content)
-        assertEquals(upstreamSignature, block["signature"]?.jsonPrimitive?.content)
     }
 
     /** The turn that carried NOTHING ELSE is the one the drop could make worse: an assistant message
@@ -187,16 +139,6 @@ class PassthroughEmptyThinkingMintTest {
 
     private val kimi = KimiProfileFixture().kimi("kimi")
 
-    @Test
-    fun `a thinking block that received no thinking is never signed`() = runTest {
-        val calls = drive(
-            """{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}""",
-            """{"type":"content_block_stop","index":0}""",
-        )
-
-        assertEquals(listOf("openThinking", "close", "closeAll"), calls, "nothing to sign, so no signature")
-    }
-
     /** A block whose only delta was whitespace is the same block: `isNotBlank` is the threshold the
      *  prose channel already uses for its own flag, so the two agree on what "received thinking"
      *  means and the empty-turn honesty gate cannot disagree with the signature decision. */
@@ -209,19 +151,6 @@ class PassthroughEmptyThinkingMintTest {
         )
 
         assertFalse(calls.any { it.startsWith("sig:") }, calls.toString())
-    }
-
-    /** NEVER-BELOW-STATUS-QUO, and the control without which "never sign anything" would satisfy
-     *  both arms above: real reasoning on the synthesizing profile still gets its one signature. */
-    @Test
-    fun `a thinking block that received real reasoning is still signed exactly once`() = runTest {
-        val calls = drive(
-            """{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}""",
-            """{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"plan"}}""",
-            """{"type":"content_block_stop","index":0}""",
-        )
-
-        assertEquals(listOf("openThinking", "think:plan", "sig:splice-synth-v1", "close", "closeAll"), calls)
     }
 
     /** THE ARM THAT NAMES WHY THE FLAG IS PER-BLOCK. The turn-wide

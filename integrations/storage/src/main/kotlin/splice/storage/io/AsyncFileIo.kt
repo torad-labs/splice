@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Delayed
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -136,6 +137,10 @@ public object AsyncFileIo {
     private class OwnedSlots {
         val byPlace = HashMap<Path, Int>()
 
+        /** The owned tasks still waiting out their delay, each with its owner and its timer. Whoever takes a task out
+         *  of here runs it, so its timer and [expediteUnder] never both do: a timer can be cancelled mid-run. */
+        val waiting = HashMap<Runnable, Pair<Path, Future<*>>>()
+
         fun take(place: Path) {
             val _ = byPlace.merge(place, 1, Int::plus)
         }
@@ -203,7 +208,7 @@ public object AsyncFileIo {
         }
         return try {
             if (delayMs > 0) {
-                executor.schedule(guarded, delayMs, TimeUnit.MILLISECONDS)
+                scheduleOwned(delayMs, ownerKey, guarded)
             } else {
                 executor.execute(guarded)
             }
@@ -215,6 +220,31 @@ public object AsyncFileIo {
             recordDrop()
             HandledFailures.record("async_file_io.submit_rejected", failure, LogSink {})
             false
+        }
+    }
+
+    private fun scheduleOwned(delayMs: Long, owner: Path?, task: Runnable): Unit = synchronized(pathLock) {
+        if (owner == null) {
+            val _ = executor.schedule(task, delayMs, TimeUnit.MILLISECONDS)
+            return
+        }
+        val timer = executor.schedule(
+            { if (synchronized(pathLock) { owned.waiting.remove(task) } != null) task.run() },
+            delayMs,
+            TimeUnit.MILLISECONDS,
+        )
+        owned.waiting[task] = owner to timer
+    }
+
+    /** Runs the delayed tasks that own a place below [root] now instead of when their delay ends, for a caller
+     *  that is about to delete the folder and would only wait the delay out. */
+    public fun expediteUnder(root: Path): Unit = synchronized(pathLock) {
+        val normalized = root.toAbsolutePath().normalize()
+        val early = owned.waiting.filterValues { (owner, _) -> owner.startsWith(normalized) }
+        early.forEach { (task, held) ->
+            owned.waiting.remove(task)
+            held.second.cancel(false)
+            executor.execute(task)
         }
     }
 

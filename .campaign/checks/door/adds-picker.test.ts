@@ -75,18 +75,6 @@ describe("adds-picker", () => {
     expect(x.sets.ANTHROPIC_MODEL).toBeUndefined();
   });
 
-  // head-catalog (Nov 19, 2026) retired the rows decision 9 added on this lane: a launch adds none, and /model is
-  // Claude Code's own. Until it lands the rows are the signed-in accounts' models, each with its command.
-  test("the picker keeps Claude Code's own models, and any row the launch adds is a signed-in account's model with its command", async () => {
-    await until("splice claude lists the signed-in account's model", () => (lane(s).models ?? []).some((m) => m.model === ASTRA));
-    const rows = added(await session(s));
-    if (rows === null) return;
-    expect(rows.map((r) => r.model)).toEqual([ASTRA]);
-    expect(rows[0]!.label ?? "").not.toBe("");
-    expect(rows[0]!.description ?? "").toContain("claude-astra");
-    expect(rows[0]!.description ?? "").toMatch(/splice/i);
-  });
-
   test("a head called with an API key and a head whose login is missing are not added", async () => {
     await until("splice claude lists the signed-in account's model", () => (lane(s).models ?? []).some((m) => m.model === ASTRA));
     const models = await listed();

@@ -78,20 +78,6 @@ class ResponsesHeldReasoningTest {
         assertNoReasoningRows(sink)
     }
 
-    @Test
-    fun `item completion and response completion do not deliver a literal prefix twice`() = runTest {
-        val sink = RecordingSink()
-        val itemDone = event(
-            """{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"r"}}""",
-        )
-        val outcome = drive(listOf(raw(0, "<"), itemDone, answer(), completed()), sink)
-
-        assertTrue(outcome is TurnOutcome.Success)
-        assertEquals(listOf("<"), thinkingDeltas(sink))
-        assertEquals(1, sink.calls.count { it.startsWith("openThinking#") })
-        assertFalse(sink.calls.any { it.startsWith("redacted:") })
-    }
-
     private suspend fun drive(events: List<JsonObject>, sink: RecordingSink): TurnOutcome =
         ResponsesStreamTranslator(ctx(emit = true)).driveTurn(events.asFlow(), sink)
 

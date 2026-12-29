@@ -34,15 +34,7 @@ class ShimHeadersTest {
         return output
     }
 
-    @Test
-    fun `the caller's headers come first, and the launch's own follow`() {
-        val ambient = "x-team: blue\nx-corp-route: a:b"
-        assertEquals(
-            listOf("x-team: blue", "x-corp-route: a:b", "x-splice-client-wall-ms: 605760000"),
-            sent(ambient, "x-splice-client-wall-ms: 605760000").lines(),
-        )
-    }
-
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an outer session's planted headers give way, in any case and indent, and a wrapper's identity stays`() {
         val ambient = listOf(

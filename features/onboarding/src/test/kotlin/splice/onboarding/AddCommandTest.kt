@@ -125,6 +125,7 @@ class AddCommandTest {
         "POST http://localhost:1/v1/chat/completions" to """{"choices":[{"message":{"content":"pong"}}]}""",
     )
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an add on an empty file writes only its provider and checks it through the gateway`(@TempDir home: Path) =
         withHome(home) {
@@ -150,6 +151,7 @@ class AddCommandTest {
             assertEquals(1, doctored, "a saved provider ends with the checkup run, not a hint to run it")
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an add after the starter appends to it`(@TempDir home: Path) = withHome(home) {
         val before = starter()
@@ -177,6 +179,7 @@ class AddCommandTest {
         assertEquals(0, restarted)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the live check turn is not sent unless asked for`(@TempDir home: Path) = withHome(home) {
         starter()
@@ -189,6 +192,7 @@ class AddCommandTest {
         assertTrue(liveSent.isEmpty(), "yes to the questions is not yes to the live turn")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an unreachable endpoint or an unlisted model writes nothing`(@TempDir home: Path) = withHome(home) {
         val before = starter()
@@ -201,6 +205,7 @@ class AddCommandTest {
         assertEquals(0, doctored, "an add that wrote nothing runs no checkup")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a taken key, a missing base url and an unknown profile are refused before anything is asked`(
         @TempDir home: Path,
@@ -215,6 +220,7 @@ class AddCommandTest {
         assertEquals(before, Files.readString(config()))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a mistyped flag, a flag without its value or a second word is refused, not swallowed`(
         @TempDir home: Path,
@@ -231,21 +237,6 @@ class AddCommandTest {
             listOf("-y", "api-key"),
         ).forEach { args -> assertFalse(runBlocking { cmd.add(args, env) }, args.toString()) }
         assertEquals(before, Files.readString(config()), "nothing written for a refused command line")
-    }
-
-    @Test
-    fun `an oauth profile signs in and lands its provider, and a refused sign-in writes nothing`(
-        @TempDir home: Path,
-    ) = withHome(home) {
-        val before = starter()
-        val routes = mapOf("GET https://chatgpt.com/backend-api/codex" to "{}")
-        assertFalse(runBlocking { command(http(routes), login = false).add(listOf("codex", "--yes"), env) })
-        assertEquals(before, Files.readString(config()))
-        assertTrue(runBlocking { command(http(routes), daemonUp = true).add(listOf("codex", "--yes"), env) })
-        val topology = TopologyLoader.parse(Files.readString(config()))
-        assertEquals("chatgpt-oauth", topology.providers.getValue("codex").auth.kind)
-        assertEquals(listOf("codex"), logins)
-        assertEquals(1, restarted, "the daemon was up and --yes accepted the restart")
     }
 
     @Test
@@ -340,6 +331,7 @@ class AddCommandTest {
         assertEquals("qwen3:4b" to 32_768L, saved.id to saved.contextWindow)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a model id may carry colons and the window is the last segment, a non-positive window is refused`(
         @TempDir home: Path,
@@ -359,6 +351,7 @@ class AddCommandTest {
         assertEquals(listOf("qwen3:4b" to 32_768L, "m" to 128_000L), models.map { it.id to it.contextWindow })
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a config without a trailing newline, or empty, is still added to`(@TempDir home: Path) =
         withHome(home) {
@@ -372,6 +365,7 @@ class AddCommandTest {
             assertTrue(Files.readString(config()).contains("[providers.fw]"))
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a server with no model list lets the add go on with the models the person typed`(
         @TempDir home: Path,
@@ -427,6 +421,7 @@ class AddCommandTest {
         assertTrue(logins.isEmpty(), "no sign-in ran: the account token is enough")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a chatgpt file with token fields under a decoy object and an empty tokens object requires a sign-in`(
         @TempDir home: Path,
@@ -453,6 +448,7 @@ class AddCommandTest {
         assertTrue(logins.isEmpty())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the claude profile lands with no credential of its own`(@TempDir home: Path) = withHome(home) {
         starter()

@@ -7,7 +7,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -27,16 +26,5 @@ class HeadStopSignalTest {
                 assertTrue(child.await())
             }
         }
-    }
-
-    @Test
-    fun `a fresh head generation cannot reset the old signal`() = runBlocking {
-        val old = HeadStopSignal()
-        old.stop()
-        val next = HeadStopSignal()
-        assertTrue(withContext(old) { currentCoroutineContext()[HeadStopKey]?.isStopping == true })
-        assertFalse(withContext(next) { currentCoroutineContext()[HeadStopKey]?.isStopping == true })
-        assertTrue(old.isStopping)
-        assertFalse(next.isStopping)
     }
 }

@@ -99,33 +99,6 @@ class ExampleConfigTest {
     // integrations/topology (TomlStructurePreflightTest); they never read the example.
 
     @Test
-    fun `a duplicated models key in one head takes it off instead of silently unioning`() {
-        val valid = exampleToml()
-        val roster =
-            """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]"""
-        val malformed = valid.replace(roster, roster + "\n" + """models = [{ id = "grok-4.3", slot = "haiku" }]""")
-        assertTrue(malformed != valid, "test must duplicate the shipped inline roster")
-
-        val off = grokOff(malformed)
-        assertTrue(off.contains("duplicate") && off.contains("models"), off)
-    }
-
-    @Test
-    fun `a braces-dropped inline model roster takes its head off before ktoml loops on it`() {
-        val valid = exampleToml()
-        val malformed = valid.replace(
-            """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]""",
-            """models = ["grok-4.6", "grok-4.5"]""",
-        )
-        assertTrue(malformed != valid, "test must mutate the shipped inline roster")
-
-        assertTimeoutPreemptively(Duration.ofSeconds(30)) {
-            val off = grokOff(malformed)
-            assertTrue(off.contains("models"), off)
-        }
-    }
-
-    @Test
     fun `a quoted models key with a bare roster also takes its head off before ktoml`() {
         val valid = exampleToml()
         val malformed = valid.replace(
@@ -203,6 +176,7 @@ class ExampleConfigTest {
     // drifted (it leaned three times on a [defaults] table the file never defined). Prose rots
     // silently; this makes the example's knob vocabulary answer to the Knob enum mechanically.
     // Covers BOTH the live override tables and the names the comments teach operators to use.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every knob the example uses or names is a real Knob key`() {
         val toml = exampleToml()

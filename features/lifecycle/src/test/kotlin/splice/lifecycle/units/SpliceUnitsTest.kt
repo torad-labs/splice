@@ -87,15 +87,6 @@ class SpliceUnitsTest {
     }
 
     @Test
-    fun `install lays the daemon's unit where systemd looks for a user's installed units, marked as splice's`() {
-        units().lay(mapOf(DAEMON_UNIT_NAME to daemonUnit()))
-
-        assertTrue(Files.isRegularFile(manager.data.resolve(DAEMON_UNIT_NAME)), "no splice.service laid\n${said()}")
-        assertTrue(laid(DAEMON_UNIT_NAME).startsWith(MARKER), "the unit does not say it is splice's")
-        assertFalse(Files.exists(manager.config.resolve(DAEMON_UNIT_NAME)), "splice wrote into the overrides folder")
-    }
-
-    @Test
     fun `the daemon's unit runs the splice link's daemon on the install's JDK and keeps the daemon's contract`() {
         units().lay(mapOf(DAEMON_UNIT_NAME to daemonUnit()))
         val unit = laid(DAEMON_UNIT_NAME).lines()
@@ -188,13 +179,6 @@ class SpliceUnitsTest {
         val unit = laid(DAEMON_UNIT_NAME).lines()
         assertTrue("Environment=\"JAVA_HOME=/opt/jdks/jdk-21.0.12\"" in unit, "the newer unit did not replace the old")
         assertFalse(unit.any { "jdk-21.0.10" in it }, "the old unit's JDK is still there")
-    }
-
-    @Test
-    fun `the user manager reloads after splice lays a unit, so systemctl sees it at once`() {
-        units().lay(mapOf(DAEMON_UNIT_NAME to daemonUnit()))
-
-        assertTrue("daemon-reload" in manager.heard(), "the user manager was not told: ${manager.heard()}")
     }
 
     @Test

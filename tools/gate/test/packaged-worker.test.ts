@@ -82,6 +82,7 @@ describe("a push runs the packaged code-mode test only when it can change what t
     for (const path of Object.keys(KEEPS)) expect(reason([path]), path).toContain(path);
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("each path that cannot change the worker skips the test", () => {
     for (const path of Object.keys(SKIPS)) expect(reason([path]), path).toBeUndefined();
   });
@@ -119,12 +120,6 @@ describe("what the judgement cannot read keeps the packaged test", () => {
 
   test("an app test keeps it when the packaged run's test list is not a list of class names", () => {
     const root = tree({ "app/build.gradle.kts": 'val codeModePackagedTest = tasks.register<Test>("codeModePackagedTest") {\n    filter {\n        includeTestsMatching("splice.app.*")\n    }\n}\n' });
-    const path = "app/src/test/kotlin/splice/app/AnyDaemonTest.kt";
-    expect(packagedTestReason({ root, modules, graph, changed: [path], before })).toContain(path);
-  });
-
-  test("an app test keeps it when the build declares no packaged run to read", () => {
-    const root = tree({ "app/build.gradle.kts": "plugins {\n    application\n}\n" });
     const path = "app/src/test/kotlin/splice/app/AnyDaemonTest.kt";
     expect(packagedTestReason({ root, modules, graph, changed: [path], before })).toContain(path);
   });

@@ -13,9 +13,10 @@ on:
 
 env:
   SPLICE_CI_STAGED: ${{ inputs.staged }}
-  # Git gives up on a fetch that has moved under 1 kB/s for 30 s, and checkout then tries again. On Dec 27, 2026 one
-  # worker's fetch sat silent for 356 s before it went on, and the whole run waited for it.
-  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  # Git gives up on a fetch that has moved under 1 MB/s for 30 s, and checkout then tries again. A checkout is 139 MB and
+  # takes about 5 s, but from Dec 25 to 28, 2026 one worker in each of 15 of 224 runs got it at 80 to 390 kB/s, and the
+  # whole run waited 6 to 28 minutes for it. The full-history fetches go quiet for about 5 s at most.
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000000
   GIT_HTTP_LOW_SPEED_TIME: 30
 
 permissions:
@@ -136,11 +137,12 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # The tested commit, compiled once while the plan is made. Every worker of the pull request takes these classes instead of
-  # compiling all 52 modules itself. It starts from this pull request's last compile, or main's, so it compiles what changed. It runs no
-  # check, so no worker can take another run's verdict. Main and release compile everything themselves.
+  # The tested commit, compiled once while the plan is made. Every worker of the run takes these classes instead of
+  # compiling all 52 modules itself. A pull request starts from its last compile, or main's, so it compiles what changed.
+  # Main starts from nothing, so its verdict never rests on classes from two source states. It runs no check, so no
+  # worker can take another run's verdict. A release's workers compile for themselves.
   classes:
-    if: github.event_name == 'pull_request'
+    if: inputs.staged == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -151,6 +153,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/ci-setup
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'pull_request'
         id: last
         with:
           path: .ci/plugins
@@ -165,41 +168,24 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
-      # GitHub gives a pull request's cache to that pull request alone; main never reads it.
+      # GitHub gives a pull request's cache to that pull request alone, and main's to every pull request.
       - name: Keep the classes for the next push
         if: github.job == 'test-classes' && steps.last.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci/plugins
-          key: ${{ steps.last.outputs.cache-primary-key }}
+          key: classes-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts', 'build-logic/src/**', 'gradle/**', 'gradle.properties') }}
 
   # The same with every module's tests, for the workers that run them. The others start on the job above, a minute or more
   # sooner. Until Dec 27, 2026 each of the ten JVM workers compiled its share of the tests: 3,561 s in all, against 2,941 s
   # spent running them.
   test-classes:
-    if: github.event_name == 'pull_request'
+    if: inputs.staged == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       attempt: ${{ github.run_attempt }}
     steps: *compile
-
-  # Main's compile, kept for the pull requests above. Nothing waits for it. A merge that changes no compiled source keeps
-  # the entry that is there.
-  classes-for-pull-requests:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/ci-setup
-      - run: bun tools/gate ci test-classes
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .ci/plugins
-          key: classes-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts', 'build-logic/src/**', 'gradle/**', 'gradle.properties') }}
 
   workers:
     name: verify (${{ matrix.worker }})
@@ -335,6 +321,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          # As in ci-setup: the clean-up drops files every job then downloads again.
+          cache-cleanup: never
       # The same classes the Linux workers take, beside what setup-gradle restored from main.
       - name: Take the commit's compiled classes
         if: needs.classes.result == 'success'

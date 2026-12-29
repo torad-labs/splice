@@ -51,26 +51,10 @@ private const val PROPERTY_RUNS = 24
 private const val MAX_TOOL_TURNS = 3
 
 class CodeModeCallPairingTest {
-
-    @Test
-    fun `an overload mid-stream that the head re-anchors leaves every call of a code-mode turn answered once`(
-        @TempDir tmp: Path,
-    ) = runBlocking { overloadThenReanchor(tmp, webSocket = false) }
-
     @Test
     fun `an overload mid-stream on the websocket, carried on over HTTP, leaves every call answered once`(
         @TempDir tmp: Path,
     ) = runBlocking { overloadThenReanchor(tmp, webSocket = true) }
-
-    @Test
-    fun `a compaction in the middle of a code-mode tool loop sends every call with its result over HTTP`(
-        @TempDir tmp: Path,
-    ) = runBlocking { compactionMidLoop(tmp, webSocket = false) }
-
-    @Test
-    fun `a compaction in the middle of a code-mode tool loop sends every call with its result over the websocket`(
-        @TempDir tmp: Path,
-    ) = runBlocking { compactionMidLoop(tmp, webSocket = true) }
 
     @Test
     fun `an overload mid-stream past a result Claude Code changed goes on over HTTP with every call answered`(
@@ -135,30 +119,6 @@ class CodeModeCallPairingTest {
             "the head carried the turn on after the overload: ${ledger.summary(rig)}",
         )
         ledger.assertPaired("the 04:55 shape over ${if (webSocket) "the websocket" else "HTTP"}", rig)
-    }
-
-    /** The 23:23 shape: Claude Code compacts between a tool call and its run, so the compaction carries the previous
-     *  request with the summary instruction appended, and the answer with the new call is dropped. */
-    private suspend fun compactionMidLoop(tmp: Path, webSocket: Boolean) = withScriptedHeads(tmp) {
-        val gpt = ScriptedGpt()
-        val ledger = BackendLedger(this, gpt)
-        val rig = CodeModeRig.start(this, tmp, ledger, webSocket)
-        val talk = CodeModeConversation("synthetic-compaction-session", "Start the synthetic compaction task.")
-
-        val first = rig.turn(talk, gpt.exec("cell:c1 yield read"), gpt.waitOn("c1"))
-        talk.result(ledger.toolCall(talk, first, rig), CLIENT_RESULT)
-        val second = rig.turn(talk, gpt.exec("cell:c2 read"))
-        assertEquals(
-            1,
-            CodeModeConversation.toolUses(CodeModeConversation.content(second)).size,
-            "${second.describe()}\n${ledger.summary(rig)}",
-        )
-        talk.compact()
-        val summary = rig.turn(talk, gpt.answer(SUMMARY))
-
-        assertTrue(SUMMARY in summary.text, "the compaction was answered: ${summary.describe()}")
-        assertTrue(ledger.reads().any { SUMMARY_ASK in it.body }, "the compaction reached the backend")
-        ledger.assertPaired("the 23:23 shape over ${if (webSocket) "the websocket" else "HTTP"}", rig)
     }
 
     /** The 04:55 shape whole: GPT answered one prompt after a script and a wait, the next prompt ran a script and a

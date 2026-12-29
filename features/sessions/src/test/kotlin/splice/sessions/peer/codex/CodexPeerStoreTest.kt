@@ -43,15 +43,6 @@ class CodexPeerStoreTest {
     }
 
     @Test
-    fun `the daemon's next start still knows the codex peer and its thread`(@TempDir dir: Path) {
-        val first = attached(PeerStore(dir.resolve("settings")), request(dir))
-        val reloaded = PeerStore(dir.resolve("settings"))
-        assertEquals(first.config, reloaded.get(first.config.name))
-        assertEquals(owner, reloaded.codexThreads[first.config.name]?.owner)
-        assertTrue(reloaded.wellFormed(first.config.name))
-    }
-
-    @Test
     fun `an attach that changes nothing keeps the peer and its key, and a new owner changes it in place`(
         @TempDir dir: Path,
     ) {

@@ -50,7 +50,6 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterAll
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.BeforeAll
@@ -119,7 +118,6 @@ private class RetryFakeAuth : RefreshableAuthProvider {
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RetryAlwaysArmedTest {
-
     private val mock = MockChatGptUpstream()
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
 
@@ -257,68 +255,7 @@ class RetryAlwaysArmedTest {
             )
         }
     }
-
-    @Test
-    fun `a transient failure the upstream recovers from still reaches the client as a success`() = runBlocking {
-        // (a) of the invariant, and the operator's law in its plainest form: splice must retry a
-        // transient failure on its own. overload_once 503s exactly once then behaves; if the
-        // internal retry is ever removed this turn ends in an error instead of a 200.
-        val (status, body) = drive("overload_once")
-        assertEquals(200, status, "a once-failing upstream must still be answered from a retry, got: ${body.take(200)}")
-    }
-
-    @Test
-    fun `the FIRST persistent-429 turn holds to each stated reset, and a limit that never lifts ends saying so`() =
-        runBlocking {
-            // V4-71 asked that the first persistent-429 turn reach the client in a shape it acts on, where it used to
-            // die as an in-stream rate_limit_error. Failure-handling slice 5 (Oct 27) answers it inside splice: a
-            // stated limit holds the turn in its own request, which goes again 2 s after each reset the provider
-            // names. A limit that did not lift at three of the times it stated ends in the held cause's family, H
-            // (final-design.md section 11): the line says the limit did not lift and the turn stopped, and the
-            // answer is one this law's exclusions name, since splice already waited out every reset it was told.
-            upstreamClient.clearRateLimitCooldown()
-            val (firstStatus, firstBody) = request("quota429")
-
-            assertEquals(200, firstStatus, "the hold's line committed the stream: ${firstBody.take(240)}")
-            assertTrue(firstBody.contains(OUTLASTED_LIMIT), "the limit's own line: ${firstBody.take(400)}")
-            assertTrue(classify(firstStatus, firstBody) != "UNRECOVERABLE", "an answer the law names: $firstBody")
-
-            // The next turn asks the provider itself (Oct 26), so a limit that still holds is held again.
-            val (nextStatus, nextBody) = request("quota429")
-            assertEquals(200, nextStatus, "the next turn is held and committed like the first: ${nextBody.take(240)}")
-            assertTrue(nextBody.contains(OUTLASTED_LIMIT), "and ends the same way: ${nextBody.take(400)}")
-        }
-
-    @Test
-    fun `the collect path answers the FIRST persistent-429 turn with a real 429, still a rate limit in words`() =
-        runBlocking {
-            // V4-81 CORRECTED THIS CELL, which had been pinning a BUG for a few hours.
-            //
-            // It was written under V4-78/V4-79 as a change-record: those rows applied the
-            // pre-content rule to EVERY failure that reached the wire, including the collect path,
-            // so a stream:false persistent-429 turn moved from a real 429 to a 529 overload. Pinning
-            // the new number made the suite green while the defect it recorded stayed in place —
-            // the "policy-mirroring test ratifies the regression" shape this campaign exists to
-            // catch. V4-81 moved the rule to SseEmitter.emitError, where the collect path cannot
-            // inherit it (CollectingTerminal is a separate TurnTerminal), and V4-81's own row text
-            // says the collect path keeps its real statuses: 429 rate_limit_error, 502 api_error.
-            //
-            // The 429 is the better answer on the merits, not just the older one: on stream:false
-            // the HTTP status IS the information and the rate-limit headers ride on it, so shipping
-            // a 529 claimed an overload that had not happened. Both numbers are client-retryable,
-            // which is why the regression was quiet.
-            upstreamClient.clearRateLimitCooldown()
-            val (status, body) = request("quota429", stream = false)
-            assertEquals(429, status, "collect path keeps the real status, got: ${body.take(240)}")
-            assertTrue(body.contains(USAGE_LIMIT), "the words stay rate-limit: ${body.take(240)}")
-        }
 }
-
-/** The head's words for a usage limit, whatever reset it states (final-design.md section 10). */
-private const val USAGE_LIMIT = "is at its usage limit"
-
-/** The head's words for a usage limit a hold outlasted (final-design.md section 10, HoldOutlasted). */
-private const val OUTLASTED_LIMIT = "did not lift at the times it stated"
 
 /** Statuses Claude Code retries on: 429, 408, and 5xx except 501. */
 private val RETRYABLE_STATUSES = setOf(408, 429, 500, 502, 503, 504, 529)

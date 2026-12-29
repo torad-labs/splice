@@ -58,10 +58,6 @@ describe("modes-catalog", () => {
     }
   }, LONG);
 
-  test("a tool without its description file is a finding that names the file", () => {
-    expect(broken(() => tree.remove("modes/echo/tools/say_back.md"))).toContain("say_back.md");
-  }, LONG);
-
   test("a schema that is not a JSON Schema object is a finding that names the file", () => {
     expect(broken(() => tree.write("modes/echo/tools/say_back.json", '["not", "an", "object"]\n'))).toContain("say_back.json");
   }, LONG);

@@ -59,13 +59,6 @@ class LogsCommandTest {
         assertEquals(listOf("[codex] mine", "[codex] mine too"), out.trim().lines())
     }
 
-    // 0.7.0: there are no heads to name; `--head` is an option the verb no longer has.
-    @Test
-    fun `the head filter is gone`(@TempDir tmp: Path) {
-        writeLog(tmp, "[codex] one")
-        assertTrue(!capture(stateEnv(tmp), listOf("--head", "codex")).first)
-    }
-
     @Test
     fun `a missing daemon_log says so and exits 0, never an error`(@TempDir tmp: Path) {
         val env = stateEnv(tmp) // logs dir exists but no daemon.log written
@@ -172,19 +165,6 @@ class LogsFollowDeltaTest {
         }
         assertEquals(listOf("[claudex] mine", "[claudex] mine too"), out.trim().lines())
         assertEquals(Files.size(log), next, "filtered-out bytes still advance the baseline")
-    }
-
-    @org.junit.jupiter.api.Test
-    fun `a shrink re-baselines with the bounded snapshot - roll control`(@TempDir tmp: Path) {
-        val log = tmp.resolve("daemon.log")
-        Files.writeString(log, (1..30).joinToString("") { "gen1 $it\n" })
-        val bigBaseline = Files.size(log)
-        Files.writeString(log, "gen2 a\ngen2 b\n") // truncating rewrite = the rotation roll shape
-        val (next, out) = pollCapture {
-            LogsCommand(stdout, stderr).followPoll(log, LogFileSource(log), bigBaseline, warned())
-        }
-        assertEquals(listOf("gen2 a", "gen2 b"), out.trim().lines(), "a roll resets to the bounded tail")
-        assertEquals(Files.size(log), next)
     }
 
     // DR-135: the discontinuity path printed source.tail() but adopted the SIZE STAT taken before

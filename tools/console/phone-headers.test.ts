@@ -45,9 +45,11 @@ interface Header {
 
 for (const name of pages) {
   test(`${name}'s header stacks at 375 px and stays on the page`, async () => {
-    const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+    // The longest clock the status shows, beside whatever the page says once its empty answers are in.
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 }, timezoneId: "UTC" });
     try {
-      await page.goto(`http://127.0.0.1:${server.port}/${name}`, { waitUntil: "load" });
+      await page.clock.setFixedTime(new Date("2026-12-29T00:26:00Z"));
+      await page.goto(`http://127.0.0.1:${server.port}/${name}`, { waitUntil: "networkidle" });
       const header: Header = await page.evaluate(() => {
         const head = document.querySelector("header");
         const status = head?.querySelector(".status");

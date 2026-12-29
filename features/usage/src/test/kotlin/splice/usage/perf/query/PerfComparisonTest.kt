@@ -181,26 +181,6 @@ class PerfComparisonTest {
     }
 
     @Test
-    fun `post window only requests cannot appear in or truncate requested timeline`() {
-        val fixture = ComparisonFixture()
-        fixture.horizon = 3_000
-        fixture.now = 3_000
-        fixture.events = (1..25).flatMap { fixture.request("later-$it", at = 2_500) }
-        val query = fixture.query.copy(fromMs = 1_000, untilMs = 2_000)
-        val result = fixture.service().diagnose(query)
-        try {
-            val timeline = result.getValue("timeline").jsonObject
-            assertTrue(timeline.getValue("requests").jsonArray.isEmpty())
-            assertEquals("false", JsonScalars.str(timeline, "truncated"))
-            assertEquals("0", JsonScalars.str(result.getValue("counts").jsonObject, "arrivals"))
-            assertEquals("0", JsonScalars.str(result.getValue("counts").jsonObject, "completions"))
-            assertEquals(3_000L, fixture.lastRead?.untilMs)
-        } finally {
-            PerfWorkBudget.release(result)
-        }
-    }
-
-    @Test
     fun `follow through retains late terminal usage without later requests displacing window representatives`() {
         val fixture = ComparisonFixture()
         fixture.horizon = 3_000

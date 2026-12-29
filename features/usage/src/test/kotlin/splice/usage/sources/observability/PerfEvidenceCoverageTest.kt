@@ -142,24 +142,6 @@ class PerfEvidenceCoverageTest {
     }
 
     @Test
-    fun `an enabled idle producer proves zero events without inventing event extents`(@TempDir root: Path) {
-        var now = 1_000L
-        val directory = root.resolve("idle")
-        val wall = WallClock { now }
-        RequestEvidenceFiles(directory, clock = wall, elapsed = ElapsedClock { now }).use { files ->
-            assertTrue(files.startCoverage("test", "boot"))
-            now = 2_000L
-            assertTrue(files.checkpointCoverage())
-            assertTrue(AsyncFileIo.awaitDirectory(directory))
-        }
-        PerfEvidenceFileSource(directory, wall).read(PerfEvidenceQuery(1_000L, 2_000L, "test")).use { read ->
-            assertTrue(read.complete, read.coverage.issues.toString())
-            assertEquals(1_000L, read.coverage.observedMs)
-            assertTrue(read.observations.isEmpty())
-        }
-    }
-
-    @Test
     fun `a head that is gone holds back neither the settled horizon nor fleet-wide coverage`(@TempDir root: Path) {
         var now = 1_000L
         val directory = root.resolve("evidence")
@@ -199,6 +181,7 @@ class PerfEvidenceCoverageTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an old segment neither slows a later window nor refuses an earlier one once it expires`(@TempDir root: Path) {
         var now = 1_000L

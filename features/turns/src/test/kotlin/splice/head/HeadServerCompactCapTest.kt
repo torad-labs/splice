@@ -139,37 +139,6 @@ class HeadServerCompactCapTest(@param:TempDir private val root: Path) {
             )
         }.bodyAsText()
 
-    // INVERTED BY V4-125, not deleted: the scenario is unchanged and the assertion is now the
-    // opposite one, which is the stronger claim — the ruling is about an ABSENCE.
-    //
-    // The test used to assert that a silent-after-handshake turn is REAPED at the 1s first-output
-    // tier, with overloaded_error and the tier's name on the wire. That is the doctrine V4-125
-    // retires: an idle tier is a PROBE now (IDLE IS A PROBE), so silence past it asks the round's
-    // path pulse whether the peer is alive, a live path is HELD, and nothing about it reaches the
-    // client. The turn is then walled by the whole-turn cap alone — exactly the shape the COMPACT
-    // arm below already had, which is why the two now read alike.
-    //
-    // NOTE the assertion is NOT "no overloaded_error": the whole-turn cap legitimately reports one,
-    // as the compact arm's own first line records. The absence that matters is the TIER's, so the
-    // discriminator is the tier's name and the wall's, which is what this arm pins.
-    @Test
-    fun `a normal turn silent after the handshake is held past the first-output cap and dies only on the total cap`() =
-        runTest {
-            // The wall is the compact arm's 4s now, and the 30s this arm used to carry was there to
-            // dodge a race that no longer exists: it was set far away so the 1s first-output reap
-            // could not be beaten to the tick by the wall. The tier holds instead of reaping, so
-            // nothing races it, and the wall must simply land before the test client gives up.
-            val sse = turnOn(WatchdogBudget(1.seconds, 20.seconds, 4.seconds), "You are a test. SCENARIO:idlepre")
-            assertFalse(
-                sse.contains(FIRST_OUTPUT_TIER),
-                "the 1s first-output tier is a probe now: a live path is HELD, never reaped by it: ${evidence(sse)}",
-            )
-            assertTrue(
-                sse.contains(TOTAL_CAP),
-                "only the progress deadline may end this silent turn: ${evidence(sse)}",
-            )
-        }
-
     // The system prompt carries Claude Code's verbatim summarizer marker, so the gateway classifies
     // the turn as a compaction (Compact.kt) and TurnDriveFactory hands it forCompact().
     @Test

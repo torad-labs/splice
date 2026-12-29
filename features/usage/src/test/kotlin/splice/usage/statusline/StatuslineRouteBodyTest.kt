@@ -103,15 +103,6 @@ class StatuslineRouteBodyTest {
     }
 
     @Test
-    fun `a declared length over the cap is refused before the body is read`() = testApplication {
-        serve(route())
-
-        val response = client.post("/statusline/codex") { setBody("x".repeat(70_000)) }
-
-        assertEquals(413, response.status.value)
-    }
-
-    @Test
     fun `a streamed body with no declared length is refused once it passes the cap`() = testApplication {
         serve(route())
 

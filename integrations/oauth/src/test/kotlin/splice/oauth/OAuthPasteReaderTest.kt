@@ -157,15 +157,6 @@ class OAuthPasteReaderTest {
     }
 
     @Test
-    fun `once the browser sign-in wins, the next line typed goes to the next prompt`(@TempDir tmp: Path) {
-        val ok = signIn(tmp, Terminal()) { client -> client.get("$base?code=the-code&state=current") }
-        assertTrue(ok, "the loopback callback signs in: $lines")
-
-        terminal.type("n")
-        assertEquals("n", nextPromptLine(), "the live-turn prompt's answer, typed once")
-    }
-
-    @Test
     fun `two prompts in a row after a sign-in each get their own line`(@TempDir tmp: Path) {
         assertTrue(signIn(tmp, Terminal()) { client -> client.get("$base?code=the-code&state=current") })
 

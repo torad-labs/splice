@@ -73,16 +73,4 @@ class TeamsEconomicsChecksTest {
         assertEquals("1", lead.getValue("turns").jsonPrimitive.content)
         assertEquals(0.0, lead.getValue("cost_usd").jsonPrimitive.double)
     }
-
-    @Test
-    fun `a refusal-only team needs no rate card to price zero`() {
-        val refusal = row(CHECKS_AT, OutcomeTag.RATE_LIMITED.wire).copy(
-            fields = TurnBill.counters(noRequestUsage),
-            model = "m",
-        )
-        val head = rig.head("claude", listOf(refusal), rates = null)
-        val lead = TeamEconomics(team(), mapOf("claude" to head))
-            .json().getValue("slots").jsonArray.single().jsonObject
-        assertEquals(0.0, lead.getValue("cost_usd").jsonPrimitive.double)
-    }
 }

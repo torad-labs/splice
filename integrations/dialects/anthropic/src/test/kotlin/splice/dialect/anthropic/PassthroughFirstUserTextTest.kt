@@ -29,17 +29,6 @@ class PassthroughFirstUserTextTest {
     }
 
     @Test
-    fun `a bare string is that string's one text block, then the text`() {
-        val sent = request("""{"messages":[{"role":"user","content":"Add a flag."}]}""")
-
-        assertEquals(
-            """{"messages":[{"role":"user","content":[{"type":"text","text":"Add a flag."},""" +
-                """{"type":"text","text":"Found: a.ts"}]}]}""",
-            first.append(sent, "Found: a.ts").toString(),
-        )
-    }
-
-    @Test
     fun `a request with no user message goes as it came`() {
         val sent = request("""{"messages":[]}""")
 

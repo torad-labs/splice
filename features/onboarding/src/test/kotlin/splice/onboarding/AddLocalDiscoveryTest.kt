@@ -30,6 +30,7 @@ class AddLocalDiscoveryTest {
         )
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a local add with no address uses the one runtime that answers`(@TempDir home: Path) {
         val ready = assertInstanceOf(AddPrepared.Ready::class.java, prepare(home, setOf("http://localhost:1234")))
@@ -37,6 +38,7 @@ class AddLocalDiscoveryTest {
         assertTrue(lines.any { it.contains("found a local runtime at http://localhost:1234/v1") })
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a local add with several runtimes answering names them and asks for the address`(@TempDir home: Path) {
         val answering = setOf("http://localhost:11434", "http://localhost:8000")
@@ -45,12 +47,14 @@ class AddLocalDiscoveryTest {
         assertTrue(lines.any { it.contains("localhost:11434/v1") && it.contains("localhost:8000/v1") })
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a local add with nothing answering still asks for the address`(@TempDir home: Path) {
         val refused = assertInstanceOf(AddPrepared.Refused::class.java, prepare(home, emptySet()))
         assertEquals(AddRefusal.BaseUrlRequired("local"), refused.refusal)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `local profile adds without a key, plants placeholder, and checks name before prompting models`(
         @TempDir home: Path,

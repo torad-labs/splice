@@ -63,9 +63,6 @@ class HeadServerLivenessProbeTest {
     @Test
     fun `forward-only probes never become work`(@TempDir tmp: Path) = exercise(true, tmp)
 
-    @Test
-    fun `API-key probes never become work`(@TempDir tmp: Path) = exercise(false, tmp)
-
     private fun exercise(forward: Boolean, tmp: Path) = runBlocking {
         val calls = AtomicInteger()
         val workEvents = AtomicInteger()

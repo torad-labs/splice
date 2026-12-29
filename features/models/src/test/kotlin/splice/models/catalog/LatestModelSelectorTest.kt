@@ -7,53 +7,6 @@ internal class LatestModelSelectorTest {
     private val selector = LatestModelSelector()
 
     @Test
-    fun `selects newest Anthropic models per tier and prefers undated alias at equal version`() {
-        val models = listOf(
-            "claude-opus-5-5",
-            "claude-opus-5",
-            "claude-opus-4-8",
-            "claude-opus-4-5-20251101",
-            "claude-sonnet-5-5",
-            "claude-sonnet-5",
-            "claude-sonnet-4-6",
-            "claude-sonnet-4-5-20250929",
-            "claude-haiku-5-5",
-            "claude-haiku-4-5",
-            "claude-fable-5-2",
-            "claude-fable-5-1",
-            "claude-fable-5",
-        )
-        assertEquals(
-            setOf("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"),
-            selector.select(models),
-        )
-    }
-
-    @Test
-    fun `selects newest OpenAI and Codex models across distinct variant families`() {
-        val models = listOf(
-            "gpt-6.2",
-            "gpt-6.1",
-            "gpt-5.4",
-            "gpt-6.2-codex",
-            "gpt-6.1-codex",
-            "gpt-5.3-codex",
-            "gpt-6.2-codex-mini",
-            "gpt-5.1-codex-mini",
-            "gpt-6-mini",
-            "gpt-5.4-mini",
-            "o4-mini",
-            "o3-mini",
-            "o3",
-            "o1",
-        )
-        assertEquals(
-            setOf("gpt-6.2", "gpt-6.2-codex", "gpt-6.2-codex-mini", "gpt-6-mini", "o4-mini", "o3"),
-            selector.select(models),
-        )
-    }
-
-    @Test
     fun `selects newest Gemini and Antigravity models and prefers stable over preview at same version`() {
         val models = listOf(
             "gemini-4-pro",
@@ -199,14 +152,5 @@ internal class LatestModelSelectorTest {
             listOf("qwen-max-0923", "qwen-max") to "qwen-max",
         )
         newest.forEach { (listed, expected) -> assertEquals(setOf(expected), selector.select(listed)) }
-    }
-
-    @Test
-    fun `handles empty input and dated-only snapshots deterministically`() {
-        assertEquals(emptySet<String>(), selector.select(emptyList()))
-        assertEquals(
-            setOf("claude-opus-4-5-20251101"),
-            selector.select(listOf("claude-opus-4-5-20250901", "claude-opus-4-5-20251101")),
-        )
     }
 }

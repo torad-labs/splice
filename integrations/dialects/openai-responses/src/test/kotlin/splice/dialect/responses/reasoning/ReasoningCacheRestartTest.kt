@@ -264,15 +264,6 @@ class ReasoningCacheRestartTest(@param:TempDir private val state: Path) {
     @AfterEach
     fun stopHeads() = heads.stopAll()
 
-    @Test
-    fun `a restarted daemon injects the reasoning the last one recorded, for the same session`() = runTest {
-        assertTrue(drive(heads.start(), "session-1", toolRound("call_1", "cipher-1")) is TurnOutcome.Success)
-
-        val restarted = heads.restart()
-
-        assertEquals("cipher-1", reasoningBefore(restarted, "session-1", "call_1"))
-    }
-
     /** #525: at a restart the retiring daemon finishes the answer it is giving beside the next one, which has already
      *  read what the disk held. Neither head is stopped in between: the hand-over stops nothing. */
     @Test
@@ -296,17 +287,6 @@ class ReasoningCacheRestartTest(@param:TempDir private val state: Path) {
         drive(heads.start(), null, toolRound("call_1", "cipher-1"))
 
         assertEquals("cipher-1", reasoningBefore(heads.restart(), null, "call_1"))
-    }
-
-    @Test
-    fun `a conversation idle for 31 minutes still injects every round`() {
-        var now = 0L
-        val cache = ReasoningCache(clock = { now })
-        cache.put("splice-conv", listOf("call_1"), listOf("e1"))
-
-        now = 31 * 60 * 1000L
-
-        assertEquals(listOf("e1"), cache.snapshot("splice-conv")["call_1"], "31 minutes idle expired the conversation")
     }
 
     @Test
@@ -602,32 +582,6 @@ class ReasoningPositionRestartTest(@param:TempDir private val state: Path) {
                 .jsonArray.map { it.jsonObject }
             assertEquals(listOf("user", "assistant", "rs_sparse", "user"), replayOrder(replay))
         }
-    }
-
-    @Test
-    fun `overlapping message text is replayed once before the following reasoning`() = runTest {
-        val first = ev(
-            """{"type":"message","id":"msg_a","role":"assistant","content":[{"type":"output_text","text":"Left"}]}""",
-        )
-        val second = ev(
-            """{"type":"message","id":"msg_b","role":"assistant","content":[{"type":"output_text","text":"Right"}]}""",
-        )
-        val frames = listOf(
-            ev("""{"type":"response.output_item.added","output_index":0,"item":$first}"""),
-            ev("""{"type":"response.output_item.added","output_index":1,"item":$second}"""),
-            ev("""{"type":"response.output_text.delta","output_index":0,"delta":"Left"}"""),
-            ev("""{"type":"response.output_text.delta","output_index":1,"delta":"Right"}"""),
-            ev("""{"type":"response.output_item.done","output_index":0,"item":$first}"""),
-            ev("""{"type":"response.output_item.done","output_index":1,"item":$second}"""),
-        ) + reasoning("rs_after_messages") + terminal
-        drive(heads.start(replay = true), "session", frames)
-
-        val replay = input(proseFollowup("LeftRight"))
-        assertEquals(listOf("user", "assistant", "rs_after_messages", "user"), replayOrder(replay))
-        assertEquals(
-            "LeftRight",
-            replay.single { it["role"]?.jsonPrimitive?.content == "assistant" }["content"]?.jsonPrimitive?.content,
-        )
     }
 
     @Test

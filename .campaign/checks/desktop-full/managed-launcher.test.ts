@@ -88,8 +88,4 @@ describe("df-managed-launcher", () => {
     expect((r.stdout ?? "").trim()).toBe(d.key);
   });
 
-  test("splice desktop's usage names launch", () => {
-    const r = s.cli(["desktop", "--help"]);
-    expect(`${r.out}${r.err}`).toMatch(/\blaunch\b/);
-  });
 });

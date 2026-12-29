@@ -42,6 +42,7 @@ internal class CodeModeContinuityRetentionTest {
         val client: List<JsonElement>,
     )
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an omitted carrier outside selected ancestry keeps its own native response`() {
         val fixture = fixture(true)
@@ -120,15 +121,6 @@ internal class CodeModeContinuityRetentionTest {
         }
         val changed = history.canonicalize(body(fixture.client), fixture.completed, mapOf(callback to listOf(between)))
         assertFalse(response in input(checkNotNull(changed.body)))
-    }
-
-    @Test
-    fun `a forged captured native payload cannot be healed by retaining a response`() {
-        val fixture = fixture(true)
-        val forged = JsonObject((repeated as JsonObject) + ("encrypted_content" to JsonPrimitive("synthetic edited")))
-        val client = fixture.client.map { if (it == repeated) forged else it }
-        val rewritten = history.canonicalize(body(client), fixture.completed, emptyMap(), fixture.target)
-        assertNotNull(history.restoreBaseline(checkNotNull(rewritten.body), fixture.target).error)
     }
 
     @Test

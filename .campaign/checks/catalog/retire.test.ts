@@ -95,6 +95,7 @@ describe("gw-retire", () => {
   let before: Record<string, string> = {};
   let linkBefore: string | null = null;
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a head a live session runs on is refused, the session named, and nothing changes", async () => {
     const p = stand();
     standing.push(p);

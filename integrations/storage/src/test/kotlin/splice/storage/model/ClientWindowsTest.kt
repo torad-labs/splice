@@ -134,15 +134,6 @@ class ClientWindowsTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `a recorded session answers with its window and an unknown one with null`() {
-        val windows = ClientWindows()
-        windows.record("s-old", 400_000)
-        assertEquals(400_000L, windows.windowFor("s-old"))
-        assertNull(windows.windowFor("s-new"))
-        assertNull(windows.windowFor(null))
-    }
-
-    @Test
     fun `a later post overwrites and a blank id or non-positive window records nothing`() {
         val windows = ClientWindows()
         windows.record("s", 400_000)

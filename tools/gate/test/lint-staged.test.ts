@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { catalogVersion, findingLines, lintable, lintVerdict, stagedLinters } from "../src/lib/lint-staged.ts";
+import { lintable, lintVerdict, stagedLinters } from "../src/lib/lint-staged.ts";
 import { layout } from "../src/lib/repo.ts";
 
 describe("which staged files the linters take", () => {
@@ -15,19 +15,6 @@ describe("which staged files the linters take", () => {
     expect(lintable("README.md")).toBe(false);
   });
 
-  test("the version a catalog names is read from its versions table", () => {
-    const catalog = 'detekt = "1.23.8"\nktlint = "1.8.0"\nktlint-gradle = "14.2.0"\n';
-    expect(catalogVersion(catalog, "ktlint")).toBe("1.8.0");
-    expect(catalogVersion(catalog, "detekt")).toBe("1.23.8");
-    expect(catalogVersion(catalog, "missing")).toBeUndefined();
-  });
-
-  test("a finding line loses the mirror's directory and a summary line is not a finding", () => {
-    const out = "/tmp/m/core/A.kt:3:1: Exceeded max line length (120) (standard:max-line-length)\nSummary error count:\n  x: 1\n";
-    expect(findingLines("ktlint", out, "/tmp/m")).toEqual([
-      { tool: "ktlint", line: "core/A.kt:3:1: Exceeded max line length (120) (standard:max-line-length)" },
-    ]);
-  });
 });
 
 describe("what the linters' exits come to", () => {

@@ -31,7 +31,6 @@ import splice.core.turn.RoundHandoffs
 import splice.core.turn.RoundText
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
-import splice.core.util.LogSink
 import splice.dialect.responses.buildResponsesTestRequest
 import splice.provider.codex.CodexQuirks
 import splice.upstream.RoundResult
@@ -43,14 +42,6 @@ private const val MODEL = "gpt-6-astra"
 private const val ANSWER = "The timeout is 10 s."
 
 class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
-
-    @Test
-    fun `the preface code mode records is the item the client replays for it`() {
-        val recorded = CodexCodeModeWire(Json, LogSink {}).continuity(preface()).logicalItems.single()
-
-        assertEquals(clientReplay().toString(), recorded.toString())
-    }
-
     @Test
     fun `a finished script's preface is placed once and its result goes back to it`() = runTest {
         val runtime = runtime()

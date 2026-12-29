@@ -240,7 +240,7 @@ class UpstreamClientPlanLimitTest {
 private const val PLAN_BODY =
     """{"type":"error","error":{"type":"rate_limit_error","message":"Extra usage is required to keep going."}}"""
 
-// Claude Code 2.1.257's stop phrases, the list RateLimitRefusalClientContractTest sweeps.
+// Claude Code 2.1.257's stop phrases.
 private val CLIENT_STOP_PHRASES = listOf(
     "service_spend_limit_reached",
     "exceeded_limit",

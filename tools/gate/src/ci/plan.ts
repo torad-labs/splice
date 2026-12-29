@@ -9,12 +9,9 @@ export interface Receipt { worker: string; candidate: string; plan: string; ok: 
 // Suites split by class across every JVM worker. :features-server:test joined on Dec 17, 2026: at 357 s it was
 // larger than a balanced share of a pull request's selection, so whichever worker took it whole finished last.
 export const HEAVY = new Set([":app:test", ":features-turns:test", ":features-server:test"]);
-// Six JVM workers since Dec 17, 2026: with measured weights the summed test time per worker falls from 742 s at four
-// to 494 s at six. Each extra worker repeats its own compile, so more workers stop paying once that dominates.
-export const JVM_SHARDS = 6;
-// Main run 51903750044 measured 3439 s of test tasks; ten PR workers
-// bring the target share from 430 s at eight to 344 s.
-export const PR_JVM_SHARDS = 10;
+// Main run 51903750044 measured 3439 s of test tasks; ten workers bring the target share from 430 s at eight to 344 s.
+// Main had six until Dec 29, 2026, while each of its workers still compiled the commit for itself.
+export const JVM_SHARDS = 10;
 const JOURNEYS = [":envE2eMatrix", ":e2eFullMatrix", ":accountJourneys", ":modClientJourney"];
 const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":loginRenewalPackaged", ...JOURNEYS, ":codeModePackagedMock", ":app:codeModePackagedTest"]);
 const TOOLING = new Set([":releaseTests", ":codeModeQualificationGuards", ":toolsLibTests"]);
@@ -27,7 +24,7 @@ export function partitionGraph(
   unsharded: ReadonlySet<string> = new Set(),
   full = false,
 ): Plan {
-  if (!Number.isInteger(count) || count < 1 || count > PR_JVM_SHARDS) throw new Error("Invalid JVM worker count");
+  if (!Number.isInteger(count) || count < 1 || count > JVM_SHARDS) throw new Error("Invalid JVM worker count");
   const byPath = new Map(tasks.map((task) => [task.path, task]));
   if (byPath.size !== tasks.length) throw new Error("Duplicate task identity");
   const visiting = new Set<string>(), ancestors = new Map<string, Set<string>>();

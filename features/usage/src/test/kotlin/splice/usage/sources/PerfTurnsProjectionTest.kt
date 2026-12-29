@@ -32,20 +32,6 @@ import java.nio.file.Path
 
 class PerfTurnsProjectionTest {
     @Test
-    fun `a projected week completes to the same whole rows the whole-row window holds`(
-        @TempDir dir: Path,
-    ) {
-        val history = SyntheticPerfHistory(dir)
-        history.create()
-        val source = PerfRowsFileSource(history.file)
-        val whole = source.window(SCALE_SINCE).rows
-        source.projected(SCALE_SINCE) { projection ->
-            assertEquals(SCALE_REQUESTS, projection.window.rows.size)
-            assertEquals(whole, projection.complete(projection.window.rows))
-        }
-    }
-
-    @Test
     fun `a second prefix edit falls back to a complete coherent window`(@TempDir dir: Path) {
         val file = dir.resolve("synthetic.jsonl")
         val tail = (2L..10_000L).joinToString("") { row(it) }

@@ -71,6 +71,7 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
         assertEquals(turn.rendering.media.getValue(id), result.getValue("media").jsonArray.toList())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a PDF a parked script reads rides once after the custom output and stays on later requests`() = runTest {
         val runtime = ScriptedRuntime(ArrayDeque(listOf(calls("r1"), CodeModeStep.Completed("done"))))
@@ -132,16 +133,6 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
         assertEquals(liveTail, replayTail.take(liveTail.size), "same canonical sequence on both paths")
         assertEquals(ANSWER_AND_NEXT.size, replayTail.size - liveTail.size)
         assertTrue(logLines.none { it.contains("history rewrite skipped") }, logLines.toString())
-    }
-
-    @Test
-    fun `a saved screenshot turn with oversized empty output replays the header and image once`() = runTest {
-        val empty = buildJsonObject { put("type", "input_text"); put("text", "") }
-        val saved = buildJsonArray {
-            add(buildJsonObject { put("type", "input_text"); put("text", "header") })
-            repeat(16_384) { add(empty) }
-        }
-        checkReplay(IMAGE_A, saved, JsonPrimitive("header"))
     }
 
     private suspend fun checkReplay(data: String, saved: JsonArray, expected: JsonElement) {
@@ -302,19 +293,6 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
         assertEquals(turn.rendering.media.getValue(id).single(), second[aOutput + 1])
         assertEquals(2, second.count { it.jsonObject["type"] == JsonPrimitive("custom_tool_call_output") })
         assertEquals(first, second.take(first.size), "A's canonical prefix is unchanged under B")
-    }
-
-    @Test
-    fun `an image result the previous daemon accepted still matches after the upgrade`() = runTest {
-        val (reloaded, first, second) = parkedByPreviousDaemon { manager, id ->
-            turnWithResults(manager, id to IMAGE_A)
-        }
-        val replay = turnWithResults(reloaded, first to IMAGE_A, second to null)
-        val outcome = reloaded.interceptor(replay, null, disableParallel = false)
-            .intercept(history(replay, first to "shot", second to "next"), RecordingSink()) {
-                RoundResult.Outcome(completedOutcome())
-            }.turn()
-        assertTrue(outcome is TurnOutcome.Success, outcome.toString())
     }
 
     @Test

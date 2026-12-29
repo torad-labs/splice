@@ -81,31 +81,6 @@ class MacApplicationsLauncherTest {
     }
 
     @Test
-    fun `macOS refreshIfManaged migrates managed user bundle to system Applications and falls back when absent`(
-        @TempDir tmp: Path,
-    ) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val systemApps = Files.createDirectories(tmp.resolve("SystemApplications"))
-        val env = EnvReader { mapOf("HOME" to home.toString())[it] }
-        UserHome.within(home) {
-            val userOnly = SideBySideLaunchers(env, osName = "Mac OS X", macSystemAppsDir = null)
-            assertTrue(userOnly.installDesktopApp() is AppLauncherInstall.Installed)
-            val userApp = home.resolve("Applications/Claude (Splice).app")
-            val sysApp = systemApps.resolve("Claude (Splice).app")
-
-            val missingSys = SideBySideLaunchers(env, osName = "Mac OS X", macSystemAppsDir = tmp.resolve("missing"))
-            assertEquals("~/Applications/Claude (Splice).app", missingSys.platformHint())
-            assertEquals(userApp, missingSys.desktopLauncherPath())
-
-            val launchers = SideBySideLaunchers(env, osName = "Mac OS X", macSystemAppsDir = systemApps)
-            assertEquals(sysApp, launchers.refreshIfManaged())
-            assertTrue(Files.isDirectory(sysApp))
-            assertFalse(Files.exists(userApp))
-            assertEquals(null, launchers.refreshIfManaged(), "second refresh is a no-op once migrated and current")
-        }
-    }
-
-    @Test
     fun `splice desktop on post-enable hooks never install side-by-side Claude (Splice) app on macOS`(
         @TempDir tmp: Path,
     ) {

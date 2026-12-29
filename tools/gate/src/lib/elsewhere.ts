@@ -6,7 +6,8 @@
 // from a snapshot of the worktree and exits with the command's status. With none set, Gradle runs here.
 // Pre-push sends its CPU-heavy legs that need nothing of this machine through the same runner (legsElsewhere). The
 // setting is opt-in and lives only in untracked config: with none set, every leg and Gradle run here, as they always did.
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { machine, type } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { recordHandledError } from "./handled-error.ts";
@@ -355,19 +356,10 @@ async function pump(stream: ReadableStream<Uint8Array> | undefined, log: RunOutp
 
 /** Decode base64-encoded artifact bytes streamed on stdout into [file] in constant memory. */
 async function writeBase64Artifact(stream: ReadableStream<Uint8Array>, file: string): Promise<void> {
-  const out = createWriteStream(file);
+  const out = await open(file, "w");
   const decoder = new TextDecoder();
   let carry = "";
   let sawPadding = false;
-  const writeChunk = (buf: Buffer): Promise<void> =>
-    new Promise((resolve, reject) => {
-      out.write(buf, (error) => (error ? reject(error) : resolve()));
-    });
-  const closeOut = (): Promise<void> =>
-    new Promise((resolve, reject) => {
-      out.once("error", reject);
-      out.end(() => resolve());
-    });
   try {
     for await (const raw of stream) {
       const clean = (carry + decoder.decode(raw, { stream: true })).replace(/\s+/g, "");
@@ -379,19 +371,17 @@ async function writeBase64Artifact(stream: ReadableStream<Uint8Array>, file: str
         throw new Error("runner returned invalid base64 artifact data");
       }
       if (slice.includes("=")) sawPadding = true;
-      await writeChunk(Buffer.from(slice, "base64"));
+      await out.writeFile(Buffer.from(slice, "base64"));
     }
     const tail = (carry + decoder.decode()).replace(/\s+/g, "");
     if (tail.length > 0) {
       if (tail.length % 4 !== 0 || sawPadding || !BASE64_CHUNK.test(tail)) {
         throw new Error("runner returned truncated or invalid base64 artifact data");
       }
-      await writeChunk(Buffer.from(tail, "base64"));
+      await out.writeFile(Buffer.from(tail, "base64"));
     }
-    await closeOut();
-  } catch (error) {
-    out.destroy();
-    throw error;
+  } finally {
+    await out.close();
   }
 }
 

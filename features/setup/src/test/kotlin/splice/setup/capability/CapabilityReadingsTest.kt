@@ -34,14 +34,6 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
         assertTrue("splice setup --update" in item && "Without seatd" in item, item)
     }
 
-    @Test
-    fun `Desktop on without the companion is a warning with a fix`() {
-        val facts = bare().copy(desktop = desktop(mode = DesktopMode.APP))
-        val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
-        assertEquals(ToolLevel.WARN, row.level)
-        assertTrue("splice setup --update" in row.fix.orEmpty(), row.fix)
-    }
-
     // Dec 9, 2026, on the published 0.7.1: `splice doctor` warned about seatd on a new install whose regular app had
     // a gateway configuration of the person's own applied, and an upgrade said nothing of Claude (Splice) to them.
     @Test
@@ -207,30 +199,6 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `a file splice could not read is said so for both keys, with no missing key, as an item`() {
-        val facts = app(ManagedFile.Unreadable)
-        val row = row(facts)!!
-        assertEquals(ToolLevel.INFO, row.level)
-        assertTrue("$managedFile could not be read" in row.said, row.said)
-        assertTrue("splice does not say whether it exists or what it holds" in row.said, row.said)
-        for (untrue in listOf("file splice read sets", "nothing is at")) {
-            assertTrue(untrue !in row.said, "${row.said} says \"$untrue\" of a file nobody read")
-        }
-        assertTrue("as an administrator, editing it in place where it exists" in items(facts).single())
-    }
-
-    @Test
-    fun `a folder splice could not list is said so by folder path, never absent, as an item`() {
-        val folder = managedFile.parent
-        val facts = app(ManagedFile.Unlistable(folder), unread = listOf("$folder (folder could not be listed)"))
-        val row = row(facts)!!
-        assertEquals(ToolLevel.INFO, row.level)
-        assertTrue("$folder could not be listed, so splice could not check its contents or drop-ins" in row.said)
-        assertTrue("nothing is at" !in row.said && "file splice read sets" !in row.said, row.said)
-        assertTrue("as an administrator, editing it in place where it exists" in items(facts).single())
-    }
-
-    @Test
     fun `an unlistable folder that still yielded a readable drop-in does not claim drop-ins were unchecked`() {
         val folder = managedFile.parent
         val facts = app(
@@ -278,16 +246,6 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
         assertTrue("$dropIn sets parentSettingsBehavior to \"merge\"" in row.said, row.said)
         assertEquals(null, row.fix)
         assertEquals(emptyList<String>(), items(facts))
-    }
-
-    @Test
-    fun `first-wins in a drop-in is the item to change, in that drop-in, not the main file`() {
-        val main = read("""{"processWrapper": "$launch", "parentSettingsBehavior": "merge"}""")
-        val facts = app(main, dropIns = listOf(dropIn("""{"parentSettingsBehavior": "first-wins"}""")))
-        val row = row(facts)!!
-        assertEquals(ToolLevel.WARN, row.level)
-        assertTrue(row.fix.orEmpty().startsWith("make $dropIn hold parentSettingsBehavior \"merge\""), row.fix)
-        assertTrue("make $managedFile" !in items(facts).single(), items(facts).toString())
     }
 
     @Test

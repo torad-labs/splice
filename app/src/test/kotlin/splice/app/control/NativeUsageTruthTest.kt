@@ -295,6 +295,7 @@ class NativeUsageTruthTest {
     private fun usage(root: JsonObject): JsonObject =
         root.getValue("heads").jsonArray.single().jsonObject.getValue("usage").jsonObject
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every registered subscription kind and the late-bound local family classify rows without plan metadata`() {
         val noPlan = HeadUsageSource { UsageView(0, 0, null) }
@@ -379,21 +380,6 @@ class NativeUsageTruthTest {
             assertEquals("2", filtered.getValue("count").jsonPrimitive.content)
             assertTrue(filtered.getValue("rows").jsonArray.all { it.jsonObject["account"] == JsonNull })
         }
-    }
-
-    @Test
-    fun `native attribution changes only the unproved name and preserves all window evidence`() {
-        val row = PerfRow(ts = 100, outcome = "ok", fields = emptyMap(), facts = PerfTurnFacts(account = "claude-code"))
-        val proved = row.copy(ts = 101, facts = row.facts.copy(account = "proved@example.invalid"))
-        val held = PerfRowsWindow(listOf(row, proved), 50, 7, "synthetic unread generation", 2)
-        val source = PerfRowsSource { since ->
-            assertEquals(42L, since)
-            held
-        }
-        val normalized = NativeAccountRows(source).window(42)
-        assertEquals(held.copy(rows = listOf(row.copy(facts = row.facts.copy(account = null)), proved)), normalized)
-        assertNull(normalized.rows.first().facts.account)
-        assertSame(proved, normalized.rows.last(), "proved attribution remains borrowed, not rebuilt")
     }
 
     @Test

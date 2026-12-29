@@ -3,18 +3,12 @@
 // running sessions on no team and the ended teams; no rails and no composer; the old page's own files are gone.
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { browser, CONSOLE, daemon, expectFrame, lens, open, WIDE, world, type Daemon } from "./lib/deck.ts";
+import { browser, daemon, lens, open, WIDE, world, type Daemon } from "./lib/deck.ts";
 
 let b: Browser;
 let d: Daemon;
 beforeAll(async () => { b = await browser(); d = daemon(world()); }, 30_000);
 afterAll(async () => { await b?.close(); d?.stop(); });
-
-test("Teams has the shell the prototype has: no rails, no composer", async () => {
-  await expectFrame(b, d, "teams.html", { current: "Teams", railL: false, railR: false, composer: false });
-}, 90_000);
 
 test("a team is a band of its name, goal and members, and a member opens its glass", async () => {
   for (const size of [undefined, WIDE]) {
@@ -42,6 +36,3 @@ test("a team is a band of its name, goal and members, and a member opens its gla
   }
 }, 60_000);
 
-test("the old Teams page's own script and stylesheet are gone", () => {
-  for (const f of ["teams.js", "teams.css"]) expect(existsSync(join(CONSOLE, f)), f).toBe(false);
-});

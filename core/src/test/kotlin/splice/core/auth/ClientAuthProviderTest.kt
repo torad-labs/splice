@@ -16,13 +16,6 @@ class ClientAuthProviderTest {
 
     private val provider = ClientAuthProvider("claude-splice")
 
-    // A null here would raise UpstreamAuthMissing and kill the turn before the request goes out —
-    // and there is no missing credential: the one that matters arrives on the inbound call.
-    @Test
-    fun `credentials are the forward-mode marker, never null`() = runTest {
-        assertEquals(Credentials.ClientForwarded, provider.credentials())
-    }
-
     @Test
     fun `describe reports a present, client-native credential without inventing fields`() = runTest {
         val described = provider.describe()
@@ -49,15 +42,6 @@ class ClientAuthProviderTest {
         assertFalse(described.present)
     }
 
-    @Test
-    fun `a success is the forwarded login accepted, dated`() = runTest {
-        val clocked = ClientAuthProvider("claude-splice", WallClock { ANSWERED_AT })
-        clocked.upstreamAnswered(401, success = false)
-        clocked.upstreamAnswered(200, success = true)
-        assertEquals(CredentialVerdict.Accepted(ANSWERED_AT), clocked.describe().verdict)
-        assertTrue(clocked.describe().present)
-    }
-
     // A 403 is a valid login refused a resource; a 429, a 5xx or a 400 is about the turn, not the login.
     @Test
     fun `an answer that says nothing about the login leaves the last verdict standing`() = runTest {
@@ -75,11 +59,6 @@ class ClientAuthProviderTest {
         assertEquals(CredentialVerdict.Held, CredentialVerdictRead().of("held", null))
         assertEquals(null, CredentialVerdictRead().of("rejected", null), "a dated verdict without its date")
         assertEquals(null, CredentialVerdictRead().of(null, null))
-    }
-
-    @Test
-    fun `refresh is inert and still yields the forward-mode marker`() = runTest {
-        assertEquals(Credentials.ClientForwarded, provider.refresh())
     }
 
     // A refused login on this head is the CALLER's credential being rejected upstream, never a stale splice

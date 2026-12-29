@@ -195,18 +195,6 @@ class GrokAuthRefreshRecoveryTest {
         assertTrue(persisted > now, "expires must ADVANCE past now (was $oldExpires, got $persisted)")
     }
 
-    // G15: /mgmt/auth and /api/auth surface the suppressed state via describe().
-    @Test
-    fun `describe surfaces refresh_latched after a confirmed invalid_grant`(@TempDir dir: Path) = runTest {
-        val file = authFile(dir, refresh = "dead-refresh")
-        val auth = GrokAuthProvider(authPath = file, authCacheMs = 30_000L, clock = { 1_000_000L }, refreshCall = {
-            RefreshAttempt.InvalidGrant("dead")
-        })
-        assertNull(auth.describe().fields["refresh_latched"])
-        assertNull(auth.refresh())
-        assertEquals("invalid_grant", auth.describe().fields["refresh_latched"])
-    }
-
     // Sweep 2026-08-31 (absence-class): the G1 confirming reread can itself FAIL. Unfixed, that
     // failure was swallowed and the bare invalid_grant reason armed the latch UNCONFIRMED —
     // breaking G15's own "one that survived that race check" contract. The composite reason

@@ -51,6 +51,7 @@ class ClaudeLastLoginNoticeTest {
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a command on its last login near a limit says so once through the operator's own command`() = runBlocking {
         // Claude Code's own login has used up the week of the model the sessions ask for, which its provider names

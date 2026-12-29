@@ -42,6 +42,7 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
     private var startLimited = false
     private var overrideOnFailure: String? = null
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a refused candidate restores the original listeners before Java takes their ports`() {
         val intact = install()
@@ -78,6 +79,7 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
         assertIntact(intact)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a failed explicit rollback restores only previously active owned TCP sockets`() {
         val intact = install()
@@ -110,6 +112,7 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
         assertIntact(intact + extras)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an override appearing during a failure is not started or reported as restored on green health`() {
         install()
@@ -126,6 +129,7 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
         assertFalse("restarted, serving $INSTALLED" in said, said)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a service switched to a similarly named launcher during failure is left alone`() {
         install()
@@ -141,6 +145,7 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
         assertEquals(PRIOR, link(home, "previous"))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the managed service restores a lost head alongside the listeners that survived`() {
         val intact = install(managed = true)
@@ -156,6 +161,7 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
         assertIntact(intact)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a working upgrade leaves the sockets available to the new daemon`() {
         val intact = install(managed = true)
@@ -169,6 +175,7 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
         assertIntact(intact)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a failed non-socket systemd service clears start-limit and recovers under systemd`() {
         val intact = install(withSockets = false)
@@ -186,6 +193,7 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
         assertIntact(intact)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a failed service with surviving sockets clears start-limit and re-inherits them`() {
         val intact = install()

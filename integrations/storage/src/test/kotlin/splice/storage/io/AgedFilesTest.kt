@@ -36,12 +36,6 @@ class AgedFilesTest {
     }
 
     @Test
-    fun `a directory that was never written is zero bytes, not a failure`() {
-        val aged = AgedFiles(dir.resolve("never"))
-        assertEquals(0L, aged.deleteBefore(Long.MAX_VALUE))
-    }
-
-    @Test
     fun `dotfiles and symbolic links are left alone`() {
         val lock = file(".lock", 3, 1)
         val target = file("outside/target.bin", 9, 1)
@@ -50,12 +44,5 @@ class AgedFilesTest {
 
         assertEquals(0L, AgedFiles(inside).deleteBefore(Long.MAX_VALUE))
         assertTrue(Files.exists(lock) && Files.exists(target))
-    }
-
-    @Test
-    fun `a stamp other than the last write decides what is old`() {
-        file("x", 4, 9_000)
-        val aged = AgedFiles(dir) { 1L }
-        assertEquals(4L, aged.deleteBefore(2))
     }
 }

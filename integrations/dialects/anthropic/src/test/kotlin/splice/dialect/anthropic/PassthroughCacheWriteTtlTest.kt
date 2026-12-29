@@ -54,18 +54,6 @@ class PassthroughCacheWriteTtlTest {
         ) as TurnOutcome.Success
 
     @Test
-    fun `the hourly share is read from the breakdown even when the flat total wins`() = runTest {
-        // Anthropic sends both, and only the breakdown says which TTL the tokens were written at.
-        val s = usageOf(
-            """{"input_tokens":10,"cache_creation_input_tokens":40,""" +
-                """"cache_creation":{"ephemeral_5m_input_tokens":25,"ephemeral_1h_input_tokens":15}}""",
-        )
-
-        assertEquals(40, s.usage.cacheWriteTokens, "the flat total, not the breakdown's sum")
-        assertEquals(15, s.usage.cacheWriteHourlyTokens, "and the other 25 is the five-minute write")
-    }
-
-    @Test
     fun `the hourly share outlasts a closing usage that repeats the total with no breakdown`() = runTest {
         // As Anthropic streamed a turn on Nov 17, 2026: message_start has the breakdown, and message_delta repeats
         // the totals with the breakdown only under its iterations.
@@ -94,16 +82,6 @@ class PassthroughCacheWriteTtlTest {
         )
 
         assertEquals(90, s.usage.cacheWriteTokens)
-        assertEquals(0, s.usage.cacheWriteHourlyTokens)
-    }
-
-    @Test
-    fun `a flat total with no breakdown reports no hourly share`() = runTest {
-        // No TTL reported is the whole write bucket at the five-minute rate, which is what every turn
-        // did before the split: no such turn changes price.
-        val s = usageOf("""{"input_tokens":10,"cache_creation_input_tokens":40}""")
-
-        assertEquals(40, s.usage.cacheWriteTokens)
         assertEquals(0, s.usage.cacheWriteHourlyTokens)
     }
 

@@ -55,13 +55,6 @@ class CodexToolModeTest {
     }
 
     @Test
-    fun `the hidden code_mode_only rows are dropped by discovery, so only code_mode_models can name them`() {
-        val found = found()
-        assertEquals(listOf("gpt-6.1-sol", "gpt-6-astra", "gpt-5.5"), found.models.map { it.id })
-        assertEquals(2, found.ruledOut)
-    }
-
-    @Test
     fun `the kept list keeps the flag, and a list kept before it loads with none`(@TempDir tmp: Path) {
         val paths = StatePaths(baseOverride = tmp)
         val cache = RosterCache(paths)

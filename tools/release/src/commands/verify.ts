@@ -61,25 +61,26 @@ interface Ran {
   readonly output: string;
 }
 
-function run(repoRoot: string, argv: readonly string[], env: Record<string, string> = {}): Ran {
-  const proc = Bun.spawnSync([...argv], {
+async function run(repoRoot: string, argv: readonly string[], env: Record<string, string> = {}): Promise<Ran> {
+  const proc = Bun.spawn([...argv], {
     cwd: repoRoot,
     env: { ...Bun.env, ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
-  return { ok: proc.exitCode === 0, output: `${proc.stdout.toString()}${proc.stderr.toString()}` };
+  const [stdout, stderr, exitCode] = await Promise.all([proc.stdout.text(), proc.stderr.text(), proc.exited]);
+  return { ok: exitCode === 0, output: `${stdout}${stderr}` };
 }
 
 /** gradle, always through the slot: two gradles in one project dir hand each other false reds. Every build here rehearses
  *  a release, so each is given what a release is given: staging refuses a jar without the native code-mode hosts of all
  *  four platforms. */
-function gradle(repoRoot: string, args: readonly string[], env: Record<string, string> = {}): Ran {
+function gradle(repoRoot: string, args: readonly string[], env: Record<string, string> = {}): Promise<Ran> {
   const slot = [process.execPath, join(repoRoot, "tools", "gate", "index.ts"), "slot", SLOT_LABEL, "--"];
   return run(repoRoot, [...slot, ALL_PLATFORMS, ...args], env);
 }
 
-function acceptCli(repoRoot: string, distDir: string, version: string): Ran {
+function acceptCli(repoRoot: string, distDir: string, version: string): Promise<Ran> {
   return run(repoRoot, [process.execPath, join(repoRoot, "tools", "release", "index.ts"), "accept", distDir], {
     SPLICE_EXPECTED_VERSION: version,
   });
@@ -90,14 +91,14 @@ export async function verify(argv: readonly string[], repoRoot: string): Promise
   const version = (JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { version: string }).version;
 
   leg("install.sh");
-  const parsed = run(repoRoot, ["bash", "-n", "install.sh"]);
+  const parsed = await run(repoRoot, ["bash", "-n", "install.sh"]);
   if (!parsed.ok) return fail(`release verify: install.sh is not parseable by bash\n${parsed.output}`);
   if (!Bun.which("shellcheck")) {
     return fail(
       "release verify: shellcheck is not on PATH — install it (`apt-get install shellcheck` on Debian/Ubuntu, `brew install shellcheck` on macOS) and re-run; the script this replaced exited 127 under `set -e` when it was missing, and this leg refuses the same way rather than skipping the lint.",
     );
   }
-  const shellcheck = run(repoRoot, ["shellcheck", "-S", "error", "install.sh"]);
+  const shellcheck = await run(repoRoot, ["shellcheck", "-S", "error", "install.sh"]);
   if (!shellcheck.ok) return fail(`release verify: shellcheck -S error install.sh\n${shellcheck.output}`);
 
   leg("the launch shim");
@@ -138,7 +139,7 @@ export async function verify(argv: readonly string[], repoRoot: string): Promise
     ["v0.0.0-mismatch", "does not match package version"],
   ];
   for (const [tag, reason] of tagMutants) {
-    const mutant = gradle(repoRoot, ["-q", ":app:stageRelease", "--no-parallel", ...HUB_LINK_EXCLUDES], tagMutantEnv(tag));
+    const mutant = await gradle(repoRoot, ["-q", ":app:stageRelease", "--no-parallel", ...HUB_LINK_EXCLUDES], tagMutantEnv(tag));
     if (mutant.ok) return fail(`release verify: invalid release tag unexpectedly passed: ${tag}`);
     if (!mutant.output.includes(reason)) {
       return fail(`release verify: ${tag} failed for the wrong reason (expected "${reason}")\n${mutant.output}`);
@@ -161,32 +162,37 @@ async function stageAndAccept(repoRoot: string, version: string, workflow: Workf
   const companions = join(scratch, "seatd");
   const distDir = join(scratch, "dist");
   await fetchSeatdAssets(pin, companions, fetcher);
-  const staged = gradle(repoRoot, ["-q", ":app:stageRelease", "--no-parallel", ...HUB_LINK_EXCLUDES], {
+  const staged = await gradle(repoRoot, ["-q", ":app:stageRelease", "--no-parallel", ...HUB_LINK_EXCLUDES], {
     SPLICE_RELEASE_TAG: `v${version}`,
     SPLICE_SEATD_ASSETS: companions,
     SPLICE_RELEASE_DIST: distDir,
   });
   if (!staged.ok) return fail(`release verify: :app:stageRelease failed\n${staged.output}`);
   process.stderr.write(staged.output);
-  if (await accept([distDir, "--version", version, "--with-seatd"], repoRoot, pin) !== 0) {
-    return fail("release verify: the staged bundle was not accepted");
-  }
+  // At the same time since Dec 28, 2026: both only read the staged bundle, and accept runs no Gradle of its own. The
+  // companion goes first, because accept drives install.sh synchronously and nothing else starts until that is done.
+  const [installed, accepted] = await Promise.all([
+    companionInstall(repoRoot, distDir),
+    accept([distDir, "--version", version, "--with-seatd"], repoRoot, pin),
+  ]);
+  if (accepted !== 0) return fail("release verify: the staged bundle was not accepted");
+  if (!installed.ok) return fail(`release verify: companion installation tests failed\n${installed.output}`);
 
-  leg("rehearse companion installation from the exact release");
+  return verifyStaged(repoRoot, version, workflow, distDir, pin.repository);
+}
+
+/** The companion's own installer tests, against the exact staged release. */
+async function companionInstall(repoRoot: string, distDir: string): Promise<Ran> {
   const testResultsDir = join(repoRoot, "features", "lifecycle", "build", "test-results", "test");
   const priorReports = snapshotXmlReports(testResultsDir);
-  let installed: Ran;
   try {
-    installed = gradle(repoRoot, [
+    return await gradle(repoRoot, [
       "-q", "--no-parallel", ":features-lifecycle:test",
       "--tests", "splice.lifecycle.seatd.SeatdInstallerTest",
     ], { SPLICE_SEATD_REHEARSAL_DIST: distDir });
   } finally {
     restoreXmlReports(testResultsDir, priorReports);
   }
-  if (!installed.ok) return fail(`release verify: companion installation tests failed\n${installed.output}`);
-
-  return verifyStaged(repoRoot, version, workflow, distDir, pin.repository);
 }
 
 function snapshotXmlReports(dir: string): Map<string, Buffer> {
@@ -206,7 +212,7 @@ function restoreXmlReports(dir: string, prior: ReadonlyMap<string, Buffer>): voi
   for (const [name, content] of prior) writeFileSync(join(dir, name), content);
 }
 
-function verifyStaged(repoRoot: string, version: string, workflow: Workflow, distDir: string, repository: string): number {
+async function verifyStaged(repoRoot: string, version: string, workflow: Workflow, distDir: string, repository: string): Promise<number> {
   leg("the staged denominator");
   const manifest = readManifest(distDir);
   if (manifest instanceof Error) return fail(manifest.message);
@@ -264,7 +270,7 @@ function verifyStaged(repoRoot: string, version: string, workflow: Workflow, dis
   // The zero-byte artifact, whose red must be accept's EMPTY leg and not a checksum coincidence.
   rmSync(join(distDir, "EXTRA-README.md"));
   writeFileSync(join(distDir, "PROVENANCE.md"), "");
-  const empty = acceptCli(repoRoot, distDir, version);
+  const empty = await acceptCli(repoRoot, distDir, version);
   if (empty.ok) return fail("release verify: empty-artifact mutant unexpectedly passed accept");
   if (!empty.output.includes("EMPTY")) {
     return fail(`release verify: empty-artifact mutant failed for the wrong reason (not the EMPTY leg)\n${empty.output}`);

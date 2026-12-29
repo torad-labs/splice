@@ -683,6 +683,8 @@ a.btn { text-decoration: none; }
   /* the header stacks, and each row takes the page's width: a row left at its own max-content width ran its status
      past the screen whenever the title and the status together were wider than the phone */
   .head { flex-direction: column; align-items: stretch; }
+  /* a long state beside a long time zone takes a second line */
+  .status { flex-wrap: wrap; }
   .switch { top: auto; bottom: calc(var(--edge) + var(--comp-stack-h) + var(--gap)); }
   .need-float { top: auto; right: auto; left: var(--edge); bottom: calc(var(--edge) + var(--comp-stack-h) + var(--gap)); }
   .figs, .scale span.zone-label { display: none; }

@@ -272,6 +272,7 @@ test("a receipt cannot attach an unexecuted source unit to an otherwise matching
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("remote-endpoint context depends on the exact core host selection and cannot exclude the transport Splice's host uses", async () => {
   const value: CurrentInventory = readCurrentRecord("inventory");
   const review: Dispositions = readCurrentRecord("dispositions");

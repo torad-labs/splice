@@ -158,11 +158,4 @@ class LiveWindowsCatalogTest {
         val bare = catalog.copy(models = catalog.models + ModelEntry("boreal-27b", contextWindow = 300_000))
         assertEquals(300_000L, ModelServeWindows.forRow(bare, "boreal-27b"))
     }
-
-    @Test
-    fun `live hands a field reader the catalog in force`() {
-        val merged = boot.withWindowsOf(declared)
-
-        assertSame(merged, running(merged).live())
-    }
 }

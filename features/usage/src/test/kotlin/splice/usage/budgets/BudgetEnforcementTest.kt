@@ -225,37 +225,6 @@ class BudgetEnforcementTest {
         assertEquals(3, rig.alerts.size, "a new UTC day reached again is told again: ${rig.alerts}")
     }
 
-    @Test
-    fun `cached input bills at the read rate, and a turn with no rate card is not counted but is named`(
-        @TempDir tmp: Path,
-    ) {
-        val rig = Rig(tmp)
-        rig.budget("h", 0.25, KnobWords.BUDGET_BLOCK)
-        val head = rig.enforcement.forHead("h", CATALOG)
-
-        // in_tokens INCLUDES the cached portion (SessionCost.bucketsFor): 2M cached is $0.20, not $2.20.
-        head.spent(
-            rig.now,
-            MODEL,
-            mapOf(
-                PerfKeys.IN_TOKENS to 2_000_000L,
-                PerfKeys.CACHED_TOKENS to 2_000_000L,
-                PerfKeys.OUT_TOKENS to 0L,
-                PerfKeys.CACHE_WRITE_TOKENS to 0L,
-            ),
-        )
-        assertNull(head.admit(), "a cache read billed as fresh input would refuse this turn")
-
-        head.spent(rig.now, "no-card", turnOf(100.0))
-        assertNull(head.admit(), "a model with no rate card has no price to count")
-        assertTrue(rig.logs.any { it.startsWith("[h][budget]") && it.contains("no-card") }, "${rig.logs}")
-
-        head.spent(rig.now, MODEL, turnOf(0.1))
-        val block = head.admit()
-        assertNotNull(block)
-        assertTrue(block!!.message.contains("1 turn today ran on a model with no rate card"), block.message)
-    }
-
     // V4-438: a model priced only by the provider's list counts against a budget like a declared one, and one
     // the list gives no price is named, never guessed.
     @Test

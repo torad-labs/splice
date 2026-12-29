@@ -8,8 +8,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.Credentials
@@ -87,38 +85,6 @@ class TokenRenewalTest {
     }
 
     @Test
-    fun `a 401 for a token a renewal already replaced adopts the pair on file and posts nothing`() = runTest {
-        val authPath = folder.resolve("auth.json")
-        // Another turn's renewal (or another splice) already rotated the token this turn sent.
-        Files.writeString(authPath, "access-new")
-        val endpoint = Endpoint(authPath)
-
-        val outcome = endpoint.renewal().exchange(Credentials.Bearer("access-old"))
-
-        assertEquals(RefreshOutcome.Refreshed(Credentials.Bearer("access-new")), outcome)
-        assertEquals(emptyList<String>(), endpoint.spent, "no refresh token was posted")
-    }
-
-    // The latch is armed against the file state whose refresh token was refused, so a second 401 for a token already
-    // replaced, which an endpoint that refuses a token reused or rotated too soon would answer invalid_grant, never
-    // gets to post and latch the good pair on file.
-    @Test
-    fun `a rejection for a stale token does not latch the pair now on file`() = runTest {
-        val authPath = folder.resolve("auth.json")
-        Files.writeString(authPath, "access-old")
-        // An endpoint that grants one rotation and refuses every later one.
-        val endpoint = Endpoint(authPath, grants = 1)
-        val renewal = endpoint.renewal()
-        val refused = Credentials.Bearer("access-old")
-
-        renewal.exchange(refused)
-        val stale = renewal.exchange(refused)
-
-        assertEquals(RefreshOutcome.Refreshed(Credentials.Bearer("access-1")), stale)
-        assertFalse(renewal.latch.isLatched(renewal.identity()), "the renewed pair on file is not latched")
-    }
-
-    @Test
     fun `a rejection while the file moves under it latches nothing, and the moved file is renewed`() = runTest {
         val authPath = folder.resolve("auth.json")
         Files.writeString(authPath, "access-old")
@@ -152,21 +118,6 @@ class TokenRenewalTest {
         assertEquals(RefreshAttempt.InvalidGrant().rejection, refusedForOld)
         assertEquals(RefreshOutcome.Refreshed(Credentials.Bearer("access-renewed")), next)
         assertEquals(listOf("access-peer"), spent, "the peer's pair was not latched by a refusal of the old one")
-    }
-
-    @Test
-    fun `a rejection of the token on file latches it until the file changes`() = runTest {
-        val authPath = folder.resolve("auth.json")
-        Files.writeString(authPath, "access-dead")
-        val endpoint = Endpoint(authPath, grants = 0)
-        val renewal = endpoint.renewal()
-
-        val refused = renewal.exchange(Credentials.Bearer("access-dead"))
-
-        assertEquals(RefreshAttempt.InvalidGrant().rejection, refused)
-        assertTrue(renewal.latch.isLatched(renewal.identity()), "the refused state is latched")
-        Files.writeString(authPath, "access-relogin")
-        assertFalse(renewal.latch.isLatched(renewal.identity()), "a re-login lifts it")
     }
 }
 

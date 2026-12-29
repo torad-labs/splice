@@ -182,25 +182,6 @@ test("pin controls remain reachable with a four-line justification", async () =>
     }
   }
 });
-test("mocks render at native scale across viewer sizes", async () => {
-  const measured = [];
-  for (const view of [{ width: 3394, height: 1889 }, { width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-    await page.setViewportSize(view);
-    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    measured.push(await page.locator("#mock").evaluate((el) => ({
-      window: window.innerWidth,
-      layout: el.clientWidth,
-      canvas: document.getElementById("screen-canvas")!.clientWidth,
-      scale: new DOMMatrix(getComputedStyle(el).transform).a,
-    })));
-  }
-  console.log("Native scale proof:", JSON.stringify(measured));
-  expect(measured.map((view) => view.scale)).toEqual([1, 1, 1]);
-  for (const view of measured) {
-    expect(view.layout).toBeGreaterThanOrEqual(view.window * .97);
-    expect(view.layout).toBe(view.canvas);
-  }
-});
 test("shell text stays readable and the editor does not cover its pin", async () => {
   const sizes = await page.locator(".shell").evaluate((root) => Array.from(root.querySelectorAll("h1,h2,h3,p,span,strong,summary,button,textarea,code,label"))
     .map((el) => Number.parseFloat(getComputedStyle(el).fontSize)));

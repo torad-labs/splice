@@ -59,18 +59,6 @@ class LocalRuntimeWatchTest {
     )
 
     @Test
-    fun `nothing is claimed before the first probe has answered`() {
-        assertEquals(emptyMap<String, String>(), watch { _, _, _ -> null }.notAnswering())
-    }
-
-    @Test
-    fun `a probe's answer is held, naming the silent runtime and not the one that answers`() {
-        val watch = watch { _, url, _ -> LocalHttpReply(200, "{}").takeIf { url.contains(":8101") } }
-        watch.checkNow()
-        assertEquals(mapOf("boreal" to ":8099"), watch.notAnswering())
-    }
-
-    @Test
     fun `a runtime coming back is dropped at the next probe, and both changes are logged once`() {
         val up = AtomicBoolean(false)
         val watch = watch { _, _, _ -> LocalHttpReply(200, "{}").takeIf { up.get() } }

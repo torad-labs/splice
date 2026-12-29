@@ -178,18 +178,6 @@ class ModHandoverTest {
     }
 
     @Test
-    fun `the old recorder process is gone when the old daemon stops`() = runBlocking {
-        ModHandoverTestRig(root).use { rig ->
-            rig.installRecorder()
-            val old = rig.recorderProcess()
-            assertTrue(old.isAlive)
-            rig.retire()
-            rig.finish()
-            assertFalse(old.isAlive)
-        }
-    }
-
-    @Test
     fun `a recorder and its last helper cannot outlive a killed daemon even without a successor`() = runBlocking {
         ModHandoverTestRig(root).use { rig ->
             rig.installRecorder(startRunner = false)

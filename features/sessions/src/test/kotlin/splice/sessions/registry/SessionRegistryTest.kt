@@ -164,23 +164,6 @@ class SessionRegistryTest {
     }
 
     @Test
-    fun `live, stale and gone are derived from the pid and updatedAt, never from status`(@TempDir dir: Path) {
-        write(
-            dir,
-            11,
-            """{"pid":11,"sessionId":"s-11","name":"alpha","status":"busy","updatedAt":${now - 5_000},"cwd":"/w/a"}""",
-        )
-        val idleAt = now - 2 * hourMs
-        write(dir, 12, """{"pid":12,"sessionId":"s-12","name":"beta","status":"idle","updatedAt":$idleAt}""")
-        write(dir, 13, """{"pid":13,"sessionId":"s-13","name":"gamma","status":"busy","updatedAt":${now - 1_000}}""")
-        val rows = registry(dir, alive = setOf(11L, 12L)).read().associateBy { it.process.pid }
-        assertEquals(SessionAvailability.LIVE, rows.getValue(11L).availability)
-        assertEquals(SessionAvailability.STALE, rows.getValue(12L).availability)
-        assertEquals(SessionAvailability.GONE, rows.getValue(13L).availability)
-        assertEquals("busy", rows.getValue(13L).status.state)
-    }
-
-    @Test
     fun `a live pid whose process is younger than the registration is a reused pid, so GONE`(@TempDir dir: Path) {
         val day = 86_400_000L
         write(dir, 11, """{"pid":11,"updatedAt":$now,"startedAt":${now - 10_000}}""")

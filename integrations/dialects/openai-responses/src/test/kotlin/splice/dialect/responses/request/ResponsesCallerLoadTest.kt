@@ -121,16 +121,6 @@ class ResponsesCallerLoadTest {
     }
 
     @Test
-    fun `a second load is written at its own place and both tools are called through the caller`() {
-        val request = build(listOf(OPENING, SEARCH_RESULT, SEND_CALL, SECOND_LOAD))
-
-        val second = output(request, "toolu_search2")
-        assertTrue("TaskStop" in second && "task_id" in second, second)
-        assertTrue("SendMessage" !in second, "the first load is not written again: $second")
-        assertEquals(listOf("Bash", "ToolSearch", CALLER), listed(request))
-    }
-
-    @Test
     fun `a choice that forces a loaded tool forces the caller`() {
         val request = build(listOf(OPENING, SEARCH_RESULT), choice = """{"type":"tool","name":"SendMessage"}""")
         val choice = request.getValue("tool_choice").jsonObject

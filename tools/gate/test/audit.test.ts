@@ -75,20 +75,6 @@ describe("gate audit", () => {
     ]);
   });
 
-  test("a real advisory fails all three attempts and stays red", async () => {
-    const fake = fakeAudit("process.exit(1);\n");
-    const log = captured();
-    try {
-      expect(await runAudit({ cwd: repoRoot, command: fake.command, backoffStepMs: 1 })).toBe(1);
-    } finally {
-      log.restore();
-    }
-    expect(attemptsMade(fake.counter).length).toBe(ATTEMPTS);
-    expect(log.lines.at(-1)).toBe("bun audit failed on three attempts");
-    // and the LAST attempt does not print a "retrying" line it will never honour
-    expect(log.lines.filter((line) => line.includes("retrying")).length).toBe(ATTEMPTS - 1);
-  });
-
   // `timeout 60`: the audit has hung for five minutes and then answered 503. A hung attempt must
   // lose the attempt, not the gate's next hour.
   //

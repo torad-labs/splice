@@ -28,6 +28,7 @@ internal class ServerReadinessDaemonTest {
     @TempDir
     lateinit var dir: Path
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `readiness waits for usable model evidence when the same member name gets a new address`() = runTest {
         withContext(Dispatchers.Default) {

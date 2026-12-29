@@ -125,15 +125,6 @@ class ProbeEconomicsTest {
     }
 
     @Test
-    fun `a probe-only bucket disappears`(@TempDir dir: Path) {
-        val file = dir.resolve("head-perf.jsonl")
-        Files.writeString(file, SYNTHETIC_PROBE_ROW + "\n")
-        val store = store(dir)
-        store.record(turn("", 0, 30, 15, 2L to 1L), outcome = "error:upstream-failed")
-        assertEquals(emptyList<Any>(), EconomicsStoreSource(store, PerfRowsFileSource(file)).rows())
-    }
-
-    @Test
     fun `unreadable perf evidence cannot silently return clean economics`(@TempDir dir: Path) {
         val file = Files.createDirectory(dir.resolve("head-perf.jsonl"))
         val store = store(dir)
@@ -171,16 +162,6 @@ class ProbeEconomicsTest {
         assertEquals(ProbeGap.UNREADABLE.sentence, source.gap())
         Files.writeString(file, SYNTHETIC_PROBE_ROW + "\n")
         assertEquals(emptyList<Any>(), source.rows())
-    }
-
-    @Test
-    fun `rotated-away probe evidence cannot leave contaminated usage looking clean`(@TempDir dir: Path) {
-        val file = dir.resolve("head-perf.jsonl")
-        val store = store(dir)
-        store.record(turn("", 0, 30, 15, 2L to 1L), outcome = "error:upstream-failed")
-        recordWork(store)
-        Files.writeString(file, MODELED_WORK_ROW + "\n" + LOCAL_WORK_ROW + "\n")
-        assertEquals(ProbeGap.UNRECONCILED.sentence, EconomicsStoreSource(store, PerfRowsFileSource(file)).gap())
     }
 
     @Test

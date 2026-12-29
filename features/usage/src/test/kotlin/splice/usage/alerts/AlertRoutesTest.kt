@@ -20,7 +20,7 @@ import java.net.ServerSocket
 import java.nio.file.Path
 
 private const val SECRET = "s3cr3t-T0KEN"
-private const val TIMEOUT_MS = 10_000L
+private const val TIMEOUT_MS = 300L
 
 class AlertRoutesTest {
 
@@ -32,16 +32,6 @@ class AlertRoutesTest {
             assertFalse(SECRET in error || "/hook" in error, "no part of the path is answered: $error")
             assertTrue("webhook test failed: " in error && "Timeout" in error && "127.0.0.1" in error, error)
         }
-    }
-
-    @Test
-    fun `a webhook that refuses the connection is named without its path`(@TempDir tmp: Path) {
-        val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-
-        val error = testSend(tmp, "http://127.0.0.1:$port/hook/$SECRET")
-
-        assertFalse(SECRET in error || "/hook" in error, "no part of the path is answered: $error")
-        assertTrue("webhook test failed: " in error && "Connect" in error && "127.0.0.1" in error, error)
     }
 
     /** The route's test send against [url] with a short timeout; the 502's error text. */

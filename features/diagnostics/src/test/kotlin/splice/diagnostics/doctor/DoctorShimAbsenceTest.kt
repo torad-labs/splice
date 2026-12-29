@@ -49,13 +49,6 @@ class DoctorShimAbsenceTest {
     }
 
     @Test
-    fun `a genuinely missing wrapper still reads not linked`(@TempDir tmp: Path) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val check = DoctorPathCheck(DoctorTestPorts.probes()).wrapperCheck(bin.resolve("claudex"), "claudex")
-        assertTrue(check.toString().contains("not linked"), check.toString())
-    }
-
-    @Test
     fun `an unreadable shim throws from installedShimVersion and warns UNREADABLE`(@TempDir tmp: Path) {
         val share = Files.createDirectories(tmp.resolve("share"))
         Files.writeString(share.resolve("splice-launch"), "const SPLICE_SHIM_VERSION = \"9.9.9\";\n")

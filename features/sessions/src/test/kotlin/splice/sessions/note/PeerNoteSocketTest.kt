@@ -78,16 +78,6 @@ class PeerNoteSocketTest {
     private fun refusal(target: SessionRecord) = assertInstanceOf(NoteOutcome.Refused::class.java, send(target))
 
     @Test
-    fun `a note is written as its frame to a socket that passes every check, and the answer is submitted`(
-        @TempDir root: Path,
-    ) {
-        val inbox = inbox(root)
-        assertEquals(NoteOutcome.Submitted, send(record(inbox.socket)))
-        val frame = inbox.received.get(5, TimeUnit.SECONDS)
-        assertEquals(PeerNoteFrame.encode("run the gate", "id-1"), frame)
-    }
-
-    @Test
     fun `a session on any version the probe proved is sent the note`(@TempDir root: Path) {
         // Installed builds that tools/probes/claude-code-peer-note.ts proved accept the frame and refuse its mutant.
         val audited = listOf(

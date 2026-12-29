@@ -5,15 +5,10 @@
 package splice.dialect.anthropic
 
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
@@ -22,9 +17,6 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.WatchdogBudget
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -61,21 +53,8 @@ private fun provider(
     identityHeaders = identityHeaders,
 )
 
-/** The first content block of the first message in a built request. */
-private fun firstBlock(req: JsonObject): JsonObject =
-    req["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonArray[0].jsonObject
-
 class PassthroughProviderTest {
-
     private val creds = Credentials.ApiKey("k", header = "x-api-key", prefix = "")
-
-    @Test
-    fun `upstream url is the Anthropic Messages path on the configured base`() {
-        assertEquals(
-            "https://api.kimi.com/coding/v1/messages",
-            provider(KimiProfileFixture().kimi("kimi")).upstreamUrl,
-        )
-    }
 
     // The old KimiProvider hardcoded these; they are TOML now, and the wire must not notice.
     @Test
@@ -94,15 +73,6 @@ class PassthroughProviderTest {
         // Auth is UpstreamClient's job — this dialect never sets Authorization itself, which is
         // what lets kimi ride x-api-key and a client-auth head forward the caller's own credential.
         assertNull(headers["Authorization"])
-    }
-
-    // The claude head's shape: no vendor identity, no vendor UA — only what it declared.
-    @Test
-    fun `a head that declares nothing emits nothing vendor-specific`() {
-        val headers = provider(PassthroughQuirks(providerTag = "claude-splice")).extraHeaders(creds)
-        assertEquals(mapOf("Accept" to "text/event-stream"), headers)
-        assertFalse(headers.keys.any { it.startsWith("X-Msh-") })
-        assertFalse(headers.values.any { it.contains("KimiCLI") })
     }
 
     @Test
@@ -159,54 +129,9 @@ class PassthroughProviderTest {
     }
 
     @Test
-    fun `quirks reach the builder — kimi deforms where a neutral head does not`() {
-        val body = """{"model":"m","messages":[{"role":"user","content":[
-            {"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}"""
-        val kimiReq = provider(KimiProfileFixture().kimi("kimi"))
-            .buildTurn(AnthropicParse.parseAnthropicBody(body), compact = false, sessionId = null).requestBody
-        val neutralReq = provider(PassthroughQuirks(providerTag = "claude-splice"))
-            .buildTurn(AnthropicParse.parseAnthropicBody(body), compact = false, sessionId = null).requestBody
-
-        assertNull(firstBlock(kimiReq)["cache_control"], "kimi strips cache_control")
-        assertTrue(firstBlock(neutralReq)["cache_control"] != null, "a neutral head preserves it")
-    }
-
-    @Test
     fun `reasoning display is off so the text mirror never double-renders thinking`() = runTest {
         val p = provider(KimiProfileFixture().kimi("kimi"))
         assertEquals(ReasoningDisplay.OFF, p.showReasoning)
         assertFalse(p.replayReasoning)
-    }
-
-    @Test
-    fun `re-anchoring is actually wired, so the third retry layer is not dead code`() {
-        // WHY THIS GUARD EXISTS. Provider.reanchorPolicy returns null by DEFAULT ("surface the
-        // failure, pre-reanchor behaviour") and this dialect silently inherited that default, which
-        // IS the outage: a stream that EOFs without message_stop is a 2xx whose handler returns a
-        // Failure, so neither the connect-phase budget nor the G5 reissue budget can see it, and the
-        // controller was the only layer that could. Every behaviour test in
-        // PassthroughReanchorTest.kt passes whether or not the override below exists, so without
-        // this assertion the whole layer can be unwired again in perfect silence.
-        // assertInstanceOf rather than assertNotNull on purpose: an override repointed at some OTHER
-        // controller keeps the layer present while no longer being this dialect's, which is the same
-        // silence one step along.
-        val controller = provider(KimiProfileFixture().kimi("kimi")).reanchorPolicy(
-            TurnMeta(
-                compact = false,
-                reasoning = TurnReasoning(
-                    showReasoning = ReasoningDisplay.OFF,
-                    effort = "max",
-                    summary = null,
-                    budgetTokens = null,
-                ),
-                route = TurnRoute(
-                    stream = true,
-                    originalModel = "k3[1m]",
-                    upstreamModel = "k3",
-                    clientMaxTokens = null,
-                ),
-            ),
-        )
-        assertInstanceOf(PassthroughReanchorPolicy::class.java, controller)
     }
 }

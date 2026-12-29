@@ -31,6 +31,7 @@ import java.nio.file.Path
 private const val LEGACY_SIDE_BY_SIDE_ID = "splice-side-by-side"
 
 class LegacyBesideRepairTest {
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `repeated desktop enable after user switches from A to B restores B on off`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))
@@ -70,6 +71,7 @@ class LegacyBesideRepairTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `primary legacy retirement preserves hybridPointer on off without restoring deleted legacy id`(
         @TempDir tmp: Path,
@@ -137,6 +139,7 @@ class LegacyBesideRepairTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `repeated desktop enable after user clears applied config restores no applied config on off`(
         @TempDir tmp: Path,
@@ -227,6 +230,7 @@ class LegacyBesideRepairTest {
         assertEquals("foreign", Files.readString(outside))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `recovery record write failure on enable leaves live Desktop _meta json untouched`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))
@@ -277,6 +281,7 @@ class LegacyBesideRepairTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `refreshed migrating legacy splice-side-by-side appId preserves recorded prior selection`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))

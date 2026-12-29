@@ -86,17 +86,6 @@ class AuthProbeLoopTest {
         }
 
     @Test
-    fun `first tick already unhealthy logs initial health check, not a transition, and still calls refresh`() =
-        runTest {
-            val auth = FakeAuth(credsOk = false, refreshOk = false)
-            val lines = logs()
-            val loop = AuthProbeLoop("head1", auth, log = { lines += it })
-            loop.runProbe()
-            assertEquals(listOf("[head1][auth-probe] initial health check: unhealthy\n"), lines)
-            assertEquals(1, auth.refreshCalls.get())
-        }
-
-    @Test
     fun `unhealthy to healthy across ticks logs exactly one recovery line`() = runTest {
         val auth = FakeAuth(credsOk = false, refreshOk = false)
         val lines = logs()

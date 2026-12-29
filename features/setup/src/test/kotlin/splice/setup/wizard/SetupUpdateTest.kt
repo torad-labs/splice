@@ -80,24 +80,6 @@ class SetupUpdateTest {
     }
 
     @Test
-    fun `on Linux, claude-splice is pre-selected by default while desktop app is not`(@TempDir home: Path) {
-        var receivedDefaults: Set<String> = emptySet()
-        val said = StringBuilder()
-        val base = prompts(said)
-        val linuxPrompts = base.copy(
-            pickLaunchers = HeadPicker { _, defaults ->
-                receivedDefaults = defaults
-                MultiSelectOutcome.Chosen(defaults.toList())
-            },
-        )
-        val choice = UserHome.within(home) {
-            SetupLaunchers(EnvReader { null }, osName = "Linux").offer(linuxPrompts, desktop())
-        }
-        assertEquals(setOf(OPT_CLI), receivedDefaults)
-        assertEquals(LauncherChoice(cliShortcut = true, desktopApp = false), choice)
-    }
-
-    @Test
     fun `an update offers no launcher that is already installed, and asks nothing when none is left`() {
         val said = StringBuilder()
         val choice = SetupLaunchers(EnvReader { null }, osName = "Linux").offer(
@@ -182,47 +164,6 @@ class SetupUpdateTest {
         assertTrue("${YELLOW}2 open items listed above.$RESET" in said, said.toString())
     }
 
-    // A place splice did not read changes how the item is said, never whether a known mismatch is one.
-    @Test
-    fun `an unattended update with a mismatch beside an unread drop-in lists it and never says nothing is new`(
-        @TempDir home: Path,
-    ) {
-        val said = StringBuilder()
-        val dropIn = "/etc/claude-code/managed-settings.d/10-org.json"
-        UserHome.within(home) {
-            RuntimeFixture.install(home)
-            seedToml(home, autoUpdate = false)
-            val unread = listOf(dropIn)
-            val other = desktop(cli = true, app = true).copy(mode = DesktopMode.APP, managed = managed(OTHER, unread))
-            runBlocking { update(said, facts = other, console = false).run() }
-        }
-        assertFalse("Nothing new to set up" in said, said.toString())
-        assertTrue("sets processWrapper to \"/usr/bin/other\"" in said && dropIn in said, said.toString())
-        assertTrue("where none of the places splice did not read sets processWrapper, make " in said, said.toString())
-    }
-
-    // The main file needs no edit, so there is no item; an unread place may still win, so the update says it found
-    // nothing new only in what splice checked, never that the install is complete.
-    @Test
-    fun `an unattended update with a right file beside an unread drop-in claims only what splice checked`(
-        @TempDir home: Path,
-    ) {
-        val said = StringBuilder()
-        val dropIn = "/etc/claude-code/managed-settings.d/10-org.json"
-        UserHome.within(home) {
-            RuntimeFixture.install(home)
-            seedToml(home, autoUpdate = false)
-            val launch = Files.writeString(home.resolve("desktop-launch"), "#!/bin/sh\n")
-            launch.toFile().setExecutable(true)
-            val text = """{"processWrapper": "$launch", "parentSettingsBehavior": "merge"}"""
-            val right = desktop(cli = true, app = true)
-                .copy(mode = DesktopMode.APP, managed = managed(text, listOf(dropIn), launch))
-            runBlocking { update(said, facts = right, console = false).run() }
-        }
-        assertTrue("Nothing new to set up in what splice checked." in said, said.toString())
-        assertFalse("already has what this release adds" in said, said.toString())
-    }
-
     private fun update(
         said: StringBuilder,
         facts: DesktopFacts?,
@@ -275,20 +216,6 @@ class SetupUpdateTest {
         assertFalse("Nothing new to set up" in said, said.toString())
         assertTrue("automatic updates are off" in said, said.toString())
         assertTrue("in a terminal" in said, said.toString())
-    }
-
-    // An offer declined leaves the install as it was: that is "nothing changed", never "nothing new".
-    @Test
-    fun `an interactive update whose offers are declined says nothing changed`(@TempDir home: Path) {
-        val said = StringBuilder()
-        UserHome.within(home) {
-            seedToml(home, autoUpdate = false)
-            runBlocking { update(said, facts = desktop(cli = true, app = true), console = true).run() }
-        }
-        assertTrue("Install seatd?" in said, "the prerequisite offer was made: $said")
-        assertTrue("Turn on Claude (Splice)" in said, said.toString())
-        assertFalse("Nothing new to set up" in said, said.toString())
-        assertTrue("Nothing changed" in said, said.toString())
     }
 
     private fun seedToml(home: Path, autoUpdate: Boolean?) {

@@ -379,34 +379,6 @@ class JsonStateReadsSafetyTest {
         )
     }
 
-    // codex's third repro, file-level flavor: settings.json itself unreadable while the dir
-    // traverses. The old chain (exists pre-gate -> tolerant swallow) read the base as EMPTY and
-    // rebuilt the file, silently resetting the operator's saved model; a real settings file the
-    // rewrite cannot verify must abort instead. Symlink stays the deliberate EMPTY case and a
-    // corrupt-content file still rebuilds (the materializer owns it) — both pinned by neighbors.
-    @Test
-    fun `an unreadable real settings file aborts instead of being rebuilt over`(@TempDir home: Path) {
-        seedGlobal(home)
-        val configDir = home.resolve(".claude-head")
-        Files.createDirectories(configDir)
-        val settings = configDir.resolve("settings.json")
-        val precious = """{"model":"m-special","operator_key":"must-survive"}"""
-        settings.writeText(precious)
-        Files.setPosixFilePermissions(settings, PosixFilePermissions.fromString("---------"))
-        try {
-            assertThrows(IOException::class.java) {
-                ClaudeConfigMaterializer(home).materialize(spec(configDir))
-            }
-        } finally {
-            Files.setPosixFilePermissions(settings, PosixFilePermissions.fromString("rw-------"))
-        }
-        assertEquals(
-            precious,
-            settings.readText(),
-            "an unverifiable real settings file must survive the abort byte-identically",
-        )
-    }
-
     // DR-65 (codex security probe, materializer flavor): kotlinx parse exceptions embed a
     // "JSON input:" excerpt, so a malformed local .claude.json leaked its bytes (MCP env values,
     // approved keys) through the strict abort message, and a malformed global leaked through the

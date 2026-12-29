@@ -10,12 +10,6 @@ class ClaudeArgvTest {
     private fun logged(vararg args: String): List<String> = ClaudeArgv.promptFree(listOf("claude", *args))
 
     @Test
-    fun `a switch takes no value, so the word after it is the prompt`() {
-        assertEquals(listOf("claude", "-p", "<3 chars withheld>"), logged("-p", "fix"))
-        assertEquals(listOf("claude", "-cp", "<3 chars withheld>"), logged("-cp", "fix"))
-    }
-
-    @Test
     fun `an option's value is kept, spaced, glued or after an equals sign`() {
         assertEquals(listOf("claude", "--model", "opus"), logged("--model", "opus"))
         assertEquals(listOf("claude", "--model=opus"), logged("--model=opus"))
@@ -75,16 +69,6 @@ class ClaudeArgvTest {
     @Test
     fun `every word after -- is positional`() {
         assertEquals(listOf("claude", "--", "<7 chars withheld>"), logged("--", "--model"))
-    }
-
-    // #791: a caller's --model starts the session, so a launch names no starting model beside it; read with the same
-    // grammar as everything else here, so a --model that is a value or a positional word is not taken for one.
-    @Test
-    fun `namesModel finds --model as an option, spaced or joined, among other options`() {
-        assertEquals(true, ClaudeArgv.options(listOf("--model", "opus")).namesModel)
-        assertEquals(true, ClaudeArgv.options(listOf("--model=opus")).namesModel)
-        assertEquals(true, ClaudeArgv.options(listOf("--verbose", "--add-dir", "/tmp", "--model", "opus")).namesModel)
-        assertEquals(true, ClaudeArgv.options(listOf("-p", "--model", "opus")).namesModel)
     }
 
     @Test

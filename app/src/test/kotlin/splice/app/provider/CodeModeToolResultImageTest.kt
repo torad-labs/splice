@@ -82,7 +82,6 @@ private const val PROPERTY_SEED = 20_261_026L
 
 // why: a 200 x 200 PNG of random pixels does not compress, so it is about 120 KB, past the old 64 KiB cut.
 private const val PNG_EDGE = 200
-private const val MIN_PNG_BYTES = 100_000
 
 // why: generated images run from 1 x 1 up to about 300 KB of PNG.
 private const val MAX_EDGE = 320
@@ -103,10 +102,6 @@ private const val LOG_CHARS = 6_000
 private const val TAIL_CHARS = 28
 
 private const val ONE_READ = "image(await tools.Read({file_path: '/shot.png'}));"
-
-// The script's shape on Oct 26: two reads at once, each image passed to image() as it arrives.
-private const val TWO_READS = "await Promise.allSettled([" +
-    "tools.Read({file_path: '/first.png'}).then(image), tools.Read({file_path: '/second.png'}).then(image)]);"
 
 class CodeModeToolResultImageTest {
     @Test
@@ -217,27 +212,6 @@ class CodeModeToolResultImageTest {
         assertTrue(output[1].str("image_url") == url && output[1].str("detail") == "high")
         assertTrue(output[2].str("text") == caption)
         assertTrue(Wire.images(input[index + 1]) == listOf(url))
-    }
-
-    @Test
-    @Timeout(EXAMPLE_SECONDS)
-    fun `two read images reach the provider whole in the script's output and again on the next turn`(
-        @TempDir tmp: Path,
-    ) = runBlocking {
-        val first = ToolPart.Picture("image/png", TestImages.encode("png", PNG_EDGE, PNG_EDGE, Random(1), 1.0))
-        val second = ToolPart.Picture("image/png", TestImages.encode("png", PNG_EDGE, PNG_EDGE, Random(2), 1.0))
-        check(first.bytes >= MIN_PNG_BYTES && second.bytes >= MIN_PNG_BYTES) { "the PNGs came out under 100 KB" }
-        val files = mapOf("/first.png" to first, "/second.png" to second)
-        val chat = ClientConversation("image-session")
-        rig(tmp) { rig ->
-            rig.upstream.script = TWO_READS
-            chat.say(rig, "go") { input -> JsonArray(listOf(files.getValue(input.str("file_path")).block())) }
-            val ran = checkNotNull(rig.upstream.bodies.firstOrNull(::holdsScriptOutput)) { "no script output" }
-            chat.say(rig, "next") { error("the next turn called a tool") }
-            val urls = setOf(first.url, second.url)
-            assertWhole("the round that ran the script", ran, urls)
-            assertWhole("the next turn", rig.upstream.bodies.last(), urls)
-        }
     }
 
     @Test

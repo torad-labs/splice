@@ -89,6 +89,7 @@ class AntigravityDoorTransitionTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `tool result survives engine restart and preserves error status and accompanying user text`() = runBlocking {
         val promptLog = tempDir.resolve("restart-prompts.log")

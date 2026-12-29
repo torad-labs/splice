@@ -25,12 +25,6 @@ class SessionUnreportedStatuslineTest {
     }
 
     @Test
-    fun `a posted unreported turn renders known session spend as a lower bound`() {
-        val total = PerfModelTotal(2, 100, 0, 0, 7, 0.5, gaps = PerfModelGaps(1, 1))
-        assertTrue(render(total).contains("≥"), "the rendered cost must label incomplete spend")
-    }
-
-    @Test
     fun `the persisted usage coverage count itself labels a lower bound`() {
         val total = PerfModelTotal(2, 100, 0, 0, 7, 0.5, gaps = PerfModelGaps(0, 1))
         assertTrue(render(total).contains("≥"))

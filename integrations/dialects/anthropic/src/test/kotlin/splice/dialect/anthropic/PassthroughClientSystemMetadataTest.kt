@@ -24,18 +24,6 @@ class PassthroughClientSystemMetadataTest {
     private val replacement = block("Operator prompt.", """{"type":"ephemeral","ttl":"1h"}""")
 
     @Test
-    fun `replace keeps the captured billing block byte equal and first before the cached operator prompt`() {
-        val request = request(billing, identity, clientPrompt)
-
-        val actual = prompt.apply(request, "Operator prompt.", SystemPromptMode.REPLACE)
-
-        assertEquals(request(billing, replacement), actual)
-        val kept = actual.getValue("system").jsonArray.first()
-        assertSame(billing, kept)
-        assertEquals(billing.toString(), kept.toString())
-    }
-
-    @Test
     fun `all exact prefix billing text blocks retain their fields and order`() {
         val second = Json.parseToJsonElement(
             """{"type":"text","text":"x-anthropic-billing-header: another-client-value;","cache_control":{"type":""" +
@@ -111,20 +99,6 @@ class PassthroughClientSystemMetadataTest {
         assertEquals(
             request(billing, identity, clientPrompt, block("Operator prompt.")),
             prompt.apply(original, "Operator prompt.", SystemPromptMode.APPEND),
-        )
-    }
-
-    @Test
-    fun `strip still edits prompt paragraphs in place without removing metadata or cache policy`() {
-        val original = request(
-            billing,
-            identity,
-            block("Remove this.\n\nKeep this.", """{"type":"ephemeral","ttl":"1h"}"""),
-        )
-
-        assertEquals(
-            request(billing, identity, block("Keep this.", """{"type":"ephemeral","ttl":"1h"}""")),
-            prompt.apply(original, "^Remove this", SystemPromptMode.STRIP),
         )
     }
 

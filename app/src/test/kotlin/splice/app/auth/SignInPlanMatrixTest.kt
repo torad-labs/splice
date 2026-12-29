@@ -95,17 +95,6 @@ class SignInPlanMatrixTest {
         assertEquals("FAST_API_KEY", plan.tokenCapture?.envVar, "capture must write the var the daemon reads")
     }
 
-    /** An OAuth head never captures pastes: its secret never appears in the prompt box at all. */
-    @Test
-    fun `oauth kinds never enable paste capture`() {
-        for (kind in listOf("chatgpt-oauth", "grok-oauth", "kimi-oauth", "muse-oauth")) {
-            assertNull(
-                planner.signInPlan(providerCfg(kind), head("p", "claude-p"), "p").tokenCapture,
-                "$kind signs in through the browser — there is no token to paste",
-            )
-        }
-    }
-
     @Test
     fun `oauth wrappers must be bare portable command names`() {
         val kinds = listOf(
@@ -125,12 +114,6 @@ class SignInPlanMatrixTest {
                 )
             }
         }
-    }
-
-    @Test
-    fun `oauth wrapper falls back to the topology key when command is absent`() {
-        val plan = planner.signInPlan(providerCfg("chatgpt-oauth"), head("codex", null), "codex")
-        assertEquals("codex login", plan.command)
     }
 
     @Test

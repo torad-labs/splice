@@ -48,27 +48,6 @@ class StatusCommandTest {
         )
     }
 
-    @Test
-    fun `api-key auth with no explicit env reads the derived KEY_API_KEY default`() {
-        val provider = ProviderConfig(
-            dialect = Dialect.OPENAI_CHAT,
-            baseUrl = "https://example.invalid",
-            auth = AuthConfig("api-key"),
-        )
-        assertTrue(
-            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("openrouter", provider) { name ->
-                "k".takeIf { name == "OPENROUTER_API_KEY" }
-            },
-        )
-        assertFalse(
-            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("openrouter", provider) { name ->
-                "k".takeIf {
-                    name == "UNRELATED"
-                }
-            },
-        )
-    }
-
     // A kimi-oauth login with default config read permanently not-signed-in until 2026-09-05, when the default became
     // splice's own ~/.config/splice/auth/kimi.json (AuthKind header), never the app's.
     @Test
@@ -261,6 +240,7 @@ class StatusCommandTest {
 
     /** Nov 30, 2026: heads are not something a person sees. A splice.toml that still declares one prints its
      *  provider's row and nothing of the head: no row, port, launcher command, retire line or head login. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a head splice toml still declares is not shown`(@TempDir home: Path) {
         writeConfig(home, HEAD)

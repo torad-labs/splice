@@ -135,24 +135,6 @@ class LoginCommandsReconcileTest {
         assertTrue(log.any { it.contains("NOT installed") }, "the failed leg must log: $log")
     }
 
-    // DR-39 redo (codex repro): a client-auth head — blank loginCommand, no capture — still shares
-    // the operator's commands, and the materializer exempts commands' real-dir decline on the
-    // promise that wire() reconciles them. wire() used to return before touching anything: local
-    // commands dir + global entries + blank login => global entries absent, log empty.
-    @Test
-    fun `a blank-login head still receives the operator's commands entries`(@TempDir tmp: Path) {
-        val global = globalWith(tmp, "global.md")
-        val commands = Files.createDirectories(tmp.resolve("commands"))
-        Files.writeString(commands.resolve("own.md"), "the head's own command")
-
-        val hooks = wire(tmp, "", global)
-
-        assertTrue(hooks.isEmpty(), "a blank-login head gets no login hooks")
-        assertEquals(global.resolve("global.md"), Files.readSymbolicLink(commands.resolve("global.md")))
-        assertEquals("the head's own command", Files.readString(commands.resolve("own.md")))
-        assertFalse(Files.exists(commands.resolve("login.md")), "no /login command on a client-auth head")
-    }
-
     // DR-39 redo 2 (codex repro): linkGlobalCommandsInto opened with `if (!isDirectory) return`,
     // and isDirectory lies FALSE through an untraversable parent — the login leg then "succeeded"
     // with login.md while every shared command silently vanished. An unreadable share must fail

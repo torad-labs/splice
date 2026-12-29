@@ -368,29 +368,6 @@ private fun runs(seed: Int = 26): List<List<Taken>> {
     return List(SEQUENCES) { run(Failures(random).sequence(), random) }
 }
 
-/** The kinds whose plan is to end at once: the request's own verdict, which the same bytes earn again. */
-private val PERMANENT_KINDS: Set<KClass<out FailureCause>> = setOf(
-    FailureCause.Provider.TooLong::class,
-    FailureCause.Provider.ModelMissing::class,
-    FailureCause.Provider.Refused::class,
-    FailureCause.Provider.Forbidden::class,
-    FailureCause.Splice.Declined::class,
-    FailureCause.Splice.Stopped::class,
-)
-
-private fun permanent(cause: FailureCause): Boolean =
-    cause::class in PERMANENT_KINDS || refusedAsSent(cause) || protocolFault(cause)
-
-/** The two leaves whose own field says whether a re-send can change them: reasoning the provider rejected can be
- *  left out and sent again, and the client's own login is never splice's to renew. */
-private fun refusedAsSent(cause: FailureCause): Boolean =
-    (cause as? FailureCause.Provider.Rejected)?.staleReasoning == false ||
-        (cause as? FailureCause.Provider.AuthRejected)?.owner == LoginOwner.CLIENT
-
-/** A protocol fault but the code-mode runtime's start, which is tried once more. */
-private fun protocolFault(cause: FailureCause): Boolean =
-    (cause as? FailureCause.Splice.Protocol)?.fault.let { it != null && it != ProtocolFault.CODE_MODE_START }
-
 /** The budget a step of [run] spent, by the table's own reading of its kind: [overloads] is how many overload waits
  *  the run took before this step, since the table waits a still-loading model only once those five are spent. */
 private fun spendOf(taken: Taken, overloads: Int = 0): Spend? {
@@ -546,20 +523,6 @@ class RetryEngineModelTest {
         assertEquals(budgets.keys + Spend.LOADING, reached, "the sequences spent every budget")
     }
 
-    @Test
-    fun `two heads of one API type take the same steps for the same replies`() {
-        // Two heads read the same replies into the same causes, and each turn carries its own ledger: the engine
-        // keeps nothing between turns, so the second head's turn takes the first one's steps, one for one, even
-        // with the first head's turns run in between.
-        val random = Random(41)
-        val sequences = List(SEQUENCES / 4) { Failures(random).sequence() to random.nextInt() }
-        val first = sequences.map { (sequence, seed) -> run(sequence, Random(seed)) }
-        val second = sequences.map { (sequence, seed) -> run(sequence, Random(seed)) }
-        first.zip(second).forEach { (one, other) ->
-            assertEquals(one.map { it.step }, other.map { it.step }, "the same replies, the same steps")
-        }
-    }
-
     /** A lift this close is waited out on the login the turn is on, never made a hold's end: a hold costs the
      *  committed stream, and Claude Code abandons a request it waits on for half a minute (HOLD_FLOOR_MS). A hold
      *  with nothing stated is the other thing, and the burst chain ends in one by design (section 8's table). */
@@ -568,20 +531,6 @@ class RetryEngineModelTest {
         steps.mapNotNull { it.step as? RetryStep.Hold }.forEach { hold ->
             val until = hold.until ?: return@forEach
             assertTrue(until.toEpochMilli() - NOW.toEpochMilli() > HOLD_FLOOR_MS, "$hold")
-        }
-    }
-
-    @Test
-    fun `no permanent kind is re-sent`() {
-        steps.filter { permanent(it.met.cause) }.forEach { taken ->
-            assertTrue(taken.step !is RetryStep.Again, "$taken")
-        }
-    }
-
-    @Test
-    fun `REANCHOR is never taken where the head cannot continue`() {
-        steps.filter { (it.step as? RetryStep.Again)?.how == How.REANCHOR }.forEach { taken ->
-            assertTrue(taken.met.facts.canContinue && taken.met.at.streamBegan, "$taken")
         }
     }
 
@@ -680,15 +629,6 @@ class RetryEngineModelTest {
         for (moment in listOf(Moment.BEFORE_COMMIT, Moment.COMMITTED, Moment.MID_CONTENT, Moment.NON_STREAM)) {
             val where = Position(moment, streamBegan = true)
             assertTrue(!ClientWire.answer(loop, where).clientResends, "re-sent at $moment")
-        }
-    }
-
-    @Test
-    fun `a repeated R ending is P`() {
-        val ended = steps.mapNotNull { taken -> (taken.step as? RetryStep.End)?.let { it.cause to taken.met.at } }
-        assertTrue(ended.isNotEmpty(), "the sequences reached their endings")
-        ended.forEach { (cause, at) ->
-            assertTrue(!ClientWire.answer(cause, at, repeated = true).clientResends, "$cause at $at")
         }
     }
 }

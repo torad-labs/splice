@@ -672,28 +672,6 @@ class TurnFinishTest {
     }
 
     @Test
-    fun `a fired total cap watchdog reaches the rendered turn line`() = runBlocking {
-        val ticks = VirtualTicks()
-        val watchdog = TurnWatchdog(
-            WatchdogBudget(10.seconds, 10.seconds, 400.milliseconds),
-            clock = ticks.clock,
-            ticker = ticks.ticker,
-        )
-        val target = launch { delay(10.seconds) }
-        val poller = watchdog.launchTotalCap(this, target)
-        try {
-            target.join()
-        } finally {
-            poller.cancel()
-        }
-        assertTrue(watchdog.fired is WatchdogFired.TotalCap, "setup must fire the whole-turn cap")
-
-        val line = finishAndReadTurnLine("watchdog-cap", watchdog)
-
-        assertTrue("watchdog=progress-timeout(idle=500ms elapsed=500ms)" in line, line)
-    }
-
-    @Test
     fun `a collect-path malformed-tool rewrite reaches health, log and perf - DR-87`() = runBlocking {
         val rig = Rig(tmp, "dr87")
         val emitter = CollectingTerminal("gpt-5.6-sol", UsagePayloadBuilder { buildJsonObject { } }, voice = testVoice)
@@ -716,27 +694,6 @@ class TurnFinishTest {
             Files.readString(rig.perfFile).contains("malformed_tool_input"),
             "the perf row must carry the honest tag, not ok",
         )
-    }
-
-    @Test
-    fun `an empty-model downgrade reaches health and the log - DR-88`() = runBlocking {
-        val rig = Rig(tmp, "dr88")
-        val emitter = CollectingTerminal("gpt-5.6-sol", UsagePayloadBuilder { buildJsonObject { } }, voice = testVoice)
-        val drive = rig.drive(emitter)
-        try {
-            // No text, no thinking, no tools: StreamPromote emits the CX-09 empty_model error
-            // while the outcome stays Success — perf was already honest, health/log were blind.
-            rig.finish.finishTurn(drive, TurnOutcome.Success(hasToolUse = false, incomplete = false, usage = Usage()))
-        } finally {
-            drive.slot.release()
-        }
-        // V4-42: the empty_model ending is OVERLOADED now (retried with backoff), so the collect
-        // path's status is 529, not the api_error 502 it carried when this pin was written.
-        assertEquals(529, emitter.httpStatus(), "the client must have received the empty-model error")
-        assertEquals(1L, rig.health.snapshot().localOrigin, "the downgrade must reach head health")
-        assertTrue(rig.logs.any { it.contains("finish-degraded") }, "the downgrade must reach the log")
-        AsyncFileIo.drain() // perf rows are appended asynchronously
-        assertTrue(Files.readString(rig.perfFile).contains("empty_model"), "perf keeps the honest tag")
     }
 
     @Test

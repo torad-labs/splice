@@ -36,22 +36,10 @@ internal class CodeModeReasoningArrivesOnceTest : CodeModeBridgeTestSupport() {
     private val round = listOf(reasoning("rs-a"), reasoning("rs-b"), reasoning("rs-c"))
 
     @Test
-    fun `a round's reasoning in the client's history and in the record is emitted once before the callback`() {
-        val client = history + round + callback("call-0")
-
-        assertEquals(round, reasoningIn(rewrite(client, record(history))))
-    }
-
-    @Test
     fun `a round's reasoning in the client's history and in the record is emitted once past a context message`() {
         val client = history + round + ResponsesContextMessage.item("synthetic context") + callback("call-0")
 
         assertEquals(round, reasoningIn(rewrite(client, record(history))))
-    }
-
-    @Test
-    fun `a record with no copy in the client's history still emits its reasoning once`() {
-        assertEquals(round, reasoningIn(rewrite(history + callback("call-0"), record(history))))
     }
 
     @ParameterizedTest

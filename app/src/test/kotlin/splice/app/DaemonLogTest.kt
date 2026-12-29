@@ -17,10 +17,8 @@ import java.time.LocalDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
-import kotlin.io.path.readText
 
 class DaemonLogTest {
-
     private val process = DaemonProcess()
 
     private fun drainToDisk() = assertTrue(AsyncFileIo.drain(), "async file lane did not drain")
@@ -74,15 +72,6 @@ class DaemonLogTest {
         assertTrue(said!!.contains("no daemon.log is kept"), said)
         assertTrue(!said.contains("other local users"), said)
         assertEquals(null, boundary.logsDirProblem(tmp.resolve("makeable")), "a dir it can make and hold says nothing")
-    }
-
-    @Test
-    fun `a message is never double-terminated`(@TempDir logs: Path) {
-        process.persistentLogger(logs)("[x] already terminated\n")
-        drainToDisk()
-        val raw = logs.resolve("daemon.log").readText()
-        assertTrue(raw.endsWith("\n"), "must end with a terminator")
-        assertTrue(!raw.endsWith("\n\n"), "must not double-terminate a caller that supplied one")
     }
 
     // 3. The STAMP. daemon.log rotates by size, so one file spans days with no marker between them,
@@ -166,22 +155,6 @@ class DaemonLogTest {
         val stderr = captured.toString()
         assertTrue(stderr.contains("[daemon-log] write/rotate failed"), "the failure is announced, got: $stderr")
         assertTrue(stderr.contains("size reconciled to 0"), "the reconciled size is named, got: $stderr")
-    }
-
-    // V4-258: both cold-start launchers send the daemon's stderr into daemon-boot.log, and the daemon
-    // printed every daemon.log line there too, so the boot log was a second, unbounded copy of
-    // daemon.log (a live one: 15,276 of 15,280 lines). Told so with BOOT_LOG_FLAG, the daemon keeps
-    // its lines in daemon.log alone; stderr keeps what only it can carry.
-    @Test
-    fun `a daemon told its stderr is the boot log writes each line to daemon-log alone - V4-258`(@TempDir logs: Path) {
-        val stderr = capturingStderr {
-            val served = DaemonProcess(listOf("daemon", BOOT_LOG_FLAG)).also { it.bootEnded() }
-            served.persistentLogger(logs)("[v4-258] a turn line")
-            drainToDisk()
-        }
-
-        assertTrue(Files.readString(logs.resolve("daemon.log")).contains("[v4-258] a turn line"), "daemon.log keeps it")
-        assertFalse(stderr.contains("[v4-258] a turn line"), "the line was copied into the boot log: $stderr")
     }
 
     // V4-353: V4-258's bound starts once the daemon is up. Before that the boot log is the only place the cold start

@@ -81,6 +81,7 @@ class ProjectToolCallTest {
             assertTrue(log.any { "refused $PING" in it }, log.toString())
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a call made in an answer splice finishes after a restart runs once, on the next daemon`() = served { old ->
         val ping = old.ping()

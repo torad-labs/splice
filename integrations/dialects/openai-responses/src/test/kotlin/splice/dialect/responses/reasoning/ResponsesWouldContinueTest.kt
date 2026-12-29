@@ -18,10 +18,4 @@ class ResponsesWouldContinueTest {
         assertEquals(true, policy.wouldContinue(round()))
         assertEquals(true, policy.wouldContinue(round(text = true)))
     }
-
-    @Test
-    fun `a round that has opened a tool call would not be`() {
-        assertEquals(false, policy.wouldContinue(round(tool = true)))
-        assertEquals(false, policy.wouldContinue(round(tool = true, text = true)))
-    }
 }

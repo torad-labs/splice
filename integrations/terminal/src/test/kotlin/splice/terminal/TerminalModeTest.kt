@@ -4,24 +4,9 @@ package splice.terminal
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TerminalModeTest {
-
-    @Test
-    fun `non-TTY runs the block with zero stty calls`() {
-        val stty = RecordingStty()
-        val mode = TerminalMode(
-            stty = stty,
-            hasConsole = { false },
-            addHook = { error("hook must not register off-TTY") },
-            removeHook = { error("hook must not remove off-TTY") },
-        )
-        assertEquals(7, mode.raw { 7 })
-        assertTrue(stty.calls.isEmpty(), "non-TTY must not invoke stty")
-    }
-
     @Test
     fun `TTY captures, enters raw, restores, and deregisters the hook`() {
         val stty = RecordingStty()

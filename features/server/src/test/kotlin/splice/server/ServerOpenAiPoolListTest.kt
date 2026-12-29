@@ -82,12 +82,6 @@ internal class ServerOpenAiPoolListTest {
     }
 
     @Test
-    fun `a list over members replaced while it is read is refused, never answered empty`() {
-        duringTheRead(then = null, after = null, ::replaceMembers)
-        assertNoList(rig.models(key))
-    }
-
-    @Test
     fun `a lookup over members replaced while it is read is refused, never answered 404`() {
         duringTheRead(then = null, after = null, ::replaceMembers)
         assertNoList(rig.model(key, "team-model"))

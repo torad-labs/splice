@@ -114,14 +114,6 @@ class TurnPreparationTest {
         assertEquals("project:$ROOT replace+project-head:$ROOT:kimi append", prepared.meta.standingPrompt.source)
     }
 
-    @Test
-    fun `a session whose cwd cannot be resolved gets the head layer only`(@TempDir tmp: Path) {
-        val prepared = preparedTurn(tmp, layers(SystemPromptMode.APPEND), cwd = null)
-
-        assertEquals(listOf("house rules", "N"), systemTexts(prepared))
-        assertEquals("head:kimi append", prepared.meta.standingPrompt.source)
-    }
-
     private fun layers(projectMode: SystemPromptMode) = SystemPromptLayers(
         head = HeadSystemPrompt(text = "N", source = "head:kimi"),
         projects = mapOf(

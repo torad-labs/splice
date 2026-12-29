@@ -11,6 +11,7 @@ import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 class PerfConfigurationAssemblyTest {
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `per head gate and timing changes persist while next boot export settings do not relabel running owners`(
         @TempDir directory: Path,

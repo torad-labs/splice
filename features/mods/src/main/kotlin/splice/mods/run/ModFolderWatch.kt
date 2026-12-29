@@ -1,6 +1,5 @@
 package splice.mods.run
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,35 +37,43 @@ internal class ModFolderWatch(
     private val pending = mutableMapOf<Path, ModSupervisor>()
     private val retiring = mutableSetOf<ModSupervisor>()
     private var stopped = false
+
+    // Whether the last look left a package for the next one, because its previous process is still stopping.
+    private var postponed = false
     var job: Job? = null
         private set
 
-    /** Completes after the first look at the folder, with every package it found starting. */
-    val scanned = CompletableDeferred<Unit>()
-
-    // Whether the last look found the folder served. An idle or untrusted project's packages are withdrawn, and only a
-    // look begun after it is served again finds them.
+    // Whether the last look found the folder served and postponed no package in it. An idle or untrusted project's
+    // packages are withdrawn, and only a look begun after it is served again finds them.
     private val found = MutableStateFlow(false)
+
+    /** Whether the packages here are all the folder has: none is withdrawn or left for the next look. */
+    val complete: Boolean get() = found.value
 
     fun start(scope: CoroutineScope) {
         job = scope.launch {
             do {
                 Cancellables.runCatchingBestEffort { look() }
                     .onFailure { log("[mods] folder discovery: ${SafeFailureText.render(it)}\n") }
-                    .onSuccess {
-                        // Even an empty first scan can withdraw a remembered project connector.
-                        if (scanned.complete(Unit) && source.project != null) catalog.invalidate()
-                    }
             } while (ticker.awaitTick(FOLDER_SCAN_MS))
         }
     }
 
     private fun look() {
-        val served = source.project?.served() != false
+        // Trust can be withdrawn while the folder is listed, which lists nothing: so it is read on both sides.
+        val asked = served()
+        val children = source.children().toSet()
+        val served = asked && served()
         if (!served) found.value = false
-        scan()
-        if (served) found.value = true
+        scan(children)
+        val complete = served && !postponed
+        val completed = complete && !found.value
+        found.value = complete
+        // Even an empty folder can withdraw a remembered project connector.
+        if (completed && source.project != null) catalog.invalidate()
     }
+
+    private fun served(): Boolean = source.project?.served() != false
 
     /** Waits for a look at the folder begun while it was served, the first look included. */
     suspend fun awake() {
@@ -80,10 +87,10 @@ internal class ModFolderWatch(
     private fun ours(supervisor: ModSupervisor): Boolean =
         supervisor.mod.generation != null && supervisor.mod.project?.root == source.project?.root
 
-    private fun scan() {
-        val children = source.children().toSet()
+    private fun scan(children: Set<Path>) {
         synchronized(runner) {
             if (stopped) return
+            postponed = false
             seen.keys.removeAll(changed)
             changed.clear()
             retiring.removeAll { it.job.isCompleted }
@@ -135,7 +142,9 @@ internal class ModFolderWatch(
             return false
         }
         discard(path)
-        return retiring.none { it.mod.source == path.toString() }
+        val stopping = retiring.any { it.mod.source == path.toString() }
+        if (stopping) postponed = true
+        return !stopping
     }
 
     private fun launch(path: Path, mod: InstalledMod): Boolean {

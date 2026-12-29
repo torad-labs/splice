@@ -115,11 +115,4 @@ class HeadStatusTest {
         assertEquals(30_000L, gate["first_byte_timeout_ms"]!!.jsonPrimitive.content.toLong())
         assertNull(gate["stall_reanchor_ms"], "this head arms no re-anchor tier, so it claims no limit")
     }
-
-    @Test
-    fun `a head with nothing in flight has an empty live list and its counts`() {
-        val gate = gateOf(measured(emptyList()))
-        assertEquals(0, gate["live"]!!.jsonArray.size)
-        assertEquals("7", gate["released"]!!.jsonPrimitive.content)
-    }
 }

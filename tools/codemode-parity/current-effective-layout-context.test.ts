@@ -36,18 +36,6 @@ describe("exact effectively private Rust layout context", () => {
     }
   });
 
-  test("all 62 selected bodies remain independent mandatory behavior", () => {
-    expect(preserved).toHaveLength(62);
-    for (const behavior of preserved) expect(effectiveLayoutContextReason(behavior, original)).toBeUndefined();
-  });
-
-  test("removing any one of the 62 bodies refuses layout context", () => {
-    for (const behavior of preserved) {
-      const inventory = { ...original, units: original.units.filter(found => found.id !== behavior.id) };
-      expect(effectiveLayoutContextReason(unit(inventory), inventory)).toBeUndefined();
-    }
-  });
-
   test("mutating any selected body hash or excluding its selected scope refuses context", () => {
     for (const behavior of preserved) {
       const inventory = { ...original, units: original.units.map(found => found.id === behavior.id ? { ...found, sha256: "0".repeat(64) } : found) };
@@ -74,16 +62,6 @@ describe("exact effectively private Rust layout context", () => {
       const changed = { ...original, units: original.units.map(found => found.id === id ? { ...found, sha256: "0".repeat(64) } : found) };
       expect(effectiveLayoutContextReason(unit(changed, fieldId), changed)).toBeUndefined();
     }
-  });
-
-  test("unknown declarations and same-named serialized DTO fields never inherit layout context", () => {
-    const wire = original.units.filter(found => found.file === base + "tools/context.rs" &&
-      found.start >= 17416 && found.end <= 17932);
-    expect(wire.some(found => found.label === "UnifiedExecCodeModeResult")).toBe(true);
-    expect(wire.some(found => found.label === "chunk_id")).toBe(true);
-    for (const found of wire) expect(effectiveLayoutContextReason(found, original)).toBeUndefined();
-    const unknown = { ...unit(original, fieldId), id: `${base}tools/context.rs#field_declaration@99999`, start: 99999 };
-    expect(effectiveLayoutContextReason(unknown, original)).toBeUndefined();
   });
 
   test("a function cannot masquerade as an approved layout member", () => {

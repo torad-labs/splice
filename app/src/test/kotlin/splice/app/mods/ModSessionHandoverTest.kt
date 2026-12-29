@@ -105,6 +105,7 @@ class ModSessionHandoverTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the successor serves a fresh turn while the predecessor finishes a tool effect once`() = isolated {
         val effects = root.resolve("effects")
@@ -286,8 +287,16 @@ class ModSessionHandoverTest {
         }
     }
 
+    /** A launch gives its session a peer, whose host process outlives the daemon by design and writes under [root]. */
     private fun isolated(test: suspend () -> Unit) {
-        DesktopFixtures.within(root.resolve("etc/managed-settings.json")) { runBlocking { test() } }
+        val before = ProcessHandle.current().descendants().toList().toSet()
+        try {
+            DesktopFixtures.within(root.resolve("etc/managed-settings.json")) { runBlocking { test() } }
+        } finally {
+            val left = ProcessHandle.current().descendants().toList() - before
+            left.forEach { it.destroyForcibly() }
+            left.forEach { it.onExit().get(5, TimeUnit.SECONDS) }
+        }
     }
 }
 

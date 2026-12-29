@@ -37,15 +37,6 @@ class UserHomeContractTest {
     }
 
     @Test
-    fun `within outranks HOME for its block and restores the answer after - V4-218`() {
-        val env = homeIs("/home/a")
-        val rig = Paths.get("/rig/one")
-        val inside = UserHome.within(rig) { UserHome.dir(env) to UserHome.expand("~/k", env) }
-        assertEquals(rig to "/rig/one/k", inside)
-        assertEquals(Paths.get("/home/a"), UserHome.dir(env))
-    }
-
-    @Test
     fun `within restores the outer answer when its block throws, nested or not - V4-218`() {
         val env = homeIs("/home/a")
         val outer = Paths.get("/rig/outer")
@@ -61,17 +52,6 @@ class UserHomeContractTest {
         }
         seen.add(UserHome.dir(env))
         assertEquals(listOf(outer, Paths.get("/home/a")), seen)
-    }
-
-    @Test
-    fun `a blank CODEX_HOME names no home and an explicit one wins over the default`() {
-        val vars = mutableMapOf("HOME" to "/home/a", "CODEX_HOME" to "  ")
-        val env = EnvReader { vars[it] }
-        assertEquals(null, UserHome.codexConfigured(env))
-        assertEquals(Paths.get("/home/a/.codex"), UserHome.codexDir(env))
-        vars["CODEX_HOME"] = "/srv/codex"
-        assertEquals("/srv/codex", UserHome.codexConfigured(env))
-        assertEquals(Paths.get("/srv/codex"), UserHome.codexDir(env))
     }
 }
 

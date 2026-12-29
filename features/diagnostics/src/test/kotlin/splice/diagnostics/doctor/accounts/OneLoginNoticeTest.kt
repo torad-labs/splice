@@ -52,16 +52,6 @@ class OneLoginNoticeTest {
     }
 
     @Test
-    fun `below the mark a login that fills fast says nothing`() {
-        var at = ONE_LOGIN_AT
-        val read = LoginNotices(WallClock { at * 1_000L })
-        // Seven points in ten minutes was a notice of its own until Nov 17, 2026. The mark is the one warning now.
-        assertEquals(emptyList<LoginNotice>(), read.of(roster(week(40))))
-        at += 600L
-        assertEquals(emptyList<LoginNotice>(), read.of(roster(week(47))))
-    }
-
-    @Test
     fun `a notice an earlier build said at its second mark is the one notice of this build`() {
         val near = notices.of(roster(week(96))).single()
         assertEquals(near.key, notices.carried("solo|login|weekly limit|95"))

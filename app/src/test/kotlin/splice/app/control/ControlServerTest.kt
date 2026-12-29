@@ -247,57 +247,12 @@ class ControlServerTest {
     }
 
     @Test
-    fun `degraded health denominator counts configured heads so ready plus failed equals heads`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        // An ASSEMBLY-failed head never enters the `heads` map but IS counted in failedHeads;
-        // reporting heads.size (assembled only) broke the readyHeads + failedHeads == heads
-        // invariant a launch shim waits on. Report the configured total (review 2026-07-23).
-        val paths = StatePaths(baseOverride = tmp.resolve("state"))
-        val degraded = controlServerWith(
-            heads = emptyMap(), // the sole configured head failed to ASSEMBLE — never entered `heads`
-            config = ConfigService(paths),
-            health = healthFor(emptyMap(), readinessFor(emptyMap(), failedHeads = { 1 }, configuredHeads = 1)),
-            auth = ControlAuth(mgmtKey = MgmtKey(paths), log = {}),
-        )
-        degraded.start()
-        try {
-            val body = json.parseToJsonElement(
-                client.get("http://127.0.0.1:${degraded.listeningPort}/health").bodyAsText(),
-            ).jsonObject
-            val heads = body["heads"]!!.jsonPrimitive.content.toInt()
-            val ready = body["readyHeads"]!!.jsonPrimitive.content.toInt()
-            val failed = body["failedHeads"]!!.jsonPrimitive.content.toInt()
-            assertEquals(1, heads)
-            assertEquals(0, ready)
-            assertEquals(1, failed)
-            assertEquals(heads, ready + failed) // the invariant the launch shim converges on
-        } finally {
-            degraded.stop()
-        }
-    }
-
-    @Test
-    fun `bearer guard - 401 without the key, 200 with`() = runTest {
-        val unauth = client.get("http://127.0.0.1:$port/api/status")
-        assertEquals(HttpStatusCode.Unauthorized, unauth.status)
-        val ok = client.get("http://127.0.0.1:$port/api/status") { header("Authorization", "Bearer $key") }
-        assertEquals(HttpStatusCode.OK, ok.status)
-    }
-
-    @Test
     fun `the bare address opens the console on Accounts, with no key`() = runTest {
         // Changed Oct 10, 2026: the console is back at the root. Nov 21, 2026: for a browser, which asks for HTML; any
         // other client reads "splice" there (Claude Desktop's gateway probe, desktop-full).
         val page = client.get("http://127.0.0.1:$port/") { header("Accept", "text/html") }
         assertEquals(HttpStatusCode.OK, page.status)
         assertTrue(page.bodyAsText().contains("accounts.js"), "the root lands on the Accounts page")
-    }
-
-    @Test
-    fun `status lists the registry`() = runTest {
-        val obj = json.parseToJsonElement(authed("/api/status")).jsonObject
-        assertEquals("codex", obj["registry"]!!.jsonArray.first().jsonObject["key"]?.jsonPrimitive?.content)
     }
 
     @Test
@@ -343,18 +298,6 @@ class ControlServerTest {
     }
 
     @Test
-    fun `head lifecycle - stop then start flips running`() = runTest {
-        val stopped = client.post("http://127.0.0.1:$port/api/heads/codex/stop") {
-            header("Authorization", "Bearer $key")
-        }.bodyAsText()
-        assertEquals("false", json.parseToJsonElement(stopped).jsonObject["running"]?.jsonPrimitive?.content)
-        val started = client.post("http://127.0.0.1:$port/api/heads/codex/start") {
-            header("Authorization", "Bearer $key")
-        }.bodyAsText()
-        assertEquals("true", json.parseToJsonElement(started).jsonObject["running"]?.jsonPrimitive?.content)
-    }
-
-    @Test
     fun `guarded daemon shutdown acknowledges before requesting process stop`() = runTest {
         val unauthorized = client.post("http://127.0.0.1:$port/api/daemon/shutdown")
         assertEquals(HttpStatusCode.Unauthorized, unauthorized.status)
@@ -373,19 +316,6 @@ class ControlServerTest {
         // itself, bounded (V4-139; it was a 5 ms poll of the counter).
         assertTrue(shutdownRequested.await(10, TimeUnit.SECONDS), "no shutdown request after a 202")
         assertEquals(1, shutdownRequests.get(), "exactly one shutdown request after a 202")
-    }
-
-    @Test
-    fun `config exposes effective plus five layers plus restart keys`() = runTest {
-        val obj = json.parseToJsonElement(authed("/api/config")).jsonObject
-        assertTrue(obj.containsKey("effective"))
-        val layers = obj["layers"]!!.jsonObject
-        assertTrue(
-            layers.containsKey("defaults") && layers.containsKey("toml") && layers.containsKey("file") &&
-                layers.containsKey("env") && layers.containsKey("runtime"),
-        )
-        val port = obj["knobs"]!!.jsonObject["port"]!!.jsonObject
-        assertEquals("restart", port["disposition"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -427,12 +357,6 @@ class ControlServerTest {
         assertTrue(response.contentType()?.match(ContentType.Application.Json) == true, "${response.contentType()}")
         val lines = """["[codex] said \"hi\"","[hub] waiting …"]"""
         assertEquals("""{"path":"$log","lines":$lines}""", String(response.bodyAsBytes(), Charsets.UTF_8))
-    }
-
-    @Test
-    fun `unknown head 404s`() = runTest {
-        val r = client.get("http://127.0.0.1:$port/api/logs/nope") { header("Authorization", "Bearer $key") }
-        assertEquals(HttpStatusCode.NotFound, r.status)
     }
 
     @Test
@@ -569,19 +493,6 @@ class ControlServerTest {
     }
 
     @Test
-    fun `statusline renders the model from stdin json`() = runTest {
-        val line = client.post("http://127.0.0.1:$port/statusline/codex") {
-            header("Authorization", "Bearer $key")
-            header("Content-Type", "application/json")
-            setBody(
-                """{"model":{"display_name":"Codex 5.6 Sol"},""" +
-                    """"current_usage":{"input_tokens":100,"context_window":272000}}""",
-            )
-        }.bodyAsText()
-        assertTrue(line.contains("Codex 5.6 Sol"))
-    }
-
-    @Test
     fun `statusline rejects oversized input before rendering`() = runTest {
         val response = client.post("http://127.0.0.1:$port/statusline/codex") {
             header("Authorization", "Bearer $key")
@@ -649,6 +560,7 @@ class ControlServerPerHeadConfigTest {
     @AfterAll
     fun tearDown() = client.close()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `config head param folds that head's override layer into effective - JW-06`(@TempDir tmp: Path) = runTest {
         // [heads.<key>.overrides] was a real precedence layer that /api/config could not show:

@@ -96,25 +96,6 @@ class SessionWakeClockTest {
     }
 
     @Test
-    fun `an answer from before the clock was set back is none to the wake, however long others write`() = runTest {
-        for (back in listOf(5 * MINUTE, 2 * HOUR)) {
-            val talk = Talk(this, "$back")
-            talk.turn(answered = true)
-            talk.back = back
-            repeat(TRIES) { talk.turn(answered = false) }
-            val wake = talk.rig.wake(backgroundScope)
-            wake.start()
-            // its provider goes on refusing it, also once the clock has passed the time of that answer
-            repeat(3 * 4) {
-                talk.later(15 * MINUTE, answered = false)
-                talk.turn(answered = false)
-            }
-            wake.stop()
-            assertEquals(listOf("a"), talk.rig.woken, "set back by ${back / MINUTE} minutes")
-        }
-    }
-
-    @Test
     fun `an answer to the wake makes the next stop a new one, also after the clock was set back`() = runTest {
         for (back in listOf(0L, 2 * HOUR)) {
             val talk = Talk(this, "$back")

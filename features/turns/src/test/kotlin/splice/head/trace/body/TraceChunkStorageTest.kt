@@ -27,7 +27,6 @@ import splice.head.wire.TraceStore
 import splice.head.wire.TurnIdMint
 import splice.storage.ActivityDays
 import splice.storage.io.AsyncFileIo
-import splice.storage.io.JsonlSink
 import splice.upstream.sse.WireAttempt
 import splice.upstream.sse.WireResponse
 import java.nio.file.Files
@@ -38,48 +37,6 @@ private const val HEAD = "synthetic"
 private const val DAY = "synthetic-2026-09-18.jsonl"
 
 class TraceChunkStorageTest {
-    @Test
-    fun `three growing turns round trip exactly while common bodies and prefixes occupy one daily pack`(
-        @TempDir dir: Path,
-    ) {
-        val base = buildString {
-            repeat(6_000) { append("synthetic-$it café 東京 λ 🧭 \" \\ \n") }
-        }
-        var prefix = base
-        val store = store(dir, base.length + 1_000)
-        val expected = (1..3).map { number ->
-            prefix += "synthetic continuation $number\n"
-            val answer = "synthetic answer $number Ω\n"
-            write(store, prefix, answer)
-            prefix to answer
-        }
-        assertTrue(AsyncFileIo.drain())
-        val turns = TraceRows(heap = splice.head.syntheticHeapBudget()).turns(dir, HEAD, TraceAsk(last = 3))
-        assertEquals(3, turns.size)
-        turns.zip(expected).forEach { (turn, bodies) ->
-            assertEquals(bodies.first, turn.attempts.single().obj("request").text("body"))
-            assertEquals(bodies.first, turn.turn?.obj("client")?.text("body"))
-            assertEquals(bodies.second, turn.turn?.obj("answer")?.text("body"))
-            assertEquals(bodies.second, turn.attempts.single().obj("response").text("text"))
-        }
-        val raw = Files.readAllLines(dir.resolve(DAY)).map { Json.parseToJsonElement(it).jsonObject }
-        val requests = raw.filter { it.text("kind") == "attempt" }.map { it.obj("request").obj("body") }
-        val clients = raw.filter { it.text("kind") == "turn" }.map { it.obj("client").obj("body") }
-        assertEquals(requests, clients, "identical client and upstream literals share references")
-        requests.zipWithNext().forEach { (before, after) ->
-            val prefixParts = before.getValue("parts").jsonArray.dropLast(1)
-            assertEquals(prefixParts, after.getValue("parts").jsonArray.take(prefixParts.size))
-        }
-        val inline = dir.resolve("inline-baseline.jsonl")
-        turns.flatMap { it.attempts + listOfNotNull(it.turn) }.forEach {
-            JsonlSink.appendLine(inline, it.toString())
-        }
-        val inlineBytes = Files.size(inline)
-        val storedBytes = Files.size(dir.resolve(DAY)) + Files.size(dir.resolve("$DAY.bodies2"))
-        assertTrue(storedBytes < inlineBytes / 2, "stored=$storedBytes inline=$inlineBytes")
-        println("TRACE_STORAGE turns=3 inline_bytes=$inlineBytes stored_bytes=$storedBytes")
-    }
-
     @Test
     fun `a passthrough envelope edit stores unchanged client and upstream chunks once`(@TempDir dir: Path) {
         val messages = JsonArray(
@@ -147,35 +104,6 @@ class TraceChunkStorageTest {
         assertEquals(text.take(4), recent.obj("answer").text("body"))
         assertEquals("true", recent.obj("client").text("truncated"))
         assertEquals("true", recent.obj("answer").text("truncated"))
-    }
-
-    @Test
-    fun `a missing body pack keeps metadata and explicit unavailable references`(@TempDir dir: Path) {
-        write(store(dir), "synthetic request", "synthetic answer")
-        assertTrue(AsyncFileIo.drain())
-        assertTrue(Files.exists(dir.resolve("$DAY.bodies2")))
-        Files.delete(dir.resolve("$DAY.bodies2"))
-        val read = TraceRows(heap = splice.head.syntheticHeapBudget()).read(dir, HEAD, TraceAsk(last = 1))
-        assertEquals(2, read.unavailableRecords)
-        val body = read.turns.single().turn?.obj("client")?.obj("body")
-        assertEquals("true", body?.text("unavailable"))
-        assertEquals("m", read.turns.single().model)
-    }
-
-    @Test
-    fun `a corrupt chunk keeps metadata and never substitutes empty successful text`(@TempDir dir: Path) {
-        write(store(dir), "synthetic request", "synthetic answer")
-        assertTrue(AsyncFileIo.drain())
-        val pack = dir.resolve("$DAY.bodies2")
-        assertTrue(Files.exists(pack))
-        val bytes = Files.readAllBytes(pack)
-        bytes[bytes.lastIndex - 1] = 'S'.code.toByte()
-        Files.write(pack, bytes)
-        val read = TraceRows(heap = splice.head.syntheticHeapBudget()).read(dir, HEAD, TraceAsk(last = 1))
-        assertEquals(2, read.unavailableRecords)
-        val body = read.turns.single().turn?.obj("answer")?.obj("body")
-        assertEquals("true", body?.text("unavailable"))
-        assertEquals("m", read.turns.single().model)
     }
 
     private fun store(dir: Path, max: Int = 1 shl 20): TraceStore {

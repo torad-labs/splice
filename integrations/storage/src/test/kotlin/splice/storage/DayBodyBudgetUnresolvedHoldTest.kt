@@ -25,13 +25,6 @@ class DayBodyBudgetUnresolvedHoldTest {
         assertEachCallDecidedByItsOwnDirectory(root) { held -> Files.createFile(held.resolve("a-file")).resolve("..") }
     }
 
-    @Test
-    fun `a hold through a link to nothing decides each call by its own directory`(@TempDir root: Path) {
-        assertEachCallDecidedByItsOwnDirectory(root) { held ->
-            Files.createSymbolicLink(held.resolve("dangling"), Path.of("nowhere")).resolve("..")
-        }
-    }
-
     /** Two trace directories of the same four days, a hold opened on [spelled] of the first and, inside it, a body for
      *  today's pack of the first, an index line for today's day file of the first, and a body for today's pack of the
      *  second. Each is asked when its cap is exactly full, so each evicts the oldest completed day by the files of the

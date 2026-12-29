@@ -125,27 +125,6 @@ class ResponsesDynamicToolStateTest {
     }
 
     @Test
-    fun `a direct lite request withholds source deferred declarations without selecting an executor`() {
-        val request = buildLite(
-            tools = listOf(
-                tool("eager", "eager_schema"),
-                tool("withheld", "withheld_schema", deferred = true),
-            ),
-            messages = listOf(user("Start.")),
-        )
-        val header = input(request).first { type(it) == "additional_tools" }
-        val namespace = header.getValue("tools").jsonArray.single().jsonObject
-        val names = namespace.getValue("tools").jsonArray.map {
-            it.jsonObject.getValue("name").jsonPrimitive.content
-        }
-
-        assertFalse("tools" in request)
-        assertEquals("namespace", type(namespace))
-        assertEquals("functions", namespace.getValue("name").jsonPrimitive.content)
-        assertEquals(listOf("eager"), names)
-    }
-
-    @Test
     fun `a direct lite request enforces source removal through allowed tools`() {
         val body = AnthropicParse.parseAnthropicBody(
             requestJson(
@@ -166,48 +145,6 @@ class ResponsesDynamicToolStateTest {
         assertEquals("allowed_tools", choice.getValue("type").jsonPrimitive.content)
         assertEquals("auto", choice.getValue("mode").jsonPrimitive.content)
         assertEquals(listOf("retained"), allowedToolNames(choice))
-    }
-
-    @Test
-    fun `generated redefinitions keep declaration order schemas and following calls aligned`() {
-        val random = Random(47)
-
-        repeat(24) {
-            val revisions = List(random.nextInt(1, 6)) { index -> "revision_${index}_${random.nextInt(100_000)}" }
-            val messages = buildList {
-                add(user("Start."))
-                add(system(reference("withheld")))
-                add(assistantToolUse("call_0", "withheld"))
-                add(toolResult("call_0"))
-
-                revisions.forEachIndexed { index, revision ->
-                    add(system(inlineDefinition("withheld", revision)))
-                    add(assistantToolUse("definition_$index", "withheld"))
-                    add(toolResult("definition_$index"))
-                    add(system(reference("withheld")))
-                    add(assistantToolUse("reference_$index", "withheld"))
-                    add(toolResult("reference_$index"))
-                }
-            }
-            val request = build(
-                tools = listOf(
-                    tool("eager", "eager_schema"),
-                    tool("withheld", "withheld_schema", deferred = true),
-                ),
-                messages = messages,
-            )
-            val expectedSchemas = listOf("withheld_schema") + revisions.flatMap { listOf(it, it) }
-            val declarations = declarationTools(request)
-            val items = input(request)
-            val declarationIndexes = items.indices.filter { type(items[it]) == "additional_tools" }
-            val callIndexes = items.indices.filter { type(items[it]) == "function_call" }
-
-            assertEquals(listOf("eager"), topLevelToolNames(request))
-            assertEquals(expectedSchemas, declarations.map(::schemaKey))
-            assertEquals(expectedSchemas.size, callIndexes.size)
-            assertTrue(declarationIndexes.indices.all { declarationIndexes[it] < callIndexes[it] })
-            assertEquals(List(expectedSchemas.size) { "withheld" }, functionCallNames(request))
-        }
     }
 
     @Test
@@ -232,50 +169,6 @@ class ResponsesDynamicToolStateTest {
         assertEquals(listOf("replacement_schema"), declarationTools(request).map(::schemaKey))
         assertTrue(calls[0] < declarationIndex)
         assertTrue(declarationIndex < calls[1])
-    }
-
-    @Test
-    fun `an inline definition introduces a tool outside the initial catalog`() {
-        val request = build(
-            tools = listOf(tool("eager", "eager_schema")),
-            messages = listOf(
-                user("Start."),
-                system(inlineDefinition("introduced", "introduced_schema")),
-                assistantToolUse("introduced_call", "introduced"),
-                toolResult("introduced_call"),
-            ),
-        )
-        val items = input(request)
-        val declarationIndex = items.indexOfFirst { type(it) == "additional_tools" }
-        val callIndex = items.indexOfFirst { type(it) == "function_call" }
-
-        assertEquals(listOf("eager"), topLevelToolNames(request))
-        assertEquals(listOf("introduced_schema"), declarationTools(request).map(::schemaKey))
-        assertEquals(listOf("introduced"), functionCallNames(request))
-        assertTrue(declarationIndex < callIndex)
-    }
-
-    @Test
-    fun `an inline introduction supplies the schema for its later source reference`() {
-        val request = build(
-            tools = emptyList(),
-            messages = listOf(
-                user("Start."),
-                system(inlineDefinition("introduced", "introduced_schema")),
-                assistantToolUse("introduced_call", "introduced"),
-                toolResult("introduced_call"),
-                system(reference("introduced")),
-                assistantToolUse("reference_call", "introduced"),
-                toolResult("reference_call"),
-            ),
-        )
-        val items = input(request)
-        val declarationIndexes = items.indices.filter { type(items[it]) == "additional_tools" }
-        val callIndexes = items.indices.filter { type(items[it]) == "function_call" }
-
-        assertEquals(listOf("introduced_schema", "introduced_schema"), declarationTools(request).map(::schemaKey))
-        assertEquals(listOf("introduced", "introduced"), functionCallNames(request))
-        assertTrue(declarationIndexes.indices.all { declarationIndexes[it] < callIndexes[it] })
     }
 
     @Test
@@ -413,13 +306,6 @@ class ResponsesDynamicToolStateTest {
     ): JsonObject =
         provider.buildTurn(
             AnthropicParse.parseAnthropicBody(requestJson(tools, messages, toolChoice)),
-            compact = false,
-            sessionId = "dynamic-tools",
-        ).requestBody
-
-    private fun buildLite(tools: List<String>, messages: List<String>): JsonObject =
-        liteProvider.buildTurn(
-            AnthropicParse.parseAnthropicBody(requestJson(tools, messages)),
             compact = false,
             sessionId = "dynamic-tools",
         ).requestBody

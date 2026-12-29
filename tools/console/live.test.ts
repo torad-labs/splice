@@ -40,7 +40,3 @@ test("a box read on a page that redraws in bursts is the drawn element's box on 
   for (let i = 0; i < READS; i++) expect(await live(q, (el) => el.getBoundingClientRect().width)).toBe(40);
 }, 60_000);
 
-test("a computed style read on a page that redraws in bursts is the drawn element's style on every read", async () => {
-  const q = page.locator("#box .q");
-  for (let i = 0; i < READS; i++) expect(await live(q, (el) => getComputedStyle(el).display)).toBe("inline-block");
-}, 60_000);

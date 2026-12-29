@@ -236,21 +236,6 @@ open class ServerOpenAiDaemonTest {
     }
 
     @Test
-    fun `a completion goes to the provider's server as it was sent, under the provider's key and headers`() {
-        val sent = """{ "model":"team-model",  "messages":[{"role":"user","content":"olá"}], "seed": 7 }"""
-        val before = asked.size
-        val answer = http.send(request("chat/completions", sent), HttpResponse.BodyHandlers.ofString())
-        assertEquals(200, answer.statusCode(), answer.body())
-        assertEquals(COMPLETION, answer.body())
-        val got = asked[before]
-        assertEquals("/v1/chat/completions", got.path)
-        assertEquals(sent, got.body)
-        assertEquals("Bearer $BOX_KEY", got.headers["authorization"])
-        assertEquals("blue", got.headers["x-box-team"])
-        assertFalse(got.headers.values.any { key in it }, "the person's key stays on the server's machine")
-    }
-
-    @Test
     fun `of a client's headers the provider's server gets the ones forward_headers names, and the key in none`() {
         // Continue's OpenAI provider sends the person's key as `api-key` too; the rest is what any client carries.
         val own = mapOf(

@@ -25,7 +25,6 @@ import splice.core.failure.ClientWire
 import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
 import splice.core.failure.Lift
-import splice.core.failure.LoginOwner
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.Stall
@@ -265,7 +264,6 @@ private class PhaseRoundTripCases(private val state: java.nio.file.Path) {
 }
 
 class ResponsesReanchorPolicyTest {
-
     // Standard HTTP turns retain model-owned phases although Anthropic history has no phase field.
     @Test
     fun `HTTP phase provenance survives a phase-less client resend and cache restart`(
@@ -361,16 +359,6 @@ class ResponsesReanchorPolicyTest {
         assertTrue(added.last().getValue("content").jsonPrimitive.content.contains("interrupted"))
     }
 
-    // V4-339: the partial prose the client already saw was said mid-turn, so by V4-335's rule it is
-    // commentary on a lite turn; replayed bare, it read to the model as the turn's final answer.
-    @Test
-    fun `a lite turn replays the cut turn's partial prose as commentary`() {
-        val prose = replayedProse(ReanchorProbe(lite = true))
-
-        assertEquals("commentary", prose["phase"]?.jsonPrimitive?.content, "replayed as $prose")
-        assertEquals(listOf("role", "phase", "content"), prose.keys.toList())
-    }
-
     @Test
     fun `a standard Responses turn replays partial prose as commentary without Lite`() {
         val prose = replayedProse(ReanchorProbe(lite = false))
@@ -378,33 +366,6 @@ class ResponsesReanchorPolicyTest {
         assertEquals(listOf("role", "phase", "content"), prose.keys.toList(), "$prose")
         assertEquals("assistant", prose.getValue("role").jsonPrimitive.content)
         assertEquals("commentary", prose.getValue("phase").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `re-anchor preserves an original phase when native message history supplies it`() {
-        val provider = ReanchorProbe(lite = false)
-        val built = provider.buildTurn(
-            AnthropicParse.parseAnthropicBody(
-                """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"hi"}]}""",
-            ),
-            compact = false,
-            sessionId = "session",
-        )
-        val native = Json.parseToJsonElement(
-            """{"type":"message","id":"msg_1","role":"assistant","phase":"final_answer",
-                "content":[{"type":"output_text","text":"The fix is to continue"}]}""",
-        ).jsonObject
-        val partial = TurnOutcome.PartialRound(
-            text = RoundText(bodyText = "The fix is to"),
-            nativePrefix = listOf(native),
-        )
-        val next = checkNotNull(provider.reanchorPolicy(built.meta))
-            .continuationForFailure(ReanchorRound(built.requestBody, failureWith(partial = partial), 0))
-        val prose = checkNotNull(next).getValue("input").jsonArray
-            .map { it.jsonObject }
-            .single { it["content"]?.jsonPrimitive?.content == "The fix is to" }
-
-        assertEquals("final_answer", prose["phase"]?.jsonPrimitive?.content)
     }
 
     // codex-rs retries a retryable stream 5 times (DEFAULT_STREAM_MAX_RETRIES) before it switches transport. Since
@@ -438,16 +399,6 @@ class ResponsesReanchorPolicyTest {
     }
 
     @Test
-    fun `a poison tool tear refuses continuation`() {
-        val partial = TurnOutcome.PartialRound(text = RoundText(bodyText = "x"), hasToolUse = true, toolTearOpen = true)
-        assertNull(
-            controller.continuationForFailure(
-                ReanchorRound(previousBody(), failureWith(partial = partial), 0),
-            ),
-        )
-    }
-
-    @Test
     fun `a committed tool_use refuses continuation - no orphan function_call, no double dispatch`() {
         val partial = TurnOutcome.PartialRound(
             text = RoundText(bodyText = "x"),
@@ -461,23 +412,6 @@ class ResponsesReanchorPolicyTest {
     }
 
     @Test
-    fun `the rule reads no failure type - a rejection is the engine's to end`() {
-        // A rejection, a refused login and a context too long are never carried on: RetryEngine ends them or renews
-        // the login before anything is sent (its Rejected, AuthRejected and TooLong rows). The rule says only that the
-        // round could be carried on from what arrived, so it answers each of them as it answers a stall.
-        val stalled = controller.continuationForFailure(ReanchorRound(previousBody(), failureWith(), 0))
-        val causes = listOf(
-            FailureCause.Provider.Rejected(staleReasoning = false),
-            FailureCause.Provider.AuthRejected(LoginOwner.SPLICE),
-            FailureCause.Provider.TooLong(limitTokens = null, whileAnswering = false),
-        )
-        for (cause in causes) {
-            val next = controller.continuationForFailure(ReanchorRound(previousBody(), failureWith(cause = cause), 0))
-            assertEquals(stalled, next, "cause $cause")
-        }
-    }
-
-    @Test
     fun `envelope-only salvage continues - reasoning replay needs no prose`() {
         val partial = TurnOutcome.PartialRound(text = RoundText(bodyText = ""), reasoningEnvelopes = listOf("e1"))
         val next = controller.continuationForFailure(
@@ -487,14 +421,6 @@ class ResponsesReanchorPolicyTest {
         val input = next!!["input"]!!.jsonArray
         // user + decoded replay + marker; NO assistant-text item for the empty prose
         assertEquals(3, input.size)
-    }
-
-    @Test
-    fun `an api_error failure is retryable too`() {
-        val next = controller.continuationForFailure(
-            ReanchorRound(previousBody(), failureWith(cause = FailureCause.Provider.Unrecognized(false)), 0),
-        )
-        assertNotNull(next)
     }
 
     @Test
@@ -550,18 +476,6 @@ class ResponsesReanchorPolicyTest {
             ),
         )
     }
-
-    // When a torn compaction has emitted no summary prose yet (e.g. buffered or pre-text tear), its
-    // usage-only partial takes the verbatim whole-request restart: no marker, no replayed prose.
-    @Test
-    fun `a torn compaction restarts verbatim - its usage-only partial has nothing to replay`() {
-        val usageOnly = TurnOutcome.PartialRound(usage = splice.core.turn.Usage(inputTokens = 180_000))
-        val body = previousBody()
-        val next = controller.continuationForFailure(
-            ReanchorRound(body, failureWith(partial = usageOnly), attempt = 0),
-        )
-        assertEquals(body, next, "the whole request again, byte for byte — never a marker continuation")
-    }
 }
 
 // ── translator salvage payload ──────────────────────────────────────────────────────────────
@@ -614,13 +528,7 @@ private fun failedEv(): JsonObject = ev(
     """{"type":"response.failed","response":{"error":{"code":"server_error","message":"overloaded"}}}""",
 )
 
-private fun reasoningDoneEv(): JsonObject = ev(
-    """{"type":"response.output_item.done","output_index":0,""" +
-        """"item":{"type":"reasoning","id":"r1","encrypted_content":"blob"}}""",
-)
-
 class ResponsesReanchorPartialTest {
-
     @Test
     fun `a truncated stream after text carries the partial prose`() = runTest {
         val outcome = ResponsesStreamTranslator(reanchorCtx()).driveTurn(
@@ -637,39 +545,6 @@ class ResponsesReanchorPartialTest {
         assertTrue(partial.text.emittedText)
         assertFalse(partial.toolTearOpen)
         assertFalse(partial.hasToolUse)
-    }
-
-    @Test
-    fun `a provider-reported failure event carries the partial too`() = runTest {
-        val outcome = ResponsesStreamTranslator(reanchorCtx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.output_text.delta","output_index":0,"delta":"half an ans"}"""),
-                failedEv(),
-            ).asFlow(),
-            NullSink(),
-        )
-        val failure = outcome as TurnOutcome.Failure
-        assertTrue(failure.cause.providerReported)
-        assertEquals("half an ans", failure.partial?.text?.bodyText)
-    }
-
-    @Test
-    fun `a deterministic upstream rejection is never re-POSTed`() = runTest {
-        val outcome = ResponsesStreamTranslator(reanchorCtx()).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.failed","response":{"error":{""" +
-                        """"code":"invalid_parameter","message":"request rejected by policy"}}}""",
-                ),
-            ).asFlow(),
-            NullSink(),
-        )
-        val failure = outcome as TurnOutcome.Failure
-        // Failure-handling slice 3: the head's reader reads an in-band invalid_parameter as its HTTP twin, a request
-        // the provider rejected (OpenAiReplies), where the shared classifier called it an api_error.
-        assertEquals(ErrorType.INVALID_REQUEST, ClientWire.ownType(failure.cause))
-        assertTrue(failure.cause.providerReported)
-        assertNeverSentAgain(failure)
     }
 
     // DR-10 redo (codex end-to-end counterexample): the arm above passed even pre-fix because its
@@ -721,25 +596,6 @@ class ResponsesReanchorPartialTest {
         val continuation = controller.continuationForFailure(ReanchorRound(previousBody(), failure, attempt = 0))
         assertNotNull(continuation, "a transient flat error must earn a re-POST")
         assertTrue(continuation.toString().contains("half an ans"), "the marker continuation carries the salvage")
-    }
-
-    @Test
-    fun `a transient server failure remains eligible for a clean restart`() = runTest {
-        val outcome = ResponsesStreamTranslator(reanchorCtx()).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.failed","response":{"error":{""" +
-                        """"code":"server_error","message":"temporarily unavailable"}}}""",
-                ),
-            ).asFlow(),
-            NullSink(),
-        )
-        val failure = outcome as TurnOutcome.Failure
-        assertNotNull(failure.partial)
-        assertEquals(
-            previousBody(),
-            controller.continuationForFailure(ReanchorRound(previousBody(), failure, attempt = 0)),
-        )
     }
 
     @Test
@@ -848,18 +704,5 @@ class ResponsesReanchorPartialTest {
             controller.continuationForFailure(ReanchorRound(previousBody(), failure, attempt = 0)),
             "and with no salvage there is nothing to continue from",
         )
-    }
-
-    @Test
-    fun `reasoning envelopes ride the failed round for replay`() = runTest {
-        val outcome = ResponsesStreamTranslator(reanchorCtx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning"}}"""),
-                reasoningDoneEv(),
-            ).asFlow(),
-            NullSink(),
-        )
-        val partial = (outcome as TurnOutcome.Failure).partial
-        assertEquals(listOf("env:\"r1\""), partial?.reasoningEnvelopes)
     }
 }

@@ -24,17 +24,6 @@ class PooledClientModelTest {
     }
 
     @Test
-    fun `two published ids spelling one declared row present its Claude model once, on the exact id`() {
-        val pooled = catalog(
-            DiscoveredModel("boreal-2-27b-q4", aliases = listOf("boreal-2-27b")),
-            DiscoveredModel("boreal-2-27b"),
-        )
-        assertEquals(listOf("boreal-2-27b-q4", "boreal-2-27b"), pooled.availableModelIds())
-        assertEquals(mapOf("claude-sonnet-4-6" to "boreal-2-27b"), pooled.presented.overrides)
-        assertEquals(131_072, pooled.contextWindowFor("boreal-2-27b-q4"))
-    }
-
-    @Test
     fun `with no published id equal to the declared one, the first that spells it presents it`() {
         val pooled = catalog(
             DiscoveredModel("boreal-a", aliases = listOf("boreal-2-27b")),

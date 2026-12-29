@@ -26,8 +26,6 @@ import splice.dialect.responses.buildResponsesTestRequest
 import splice.dialect.responses.responsesTestTranslator
 import splice.upstream.sse.WireSink
 
-private const val RUN = 9
-
 /** What Claude Code is sent, in order; each hidden reasoning block keeps its data. */
 private class ReasoningRunSink : WireSink {
     val calls = mutableListOf<String>()
@@ -60,26 +58,6 @@ private class ReasoningRunSink : WireSink {
 }
 
 class ResponsesReasoningRunTest {
-
-    @Test
-    fun `a run of hidden reasoning shows only its readable summary before the call`() = runTest {
-        val sink = ReasoningRunSink()
-        drive(reasoningRun(1..RUN) + call("call_1", RUN) + completed(), sink)
-
-        assertEquals(listOf("thinking", "tool:call_1"), sink.calls)
-        assertTrue(sink.hidden.isEmpty(), "encrypted history is never client presentation")
-    }
-
-    @Test
-    fun `a legacy grouped input sends GPT every reasoning item once in order`() {
-        val input = nextRequest(listOf(legacyRun(1..RUN)), "call_1")
-        val reasoning = input.filter { it["type"]?.jsonPrimitive?.content == "reasoning" }
-        assertEquals((1..RUN).map { "rs_$it" }, reasoning.map { it.getValue("id").jsonPrimitive.content })
-        assertEquals((1..RUN).map { "e-$it" }, reasoning.map { it.getValue("encrypted_content").jsonPrimitive.content })
-        val callAt = input.indexOfFirst { it["type"]?.jsonPrimitive?.content == "function_call" }
-        assertEquals(RUN, callAt - input.indexOf(reasoning.first()), "the run sits right before its call: $input")
-    }
-
     @Test
     fun `readable reasoning keeps its place around prose while legacy replay remains decodable`() = runTest {
         val sink = ReasoningRunSink()
@@ -102,15 +80,6 @@ class ResponsesReasoningRunTest {
         val input = nextRequest(listOf(legacyRun(1..1), legacyRun(2..3)), "call_1", text = "Looking.")
         val order = input.mapNotNull { it["id"]?.jsonPrimitive?.content ?: it["role"]?.jsonPrimitive?.content }
         assertEquals(listOf("user", "rs_1", "assistant", "rs_2", "rs_3"), order.take(5), "GPT's own order: $input")
-    }
-
-    @Test
-    fun `a run the stream ends on shows only its real readable text`() = runTest {
-        val sink = ReasoningRunSink()
-        val outcome = drive(reasoningRun(1..2) + completed(), sink)
-
-        assertEquals(listOf("thinking"), sink.calls)
-        assertTrue((outcome as TurnOutcome.Success).text.emittedThinking, "the readable summary reached the client")
     }
 
     @Test

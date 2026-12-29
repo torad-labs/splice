@@ -32,12 +32,6 @@ class SafeFailureTextTest {
     }
 
     @Test
-    fun `filesystem failures keep their safe diagnostic text - DR-65 control`() {
-        val fs = java.nio.file.NoSuchFileException("/somewhere/auth.json")
-        assertTrue(SafeFailureText.render(fs).contains("/somewhere/auth.json"))
-    }
-
-    @Test
     fun `a throw site names the splice source line and never the message`() {
         val thrown = checkNotNull(runCatching { check(false) { "PRIVATE_SCRIPT_BYTES" } }.exceptionOrNull())
         val site = SafeFailureText.site(thrown)

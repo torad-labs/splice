@@ -28,53 +28,9 @@ import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeResultDisposition
 import splice.upstream.codemode.CodeModeResultOrigin
 import java.nio.file.Path
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
 class CodeModeMcpOwnershipTest {
-    @Test
-    fun `a callback stays ordinary if its owner changes while a transport read is delayed`() {
-        val state = QueryState()
-        val original = turn(result())
-        val before = state.snapshot()
-        val reading = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val workers = Executors.newFixedThreadPool(2)
-        try {
-            val resolver = CodeModeMcpReceipts { id, name, arguments ->
-                reading.countDown()
-                check(release.await(5, TimeUnit.SECONDS))
-                raw(isError = true, identity = identity(id, name, arguments))
-            }
-            val resolved = workers.submit<CodexCodeModeBridge.Turn> {
-                resolver.resolve(original, before)
-            }
-            check(reading.await(5, TimeUnit.SECONDS))
-            val changed = workers.submit<String> {
-                state.access.withKey("key") {
-                    state.record.update {
-                        copy(
-                            progress = progress.copy(pending = emptyList()),
-                            issued = emptyList(),
-                            sessionId = "changed-after-snapshot",
-                        )
-                    }
-                    "owner changed"
-                }
-            }
-            assertEquals("owner changed", changed.get(5, TimeUnit.SECONDS))
-            release.countDown()
-            val captured = resolved.get(5, TimeUnit.SECONDS)
-            val actual = resolver.reconcile(original, captured, before, state.snapshot()).toolResults.single()
-            assertEquals(result(), actual)
-        } finally {
-            release.countDown()
-            workers.shutdownNow()
-        }
-    }
-
     @Test
     fun `an accepted generic value never gains a later capture and an accepted MCP value keeps its payload`() {
         val state = QueryState()

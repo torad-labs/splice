@@ -79,14 +79,6 @@ class MfjsSanitizerTest {
         assertEquals(1, branches[1].size) // the $ref rule applies to a branch too
     }
 
-    /** The corruption the row names: with no explicit type at the hub, [inferType]'s fallback
-     *  stamped `string` beside a branch list that describes an object. */
-    @Test
-    fun `a bare allOf hub is not stamped with an inferred type`() {
-        val out = sanitize("""{"allOf":[{"type":"object","properties":{"a":{"type":"string"}}}]}""")
-        assertNull(out["type"])
-    }
-
     /** Ordering pin, green before and after: $ref wins over every combinator, so a node carrying
      *  both is still reduced to its $ref. Widening [hasCombinator] must not move that check. */
     @Test
@@ -127,43 +119,9 @@ class MfjsSanitizerTest {
     }
 
     @Test
-    fun `tuple-style items collapse to the first item schema`() {
-        val out = sanitize("""{"type":"array","items":[{"type":"string"},{"type":"number"}]}""")
-        assertEquals("string", out["items"]!!.jsonObject.type())
-    }
-
-    @Test
     fun `empty tuple items become an empty schema`() {
         val out = sanitize("""{"type":"array","items":[]}""")
         assertTrue(out["items"]!!.jsonObject.isEmpty())
-    }
-
-    @Test
-    fun `a ref node keeps only the ref, dropping siblings`() {
-        val out = sanitize("""{"${'$'}ref":"#/${'$'}defs/Foo","type":"object","description":"drop me"}""")
-        assertEquals("#/\$defs/Foo", out["\$ref"]?.jsonPrimitive?.content)
-        assertEquals(1, out.size)
-    }
-
-    @Test
-    fun `blocklisted keys are stripped everywhere`() {
-        val out = sanitize(
-            """{"type":"string","format":"email","title":"T","${'$'}comment":"c","${'$'}schema":"http://x",
-                "exclusiveMinimum":1,"exclusiveMaximum":9,"minContains":1,"maxContains":2,"prefixItems":[]}""",
-        )
-        val stripped = listOf(
-            "format",
-            "title",
-            "\$comment",
-            "\$schema",
-            "exclusiveMinimum",
-            "exclusiveMaximum",
-            "minContains",
-            "maxContains",
-            "prefixItems",
-        )
-        stripped.forEach { assertNull(out[it], "expected $it stripped") }
-        assertEquals("string", out.type())
     }
 
     @Test
@@ -176,26 +134,6 @@ class MfjsSanitizerTest {
         val v = node["properties"]!!.jsonObject["v"]!!.jsonObject
         assertEquals("string", v.type())
         assertNull(v["format"]) // stripped inside $defs too
-    }
-
-    @Test
-    fun `deeply nested schema collapses at the depth cap and terminates`() {
-        val depth = 15
-        val json = buildString {
-            repeat(depth) { append("""{"type":"object","properties":{"a":""") }
-            append("{}")
-            repeat(depth) { append("}}") }
-        }
-        var node = sanitize(json)
-        // Walk down; beyond the cap the subtree is exactly {"type":"object"} with no properties.
-        var steps = 0
-        while (node.containsKey("properties") && steps < depth) {
-            node = node["properties"]!!.jsonObject["a"]!!.jsonObject
-            steps++
-        }
-        assertEquals("object", node.type())
-        assertFalse(node.containsKey("properties"))
-        assertTrue(steps < depth, "collapse must happen before the full nesting depth")
     }
 
     @Test

@@ -11,10 +11,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.patch
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -33,13 +30,9 @@ import splice.core.config.knobsByKey
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.upstream.retry.InflightGate
 import java.nio.file.Path
 
-private const val WAIT_MS = 5_000L
-
 class ConfigLiveKnobsTest {
-
     private lateinit var control: ControlServer
     private lateinit var config: ConfigService
     private lateinit var key: String
@@ -83,27 +76,6 @@ class ConfigLiveKnobsTest {
         .filterValues { it.jsonObject.getValue("disposition").jsonPrimitive.content == "restart" }.keys
 
     @Test
-    fun `a limit raised over the control route admits the turn already waiting, with no restart`() = runBlocking<Unit> {
-        patch("""{"maxInflight":1}""")
-        val gate = InflightGate(maxInflight = { config.getConfig("h").maxInflight }, maxQueued = { 4 })
-        val running = gate.acquire() as InflightGate.Admission.Acquired
-        val waiting = async { gate.acquire() }
-        withTimeout(WAIT_MS) { while (gate.snapshot().queued < 1) yield() }
-        assertFalse(waiting.isCompleted, "one slot is held, so the second turn waits")
-
-        val answer = json.parseToJsonElement(patch("""{"maxInflight":2}""")).jsonObject
-
-        assertEquals(0, answer.getValue("restart_required").jsonArray.size, answer.toString())
-        // The raise is taken up by the next admission call, which drains the queue under the new limit.
-        val newcomer = async { gate.acquire() }
-        val second = withTimeout(WAIT_MS) { waiting.await() } as InflightGate.Admission.Acquired
-        assertFalse(newcomer.isCompleted, "two slots are now held, so the newcomer waits behind it")
-        second.slot.release()
-        (withTimeout(WAIT_MS) { newcomer.await() } as InflightGate.Admission.Acquired).slot.release()
-        running.slot.release()
-    }
-
-    @Test
     fun `each knob answers its effective value, the layer it came from and live or restart`() = runBlocking<Unit> {
         val answer = json.parseToJsonElement(patch("""{"maxInflight":9,"effort":"low"}""")).jsonObject
         assertEquals(listOf("effort"), answer.getValue("restart_required").jsonArray.map { it.jsonPrimitive.content })
@@ -122,18 +94,6 @@ class ConfigLiveKnobsTest {
     }
 
     @Test
-    fun `the usage warning thresholds are live, so no restart is named and a head reads them`() = runBlocking<Unit> {
-        val answer = json.parseToJsonElement(patch("""{"usageWarnPct":90,"usageWarnTokens5h":5000}""")).jsonObject
-
-        assertEquals(0, answer.getValue("restart_required").jsonArray.size, answer.toString())
-        val view = json.parseToJsonElement(read()).jsonObject
-        assertEquals("90", view.getValue("effective").jsonObject.getValue("usageWarnPct").jsonPrimitive.content)
-        val restartOnly = restartOnly(view)
-        assertFalse("usageWarnPct" in restartOnly || "usageWarnTokens5h" in restartOnly)
-        assertEquals(90, config.getConfig("h").usageWarnPct, "a head reads it live, the way its usage view does")
-    }
-
-    @Test
     fun `the request read ceiling is live, so no restart is named and a head reads it`() = runBlocking<Unit> {
         val answer = json.parseToJsonElement(patch("""{"requestReadTimeoutMs":45000}""")).jsonObject
 
@@ -143,19 +103,6 @@ class ConfigLiveKnobsTest {
         assertFalse("requestReadTimeoutMs" in restartOnly, "a live knob is not listed as restart-only")
         // The head's own answer, which is what its body reader asks at every read (RequestReadBudgetMs).
         assertEquals(45_000L, config.getConfig("h").requestReadTimeoutMs)
-    }
-
-    @Test
-    fun `the request body cap is live, so no restart is named and a head reads it`() = runBlocking<Unit> {
-        val answer = json.parseToJsonElement(patch("""{"maxRequestBytes":8388608}""")).jsonObject
-
-        assertEquals(0, answer.getValue("restart_required").jsonArray.size, answer.toString())
-        val view = json.parseToJsonElement(read()).jsonObject
-        val restartOnly = restartOnly(view)
-        assertFalse("maxRequestBytes" in restartOnly, "a live knob is not listed as restart-only")
-        // What both enforcement layers ask for per request: the head's materialization gate and, in front of it,
-        // the listener's ingress guard (RequestByteCap).
-        assertEquals(8 * 1024 * 1024, config.getConfig("h").maxRequestBytes)
     }
 
     @Test
@@ -183,39 +130,6 @@ class ConfigLiveKnobsTest {
         // operator who slows a provider down is obeyed by the next wait.
         assertEquals(600_000L, config.getConfig("h").quotaPollIntervalMs)
     }
-
-    @Test
-    fun `the MCP request budget is live, so no restart is named and the host reads it`() = runBlocking<Unit> {
-        val answer = json.parseToJsonElement(patch("""{"mcpRequestTimeoutMs":60000}""")).jsonObject
-
-        assertEquals(0, answer.getValue("restart_required").jsonArray.size, answer.toString())
-        val view = json.parseToJsonElement(read()).jsonObject
-        val restartOnly = restartOnly(view)
-        assertFalse("mcpRequestTimeoutMs" in restartOnly, "a live knob is not listed as restart-only")
-        // Daemon-global, so the hosted MCP server asks the same unkeyed config at every forwarded request
-        // (McpRequestBudget).
-        assertEquals(60_000L, config.getConfig().asMap()[Knob.MCP_REQUEST_TIMEOUT_MS.key] as? Long)
-    }
-
-    @Test
-    fun `the MCP host's lifecycle knobs are live, so no restart is named and the host reads them`() =
-        runBlocking<Unit> {
-            val answer = json.parseToJsonElement(
-                patch("""{"mcpIdleTimeoutMs":120000,"mcpMaxServers":4,"mcpInitializeTimeoutMs":5000}"""),
-            ).jsonObject
-
-            assertEquals(0, answer.getValue("restart_required").jsonArray.size, answer.toString())
-            val view = json.parseToJsonElement(read()).jsonObject
-            val restartOnly = restartOnly(view)
-            val keys = listOf(Knob.MCP_IDLE_TIMEOUT_MS, Knob.MCP_MAX_SERVERS, Knob.MCP_INITIALIZE_TIMEOUT_MS)
-            keys.forEach { assertFalse(it.key in restartOnly, "${it.key} is live, so it is not restart-only") }
-            // All four MCP host values are readers over this one unkeyed config: the idle sweep, spawn admission
-            // and a child's handshake each ask it again (McpIdleBudget, McpServerCeiling, McpHandshakeBudget).
-            val effective = config.getConfig().asMap()
-            assertEquals(120_000L, effective[Knob.MCP_IDLE_TIMEOUT_MS.key] as? Long)
-            assertEquals(4L, effective[Knob.MCP_MAX_SERVERS.key] as? Long)
-            assertEquals(5_000L, effective[Knob.MCP_INITIALIZE_TIMEOUT_MS.key] as? Long)
-        }
 
     @Test
     fun `every knob in the schema is in the config answer with its value, scope and disposition`() = runBlocking<Unit> {

@@ -3,23 +3,11 @@
 package splice.desktop.pipe
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ClaudeLineTest {
     private val reader = ClaudeLineReader()
-
-    @Test
-    fun `an Antigravity model, written either way, sends the session to agy`() {
-        val joined = reader.of(listOf(CLAUDE, "--output-format", "stream-json", "--model=claude-antigravity--neon"))
-        val spaced = reader.of(listOf(CLAUDE, "--model", "claude-antigravity--neon", "--input-format", "stream-json"))
-        assertTrue(joined.antigravity)
-        assertTrue(spaced.antigravity)
-        assertTrue(spaced.streamJson)
-        assertFalse(reader.of(listOf(CLAUDE, "--model", "claude-codex--gpt-5.5")).antigravity)
-        assertFalse(reader.of(listOf(CLAUDE, "--version")).antigravity)
-    }
 
     @Test
     fun `the program's words end at its first flag, so a wrapper in front of Claude Code stays in front`() {

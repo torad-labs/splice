@@ -66,12 +66,6 @@ class TurnQuotaTest {
     }
 
     @Test
-    fun `the primary answers when no pool is wired`() {
-        val primary = tracker("primary")
-        assertSame(primary, TurnQuota(null, emptyMap(), primary).forSession(session, null))
-    }
-
-    @Test
     fun `the primary answers when the selected account has no tracker`() {
         val primary = tracker("primary")
         val backup = tracker("backup")

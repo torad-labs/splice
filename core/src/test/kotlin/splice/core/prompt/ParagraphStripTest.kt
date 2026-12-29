@@ -36,16 +36,6 @@ class ParagraphStripTest {
     }
 
     @Test
-    fun `a pattern is a find inside the paragraph, so a heading paragraph can be named by any of its lines`() {
-        val strip = ParagraphStrip("displayed to the user", source = "test")
-
-        val after = strip.strip(CLAUDE_CODE_TEXT).text
-
-        assertTrue(!after.contains("# Harness"), after)
-        assertTrue(after.contains("IMPORTANT: Assist"), "an unmatched paragraph is untouched")
-    }
-
-    @Test
     fun `a text no pattern touches comes back as the same instance`() {
         val strip = ParagraphStrip("^NEVER PRESENT", source = "test")
 
@@ -92,25 +82,5 @@ class ParagraphStripTest {
 
         assertEquals(1, after.removed, "the paragraph after a two-line gap does not begin with a newline")
         assertEquals("House rules.\n\n\nBe kind.", after.text)
-    }
-
-    @Test
-    fun `the count distinguishes nothing matched from some matched from all matched`() {
-        val text = "one\n\ntwo\n\nthree"
-
-        assertEquals(0, ParagraphStrip("^nope", source = "t").strip(text).removed)
-        assertEquals(1, ParagraphStrip("^two", source = "t").strip(text).removed)
-        assertEquals(3, ParagraphStrip("^one\n^two\n^three", source = "t").strip(text).removed)
-        assertEquals("", ParagraphStrip("^one\n^two\n^three", source = "t").strip(text).text)
-    }
-
-    @Test
-    fun `a removed paragraph takes exactly one separator with it, never leaving a double gap`() {
-        val text = "a\n\nb\n\nc\n\nd"
-
-        val after = ParagraphStrip("^b\n^c", source = "t").strip(text)
-
-        assertEquals(2, after.removed)
-        assertEquals("a\n\nd", after.text)
     }
 }

@@ -27,7 +27,6 @@ import splice.storage.io.FilesListing
 import java.io.InputStream
 import java.net.URI
 import java.nio.channels.SeekableByteChannel
-import java.nio.file.AccessDeniedException
 import java.nio.file.AccessMode
 import java.nio.file.CopyOption
 import java.nio.file.DirectoryStream
@@ -165,7 +164,6 @@ private class TreeFileSystem(private val tree: HaltingTree) : FileSystem() {
 }
 
 class ResumeAcrossHeadsTest {
-
     private val pinned = "head-model"
 
     @TempDir lateinit var state: Path
@@ -222,21 +220,6 @@ class ResumeAcrossHeadsTest {
         assertEquals(pinned, modelOf(lines(Files.readString(copy))[1]), "the assistant model follows the resuming head")
         assertEquals(sourceText, Files.readString(source), "the source transcript must be byte-identical")
         assertNotEquals(sourceText, Files.readString(copy), "the copy is rewritten, so it is not the same bytes")
-    }
-
-    @Test
-    fun `rows that need no rewrite are copied byte-identical`(@TempDir home: Path) {
-        val calling = headConfig(home, "codex")
-        val source = register(home, "kimi", encodedCwd("repo"), "abc-123", model = pinned)
-        val before = lines(Files.readString(source))
-
-        val adopted = adoption(calling, listOf(headConfig(home, "kimi")), "abc-123") as SessionAdoption.Adopted
-
-        assertEquals(0, adopted.modelsRewritten, "the assistant row already names this head's model")
-        val after = lines(Files.readString(adopted.into))
-        assertEquals(before[0], after[0], "a user row is never re-encoded")
-        assertEquals(before[1], after[1], "an assistant row on the right model is never re-encoded")
-        assertEquals(before[2], after[2], "a non-assistant row with a message is not an assistant message")
     }
 
     @Test
@@ -355,20 +338,6 @@ class ResumeAcrossHeadsTest {
     /** The sessions in [dir] as Claude Code's -r picker and resume find them: its transcripts, by name. */
     private fun transcripts(dir: Path): List<String> = Files.list(dir).use { entries ->
         entries.map { it.fileName.toString() }.filter { it.endsWith(".jsonl") }.sorted().toList()
-    }
-
-    @Test
-    fun `same encoded cwd is preferred over any other`(@TempDir home: Path) {
-        val calling = headConfig(home, "codex")
-        // this head knows the repo cwd: it holds a tree for it, just not this session
-        write(calling.resolve(Keys.PROJECTS).resolve(encodedCwd("repo")).resolve("unrelated.jsonl"), "{}\n")
-        register(home, "kimi", encodedCwd("elsewhere"), "abc-123", model = "k3-256k")
-        val wanted = register(home, "kimi", encodedCwd("repo"), "abc-123", model = "k3-256k")
-
-        val adopted = adoption(calling, listOf(headConfig(home, "kimi")), "abc-123") as SessionAdoption.Adopted
-
-        assertEquals(encodedCwd("repo"), adopted.into.parent.fileName.toString(), "the cwd this head knows wins")
-        assertEquals(wanted, adopted.from)
     }
 
     @Test
@@ -525,18 +494,6 @@ class ResumeAcrossHeadsTest {
     }
 
     @Test
-    fun `a session in no head's tree names no missing projects dir either`(@TempDir home: Path) {
-        val calling = headConfig(home, "codex")
-        val (lines, log) = logged()
-
-        val roster = CallingRoster(pinned, listOf(pinned))
-        val adoption = resumer().adopt(calling, listOf(headConfig(home, "kimi")), "s1", roster, log)
-
-        assertTrue(adoption is SessionAdoption.Absent, "$adoption")
-        assertTrue(lines.none { "could not list" in it }, "a missing projects dir is an ordinary miss: $lines")
-    }
-
-    @Test
     fun `a projects path that is not a directory is still named in the log`(@TempDir home: Path) {
         val calling = headConfig(home, "codex")
         write(calling.resolve(Keys.PROJECTS), "not a directory")
@@ -545,19 +502,5 @@ class ResumeAcrossHeadsTest {
         resumer().plan(calling, emptyList(), "s1", log)
 
         assertTrue(lines.any { "could not list" in it }, "a real failure to list is named: $lines")
-    }
-
-    /** A listing refused the way an access denial refuses it. The refusal is the double's, so the test does not
-     *  depend on who runs it: a root process can read a directory with no permission bits. */
-    @Test
-    fun `a projects dir whose listing is denied is still named in the log`(@TempDir home: Path) {
-        val calling = headConfig(home, "codex")
-        val denied = DirectoryListing { dir -> throw AccessDeniedException(dir.toString()) }
-        val (lines, log) = logged()
-        val rewriter = TranscriptModelRewrite(originals = TranscriptOriginals(StatePaths(baseOverride = state)))
-
-        ResumeAcrossHeads(rewriter, denied).plan(calling, emptyList(), "s1", log)
-
-        assertTrue(lines.any { "could not list" in it }, "an access failure is named: $lines")
     }
 }

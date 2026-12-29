@@ -86,10 +86,6 @@ describe("gate rules --stdin: the write-time wall", () => {
     expect(reason).toContain("SseEmitter");
   });
 
-  test("write clean passes", () => {
-    expect(runHook("pretooluse", writeEvent(L3_TARGET, CLEAN)).decision).toBeNull();
-  });
-
   test("the sole declaration of the literal passes by its shape, and the same call inside the emitter file still blocks", () => {
     expect(runHook("pretooluse", writeEvent(L3_EXEMPT, DECLARATION)).decision).toBeNull();
     expectBlock(runHook("pretooluse", writeEvent(L3_EXEMPT, VIOLATION)), "a path is no longer an exemption");

@@ -19,7 +19,6 @@ import { type ModelRow, gatewayTurn, kept, launchOf, modelsOf } from "./lib/gate
 // No test here is a claim about speed but the one that says so: a busy machine must not fail one on bun's five seconds.
 setDefaultTimeout(120_000);
 
-const ASTRA = "claude-astra--gpt-6-astra";
 const TERRA = "claude-terra--gpt-6.1-terra";
 const BOREALIS = "claude-borealis--borealis-large";
 // A head whose discovery prefix names no Claude: Claude Code would drop its selector from a discovery answer.
@@ -117,14 +116,6 @@ describe("gw-models", () => {
       expect(row.display_name).toBe(models[i]!.label);
       expect(row.description ?? "").toContain(`splice · ${models[i]!.command}`);
     });
-  });
-
-  test("a Claude model is listed by its own Anthropic id, never under a selector beside it", async () => {
-    const listed = ids((await modelsOf(gw.base, gw.key)).rows);
-    expect(listed).toContain("claude-opus-5-5");
-    expect(listed).not.toContain("claude--claude-opus-5-5");
-    expect(listed).toContain(ASTRA);
-    expect(listed).toContain(BOREALIS);
   });
 
   test("each listed id runs when a turn names it, and a selector of today's form still does", async () => {

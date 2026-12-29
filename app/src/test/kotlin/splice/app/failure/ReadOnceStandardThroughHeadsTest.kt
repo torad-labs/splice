@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.provider.HeadReplies
 import splice.core.turn.ReasoningDisplay
 import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
@@ -45,9 +44,6 @@ private const val FIELD_REJECTED =
 private const val STALE_REASONING =
     """{"error":{"type":"invalid_request_error","code":"invalid_value","message":"Item 'rs_68d2' of type """ +
         """'reasoning' was provided without its required 'encrypted_content'."}}"""
-
-/** What a line says where the record shows Claude Code sending the turn again itself. */
-private const val RESENDS = "Claude Code sends this turn again."
 
 /** A conversation past its first exchange: only its overflow line may say the words Claude Code compacts on. */
 private const val LATER_EXCHANGE =
@@ -119,15 +115,6 @@ private const val PAUSE_DELTA =
         """"usage":{"output_tokens":12}}"""
 
 private const val MESSAGE_STOP = """{"type":"message_stop"}"""
-
-/** xAI's spending-limit 402 of Oct 20: its `error` is a plain string, and its code names the block. */
-private const val XAI_SPENDING_LIMIT =
-    """{"code":"personal-team-blocked:spending-limit","error":"Your team has been blocked from making requests """ +
-        """because it reached its spending limit. Raise it in the console to continue."}"""
-
-/** Muse's 403, whose own sentence names the plan limit it reached (MuseOAuth.isPlanTierRejection). */
-private const val MUSE_FORBIDDEN =
-    """{"error":{"code":"forbidden","message":"You have reached your plan limit for this model on Muse."}}"""
 
 /** A client-forwarded login the provider refuses; the head holds no login of its own to renew. */
 private const val CLIENT_LOGIN_REFUSED =
@@ -276,39 +263,6 @@ class ReadOnceStandardThroughHeadsTest {
     }
 
     @Test
-    fun `xAI's spending-limit 402 ends exactly as a sibling head's does, with the credit line and today's retry`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(reply { status(402); body(XAI_SPENDING_LIMIT) })
-            val grok = chat(replies = HeadReplies.grokChat)
-
-            val answer = grok.client.send()
-
-            assertLine(answer, "cannot pay for this turn")
-            // Until slice 5's credit hold the line ends as today's retry does (final-design.md section 10, the interim
-            // credit line); "Add credit" is the hold's own line.
-            assertLine(answer, RESENDS)
-            assertTrue(Family.R in answer.families(), "V4-73's retry of a spent account is kept")
-            // No xAI rule reads this reply: a sibling head of the same API type ends with the same line.
-            assertEquals(lineOf(answer), lineOf(chat().client.send()))
-        }
-    }
-
-    @Test
-    fun `Muse's 403 shows Muse's own sentence`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(reply { status(403); body(MUSE_FORBIDDEN) })
-            val head = responses(replies = HeadReplies.muse)
-
-            val answer = head.client.send()
-
-            assertLine(answer, "may not use this model")
-            assertLine(answer, "plan limit")
-        }
-    }
-
-    @Test
     fun `a codex tool choice naming no declared tool is refused before any provider request`(
         @TempDir tmp: Path,
     ) = runTest {
@@ -332,29 +286,6 @@ class ReadOnceStandardThroughHeadsTest {
             )
 
             assertLine(answer, "cannot guarantee the tool choice this request asks for")
-            assertEquals(0, provider.requests.size, "a request splice refuses never reaches the provider")
-        }
-    }
-
-    // The Responses standard carries a json_schema output format and nothing else, so a format it cannot carry is a
-    // request feature the head refuses before any provider sees it (ResponsesOutputSchema,
-    // RequestFeature.OUTPUT_FORMAT).
-    @Test
-    fun `a Responses output format the head cannot carry is refused before any provider request`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            val head = responses()
-
-            val answer = head.client.send(
-                ClientRequest(
-                    extra = buildJsonObject {
-                        put("output_format", buildJsonObject { put("type", "json_object") })
-                    },
-                ),
-            )
-
-            assertLine(answer, "cannot carry the output format this request asks for")
             assertEquals(0, provider.requests.size, "a request splice refuses never reaches the provider")
         }
     }

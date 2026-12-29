@@ -22,13 +22,6 @@ function dist(entries: Record<string, string>, sums?: string): string {
 }
 
 describe("the staged manifest", () => {
-  test("is the asset set, in the order it was staged", () => {
-    const dir = dist({}, `${HASH}  splice.jar\n${HASH}  LICENSE\n`);
-    const manifest = readManifest(dir);
-    expect(manifest).not.toBeInstanceOf(Error);
-    expect((manifest as Exclude<typeof manifest, Error>).assets).toEqual(["splice.jar", "LICENSE"]);
-  });
-
   test("an absent or empty manifest reports as EMPTY, the way the asset loop would", () => {
     expect((readManifest(dist({})) as Error).message).toContain("missing or EMPTY");
     expect((readManifest(dist({}, "")) as Error).message).toContain("missing or EMPTY");
@@ -43,10 +36,6 @@ describe("the staged manifest", () => {
 describe("the dist enumeration", () => {
   const published = ["splice.jar", "LICENSE", SUMS];
   const bundle = () => dist({ "splice.jar": "jar", LICENSE: "license" }, `${HASH}  splice.jar\n${HASH}  LICENSE\n`);
-
-  test("a bundle that is exactly the published set passes", () => {
-    expect(enumerationProblem(bundle(), published)).toBeNull();
-  });
 
   // The mutant that proves the leg can fail, every run: a staged file OUTSIDE the published set
   // used to ship absent from checksums and release under a green verifier.

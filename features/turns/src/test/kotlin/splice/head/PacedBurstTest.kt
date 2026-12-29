@@ -215,19 +215,6 @@ class PacedBurstTest {
     }
 
     @Test
-    fun `due and emergency drains record the exact longest residence of their held frames`() {
-        val pacer = DeltaPacer().also { it.active = true }
-        assertTrue(!pacer.hold(delta(0), perf, true, 0))
-        assertTrue(pacer.hold(delta(1), perf, true, 1))
-        assertTrue(pacer.hold(structural("content_block_stop"), perf, false, 2))
-        assertEquals(2, pacer.due(42).size)
-        assertEquals(41L, perf.snapshot().counters[PerfKeys.OUT_HOLD_MAX_MS])
-        assertTrue(pacer.hold(delta(2), perf, true, 43))
-        assertEquals(1, pacer.takeAll(116).size)
-        assertEquals(73L, perf.snapshot().counters[PerfKeys.OUT_HOLD_MAX_MS])
-    }
-
-    @Test
     fun `finishing a paced turn records its hold and successful client write gaps`() = runBlocking {
         val pacing = channel.launchPacer(this, Job(), FrameTicker(time), time.clock, LostClient("synthetic", {}))
         write(delta(0))

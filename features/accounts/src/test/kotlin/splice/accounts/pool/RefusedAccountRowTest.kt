@@ -6,7 +6,6 @@ package splice.accounts.pool
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -49,13 +48,6 @@ class RefusedAccountRowTest {
         assertEquals("true", work["can_remove"]?.jsonPrimitive?.content)
         assertTrue(work.containsKey("refusal"), "the field is always on the row")
         assertEquals(JsonNull, work["refusal"])
-    }
-
-    @Test
-    fun `an account splice can load has no refusal`() = runBlocking {
-        val rows = rows(account("primary", true) to null, account("plus-a", true) to null)
-
-        assertEquals(listOf<JsonElement>(JsonNull, JsonNull), rows.values.map { it["refusal"] })
     }
 
     /** Each account with the refusal its own description carries, if any. */

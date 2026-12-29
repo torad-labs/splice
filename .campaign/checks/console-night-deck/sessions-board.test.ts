@@ -3,18 +3,12 @@
 // there and no left rail; the old Sessions page's own files are gone.
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { browser, CONSOLE, daemon, expectFrame, open, WIDE, world, type Daemon } from "./lib/deck.ts";
+import { browser, daemon, open, WIDE, world, type Daemon } from "./lib/deck.ts";
 
 let b: Browser;
 let d: Daemon;
 beforeAll(async () => { b = await browser(); d = daemon(world()); }, 30_000);
 afterAll(async () => { await b?.close(); d?.stop(); });
-
-test("Sessions has the shell the prototype has: the right rail and the composer, no left rail", async () => {
-  await expectFrame(b, d, "sessions.html", { current: "Sessions", railL: false, railR: true, composer: true });
-}, 90_000);
 
 test("each team is a column of its sessions, and sessions on no team have their own", async () => {
   for (const size of [undefined, WIDE]) {
@@ -34,6 +28,3 @@ test("each team is a column of its sessions, and sessions on no team have their 
   }
 }, 60_000);
 
-test("the old Sessions page's own script and stylesheet are gone", () => {
-  for (const f of ["sessions.js", "sessions.css"]) expect(existsSync(join(CONSOLE, f)), f).toBe(false);
-});

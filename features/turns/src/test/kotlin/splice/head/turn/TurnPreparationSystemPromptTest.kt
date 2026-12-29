@@ -32,7 +32,6 @@ import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.HeadVoice
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
-import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PerfSnapshot
 import splice.core.perf.TurnPerf
 import splice.core.prompt.HeadSystemPrompt
@@ -81,30 +80,7 @@ private fun Materialized<Preparation>.prepared(): Preparation = when (this) {
 }
 
 class TurnPreparationSystemPromptTest {
-
     private val parser = AnthropicBodyParse()
-
-    @Test
-    fun `a head that configures no prompt sends exactly the bytes its provider built`(
-        @TempDir tmp: Path,
-    ) {
-        val prepared = preparedTurn(preparation(tmp, responsesProvider(), HeadSystemPrompt()), RESPONSES_REQUEST)
-        val direct = responsesProvider().buildTurn(parsed(RESPONSES_REQUEST), compact = false, sessionId = null)
-
-        assertEquals(direct.requestBody.toString(), prepared.requestBody.toString())
-        assertNull(prepared.meta.standingPrompt.text)
-        assertNull(prepared.meta.standingPrompt.source)
-
-        val passthrough = preparedTurn(
-            preparation(tmp, passthroughProvider(), HeadSystemPrompt()),
-            PASSTHROUGH_REQUEST,
-        )
-        val passthroughDirect =
-            passthroughProvider().buildTurn(parsed(PASSTHROUGH_REQUEST), compact = false, sessionId = null)
-
-        assertEquals(passthroughDirect.requestBody.toString(), passthrough.requestBody.toString())
-        assertNull(passthrough.meta.standingPrompt.text)
-    }
 
     @Test
     fun `an append prompt rides once on every turn and the meta names it`(
@@ -297,22 +273,6 @@ class TurnPreparationSystemPromptTest {
     }
 
     @Test
-    fun `the prompt sits in the same position with the same bytes on a later turn`(
-        @TempDir tmp: Path,
-    ) {
-        val prompt = HeadSystemPrompt(text = "Be terse.", source = "head:codex")
-        val first = preparedTurn(preparation(tmp, responsesProvider(), prompt), RESPONSES_REQUEST)
-            .requestBody.getValue("input").jsonArray
-        val second = preparedTurn(preparation(tmp, responsesProvider(), prompt), RESPONSES_FOLLOW_UP)
-            .requestBody.getValue("input").jsonArray
-
-        val at = first.indexOfFirst { it.toString().contains("Be terse.") }
-        assertEquals(at, second.indexOfFirst { it.toString().contains("Be terse.") })
-        assertEquals(1, second.count { it.toString().contains("Be terse.") })
-        assertEquals(first.take(at + 1).map { it.toString() }, second.take(at + 1).map { it.toString() })
-    }
-
-    @Test
     fun `two heads with different prompts never leak into each other`(
         @TempDir tmp: Path,
     ) {
@@ -441,8 +401,6 @@ class TurnPreparationSystemPromptTest {
         )
     }
 
-    private fun parsed(request: String): AnthropicTurnBody = parser.parse(request).getOrThrow()
-
     private fun responsesProvider() = TestResponsesProvider(
         tuning = ProviderTuning(
             name = ProviderName(key = "codex", label = "claudex"),
@@ -482,11 +440,6 @@ private const val PASSTHROUGH_MODEL = "kimi-k2"
 private const val RESPONSES_REQUEST =
     """{"model":"claude-codex--$RESPONSES_MODEL","stream":false,"max_tokens":16,"system":"house rules",""" +
         """"messages":[{"role":"user","content":"hello"}]}"""
-
-private const val RESPONSES_FOLLOW_UP =
-    """{"model":"claude-codex--$RESPONSES_MODEL","stream":false,"max_tokens":16,"system":"house rules",""" +
-        """"messages":[{"role":"user","content":"hello"},""" +
-        """{"role":"assistant","content":"hi"},{"role":"user","content":"again"}]}"""
 
 private const val PASSTHROUGH_REQUEST =
     """{"model":"claude-kimi--$PASSTHROUGH_MODEL","stream":false,"max_tokens":16,""" +

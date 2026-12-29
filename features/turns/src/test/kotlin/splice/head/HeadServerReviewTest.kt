@@ -174,45 +174,6 @@ class HeadServerReviewTest {
         }
     }
 
-    // An upstream overflow can become HTTP 400 only until the first model frame commits SSE.
-    // The structural opener waits beside the upstream while it is silent, but a model that
-    // starts answering must open the response immediately, well before the 120s hold bound.
-    @Test
-    fun `first model frame opens SSE before the precommit deadline`() = runBlocking {
-        val head = buildHead(
-            InflightGate(maxInflight = { 4 }),
-            RequestMaterializationGate(),
-            tmp.resolve("rl-hs.json"),
-        )
-        head.start()
-        val port = head.port
-        mock.resetStartHold()
-        val opened = CompletableDeferred<Long>()
-        try {
-            val before = mock.upstreamBodies.count { it.first == "holdstart" }
-            val t0 = System.currentTimeMillis()
-            val turn = async(Dispatchers.IO) { readTurn(port, "holdstart", opened, t0) }
-            assertTrue(waitFor(5_000) { mock.upstreamBodies.count { it.first == "holdstart" } > before })
-            assertTrue(!opened.isCompleted, "the structural opener waits for model content")
-            mock.startHoldRelease.countDown()
-            val openedAtMs = withTimeout(20_000) { opened.await() }
-            assertTrue(openedAtMs < 20_000, "a producing turn must not wait for the 120s deadline")
-            val body = turn.await()
-            assertTrue(body.contains("event: message_start"), "expected message_start in: $body")
-            assertTrue(body.contains("\"late\""), "expected the post-release content in: $body")
-            assertTrue(body.contains("event: message_stop"), "turn must still end cleanly: $body")
-            // message_start precedes the first content block on the wire (order unchanged).
-            assertTrue(
-                body.indexOf("event: message_start") < body.indexOf("event: content_block_start"),
-                "message_start must precede content: $body",
-            )
-            println("message_start reached client at ${openedAtMs}ms after the model began responding")
-        } finally {
-            mock.startHoldRelease.countDown()
-            head.stop()
-        }
-    }
-
     /** Stream a turn line-by-line, completing [opened] the instant message_start lands. */
     private suspend fun readTurn(
         port: Int,

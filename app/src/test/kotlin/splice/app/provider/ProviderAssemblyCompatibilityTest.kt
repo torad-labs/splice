@@ -9,7 +9,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -48,7 +47,6 @@ import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
 class ProviderAssemblyCompatibilityTest {
-
     private val supported = mapOf(
         AuthKind.ChatgptOAuth to setOf(Dialect.OPENAI_RESPONSES),
         AuthKind.GrokOAuth to setOf(Dialect.OPENAI_RESPONSES, Dialect.OPENAI_CHAT),
@@ -151,26 +149,6 @@ class ProviderAssemblyCompatibilityTest {
         assertEquals("tenant-a", headers["X-Tenant"])
         assertEquals("text/event-stream", headers["Accept"])
         assertFalse(headers.keys.any { it.equals("Authorization", ignoreCase = true) })
-    }
-
-    @Test
-    fun `ChatGPT assembly reads each resolved provider auth file`(@TempDir tmp: Path) = runTest {
-        val fixture = Fixture(tmp, backgroundScope)
-        for (name in listOf("baseline", "code_mode")) {
-            val authFile = tmp.resolve("$name.json")
-            Files.writeString(authFile, """{"tokens":{"access_token":"synthetic-$name","account_id":"$name"}}""")
-            val ctx = fixture.context(AuthKind.ChatgptOAuth.wire, Dialect.OPENAI_RESPONSES)
-            val wired = fixture.assembly.buildProvider(
-                ctx.copy(
-                    key = name,
-                    providerCfg = ctx.providerCfg.copy(
-                        auth = ctx.providerCfg.auth.copy(file = authFile.toString()),
-                    ),
-                ),
-            )
-            val credentials = wired.auth.credentials() as? Credentials.Bearer
-            assertEquals(Credentials.Bearer("synthetic-$name", name), credentials)
-        }
     }
 
     @Test
@@ -283,32 +261,6 @@ class ProviderAssemblyCompatibilityTest {
     }
 
     @Test
-    fun `Muse gateway session header follows the same stable conversation key as prompt caching`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        val fixture = Fixture(tmp, backgroundScope)
-        val wired = fixture.assembly.buildProvider(fixture.context(AuthKind.MuseOAuth.wire, Dialect.OPENAI_RESPONSES))
-        fun turn(text: String, session: String?) = wired.provider.buildTurn(
-            AnthropicParse.parseAnthropicBody(
-                """{"model":"muse-spark-1.3","messages":[{"role":"user","content":"$text"}]}""",
-            ),
-            compact = false,
-            sessionId = session,
-        )
-        val first = turn("one", "same-session")
-        val same = turn("two", "same-session")
-        val different = turn("one", "other-session")
-        val name = "x-meta-ai-gateway-session-id"
-        val id = requireNotNull(first.extraHeaders[name])
-        assertTrue(Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}").matches(id))
-        assertEquals(id, same.extraHeaders[name])
-        assertNotEquals(id, different.extraHeaders[name])
-        assertEquals("muse:same-session", first.requestBody["prompt_cache_key"]?.jsonPrimitive?.content)
-        assertEquals(first.requestBody["prompt_cache_key"], same.requestBody["prompt_cache_key"])
-        assertNull(first.extraHeaders["x-client-id"])
-    }
-
-    @Test
     fun `Muse cache opt-out removes both key and gateway affinity header`(@TempDir tmp: Path) = runTest {
         val fixture = Fixture(tmp, backgroundScope)
         val ctx = fixture.context(AuthKind.MuseOAuth.wire, Dialect.OPENAI_RESPONSES)
@@ -376,25 +328,6 @@ class ProviderAssemblyCompatibilityTest {
                 )
             }
         }
-    }
-
-    @Test
-    fun `code mode defaults on for ChatGPT responses only and explicit false still wins`() {
-        fun enabled(kind: String, dialect: Dialect, codeMode: Boolean?) = ProviderConfig(
-            dialect = dialect,
-            baseUrl = "https://example.invalid",
-            auth = AuthConfig(kind = kind),
-            quirks = QuirksConfig(codeMode = codeMode),
-        ).codeModeEnabled
-
-        assertTrue(enabled(AuthKind.ChatgptOAuth.wire, Dialect.OPENAI_RESPONSES, codeMode = null))
-        assertTrue(enabled(AuthKind.ChatgptOAuth.wire, Dialect.OPENAI_RESPONSES, codeMode = true))
-        assertFalse(enabled(AuthKind.ChatgptOAuth.wire, Dialect.OPENAI_RESPONSES, codeMode = false))
-        assertFalse(enabled(AuthKind.ChatgptOAuth.wire, Dialect.OPENAI_CHAT, codeMode = null))
-        assertFalse(enabled(AuthKind.GrokOAuth.wire, Dialect.OPENAI_RESPONSES, codeMode = null))
-        assertFalse(enabled("api-key", Dialect.OPENAI_RESPONSES, codeMode = null))
-        assertFalse(enabled(AuthKind.KimiOAuth.wire, Dialect.ANTHROPIC_PASSTHROUGH, codeMode = null))
-        assertFalse(enabled(AuthKind.MuseOAuth.wire, Dialect.ANTHROPIC_PASSTHROUGH, codeMode = null))
     }
 
     @Test

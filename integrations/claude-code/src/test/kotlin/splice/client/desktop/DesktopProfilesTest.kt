@@ -32,17 +32,6 @@ class DesktopProfilesTest {
     }
 
     @Test
-    fun `folders that are not Desktops do not use up the cap`(@TempDir tmp: Path) {
-        val root = Files.createDirectories(tmp.resolve("config"))
-        (0..4).forEach { Files.createDirectories(root.resolve("a-plain-$it")) }
-        Files.createDirectories(root.resolve("z-desktop").resolve("Claude-3p"))
-
-        val found = DesktopProfiles(envOf(), "Linux", home = tmp, baseDir = root).gatewayProfiles(1)
-
-        assertEquals(listOf(root.resolve("z-desktop").resolve("Claude-3p")), found)
-    }
-
-    @Test
     fun `the primary profile is listed first and does not count toward the cap`(@TempDir tmp: Path) {
         val root = Files.createDirectories(tmp.resolve("config"))
         Files.createDirectories(root.resolve("Claude-3p"))

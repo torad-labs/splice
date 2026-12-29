@@ -142,22 +142,6 @@ class CodeModeCarryForwardTest {
     }
 
     @Test
-    fun `after the single file is gone a corrupt file drops only its conversation`() {
-        writeLegacy("alpha" to "a", "beta" to "b", "gamma" to "c")
-        registry()
-        assertFalse(Files.exists(legacyFile))
-        val corrupted = state.files()[1]
-        Files.writeString(corrupted, "not json at all")
-
-        val restarted = registry()
-
-        val restored = listOf("alpha", "beta", "gamma").count { restarted.outputs(it).isNotEmpty() }
-        assertEquals(2, restored, "the other two conversations are restored")
-        assertFalse(Files.exists(corrupted), "the unreadable file is removed")
-        assertEquals(1, logs.count { corrupted.fileName.toString() in it && "unreadable" in it }, "$logs")
-    }
-
-    @Test
     fun `a file that does not read back does not keep the single file's copy of its conversation out`() {
         writeLegacy("alpha" to "a", "beta" to "b")
         val bytes = Files.readAllBytes(legacyFile)

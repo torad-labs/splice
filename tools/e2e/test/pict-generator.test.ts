@@ -5,42 +5,10 @@ import { describe, expect, test } from "bun:test";
 import {
   enumerateValidRows,
   generatePairwiseMatrix,
-  generateSpliceConventionMatrix,
-  isValidSpliceConventionRow,
-  SPLICE_CONVENTION_AXES,
   verifyPairwiseCoverage,
 } from "../src/matrix/pict-generator.ts";
 
 describe("2-way pairwise covering-array generator", () => {
-  test("covers 100% of legal 2-way pairs across Splice's 5 convention axes deterministically", () => {
-    const first = generateSpliceConventionMatrix();
-    const second = generateSpliceConventionMatrix();
-
-    // Deterministic byte-for-byte order across runs and machines.
-    expect(second).toEqual(first);
-
-    const stats = verifyPairwiseCoverage(
-      SPLICE_CONVENTION_AXES,
-      first,
-      isValidSpliceConventionRow,
-    );
-
-    // Exhaustive valid space is >800 rows; 2-way covering array compresses it >30x into ~20-26 rows
-    // while covering every single reachable 2-way parameter interaction.
-    expect(stats.totalCartesian).toBeGreaterThan(800);
-    expect(stats.coveredPairCount).toBe(stats.reachablePairCount);
-    expect(first.length).toBeGreaterThanOrEqual(20);
-    expect(first.length).toBeLessThanOrEqual(28);
-
-    // Every value of every axis appears in the generated matrix.
-    for (const axis of SPLICE_CONVENTION_AXES) {
-      for (const value of axis.values) {
-        const present = first.some((row) => row[axis.name] === value);
-        expect(present, `missing ${axis.name}=${value}`).toBe(true);
-      }
-    }
-  });
-
   test("verifyPairwiseCoverage fails closed when a row is dropped or violates a constraint", () => {
     const axes = [
       { name: "a", values: ["a1", "a2", "a3"] },

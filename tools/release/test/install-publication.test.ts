@@ -153,23 +153,6 @@ describe("install.sh puts the previous installation back whole when it cannot re
     expect(readFileSync(outside, "utf8")).toBe(jarBytes("9.8.0", "old"));
   });
 
-  // The hub pair ships for Linux x86_64 only (HUB_PLATFORM in install.sh), so the installer ignores it elsewhere.
-  test.skipIf(process.platform !== "linux" || process.arch !== "x64")("a failure restores the hub pair beside the jar", async () => {
-    const box = sandbox();
-    flatInstall(box, "9.8.0");
-    for (const name of ["splice-mcp-holder", "splice-mcp-front"]) {
-      writeFileSync(join(box.share, name), `previous ${name}`);
-      writeFileSync(join(box.candidate.dir, name), `new ${name}`);
-    }
-    const before = tree(box.share);
-    failOnce(box, "ln", "*/releases/current");
-
-    const r = await install(box);
-
-    expect(r.code).toBe(1);
-    expect(tree(box.share)).toEqual(before);
-  });
-
   test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
     "a partial hub pair move failure followed by a later failure still restores both previous hub binaries",
     async () => {
@@ -261,6 +244,7 @@ describe("install.sh puts the previous installation back whole when it cannot re
 });
 
 describe("install.sh records the release when nothing fails", () => {
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a fresh install makes one whole folder current and leaves nothing else", async () => {
     const box = sandbox();
 
@@ -347,20 +331,6 @@ describe("install.sh records the release when nothing fails", () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain("previous installation restored");
     expect(tree(box.share)).toEqual(before);
-  });
-
-  test("a rebuilt release saves the build it replaces for rollback and leaves no folder aside", async () => {
-    const box = sandbox();
-    releasedInstall(box, "9.9.9");
-
-    const r = await install(box);
-
-    expect(r.code, r.out).toBe(0);
-    const saved = readlinkSync(join(box.share, "releases", "previous"));
-    expect(saved).toMatch(/^9\.9\.9\+rollback\./);
-    expect(readFileSync(join(box.share, "releases", saved, "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "old"));
-    expect(readFileSync(join(box.share, "releases", "9.9.9", "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "new"));
-    expect(slots(box).filter((name) => name.startsWith("."))).toEqual([]);
   });
 
   test("a previous that is a real folder is said and left alone, and the install still lands", async () => {

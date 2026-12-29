@@ -88,6 +88,7 @@ class CodeModeToolLoadTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a widget found in a script gets its own Desktop call with the drawing intact`(@TempDir tmp: Path) =
         runBlocking {

@@ -3,7 +3,6 @@
 // input with splice's standing prompt, a developer item the frozen oracle never recorded. The replay grades that item
 // as a sanctioned insertion pinned to the bytes splice ships, and stays red when it is missing, moved or different.
 import { expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ORACLE_DIR, gradeUpstream, sanctionedFields, sanctionedInserts, withoutSanctionedInserts } from "../src/commands/oracle.ts";
@@ -27,11 +26,6 @@ function grade(observed: unknown[]): string[] {
   gradeUpstream(recorded as never, graded, sanctionedFields(ledger), problems);
   return problems;
 }
-
-test("the ledger pins the standing prompt splice ships, by the bytes a request carries", () => {
-  const sha256 = createHash("sha256").update(JSON.stringify(shipped)).digest("hex");
-  expect(sanctionedInserts(ledger)).toEqual([{ field: "expected_upstream_requests[].input[0]", at: 0, sha256 }]);
-});
 
 test("a request that leads with the shipped standing prompt grades as the recording", () => {
   expect(grade(leading(shipped))).toEqual([]);

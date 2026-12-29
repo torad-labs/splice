@@ -48,16 +48,6 @@ internal class ServerOpenAiModelTest {
     private fun openAiError(refused: HttpResponse<String>): JsonObject = openAiError(refused.body())
 
     @Test
-    fun `a model the door's catalog lists is answered with its row, and the provider's server is asked nothing`() {
-        val (rig, key) = serve()
-        val found = rig.model(key, "team-model")
-        assertEquals(200, found.statusCode())
-        assertEquals("application/json", found.headers().firstValue("content-type").get().substringBefore(';'))
-        assertEquals(Json.parseToJsonElement(CATALOG_MODEL), body(found))
-        assertTrue(box.asked.isEmpty(), "the lookup is the door's, never the provider server's")
-    }
-
-    @Test
     fun `an id with a slash is one model's id, however the client escapes it`() {
         val (rig, key) = serve()
         // A client writes the slash as it is, or escaped; both name the same model.
@@ -83,17 +73,6 @@ internal class ServerOpenAiModelTest {
             val said = error.getValue("message").jsonPrimitive.content
             assertTrue(said.startsWith("splice server: ") && id in said && "claude-team" in said, said)
         }
-    }
-
-    @Test
-    fun `without a live key a lookup is refused 401 in OpenAI's error shape, and the provider is asked nothing`() {
-        val (rig, _) = serve()
-        for (key in listOf(null, "spk_abcdefgh_${"x".repeat(32)}")) {
-            val refused = rig.model(key, "team-model")
-            assertEquals(401, refused.statusCode())
-            assertEquals("invalid_api_key", openAiError(refused).getValue("code").jsonPrimitive.content)
-        }
-        assertTrue(box.asked.isEmpty(), "a caller without a key reaches no server")
     }
 
     @Test

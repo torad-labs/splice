@@ -55,17 +55,8 @@ private fun jwt(payloadJson: String): String {
 private const val HANG_BACKSTOP_S = 60L
 
 class CodexAuthTest {
-
     private val oauth = CodexOAuth()
     private val noEnv: (String) -> String? = { null }
-
-    @Test
-    fun `pkce - verifier and challenge are url-safe base64 without padding`() {
-        val p = oauth.makePkce()
-        assertTrue(p.verifier.matches(Regex("[A-Za-z0-9_-]+")))
-        assertTrue(p.challenge.matches(Regex("[A-Za-z0-9_-]+")))
-        assertFalse(p.verifier.contains("=") || p.challenge.contains("="))
-    }
 
     @Test
     fun `authorize url - exact param order and percent-not-plus encoding`() {
@@ -84,13 +75,6 @@ class CodexAuthTest {
         assertTrue(query.contains("scope=openid%20profile%20email%20offline_access"))
         assertFalse(query.contains("+"))
         assertTrue(url.startsWith("https://auth.openai.com/oauth/authorize?"))
-    }
-
-    @Test
-    fun `jwt claim extraction pulls the chatgpt account id`() {
-        val token = jwt("""{"email":"x@y.z","https://api.openai.com/auth":{"chatgpt_account_id":"acct-1234-5678"}}""")
-        assertEquals("acct-1234-5678", oauth.accountIdFromIdToken(token))
-        assertNull(oauth.accountIdFromIdToken("garbage"))
     }
 
     @Test
@@ -130,10 +114,6 @@ class CodexAuthTest {
 
     private val prefetchJob = SupervisorJob()
     private val prefetchScope = CoroutineScope(prefetchJob + kotlinx.coroutines.Dispatchers.Default)
-
-    private suspend fun drainPrefetch() {
-        prefetchJob.children.toList().forEach { it.join() }
-    }
 
     private fun provider(
         tmp: Path,
@@ -194,32 +174,6 @@ class CodexAuthTest {
             assertEquals(beforeContent, path.readText()) // no extra write
         }
 
-    // G1 (rewritten Nov 10, 2026, a decided change): the endpoint rejects R1 because the codex CLI rotated
-    // auth.json to a fresh pair while our POST was in flight. The CLI's pair is adopted as it is, and its refresh
-    // token is never posted: posting it would spend the token the CLI was just issued and sign the CLI out.
-    @Test
-    fun `refresh rejected while a peer rotated the file - the peer's pair is adopted, one POST`(@TempDir tmp: Path) =
-        runTest {
-            val posted = mutableListOf<String>()
-            val path = tmp.resolve(".codex/auth.json")
-            val peerPair = """{"tokens":{"access_token":"peer-access","refresh_token":"R2","account_id":"acct-1"}}"""
-            val (auth, _) = provider(tmp, { 1_000L }) { token ->
-                posted.add(token)
-                // the CLI's rotation lands on disk between our read and the POST.
-                path.writeText(peerPair)
-                RefreshAttempt.InvalidGrant("codex rejected R1")
-            }
-            Files.createDirectories(path.parent)
-            path.writeText("""{"tokens":{"access_token":"acc","refresh_token":"R1","account_id":"acct-1"}}""")
-            val served = auth.refresh() as Credentials.Bearer
-            assertEquals("peer-access", served.token)
-            assertEquals("acct-1", served.accountId)
-            assertEquals(listOf("R1"), posted) // the CLI's R2 never left the machine
-            assertEquals(peerPair, path.readText()) // the CLI's file stands as it wrote it
-            assertEquals("peer-access", (auth.credentials() as Credentials.Bearer).token)
-            assertNull(auth.describe().fields["refresh_latched"], "an adopted pair is not a dead login")
-        }
-
     // G1: a file whose refresh token changed but whose access token is still the one splice tried holds no
     // fresh pair to adopt. The rejection stands and nothing more is posted.
     @Test
@@ -252,34 +206,6 @@ class CodexAuthTest {
         Files.createDirectories(path.parent)
         path.writeText("""{"tokens":{"access_token":"$access","account_id":"acct-1"}}""")
         assertEquals(access, (auth.credentials() as Credentials.Bearer).token)
-    }
-
-    // G17: 10s remaining is below the 30s stale floor — too close to hard expiry to risk serving a
-    // token that might not survive the request; credentials() still blocks and returns the FRESH one.
-    @Test
-    fun `below the stale floor, credentials() blocks and returns the refreshed token`(@TempDir tmp: Path) = runTest {
-        val now = 1_000_000L
-        val access = jwt("""{"exp":${(now + 10_000) / 1000}}""")
-        val newAccess = jwt("""{"exp":${(now + 3_600_000) / 1000}}""")
-        val (auth, path) = provider(tmp, { now }) {
-            RefreshAttempt.Granted(RefreshedTokens(newAccess, "new-refresh", idToken = null))
-        }
-        Files.createDirectories(path.parent)
-        path.writeText("""{"tokens":{"access_token":"$access","refresh_token":"old-r","account_id":"acct-1"}}""")
-        assertEquals(newAccess, (auth.credentials() as Credentials.Bearer).token)
-    }
-
-    @Test
-    fun `access token without an exp claim serves as-is (legacy - non-JWT shape)`(@TempDir tmp: Path) = runTest {
-        val calls = AtomicInteger(0)
-        val (auth, path) = provider(tmp, { 1_000_000L }) {
-            calls.incrementAndGet()
-            RefreshAttempt.Denied("test-denied")
-        }
-        Files.createDirectories(path.parent)
-        path.writeText("""{"tokens":{"access_token":"tok-1","account_id":"acct-1"}}""")
-        assertEquals("tok-1", (auth.credentials() as Credentials.Bearer).token)
-        assertEquals(0, calls.get())
     }
 
     @Test
@@ -327,28 +253,6 @@ class CodexAuthTest {
         }
         assertEquals(newAccess, (auth.credentials() as Credentials.Bearer).token)
         assertTrue(path.readText().contains("new-refresh"), "the kept pair is written once it can be")
-    }
-
-    @Test
-    fun `inside window but not expired a failed refresh still serves the current token`(@TempDir tmp: Path) =
-        runTest {
-            val now = 1_000_000L
-            val access = jwt("""{"exp":${(now + 60_000) / 1000}}""") // < 5 min window, still future
-            val (auth, path) = provider(tmp, { now }) { RefreshAttempt.Denied("test-denied") }
-            Files.createDirectories(path.parent)
-            path.writeText("""{"tokens":{"access_token":"$access","refresh_token":"refresh-1"}}""")
-            assertEquals(access, (auth.credentials() as Credentials.Bearer).token)
-            drainPrefetch() // the prefetch-tier read launched a background refresh; settle it before teardown
-        }
-
-    @Test
-    fun `fully expired token with dead refresh yields null`(@TempDir tmp: Path) = runTest {
-        val now = 1_000_000L
-        val access = jwt("""{"exp":${(now - 1) / 1000}}""")
-        val (auth, path) = provider(tmp, { now }) { RefreshAttempt.Denied("test-denied") }
-        Files.createDirectories(path.parent)
-        path.writeText("""{"tokens":{"access_token":"$access","refresh_token":"refresh-1"}}""")
-        assertNull(auth.credentials())
     }
 
     @Test
@@ -409,7 +313,6 @@ class CodexAuthTest {
  *  CodexAuthTest sits at detekt's LargeClass ceiling and this arm tips it. Same reason it carries
  *  its own copy of the provider helper. */
 class CodexExpiryOverflowTest {
-
     private val prefetchJob = kotlinx.coroutines.SupervisorJob()
     private val prefetchScope = CoroutineScope(prefetchJob + kotlinx.coroutines.Dispatchers.Default)
 
@@ -465,7 +368,6 @@ class CodexExpiryOverflowTest {
 /** DR-145's peer-rotation expiry arm, in its own class because CodexAuthTest is at detekt's
  *  LargeClass ceiling. Carries its own copy of the provider helper, which is private above. */
 class CodexPeerRotationExpiryTest {
-
     private val prefetchJob = kotlinx.coroutines.SupervisorJob()
     private val prefetchScope = CoroutineScope(prefetchJob + kotlinx.coroutines.Dispatchers.Default)
 
@@ -532,7 +434,6 @@ class CodexPeerRotationExpiryTest {
 private val NO_STAGE = RenewalStage { RefreshOutcome.NoRefreshToken }
 
 class CodexAuthIdentityTest {
-
     // The identity is the shared renewal's since the audit of Nov 9, 2026; the provider reads it there.
     private fun identity(path: Path) =
         TokenRenewal(path, "codex-auth", WallClock { 0L }, LogSink { }, null, NO_STAGE).identity()

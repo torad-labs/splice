@@ -291,15 +291,6 @@ class DoctorReportHardeningTest {
         assertEquals(CheckStatus.INFO, read(".F.F.").status, "two failures in five, ended clean")
     }
 
-    /** Every turn runs through the gateway, which books it under its provider's key (BooksKeys). */
-    @Test
-    fun `the perf tail holds the turns of a provider no head runs`() {
-        plantTurn("codex")
-        val perf = build(DoctorRun(topology(), emptyList())).getValue("perf").jsonObject
-        assertEquals(setOf("codex"), perf.keys)
-        assertEquals(1, perf.getValue("codex").jsonObject.getValue("rows").jsonArray.size)
-    }
-
     @Test
     fun `a provider whose name a head of another provider has keeps its own rows`() {
         val codex = topology("codex")

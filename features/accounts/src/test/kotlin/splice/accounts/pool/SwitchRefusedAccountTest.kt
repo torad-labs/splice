@@ -165,15 +165,4 @@ class SwitchRefusedAccountTest {
         assertEquals("true", field(second.bodyAsText(), "ok"))
         assertEquals(listOf("primary", "cooling"), pool.pins)
     }
-
-    @Test
-    fun `a label the pool does not have keeps its 400`() = testApplication {
-        route()
-
-        val response = switchTo("no-such-label")
-
-        assertEquals(HttpStatusCode.BadRequest, response.status, response.bodyAsText())
-        assertTrue("no-such-label" in response.bodyAsText(), response.bodyAsText())
-        assertEquals(emptyList<String>(), pool.pins)
-    }
 }

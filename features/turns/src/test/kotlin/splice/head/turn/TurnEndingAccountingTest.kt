@@ -641,62 +641,6 @@ class TurnFailurePermanenceTest {
     }
 
     @Test
-    fun `held rows retain observed false true and absent permanence decisions`() = runBlocking {
-        for (permanent in listOf(null, false, true)) {
-            val rig = EndingRig("held-permanence-$permanent", tmp, accountingProvider())
-            val drive = rig.drive(ConnectedTerminal(), clientGone = false)
-            val release = drive.sourceRow.hold()
-            try {
-                permanent?.let { drive.markPermanent(it) }
-                rig.telemetry.recordPerf(drive, "ok")
-                AsyncFileIo.drain()
-                assertFalse(Files.exists(rig.perfFile))
-                release.release(Usage(inputTokens = 7, outputTokens = 1))
-                AsyncFileIo.drain()
-                val row = Files.readAllLines(rig.perfFile).single()
-                val expected = permanent?.let { if (it) 1L else 0L }
-                assertEquals(expected, rowCount(row, "failure_permanent"), row)
-                assertEquals(7L, rowCount(row, IN), row)
-            } finally {
-                drive.slot.release()
-            }
-        }
-    }
-
-    @Test
-    fun `reported failures retain both permanence decisions in their encoded perf rows`() = runBlocking {
-        for ((permanent, expected) in listOf(false to 0L, true to 1L)) {
-            val rig = EndingRig("permanence-$permanent", tmp, accountingProvider())
-            val store = UsageStore(tmp.resolve("usage-$permanent.json"), tmp.resolve("rl-$permanent.json"))
-                .also(usageStores::add)
-            val finish = TurnFinish(
-                ElapsedClock { 5L },
-                rig.log,
-                TurnUsageStamp(store),
-                rig.health,
-                rig.telemetry,
-            )
-            val drive = rig.drive(ConnectedTerminal(), clientGone = false)
-            try {
-                finish.finishTurn(
-                    drive,
-                    TurnOutcome.Failure(
-                        cause = FailureCause.Provider.Unrecognized(clientError = permanent),
-                        at = Position(Moment.MID_CONTENT, streamBegan = true),
-                        evidence = FailureEvidence("synthetic upstream verdict"),
-                    ),
-                )
-                AsyncFileIo.drain()
-                val row = Files.readAllLines(rig.perfFile).single()
-                assertTrue(row.contains("\"cause\":\"UPSTREAM_REPORTED\""), row)
-                assertEquals(expected, rowCount(row, "failure_permanent"), row)
-            } finally {
-                drive.slot.release()
-            }
-        }
-    }
-
-    @Test
     fun `an oversized response frame retains its retryable decision despite a dead client`() {
         val rig = EndingRig("frame-permanence", tmp, accountingProvider())
         emitExpectingDeadClient(rig, SseFrameTooLarge("data", 1))

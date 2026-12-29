@@ -1,7 +1,6 @@
 // NEW: per-stage current-thread allocation across the whole inbound request path, on a synthetic body
 // shaped like a Claude Code turn at about 190k tokens of context. RequestBodyReaderTest already bounds
-// bytes -> String and RoundSerializationTest already bounds tree -> wire; the parse between them was the
-// one unmeasured stage, and it is where the path's remaining copies are.
+// bytes -> String; the parse after it was the one unmeasured stage, and it is where the path's remaining copies are.
 package splice.head
 
 import com.sun.management.ThreadMXBean

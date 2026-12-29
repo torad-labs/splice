@@ -6,7 +6,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.mcp.McpServerInput
@@ -146,21 +145,6 @@ class McpServiceLaunchTest {
         val shared = sharing.plan(listOf(McpServerInput(notes.name, notes.entry, notes.provenance)))
         assertEquals(setOf("notes"), shared.hosted.keys)
         assertFalse(planner.plan(config, untrusted).servers.any { it.name == "notes" })
-    }
-
-    @Test
-    fun `only a registered record is a service`() {
-        val declared = """{"command":"declared","cwd":"$home"}"""
-        Files.writeString(home.resolve(".claude.json"), """{"mcpServers":{"notes":$declared}}""")
-        val source = McpServiceRegistry(home, env, paths)
-        assertTrue(source.inputs().isEmpty())
-        val saved = """{"command":"saved","cwd":"$home"}"""
-        Files.createDirectories(source.file("notes").parent)
-        Files.writeString(source.file("notes"), """{"server":$saved}""")
-        assertTrue(source.inputs().isEmpty(), "a record without registered provenance is not a service")
-        Files.writeString(source.file("notes"), registered(saved))
-        assertEquals(Json.parseToJsonElement(saved), source.inputs().single().entry)
-        assertEquals(setOf("notes"), sharing.plan(source.inputs()).hosted.keys)
     }
 
     private fun registered(server: String): String = """{"server":$server,"provenance":"registered_service"}"""

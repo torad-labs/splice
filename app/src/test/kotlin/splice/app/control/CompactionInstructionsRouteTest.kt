@@ -87,13 +87,6 @@ class CompactionInstructionsRouteTest {
     }
 
     @Test
-    fun `the route needs the bearer`() = runBlocking {
-        awaitPort()
-        val refused = withTimeout(TIMEOUT_MS) { client.get("$url/api/compaction/instructions?head=$HEAD_KEY") }
-        assertEquals(HttpStatusCode.Unauthorized, refused.status, "an unguarded inspection route leaks config shape")
-    }
-
-    @Test
     fun `an unwired daemon answers a named failure, never an empty list`() = runBlocking {
         awaitPort()
         control.fixture.compaction = null

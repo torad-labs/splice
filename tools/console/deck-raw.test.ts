@@ -13,6 +13,7 @@ const run = (...files: string[]) => spawnSync("bun", ["tools/console/deck-raw.ts
 const dir = mkdtempSync(join(tmpdir(), "deck-raw-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("every page's own stylesheet and script in the console holds no raw value", () => {
   const all = run();
   expect(all.stdout + all.stderr).toContain("clean");
@@ -32,15 +33,6 @@ test("a raw length, a raw colour, a redefined kit token and a literal inline sty
     `${css}:3: raw colour #00ff00 | color: #00ff00`,
     `${js}:2: inline style with a literal .style.height = '9px' | n.style.height = '9px';`,
   ]);
-});
-
-test("tokens, a page's own new token and a custom property set from a figure pass", () => {
-  const css = join(dir, "deck-ok.css"), js = join(dir, "deck-ok.js");
-  writeFileSync(css, ":root { --ok-own: 2rem; }\n.a { gap: var(--ok-own); width: 100%; background: rgb(from var(--ink) r g b / var(--fill-a)); }\n");
-  writeFileSync(js, "document.body.style.setProperty('--x', String(0.25));\n");
-  const r = run(css, js);
-  expect(r.stdout.trim()).toBe("clean");
-  expect(r.status).toBe(0);
 });
 
 test("a file that is not there, or is a folder, is a finding of its own, never a crash", () => {

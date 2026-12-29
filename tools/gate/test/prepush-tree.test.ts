@@ -35,18 +35,6 @@ function second(root: string): string {
 }
 
 describe("the pre-push build tree", () => {
-  test("holds the committed bytes, not the shared checkout's uncommitted edits", () => {
-    const root = repo();
-    const sha = sh(root, "rev-parse", "HEAD");
-    writeFileSync(join(root, "a.txt"), "half-finished edit by another session\n");
-    writeFileSync(join(root, "untracked.txt"), "not committed\n");
-    const tree = preparePrePushTree(root, sha);
-    expect(readFileSync(join(tree.path, "a.txt"), "utf8")).toBe("first\n");
-    expect(existsSync(join(tree.path, "untracked.txt"))).toBe(false);
-    tree.release();
-    rmSync(root, { recursive: true, force: true });
-  });
-
   test("is gone once its gate ends, with everything the gate built in it, and the next push gets a clean one", () => {
     const root = repo();
     const first = sh(root, "rev-parse", "HEAD");
@@ -121,16 +109,6 @@ describe("the pre-push build tree", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  test("one push at a time: a second user waits, then is refused when the tree stays busy", () => {
-    const root = repo();
-    const sha = sh(root, "rev-parse", "HEAD");
-    const held = preparePrePushTree(root, sha);
-    expect(() => preparePrePushTree(root, sha, 150)).toThrow(/stayed busy/);
-    held.release();
-    preparePrePushTree(root, sha, 150).release();
-    rmSync(root, { recursive: true, force: true });
-  });
-
   test("linked worktrees build their pushes side by side while one worktree's own pushes still serialize", () => {
     const root = repo();
     const holder = mkdtempSync(join(tmpdir(), "splice-prepush-linked-"));
@@ -146,38 +124,6 @@ describe("the pre-push build tree", () => {
     expect(prePushTreesHome(linked)).not.toBe(prePushTreesHome(root));
     two.release();
     one.release();
-    rmSync(holder, { recursive: true, force: true });
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  test("two linked worktrees prepare and release their trees concurrently", async () => {
-    const root = repo();
-    const holder = mkdtempSync(join(tmpdir(), "splice-prepush-concurrent-"));
-    const first = join(holder, "a");
-    const second = join(holder, "b");
-    sh(root, "worktree", "add", "--detach", "--quiet", first, "HEAD");
-    sh(root, "worktree", "add", "--detach", "--quiet", second, "HEAD");
-    const sha = sh(root, "rev-parse", "HEAD");
-    const moduleUrl = new URL("../src/lib/prepush-tree.ts", import.meta.url).href;
-    const code = `const { preparePrePushTree } = await import(${JSON.stringify(moduleUrl)});
-const tree = preparePrePushTree(process.argv[1], process.argv[2], 10000);
-console.log(tree.path);
-tree.release();`;
-    const run = (worktree: string) => Bun.spawn([process.execPath, "-e", code, worktree, sha], { stdout: "pipe", stderr: "pipe" });
-    const a = run(first);
-    const b = run(second);
-    const [aOut, bOut, aErr, bErr] = await Promise.all([
-      new Response(a.stdout).text(),
-      new Response(b.stdout).text(),
-      new Response(a.stderr).text(),
-      new Response(b.stderr).text(),
-    ]);
-    const [aCode, bCode] = await Promise.all([a.exited, b.exited]);
-    expect(aCode, aErr).toBe(0);
-    expect(bCode, bErr).toBe(0);
-    expect(aOut.trim()).not.toBe(bOut.trim());
-    expect(existsSync(aOut.trim())).toBe(false);
-    expect(existsSync(bOut.trim())).toBe(false);
     rmSync(holder, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   });

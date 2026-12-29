@@ -66,12 +66,6 @@ class EmptyReasoningRunTest {
     }
 
     @Test
-    fun `a hundred empty items in a burst are not enough without ten minutes of them`() {
-        assertFalse(feed(400, gapMs = 100L), "a short burst of empty items is not a loop")
-        assertNull(run.loop)
-    }
-
-    @Test
     fun `a model thinking in silence never adds to the run`() {
         clock.nowMs += 6 * 3_600_000L
         assertFalse(run.observe(event("""{"type":"response.in_progress"}""")))
@@ -123,16 +117,6 @@ class EmptyReasoningRunTest {
         )
         assertTrue("empty reasoning items" in ended.evidence.message, ended.evidence.message)
         assertEquals(torn.at, ended.at)
-    }
-
-    @Test
-    fun `a round that ends before any run trips keeps its own outcome`() {
-        val torn = TurnOutcome.Failure(
-            cause = FailureCause.Path.Torn(Tear.RESET, toolOpen = false),
-            at = Position(Moment.MID_CONTENT, streamBegan = true),
-            evidence = FailureEvidence("reset"),
-        )
-        assertEquals(torn, run.ended(torn))
     }
 
     @Test

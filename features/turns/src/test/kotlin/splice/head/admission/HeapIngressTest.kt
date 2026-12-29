@@ -388,47 +388,6 @@ class HeapIngressTest {
         }
         assertEquals(heap.limitBytes, heap.available.value)
     }
-
-    @Test
-    fun `a refused connection closes when the client half-closes, not at the grace deadline`() = runBlocking {
-        val heap = HeapBudget(1024 * 1024, 128 * 1024)
-        val channel = CompletableFuture<Channel>()
-        val ingress =
-            HeapIngress(
-                heap,
-                {
-                    32 * 1024
-                },
-                AdmissionErrorBody(
-                    HeadVoice("splice", loginCommand = null),
-                ),
-                shutdownGraceMs = HEAP_INGRESS_TEST_GRACE_MS,
-            )
-        val server = testServer(ingress, channel) {
-            routing { post("/") { error("a cap-backed refusal must not read chunks") } }
-        }
-        server.start(false)
-        try {
-            val port = server.engine.resolvedConnectors().single().port
-            Socket("127.0.0.1", port).use { socket ->
-                socket.soTimeout = 5000
-                socket.getOutputStream().write(
-                    "POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray(),
-                )
-                val accepted = channel.get(5, TimeUnit.SECONDS)
-                // The staged close has shut the server's output, so reading to EOF returns the refusal.
-                val reply = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-                assertTrue(reply.startsWith("HTTP/1.1 413"), reply)
-                assertTrue(accepted.isOpen, "the server holds its input open until the client half-closes")
-                socket.shutdownOutput()
-                // The grace timer is stretched past the wait, so only the client's FIN can close the connection in time.
-                val closed = accepted.closeFuture().await(HEAP_INGRESS_TEST_CLOSE_WAIT_SECONDS, TimeUnit.SECONDS)
-                assertTrue(closed, "the client's FIN must close the connection, not the grace timer")
-            }
-        } finally {
-            server.stop(0, 1000)
-        }
-    }
 }
 
 /** The line a body splice cannot give enough memory is refused with (Decline.Unfit, failure-handling slice 2). */

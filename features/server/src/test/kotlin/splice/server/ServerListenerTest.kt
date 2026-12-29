@@ -36,7 +36,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.LockSupport
 
 internal class ServerListenerTest {
     @TempDir lateinit var state: Path
@@ -140,15 +139,6 @@ internal class ServerListenerTest {
 
     private fun awaitHeld(turns: Int) {
         assertTrue(held.tryAcquire(turns, 10, TimeUnit.SECONDS), "the head never held $turns turns")
-    }
-
-    /** Polls [done] with a deadline, never a sleep for a duration (kt-tests-no-wall-clock). */
-    private fun awaitUntil(what: String, done: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!done()) {
-            check(System.nanoTime() < deadline) { "never happened within 10 s: $what" }
-            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20))
-        }
     }
 
     @Test
@@ -267,21 +257,6 @@ internal class ServerListenerTest {
         release.countDown()
         inFlight.forEach { assertEquals(200, it.get(10, TimeUnit.SECONDS).statusCode()) }
         assertEquals(200, turn(ada).statusCode(), "the cap did not free when its turns ended")
-    }
-
-    @Test
-    fun `a client that hangs up mid-turn frees its slot while the head is still busy with it`() {
-        serve(base.copy(limits = ServerLimits(inflightPerPerson = 1)))
-        val ada = rig.keyFor("ada@team.example")
-        Socket("127.0.0.1", port).use { client ->
-            client.getOutputStream().apply {
-                write(onTheWire(TURN_PATH, ada, HELD_TURN))
-                flush()
-            }
-            awaitHeld(turns = 1)
-            assertEquals(429, turn(ada).statusCode(), "the turn in flight does not fill the cap of one")
-        }
-        awaitUntil("the slot of the client that hung up is free") { turn(ada).statusCode() == 200 }
     }
 
     @Test

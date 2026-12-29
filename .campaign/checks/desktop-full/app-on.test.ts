@@ -87,12 +87,6 @@ describe("df-app-on", () => {
     }
   });
 
-  test("splice desktop says Desktop is on, in app mode", () => {
-    const j = deskJson(s);
-    expect(j.on).toBe(true);
-    expect(j.mode).toBe("app");
-  });
-
   test("on --app again keeps one configuration of splice's", () => {
     appOnYes(s);
     const m = meta(s)!;

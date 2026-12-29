@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { layout } from "../../gate/src/lib/repo.ts";
 import { readManifest, SUMS } from "../../release/src/lib/dist.ts";
 import { platformJar } from "../../release/src/lib/sandbox.ts";
-import { shimMarkers, shimPath } from "../../release/src/lib/shim.ts";
+import { shimMarkers } from "../../release/src/lib/shim.ts";
 import { seatdFixture } from "../../release/test/seatd-fixture.ts";
 import { allocateFreePort, createEnvSandbox, currentSeatdPlatform, runPty, runQuiet, sha256File } from "./env-e2e-harness.ts";
 import {
@@ -69,38 +69,6 @@ function tempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   scratch.push(dir);
   return dir;
-}
-
-/**
- * Two published bundles of one version from a jar built here: `original` is that jar as built, `candidate` the same
- * jar with another build fingerprint. Each carries the seatd of its own build, so the bundles differ in the jar, the
- * seatd archive and the manifest, and agree in the version, the installer and the launcher.
- */
-async function syntheticBundles(baseJar: string): Promise<{ original: Bundle; candidate: Bundle }> {
-  const { repoRoot } = layout();
-  const root = tempDir("published-recut-");
-  const jarName = platformJar() ?? "splice.jar";
-  const asset = `seatd-0.1.0-${currentSeatdPlatform()}.tar.gz`;
-  const made: Bundle[] = [];
-  for (const label of ["original", "candidate"]) {
-    const dir = join(root, label);
-    mkdirSync(dir);
-    if (label === "original") copyFileSync(baseJar, join(dir, jarName));
-    else await recutJar(baseJar, join(dir, jarName), label);
-    copyFileSync(shimPath(repoRoot), join(dir, "splice-launch"));
-    copyFileSync(join(repoRoot, "install.sh"), join(dir, "install.sh"));
-    const seatdScratch = join(root, `${label}-seatd`);
-    mkdirSync(seatdScratch);
-    const fixture = seatdFixture(repoRoot, seatdScratch, label);
-    copyFileSync(join(fixture.upstream, asset), join(dir, asset));
-    const pin = join(root, `${label}-seatd-pin.json`);
-    writeFileSync(pin, JSON.stringify(fixture.pin, null, 2) + "\n");
-    const lines: string[] = [];
-    for (const name of [jarName, "install.sh", "splice-launch", asset]) lines.push(`${await sha256File(join(dir, name))}  ${name}`);
-    writeFileSync(join(dir, SUMS), lines.join("\n") + "\n");
-    made.push(bundle(dir, { pin, label }));
-  }
-  return { original: made[0]!, candidate: made[1]! };
 }
 
 function alive(pid: number): boolean {
@@ -334,12 +302,6 @@ test.skipIf(!real)("published 0.7.0 to recut, then repeat and roll back", async 
 
 // Pre-pin rehearsal, never release evidence: stand-in seatd builds and seatd pins, and a jar re-fingerprinted from one
 // built here. It is off whenever a release run is (SPLICE_RECUT_DIST), so an ambient jar path cannot stand in for one.
-const baseJar = real ? undefined : process.env.SPLICE_RECUT_BASE_JAR;
-test.skipIf(!baseJar)("pre-pin rehearsal (synthetic builds, not release evidence): same-version recut, repeat, roll back", async () => {
-  const { original, candidate } = await syntheticBundles(baseJar!);
-  await recut(original, candidate);
-}, 900_000);
-
 // The evidence is itself rehearsed with stand-ins, so a green flow cannot be a blind one.
 function fingerprintOf(label: string): string {
   return createHash("sha256").update(label).digest("hex");

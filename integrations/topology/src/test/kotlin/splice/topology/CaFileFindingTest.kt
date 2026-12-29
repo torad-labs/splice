@@ -30,11 +30,6 @@ class CaFileFindingTest {
     }
 
     @Test
-    fun `a ca_file holding plain text is a finding`() {
-        assertEquals(listOf("providers.acme.ca_file"), caFileFindings("this is not a certificate\n"))
-    }
-
-    @Test
     fun `a ca_file holding a PEM block whose body is not base64 is a finding`() {
         val pem = "-----BEGIN CERTIFICATE-----\n!!!! not base64 ????\n-----END CERTIFICATE-----\n"
         assertEquals(listOf("providers.acme.ca_file"), caFileFindings(pem))

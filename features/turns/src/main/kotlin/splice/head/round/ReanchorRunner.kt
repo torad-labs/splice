@@ -164,6 +164,7 @@ internal class ReanchorRunner(
      *  the wall's narrowing had to buy its lines somewhere. A RESCUED turn must still report the
      *  degraded provider — [attributedAbsorbed] only fires when the turn does not FAIL, and this
      *  turn no longer does, so skipping it would make a provider that tore mid-tool look healthy.
+     *  The cut itself is reported with the rounds before it: nothing else will.
      *  Returns true when the turn was finished here, so [run] returns. */
     private suspend fun finishOnToolCut(
         outcome: TurnOutcome,
@@ -171,8 +172,9 @@ internal class ReanchorRunner(
         acc: RoundUsage,
         absorbedFailures: List<TurnOutcome.Failure>,
     ): Boolean {
-        val cutSalvage = continuation.toolCutSalvage(outcome, salvaged, acc) ?: return false
-        absorbedFailures.forEach(signals.onRoundFailure::invoke)
+        val cut = outcome as? TurnOutcome.Failure ?: return false
+        val cutSalvage = continuation.toolCutSalvage(cut, salvaged, acc) ?: return false
+        (absorbedFailures + cut).forEach(signals.onRoundFailure::invoke)
         log(
             "[$key] tool-cut salvage: stream cut after a COMPLETED tool_use; ending " +
                 "clean at tool_use so the client runs the call and continues\n",

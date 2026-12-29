@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 private const val PAUSE_WAIT_MS = 2_000L
 
 /** Fails unless a listener's deregistration completed: until then its engine still accepts connections. */
-internal object ListenerDetach {
+internal class ListenerDetach {
     fun await(future: ChannelFuture) {
         check(future.awaitUninterruptibly(PAUSE_WAIT_MS)) { "inherited listener did not detach in time" }
         check(future.isSuccess) { "inherited listener deregistration failed: ${future.cause()}" }
@@ -23,6 +23,7 @@ internal object ListenerDetach {
 internal class ListenerRetirement(private val listeners: Map<String, Int>) {
     private val closing = ConcurrentHashMap.newKeySet<ChannelFuture>()
     private val proc = Path.of("/proc/self")
+    private val detach = ListenerDetach()
 
     fun track(future: ChannelFuture) {
         closing.add(future)
@@ -30,7 +31,7 @@ internal class ListenerRetirement(private val listeners: Map<String, Int>) {
     }
 
     fun requireDetached() {
-        closing.forEach(ListenerDetach::await)
+        closing.forEach(detach::await)
         val wanted = listeners.values.toSet()
         val attached = Files.list(proc.resolve("fd")).use { descriptors ->
             descriptors.iterator().asSequence().flatMap { registered(it, wanted).asSequence() }.toSet()

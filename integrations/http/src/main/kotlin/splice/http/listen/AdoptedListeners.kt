@@ -111,7 +111,7 @@ private class AdoptedServer(
      *  completes would still be accepted by the engine that is meant to be draining. Idempotent when paused again. */
     override fun pauseAccepting() {
         val detached = serving?.takeIf { it.isRegistered }?.deregister() ?: return
-        ListenerDetach.await(detached)
+        ListenerDetach().await(detached)
     }
 }
 

@@ -7,7 +7,6 @@
 // A host that reads a page with the management key alone, naming no caller, is answered by the mode at its address.
 package splice.app.modes
 
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.forms.submitForm
@@ -31,6 +30,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.DaemonStartup
 import splice.app.control.engine.ControlRouteClaims
+import splice.app.desktop.ModelListServer
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
@@ -42,34 +42,8 @@ import splice.modeshost.ModeBoot
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.Executors
-
-/** An Anthropic Messages provider whose `/v1/models` lists one model, so the door has something to serve. */
-private class DoorModeProvider {
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    private val pool = Executors.newCachedThreadPool()
-    private val listing = """{"data":[{"id":"grok-4.7"}]}""".toByteArray()
-    val baseUrl get() = "http://127.0.0.1:${server.address.port}"
-
-    init {
-        server.executor = pool
-        server.createContext("/") { ex ->
-            val _ = ex.requestBody.readBytes()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(200, listing.size.toLong())
-            ex.responseBody.use { it.write(listing) }
-        }
-        server.start()
-    }
-
-    fun stop() {
-        server.stop(0)
-        pool.shutdownNow()
-    }
-}
 
 /** The page the visual mode's jar carries for its drawings. */
 private const val REPLY_PAGE = "splice-modes/visual/resources/reply.html"
@@ -278,16 +252,14 @@ class McpModeDoorLaunchTest {
 
     /** A daemon over a splice.toml with one provider, no heads and [modes], carrying the modes its jar carries. */
     private fun daemon(tmp: Path, modes: String, check: suspend Running.() -> Unit) {
-        val provider = DoorModeProvider()
         try {
-            daemonOver(provider, tmp, modes, check)
+            ModelListServer(listOf("grok-4.7")).use { daemonOver(it, tmp, modes, check) }
         } finally {
-            provider.stop()
             client.close()
         }
     }
 
-    private fun daemonOver(provider: DoorModeProvider, tmp: Path, modes: String, check: suspend Running.() -> Unit) {
+    private fun daemonOver(provider: ModelListServer, tmp: Path, modes: String, check: suspend Running.() -> Unit) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val fixture = mapOf("XDG_CONFIG_HOME" to tmp.resolve("config").toString())
         val config = tmp.resolve("splice.toml").also { Files.writeString(it, toml(tmp, provider.baseUrl, modes)) }

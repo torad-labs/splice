@@ -96,7 +96,7 @@ internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)
                     kept += 1
                 } else {
                     turns += 1
-                    bytes += record.onDisk(line)
+                    bytes += lines.onDisk
                 }
             }
         }

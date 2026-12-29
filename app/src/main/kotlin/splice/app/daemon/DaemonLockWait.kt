@@ -8,9 +8,8 @@
 // tryLock inside that window, printed "the winner serves", and exited — while the "winner" was
 // the process on its way out. Nothing served, and restart reported "did not come up".
 //
-// So the loser now polls the lock for the old daemon's whole teardown floor (STOP_DEADLINE_MS +
-// TEARDOWN_TAIL_GRACE_MS in Main.kt, 10s) — still inside the spawner's 15s health budget — and
-// yields at once to a peer that ANSWERS /health, because that one is a live winner, not a
+// So the loser now polls the lock for the old daemon's whole teardown (LOCK_WAIT_POLLS), still
+// inside the spawner's startup budget (DaemonLaunch), and yields at once to a peer that ANSWERS /health, because that one is a live winner, not a
 // leaving one. Thread.sleep, not delay: this runs before any coroutine scope exists, the same
 // way the CLI's own port polls do.
 package splice.app.daemon

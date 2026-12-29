@@ -82,9 +82,9 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
-internal class DesktopSteerHttpTest {
-    @TempDir
-    lateinit var tempDir: Path
+internal class DesktopSteerHttpTest(@param:TempDir temp: Path) {
+    // Project chat and CLI discovery require real paths. macOS can give JUnit a directory under a symlink.
+    private val tempDir = temp.toRealPath()
 
     private val listSerializer = ListSerializer(String.serializer())
 
@@ -421,8 +421,10 @@ internal class DesktopSteerHttpTest {
                     contentType(ContentType.Application.Json)
                     setBody(steerPayload(local, id, text, sign(keys, local, id, text)))
                 }
-                assertTrue(send().bodyAsText().contains("handed"))
-                assertTrue(send().bodyAsText().contains("duplicate"))
+                suspend fun sendStatus() = Json.parseToJsonElement(send().bodyAsText()).jsonObject
+                    .getValue("status").jsonPrimitive.content
+                assertEquals("handed", sendStatus())
+                assertEquals("duplicate", sendStatus())
                 val launch = Json.parseToJsonElement(Files.readString(state.resolve("project-runs/$cli.json")))
                     .jsonObject.getValue("launch").jsonPrimitive.content
                 suspend fun entered(): String {
@@ -525,7 +527,8 @@ internal class DesktopSteerHttpTest {
                                 """{"session":"${fx.cliId}","host":"main","action":"state","status":"idle"}""",
                             )
                         }
-                        assertTrue(idle.bodyAsText().contains("ok"))
+                        val route = Json.parseToJsonElement(idle.bodyAsText()).jsonObject.getValue("route")
+                        assertEquals("ok", route.jsonPrimitive.content)
                         val again = async { rig.steer.takeNext(fx.cliId, 5_000L) }
                         rig.steer.awaitWaiting(fx.cliId, again)
                         rig.steer.recordReceipt(original.id, splice.desktop.steer.SteerDelivery.MISSED)

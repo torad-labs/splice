@@ -83,8 +83,8 @@ internal class TrustRoots(private val log: LogSink, private val env: EnvReader =
     private fun approvedForTls(entry: KeyStore.TrustedCertificateEntry): Boolean {
         val said = entry.attributes.associate { it.name to it.value }
         val purposes = said[TRUSTED_FOR].orEmpty().removeSurrounding("[", "]").split(", ")
-        val settings = said[TRUST_SETTINGS].orEmpty()
-        return (EVERY_PURPOSE in purposes || APPLE_TLS in purposes) && NARROWED_TO.none { it in settings }
+        val settings = said[TRUST_SETTINGS] ?: return false
+        return MacTrustSettings(settings, purposes, entry.trustedCertificate).approveTls()
     }
 }
 
@@ -102,10 +102,5 @@ private const val MAC_KEYCHAIN = "KeychainStore"
 // trusted for, one OID or "[oid, oid]", and its trust settings as macOS keeps them.
 private const val TRUSTED_FOR = "2.16.840.1.113894.746875.1.1"
 private const val TRUST_SETTINGS = "trustSettings"
-private const val EVERY_PURPOSE = "2.5.29.37.0"
-private const val APPLE_TLS = "1.2.840.113635.100.1.3"
-
-/** The settings that approve a certificate for one host name, or in one app, alone. */
-private val NARROWED_TO = listOf("kSecTrustSettingsPolicyString", "kSecTrustSettingsApplication")
 private val LINUX_BUNDLES =
     listOf("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem")

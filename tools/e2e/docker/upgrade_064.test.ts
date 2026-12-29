@@ -339,6 +339,7 @@ test("the shared shell checks refuse a missing key, listener, provider, prerequi
   file(join(release, "sha256sums.txt"), `${digest}  spliceXjar\n${digest}  splice-launch\n`);
   file(join(release, "install.sh"), "echo installed");
   const install = await scenario(dir, `install_step '${release}'`);
-  expect(install).toMatchObject({ code: 1, out: expect.stringContaining("splice.jar is not covered") });
+  // First: under Bun 1.4.2 toMatchObject leaves its matcher in the object it compared.
   expect(install.out).not.toContain("installed");
+  expect(install).toMatchObject({ code: 1, out: expect.stringContaining("splice.jar is not covered") });
 }));

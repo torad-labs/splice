@@ -1,5 +1,9 @@
 package splice.codemode
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.buildJsonObject
@@ -14,6 +18,7 @@ import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeOptions
 import splice.upstream.failure.CodeModeCapacityException
+import kotlin.coroutines.CoroutineContext
 
 class NativeCodeModeRuntimeTest {
     @Test
@@ -126,6 +131,39 @@ class NativeCodeModeRuntimeTest {
             assertTrue((cell.terminate() as CodeModeStep.Completed).terminated)
             val resumed = sibling.advance(listOf(CodeModeResult(waiting.id, "still running")))
             assertEquals("still running", (resumed as CodeModeStep.Completed).output)
+        }
+    }
+
+    @Test
+    fun `preemption during wait dispatch yields without taking the next result`() = nativeProcessTest {
+        val waiting = CoroutineName("preempted wait")
+        val dispatch = CompletableDeferred<Runnable>()
+        val io = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                if (context[CoroutineName] == waiting && dispatch.complete(block)) return
+                Dispatchers.IO.dispatch(context, block)
+            }
+        }
+        NativeCodeModeRuntime(ioDispatcher = io, spawn = WorkerSpawn(ProcessBuilder::start)).use { runtime ->
+            val cell = runtime.startNativeSession(
+                "preempt-wait",
+                "text('before'); yield_control(); await new Promise(r=>setTimeout(r,100)); text('after');",
+                emptySet(),
+                emptyMap(),
+                NativeCodeModeOptions(),
+            )
+            assertEquals("before", (cell.advance() as CodeModeStep.Yielded).output)
+            val first = async(waiting) { cell.observe(NATIVE_TEST_WAIT_MS) }
+            val pending = dispatch.await()
+            try {
+                cell.yieldObservation()
+            } finally {
+                pending.run()
+            }
+            val yielded = first.await() as CodeModeStep.Yielded
+            assertEquals(cell.cellId, yielded.cellId)
+            assertEquals("", yielded.output)
+            assertEquals("after", (cell.observe(NATIVE_TEST_WAIT_MS) as CodeModeStep.Completed).output)
         }
     }
 

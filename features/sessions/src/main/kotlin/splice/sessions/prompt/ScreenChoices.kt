@@ -228,8 +228,7 @@ public class ScreenChoices {
 
     /** The question above the choices: the last run of non-empty lines before the first one, which is how
      *  the client separates a prompt from the output it interrupted. Empty when there is nothing above it. */
-    private fun asked(lines: List<String>, firstChoice: Int?): String {
-        if (firstChoice == null) return ""
+    private fun asked(lines: List<String>, firstChoice: Int): String {
         val above = lines.take(firstChoice).dropLastWhile { it.isBlank() }
         return above.takeLastWhile { it.isNotBlank() }.joinToString("\n") { it.trim() }.trim()
     }

@@ -248,25 +248,17 @@ public class TeamStart(
         session: String,
         pane: SessionPane,
     ): JsonReply {
-        // The bottom of the screen, blank lines dropped: the question a prompt is holding on is the last thing on it.
-        val screen = Cancellables.runCatchingCleanup { driving.terminal.screen(pane) }
-            .fold(
-                { it.lines().filter(String::isNotBlank).takeLast(SCREEN_TAIL_LINES).joinToString("\n") },
-                { "(the screen could not be read: ${it.message})" },
-            )
-        val closing = Cancellables.runCatchingCleanup { driving.terminal.close(pane) }
-            .fold({ "" }, { "; its terminal would not close: ${it.message}" })
-        driving.panes.forget(session)
+        val ended = UnregisteredPane.end(driving, session, pane)
         giveBack(store, member, session)
         val said = "${member.slot.id} did not start: Claude Code had not registered after ${ARRIVAL_SECONDS}s"
         return JsonReply(
             HttpStatusCode.GatewayTimeout,
             buildJsonObject {
-                put("error", said + closing)
+                put("error", said + ended.closing)
                 // The same fact by name, with the wait as a number: the card says "Waited 45 s" from these two.
                 put("code", NOT_REGISTERED_CODE)
                 put("waited_s", ARRIVAL_SECONDS)
-                put("screen", screen)
+                put("screen", ended.screen)
             }.toString(),
         )
     }

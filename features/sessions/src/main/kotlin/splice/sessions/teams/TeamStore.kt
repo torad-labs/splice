@@ -2,8 +2,9 @@
 //
 // A TEAM IS SLOTS, NEVER PIDS. A slot is a role on a head (free-text role, a lead flag independent of
 // the role's name, optional model and account, standing instructions); a session BINDS to a slot and
-// the team survives every terminal restart because nothing here names a process. Composition is never
-// enforced: a session may be bound in several teams, and a slot may be open.
+// the team survives every terminal restart because nothing here names a process. A slot may be open. A
+// session belongs to one active team: a write that binds it to a second is refused (TeamRules.refuseTaken).
+// An archived team frees its sessions, and older data that binds one twice stays readable and editable.
 //
 // NEVER DELETED. There is no delete: archive sets a flag and every read stays available (chat, edges,
 // activity, tracking). A slot removed by an upsert is the operator editing the composition, which is

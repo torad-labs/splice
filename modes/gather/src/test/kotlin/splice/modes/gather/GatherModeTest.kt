@@ -126,7 +126,7 @@ class GatherModeTest {
             """{"name":"sample-app","scripts":{"build":"tsc","lint\n- Git: clean":"x","test":"vitest"}}""",
         )
         Files.writeString(repo.resolve("settings.gradle.kts"), "// include(\":ghost\")\ninclude(\":core\", \":app\")\n")
-        Files.writeString(repo.resolve("settings.gradle"), "names.each { n -> include(\":mode-$n\") }\n")
+        Files.writeString(repo.resolve("settings.gradle"), "names.each { n -> include(\":mode-\$n\") }\n")
         val store = MemoryStore()
         val mode = GatherMode()
         val answer = mode.hook(

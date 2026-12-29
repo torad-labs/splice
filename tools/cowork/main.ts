@@ -97,28 +97,30 @@ function run(args: string[], input?: string) {
   return result.stdout;
 }
 
-/** Lends the clipboard to a paste. `back` puts back what was there. */
-type Lent = { put(text: string): Promise<void>; matches(expected: string): Promise<boolean>; back(): Promise<void> };
+/**
+ * Lends the clipboard to a paste. `back` puts back what was there. `put` offers nothing and says why where a format of
+ * his copy can't be kept (`unread`), or he copied something since the last piece (`taken`).
+ */
+type Lent = { put(text: string): Promise<"ok" | "unread" | "taken">; matches(expected: string): Promise<boolean>; back(): Promise<void> };
 
 /**
  * GNOME's clipboard is served by whoever copied last, so the helper that gives his back stays behind to serve it. In a
  * session of its own: it outlives this program, and gives back when this one dies.
  */
-function borrowClipboard(): Lent {
-  const child = spawn("gjs", ["-m", join(import.meta.dir, "clipboard.js")], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
+function borrowClipboard(replace: boolean): Lent {
+  const child = spawn("gjs", ["-m", join(import.meta.dir, "clipboard.js"), ...(replace ? ["replace"] : [])], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
   const answers = createInterface(child.stdout)[Symbol.asyncIterator]();
-  const ask = async (request: object) => {
+  const ask = async <T extends string>(request: object, ...known: T[]): Promise<T> => {
     child.stdin.write(JSON.stringify(request) + "\n");
     const answer = (await answers.next()).value;
-    if (answer === "different") return false;
-    if (answer !== "ok") throw Error("Could not use the clipboard.");
-    return true;
+    if (!known.includes(answer)) throw Error("Could not use the clipboard.");
+    return answer;
   };
   return {
-    async put(text) { await ask({ text }); },
-    matches: expected => ask({ expected }),
+    put: text => ask({ text }, "ok", "unread", "taken"),
+    matches: async expected => await ask({ expected }, "ok", "different") === "ok",
     async back() {
-      await ask({ back: true });
+      await ask({ back: true }, "ok");
       child.stdin.end();
       child.stdout.destroy();
       child.unref();
@@ -144,7 +146,10 @@ function borrowXClipboard(replace: boolean): Lent {
     last = value;
   };
   return {
-    put: async text => copy(text),
+    async put(text) {
+      copy(text);
+      return "ok";
+    },
     async matches(expected) {
       const copied = run(read);
       if (copied.trimEnd() !== expected) return false;
@@ -169,13 +174,16 @@ function since(audit: string, start: number) {
   try { return rowsOf(buf.toString("utf8", 0, readSync(file, buf, 0, buf.length, start))); } finally { closeSync(file); }
 }
 
-/** Whether these are his words. Desktop may put what he is looking at ahead of them, in tags. */
+/** What Desktop puts ahead of his words by itself: the artifact he is looking at or starts from, and reminders. */
+const ahead = /^(?:<(artifact-view-context|artifact-start-context|system-reminder)(?: [^>]*)?>[^]*?<\/\1>\s*)+/;
+
+/** Whether these are his words, and all of them. */
 function hisWords(content: unknown, text: string) {
   const logged = Array.isArray(content) ? content.map(part => part.text ?? "").join("\n") : content;
   if (typeof logged !== "string") return false;
   // An address written without its scheme is kept as a link to itself.
   const said = logged.replace(/\[([^\]\s]+)\]\((?:https?:\/\/|mailto:)\1\/?\)/g, "$1");
-  return ink(said) === ink(text) || (said.startsWith("<") && ink(said).endsWith(ink(text)));
+  return ink(said) === ink(text) || ink(said.replace(ahead, "")) === ink(text);
 }
 
 export function receipt(audit: string, start: number, text: string, uuid?: string, qualified?: string) {
@@ -380,7 +388,11 @@ async function startKeyHold(): Promise<KeyHold> {
   let trailing = "";
   const first = await new Promise<string>(resolve => {
     let buf = "";
-    const done = (value: string) => { child.stdout.off("data", onData); child.off("exit", onExit); resolve(value); };
+    const done = (value: string) => {
+      child.stdout.off("data", onData);
+      child.off("exit", onExit).off("error", onError);
+      resolve(value);
+    };
     const onData = (chunk: Buffer) => {
       buf += chunk.toString();
       for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
@@ -394,8 +406,10 @@ async function startKeyHold(): Promise<KeyHold> {
       }
     };
     const onExit = () => done(buf.trim() || "unavailable");
+    // It never started, so it never exits.
+    const onError = () => done("unavailable");
     child.stdout.on("data", onData);
-    child.once("exit", onExit);
+    child.once("exit", onExit).once("error", onError);
   });
   if (first !== "grabbed") {
     child.stdin.end();
@@ -417,10 +431,13 @@ async function startKeyHold(): Promise<KeyHold> {
     restOut += chunk.toString();
     if (/(?:^|\n)expiring(?:\n|$)/.test(restOut)) triggerExpiring();
   };
-  const onEarlyExit = () => triggerExpiring();
   child.stdout.on("data", onWatch);
-  child.once("exit", onEarlyExit);
+  child.once("exit", triggerExpiring);
   if (/(?:^|\n)expiring(?:\n|$)/.test(restOut)) triggerExpiring();
+  const outcome = (): "released" | "timeout" => {
+    if (/(?:^|\n)incomplete(?:\n|$)/.test(restOut)) console.error("Some keys pressed while Desktop had the keyboard could not be typed back.");
+    return restOut.includes("timeout") ? "timeout" : "released";
+  };
   return {
     grabbed: true,
     onExpiring: cb => {
@@ -431,10 +448,10 @@ async function startKeyHold(): Promise<KeyHold> {
       if (released) return "released";
       released = true;
       clearTimeout(softTimer);
-      child.off("exit", onEarlyExit);
+      child.off("exit", triggerExpiring);
       if (child.exitCode !== null) {
         child.stdout.off("data", onWatch);
-        return restOut.includes("timeout") ? "timeout" : "released";
+        return outcome();
       }
       const exited = new Promise<void>(resolve => child.once("exit", () => resolve()));
       try { child.stdin.write("release\n"); child.stdin.end(); } catch (err) {
@@ -447,7 +464,7 @@ async function startKeyHold(): Promise<KeyHold> {
           if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
         }
       }
-      return restOut.includes("timeout") ? "timeout" : "released";
+      return outcome();
     },
   };
 }
@@ -459,7 +476,11 @@ async function lendRemoteKeyboard(pid: number, held = false): Promise<{ state: "
   let trailing = "";
   const first = await new Promise<string>(resolve => {
     let buf = "";
-    const done = (value: string) => { child.stdout.off("data", onData); child.off("exit", onExit); resolve(value); };
+    const done = (value: string) => {
+      child.stdout.off("data", onData);
+      child.off("exit", onExit).off("error", onError);
+      resolve(value);
+    };
     const onData = (chunk: Buffer) => {
       buf += chunk.toString();
       const nl = buf.indexOf("\n");
@@ -469,8 +490,9 @@ async function lendRemoteKeyboard(pid: number, held = false): Promise<{ state: "
       }
     };
     const onExit = () => done(buf.trim() || "unavailable");
+    const onError = () => done("unavailable");
     child.stdout.on("data", onData);
-    child.once("exit", onExit);
+    child.once("exit", onExit).once("error", onError);
   });
   const [word, stamp] = first.split(/\s+/);
   if (word !== "lent") {
@@ -520,6 +542,9 @@ function resolveDesktopChat(config: string, target: string) {
   }
   throw (lastError instanceof Error ? lastError : Error("Choose one existing chat by its full local_, CLI session or dp- ID."));
 }
+
+/** How a step of composer.js ended, by its exit status. */
+const ENDINGS = { 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 16: "reference", 17: "pending", 75: "interrupted" } as const;
 
 async function main() {
   const [action, target, ...options] = Bun.argv.slice(2);
@@ -589,12 +614,18 @@ async function main() {
   const shared = { at, act, log: { path: chat.audit, from } };
   const thread = act?.kind === "reply" && act.card && chat.cards?.includes("?thread=") ? chat.cards : undefined;
   let editing: string | undefined;
+  /** Hands Desktop a link, and says whether it went: link.sh gives up on a Desktop that leaves another one waiting. */
   const openLink = (page: string) => {
     // A unit of its own: where Desktop closed just now, this start is the Desktop, and outlives whoever asked for it.
-    run(["systemd-run", "--user", "--quiet", "--collect", "-p", "ExitType=cgroup", "-p", "SuccessExitStatus=SIGKILL",
+    // It counts as started once link.sh says that the link goes. One that ends before that fails, without a word.
+    const sent = spawnSync("systemd-run", ["--user", "--quiet", "--collect", "-p", "Type=notify", "-p", "NotifyAccess=all",
+      "-p", "ExitType=cgroup", "-p", "SuccessExitStatus=SIGKILL",
       "--setenv=XDG_CONFIG_HOME=" + (isolated ? join(config, "claude-splice") : config), ...(isolated ? ["--setenv=CLAUDE_SPLICE_DESKTOP=1"] : []), "--",
       "/bin/sh", join(import.meta.dir, "link.sh"), join(profile, "SingletonLock"), join(tmpdir(), "eli-desktop-link-" + userInfo().uid),
-      desktop, ...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, page.replace("app://localhost/", "claude://claude.ai/")]);
+      desktop, ...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, page.replace("app://localhost/", "claude://claude.ai/")], { encoding: "utf8" });
+    if (sent.error) throw sent.error;
+    if (sent.status !== 0 && sent.stderr.trim()) throw Error(sent.stderr.trim());
+    return sent.status === 0;
   };
   // A working turn never probes input devices.
   let canHoldKeys: boolean | undefined;
@@ -613,7 +644,7 @@ async function main() {
     // The accessibility library writes notes of its own there.
     const said = result.stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
     if (said) console.error(said);
-    const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 16: "reference", 17: "pending", 75: "interrupted" } as const)[result.status!];
+    const ended = ENDINGS[result.status!];
     if (!ended) throw Error("Desktop could not complete the " + step + " step.");
     return ended;
   };
@@ -645,7 +676,7 @@ async function main() {
         if (aborted || code === 75) return resolve(progress.trim() === "paste" ? "pending" : "interrupted");
         const said = stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
         if (said) console.error(said);
-        const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 16: "reference", 17: "pending", 75: "interrupted" } as const)[code!];
+        const ended = ENDINGS[code!];
         if (!ended) return reject(Error("Desktop could not complete the " + step + " step."));
         resolve(ended);
       });
@@ -654,8 +685,8 @@ async function main() {
   };
   const back = () => {
     if (ui("back") === "here" && editing) {
-      openLink(editing);
-      ui("restored", undefined, editing);
+      if (openLink(editing)) ui("restored", undefined, editing);
+      else console.error("Desktop isn't answering, so it still shows this chat, not the one that was open before.");
     }
   };
   const interruptedBy = () => says("Desktop activity or a prompt interrupted submission");
@@ -822,7 +853,8 @@ async function main() {
   async function type(clipboard: Lent) {
     let inBox = "";
     for (const piece of pieces(text)) {
-      await clipboard.put(piece);
+      const put = await clipboard.put(piece);
+      if (put !== "ok") return put;
       const before = inBox;
       inBox += piece;
       let how = await withKeyboard(signal => uiAsync("paste-piece", inBox, before, signal));
@@ -939,7 +971,6 @@ async function main() {
       }
       idleSince = Date.now();
       if (place !== "here") {
-        switched = true;
         let linkHold: Extract<KeyHold, { grabbed: true }> | undefined;
         if (focusRestore?.mode === "remote" && canHoldKeys) {
           const grabbed = await startKeyHold();
@@ -952,7 +983,7 @@ async function main() {
             focusGuard = startRemoteFocusGuard(focusRestore.origPid, pid);
             linkHold?.onExpiring(() => { void focusGuard?.stop(); });
           }
-          openLink(shared.at);
+          switched = openLink(shared.at);
           if (focusRestore?.mode === "lender") {
             await Bun.sleep(150);
             await restoreFocus();
@@ -969,6 +1000,13 @@ async function main() {
         } finally {
           await linkHold?.release();
         }
+        if (!switched) {
+          says("Waiting for Desktop to take the link that is queued before this one");
+          await restoreFocus();
+          release();
+          await Bun.sleep(1000);
+          continue;
+        }
       }
       if (route === "window" && !press) {
         const ready = ui("ready");
@@ -983,7 +1021,7 @@ async function main() {
           continue;
         }
         await stopFocusGuard();
-        clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
+        clipboard = (process.env.WAYLAND_DISPLAY ? borrowClipboard : borrowXClipboard)(options.includes("--replace-clipboard"));
         // Enter can take the paste before our Send. Claim the ID and audit offset before
         // the first paste, just as we do before a background insertion or button press.
         start = statSync(chat.audit).size;
@@ -997,6 +1035,11 @@ async function main() {
         if (typed === "pending") {
           unlinkSync(typing);
           break;
+        }
+        if (typed === "unread") {
+          unlinkSync(record);
+          unlinkSync(typing);
+          throw Error("A format of what was copied last can't be read, so it couldn't be given back. Copy something else, or retry with --replace-clipboard to discard it.");
         }
         verifiedReference = typed === "reference";
         if (!verifiedReference && typed !== "done") {
@@ -1038,10 +1081,11 @@ async function main() {
       }
       break;
     } finally {
-      await clipboard?.back();
-      if (switched && (start !== undefined || editing)) try { back(); } catch (error) { console.error((error as Error).message); }
-      await restoreFocus();
-      release();
+      // Each of these is his: one that fails leaves none of the others undone.
+      try { await clipboard?.back(); } finally {
+        if (switched && (start !== undefined || editing)) try { back(); } catch (error) { console.error((error as Error).message); }
+        try { await restoreFocus(); } finally { release(); }
+      }
     }
   }
   await follow();

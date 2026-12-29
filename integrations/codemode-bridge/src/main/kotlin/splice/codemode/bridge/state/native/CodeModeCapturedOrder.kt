@@ -12,8 +12,8 @@ import splice.codemode.bridge.state.CodeModeCanonicalEmission
 import splice.codemode.bridge.state.CodeModeCanonicalPlacement
 import splice.codemode.bridge.state.CodeModeHistoryIndex
 import splice.codemode.bridge.state.CodeModeNativeChain
+import splice.codemode.bridge.state.CodeModeNativeReplay
 import splice.core.perf.InputDigest
-import splice.dialect.responses.request.ResponsesCodeModeInput
 import splice.dialect.responses.request.ResponsesCodeModeReplay
 import java.util.IdentityHashMap
 
@@ -34,20 +34,15 @@ internal class CodeModeCapturedOrder(
     }
 
     /** Missing copies can be restored; an extra copy or an observed permutation cannot be healed. */
-    fun accepts(input: ResponsesCodeModeInput): Boolean {
+    fun accepts(natives: CodeModeNativeReplay): Boolean {
         val first = segments.firstOrNull() ?: return true
         val anchor = capture.replayAnchors?.native?.get(first.logicalOffset)
         val upper = index.owned(capture).firstOrNull() ?: index.items.size
         val lower = anchor?.let { index.resolve(it.copy(logicalTail = 0), upper) } ?: 0
         val scope = CodeModeNativeScope(capture, lower..upper, index)
-        val replay = input.replayItems.groupBy { it.logicalOffset }.mapValues { (_, fragments) ->
-            fragments.flatMap { it.items }
-        }
-        val nativeReplay = input.nativeSegments.groupBy { it.logicalOffset }.mapValues { (_, fragments) ->
-            fragments.flatMap { it.items }
-        }
         val expected = scope.expected.flatMap { it.items }
-        val observed = scope.actual(replay, nativeReplay).toSortedMap().filterKeys { it in lower..upper }
+        val observed = scope.actual(natives.replay, natives.nativeReplay).toSortedMap()
+            .filterKeys { it in lower..upper }
         val actual = observed.values.flatten()
         val accepted = native.compatible(actual) && native.subsequence(expected, actual.filter(native::contains))
         if (!accepted) {

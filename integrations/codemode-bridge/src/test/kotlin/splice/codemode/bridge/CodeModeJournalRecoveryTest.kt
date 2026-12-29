@@ -20,6 +20,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestReporter
@@ -90,7 +91,7 @@ class CodeModeConversationIdentityTest {
         store.save(listOf(record), emptyList())
         val before = record.snapshot()
         record.update { copy(conversationId = "synthetic-conversation") }
-        assertFalse(CodeModeStateJournal.same(before, record.snapshot()))
+        assertNotEquals(before, record.snapshot())
         if (changedCell) {
             store.save(listOf(record), emptyList(), dirtyKeys = setOf(record.key), changedRecord = record)
         } else {

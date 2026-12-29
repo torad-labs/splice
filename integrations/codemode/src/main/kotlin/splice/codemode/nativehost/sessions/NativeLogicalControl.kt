@@ -1,12 +1,10 @@
 package splice.codemode.nativehost.sessions
 
-import splice.codemode.nativehost.DEFAULT_NATIVE_OBSERVE_MS
 import splice.codemode.nativehost.NativeControlCell
 import splice.codemode.nativehost.NativeControlPreemption
+import splice.codemode.nativehost.NativeResultlessCell
 import splice.codemode.nativehost.NativeSessionBinding
-import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
-import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeTiming
 import java.math.BigInteger
 import java.time.Duration
@@ -16,19 +14,8 @@ import java.util.concurrent.ConcurrentHashMap
 internal class NativeLogicalControl(
     private val session: NativeLogicalSession,
     override val cellId: String,
-) : NativeCodeModeCell {
+) : NativeResultlessCell() {
     private val observations = ConcurrentHashMap.newKeySet<NativeLogicalControlObservation>()
-
-    override suspend fun submitResults(results: List<CodeModeResult>) {
-        require(results.isEmpty()) { "A native control observation has no delegated calls" }
-    }
-
-    override suspend fun advance(results: List<CodeModeResult>): CodeModeStep {
-        submitResults(results)
-        return observe(DEFAULT_NATIVE_OBSERVE_MS)
-    }
-
-    override suspend fun observe(yieldTimeMs: Long): CodeModeStep = observe(BigInteger.valueOf(yieldTimeMs))
 
     override suspend fun observe(yieldTimeMs: BigInteger): CodeModeStep {
         val observation = NativeLogicalControlObservation()
@@ -66,8 +53,6 @@ internal class NativeLogicalControl(
 
     private fun control(binding: NativeSessionBinding, preemption: NativeControlPreemption? = null): NativeControlCell =
         NativeControlCell(cellId, binding.remoteCellId(cellId), binding.id, binding.host, preemption)
-
-    override fun close(): Unit = Unit
 }
 
 private class NativeLogicalControlObservation {

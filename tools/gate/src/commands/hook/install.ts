@@ -6,20 +6,24 @@ export const SHIM_BEGIN = "# >>> splice gate hook >>> written by `bun tools/gate
 export const SHIM_END = "# <<< splice gate hook <<<";
 export const HOOK_VERBS = ["pre-commit", "pre-push"] as const;
 
+/** A gate that has this file lints a push once and starts no JVM for a commit. One without it is older than that. */
+export const LINTS_AT_PUSH = "tools/gate/src/commands/hook/lint-leg.ts";
+
 function shellQuote(text: string): string {
   return `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
-/** One hook shim: an exec of this CLI, so the verdict and the exit code are the CLI's own. In a checkout that names a runner
- *  (elsewhere.ts), [shared] judges every worktree: what the hooks start on a machine many sessions share is then decided
- *  once, not by each worktree's own age. Elsewhere a tree is judged by the gate it carries, as CI judges a PR head with
- *  that head's gate, and [shared] judges a tree that carries none (one older than tools/gate, or a `rev-parse` that fails). */
+/** One hook shim: an exec of this CLI, so the verdict and the exit code are the CLI's own. A tree is judged by the gate it
+ *  carries, as CI judges a PR head with that head's gate. [shared] judges a tree that carries none (one older than tools/gate,
+ *  or a `rev-parse` that fails) and, in a checkout that names a runner (elsewhere.ts), a tree whose gate is older than
+ *  [LINTS_AT_PUSH]: that one would start two JVMs for each commit on a machine many sessions share. */
 export function shimText(bun: string, shared: string, verb: string): string {
   return [
     "#!/bin/sh",
     SHIM_BEGIN,
-    `gate="$(git rev-parse --show-toplevel 2>/dev/null)/tools/gate/index.ts"`,
-    `if [ ! -f "$gate" ] || git config --local --get-regexp '^splice\\.gradlerunner' >/dev/null 2>&1; then gate=${shellQuote(shared)}; fi`,
+    `root="$(git rev-parse --show-toplevel 2>/dev/null)"`,
+    `gate="$root/tools/gate/index.ts"`,
+    `if [ ! -f "$gate" ] || { [ ! -f "$root/${LINTS_AT_PUSH}" ] && git config --local --get-regexp '^splice\\.gradlerunner' >/dev/null 2>&1; }; then gate=${shellQuote(shared)}; fi`,
     `exec ${shellQuote(bun)} "$gate" hook ${verb} "$@"`,
     SHIM_END,
     "",

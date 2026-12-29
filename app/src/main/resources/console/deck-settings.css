@@ -76,8 +76,7 @@
 }
 
 /* a part: content on the field, a button you press to open its glass */
-.pt { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--pt-pad); border: 0; border-radius: var(--r-inner); background: transparent; color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow: hidden; transition: background var(--dur-fast); }
-.pt { background: var(--pt-rest); transition: background var(--dur-fast), transform var(--dur) var(--spring), box-shadow var(--dur) var(--ease); }
+.pt { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--pt-pad); border: 0; border-radius: var(--r-inner); background: var(--pt-rest); color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow: hidden; transition: background var(--dur-fast), transform var(--dur) var(--spring), box-shadow var(--dur) var(--ease); }
 .pt-changed { width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--ink-quiet); }
 .pt-wait { width: var(--lamp); height: var(--lamp); border-radius: 50%; box-shadow: inset 0 0 0 var(--wait-ring) var(--ormolu); }
 
@@ -92,8 +91,7 @@
 /* gates: one lane per command with traffic, each its peak against its limit */
 .pt-gates { display: grid; gap: var(--sp-1); min-width: 0; }
 .pt-gates > .pt { padding-bottom: var(--sp-2); }
-.gl { position: relative; display: grid; grid-template-columns: var(--gl-name-w) minmax(0, 1fr) var(--gl-val-w) var(--go-s); align-items: center; gap: var(--sp-3); min-height: var(--gl-h); padding: 0 var(--pt-pad); border: 0; border-radius: var(--r-inner); background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow: hidden; transition: background var(--dur-fast); }
-.gl { background: var(--pt-rest); }
+.gl { position: relative; display: grid; grid-template-columns: var(--gl-name-w) minmax(0, 1fr) var(--gl-val-w) var(--go-s); align-items: center; gap: var(--sp-3); min-height: var(--gl-h); padding: 0 var(--pt-pad); border: 0; border-radius: var(--r-inner); background: var(--pt-rest); color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow: hidden; transition: background var(--dur-fast); }
 .gl:hover, .gl[aria-expanded="true"] { background: var(--pt-hover); }
 .gl-nm { display: flex; align-items: center; gap: var(--sp-2); font-family: var(--font-data); font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gl-nm i { flex: none; width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--pc); }
@@ -143,8 +141,6 @@
 /* a mode's switch for one command keeps its own width: the line's middle column is the room, never the switch's size */
 .lens .lr-cmd[data-mode] > .seg { justify-self: start; }
 .lens .adv { justify-self: start; }
-
-/* finding a setting: "/" opens a glass with a field and the matches */
 
 /* what you can press says so: a small open mark that brightens on hover */
 .gl .pt-go { position: static; }

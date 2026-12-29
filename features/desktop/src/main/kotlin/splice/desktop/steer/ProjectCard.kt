@@ -12,9 +12,9 @@ import java.util.UUID
 
 internal const val CLOSE_DECISION = "mcp__session_info__close_decision"
 private const val CARD_SUFFIX = 12
-private const val UUID_VERSION_MASK = -0xf001L
-private const val UUID_VERSION_FIVE = 0x5000L
-private const val UUID_VARIANT_MASK = 0x3fffffffffffffffL
+private const val PRESS_VERSION_MASK = -0xf001L
+private const val PRESS_VERSION_FIVE = 0x5000L
+private const val PRESS_VARIANT_MASK = 0x3fffffffffffffffL
 
 /** Echoed by the process holding the one-time ticket. Never accepted as a source of tool arguments. */
 @Serializable
@@ -80,8 +80,8 @@ internal class DesktopPress {
         val hash = MessageDigest.getInstance("SHA-1")
         hash.update(namespace)
         val bytes = ByteBuffer.wrap(hash.digest("$target $call".encodeToByteArray()))
-        val high = (bytes.long and UUID_VERSION_MASK) or UUID_VERSION_FIVE
-        val low = (bytes.long and UUID_VARIANT_MASK) or Long.MIN_VALUE
+        val high = (bytes.long and PRESS_VERSION_MASK) or PRESS_VERSION_FIVE
+        val low = (bytes.long and PRESS_VARIANT_MASK) or Long.MIN_VALUE
         return UUID(high, low).toString()
     }
 }

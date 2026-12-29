@@ -14,8 +14,8 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileTime
 
-private const val ASK = "mcp__session_info__ask_decision"
-private const val REQUEST = "mcp__session_info__request_decision"
+private const val ASK_DECISION = "mcp__session_info__ask_decision"
+private const val REQUEST_DECISION = "mcp__session_info__request_decision"
 private const val DECISION_BUFFER_BYTES = 64 * 1024
 
 internal data class DecisionStamp(val key: String, val size: Long, val modified: FileTime)
@@ -101,6 +101,10 @@ internal class DecisionFacts(private val target: String) {
         if (role == "user" && row["notSent"] != JsonPrimitive(true)) press(row, other)
         val body = row["message"] as? JsonObject ?: return
         val content = body["content"] as? JsonArray ?: return
+        observeBlocks(content, role, other)
+    }
+
+    private fun observeBlocks(content: JsonArray, role: String?, other: DecisionFacts) {
         for (block in content.filterIsInstance<JsonObject>()) {
             when (JsonScalars.str(block, "type")) {
                 "tool_use" -> if (role == "assistant") tool(block)
@@ -130,7 +134,7 @@ internal class DecisionFacts(private val target: String) {
         return false
     }
 
-    private fun decisionTool(line: String): Boolean = ASK in line || REQUEST in line || CLOSE_DECISION in line
+    private fun decisionTool(line: String): Boolean = ASK_DECISION in line || REQUEST_DECISION in line || CLOSE_DECISION in line
 
     private fun empty(): Boolean = buttons.isEmpty() && closes.isEmpty()
 
@@ -148,7 +152,7 @@ internal class DecisionFacts(private val target: String) {
         val id = JsonScalars.str(block, "id") ?: return
         val input = block["input"] as? JsonObject ?: return
         when (JsonScalars.str(block, "name")) {
-            ASK, REQUEST -> {
+            ASK_DECISION, REQUEST_DECISION -> {
                 questions[id] = input
                 buttons.add(DesktopPress().id(target, id))
             }
@@ -161,6 +165,7 @@ internal class DecisionFacts(private val target: String) {
 
     private fun result(block: JsonObject, other: DecisionFacts) {
         val id = JsonScalars.str(block, "tool_use_id") ?: return
-        if (block["is_error"] != JsonPrimitive(true) && (known(id) || other.known(id))) successful.add(id)
+        if (block["is_error"] == JsonPrimitive(true)) return
+        if (known(id) || other.known(id)) successful.add(id)
     }
 }

@@ -144,7 +144,7 @@ public class ProjectInbox internal constructor(
         return journal.edit { rows ->
             val now = clock()
             if (row !in rows || coordinator.needsComputer(session)) return@edit null
-            if (rows.any { it.message.session == session && it.receipt(now).delivery == "taken" }) return@edit null
+            if (taken(rows, session, now)) return@edit null
             if (!claim()) return@edit null
             val message = row.message
             val ticket = "$PROJECT_TICKET${message.id}:${UUID.randomUUID()}"
@@ -153,6 +153,9 @@ public class ProjectInbox internal constructor(
             DeliveredSteer(ticket, message.text, confirmation = confirmation)
         }
     }
+
+    private fun taken(rows: List<PendingMessage>, session: String, now: Long): Boolean =
+        rows.any { it.message.session == session && it.receipt(now).delivery == "taken" }
 
     private fun eligible(row: PendingMessage, poll: ProjectPoll): Boolean {
         val message = row.message
@@ -182,7 +185,8 @@ public class ProjectInbox internal constructor(
             if (index < 0) return@edit journal.settle(ticket, id, delivery)
             val row = rows[index]
             when (delivery) {
-                SteerDelivery.ENTERED, SteerDelivery.UNKNOWN -> journal.finish(rows.removeAt(index), delivery.wire, state)
+                SteerDelivery.ENTERED, SteerDelivery.UNKNOWN ->
+                    journal.finish(rows.removeAt(index), delivery.wire, state)
                 SteerDelivery.MISSED -> rows[index] = PendingMessage(row.message, turn = row.turn)
                 SteerDelivery.HANDED, SteerDelivery.NOT_ACTIVE -> return@edit false
             }

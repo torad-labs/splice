@@ -15,6 +15,12 @@ internal class CodeModeHistoryPaths(root: Path) {
 
     fun legacy(key: String): Path = directory.resolve(digest(key) + ".json")
 
+    /** The staging name a checkpoint of [live] is forced to before it replaces it. */
+    fun checkpoint(live: Path): Path = live.resolveSibling("${live.fileName}.checkpoint")
+
+    /** The staging name a migration to [live] is forced to before it becomes the journal. */
+    fun migrating(live: Path): Path = live.resolveSibling("${live.fileName}.migrating")
+
     /** The sibling lock file JsonlSink.appendLine takes beside [file]. */
     fun lock(file: Path): Path = file.resolveSibling("${file.fileName}$JSONL_LOCK_SUFFIX")
 }

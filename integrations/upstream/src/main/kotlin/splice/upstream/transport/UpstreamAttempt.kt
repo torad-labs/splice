@@ -105,7 +105,10 @@ internal data class AttemptCredentials(
     val headers: Map<String, String>,
     val postedAtMs: Long?,
     val cooldown: RateLimitCooldown,
-)
+) {
+    /** The headers can carry the client's own login, so neither they nor the credentials are ever printed. */
+    override fun toString(): String = "AttemptCredentials(postedAtMs=$postedAtMs)"
+}
 
 /** One attempt's result. [Failed] is produced INSIDE `attemptRequest`'s execute block — the
  *  response body channel dies at that block's close, so status, body text and Retry-After are all

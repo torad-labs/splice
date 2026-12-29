@@ -49,6 +49,10 @@ class TearLineTest {
             "failed to reach wss://chatgpt.test",
             TransportFaultLine.tear(IOException("failed to reach wss://chatgpt.test/backend-api/codex/responses")),
         )
+        assertEquals(
+            "failed to reach wss://[::1]:8443",
+            TransportFaultLine.tear(IOException("failed to reach wss://sam:plumcat@[::1]:8443/codex?token=plumcat")),
+        )
     }
 }
 

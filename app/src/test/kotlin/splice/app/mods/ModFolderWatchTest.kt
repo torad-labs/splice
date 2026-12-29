@@ -71,6 +71,27 @@ class ModFolderWatchTest {
     }
 
     @Test
+    fun `a folder whose manifest is deleted stops serving, and serves again once it is back`() = testApplication {
+        val rig = RunnerTestRig(home)
+        application { routing { rig.mount.register(this) } }
+        val manifest = move(fixture(rig, READER), READER).resolve(".splice-mod/mod.json")
+        rig.runner.start()
+        try {
+            val surface = live(rig)
+            val kept = Files.readString(manifest)
+            Files.delete(manifest)
+            rig.eventually { true.takeIf { rig.rows(client).isEmpty() } }
+            assertWithdrawn(surface)
+
+            Files.writeString(manifest, kept)
+            Files.setPosixFilePermissions(manifest, fileMode)
+            assertEquals(JsonPrimitive(ORIGINAL), answer(live(rig, surface)))
+        } finally {
+            rig.runner.stop()
+        }
+    }
+
+    @Test
     fun `failed import and failed start preserve the working snapshot until a good edit boots`() = testApplication {
         val rig = RunnerTestRig(home)
         val source = move(fixture(rig, READER), READER)
@@ -189,20 +210,23 @@ class ModFolderWatchTest {
         val later = RunnerTestRig(home)
         val copies = home.resolve("state/mods/generations")
         earlier.runner.start()
-        val surface = live(earlier)
-        val left = Files.createDirectories(copies.resolve(".generation-left/hooks"))
-        Files.writeString(left.resolve("register.ts"), "")
-        Files.setPosixFilePermissions(left, PosixFilePermissions.fromString("r-x------"))
         try {
+            val surface = live(earlier)
+            val left = Files.createDirectories(copies.resolve(".generation-left/hooks"))
+            Files.writeString(left.resolve("register.ts"), "")
+            Files.setPosixFilePermissions(left, PosixFilePermissions.fromString("r-x------"))
             later.runner.start()
-            assertEquals(JsonPrimitive(ORIGINAL), answer(surface))
-            assertTrue(Files.exists(left), "nothing is deleted while a mod of the earlier daemon runs")
-            earlier.runner.stop()
-            later.eventually { true.takeIf { Files.notExists(left.parent) } }
-            assertEquals(JsonPrimitive(ORIGINAL), answer(live(later)), "this daemon's own copy stays")
+            try {
+                assertEquals(JsonPrimitive(ORIGINAL), answer(surface))
+                assertTrue(Files.exists(left), "nothing is deleted while a mod of the earlier daemon runs")
+                earlier.runner.stop()
+                later.eventually { true.takeIf { Files.notExists(left.parent) } }
+                assertEquals(JsonPrimitive(ORIGINAL), answer(live(later)), "this daemon's own copy stays")
+            } finally {
+                later.runner.stop()
+            }
         } finally {
             earlier.runner.stop()
-            later.runner.stop()
         }
     }
 
@@ -216,7 +240,7 @@ class ModFolderWatchTest {
         try {
             // Sessions are recovered only once a mod is installed, so this job never completes.
             rig.runner.start(recoveredSessions = Job())
-            assertTrue(rig.eventually { true.takeIf { Files.notExists(left) } })
+            rig.eventually { Unit.takeIf { Files.notExists(left) } }
         } finally {
             rig.runner.stop()
         }

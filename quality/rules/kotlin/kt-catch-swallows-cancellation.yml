@@ -10,10 +10,12 @@
 # OWN message, which demands `if (e is CancellationException) throw e`. A type-check with no
 # rethrow — `if (e is CancellationException) { log.debug { "cancelled" } }` — satisfied the old
 # `$_ is CancellationException` exemption while still eating the watchdog abort or client
-# disconnect, i.e. the zombie-stream class this rule exists for. The check now BINDS the tested
-# variable as $V and requires `throw $V` in the same catch block; ast-grep holds $V consistent
-# across the `all`, so rethrowing some OTHER variable does not satisfy it either (proved: a
-# `throw other` arm still trips the wall). Verified 0 new hits on the tree at 24eefbf.
+# disconnect, i.e. the zombie-stream class this rule exists for.
+# Bound 2026-12-29: the check and the rethrow were matched separately, anywhere in the block, so
+# `if (e is CancellationException) log(e) else throw e` passed while swallowing exactly the
+# cancellation. The exemption is now one statement of the catch block itself: an `if` (or the first
+# entry of a `when`) that tests the CAUGHT variable for CancellationException, alone or as one side of
+# `||`, and whose own branch throws that same variable.
 id: kt-catch-swallows-cancellation
 language: kotlin
 severity: error
@@ -26,9 +28,53 @@ rule:
   regex: ':\s*(kotlin\.)?(Exception|Throwable)\b'
   not:
     all:
+      # the caught variable; $V holds it for everything below
       - has:
-          pattern: $V is CancellationException
-          stopBy: end
+          kind: simple_identifier
+          pattern: $V
       - has:
-          pattern: throw $V
-          stopBy: end
+          kind: statements
+          has:
+            any:
+              - kind: if_expression
+                all:
+                  - has:
+                      field: condition
+                      any:
+                        - pattern: $V is CancellationException
+                        - kind: disjunction_expression
+                          has:
+                            pattern: $V is CancellationException
+                            stopBy:
+                              not:
+                                kind: disjunction_expression
+                  - has:
+                      field: consequence
+                      any:
+                        - has:
+                            pattern: throw $V
+                        - has:
+                            kind: statements
+                            has:
+                              pattern: throw $V
+              - kind: when_expression
+                has:
+                  kind: when_entry
+                  nthChild:
+                    position: 1
+                    ofRule:
+                      kind: when_entry
+                  all:
+                    - has:
+                        kind: when_condition
+                        has:
+                          pattern: $V is CancellationException
+                    - has:
+                        kind: control_structure_body
+                        any:
+                          - has:
+                              pattern: throw $V
+                          - has:
+                              kind: statements
+                              has:
+                                pattern: throw $V

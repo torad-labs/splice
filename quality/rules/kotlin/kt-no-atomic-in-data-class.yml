@@ -18,20 +18,8 @@
 # have detached the two sides with no diagnostic. The double-release it guards against is the
 # 2026-07 slot-leak class.
 #
-# THE CENSUS (measured 2026-09-17, gateway/*/src/main). The audit row named ONE; the matcher found
-# FIVE, all the same defect, and the four extra are recorded here so the fix row has the real list:
-#   features/turns/src/main/kotlin/splice/head/turn/TurnInputs.kt:15      slotHandedOff: AtomicBoolean (ctor)
-#   features/turns/src/main/kotlin/splice/head/admission/HeadAdmission.kt:56   Admitted.handedOff: AtomicBoolean (ctor)
-#   features/turns/src/main/kotlin/splice/head/wire/ClientChannel.kt:70   clientGone / detached: AtomicBoolean,
-#                                                                            socketFrames: AtomicLong (ctor)
-#   features/turns/src/main/kotlin/splice/head/turn/TurnDrive.kt:29       rawRoundUsage: AtomicReference,
-#                                                                            usageStampClaim / accountBoundaryClaim:
-#                                                                            AtomicBoolean (body)
-#   integrations/oauth/src/main/kotlin/splice/oauth/OAuthAccountFiles.kt:67 OAuthLoginAccount.reservation /
-#                                                                            writtenLabel: AtomicReference (body)
-# The two BODY-property sites are not a widening of the law: `copy()` does not carry a body property
-# at all, so `OAuthLoginAccount.copy(label = x)` yields an account that has silently dropped the
-# reservation lease its own `check(compareAndSet(null, lease))` relies on being unique.
+# A BODY property is no better: `copy()` does not carry it at all, so `OAuthLoginAccount.copy(label = x)`
+# would yield an account that has silently dropped its reservation lease.
 #
 # THE DENOMINATOR (§24). "Value bundle" is read from the SOURCE in two ways, not from a list of
 # files: the `data` class modifier as the grammar spells it, and the three value-bundle name
@@ -40,14 +28,14 @@
 #
 # SCOPE IS DIRECT MEMBERSHIP, DELIBERATELY. The atomic must be a direct `class_parameter` of the
 # primary constructor or a direct `property_declaration` of the class body — not `stopBy: end` over
-# the whole subtree. Measured both ways: the subtree form reports the same five, but it also flags a
+# the whole subtree. Measured both ways: the subtree form also flags a
 # value bundle that merely CONTAINS a nested class of its own with an atomic (a correct owner,
 # nested for locality) and, symmetrically, lets a nested class launder nothing it should. Direct
 # membership is what the law is about — whose property is it.
 #
 # NOT MATCHED, and correct: a non-bundle class owning its own atomic. `AsyncFileIo.pending`,
 # `JsonlSink.unrotated`, `WorkerChannel.closed`, `InflightGate`'s queue counters — 40-odd sites — are
-# exactly the compliant form this rule points the five at, so the remedy already has four examples
+# exactly the compliant form this rule points at, so the remedy already has four examples
 # per module.
 #
 # NO ALLOWLIST. Every finding has a compliant spelling (move the handle to the owner and hand the

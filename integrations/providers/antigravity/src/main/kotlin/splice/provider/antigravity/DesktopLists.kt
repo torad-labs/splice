@@ -23,7 +23,7 @@ internal class DesktopLists {
                 buildJsonObject {
                     put("value", catalog?.names?.nameOf(model.id) ?: model.id)
                     put("displayName", model.label)
-                    put("description", model.label)
+                    put("description", model.description.ifBlank { model.label })
                     put("supportsEffort", efforts.isNotEmpty())
                     put("supportedEffortLevels", JsonArray(efforts.map(::JsonPrimitive)))
                 },

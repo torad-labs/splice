@@ -9,12 +9,12 @@
 // were never reached, once; a red after the rerun, or a second collision, fails.
 //
 // STAGED BYTES ONLY. Pre-commit judges the index, never the worktree: the walls read the staged blobs, so a session commits
-// only its own lines of a shared file and another session's half-finished edit never blocks a commit. The worktree is
-// pre-push's to judge, and its verdict says so.
+// only its own lines of a shared file and another session's half-finished edit never blocks a commit. The ladder legs a commit
+// can turn red run in a checkout of the index, for the same reason.
 //
-// EVERY KOTLIN FILE HAS A CHECK. A Kotlin path maps to the gradle tasks that compile it: its module (compile,
-// test compile, detekt), build-logic (its compile), or a root script (the configuration pass, `help`, which
-// compiles every script of the build). A Kotlin path that maps to no check refuses the commit.
+// EVERY KOTLIN FILE HAS A CHECK. A Kotlin path belongs to a module, to build-logic or to the root build's scripts, as the
+// staged settings.gradle.kts names them, and gradle checks it there after the commit. A Kotlin path that no gradle check
+// covers refuses the commit.
 //
 // PRE-COMMIT judges the COMMIT. Its paths come from the index git is writing (`git diff --cached` honours
 // GIT_INDEX_FILE, which git sets for `git commit -- <paths>`). It runs the walls on those staged blobs and no gradle;
@@ -58,15 +58,16 @@ import { resolve } from "node:path";
 import { layout } from "../lib/repo.ts";
 import { ktlintOver } from "../lib/lint-staged.ts";
 import { appendPushTiming } from "../lib/prepush-timing.ts";
-import { fallbackGate, installShims } from "./hook/install.ts";
+import { sharedGate, installShims } from "./hook/install.ts";
 import { commitGate } from "./hook/pre-commit.ts";
 import { prePush } from "./hook/lane.ts";
 import { gitText } from "./hook/refs.ts";
 
-export { SHIM_BEGIN, SHIM_END, HOOK_VERBS, shimText, fallbackGate, installShims } from "./hook/install.ts";
+export { SHIM_BEGIN, SHIM_END, HOOK_VERBS, LINTS_AT_PUSH, shimText, sharedGate, installShims } from "./hook/install.ts";
 export {
-  type Finding, changedPaths, dirtyPaths, parseScan, scanMirror, commitLegsLeg, commitGate, preCommit,
+  changedPaths, dirtyPaths, scanMirror, commitLegsLeg, commitGate, preCommit,
 } from "./hook/pre-commit.ts";
+export { type Finding, parseScan } from "../lib/scan-verdict.ts";
 export { ktlintFullRunReason } from "./hook/pre-push.ts";
 export { prePush } from "./hook/lane.ts";
 export { type PushedRef, printableRemote, pushedPaths, type JudgedBase, judgedBase, pathsSince } from "./hook/refs.ts";
@@ -75,15 +76,15 @@ export {
   type GateRun, type GateRunner, type HookDeps, type Judged, namedFiles, failedTasks, liveGradleElsewhere,
   isCollision, judgedRun, rerunTasks, seatOwner, failureLines, slotRunner,
 } from "./hook/gradle.ts";
-export { readLadder, runDirectLegs } from "./hook/legs.ts";
+export { readLadder, runDirectLegs, runLegsElsewhere } from "./hook/legs.ts";
 
 export const usage =
-  "hook <pre-commit|pre-push|install>  the git hooks: pre-commit runs the walls and judges the commit's Kotlin, pre-push the worktree; install writes the shims";
+  "hook <pre-commit|pre-push|install>  the git hooks: pre-commit runs the walls and judges the commit's Kotlin, pre-push the pushed commit in a clean tree; install writes the shims";
 
 export async function hook(argv: readonly string[]): Promise<number> {
   const [verb, ...rest] = argv;
-  // The shims live in the shared .git/hooks and run the gate of the tree git starts them in (shimText), at the top of
-  // the tree being committed or pushed. So that tree is the one judged, from where git started us: read from the
+  // The shims live in the shared .git/hooks and run the shared gate or the one of the tree git starts them in (shimText), at
+  // the top of the tree being committed or pushed. So that tree is the one judged, from where git started us: read from the
   // script's own place, a worktree that adds a Gradle module had its files judged against the main checkout's
   // settings.gradle.kts and refused as covered by no check. install writes the shims, so it stays with the script.
   const lay = verb === "install" ? layout() : layout(process.cwd());
@@ -93,7 +94,7 @@ export async function hook(argv: readonly string[]): Promise<number> {
     if (verb === "pre-push") return await prePush(lay, await Bun.stdin.text(), { timings: appendPushTiming, ktlint: ktlintOver }, rest[0] ?? "origin", rest[1]);
     if (verb === "install" && rest.length === 0) {
       const hooksDir = resolve(lay.repoRoot, gitText(lay.repoRoot, ["rev-parse", "--git-path", "hooks"]));
-      for (const path of installShims(hooksDir, process.execPath, fallbackGate(lay.repoRoot))) {
+      for (const path of installShims(hooksDir, process.execPath, sharedGate(lay.repoRoot))) {
         console.log(`installed ${path}`);
       }
       return 0;

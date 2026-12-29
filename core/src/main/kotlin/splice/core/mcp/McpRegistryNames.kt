@@ -7,7 +7,9 @@ import java.net.URISyntaxException
 private const val WIRE_CLAUDE_DESKTOP = "claude-desktop"
 private const val WIRE_MANUAL = "manual"
 
-private val USERINFO_PATTERN = Regex("(^[A-Za-z][A-Za-z0-9+.-]*://)[^/@]+@")
+// The scheme and slashes, the authority and the path of a URL that java.net.URI finds no host in.
+private val URL_PARTS = Regex("^((?:[A-Za-z][A-Za-z0-9+.-]*:)?//|)([^/]*)(.*)$", RegexOption.DOT_MATCHES_ALL)
+private val HOST_AND_PORT = Regex("(?:\\[[^]]*]|[^:]*)(?::\\d*)?")
 
 /** Where a user MCP server definition was imported from. */
 public enum class McpImportSource(public val wire: String, public val displayName: String) {
@@ -54,6 +56,13 @@ public class McpRegistryNames {
         }
     }
 
-    private fun fallbackRedact(raw: String): String =
-        USERINFO_PATTERN.replace(raw.substringBefore('?').substringBefore('#'), "$1")
+    /** Everything through the authority's last `@` is userinfo. An authority that still is no host and port is a
+     *  credential cut short by its own `/`, `?` or `#`, so neither it nor the rest is shown. */
+    private fun fallbackRedact(raw: String): String {
+        val (prefix, authority, path) = checkNotNull(
+            URL_PARTS.matchEntire(raw.substringBefore('?').substringBefore('#')),
+        ).destructured
+        val host = authority.substringAfterLast('@')
+        return if (HOST_AND_PORT.matches(host)) "$prefix$host$path" else "$prefix…"
+    }
 }

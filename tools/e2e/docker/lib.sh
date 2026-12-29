@@ -73,7 +73,8 @@ record() { # name verdict seconds detail
   mkdir -p "$OUT/steps"
   printf '%s\n' "$4" > "$OUT/steps/$(printf '%02d' "$STEP_N")-$slug.log"
   detail="$(printf '%s' "$4" | tail -c 2000)"
-  bun "$LIB_TS" record "$STEPS_FILE" "$1" "$2" "$3" "$detail"
+  bun "$LIB_TS" record "$STEPS_FILE" "$1" "$2" "$3" "$detail" ||
+    { echo "  ✗ '$1' is missing from the receipt: its step could not be written" >&2; FAILED=1; }
   if [ "$2" = "PASS" ]; then
     printf '  ✓ %s (%ss)\n' "$1" "$3"
   else
@@ -92,6 +93,11 @@ step() { # name -- command...  (verdict = exit status; detail = captured output)
 }
 
 finish() {
+  # The status the scenario stopped with: an abort between two steps recorded no failure of its own.
+  local rc=$? pidf
+  if [ "$rc" -ne 0 ] && [ "$FAILED" -eq 0 ]; then
+    record "scenario reached the end" FAIL 0 "the scenario stopped with exit $rc and no failed step"
+  fi
   for pidf in "$OUT"/mock_*.pid; do
     [ -f "$pidf" ] && kill "$(cat "$pidf")" 2>/dev/null
   done
@@ -101,7 +107,7 @@ finish() {
   _daemon_log="$(resolve_state_dir)/../logs/daemon.log"
   cp "$_daemon_log" "$OUT/daemon.log" 2>/dev/null || echo "no daemon.log at $_daemon_log" >&2
   bun "$LIB_TS" finish "$STEPS_FILE" "$RECEIPT" "$FAILED" "$CLAUDE_CODE_ACTUAL" "$TESTED_CLAUDE_CODE" \
-    "$RECEIPT_KIND" "$RECEIPT_LABEL"
+    "$RECEIPT_KIND" "$RECEIPT_LABEL" || { echo "the receipt at $RECEIPT was not written" >&2; FAILED=1; }
   exit "$FAILED"
 }
 
@@ -114,22 +120,44 @@ mgmt() {
   [ -r "$key" ] || { echo "no mgmt-key at $key" >&2; return 1; }
   cat "$key"
 }
-curl_mgmt() { curl -sS -m 10 -H "Authorization: Bearer $(mgmt)" "$@"; }
+curl_mgmt() {
+  local key
+  key="$(mgmt)" || return 1
+  curl -sS -m 10 -H "Authorization: Bearer $key" "$@"
+}
 strip_ansi() { sed 's/\x1b\[[0-9;]*m//g'; }
 
-wait_health() { # seconds -> 0 when /health reports ok with every head ready
-  local deadline=$(( $(date +%s) + $1 ))
+health_field() { curl -fsS -m 5 "http://127.0.0.1:$CONTROL_PORT/health" | bun "$LIB_TS" field - "$1"; }
+
+wait_health() { # seconds [heads]  -> 0 when /health reports ok with exactly that many heads, all ready (default 3)
+  local deadline=$(( $(date +%s) + $1 )) heads="${2:-3}"
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    if curl -sf -m 3 "http://127.0.0.1:$CONTROL_PORT/health" 2>/dev/null | bun "$LIB_TS" health-ready >/dev/null 2>&1; then
+    if curl -sf -m 3 "http://127.0.0.1:$CONTROL_PORT/health" 2>/dev/null | bun "$LIB_TS" health-ready "$heads" >/dev/null 2>&1; then
       curl -sf -m 3 "http://127.0.0.1:$CONTROL_PORT/health"; echo
       return 0
     fi
     sleep 1
   done
-  echo "daemon not healthy after $1s"; curl -s -m 3 "http://127.0.0.1:$CONTROL_PORT/health"; echo
+  echo "daemon not healthy with $heads ready head(s) after $1s"; curl -s -m 3 "http://127.0.0.1:$CONTROL_PORT/health"; echo
   _daemon_log="$(resolve_state_dir)/../logs/daemon.log"
   tail -20 "$_daemon_log" 2>/dev/null || echo "no daemon.log at $_daemon_log" >&2
   return 1
+}
+
+listening() { # port... — every one of them has a listener
+  local port sockets
+  sockets="$(ss -ltn)" || return 1
+  for port in "$@"; do
+    grep -E ":$port " <<<"$sockets" || { echo "nothing is listening on :$port"; return 1; }
+  done
+}
+
+# prereqs_ok <doctor output> — doctor graded every prerequisite a user has to have, and each is a ✓.
+prereqs_ok() {
+  local bin
+  for bin in java claude curl bash; do
+    grep -qE "^\s*✓\s+$bin\b" <<<"$1" || { echo "prerequisite $bin is not ✓"; return 1; }
+  done
 }
 
 client_version_receipt() {
@@ -140,6 +168,15 @@ client_version_receipt() {
     echo "the image has Claude Code $CLAUDE_CODE_ACTUAL, but splice records $TESTED_CLAUDE_CODE as tested"
     return 1
   }
+}
+
+# pane_shows <tmux session> <text> [seconds]: 0 once the pane holds the text, 1 with the pane printed after 60 s.
+pane_shows() {
+  local deadline=$(( $(date +%s) + ${3:-60} ))
+  until tmux capture-pane -p -t "$1" | grep -qF "$2"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "the pane never showed: $2"; tmux capture-pane -p -t "$1"; return 1; }
+    sleep 0.5
+  done
 }
 
 # ── the mock upstreams (loopback only) ───────────────────────────────────────────────────────────
@@ -157,6 +194,22 @@ start_mocks() {
   [ -s "$OUT/mock_codex.out" ] || { echo "codex mock did not start: $(cat "$OUT/mock_codex.err")"; return 1; }
   [ -s "$OUT/mock_chat.out" ] || { echo "chat mock did not start: $(cat "$OUT/mock_chat.err")"; return 1; }
   cat "$OUT/mock_codex.out" "$OUT/mock_chat.out"
+}
+await_mock() { # name — the mock whose first line goes to mock_<name>.out has announced its port
+  for _ in $(seq 1 50); do
+    [ -s "$OUT/mock_$1.out" ] && { cat "$OUT/mock_$1.out"; return 0; }
+    sleep 0.2
+  done
+  echo "$1 mock did not start: $(cat "$OUT/mock_$1.err")"
+  return 1
+}
+# The Grok and Kimi vendors on one loopback port (mock_subs.ts), for the two upgrade scenarios: each sets SUBS_LOG,
+# and starts this after read_mock_ports, because the Grok upstream is proxied to the Codex mock's port.
+start_subs_mock() {
+  MOCK_SUBS_LOG="$SUBS_LOG" MOCK_SUBS_CODEX_ORIGIN="http://127.0.0.1:$CODEX_MOCK_PORT" \
+    nohup bun "$REPO/tools/e2e/docker/mock_subs.ts" 0 > "$OUT/mock_subs.out" 2> "$OUT/mock_subs.err" &
+  echo $! > "$OUT/mock_subs.pid"
+  await_mock subs
 }
 mock_field() { bun "$LIB_TS" field "$OUT/$1" "$2"; }
 # <mock> <out file> <field> ... — each field of a mock's first line. A line that is cut off or renamed stops
@@ -276,7 +329,7 @@ install_step() { # [artifacts-dir]  (default $ARTIFACTS; the upgrade scenario in
     sums="$(cd "$art" && sha256sum -c sha256sums.txt --ignore-missing 2>&1)" || { printf '%s\n' "$sums"; return 1; }
     printf '%s\n' "$sums"
     for f in "${jar##*/}" splice-launch; do
-      printf '%s\n' "$sums" | grep -qx "$f: OK" || { echo "$f is not covered by sha256sums.txt"; return 1; }
+      printf '%s\n' "$sums" | grep -qxF "$f: OK" || { echo "$f is not covered by sha256sums.txt"; return 1; }
     done
   else
     echo "no sha256sums.txt beside the artifacts (checkout build) — checksum step skipped"
@@ -292,29 +345,34 @@ install_step() { # [artifacts-dir]  (default $ARTIFACTS; the upgrade scenario in
   splice version
 }
 
+install_candidate() { # wrapper — the scenarios whose topology links one command of its own
+  { [ -f "$CANDIDATE_JAR" ] && [ -f "$ARTIFACTS/splice-launch" ]; } || { echo "no artifacts in $ARTIFACTS"; return 1; }
+  local installer="$REPO/install.sh"
+  [ -f "$ARTIFACTS/install.sh" ] && installer="$ARTIFACTS/install.sh"
+  SPLICE_JAR="$CANDIDATE_JAR" SPLICE_SHIM="$ARTIFACTS/splice-launch" bash "$installer" </dev/null || return 1
+  [ -x "$HOME/.local/bin/$1" ] || { echo "$1 wrapper not linked"; return 1; }
+  splice version
+}
+
 # ── cold start: `splice restart` is the CLI's boot verb (`status` only reports) ──────────────
-cold_start() {
+cold_start() { # [heads]  (default 3; the topology's own three ports are checked either way)
   splice restart </dev/null || return 1
-  wait_health 60 || return 1
-  ss -ltn | grep -E ":($CONTROL_PORT|$CODEX_HEAD_PORT|$CHAT_HEAD_PORT|$CHAT2_HEAD_PORT) " || { echo "head ports not listening"; return 1; }
+  wait_health 60 "${1:-3}" || return 1
+  listening "$CONTROL_PORT" "$CODEX_HEAD_PORT" "$CHAT_HEAD_PORT" "$CHAT2_HEAD_PORT"
 }
 
 # api_heads [keys-csv] — every head the scenario declared, running. The fresh machine's three are the
 # default; the upgrade scenario seeds a 0.3.2 user's five and names them.
 api_heads() { curl_mgmt "http://127.0.0.1:$CONTROL_PORT/api/heads" | bun "$LIB_TS" api-heads "${1:-}"; }
 
-# ── per-head model roster + window, packaging, and the turn key ────────────────────────────────
-# Each head materializes its OWN picker (settings.json availableModels + model, enforced, and a
-# .claude.json additionalModelOptionsCache row per model carrying its context_window) and hands
-# Claude Code ONE client window (CLAUDE_CODE_MAX_CONTEXT_TOKENS = the pinned row's): every other
-# row's real window is applied by usage scaling on the wire, and a later topology edit reaches a
-# running session through the window it reports on its status line. The four tier
-# slots (ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU,FABLE}_MODEL) never share a BARE id: two tiers on
-# one bare id drew that model twice in /model (v0.3.0); a repeated tier now rides the head's
-# discovery-wrapped spelling, which the allowlist hides (so wrapped values may repeat) and the
-# head still routes. Three
-# heads, three rosters: a head reading another head's roster is exactly the fresh-install drift
-# this step exists to catch.
+# ── per-head model + window, packaging, and the turn key ──────────────────────────────────────
+# Each head starts Claude Code in gateway mode at this machine's one door, on its OWN pinned model as the
+# gateway lists it. The model list comes from gateway discovery, so the launch writes no picker of its own: no
+# availableModels, model or enforceAvailableModels in settings.json, no additionalModelOptionsCache row in
+# .claude.json and no tier slot (ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU,FABLE}_MODEL) in the environment. The one
+# window it plants is the pinned row's (CLAUDE_CODE_MAX_CONTEXT_TOKENS); every other row's real window is
+# applied by usage scaling on the wire. Three heads, three pinned models and windows: a head launching on
+# another head's is exactly the fresh-install drift this step exists to catch.
 # The same /launch also PACKAGES the head: the daemon's own status line (settings.json statusLine
 # posting Claude Code's blob to /statusline/<head>), the in-session /login command and the hook
 # that runs the head's sign-in when it is submitted. Splice is the whole package, so a head that
@@ -343,27 +401,63 @@ wrapper_turn() { # wrapper expected-substring [extra claude args…, e.g. --sess
   printf '%s' "$out" | grep -qF "$2" || { echo "wrapper output lacks the mock's reply '$2'"; return 1; }
 }
 
+# grok_browser_login <log> <credential file> — `splice login claude-grok`, with this script as the browser. The
+# image has none, so the command prints the authorize URL and waits on the loopback callback it bound: this reads
+# the `state` out of that URL and makes the request xAI's redirect would have made. The code and the state never
+# reach the receipt.
+GROK_CODE="grok-e2e-code"
+GROK_REDIRECT_PORT=56121
+login_output() { sed -E 's/(state|code|code_challenge)=[^&[:space:]]*/\1=<withheld>/g' "$1" | tail -20; }
+grok_browser_login() {
+  local log="$1" credential="$2" pid state=""
+  : > "$log"
+  splice login claude-grok </dev/null > "$log" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 100); do
+    state="$(sed -nE 's/.*[?&]state=([^&[:space:]]+).*/\1/p' "$log" | head -1)"
+    [ -n "$state" ] && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.3
+  done
+  if [ -z "$state" ]; then
+    echo "no authorize URL with a state parameter from \`splice login claude-grok\`:"
+    login_output "$log"
+    kill "$pid" 2>/dev/null
+    return 1
+  fi
+  curl -fsS -m 10 -o /dev/null "http://127.0.0.1:$GROK_REDIRECT_PORT/callback?code=$GROK_CODE&state=$state" ||
+    { echo "the login's loopback listener refused the redirect"; kill "$pid" 2>/dev/null; return 1; }
+  wait "$pid" || { echo "splice login claude-grok exited nonzero:"; login_output "$log"; return 1; }
+  [ -s "$credential" ] || { echo "no credential at $credential"; return 1; }
+  [ "$(stat -c %a "$credential")" = "600" ] || { echo "$credential is $(stat -c %a "$credential")"; return 1; }
+}
+
 # ── reporting and removal ─────────────────────────────────────────────────────────────────────
 # Exit status alone is not a verdict for reporting commands (a status that reports a dead daemon
 # still exits 0): assert the content the step name promises.
-status_step() {
-  local out
+status_step() { # [provider...]  (default: write_topology's three)
+  local out name
+  local -a providers=("$@")
+  [ $# -gt 0 ] || providers=(codex mockchat mockchat2)
   out="$(splice status </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
   printf '%s\n' "$out"
   # The daemon's state rides on the wordmark line since c6ee5eaec ("splice X.Y.Z     daemon running on
   # PORT", or "daemon stopped (starts on first launch)"); the old labelled row is gone.
   printf '%s\n' "$out" | grep -qE "^\s*splice \S+\s+daemon running on $CONTROL_PORT\s*$" ||
     { echo "status does not report the daemon running on :$CONTROL_PORT"; return 1; }
-  { printf '%s\n' "$out" | grep -qE '\bcodex\b' && printf '%s\n' "$out" | grep -qE '\bmockchat2\b'; } ||
-    { echo "status lacks a provider row"; return 1; }
+  for name in "${providers[@]}"; do
+    grep -qE "^\s*▸\s+$name\s" <<<"$out" || { echo "status lacks the $name provider row"; return 1; }
+  done
 }
 
 uninstall_step() {
-  local out rc
+  local out rc name
   out="$(splice uninstall </dev/null 2>&1)"; rc=$?
   printf '%s\n' "$out" | tail -c 800
   [ $rc -eq 0 ] || { echo "uninstall exit $rc"; return 1; }
-  [ ! -e "$HOME/.local/bin/claudex" ] || { echo "claudex link survived uninstall"; return 1; }
-  [ ! -e "$HOME/.local/bin/claude-mockchat" ] || { echo "claude-mockchat link survived uninstall"; return 1; }
-  [ ! -e "$HOME/.local/bin/claude-mockchat2" ] || { echo "claude-mockchat2 link survived uninstall"; return 1; }
+  # -L too: a link whose target the uninstall removed is broken, and -e calls a broken link absent.
+  for name in claudex claude-mockchat claude-mockchat2; do
+    [ ! -e "$HOME/.local/bin/$name" ] && [ ! -L "$HOME/.local/bin/$name" ] ||
+      { echo "$name link survived uninstall"; return 1; }
+  done
 }

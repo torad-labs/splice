@@ -140,6 +140,19 @@ class TranscriptLocatorTest {
         assertEquals(projects().resolve(slug(cwd)).resolve("session-5.jsonl"), vanilla)
         assertEquals(own, locator.locate(roots(), "session-5", cwd), "the head's own copy is ahead of the vanilla one")
         assertEquals(own, locator.locate(roots(), "session-5"), "and a lookup naming no directory agrees")
+        assertTheOwnDirectoryWins()
+    }
+
+    /** The walk finds a transcript filed under another project in the first tree. A copy that then appears in the
+     *  session's own directory, in a later tree, is what a first lookup answers, so a remembered one must too. */
+    private fun assertTheOwnDirectoryWins() {
+        val cwd = "/home/op/work/moved"
+        val other = Files.createDirectories(home.resolve(".claude-head/projects/-home-op-other"))
+        val walked = other.resolve("session-moved.jsonl").also { Files.writeString(it, "{}\n") }
+        assertEquals(walked, locator.locate(roots(), "session-moved", cwd))
+        val placed = transcript(cwd, "session-moved")
+        assertEquals(placed, TranscriptLocator(files).locate(roots(), "session-moved", cwd), "a first lookup")
+        assertEquals(placed, locator.locate(roots(), "session-moved", cwd), "a remembered one")
     }
 
     @Test

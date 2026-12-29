@@ -4,19 +4,27 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import splice.client.ManagedSettings
+import splice.client.PlatformPolicy
 import splice.core.mcp.McpServerInput
 import splice.core.mcp.McpSharing
 import splice.core.util.EnvReader
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
+
+private const val REPO = """{"command":"repo-server"}"""
 
 class McpServiceLaunchTest {
     @TempDir
@@ -34,6 +42,9 @@ class McpServiceLaunchTest {
         { "test-key" },
         callTimeout = { callTimeoutMs },
     )
+    private val managed by lazy {
+        ManagedSettings("Linux", platformDir = home.resolve("managed"), policy = PlatformPolicy("Linux"))
+    }
     private val overlay by lazy {
         HostedMcpOverlay(home, sharing, paths.stateDir, {}, registry = registry, services = services)
     }
@@ -78,18 +89,34 @@ class McpServiceLaunchTest {
             """{"mcpServers":{"docs":{"command":"old"}},"projects":{"$folder":$project}}""",
         )
         val hub = McpHubLaunch(
-            McpLaunchPlanner(home, home.resolve("managed.json"), registry = registry, services = services),
+            McpLaunchPlanner(home, managed, registry = registry, services = services),
             sharing,
             { "test-key" },
             McpHubFront(0, paths.stateDir),
             {},
-            PluginFlagGate("unused"),
+            { false },
             overlay,
         )
         val args = hub.args(HubLaunchFor(config, folder, null, null, "wrapped")).args
         val selected = entries(args)
         assertFalse("docs" in selected)
         assertEquals(Json.parseToJsonElement(local), selected["worker"])
+
+        // Another folder's launch of the same head has another plan and leaves this launch's file as it was.
+        val other = Files.createDirectories(home.resolve("other")).toRealPath()
+        val beside = hub.args(HubLaunchFor(config, other, null, null, "wrapped")).args
+        assertEquals("http", entries(beside).getValue("worker").jsonObject.getValue("type").jsonPrimitive.content)
+        assertEquals(Json.parseToJsonElement(local), entries(args)["worker"])
+
+        // A launch's file is for its process: gone with it, and there while it runs.
+        val ended = hub.args(HubLaunchFor(config, folder, "${Int.MAX_VALUE}", null, "wrapped")).args
+        assertTrue(Files.exists(Path.of(ended.last())))
+        val running = hub.args(
+            HubLaunchFor(config, folder, ProcessHandle.current().pid().toString(), null, "wrapped"),
+        ).args
+        assertFalse(Files.exists(Path.of(ended.last())))
+        val _ = hub.args(HubLaunchFor(config, other, null, null, "wrapped"))
+        assertTrue(Files.exists(Path.of(running.last())))
     }
 
     // Dec 21, 2026: the Claude Code Claude Desktop brings runs from claude-code/<version>/<build>/claude, whose own name
@@ -100,18 +127,20 @@ class McpServiceLaunchTest {
         val config = Files.createDirectories(home.resolve(".claude/plugins")).parent
         val plugin = Files.createDirectories(home.resolve("plugin"))
         Files.writeString(plugin.resolve(".mcp.json"), """{"mcpServers":{"notes":{"command":"notes-mcp"}}}""")
-        val installs = """{"plugins":{"p@m":[{"scope":"user","installPath":"$plugin"}]}}"""
+        val record = """{"scope":"user","installPath":"$plugin"}"""
+        val broken = """{"scope":"project","projectPath":"$folder","installPath":"\u0000"}"""
+        val installs = """{"plugins":{"p@m":[$broken,{"projectPath":"\u0000"},$record]}}"""
         Files.writeString(config.resolve("plugins/installed_plugins.json"), installs)
         Files.writeString(config.resolve("settings.json"), """{"enabledPlugins":{"p@m":true}}""")
         val build = Files.createDirectories(home.resolve("claude-code/2.1.354/0c55b4b22dc7"))
         val claude = Files.writeString(build.resolve("claude"), "")
         Files.writeString(Files.createDirectories(paths.stateDir.resolve("mcp-hub")).resolve("front.json"), "{}")
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { front ->
-            val planner = McpLaunchPlanner(home, home.resolve("none.json"), registry = registry, services = services)
+            val planner = McpLaunchPlanner(home, managed, registry = registry, services = services)
             val at = McpHubFront(front.localPort, paths.stateDir.resolve("mcp-hub"))
             val pid = ProcessHandle.current().pid().toString()
             val hub = { proven: String ->
-                McpHubLaunch(planner, sharing, { "test-key" }, at, {}, PluginFlagGate(proven), overlay)
+                McpHubLaunch(planner, sharing, { "test-key" }, at, {}, { it == proven }, overlay)
                     .args(HubLaunchFor(config, folder, pid, claude, "")).args
             }
             val file = paths.stateDir.resolve("mcp-hub/launch-$pid.json").toString()
@@ -124,6 +153,18 @@ class McpServiceLaunchTest {
             val _ = hub("2.1.354")
             assertEquals("3600000", notes().getValue("timeout").jsonPrimitive.content, "the next launch waits longer")
             assertEquals(emptyList<String>(), hub("2.1.353"), "a version the flag was never checked on")
+
+            // The proof by hand holds only until the check has recorded its own verdict for that version.
+            val verdicts = PluginFlagVerdicts(paths.stateDir, home.resolve("claude-code"))
+            assertTrue(verdicts.holds(PLUGIN_FLAG_PROVEN_VERSION))
+            verdicts.record("2.1.354", PluginFlagVerdict(true, "now"))
+            verdicts.record(PLUGIN_FLAG_PROVEN_VERSION, PluginFlagVerdict(false, "now", "no skill"))
+            assertFalse(verdicts.holds(PLUGIN_FLAG_PROVEN_VERSION))
+            val verdictFile = paths.stateDir.resolve("mcp-hub/plugin-flag.json")
+            val unreadable = byteArrayOf(-1)
+            Files.write(verdictFile, unreadable)
+            assertThrows<IOException> { verdicts.record("2.1.355", PluginFlagVerdict(true, "now")) }
+            assertArrayEquals(unreadable, Files.readAllBytes(verdictFile), "what could not be read is not replaced")
         }
     }
 
@@ -136,11 +177,25 @@ class McpServiceLaunchTest {
             val records = Files.createDirectories(folder.resolve(".splice/mcp-services"))
             val record = """{"server":{"command":"notes-server","args":["serve"]}}"""
             Files.writeString(records.resolve("notes.json"), record)
+            val nowhere = """"cwd":"\u0000""""
+            val remote = """{"server":{"type":"http","url":"https://example.invalid/mcp",$nowhere}}"""
+            Files.writeString(records.resolve("remote.json"), remote)
+            Files.writeString(records.resolve("nowhere.json"), """{"server":{"command":"x",$nowhere}}""")
+            Files.writeString(folder.resolve(".mcp.json"), """{"mcpServers":{"7":$REPO,"on":$REPO,"off":$REPO}}""")
         }
         Files.writeString(home.resolve(".claude.json"), """{"projects":{"$trusted":{"hasTrustDialogAccepted":true}}}""")
-        val planner = McpLaunchPlanner(home, home.resolve("managed.json"), registry = registry, services = services)
+        val planner = McpLaunchPlanner(home, managed, registry = registry, services = services)
 
-        val notes = planner.plan(config, trusted).servers.single { it.name == "notes" }
+        Files.writeString(
+            config.resolve("settings.json"),
+            """{"enableAllProjectMcpServers":"true","enabledMcpjsonServers":[7,"on","off"]}""",
+        )
+        val dropIns = Files.createDirectories(home.resolve("managed/managed-settings.d"))
+        Files.writeString(dropIns.resolve("90.json"), """{"disabledMcpjsonServers":["off"]}""")
+
+        val loaded = planner.plan(config, trusted).servers
+        assertEquals(setOf("notes", "remote", "on"), loaded.map { it.name }.toSet())
+        val notes = loaded.single { it.name == "notes" }
         assertEquals(trusted.toString(), notes.entry.getValue("cwd").jsonPrimitive.content)
         val shared = sharing.plan(listOf(McpServerInput(notes.name, notes.entry, notes.provenance)))
         assertEquals(setOf("notes"), shared.hosted.keys)

@@ -71,9 +71,8 @@ class ResponsesFoldTest {
         assertEquals("assistant", marker["role"]?.jsonPrimitive?.content)
         assertEquals("commentary", marker["phase"]?.jsonPrimitive?.content)
         assertEquals("Continue thinking...", marker["content"]?.jsonPrimitive?.content)
-        // closed DTO stays intact: no stray request field, model/store/stream/instructions unchanged
-        assertEquals("gpt-5.6-luna", next["model"]?.jsonPrimitive?.content)
-        assertNull(next["stream_options"])
+        // closed DTO stays intact: every field but the input is the prior request's, and none is added
+        assertEquals(priorRequest - "input", next - "input")
     }
 
     @Test

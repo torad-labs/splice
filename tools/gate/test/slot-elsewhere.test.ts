@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, type } from "node:os";
 import { dirname, join } from "node:path";
 import { CONSOLE_JVM, CONSOLE_BROWSER } from "../src/lib/console-assets.ts";
@@ -40,7 +40,7 @@ function worktree(runners = [matching, other], named = runners) {
     if (process.argv.includes(":app:test") && !process.argv.some((arg) => arg.startsWith("--tests=")) && !process.argv.includes("splice.Test with spaces")) process.exit(67);
     if (process.argv.includes(":app:shadowJar")) {
       if (!process.argv.includes("-Psplice.allPlatforms=" + (Bun.env.PLATFORMS ?? "true"))) process.exit(68);
-      if (!Bun.env.NO_JAR) await Bun.write(${JSON.stringify(jar)}, new Uint8Array(${JSON.stringify([...bytes])}));
+      if (!Bun.env.NO_JAR) await Bun.write(${JSON.stringify(jar)}, new Uint8Array(Bun.env.GRADLE_STATUS ? [0] : ${JSON.stringify([...bytes])}));
       console.log("build logs, not jar bytes");
     }
     process.exit(Number(Bun.env.GRADLE_STATUS ?? "0"));
@@ -76,6 +76,7 @@ function worktree(runners = [matching, other], named = runners) {
   });
   return {
     location,
+    config: join(dir, ".git", "config"),
     run: (args: string[], env?: Record<string, string | undefined>) =>
       runUnderSlot({ layout: { repoRoot: dir, buildRoot: dir }, label: "elsewhere-test", args, env: location(env).env }),
     builtHere: () => existsSync(receipt),
@@ -104,6 +105,8 @@ describe("Gradle on another machine", () => {
     const installed = worktree([matching]);
     expect(noMachineFor(installed.location({ RUNNER_STATUS: "75" }))).toBeUndefined();
     for (const status of [64, 75, 255]) expect(await installed.run(checks, { RUNNER_STATUS: String(status) })).toBe(status);
+    // A runner that only queues the job answers 0 at once. Gradle has judged nothing.
+    expect(await installed.run(checks, { RUNNER_STATUS: "0" })).toBe(75);
     expect(installed.builtHere()).toBe(false);
   });
 
@@ -192,6 +195,13 @@ describe("Gradle on another machine", () => {
     expect(keptOffThisMachine(tree.location())).toBe(true);
     expect(noMachineFor(tree.location())).toContain(`git config ${keyOf(matching)}`);
     expect(await tree.run(checks)).toBe(75);
+    expect(tree.builtHere()).toBe(false);
+  });
+
+  test("a git config that cannot be read is an error, never a reason to build here", async () => {
+    const tree = worktree();
+    appendFileSync(tree.config, "[broken\n");
+    await expect(tree.run(checks)).rejects.toThrow("git config could not read splice.gradleRunner");
     expect(tree.builtHere()).toBe(false);
   });
 
@@ -293,10 +303,14 @@ describe("Gradle on another machine", () => {
       { buildRoot: dir, label: "elsewhere-test", args: checks, env: { PATH: `${bin}:/usr/bin:/bin` } },
       { cancel: ac.signal },
     );
-    const deadline = Date.now() + 5000;
-    while (!existsSync(started) && Date.now() < deadline) await Bun.sleep(20);
-    expect(existsSync(started)).toBe(true);
-    ac.abort();
+    try {
+      const deadline = Date.now() + 5000;
+      while (!existsSync(started) && Date.now() < deadline) await Bun.sleep(20);
+      expect(existsSync(started)).toBe(true);
+    } finally {
+      ac.abort();
+      await run;
+    }
     expect(await run).toBe(143);
     expect(existsSync(killed)).toBe(true);
   });

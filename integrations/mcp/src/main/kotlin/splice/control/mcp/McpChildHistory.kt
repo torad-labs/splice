@@ -2,16 +2,10 @@
 // one contract: admit() answers whether a spawn may go ahead now, in the words the client is told when it may not.
 package splice.control.mcp
 
-import kotlin.time.Duration.Companion.milliseconds
-
 /** A child that lived shorter than this is a crash, and two in a row are a crash loop. */
 private const val CRASH_LOOP_MS = 30_000L
 
-// V4-122: MCP_-prefixed because this is the MCP hosted-server's child-restart backoff, and the
-// name BACKOFF_BASE_MS was ALSO carried by UpstreamTransport.kt for the retry curve at 200ms — one
-// name over two unrelated budgets, which the checker held as a scar because whoever greps the name
-// finds the wrong one and tunes the wrong retry. These are two different policies, so the fix is to
-// say WHICH one this is, not to make them agree.
+// why: the first wait of a hosted server's crash loop, so a broken server is not respawned in a tight loop.
 private const val MCP_BACKOFF_BASE_MS = 5_000L
 
 // why: the longest a crash loop waits, so a flapping server is retried once a minute rather than never.
@@ -46,7 +40,7 @@ internal class McpChildHistory(private val clock: HostClock, private val name: S
         val shift = (loop - 2).coerceIn(0, BACKOFF_MAX_SHIFT)
         val wait = if (loop > 1) minOf(MCP_BACKOFF_BASE_MS shl shift, MCP_BACKOFF_MAX_MS) - sinceExit else 0L
         if (wait > 0L) {
-            val seconds = wait.milliseconds.inWholeSeconds + 1
+            val seconds = Math.ceilDiv(wait, 1_000L)
             val message = "hosted MCP server '$name' keeps crashing ($loop times); next restart in $seconds s"
             return McpResult.Refused(message)
         }

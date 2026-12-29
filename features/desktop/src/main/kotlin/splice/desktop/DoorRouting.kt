@@ -26,7 +26,13 @@ internal data class DoorRoute(
     public val provider: DoorProvider,
     public val upstream: String,
     public val canonicalId: String? = null,
-)
+) {
+    /** The model the turn's client is told it runs, as its body asks for the provider's own id: the canonical door
+     *  id, with the `[1m]` hint [ask] named it by, which ClientWindowWitness reads and transcript replies drop. */
+    fun askedModel(ask: DoorAsk): String = canonicalId?.let { canonical ->
+        if (ModelTierSuffix.isOneMillion(ask.model)) "$canonical[1m]" else canonical
+    } ?: ask.model
+}
 
 internal class DoorRouting {
     private val tiers = AnthropicTiers()

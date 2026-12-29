@@ -120,7 +120,7 @@ class PlaygroundProviderAnswerTest {
             UpstreamPlaygroundProbe(first.second, client).run(playgroundHead("claudex"), "synthetic prompt", null)
         }
         first.first.head.stop()
-        val replacement = login("replacement").toMutableMap()
+        val replacement = heads.login("replacement").toMutableMap()
         val tokens = replacement.getValue("tokens").jsonObject.toMutableMap()
         tokens["access_token"] = kotlinx.serialization.json.JsonPrimitive(
             tokens.getValue("access_token").jsonPrimitive.content + "-replacement",
@@ -259,8 +259,8 @@ class PlaygroundProviderAnswerTest {
     @Test
     fun `a pooled send holds only its captured login and the head is limited only when both are held`() = runTest {
         val primary = root.resolve("absent-auth.json")
-        SecureFile.writeAtomic0600(primary, login("primary").toString())
-        OAuthAccountFiles().writeLabeled(AuthKind.ChatgptOAuth, primary, "backup", login("backup"))
+        SecureFile.writeAtomic0600(primary, heads.login("primary").toString())
+        OAuthAccountFiles().writeLabeled(AuthKind.ChatgptOAuth, primary, "backup", heads.login("backup"))
         val fixture = fixture(backgroundScope)
         val engine = MockEngine {
             respond(
@@ -275,10 +275,9 @@ class PlaygroundProviderAnswerTest {
             assertEquals(0L, fixture.first.head.providerResetForMs(), "the backup is not the refused credential")
             val second = PlaygroundFixture.reply(probe.run(playgroundHead("claudex"), "synthetic prompt", null))
             assertEquals("backup", second.request.jsonObject["account"]!!.jsonPrimitive.content)
-            assertTrue(
-                fixture.first.head.providerResetForMs() in 1L..3_600_000L,
-                "both actual logins reported their reset",
-            )
+            // The hour the provider named, rounded up to the whole second the pool states a return in.
+            val resetForMs = fixture.first.head.providerResetForMs()
+            assertTrue(resetForMs in 1L..3_600_999L, "both actual logins reported their reset: $resetForMs ms")
         }
         fixture.first.head.stop()
     }
@@ -337,8 +336,6 @@ class PlaygroundProviderAnswerTest {
     }
 
     private val heads get() = PlaygroundHeadFixture(root)
-
-    private fun login(account: String) = heads.login(account)
 
     private fun fixture(
         scope: CoroutineScope,

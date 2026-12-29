@@ -75,9 +75,9 @@ public class WsAttemptTiming(private val perf: TurnPerf, private val recordLegac
 
     /** Every decoded text callback, even when the JSON event remains incomplete. */
     public fun firstFragment() {
-        val at = perf.arrivalElapsedMs()
+        val enteredAt = perf.elapsedMs()
+        val at = perf.fromArrival(enteredAt)
         synchronized(lock) {
-            val enteredAt = perf.elapsedMs()
             if (recordLegacy) {
                 requestedAt?.let {
                     perf.intervals.record(

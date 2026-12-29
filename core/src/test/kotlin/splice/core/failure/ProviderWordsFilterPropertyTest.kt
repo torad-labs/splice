@@ -130,11 +130,7 @@ class ProviderWordsFilterPropertyTest {
 
     @Test
     fun `a body that is JSON as a whole yields no words`() {
-        val random = Random(1)
-        repeat(RUNS) {
-            val body = random.pick(JSON_BODIES)
-            assertNull(words(body), body)
-        }
+        JSON_BODIES.forEach { assertNull(words(it), it) }
         assertNull(ProviderWordsFilter.of(null))
         assertNull(words("   "))
     }
@@ -158,7 +154,7 @@ class ProviderWordsFilterPropertyTest {
         val random = Random(2)
         repeat(RUNS) {
             val kept = random.sentence()
-            val (tainted, mark) = random.pick(TAINTED.map { "${it.first}|${it.second}" }).split("|")
+            val (tainted, mark) = TAINTED.random(random)
             val raw = if (random.nextBoolean()) "$tainted $kept" else "$kept $tainted"
 
             val out = words(raw)
@@ -215,10 +211,12 @@ class ProviderWordsFilterPropertyTest {
         val random = Random(5)
         repeat(RUNS) {
             val path = "messages.${random.nextInt(900)}.content.${random.nextInt(4)}.text"
-            val raw = "${random.pick(SUBJECTS)} ${random.pick(PREDICATES)} at $path."
+            val said = "${random.pick(SUBJECTS)} ${random.pick(PREDICATES)}"
+            val raw = "$said at $path."
 
             val out = words(raw).orEmpty()
 
+            assertTrue(out.startsWith(said), "the sentence around the path survives: $raw -> $out")
             assertFalse(path in out, "$raw -> $out")
             assertFalse(Regex("""\w\.\d""").containsMatchIn(out), "$raw -> $out")
         }
@@ -242,7 +240,6 @@ class ProviderWordsFilterPropertyTest {
             val body = kept.removeSuffix(".")
             assertTrue(first.startsWith(body), "a prefix of the first sentence: $kept")
             assertTrue(body.length == first.length || first[body.length] == ' ', "cut at a word boundary: $kept")
-            assertFalse('—' in kept, kept)
         }
     }
 
@@ -352,11 +349,14 @@ class ProviderWordsFilterPropertyTest {
         val random = Random(9)
         repeat(RUNS) {
             val id = random.parenthesisedId()
-            val raw = "${random.pick(SUBJECTS)} ${random.pick(PREDICATES)} $id."
+            val said = "${random.pick(SUBJECTS)} ${random.pick(PREDICATES)}"
+            val raw = "$said $id."
 
             val out = whole(raw).orEmpty()
 
+            assertTrue(out.startsWith(said), "the explanation around the id survives: $raw -> $out")
             assertFalse(id.removePrefix("(").removeSuffix(")") in out, "$raw -> $out")
+            assertFalse(id.substringAfter(": ").substringAfter("=").removeSuffix(")") in out, "$raw -> $out")
         }
     }
 

@@ -132,9 +132,9 @@ public interface AnthropicFrames : ReplyFrames {
         )
     }
 
-    /** The block closed and the message ended with [stopReason]. */
-    public fun anthropicEnd(stopReason: String = "end_turn") {
-        event("""{"type":"content_block_stop","index":0}""", "content_block_stop")
+    /** The block at [index] closed and the message ended with [stopReason]. */
+    public fun anthropicEnd(stopReason: String = "end_turn", index: Int = 0) {
+        event("""{"type":"content_block_stop","index":$index}""", "content_block_stop")
         event(
             """{"type":"message_delta","delta":{"stop_reason":"$stopReason","stop_sequence":null},""" +
                 """"usage":{"output_tokens":5}}""",

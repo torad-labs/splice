@@ -15,6 +15,7 @@ class McpChildLinesTest {
         val answers = listOf(
             """{"jsonrpc":"2.0","id":7,"result":{"text":"$large","id":9}}""",
             """{"id": 7, "result": {"text": "$large"}, "jsonrpc": "2.0"}""",
+            """{"id":7,"jsonrpc":"2.0","result":{"text":"$large","id":9}}""",
             """{"jsonrpc":"2.0","result":{"id":9,"text":"$large"},"id":7}""",
             """{"result":{"id":9,"text":"$large"},"jsonrpc":"2.0","id":7}""",
             """{"error":{"code":1,"message":"$large"},"id":7,"jsonrpc":"2.0"}""",
@@ -34,13 +35,16 @@ class McpChildLinesTest {
 
     @Test
     fun `the lines around one over the limit are read whole`() {
-        val lines = McpChildLines("first\r\n$large\nlast".reader(), LIMIT)
+        // forty characters of three bytes each: the limit is of bytes, as the hub's holder counts them
+        val wide = "\u20ac".repeat(40)
+        val lines = McpChildLines("first\r\n$large\n$wide\nlast".byteInputStream(), LIMIT)
         assertEquals(McpChildFrame.Line("first"), lines.next())
+        assertTrue(lines.next() is McpChildFrame.Oversized)
         assertTrue(lines.next() is McpChildFrame.Oversized)
         assertEquals(McpChildFrame.Line("last"), lines.next())
         assertNull(lines.next())
     }
 
     private fun oversized(line: String): McpChildFrame.Oversized =
-        McpChildLines("$line\n".reader(), LIMIT).next() as McpChildFrame.Oversized
+        McpChildLines("$line\n".byteInputStream(), LIMIT).next() as McpChildFrame.Oversized
 }

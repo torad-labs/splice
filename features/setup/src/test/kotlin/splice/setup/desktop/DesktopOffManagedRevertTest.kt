@@ -2,7 +2,6 @@
 // never blocks `desktop off` when sudo is unavailable or non-interactive.
 package splice.setup.desktop
 
-import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -24,10 +23,7 @@ import splice.setup.DaemonUp
 import splice.setup.TestHost
 import splice.setup.wizard.SetupAgyCheck
 import splice.setup.wizard.SetupManagedPolicy
-import splice.storage.config.MgmtKey
-import splice.storage.config.StatePaths
 import splice.terminal.ChoicePrompt
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -159,24 +155,8 @@ class DesktopOffManagedRevertTest(@param:TempDir private val home: Path) {
     )
 
     private suspend fun withMockOffServer(block: suspend (EnvReader) -> Unit) {
-        val body = """{"said":"Desktop is off: splice's configuration was taken out of Claude Desktop."}"""
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/api/desktop/off") { ex ->
-            val bytes = body.toByteArray()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(200, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
-        }
-        server.start()
-        try {
-            val portEnv = EnvReader { key ->
-                if (key == "SPLICE_CONTROL_PORT") server.address.port.toString() else env(key)
-            }
-            MgmtKey(StatePaths(baseOverride = state, envReader = portEnv)).get()
-            block(portEnv)
-        } finally {
-            server.stop(0)
-        }
+        val reply = """{"said":"Desktop is off: splice's configuration was taken out of Claude Desktop."}"""
+        DesktopControlServer(state, env).answering("/api/desktop/off", reply, block)
     }
 
     private fun inHome(block: suspend () -> Unit) = UserHome.within(home) { runTest { block() } }

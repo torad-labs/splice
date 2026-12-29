@@ -1,66 +1,27 @@
-// NEW (V4-97): the daemon's TEARDOWN ORDER, pinned at the four call sites that write it.
+// NEW (V4-97): the daemon's TEARDOWN ORDER, pinned at the call sites that write it.
 //
 // WHAT THE SIBLING TESTS DO NOT COVER. DaemonStopBudgetTest pins the stop ladder's NUMBERS — each
 // budget inside the next — and HeadServerStopDrainTest proves one head drains a held turn instead
-// of tearing its socket. Neither says anything about the ORDER of the phases around that drain, and
-// the 2026-09-17 architecture audit found four places where the order is wrong while every budget
-// is right:
+// of tearing its socket. Neither says anything about the ORDER of the phases around that drain:
 //
-//   (a) Daemon.stop() cancels the provider probe scope BEFORE the 45s head drain, so a SingleFlight
-//       token refresh started by a live turn during the drain is cancelled by a job the turn does
-//       not own — a FOREIGN CancellationException surfacing inside a turn that is still streaming.
-//   (b) HeadServer.stopLocked drains in-flight turns (detached compactions included) BEFORE
-//       driver.stopDetached(): a detached compaction OUTLIVES its client and its handed-off slot
-//       travels with the drive, so the drain budget belongs to that feature — a detached compaction
-//       that finishes inside the budget releases its slot and keeps its recording for the retry, and
-//       stopDetached then ends only what is STILL running once the budget is spent. An earlier audit
-//       premise (that one detached compaction BURNS the whole 45s budget) was wrong and is corrected
-//       here: this arm previously asserted the opposite order.
-//   (c) the daemon run's teardown (DaemonRun.kt) DISCARDS AsyncFileIo.drain()'s Boolean. A false there means the
-//       file lane
-//       did not flush inside its timeout, i.e. daemon.log / usage / economics writes were lost on
-//       the way out, and it is the one place a loss is still reportable before halt.
-//   (d) TurnStreamer's `detachedScope.isActive` guard could never be false: stopDetached() calls
-//       cancelChildren(), which never cancels the scope, and nothing else cancels it. The dead guard
-//       and its header claim were removed — the detached scope OUTLIVES a head restart by design, so
-//       every compaction records and the guard had no branch to guard.
+//   (a) Daemon.stop() cancels the provider probe scope only AFTER the head drain: a token refresh a live
+//       turn started during the drain runs in that scope, and would be cancelled under the turn.
+//   (b) A head's stop goes from HeadServer to HeadLifecycle to TurnService.settle, which drains in-flight
+//       turns, detached compactions included, BEFORE driver.stopDetached() ends what still runs.
+//   (c) DaemonRun's teardown uses the Boolean of AsyncFileIo.drain() and drains before it releases the
+//       daemon lock: false means log and usage writes were lost, and this is the last place to say so.
+//   (d) TurnStreamer guards nothing on `detachedScope.isActive` while nothing cancels that scope.
 //
-// WHY THIS WALL READS THE SOURCE instead of observing teardown through fakes, which is what the row
-// asked for. Recorded as a premise correction in the V4-97 ledger note, in short:
-//   - The order in (a) is owned by Daemon.stop(), whose collaborators are PRIVATE fields built
-//     inline (`private val controlPlane`, `private val headShutdown`, `private val heads`). A :app
-//     test can inject a Topology, a StatePaths, a LogSink, a ShutdownDaemon and a
-//     TokenUrlRefreshCall — and none of those reaches the probe scope or the head-stop phase. There
-//     is no seam to observe the order through, and adding one means editing Daemon.kt, which is the
-//     fix row's file, not this row's.
-//   - (b) and (d) live INSIDE :daemon-head: stopLocked is private, and TurnDriver and TurnStreamer are
-//     `internal class` in :daemon-head, so no test in this module can name them. Their behavioural
-//     twins belong beside HeadServerStopDrainTest; the ledger note names the exact assertions.
-//   - (c) is a DISCARDED RETURN VALUE. There is no runtime state to observe: forcing drain() to
-//     return false means overflowing AsyncFileIo's process-wide 2048-task lane, which would poison
-//     every other test in the JVM.
-// So the observation is of the real artefact — the production files on disk, exactly as
-// ExampleConfigTest reads the committed example TOML — rather than of a fake that mirrors the
-// policy. The four sources are compile inputs of this module's test runtime classpath, so editing
-// any of them re-runs this test; only a non-compiled input (the example TOML) needs the explicit
-// `inputs.file` declaration in build.gradle.kts.
+// WHY THIS WALL READS THE SOURCE: the collaborators in (a) are private fields Daemon builds inline, those
+// in (b) and (d) are internal to their module, and (c) is a return value with no state to observe.
 //
-// THE READER IS ITSELF RED-GREEN PROVEN. A source-reading assertion that stopped finding its anchor
-// would pass forever, which is the §24 failure this whole campaign is about. So every anchor is
-// REQUIRED to be present (an absent anchor fails by name, it does not skip), and the last test
-// applies the same two predicates to synthetic compliant and violating strings — the proof that a
-// green here means the order is right and not that the reader went blind.
-//
-// NO WALL CLOCK: there is nothing to wait for. Every assertion is a comparison of two positions in
-// a string.
+// Every anchor has to be present exactly once: an absent or repeated one fails by name, it does not skip.
 package splice.quality
 
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.Paths
+import java.io.File
 
 private const val DAEMON_REL = "app/src/main/kotlin/splice/app/Daemon.kt"
 private const val HEAD_SERVER_REL = "features/turns/src/main/kotlin/splice/head/HeadServer.kt"
@@ -73,25 +34,15 @@ private const val TURN_STREAMER_REL = "features/turns/src/main/kotlin/splice/hea
 
 class DaemonStopOrderTest {
 
-    /** The repo root, found by the file this wall is about — walking up from the module dir the way
-     *  ExampleConfigTest does. Failing to find it is a failure, never a skip. */
-    private fun repoRoot(): Path {
-        var dir: Path? = Paths.get("").toAbsolutePath()
-        repeat(5) {
-            val here = dir ?: return@repeat
-            if (Files.exists(here.resolve(DAEMON_REL))) return here
-            dir = here.parent
-        }
-        error("$DAEMON_REL not found walking up from ${Paths.get("").toAbsolutePath()}")
-    }
+    private val map = ProjectMap.fromSystemProperties()
 
-    /** One production file with its COMMENTS REMOVED. A law about what the code does must not be
-     *  satisfiable — or broken — by prose: every anchor below names a call, and a KDoc line that
-     *  mentions the call by name would otherwise count as the call itself. */
+    /** One production file with its COMMENTS AND STRINGS BLANKED. A law about what the code does must not
+     *  be satisfiable — or broken — by words: every anchor below names a call, and a KDoc line or a message
+     *  that mentions the call by name would otherwise count as the call itself. */
     private fun code(rel: String): String {
-        val path = repoRoot().resolve(rel)
-        assertTrue(Files.exists(path), "$rel is missing — this wall's subject is absent, which cannot pass")
-        return stripComments(Files.readString(declaredRead(path.toFile()).toPath()))
+        val file = File(map.root, rel)
+        assertTrue(file.exists(), "$rel is missing — this wall's subject is absent, which cannot pass")
+        return KotlinText.blankCommentsAndStrings(declaredRead(file).readText())
     }
 
     @Test
@@ -135,9 +86,8 @@ class DaemonStopOrderTest {
     fun `the teardown does not discard whether the file lane actually flushed`() {
         val source = code(DAEMON_RUN_REL)
         val statement = requireOnce(source, "AsyncFileIo.drain()", DAEMON_RUN_REL)
-        val line = source.lineContaining(statement)
         assertFalse(
-            line.trim() == "AsyncFileIo.drain()",
+            discards(source, statement, "AsyncFileIo.drain()"),
             "$DAEMON_RUN_REL: AsyncFileIo.drain()'s Boolean is DISCARDED — the call stands alone as a " +
                 "statement. A false means the file lane did not flush inside its timeout, so " +
                 "daemon.log, usage and economics writes were lost on the way out, and this is the last " +
@@ -194,12 +144,31 @@ class DaemonStopOrderTest {
             "an anchor matching twice must FAIL: 'the first occurrence' is not an order law, and a " +
                 "duplicated call site means the wall is pinning the wrong one",
         )
-        // Comments must not satisfy an anchor, or the fix could be a rewritten KDoc.
-        assertFalse(
-            stripComments("// controlPlane.cancelProbes()\n/* headShutdown.stopHeads( */\n")
-                .contains("cancelProbes"),
-            "an anchor named only in a comment must not count as the call",
-        )
+        // Words must not satisfy an anchor, or the fix could be a rewritten KDoc or a log line.
+        for (words in listOf("// a()\n", "/* a() */\n", "log(\"a()\")\n")) {
+            assertFalse(
+                runCatching { requireOnce(KotlinText.blankCommentsAndStrings(words), "a()", "synthetic") }.isSuccess,
+                "an anchor named only in words must not count as the call: $words",
+            )
+        }
+        for (dropped in listOf("a()\nb()", "a(); b()", "run { a() }", "val _ = a()\nb()")) {
+            assertTrue(discards(dropped, dropped.indexOf("a()"), "a()"), "the result is dropped: $dropped")
+        }
+        for (used in listOf("if (!a()) b()", "val ok = a()\nb()", "val ok =\n    a()\nb()", "a()\n    .also(::b)")) {
+            assertFalse(discards(used, used.indexOf("a()"), "a()"), "the result is used: $used")
+        }
+    }
+
+    /** Whether the result of [call], written at [at] in [source], is dropped: the call is a whole statement, or is
+     *  given to `val _`. A line that ends in an operator, an opening parenthesis or a comma goes on to the call. */
+    private fun discards(source: String, at: Int, call: String): Boolean {
+        val before = source.substring(0, at)
+        val statement = before.substring(before.indexOfLast { it in "\n;{}" } + 1).trim()
+        val goesOn = statement.isEmpty() && before.trimEnd().lastOrNull()?.let { it in "=(,&|!?:+." } == true
+        val named = statement.isNotEmpty() && !Regex("val\\s+_\\s*=").matches(statement)
+        val after = source.substring(at + call.length)
+        val ends = Regex("[ \\t]*(?:[;}]|\\n(?!\\s*\\??\\.)|$)").matchesAt(after, 0)
+        return !goesOn && !named && ends
     }
 }
 
@@ -222,27 +191,3 @@ private fun requireOnce(source: String, anchor: String, where: String): Int {
 
 private fun precedes(source: String, first: String, second: String): Boolean =
     requireOnce(source, first, "predicate-proof") < requireOnce(source, second, "predicate-proof")
-
-private fun String.lineContaining(offset: Int): String {
-    val start = lastIndexOf('\n', offset).let { if (it < 0) 0 else it + 1 }
-    val end = indexOf('\n', offset).let { if (it < 0) length else it }
-    return substring(start, end)
-}
-
-private val BLOCK_COMMENT = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
-private val LINE_COMMENT = Regex("""//[^\n]*""")
-
-/** Comment removal in two regexes, block-first. Each comment becomes an equal run of spaces,
- *  newlines kept, so every offset above still names the same position in the original file.
- *
- *  Sufficient here because the four observed files carry none of the constructs that would mis-strip
- *  under two regexes (a comment marker inside a string literal, a block marker inside a line comment,
- *  or a raw string). A strip that lost or kept an anchor fails [requireOnce] by name, so the reader
- *  stays honest without a character-state lexer. */
-private fun stripComments(source: String): String {
-    val withoutBlocks = BLOCK_COMMENT.replace(source) { blanked(it.value) }
-    return LINE_COMMENT.replace(withoutBlocks) { blanked(it.value) }
-}
-
-private fun blanked(comment: String): String =
-    String(CharArray(comment.length) { if (comment[it] == '\n') '\n' else ' ' })

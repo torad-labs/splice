@@ -132,7 +132,12 @@ class CodeModeSupersededCellTest : CodeModeBridgeTestSupport() {
         try {
             assertTrue(registry.add(incoming))
             assertTrue(closed.isEmpty(), "completed records never justify closing another record's busy engine")
-            assertFalse(cell.closed)
+            if (borrowed) {
+                assertFalse(cell.closed)
+            } else {
+                val kept = registry.recordsFor(busy.key).single { it.id == busy.id }
+                assertEquals(CodeModePhase.STARTING, kept.phase, "the starting record keeps its place and its engine")
+            }
         } finally {
             if (borrowed) registry.retainedCells.release(busy)
             registry.onHeadStop()

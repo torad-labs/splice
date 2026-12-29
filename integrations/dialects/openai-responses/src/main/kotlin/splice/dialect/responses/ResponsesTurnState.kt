@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.ToolSearchCall
 import splice.core.turn.UsageField
+import splice.core.turn.UsageMeasure
 import splice.core.util.JsonScalars
 import splice.dialect.responses.reasoning.ResponsesNativePrefix
 import splice.dialect.responses.stream.BlockState
@@ -118,6 +119,7 @@ internal class ResponsesTurnState {
     var cachedTokens = 0L
     var reasoningTokens = 0L
     val reportedUsage = mutableSetOf<UsageField>()
+    val measuredUsage = mutableSetOf<UsageMeasure>()
 
     // splice-reasoning envelopes of this round's encrypted reasoning items: fold replay on a Success, and the
     // re-anchor salvage a cut round's partial carries. Collected when ctx.reasoningCapture.collectEnvelopes, which
@@ -178,6 +180,7 @@ internal class ResponsesTurnState {
         if (text.isEmpty()) return
         if (!isDelta && text.isBlank()) return
         if (!isDelta && refusalBuf.isNotBlank()) return
-        if (refusalBuf.length < BufferCapacity.MAX_BUFFERED_CHARS) refusalBuf.append(text)
+        val room = BufferCapacity.MAX_BUFFERED_CHARS - refusalBuf.length
+        refusalBuf.append(text, 0, minOf(text.length, room))
     }
 }

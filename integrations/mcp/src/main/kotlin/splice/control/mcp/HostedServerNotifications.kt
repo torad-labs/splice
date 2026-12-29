@@ -3,6 +3,7 @@ package splice.control.mcp
 import kotlinx.serialization.json.JsonObject
 import splice.core.mcp.McpServerSpec
 import splice.core.mcp.McpSharing
+import splice.core.util.LogSafe
 import splice.core.util.LogSink
 
 internal fun interface HostedServerNames {
@@ -43,7 +44,7 @@ internal class HostedServerNotifications(
 
     override fun onRootsAsked() {
         sharing.rootsAsked(spec)
-        log("[mcp-host] ${spec.name}: asks its client for roots, so each later session starts its own\n")
+        log("[mcp-host] ${LogSafe.str(spec.name)}: asks its client for roots, so each later session starts its own\n")
     }
 
     private fun publish(child: Process, notification: HostedServerNames) {

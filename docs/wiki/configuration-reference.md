@@ -250,7 +250,7 @@ Local model discovery is off unless explicitly enabled. Set `discovery.local = t
 | `description` | string | `""` | Display description; blank falls back. |
 | `context_window` | integer, tokens | required | The row's window, used for compaction sizing. Live. |
 | `rates` | table | unset | The row's price card, below. |
-| `client_model` | string | unset | The Claude model identity the client sees for this row; the wire ID stays `id`. |
+| `client_model` | string | unset | Read so an older file still loads; Claude Code shows and uses the row's own name. Must start with `claude-`, one row per name. |
 | `compaction_reserve_tokens` | integer | unset | Overrides the calibrated compaction reserve; nonnegative. |
 | `max_output_tokens` | integer | unset | Positive cap on output tokens requested upstream; otherwise the client's requested limit. |
 

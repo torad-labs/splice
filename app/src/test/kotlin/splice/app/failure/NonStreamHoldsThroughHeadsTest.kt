@@ -127,6 +127,8 @@ class NonStreamHoldsThroughHeadsTest {
                 withTimeout(10_000) { while (head.log.none { "client left mid-turn" in it }) delay(5) }
             }
             time.advanceBy(10.seconds)
+            // The turn left behind sends at the reset by itself: were it dead, only the request asked again would.
+            withContext(Dispatchers.Default) { withTimeout(10_000) { provider.awaitRequests(2) } }
             val again = head.client.send(request)
 
             assertEquals(200, again.status, again.describe())

@@ -46,7 +46,6 @@ public class CodexCodeModeBridge(
         val toolResults: List<CodeModeResult> = emptyList(),
         /** How the results' images and legacy markers render (V4-179). */
         val rendering: CodeModeResultRendering = CodeModeResultRendering(),
-        /** V4-388: each client tool's description, for the cell's `ALL_TOOLS`. */
         /** Raw, current-execution schemas and metadata, including the enabled ranked discovery function. */
         val catalog: CodeModeTurnCatalog = CodeModeTurnCatalog(),
     ) {

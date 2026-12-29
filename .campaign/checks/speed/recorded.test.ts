@@ -3,6 +3,7 @@
 // speed whose price splice doesn't know is not valued at the standard price.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { CodexBackend, FAST, FAST_ONLY, ULTRAFAST, gptEnv, gptHead } from "./lib/codex.ts";
 import { ask, launch, prompt, type Launched } from "./lib/session.ts";
@@ -28,12 +29,15 @@ beforeAll(async () => {
     { slug: "gpt-6-astra", tiers: [FAST, ULTRAFAST] },
     { slug: "gpt-6.1-terra", tiers: [FAST_ONLY] },
   ]);
-  const logins = `/tmp/claude-1000/speed-recorded-${process.pid}`;
-  const toml =
+  s = await Splice.create("", gptEnv(backend.url));
+  // in the home, which goes when the check ends
+  const logins = join(s.home, "logins");
+  s.writeConfig(
     gptHead({ key: "astra", command: "claude-astra", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins, rates: ASTRA_RATES }) +
     // Terra's card here names no Fast price.
-    gptHead({ key: "terra", command: "claude-terra", port: await freePort(), backend: backend.url, model: "gpt-6.1-terra", dir: logins, rates: "input = 1.0, cache_read = 0.1, output = 5.0" });
-  s = await Splice.boot(toml, gptEnv(backend.url));
+    gptHead({ key: "terra", command: "claude-terra", port: await freePort(), backend: backend.url, model: "gpt-6.1-terra", dir: logins, rates: "input = 1.0, cache_read = 0.1, output = 5.0" }),
+  );
+  await s.start();
   astra = await launch(s, "claude-astra");
   terra = await launch(s, "claude-terra");
 }, 300_000);

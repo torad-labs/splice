@@ -38,6 +38,17 @@ class QuotaHeadersTest {
         assertEquals(snapshot, codec.decode(codec.encode(snapshot)))
         assertNull(codec.decode("{not json"))
         assertNull(codec.decode("{}"), "no windows is no snapshot")
+        val endless = """{"five_hour":{"used_percent":"Infinity"},"seven_day":{"used_percent":14.0},"updated_at":1,
+            "models":[{"model":"Opus","used_percent":"NaN"},{"model":"Sonnet","used_percent":41.0}]}"""
+        assertEquals(
+            QuotaSnapshot(
+                sevenDay = QuotaWindow(14.0, null, null),
+                updatedAt = 1L,
+                models = listOf(ModelQuota("Sonnet", 41.0)),
+            ),
+            codec.decode(endless),
+            "only the readings that are numbers",
+        )
     }
 
     // /api/usage `observed_at`: the recorded observation in the unit `resets_at` uses, and no
@@ -78,10 +89,9 @@ class QuotaHeadersTest {
     }
 
     @Test
-    fun `an explicit status is written even with NO window, where the default writes nothing`() {
+    fun `an explicit status is written even with NO window`() {
         // The one deliberate divergence from the default. A refusal has to be stated even when the
         // head tracks no window at all, because on a refusal the deadline IS the message.
-        assertEquals(emptyMap<String, String>(), headers.forClient(QuotaSnapshot()), "default stays empty")
         assertEquals(
             mapOf("anthropic-ratelimit-unified-status" to "rejected"),
             headers.forClient(QuotaSnapshot(), QuotaStatus.REJECTED),

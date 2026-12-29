@@ -19,9 +19,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-// why: proof (f) ran on this version; older ones predate the hub and keep their plugins' own copies.
-private const val FIRST_CHECKED = "2.1.296"
-
 /** Checks every installed version [verdicts] has no entry for, with [check], on [dispatcher] inside [scope]. */
 public class PluginFlagChecks(
     private val verdicts: PluginFlagVerdicts,
@@ -31,7 +28,9 @@ public class PluginFlagChecks(
     private val check: PluginFlagCheck = PluginFlagCheck(),
 ) {
     private val parser = ClientVersionParser()
-    private val floor = checkNotNull(parser.parse(FIRST_CHECKED))
+
+    // Versions older than the proven one predate the hub and keep their plugins' own copies.
+    private val floor = checkNotNull(parser.parse(PLUGIN_FLAG_PROVEN_VERSION))
     private val sweeping = Mutex()
 
     /** Starts a pass over every unchecked installed version and returns at once. Passes run one after another, and
@@ -67,7 +66,7 @@ public class PluginFlagChecks(
         }
     }
 
-    /** Installed versions from [FIRST_CHECKED] up with no verdict, newest first. */
+    /** Installed versions from [PLUGIN_FLAG_PROVEN_VERSION] up with no verdict, newest first. */
     private fun unchecked(): List<String> {
         val recorded = verdicts.all().keys
         return installed()

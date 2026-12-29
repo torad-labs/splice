@@ -42,16 +42,16 @@ public class CodeModeNamespacePrefixes(selectors: Selectors = Selectors(), regis
     }
 
     public fun codeMode(tools: List<CodeModeManual.NestedTool>): List<CodeModeManual.NestedTool> = tools.map { tool ->
-        val prefix = prefixes[namespace(tool)] ?: return@map tool
+        val prefix = prefixes[tool.namespace] ?: return@map tool
         tool.copy(description = prepend(prefix, tool.description))
     }
 
     /** Plain and explicit members of one namespace share its header, so its description is read across all of them. */
     public fun prompt(tools: List<CodeModeManual.NestedTool>): List<CodeModeManual.NestedTool> {
         val descriptions = tools.filter { !CodeModeText.isBlank(it.metadata.namespaceDescription.orEmpty()) }
-            .groupBy(::namespace) { it.metadata.namespaceDescription.orEmpty() }
+            .groupBy({ it.namespace }) { it.metadata.namespaceDescription.orEmpty() }
         return tools.map { tool ->
-            val namespace = namespace(tool)
+            val namespace = tool.namespace
             val prefix = prefixes[namespace] ?: headers[namespace] ?: return@map tool
             tool.copy(
                 metadata = tool.metadata.copy(
@@ -67,9 +67,6 @@ public class CodeModeNamespacePrefixes(selectors: Selectors = Selectors(), regis
             "Conflicting indirect description prefixes for namespace `$namespace`: `${prior?.second}` and `$source`"
         }
     }
-
-    private fun namespace(tool: CodeModeManual.NestedTool): String =
-        tool.metadata.namespace?.takeIf { it.isNotEmpty() } ?: CodeModeManual.DEFAULT_FUNCTION_NAMESPACE
 
     private fun prepend(prefix: String, description: String): String =
         if (description.isEmpty()) prefix else "$prefix\n\n$description"

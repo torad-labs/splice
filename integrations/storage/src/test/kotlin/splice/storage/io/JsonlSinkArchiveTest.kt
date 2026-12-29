@@ -35,8 +35,6 @@ class JsonlSinkArchiveTest {
     @Test
     fun `a real archive receives the rolled generation's bytes before JsonlSink overwrites it`(@TempDir tmp: Path) {
         val file = tmp.resolve("perf.jsonl")
-        val archiveDir = tmp.resolve("archive")
-        Files.createDirectories(archiveDir)
         val seen = mutableListOf<String>()
         val archive = RotationArchive { rolled -> seen += Files.readString(rolled) }
 

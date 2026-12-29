@@ -61,7 +61,6 @@ public abstract class ResponsesProvider(
 
     final override val upstreamUrl: String = "${tuning.locations.baseUrl}/responses"
 
-    // Collaborator wiring lives in ResponsesParts.kt (concentration, 2026-08-19).
     private val parts = ResponsesParts(tuning, reasoning, quirks, fold, log, toolNames, replies)
     private val locations = tuning.locations
     private val liteShape = ResponsesLiteShape(quirks)

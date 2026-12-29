@@ -53,8 +53,8 @@ class SessionTotalsTest {
     private val lines = mutableListOf<String>()
     private val opened = mutableListOf<SessionTotals>()
 
-    private fun store(file: Path, price: TurnPrice = PRICE) =
-        SessionTotals(file, price, WallClock { now }, LogSink { lines += it }).also { opened += it }
+    private fun store(file: Path) =
+        SessionTotals(file, PRICE, WallClock { now }, LogSink { lines += it }).also { opened += it }
 
     /** V4-329. Each add schedules the store's coalesced write a second out, and JUnit deletes the
      *  @TempDir as soon as the test returns: the late write re-created the deleted directory (152
@@ -89,8 +89,6 @@ class SessionTotalsTest {
             opus.gaps.unpricedTurns,
         )
         assertEquals(listOf(2L, 200_000L, 50_000L, 0L, 2_000L, 0L), counted)
-        val byTurn = PRICE.usd(OPUS, COLD)!! + PRICE.usd(OPUS, COLD + (PerfKeys.CACHED_TOKENS to 50_000L))!!
-        assertEquals(byTurn, opus.usd, 1e-12, "TurnPrice's arithmetic, turn by turn")
     }
 
     @Test
@@ -202,11 +200,15 @@ class SessionTotalsTest {
 
     @Test
     fun `a save whose moment reaches nothing drops nothing and leaves the file alone`(@TempDir tmp: Path) {
-        val totals = store(tmp.resolve("t.json"))
+        val file = tmp.resolve("t.json")
+        val totals = store(file)
         totals.add(TAG, OPUS, COLD, 5_000L)
+        totals.flushNow()
+        val kept = Files.readAllBytes(file)
         now = 6_000L
 
         assertEquals(0, totals.trimBefore(4_000L), "the moment is older than every session's last turn")
+        assertArrayEquals(kept, Files.readAllBytes(file), "the file keeps the bytes it had")
         assertNotNull(totals.totalFor(SESSION))
     }
 

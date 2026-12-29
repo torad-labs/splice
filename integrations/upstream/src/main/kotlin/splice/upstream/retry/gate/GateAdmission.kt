@@ -3,7 +3,8 @@ package splice.upstream.retry.gate
 import kotlinx.coroutines.CancellableContinuation
 import splice.upstream.retry.InflightGate
 
-/** One queued request is a reference identity, including its exact cancellation and borrowed-permit ownership. */
+/** One queued request is a reference identity, including its exact cancellation and borrowed-permit ownership: two
+ *  waiters are never equal, whatever they hold, so this is never a data class. */
 internal class GateWaiter(
     var resumed: Boolean = false,
     var continuation: CancellableContinuation<Boolean>? = null,
@@ -11,10 +12,6 @@ internal class GateWaiter(
     val session: String? = null,
     var borrowed: InflightGate.Slot? = null,
 ) {
-    override fun equals(other: Any?): Boolean = this === other
-
-    override fun hashCode(): Int = System.identityHashCode(this)
-
     fun turn(admitted: Boolean, immediate: Boolean, now: Long): GateAdmission = when {
         !admitted -> GateAdmission.Refused
         borrowed != null -> GateAdmission.Borrowed(checkNotNull(borrowed))

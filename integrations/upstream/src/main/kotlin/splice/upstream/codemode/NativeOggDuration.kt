@@ -31,13 +31,16 @@ private const val OGG_OPUS_HEADER_BYTES: Int = 19
 // why: Opus Ogg granule positions always use a 48 kHz timebase, independently of input sample rate.
 private const val OGG_OPUS_RATE: Int = 48_000
 
+// why: A lacing value below 255 ends its packet; 255 says the packet goes on in the next segment.
+private const val OGG_FULL_SEGMENT: Int = 255
+
 internal object NativeOggDuration {
     fun read(data: NativeAudioBytes): NativeAudioTime? {
         var offset = 0
         var track: Track? = null
         while (data.has(offset, OGG_HEADER_BYTES)) {
             val page = page(data, offset) ?: break
-            if (track == null) track = track(data, page.payload, page.serial)
+            if (track == null) track = track(data, page)
             val ended = track?.takeIf { page.last && it.serial == page.serial }
             if (ended != null) {
                 // Symphonia's declared track duration retains codec delay; token estimates do not trim Opus preskip.
@@ -54,11 +57,14 @@ internal object NativeOggDuration {
         val segments = data.byte(offset + OGG_SEGMENT_COUNT)
         val payload = offset + OGG_HEADER_BYTES + segments
         if (!data.has(offset, OGG_HEADER_BYTES + segments)) return null
-        val size = (0 until segments).sumOf { data.byte(offset + OGG_HEADER_BYTES + it) }
+        val lacing = (0 until segments).map { data.byte(offset + OGG_HEADER_BYTES + it) }
+        val size = lacing.sum()
+        val ending = lacing.indexOfFirst { it < OGG_FULL_SEGMENT }
         return if (data.has(payload, size)) {
             Page(
                 payload,
                 payload + size,
+                if (ending < 0) size else lacing.take(ending + 1).sum(),
                 data.little(offset + OGG_SERIAL_OFFSET, OGG_WORD_BYTES),
                 data.little(offset + OGG_GRANULE_OFFSET, OGG_LONG_BYTES),
                 data.byte(offset + OGG_FLAGS_OFFSET) and OGG_LAST_PAGE != 0,
@@ -68,15 +74,25 @@ internal object NativeOggDuration {
         }
     }
 
-    private fun track(data: NativeAudioBytes, payload: Int, serial: Long): Track? = when {
-        data.ascii(payload + 1, "vorbis") && data.has(payload, OGG_VORBIS_RATE + OGG_WORD_BYTES) -> {
-            data.little(payload + OGG_VORBIS_RATE, OGG_WORD_BYTES).takeIf { it > 0 }?.let { Track(serial, it) }
-        }
-        data.ascii(payload, "OpusHead") && data.has(payload, OGG_OPUS_HEADER_BYTES) ->
-            Track(serial, OGG_OPUS_RATE.toLong())
+    /** The track the page's first packet identifies, or null when that packet is too short to be a whole header. */
+    private fun track(data: NativeAudioBytes, page: Page): Track? = when {
+        data.ascii(page.payload + 1, "vorbis") && page.packet >= OGG_VORBIS_RATE + OGG_WORD_BYTES ->
+            data.little(page.payload + OGG_VORBIS_RATE, OGG_WORD_BYTES).takeIf { it > 0 }
+                ?.let { Track(page.serial, it) }
+        data.ascii(page.payload, "OpusHead") && page.packet >= OGG_OPUS_HEADER_BYTES ->
+            Track(page.serial, OGG_OPUS_RATE.toLong())
         else -> null
     }
 
     private data class Track(val serial: Long, val rate: Long)
-    private data class Page(val payload: Int, val end: Int, val serial: Long, val granule: Long, val last: Boolean)
+
+    /** [packet] is the length of the page's first packet. */
+    private data class Page(
+        val payload: Int,
+        val end: Int,
+        val packet: Int,
+        val serial: Long,
+        val granule: Long,
+        val last: Boolean,
+    )
 }

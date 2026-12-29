@@ -34,17 +34,19 @@ import io.ktor.websocket.readText
 import io.netty.channel.Channel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 
-/** The only address the provider listens on. */
-private const val LOOPBACK = "127.0.0.1"
+/** The only address the provider listens on, and the one a [PathRelay] in front of it does. */
+internal const val LOOPBACK = "127.0.0.1"
 
 /** What a request meets when the test scripted nothing: a server error that says so. */
 private const val HTTP_INTERNAL_ERROR = 500
@@ -106,20 +108,18 @@ private val unscripted = ScriptedReply(
     ),
 )
 
-/** The scripted replies: each request takes the next, and the last answers every request after it. */
+/** The scripted replies: each request takes the next, and the last answers every request after it. Its provider takes
+ *  one and logs the request under one lock. */
 private class ReplyQueue {
-    @Volatile private var replies: List<ScriptedReply> = emptyList()
-    private val taken = AtomicInteger()
+    private var replies: List<ScriptedReply> = emptyList()
+    private var taken = 0
 
     fun script(next: List<ScriptedReply>) {
         replies = next
-        taken.set(0)
+        taken = 0
     }
 
-    fun next(): ScriptedReply {
-        val now = replies
-        return now.getOrNull(taken.getAndIncrement()) ?: now.lastOrNull() ?: unscripted
-    }
+    fun next(): ScriptedReply = replies.getOrNull(taken++) ?: replies.lastOrNull() ?: unscripted
 }
 
 /** The TCP connection under one exchange, so a reply can drop it without ending the HTTP or websocket exchange. */
@@ -146,6 +146,16 @@ private class NettyLink(call: ApplicationCall) {
             else -> call
         }
         return checkNotNull(engineCall as? NettyApplicationCall) { "the scripted provider runs on Netty" }
+    }
+}
+
+/** A websocket the provider answers: the connection under it, and the [job] of the call that serves it. */
+private class ServedSocket(private val link: NettyLink, private val job: Job) {
+    /** Drops the connection and returns once Ktor has finished with it. The call is cancelled because a reply that was
+     *  flushing a frame as its connection dropped waits in Ktor's flush forever. */
+    suspend fun hangUp() {
+        link.drop()
+        job.cancelAndJoin()
     }
 }
 
@@ -243,10 +253,14 @@ private class HttpStream(
 
     override fun header(name: String, value: String): Boolean = true
 
-    override suspend fun body(json: String): Boolean = write(json)
+    override suspend fun body(json: String): Boolean {
+        write(json)
+        return false
+    }
 
+    /** Each line of [data] is a data field of its own, as the event stream format carries a line break. */
     override suspend fun event(data: String, name: String?): Boolean =
-        write(name?.let { "event: $it\n" }.orEmpty() + "data: $data\n\n")
+        write(name?.let { "event: $it\n" }.orEmpty() + data.lines().joinToString("") { "data: $it\n" } + "\n")
 
     override suspend fun keepalive(): Boolean = write(": keepalive\n\n")
 
@@ -325,7 +339,11 @@ public class ScriptedProvider(private val time: VirtualTime) {
     private val received = CopyOnWriteArrayList<ProviderRequest>()
     private val logged = MutableStateFlow(0)
     private val replies = ReplyQueue()
+
+    /** Held to script and to take a request in, so the log's order is the order the replies went out in. */
+    private val intake = Any()
     private val released = CompletableDeferred<Unit>()
+    private val sockets = CopyOnWriteArrayList<ServedSocket>()
     private val lifecycle = Mutex()
 
     @Volatile private var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
@@ -344,10 +362,11 @@ public class ScriptedProvider(private val time: VirtualTime) {
 
     /** Replaces the script: the replies in order, the last one repeating. */
     public fun script(vararg replies: ScriptedReply) {
-        this.replies.script(replies.toList())
+        synchronized(intake) { this.replies.script(replies.toList()) }
     }
 
-    /** Returns the log once it holds at least [count] requests. */
+    /** Returns the log once it holds at least [count] requests, each of which has its reply: a script set after this
+     *  returns answers only the requests after them. */
     public suspend fun awaitRequests(count: Int): List<ProviderRequest> {
         logged.first { it >= count }
         return requests
@@ -373,8 +392,11 @@ public class ScriptedProvider(private val time: VirtualTime) {
         server = engine
     }
 
-    /** Stops listening. */
+    /** Hangs up every websocket, then stops listening. Ktor finishes a websocket on Netty's event loop, so a loop that
+     *  ended first would leave it an exception that the next test is blamed for. */
     public suspend fun stop(): Unit = lifecycle.withLock {
+        sockets.forEach { it.hangUp() }
+        sockets.clear()
         server?.stop(0, STOP_TIMEOUT_MS)
         server = null
         port = 0
@@ -395,6 +417,7 @@ public class ScriptedProvider(private val time: VirtualTime) {
 
     private suspend fun answerSocket(session: DefaultWebSocketServerSession) {
         val link = NettyLink(session.call)
+        sockets += ServedSocket(link, session.call.coroutineContext.job)
         val path = session.call.request.path()
         val headers = session.call.request.headers
         for (frame in session.incoming) {
@@ -411,10 +434,13 @@ public class ScriptedProvider(private val time: VirtualTime) {
         headers: Headers,
         body: String,
     ): Pair<ScriptedReply, Duration> {
-        val arrival = time.passed()
         val named = headers.entries().associate { (name, values) -> name.lowercase() to values.joinToString(", ") }
-        received += ProviderRequest(transport, path, named, body, arrival)
-        logged.value = received.size
-        return replies.next() to arrival
+        return synchronized(intake) {
+            val arrival = time.passed()
+            val reply = replies.next()
+            received += ProviderRequest(transport, path, named, body, arrival)
+            logged.value = received.size
+            reply to arrival
+        }
     }
 }

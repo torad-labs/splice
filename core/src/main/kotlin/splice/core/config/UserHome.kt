@@ -69,7 +69,8 @@ public object UserHome {
     public fun declared(raw: String, home: Path): Path? = try {
         when {
             raw == "~" -> home
-            raw.startsWith("~/") -> home.resolve(raw.removePrefix("~/"))
+            // A second slash would make the rest absolute, and an absolute path resolves to itself.
+            raw.startsWith("~/") -> home.resolve(raw.removePrefix("~").trimStart('/'))
             else -> Paths.get(raw)
         }
     } catch (failure: InvalidPathException) {

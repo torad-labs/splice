@@ -35,7 +35,8 @@ public class ClaudeLogins(
     public fun relabel(old: String, label: String): ClaudeLoginResult = when {
         !LABEL_SHAPE.matches(label) -> ClaudeLoginResult.Refused("that is not a valid login label")
         old !in labels() -> ClaudeLoginResult.Refused("no stored Claude login named '$old'")
-        label in labels() -> ClaudeLoginResult.Refused("a stored Claude login already uses '$label'")
+        label in labels() || store.taken(old, label) ->
+            ClaudeLoginResult.Refused("a stored Claude login already uses '$label'")
         else -> {
             store.relabel(old, label)
             ClaudeLoginResult.Ok

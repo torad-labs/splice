@@ -1,31 +1,16 @@
-# V4-90 (ARCH-AUDIT 2026-09-17): the red/green pins for kt-outcome-tag-single-source.
-#
-# Every `valid` case is a shape that MUST stay silent, and each one exists because getting it wrong
-# is what would make the wall unusable rather than merely imperfect:
-#   - the compliant form (a NAMED tag from OutcomeTag) is the whole point;
-#   - `put("ok", true)` is a JSON field name in a health ack, live in four control/gateway files —
-#     firing on it would red correct code, and the usual fix for that is to drop "ok" from the
-#     vocabulary, i.e. to delete the wall's most load-bearing tag;
-#   - a tag-shaped word that is not a tag (`"okay"`, `"errors"`) must not be swept up by a loose
-#     regex, which is why the exact-tag branch is fully anchored and the prefix branch requires the
-#     colon.
-# Every `invalid` case is a shape the rule must still catch WITH a nearby `put(` — the carve-out is
-# positional, so a tag in VALUE position, or in any other call, is caught. Widening the carve-out
-# from `nthChild: 1` to the whole call turns the first three invalid cases green, which is how this
-# file proves the narrowness is real and not an unchecked claim.
 id: kt-outcome-tag-single-source
 valid:
-  # THE COMPLIANT FORM — a named tag and a named prefix builder, the shape V4-102 lands.
+  # THE COMPLIANT FORM — a named tag and a named prefix builder.
   - 'telemetry.recordPerf(drive, OutcomeTag.CLIENT_ABORT)'
-  - 'telemetry.recordPerf(drive, OutcomeTag.error("cancelled"))'
-  - 'return if (outcome.connReset) OutcomeTag.CONN_RESET else OutcomeTag.failure(outcome.type.wireName)'
+  - 'telemetry.recordPerf(drive, OutcomeTags.error("cancelled"))'
+  - 'return if (outcome.connReset) OutcomeTag.CONN_RESET else OutcomeTags.failure(cause)'
   - 'if (outcome is TurnOutcome.Success && outcomeTag != OutcomeTag.OK) { health.local() }'
   # THE CARVE-OUT, live in HeadDiagnostics/AuthRoutes/ControlPayloads: `ok` as a JSON FIELD NAME.
   - 'put("ok", true)'
   - 'put("ok", stalledHeads.isEmpty())'
   - 'fun okJson(): String = buildJsonObject { put("ok", true) }.toString()'
   # The carve-out reaches putJsonObject/add in first position too, for the same reason.
-  - 'putJsonObject("error") { put("detail", d) }'
+  - 'putJsonObject("ok") { put("detail", d) }'
   - 'add("ok")'
   # Tag-SHAPED words that are not tags: the exact branch is anchored and the prefix branch needs
   # the colon, so none of these may fire.
@@ -34,6 +19,10 @@ valid:
   - 'val s = "errors"'
   - 'val s = "failures"'
   - 'val s = "error"'
+  # a fragment beside an interpolation is not a whole tag, raw or quoted
+  - 'val s = "${prefix}ok"'
+  - 'val s = """${prefix}ok"""'
+  - 'val s = """okay"""'
 invalid:
   # The census shapes, one per family.
   - 'telemetry.recordPerf(drive, "client_abort")'
@@ -52,6 +41,11 @@ invalid:
   - 'put("count", "ok")'
   - 'put(FIELD_OUTCOME, "client_abort")'
   - 'putJsonObject("row") { put("outcome", "error:unexpected") }'
+  - 'putJsonObject("ok") { put("outcome", "ok") }'
   # ...and in a call that merely LOOKS like a writer.
   - 'append("ok")'
   - 'record(meta, "empty_model", elapsedMs, error = "api_error")'
+  # a raw string spells the same tag, whole or templated
+  - 'val outcome = """ok"""'
+  - 'val outcome = """error:cancelled"""'
+  - 'val outcome = """failure:${outcome.type.wireName}"""'

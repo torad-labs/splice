@@ -90,6 +90,10 @@ class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
         install(share.resolve("seatd/0.0.10"))
 
         assertEquals("0.0.10", SeatdOnMachine(env).find()?.version)
+
+        install(share.resolve("seatd/0.0.11-rc.1"))
+        install(share.resolve("seatd/0.0.11"))
+        assertEquals("0.0.11", SeatdOnMachine(env).find()?.version, "a release is newer than its own prerelease")
     }
 
     @Test

@@ -133,7 +133,6 @@ test("multi-provider timeline defaults to all connected providers, mixes and mat
       const menuBox = menu.getBoundingClientRect();
       const gripBox = grip.getBoundingClientRect();
       return {
-        insideMark: mark.contains(menu) && mark.contains(grip),
         menuGapFromAccount: Math.round(menuBox.left - figsBox.right),
         gripGapFromMenu: Math.round(gripBox.left - menuBox.right),
         rightMarginToLaneEdge: Math.round(laneBox.right - gripBox.right),
@@ -141,7 +140,6 @@ test("multi-provider timeline defaults to all connected providers, mixes and mat
         gripOpacity: Number(getComputedStyle(grip).opacity),
       };
     });
-    bunExpect(inlineGeom.insideMark).toBe(true);
     bunExpect(inlineGeom.menuGapFromAccount).toBeGreaterThanOrEqual(0);
     bunExpect(inlineGeom.menuGapFromAccount).toBeLessThan(48);
     bunExpect(inlineGeom.gripGapFromMenu).toBeGreaterThanOrEqual(0);

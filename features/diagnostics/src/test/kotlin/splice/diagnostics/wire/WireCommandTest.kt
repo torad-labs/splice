@@ -14,8 +14,6 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.ControlReply
 import splice.storage.config.StatePaths
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -60,23 +58,12 @@ class WireCommandTest {
         }
     }
 
-    /** The verb as app wires it — stdout and stderr — so capture() reads what an operator sees. */
-    private fun wireCommand(http: WireFetch) =
-        WireCommand(TerminalOutput(::println), TerminalOutput(System.err::println), http)
-
-    private fun capture(block: () -> Boolean): Triple<Boolean, String, String> {
-        val out = ByteArrayOutputStream()
-        val err = ByteArrayOutputStream()
-        val prevOut = System.out
-        val prevErr = System.err
-        System.setOut(PrintStream(out, true))
-        System.setErr(PrintStream(err, true))
-        val ok = try {
-            block()
-        } finally {
-            System.setOut(prevOut)
-            System.setErr(prevErr)
-        }
+    /** The verb asked with [args] over [http]: its answer, then what it printed to each stream. */
+    private fun wire(http: WireFetch, args: List<String>, env: EnvReader): Triple<Boolean, String, String> {
+        val out = StringBuilder()
+        val err = StringBuilder()
+        val ok = WireCommand(TerminalOutput { out.appendLine(it) }, TerminalOutput { err.appendLine(it) }, http)
+            .wire(args, env)
         return Triple(ok, out.toString(), err.toString())
     }
 
@@ -87,10 +74,10 @@ class WireCommandTest {
         val payload = """{"key":"openrouter","keep":4,"records":[""" +
             """{"ts":1700000000000,"session":"abc12345","model":"m1","compact":false,""" +
             """"body":"{\"system\":\"house rules\"}"},""" +
-            """{"ts":1700000001000,"model":"m1","compact":true,"body":"{\"n\":2}"}]}"""
+            """{"ts":1700000001000,"model":"m1","compact":true,"body":"{\"n\":\"é\"}"}]}"""
         val http = RecordingHttp(ControlReply(200, payload))
 
-        val (ok, out, _) = capture { wireCommand(http).wire(listOf("openrouter", "--last", "2"), env(tmp)) }
+        val (ok, out, _) = wire(http, listOf("openrouter", "--last", "2"), env(tmp))
 
         assertTrue(ok)
         assertEquals(listOf(Triple("GET", "http://127.0.0.1:3101/wire?last=2", MGMT_KEY)), http.calls)
@@ -98,6 +85,7 @@ class WireCommandTest {
         assertTrue(out.contains("""{"system":"house rules"}"""), out)
         assertTrue(out.contains("session=abc12345"), out)
         assertTrue(out.contains("session=-  model=m1 compact"), out)
+        assertTrue(out.contains("10 bytes"), "é is two bytes: $out")
     }
 
     @Test
@@ -105,7 +93,7 @@ class WireCommandTest {
         val payload = """{"key":"openrouter","keep":1,"records":[]}"""
         val http = RecordingHttp(ControlReply(200, payload))
 
-        val (ok, out, _) = capture { wireCommand(http).wire(listOf("openrouter", "--json"), env(tmp)) }
+        val (ok, out, _) = wire(http, listOf("openrouter", "--json"), env(tmp))
 
         assertTrue(ok)
         assertEquals(payload, out.trim())
@@ -117,7 +105,7 @@ class WireCommandTest {
         val off = """{"error":"wire tap is off for head openrouter: set [heads.openrouter.overrides] wireTap = N"}"""
         val http = RecordingHttp(ControlReply(404, off))
 
-        val (ok, _, err) = capture { wireCommand(http).wire(listOf("openrouter"), env(tmp)) }
+        val (ok, _, err) = wire(http, listOf("openrouter"), env(tmp))
 
         assertFalse(ok)
         assertTrue(err.contains("[heads.openrouter.overrides] wireTap"), err)
@@ -126,12 +114,20 @@ class WireCommandTest {
     @Test
     fun `a head that does not answer, and a head that is not configured, each fail in words`(@TempDir tmp: Path) {
         val silent = RecordingHttp(null)
-        val (okSilent, _, errSilent) = capture { wireCommand(silent).wire(listOf("openrouter"), env(tmp)) }
+        val (okSilent, _, errSilent) = wire(silent, listOf("openrouter"), env(tmp))
         assertFalse(okSilent)
         assertTrue(errSilent.contains("not answering on :3101"), errSilent)
 
+        for (odd in listOf("{}", """{"records":[1]}""", """{"records":{}}""")) {
+            val answered = RecordingHttp(ControlReply(200, odd))
+            val (okOdd, outOdd, errOdd) = wire(answered, listOf("openrouter"), env(tmp))
+            assertFalse(okOdd, odd)
+            assertEquals("", outOdd, odd)
+            assertTrue(errOdd.contains("not the wire payload"), errOdd)
+        }
+
         val unasked = RecordingHttp(ControlReply(200, "{}"))
-        val (okUnknown, _, errUnknown) = capture { wireCommand(unasked).wire(listOf("nope"), env(tmp)) }
+        val (okUnknown, _, errUnknown) = wire(unasked, listOf("nope"), env(tmp))
         assertFalse(okUnknown)
         assertTrue(errUnknown.contains("no head or provider named 'nope'"), errUnknown)
         assertTrue(errUnknown.contains("openrouter"), "the configured heads are listed: $errUnknown")
@@ -164,7 +160,7 @@ class WireCommandTest {
         val payload = """{"key":"codex","keep":4,"records":[]}"""
         val http = RecordingHttp(ControlReply(200, payload))
 
-        val (ok, out, _) = capture { wireCommand(http).wire(listOf("codex", "--last", "3", "--json"), providerEnv) }
+        val (ok, out, _) = wire(http, listOf("codex", "--last", "3", "--json"), providerEnv)
 
         assertTrue(ok)
         assertEquals(payload, out.trim())

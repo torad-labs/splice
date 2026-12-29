@@ -26,7 +26,10 @@ abstract class ApplicationArtifactIdentity : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val resources: DirectoryProperty
 
-    @get:Classpath
+    /** Compared by file name and raw bytes, as [generate] reads them. Classpath normalization looks inside a jar and would
+     *  keep an old fingerprint for a renamed or repacked one. */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val runtimeArtifacts: ConfigurableFileCollection
 
     @get:InputFiles

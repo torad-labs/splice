@@ -32,9 +32,10 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * Worker slots are the scarce resource. On 2026-09-07 four parked cells (clients that never
  * returned results) held all four slots for an hour, and every new script on every session failed
- * with "runtime failed to start" — a 502 the client retried identically. These pin: a parked cell
- * is reaped after the idle timeout, only dead or aged-unknown cells are reclaimed under pressure,
- * and a capacity refusal reaches the model in the incoming script's output.
+ * with "runtime failed to start" — a 502 the client retried identically. These pin: a parked cell of a
+ * session nobody can vouch for is reaped after the idle timeout; a full pool takes parked cells back
+ * without waiting for it, those of ended and unknown sessions first and a live session's last; and a
+ * capacity refusal reaches the model in the incoming script's output.
  */
 class CodexCodeModeCapacityTest : CodeModeBridgeTestSupport() {
     @Test
@@ -296,13 +297,7 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
         val clock = MutableClock(2_000)
         val runtime = BoundedRuntime(capacity = 2)
         val manager = bridge(runtime, clock = clock)
-        manager.interceptor(turn(sessionId = "newer"), outer("outer-newer"), false)
-            .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-newer")) }
-        clock.now = 1_000
-        val olderSink = RecordingSink()
-        manager.interceptor(turn(sessionId = "older"), outer("outer-older"), false)
-            .intercept(BASE_REQUEST, olderSink) { RoundResult.Outcome(outerOutcome("outer-older")) }
-        clock.now = 1_000 + 30.minutes.inWholeMilliseconds
+        val olderSink = parkNewerThenOlder(manager, clock)
         try {
             val sink = RecordingSink()
             val outcome = incoming(manager, sink)
@@ -334,17 +329,12 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a full native pool reclaims the oldest unknown session cell idle past the bound`() = runTest {
         // Dec 16: native cells were exempt from every reclaim while their session read unknown, so 52 of them held the
-        // whole budget and every new script failed to start. A fresh unknown cell still survives (the test below).
+        // whole budget and every new script failed to start.
         val clock = MutableClock(2_000)
         val runtime = BoundedNativeRuntime(capacity = 2)
         val manager = bridge(runtime, clock = clock)
         try {
-            manager.interceptor(turn(sessionId = "newer"), outer("outer-newer"), false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-newer")) }
-            clock.now = 1_000
-            manager.interceptor(turn(sessionId = "older"), outer("outer-older"), false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-older")) }
-            clock.now = 1_000 + 30.minutes.inWholeMilliseconds
+            parkNewerThenOlder(manager, clock)
             val outcome = incoming(manager)
             assertTrue(outcome is TurnOutcome.Success && outcome.hasToolUse, "pool-full refusal: $outcome; $logLines")
             assertFalse(runtime.cells[0].closed, "the newer idle cell keeps its session")
@@ -401,6 +391,19 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
             request.await()
             manager.onHeadStop()
         }
+    }
+
+    /** Parks the newer session's cell first and the older one's at 1 s, then moves to the older one's idle bound.
+     *  Returns the older session's sink. */
+    private suspend fun parkNewerThenOlder(manager: CodexCodeModeBridge, clock: MutableClock): RecordingSink {
+        manager.interceptor(turn(sessionId = "newer"), outer("outer-newer"), false)
+            .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-newer")) }
+        clock.now = 1_000
+        val olderSink = RecordingSink()
+        manager.interceptor(turn(sessionId = "older"), outer("outer-older"), false)
+            .intercept(BASE_REQUEST, olderSink) { RoundResult.Outcome(outerOutcome("outer-older")) }
+        clock.now = 1_000 + 30.minutes.inWholeMilliseconds
+        return olderSink
     }
 
     private suspend fun incoming(manager: CodexCodeModeBridge, sink: RecordingSink = RecordingSink()): TurnOutcome {

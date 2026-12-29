@@ -73,11 +73,9 @@ class ClientVersionTest {
         val versions = ClientVersionTracker(testedVersion = "1.0.0")
         val pool = Executors.newFixedThreadPool(8)
         try {
-            (1..100).forEach { patch ->
+            (1..100).map { patch ->
                 pool.submit { versions.observe("shared", "claude-cli/2.0.$patch") }
-            }
-            pool.shutdown()
-            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
+            }.forEach { it.get(10, TimeUnit.SECONDS) }
         } finally {
             pool.shutdownNow()
         }
@@ -93,10 +91,25 @@ class ClientVersionTest {
         passed.observe("second", "claude-cli/2.1.306")
         assertEquals(warning("2.1.306", "2.1.305"), passed.aggregateWarning())
 
+        // One warning compares and prints one tested version, whatever the table says by then.
+        assertEquals(warning("2.1.305", "2.1.300"), tableRefreshedAfterOneRead().aggregateWarning())
+        assertEquals(warning("2.1.305", "2.1.300"), tableRefreshedAfterOneRead().statuslineWarning("first"))
+
         // A line about a release after this one says nothing of this one.
         val notThisRelease = ClientVersionTracker("2.1.300", later = { TestedClient("2.1.305", "99.0.0") })
         notThisRelease.observe("first", "claude-cli/2.1.305")
         assertEquals(warning("2.1.305", "2.1.300"), notThisRelease.aggregateWarning())
+    }
+
+    /** The first read finds no later version; a new price table names 2.1.305 before the next one. */
+    private fun tableRefreshedAfterOneRead(): ClientVersionTracker {
+        var reads = 0
+        val versions = ClientVersionTracker(
+            "2.1.300",
+            later = { if (reads++ == 0) null else TestedClient("2.1.305", GATEWAY_VERSION) },
+        )
+        versions.observe("first", "claude-cli/2.1.305")
+        return versions
     }
 
     private fun warning(version: String, tested: String) =

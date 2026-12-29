@@ -5,7 +5,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,7 +17,6 @@ import splice.core.turn.TurnOutcome
 import splice.core.util.JsonScalars
 import splice.dialect.responses.request.AssistantPhase
 import splice.dialect.responses.request.ResponsesAssistantText
-import splice.upstream.RoundResult
 import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
 
@@ -69,15 +67,6 @@ class CodeModeTerminalReasoningTest : CodeModeSealedItemSupport() {
             post.terminalRelease.complete(Unit)
             manager.onHeadStop()
         }
-    }
-
-    private suspend fun restoredInput(manager: CodexCodeModeBridge, client: String): JsonArray {
-        var posted: JsonObject? = null
-        manager.interceptor(turn(), disableParallel = false).intercept(client, SourceSink()) {
-            posted = Json.parseToJsonElement(it).jsonObject
-            RoundResult.Outcome(completedOutcome())
-        }
-        return checkNotNull(posted).getValue("input").jsonArray
     }
 
     private fun assertNativeOrder(input: JsonArray, post: SealedPost, terminalExecAnchor: Boolean) {

@@ -82,7 +82,7 @@ internal class ResponsesRequestBuilder(
         val surfaceBody = surface(wireBody, tools.offered, tools.listed)
         val partition = toolPlan.partition(surfaceBody, tools.searchOptions(opts, policy))
         val historyTools = HistoryTools(
-            declareByName = toolPlan.declarationCandidates(surfaceBody, partition),
+            declareByName = toolPlan.declarationCandidates(partition),
             listed = tools.listed,
             policy = policy,
         )
@@ -148,7 +148,9 @@ internal class ResponsesRequestBuilder(
         }
         ResponsesToolChanges.INLINE -> {
             val tools = availabilityFor(body, wireBody, availability, policy)
-            DirectTools(tools.initiallyAvailable, allowed = tools.currentNames.takeIf { tools.requiresRestriction })
+            // The history still declares each tool the conversation added, so a schema-only turn allows none of them.
+            val callable = if (forcedSchema) emptyList() else tools.currentNames
+            DirectTools(tools.initiallyAvailable, allowed = callable.takeIf { tools.requiresRestriction })
         }
         ResponsesToolChanges.LISTED -> DirectTools(
             if (forcedSchema) emptyList() else availabilityFor(body, wireBody, availability, policy).currentDefinitions,

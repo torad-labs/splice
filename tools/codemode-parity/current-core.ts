@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { candidateCommand } from "./candidate-command";
 import { artifact, sha256 } from "./qualification";
@@ -18,6 +17,7 @@ import { runCurrentCoreApi } from "./current-core-api";
 import { budgetBoundaryFixtures } from "./current-boundary-fixtures";
 import { jsonCorpusFixtures, assertJsonCorpus, inJsonCorpus } from "./current-json-fixtures";
 import { audioFixtures } from "./current-audio-fixtures";
+import { schemaFixtures } from "./current-schema-fixtures";
 import { assertMcpSearchRank, mcpSearchRankFixtures } from "./current-cli/mcp-search-cases";
 
 export async function prepareCurrentCoreOracleSources(directory: string, lock: CurrentReference, inventory: CurrentInventory, save: (name: string, value: string | Uint8Array) => Promise<unknown>): Promise<void> {
@@ -30,6 +30,11 @@ export async function prepareCurrentCoreOracleSources(directory: string, lock: C
       ["typed-schema.rs", "codex-rs/tools/src/json_schema/types.rs"], ["native-cache.rs", "codex-rs/utils/cache/src/lib.rs"],
       ["native-audio.rs", "codex-rs/utils/audio/src/lib.rs"], ["mp4.rs", "codex-rs/utils/audio/src/mp4.rs"], ["wav.rs", "codex-rs/utils/audio/src/wav.rs"]];
     const sourceBytes = new Map<string, Buffer>();
+    const pinned = async (file: string): Promise<Buffer> => {
+      const held = sourceBytes.get(file); if (held) return held;
+      const shown = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:${file}`], directory); assert.equal(shown.exitCode, 0, shown.stderr);
+      const bytes = Buffer.from(shown.stdout); sourceBytes.set(file, bytes); return bytes;
+    };
     const instrumentedSources: InstrumentedSource[] = [];
     const saveRust = async (target: string, sourceFile: string, original: Buffer, sourceStart = 0) => {
       const instrumented = instrumentRust(original, sourceFile, inventory, sourceStart);
@@ -38,13 +43,8 @@ export async function prepareCurrentCoreOracleSources(directory: string, lock: C
         original: await artifact(resolve(directory, `original-${target}`)), instrumented: await artifact(resolve(directory, target)), insertions: instrumented.insertions });
       return instrumented.bytes.toString();
     };
-    for (const [target, source] of sources) {
-      const result = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:${source}`], directory);
-      assert.equal(result.exitCode, 0, result.stderr); await saveRust(target!, source!, Buffer.from(result.stdout)); sourceBytes.set(source!, Buffer.from(result.stdout));
-    }
-    const policySource = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:codex-rs/protocol/src/protocol.rs`], directory);
-    assert.equal(policySource.exitCode, 0, policySource.stderr);
-    const policyFile = "codex-rs/protocol/src/protocol.rs", policyBytes = Buffer.from(policySource.stdout), policyParts = /^(?:pub enum TruncationPolicy|impl TruncationPolicy|impl Mul<f64> for TruncationPolicy) \{/;
+    for (const [target, source] of sources) await saveRust(target!, source!, await pinned(source!));
+    const policyFile = "codex-rs/protocol/src/protocol.rs", policyBytes = await pinned(policyFile), policyParts = /^(?:pub enum TruncationPolicy|impl TruncationPolicy|impl Mul<f64> for TruncationPolicy) \{/;
     const policyUnits = inventory.units.filter(unit => unit.file === policyFile && ["enum_item", "impl_item"].includes(unit.kind) && policyParts.test(policyBytes.subarray(unit.start, unit.end).toString()));
     assert.equal(policyUnits.length, 3, "source inventory omitted the truncation policy");
     const policySnippets: string[] = [];
@@ -54,15 +54,11 @@ export async function prepareCurrentCoreOracleSources(directory: string, lock: C
     for (const name of ["handle_runtime_response", "format_script_status", "truncate_code_mode_result", "resolve_max_tokens", "DEFAULT_MAX_OUTPUT_TOKENS"]) {
       const unit = inventory.units.find(unit => unit.label === name && ["function_item", "const_item"].includes(unit.kind) && unit.file.startsWith("codex-rs/core/"));
       assert.ok(unit, `source dependency inventory omitted ${name}`);
-      if (!sourceBytes.has(unit.file)) { const result = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:${unit.file}`], directory); assert.equal(result.exitCode, 0, result.stderr); sourceBytes.set(unit.file, Buffer.from(result.stdout)); }
-      snippets.push(await saveRust(`native-function-${name}.rs`, unit.file, sourceBytes.get(unit.file)!.subarray(unit.start, unit.end), unit.start));
+      snippets.push(await saveRust(`native-function-${name}.rs`, unit.file, (await pinned(unit.file)).subarray(unit.start, unit.end), unit.start));
     }
     await save("native-response-functions.rs", snippets.join("\n\n") + "\n");
     const toolOutputFile = "codex-rs/tools/src/tool_output.rs";
-    const toolOutputSource = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:${toolOutputFile}`], directory);
-    assert.equal(toolOutputSource.exitCode, 0, toolOutputSource.stderr);
-    await save("native-tool-output-full.rs", toolOutputSource.stdout);
-    const toolOutputBytes = Buffer.from(toolOutputSource.stdout);
+    const toolOutputBytes = await pinned(toolOutputFile); await save("native-tool-output-full.rs", toolOutputBytes);
     const methods = inventory.units.filter(unit => unit.file === toolOutputFile && unit.kind === "function_item").map(unit => ({ unit, source: toolOutputBytes.subarray(unit.start, unit.end).toString() }));
     const contentMethod = methods.find(item => item.unit.label === "content_items_to_code_mode_result");
     const jsonMethod = methods.find(item => item.unit.label === "code_mode_result" && item.source.includes("self.value.clone()"));
@@ -73,9 +69,7 @@ export async function prepareCurrentCoreOracleSources(directory: string, lock: C
     const mcpMethodSource = await saveRust("native-mcp-output-method.rs", toolOutputFile, Buffer.from(mcpMethod.source), mcpMethod.unit.start);
     await save("native-output-value-impls.rs", `impl JsonOutputValue {\n${jsonMethodSource}\n}\nimpl McpOutputValue {\n${mcpMethodSource}\n}\n`);
     const resultFile = "codex-rs/code-mode-protocol/src/session.rs", resultSnippets: string[] = [];
-    const resultSource = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:${resultFile}`], directory);
-    assert.equal(resultSource.exitCode, 0, resultSource.stderr);
-    const resultBytes = Buffer.from(resultSource.stdout), resultImpls = /^impl(?: From<JsonValue> for)? CodeModeToolResult \{/;
+    const resultBytes = await pinned(resultFile), resultImpls = /^impl(?: From<JsonValue> for)? CodeModeToolResult \{/;
     const resultUnits = inventory.units.filter(unit => unit.file === resultFile && (unit.kind === "enum_item" && unit.label === "CodeModeToolResult"
       || unit.kind === "impl_item" && resultImpls.test(resultBytes.subarray(unit.start, unit.end).toString())));
     assert.equal(resultUnits.length, 3, "source inventory omitted the nested tool result conversions");
@@ -83,13 +77,9 @@ export async function prepareCurrentCoreOracleSources(directory: string, lock: C
     await save("native-tool-result.rs", resultSnippets.join("\n\n") + "\n");
     const stringFile = "codex-rs/utils/string/src/lib.rs", prefixUnit = inventory.units.find(unit => unit.file === stringFile && unit.kind === "function_item" && unit.label === "take_bytes_at_char_boundary");
     assert.ok(prefixUnit, "source inventory omitted the UTF-8 prefix helper");
-    const stringSource = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:${stringFile}`], directory);
-    assert.equal(stringSource.exitCode, 0, stringSource.stderr);
-    await saveRust("native-string-prefix.rs", stringFile, Buffer.from(stringSource.stdout).subarray(prefixUnit.start, prefixUnit.end), prefixUnit.start);
+    await saveRust("native-string-prefix.rs", stringFile, (await pinned(stringFile)).subarray(prefixUnit.start, prefixUnit.end), prefixUnit.start);
     const waitFile = "codex-rs/core/src/tools/code_mode/wait_handler.rs";
-    const waitSource = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:${waitFile}`], directory);
-    assert.equal(waitSource.exitCode, 0, waitSource.stderr);
-    const waitBytes = Buffer.from(waitSource.stdout), argumentSnippets: string[] = [];
+    const waitBytes = await pinned(waitFile), argumentSnippets: string[] = [];
     // The complete original guards member declarations; only invoked compiled snippets earn function witnesses.
     await saveRust("native-wait-handler-full.rs", waitFile, waitBytes);
     for (const name of ["ExecWaitArgs", "default_wait_yield_time_ms", "parse_arguments"]) {
@@ -101,10 +91,10 @@ export async function prepareCurrentCoreOracleSources(directory: string, lock: C
     await save("current-format-oracle.rs", await readFile(resolve(import.meta.dir, "current-format-oracle.rs")));
     await save("main.rs", await readFile(resolve(import.meta.dir, "current-core-oracle.rs")));
     await save("Cargo.toml", await readFile(resolve(import.meta.dir, "current-core-oracle.toml")));
-    const projectLock = await readFile(resolve(import.meta.dir, "current-core-oracle.lock"), "utf8"), officialLock = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:codex-rs/Cargo.lock`], directory);
-    assert.equal(officialLock.exitCode, 0); assert.equal(sha256(officialLock.stdout), inventory.sourceCargoLockSha256);
-    assertRustDependencyClosure(officialLock.stdout, projectLock);
-    await save("Cargo.lock", projectLock); await save("official-Cargo.lock", officialLock.stdout);
+    const projectLock = await readFile(resolve(import.meta.dir, "current-core-oracle.lock"), "utf8"), officialLock = await pinned("codex-rs/Cargo.lock");
+    assert.equal(sha256(officialLock), inventory.sourceCargoLockSha256);
+    assertRustDependencyClosure(officialLock.toString(), projectLock);
+    await save("Cargo.lock", projectLock); await save("official-Cargo.lock", officialLock);
     await save("source-witness.rs", sourceWitnessRust);
     await save("source-witness-manifest.json", JSON.stringify({ schema: 1, sourceRevision: lock.sourceRevision, instrumentation: "function-entry-insertions-v1", sources: instrumentedSources }, null, 2) + "\n");
 }
@@ -195,9 +185,16 @@ export function currentCoreFixtures(): Fixture[] {
     '{\n "cell_id":"λ",\n "yield_time_ms":false\n}', '{"cell_id":"escaped\\n\\u03bb"}', '{"cell_id":"a","yield_time_ms":1,"yield_time_ms":2}',
     '{"cell_id":"a","yield_time_ms":37,"max_tokens":19,"terminate":false}'];
   for (const arguments_ of waitArguments) vectors.push({ operation: "wait_arguments", arguments: arguments_ });
-  vectors.push(...readFileSync(resolve(import.meta.dir, "current-schema-fixtures.jsonl"), "utf8").trimEnd().split("\n").map(line => { const { id: _id, ...body } = parseLosslessJson(line); return body; }));
+  vectors.push(...schemaFixtures());
   // Repeated identical inputs add no witness. Each named case must have exactly one raw row per side.
-  return [...new Map(vectors.map(value => [coreCaseIdentity(value).caseId, { id: coreCaseIdentity(value).caseId, ...value }])).values()];
+  return [...new Map(vectors.map(value => { const { caseId } = coreCaseIdentity(value); return [caseId, { id: caseId, ...value }]; })).values()];
+}
+/** One case's answers: both name the case, the candidate names this run, and value, rank and key order agree. */
+export function assertCoreRow(input: Fixture, expected: any, actual: any, runId: string): void {
+  assert.equal(expected.id, input.id); assert.equal(actual.id, input.id); assert.equal(actual.nonce, runId);
+  assert.deepEqual(actual.result, expected.result, `current production core disagreement at ${input.id}`);
+  assertMcpSearchRank(input, expected.result);
+  if (input.operation === "tool_output" || input.operation === "json_value" && Object.hasOwn(expected.result, "value")) assertObservableJsonKeyOrder(actual.result.value, expected.result.value);
 }
 
 export async function runCurrentCore(java: string, jar: string, probeRunner: string, evidence: string, runId: string, lock: CurrentReference, inventory: CurrentInventory): Promise<ExecutedVerifier> {
@@ -237,13 +234,7 @@ export async function runCurrentCore(java: string, jar: string, probeRunner: str
     assert.equal(reference.exitCode, 0, reference.stderr); assert.equal(candidate.exitCode, 0, candidate.stderr);
     const expected = reference.stdout.trimEnd().split("\n").map(line => parseLosslessJson(line)), actual = candidate.stdout.trimEnd().split("\n").map(line => parseLosslessJson(line));
     assert.equal(expected.length, fixtures.length, "reference returned incomplete/duplicate fixture output"); assert.equal(actual.length, fixtures.length, "candidate returned incomplete/duplicate fixture output");
-    for (let index = 0; index < fixtures.length; index++) {
-      assert.equal(expected[index].id, fixtures[index]!.id); assert.equal(actual[index].id, fixtures[index]!.id); assert.equal(actual[index].nonce, runId);
-      assert.deepEqual(actual[index].result, expected[index].result, `current production core disagreement at ${fixtures[index]!.id}`);
-      assertMcpSearchRank(fixtures[index]!, expected[index].result);
-      if (fixtures[index]!.operation === "tool_output") assertObservableJsonKeyOrder(actual[index].result.value, expected[index].result.value);
-      if (fixtures[index]!.operation === "json_value" && Object.hasOwn(expected[index].result, "value")) assertObservableJsonKeyOrder(actual[index].result.value, expected[index].result.value);
-    }
+    for (const [index, fixture] of fixtures.entries()) assertCoreRow(fixture, expected[index], actual[index], runId);
     const witnessArtifacts = { input: await artifact(resolve(directory, "input.jsonl")), reference: await artifact(resolve(directory, "reference.json")),
       candidate: await artifact(resolve(directory, "candidate.json")), sourceManifest: await artifact(resolve(directory, "source-witness-manifest.json")) };
     const originalSources = await originalCoreSources(JSON.parse(await readFile(witnessArtifacts.sourceManifest.path, "utf8")), inventory);

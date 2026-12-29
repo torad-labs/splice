@@ -273,12 +273,14 @@ sibling, which is then renamed over the target.
 <settings dir>/peers/                       the folder holding splice.toml (usually ~/.config/splice); made by the first register (D)
   <name>/peer.json                          the registration (D writes; B and the daemon read)
   <name>/peer.key                           the peer's control-plane key, the one copy of it (D writes)
-  <name>/webhook.secret                     the webhook HMAC secret, minted at webhook set (D writes; C reads)
-  <name>/webhook.bearer                     optional bearer for the receiver, copied from --bearer-file (D writes; C reads)
+  <name>/webhook.secret                     the webhook HMAC secret, minted at webhook set (D writes; the receiver's owner reads)
+  <name>/webhook.bearer                     optional bearer for the receiver, copied from --bearer-file (D writes)
+  <name>/webhook.secret.<id>, webhook.bearer.<id>   the same two for one webhook, named in peer.json beside its URL (D writes; C reads)
 <state folder>/peers/<name>/               the state folder StatePaths resolves
   journal.jsonl                             inbound messages and receipts (C's journal; written only by the helper)
   outbox.jsonl                              sends made as this peer (C's log; written only by the daemon)
   read.cursor                               last seq the reader acknowledged (daemon writes)
+  acknowledged.json                         a Desktop chat's acknowledged messages by id, and whose receipt went (daemon writes)
   webhook.cursor                            last seq the webhook finished, pushed or failed (helper writes)
   helper.json                               {"pid":..,"procStart":"..","socket":"..","startedAt":..,"version":".."} (helper writes)
   helper.log                                counts and errors, never text or keys (helper writes)
@@ -312,7 +314,8 @@ head-isolation law is not touched. It is the one place Splice writes under `~/.c
 ```
 
 When a webhook is set, the field becomes
-`{"url":"https://…","enabled":true,"secretFile":"webhook.secret","bearerFile":"webhook.bearer"|null}`.
+`{"url":"https://…","enabled":true,"secretFile":"webhook.secret.<id>","bearerFile":"webhook.bearer.<id>"|null}`,
+with a new `<id>` at every set, so the URL and its credentials change in one write.
 
 - **`name`** matches `^[a-z][a-z0-9-]{1,31}$`. It may not be a reserved name: `system`, `user`, `operator`,
   `human`, `assistant`, `claude`, `anthropic`, `splice` or `splice-console`, or a name the install lists in
@@ -364,8 +367,17 @@ There is one JSON object per line, appended and flushed with `force(true)` befor
   records the original peer ID is the envelope's `claimedName`; the registry's `name` can be a
   different display title. Live and recovered mail include the original message ID. The sender gets
   a final receipt after an entered steer, a matching command start, an explicit Project inbox
-  acknowledgement, or a terminal loss. Mail for an idle or ended chat stays unread until its next
-  turn. No window or input device is used. Recovery reconciles existing receipts, never resubmits.
+  acknowledgement, or a terminal loss. When a thread has no active waiter, the mod in its running
+  main chat can send the verified inbox head through Desktop's native `session_info.send_message`.
+  Desktop records the main chat as the transporting peer; the body names the original authenticated
+  sender and mail ID. The main model never receives a prompt to forward. A dispatch is not a receipt:
+  the target's peer input and command start must match. Until a main chat is available, mail stays
+  queued. Splice records the ticket before returning the message to the main chat. The ticket names
+  the journal sequence as well as the mail ID, so an ID reused after both files roll does not inherit
+  a previous handoff. After a restart the same unread head waits for its command start or inbox
+  acknowledgement, even when both the callback and the first audit row were missing at shutdown.
+  Only an explicit refusal without a command allows a new ticket on a later turn. No window or
+  input device is used. The relay never handles signed human input, tool approvals, or decision answers.
 - **`replyTo`.** A message's `from` carries `replyTo` only when the envelope named another address than the
   frame (1.3), as a Claude Code peer's sends do. Receipts go to `address`; a reply goes to `replyTo` when it
   is there.

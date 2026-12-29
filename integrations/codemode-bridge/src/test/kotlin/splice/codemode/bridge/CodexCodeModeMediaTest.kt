@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import splice.core.parse.AnthropicParse
 import splice.core.turn.TurnOutcome
 import splice.upstream.RoundResult
@@ -295,24 +297,37 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
         assertEquals(first, second.take(first.size), "A's canonical prefix is unchanged under B")
     }
 
-    @Test
-    fun `a document result the previous daemon accepted still matches after the upgrade`() = runTest {
-        val (reloaded, first, second) = parkedByPreviousDaemon { manager, id ->
-            turnWithBlocks(manager, id to DOCUMENT)
-        }
-        val replay = turnWithBlocks(reloaded, first to DOCUMENT, second to TEXT_ONLY)
+    @ParameterizedTest
+    @ValueSource(strings = ["image", "document"])
+    fun `a media result the previous daemon accepted still matches after the upgrade`(kind: String) = runTest {
+        val block = if (kind == "image") imageBlock(IMAGE_A) else DOCUMENT
+        val saved = if (kind == "image") ::savedImageText else ::savedDocumentText
+        val (reloaded, first, second) = parkedByPreviousDaemon(block, saved)
+        val replay = turnWithBlocks(reloaded, first to block, second to TEXT_ONLY)
+        var posted = ""
         val outcome = reloaded.interceptor(replay, null, disableParallel = false)
-            .intercept(history(replay, first to "doc", second to "next"), RecordingSink()) {
+            .intercept(history(replay, first to "one", second to "next"), RecordingSink()) {
+                posted = it
                 RoundResult.Outcome(completedOutcome())
             }.turn()
         assertTrue(outcome is TurnOutcome.Success, outcome.toString())
+        assertFalse((outcome as TurnOutcome.Success).usage.origin.codeModeDiverged, "the replay is the saved result")
+        val items = input(posted).map { it.jsonObject }
+        val output = items.single { it["type"] == JsonPrimitive("custom_tool_call_output") }
+        assertEquals(JsonPrimitive("outer-call"), output["call_id"])
+        val results = terminatedEvidence(output.getValue("output").jsonPrimitive.content).getValue("results").jsonArray
+        assertEquals(
+            listOf(first to saved(first), second to "t"),
+            results.map { it.jsonObject }.map { result ->
+                result.getValue("id").jsonPrimitive.content to result.getValue("output").jsonPrimitive.content
+            },
+        )
+        assertEquals(0, items.count { it["type"] == JsonPrimitive("function_call_output") }, "no raw client history")
     }
 
     @Test
     fun `a legacy result with different text stays ordinary upstream without replaying the worker`() = runTest {
-        val (reloaded, first, second) = parkedByPreviousDaemon { manager, id ->
-            turnWithResults(manager, id to IMAGE_A)
-        }
+        val (reloaded, first, second) = parkedByPreviousDaemon(imageBlock(IMAGE_A), ::savedImageText)
         val changed = """{"type":"text","text":"changed"},${imageBlock(IMAGE_A)}"""
         val replay = turnWithBlocks(reloaded, first to changed, second to TEXT_ONLY)
         val clientHistory = history(replay, first to "shot", second to "next")
@@ -422,26 +437,39 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
             .copy(rendering = CodeModeResultRendering(builder.toolMedia(body), builder.legacyResults(body)))
     }
 
-    /** A script parked by the daemon BEFORE V4-179: its first result (the turn [accept] builds for
-     *  that result's id) was accepted and persisted with that daemon's marker text and no media, the
-     *  script then asked for a second call, and the daemon restarted (the record reloads LOST).
+    /** A script parked by the daemon BEFORE V4-179: its first result, the content [block], was accepted
+     *  and persisted as the text [saved] writes for that result's id, the script then asked for a second
+     *  call, and the daemon restarted (the record reloads LOST).
      *  Returns the reloaded bridge and the two client ids. */
     private suspend fun parkedByPreviousDaemon(
-        accept: (CodexCodeModeBridge, String) -> CodexCodeModeBridge.Turn,
+        block: String,
+        saved: (String) -> String,
     ): Triple<CodexCodeModeBridge, String, String> {
         val runtime = ScriptedRuntime(ArrayDeque(listOf(calls("r1"), calls("r2"))))
         val manager = bridge(runtime)
         val first = start(manager, runtime)
-        val accepted = accept(manager, first)
+        val accepted = turnWithBlocks(manager, first to block)
         val sink = RecordingSink()
         manager.interceptor(accepted, null, disableParallel = false)
             .intercept(history(accepted, first to "one"), sink) { error("script still running") }
         val second = sink.tools.single().id
-        // What that daemon wrote: the V4-178 marker as the result's text, and no media key.
-        val legacyText = JsonPrimitive(accepted.rendering.legacy.single().output)
-        rewriteSavedResults { result -> JsonObject(result.filterKeys { it != "media" } + ("output" to legacyText)) }
+        // That daemon wrote a result's text and error flag, and no other key.
+        rewriteSavedResults { result ->
+            JsonObject(result.filterKeys { it == "isError" } + ("output" to JsonPrimitive(saved(first))))
+        }
         return Triple(bridge(ScriptedRuntime(ArrayDeque())), first, second)
     }
+
+    /** The V4-178 daemon's text for an image, spelled out because records on disk hold it, whatever today's code
+     *  writes. */
+    private fun savedImageText(id: String): String =
+        "[image omitted by splice code-mode from tool_result $id: image/png, ${IMAGE_A.length} base64 chars. A " +
+            "splice_exec script reads tool results as text only; call the tool outside code mode to see it]"
+
+    /** [savedImageText] for the PDF in [DOCUMENT]. */
+    private fun savedDocumentText(id: String): String =
+        "[document omitted by splice code-mode from tool_result $id: application/pdf, 4 base64 chars. A " +
+            "splice_exec script reads tool results as text only; call the tool outside code mode to see it]"
 
     private fun rewriteSavedResults(rewrite: (JsonObject) -> JsonObject) = stateFiles.rewriteRecords { record ->
         val results = record.getValue("results").jsonObject.mapValues { (_, r) -> rewrite(r.jsonObject) }

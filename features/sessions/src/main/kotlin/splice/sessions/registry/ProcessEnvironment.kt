@@ -55,7 +55,7 @@ public class ProcessEnvironment(
     /** The Mac's ps; a test of a Linux tree passes one that is not here, so its tree decides on a Mac too. */
     private val darwin: DarwinPs = DarwinPs(),
 ) {
-    private val localHead = Regex("^https?://127\\.0\\.0\\.1:(\\d+)")
+    private val localHead = Regex("^https?://127\\.0\\.0\\.1:(\\d+)(?:/.*)?$")
     private val onGateway = Regex("^https?://127\\.0\\.0\\.1:\\d+(?:/door|${Regex.escape(GATEWAY_PATH)})/?$")
     private val wanted = listOf(SPLICE_MARKER, BASE_URL_VARIABLE, MANTLE_URL_VARIABLE).map { "$it=".toByteArray() }
     private val configHome = listOf("$CONFIG_HOME_VARIABLE=").map { it.toByteArray() }

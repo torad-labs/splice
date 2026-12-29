@@ -197,7 +197,7 @@ export function loads(text: string): PyValue {
   return new Parser(text).parse();
 }
 
-const utf8Strict = new TextDecoder("utf-8", { fatal: true });
+const utf8Strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 /** json.loads(bytes): a UTF-8 BOM selects utf-8-sig, anything else decodes as strict UTF-8 (a decode
  *  failure is a ValueError in Python too). The UTF-16/32 sniffing arms of json.detect_encoding are
  *  not modelled: every producer these checks read speaks UTF-8. */
@@ -253,7 +253,6 @@ export function floatRepr(raw: string): string {
     mant = mant.slice(lead);
   }
   mant = mant.replace(/0+$/, "");
-  if (mant === "") mant = "0";
   const sign = neg ? "-" : "";
   if (exp < -4 || exp >= 16) {
     const head = mant.length > 1 ? `${mant[0]}.${mant.slice(1)}` : mant;
@@ -307,16 +306,12 @@ export function dumps(v: PyValue, itemSep = ", ", keySep = ": "): string {
 export function dumpsIndent(v: PyValue, indent = 2): string {
   const pad = (n: number) => " ".repeat(n * indent);
   const walk = (node: PyValue, depth: number): string => {
-    if (node === null) return "null";
-    if (node === true) return "true";
-    if (node === false) return "false";
-    if (typeof node === "string") return quote(node);
-    if (isPyNum(node)) return node.isFloat ? floatRepr(node.__pyNum) : node.__pyNum;
     if (Array.isArray(node)) {
       if (node.length === 0) return "[]";
       return `[\n${node.map((x) => pad(depth + 1) + walk(x, depth + 1)).join(",\n")}\n${pad(depth)}]`;
     }
-    const pairs = (node as PyObj).__pyObj;
+    if (!isPyObj(node)) return dumps(node);
+    const pairs = node.__pyObj;
     if (pairs.length === 0) return "{}";
     return (
       `{\n` +
@@ -335,10 +330,7 @@ export function fromJS(v: unknown): PyValue {
   if (v === null || v === undefined) return null;
   if (typeof v === "boolean") return v;
   if (typeof v === "string") return v;
-  if (typeof v === "number") {
-    if (Number.isInteger(v)) return num(String(v));
-    return num(v.toString());
-  }
+  if (typeof v === "number") return num(String(v));
   if (Array.isArray(v)) return v.map(fromJS);
   const pairs: [string, PyValue][] = Object.keys(v as Record<string, unknown>).map((k) => [
     k,

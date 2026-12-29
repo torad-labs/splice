@@ -52,7 +52,8 @@ class CodeModeNotifyWaitReplayTest : CodeModeBridgeTestSupport() {
         val sink = object : WireSink by calls {
             override suspend fun addTextBlock(text: String) { progress += text }
         }
-        val initial = ArrayDeque(listOf(outcome(outer("exec")), outcome(waitCall(), waitPreface)))
+        val wait = CodeModeNativeFixtures.waitCall("wait", "stable")
+        val initial = ArrayDeque(listOf(outcome(outer("exec")), outcome(wait, waitPreface)))
         val issued = bridge.interceptor(originalDetail(turn()), disableParallel = false).intercept(REQUEST, sink) {
             RoundResult.Outcome(initial.removeFirst())
         }.turn()
@@ -108,18 +109,6 @@ class CodeModeNotifyWaitReplayTest : CodeModeBridgeTestSupport() {
             ),
         ),
     )
-
-    private fun waitCall(): GatewayCustomCall {
-        val args = """{"cell_id":"stable"}"""
-        return GatewayCustomCall(
-            "wait",
-            "wait",
-            args,
-            buildJsonObject {
-                put("type", "function_call"); put("call_id", "wait"); put("name", "wait"); put("arguments", args)
-            },
-        )
-    }
 
     private fun outcome(call: GatewayCustomCall, preface: String = ""): TurnOutcome.Success = TurnOutcome.Success(
         false,

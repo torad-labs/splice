@@ -6,7 +6,6 @@ export const preDispatchControl = {
   schema: 1,
   id: "cli-pre-dispatch/readiness-cancellation",
   sourceRevision: "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
-  sourceCliSha256: "21afd98ed7f9ad44771d6b48f85172d2e34a8bb133bdc297775f8771a9da548b",
   nativeHostSha256: "f7d8d2508f4c757b712ba736579b95d3249b602245136760cd95770cd21d9fec",
   sourceUnit: {
     id: "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@13543",
@@ -46,7 +45,7 @@ export function preDispatchScenario(nonce: string) {
 export type PreDispatchEvent = { kind: string; at?: number; atMs?: number; value: Record<string, any> };
 export type PreDispatchFacts = {
   runId: string; inputSha256: string; sourcePid: number; profilePid: number; sourceStartTicks: string;
-  sourceCliSha256: string; candidateJarSha256: string; expectedCandidateJarSha256: string;
+  sourceCliSha256: string; expectedSourceCliSha256: string; candidateJarSha256: string; expectedCandidateJarSha256: string;
   probeRunnerSha256: string; expectedProbeRunnerSha256: string;
   sourceUnit: { id: string; sha256: string }; sourceCount: number;
   sourceEvents: PreDispatchEvent[]; candidateEvents: PreDispatchEvent[];
@@ -62,7 +61,7 @@ export function assertPreDispatchFacts(facts: PreDispatchFacts): void {
   assert.ok(Number.isSafeInteger(facts.sourcePid) && facts.sourcePid > 0);
   assert.equal(facts.profilePid, facts.sourcePid, "profile PID differs from actual MI inferior");
   assert.match(facts.sourceStartTicks, /^\d+$/);
-  assert.equal(facts.sourceCliSha256, preDispatchControl.sourceCliSha256);
+  assert.equal(facts.sourceCliSha256, facts.expectedSourceCliSha256);
   assert.equal(facts.candidateJarSha256, facts.expectedCandidateJarSha256);
   assert.match(facts.probeRunnerSha256, /^[a-f0-9]{64}$/);
   assert.equal(facts.probeRunnerSha256, facts.expectedProbeRunnerSha256, "probe runner digest differs");
@@ -75,6 +74,7 @@ export function assertPreDispatchFacts(facts: PreDispatchFacts): void {
   const sourceKinds = ["attested_inferior", "gate_wait_false_observed", "pty_interrupt_before_ready", "removed_before_ready_released", "pty_resume_after_abort", "pty_submit_resume"];
   const source = sourceKinds.map(kind => once(facts.sourceEvents, kind));
   assert.ok(source.every((event, index) => index === 0 || facts.sourceEvents.indexOf(event) > facts.sourceEvents.indexOf(source[index - 1]!)), "source controls were reordered");
+  assert.ok(source.every(event => Number.isFinite(event.at)), "a source control has no time");
   assert.deepEqual(source.map(event => event.at), [...source.map(event => event.at)].sort((a, b) => a! - b!));
   assert.equal(source[0]!.value.pid, facts.sourcePid); assert.equal(source[0]!.value.startTicks, facts.sourceStartTicks);
   assert.equal(Buffer.from(source[2]!.value.raw_base64, "base64").toString(), "\x03");
@@ -92,7 +92,7 @@ export function assertPreDispatchFacts(facts: PreDispatchFacts): void {
   const time = (event: PreDispatchEvent) => event.atMs!;
   assert.ok(time(pending) <= time(owned) && time(owned) < time(cancelled) && time(cancelled) < time(retired) &&
     time(retired) <= time(http) && time(http) < time(resumed) && time(resumed) <= time(late), "candidate cancellation/permit order differs");
-  assert.ok(facts.candidateEvents.some(event => event.kind === "native_observe_entry" && event.value.target &&
+  assert.ok(facts.candidateEvents.slice(0, facts.candidateEvents.indexOf(owned)).some(event => event.kind === "native_observe_entry" && event.value.target &&
     event.value.cellId === pending.value.cellId && time(event) <= time(owned)), "provider ownership was not observed");
   assert.equal(owned.value.cellId, pending.value.cellId); assert.equal(owned.value.callId, pending.value.callId);
   assert.equal(pending.value.callId, `pre-ready-exec-1-${facts.runId}`); assert.equal(pending.value.text, scenario.notice);

@@ -14,16 +14,13 @@
  *     object literal.
  *
  * What it cannot see is a program held in a variable it cannot resolve to a literal in the same file. That
- * is a limit of the instrument and is not read as a pass: a spawn of such a variable is reported as
- * unresolved by the caller when it is the file's only evidence, never silently charged or cleared.
+ * is a limit of the instrument: nothing reports such a spawn, so a pass says nothing about it.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import ts from "typescript";
-import { astGrepBin, SCAN_THREADS } from "./astgrep.ts";
-import { errorMessage } from "./handled-error.ts";
-import type { ShellWord } from "./no-python-shell.ts";
+import { scanBatch, type ShellWord } from "./no-python-shell.ts";
 
 export interface SourceFacts {
   /** argument vectors that start a process: analysed as one command each */
@@ -32,7 +29,7 @@ export interface SourceFacts {
   shell: string[];
 }
 
-const word = (value: string): ShellWord => ({ raw: JSON.stringify(value), value });
+export const word = (value: string): ShellWord => ({ raw: JSON.stringify(value), value });
 const argvOf = (values: readonly string[]): ShellWord[] => values.map(word);
 
 const CHILD_PROCESS = new Set(["child_process", "node:child_process"]);
@@ -55,12 +52,41 @@ function scriptKind(path: string): ts.ScriptKind {
 const literalText = (n: ts.Node): string | null =>
   ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) ? n.text : null;
 
+/** An identifier's or a string's text, as a property is named: `cmd` and `"cmd"` are one key. */
+const propertyKey = (n: ts.PropertyName): string | null => (ts.isIdentifier(n) ? n.text : literalText(n));
+
+/** The compiler's own scoping of one parsed file, with no library and no other file loaded. */
+function scopesOf(path: string, sf: ts.SourceFile): ts.TypeChecker {
+  const host: ts.CompilerHost = {
+    getSourceFile: () => sf,
+    getDefaultLibFileName: () => "",
+    writeFile: () => {},
+    getCurrentDirectory: () => "",
+    getCanonicalFileName: (name) => name,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+    fileExists: () => false,
+    readFile: () => undefined,
+  };
+  return ts.createProgram({ rootNames: [path], options: { noLib: true, noResolve: true, allowJs: true, types: [] }, host }).getTypeChecker();
+}
+
+/** Adds the program of each launcher entry in [text], when it is a launcher config written as JSON. */
+function launcherCommands(text: string, argv: ShellWord[][]): void {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") || !trimmed.includes("command")) return;
+  try {
+    for (const command of commandsIn(JSON.parse(trimmed))) argv.push(argvOf([command]));
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+  }
+}
+
 export function sourceFactsTs(path: string, text: string): SourceFacts {
   const out: SourceFacts = { argv: [], shell: [] };
   const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(path));
   const named = new Map<string, CalleeKind>(); // local name -> what it is
   const namespaces = new Set<string>(); // local names of the whole child_process module
-  const constants = new Map<string, string>(); // const NAME = "literal"
 
   const kindOfName = (name: string): CalleeKind | undefined =>
     PROGRAM_CALLS.has(name) ? "program" : COMMAND_LINE_CALLS.has(name) ? "command-line" : undefined;
@@ -84,8 +110,6 @@ export function sourceFactsTs(path: string, text: string): SourceFacts {
       }
     }
     if (ts.isVariableDeclaration(n) && n.initializer) {
-      const value = literalText(n.initializer);
-      if (ts.isIdentifier(n.name) && value !== null) constants.set(n.name.text, value);
       // const { spawnSync: launch } = require("child_process") / const cp = require("child_process")
       const init = n.initializer;
       if (ts.isCallExpression(init) && ts.isIdentifier(init.expression) && init.expression.text === "require") {
@@ -105,13 +129,23 @@ export function sourceFactsTs(path: string, text: string): SourceFacts {
   };
   collect(sf);
 
-  /** A string the expression evaluates to without running anything: literals, a const, a concatenation, and a
+  let scopes: ts.TypeChecker | undefined;
+  /** The literal the variable [n] names was declared with, by the file's own scoping: a shadowing name never answers for the
+   *  one it hides. A variable assigned again keeps that literal, since the spawn may still run it. */
+  const declaredText = (n: ts.Identifier): string | null => {
+    scopes ??= scopesOf(path, sf);
+    const literals = (scopes.getSymbolAtLocation(n)?.declarations ?? []).map((d) =>
+      ts.isVariableDeclaration(d) && d.initializer ? literalText(d.initializer) : null);
+    return literals.findLast((text) => text !== null) ?? null;
+  };
+
+  /** A string the expression evaluates to without running anything: literals, a variable, a concatenation, and a
    *  template whose substitutions become a placeholder word. */
   const strOf = (n: ts.Expression | undefined): string | null => {
     if (!n) return null;
     const lit = literalText(n);
     if (lit !== null) return lit;
-    if (ts.isIdentifier(n)) return constants.get(n.text) ?? null;
+    if (ts.isIdentifier(n)) return declaredText(n);
     if (ts.isParenthesizedExpression(n)) return strOf(n.expression);
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
       const l = strOf(n.left);
@@ -145,16 +179,6 @@ export function sourceFactsTs(path: string, text: string): SourceFacts {
     return n.elements.map((e) => strOf(e as ts.Expression) ?? "\u0000");
   };
 
-  const launcherCommand = (value: string): void => {
-    const trimmed = value.trim();
-    if (!trimmed.startsWith("{") || !trimmed.includes("command")) return;
-    try {
-      for (const command of commandsIn(JSON.parse(trimmed))) out.argv.push(argvOf([command]));
-    } catch (err) {
-      if (!(err instanceof SyntaxError)) throw err;
-    }
-  };
-
   const visit = (n: ts.Node): void => {
     if (ts.isCallExpression(n)) {
       const kind = calleeKind(n.expression);
@@ -173,7 +197,7 @@ export function sourceFactsTs(path: string, text: string): SourceFacts {
         // Bun.spawn(["prog", ...]) or Bun.spawn({ cmd: ["prog", ...] })
         const cmd =
           first && ts.isObjectLiteralExpression(first)
-            ? first.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && p.name.getText() === "cmd")?.initializer
+            ? first.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && propertyKey(p.name) === "cmd")?.initializer
             : first;
         const argv = arrayStrings(cmd);
         if (argv) out.argv.push(argvOf(argv));
@@ -184,12 +208,11 @@ export function sourceFactsTs(path: string, text: string): SourceFacts {
       out.shell.push(ts.isNoSubstitutionTemplateLiteral(t) ? t.text : t.head.text + t.templateSpans.map((s) => "X" + s.literal.text).join(""));
     }
     if (ts.isPropertyAssignment(n)) {
-      const key = ts.isIdentifier(n.name) || ts.isStringLiteral(n.name) ? n.name.text : null;
-      const value = strOf(n.initializer);
-      if (key === "command" && value !== null) out.argv.push(argvOf([value]));
+      const value = propertyKey(n.name) === "command" ? strOf(n.initializer) : null;
+      if (value !== null) out.argv.push(argvOf([value]));
     }
-    const lit = ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) ? n.text : null;
-    if (lit !== null) launcherCommand(lit);
+    const lit = literalText(n);
+    if (lit !== null) launcherCommands(lit, out.argv);
     ts.forEachChild(n, visit);
   };
   visit(sf);
@@ -218,19 +241,16 @@ export function commandsIn(value: unknown): string[] {
 const LIST = ["listOf", "arrayOf", "mutableListOf", "arrayListOf"];
 const JAVA_LIST = ["List.of", "Arrays.asList"];
 export function patterns(language: "kotlin" | "java"): { id: string; pattern: string }[] {
+  const kotlin = language === "kotlin";
   const all: string[] = [];
-  if (language === "kotlin") {
-    for (const c of ["ProcessBuilder", "commandLine", "$X.command"]) {
-      all.push(`${c}($F, $$$R)`, `${c}($F)`);
-      for (const l of LIST) all.push(`${c}(${l}($F, $$$R))`, `${c}(${l}($F))`);
-    }
+  for (const c of [kotlin ? "ProcessBuilder" : "new ProcessBuilder", "commandLine", "$X.command"]) {
+    all.push(`${c}($F, $$$R)`, `${c}($F)`);
+    for (const l of kotlin ? LIST : JAVA_LIST) all.push(`${c}(${l}($F, $$$R))`, `${c}(${l}($F))`);
+  }
+  if (kotlin) {
     all.push("$X.exec($F)", "$X.exec(arrayOf($F, $$$R))");
     all.push('put("command", $F)', '"command" to $F');
   } else {
-    for (const c of ["new ProcessBuilder", "commandLine", "$X.command"]) {
-      all.push(`${c}($F, $$$R)`, `${c}($F)`);
-      for (const l of JAVA_LIST) all.push(`${c}(${l}($F, $$$R))`, `${c}(${l}($F))`);
-    }
     all.push("$X.exec($F)", "$X.exec(new String[]{$F, $$$R})");
   }
   return all.map((pattern, i) => ({ id: `spawn-${i}`, pattern }));
@@ -246,6 +266,13 @@ function unquote(text: string): string | null {
   const raw = triple ? triple[1]! : /^"((?:[^"\\]|\\.)*)"$/.exec(t)?.[1];
   if (raw === undefined || raw.includes("$")) return null;
   return raw.replace(/\\(.)/g, "$1");
+}
+
+interface JvmHit {
+  readonly file: string;
+  readonly ruleId: string;
+  readonly text: string;
+  readonly metaVariables: { readonly single: Record<string, { text: string }>; readonly multi: Record<string, { text: string }[]> };
 }
 
 /** Kotlin and Java source files, as {path, text}: facts per path, from ONE ast-grep scan per language. */
@@ -265,34 +292,13 @@ export function sourceFactsJvm(repoRoot: string, files: readonly { path: string;
         LITERAL_RULE(language),
         ...patterns(language).map((p) => `id: ${p.id}\nlanguage: ${language}\nseverity: hint\nrule:\n  pattern: ${JSON.stringify(p.pattern)}`),
       ].join("\n---\n");
-      const r = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--inline-rules", rules, "--json=compact", dir], {
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      if (r.exitCode !== 0) {
-        throw new Error(
-          `no-python: ast-grep failed on the ${language} batch (exit ${r.exitCode}) reading ${mine.slice(0, 8).map((f) => f.path).join(", ")}: ${r.stderr.toString().trim()}`,
-        );
-      }
-      let hits: { file: string; ruleId: string; text: string; metaVariables: { single: Record<string, { text: string }>; multi: Record<string, { text: string }[]> } }[];
-      try {
-        hits = JSON.parse(r.stdout.toString() || "[]");
-      } catch (err) {
-        throw new Error(`no-python: ast-grep returned unreadable output for the ${language} batch (exit ${r.exitCode}): ${r.stderr.toString().trim() || errorMessage(err)}`, { cause: err });
-      }
+      const hits = scanBatch<JvmHit>(repoRoot, rules, dir, language, mine.map((f) => f.path));
       for (const h of hits) {
         const path = mine[names.indexOf(basename(h.file))]!.path;
         const facts = result.get(path) ?? { argv: [], shell: [] };
         result.set(path, facts);
         if (h.ruleId === "literal") {
-          const body = unquote(h.text)?.trim() ?? "";
-          if (body.startsWith("{") && body.includes("command")) {
-            try {
-              for (const command of commandsIn(JSON.parse(body))) facts.argv.push(argvOf([command]));
-            } catch (err) {
-              if (!(err instanceof SyntaxError)) throw err;
-            }
-          }
+          launcherCommands(unquote(h.text) ?? "", facts.argv);
           continue;
         }
         const first = unquote(h.metaVariables.single["F"]?.text ?? "");

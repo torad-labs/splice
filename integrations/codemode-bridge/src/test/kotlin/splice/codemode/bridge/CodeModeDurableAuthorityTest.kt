@@ -44,10 +44,21 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileTime
 import kotlin.time.Duration.Companion.hours
 
-class CodeModeDurableAuthorityTest : CodeModeBridgeTestSupport() {
-    private val json = Json { encodeDefaults = true }
-    private val codec = CodexCodeModeHistoryCodec(json)
+abstract class CodeModeDurableTestSupport : CodeModeBridgeTestSupport() {
+    protected val json = Json { encodeDefaults = true }
+    internal val codec = CodexCodeModeHistoryCodec(json)
 
+    /** A ledger over this test's state files, as a head that starts now opens it. */
+    internal fun ledger() = CodeModeUpstreamLedger(
+        storage = CodeModeHistoryStorage(stateLocation(), json, 4L * 1024 * 1024),
+    )
+
+    protected fun user(text: String): JsonElement = item("""{"role":"user","content":"$text"}""")
+    protected fun assistant(text: String): JsonElement = item("""{"role":"assistant","content":"$text"}""")
+    protected fun item(text: String): JsonElement = json.parseToJsonElement(text)
+}
+
+class CodeModeDurableAuthorityTest : CodeModeDurableTestSupport() {
     @ParameterizedTest
     @ValueSource(strings = ["custom_tool_call_output", "function_call_output"])
     fun `a truncated image in a rejected post cannot poison the next turn without a saved cell`(type: String) {
@@ -275,10 +286,6 @@ class CodeModeDurableAuthorityTest : CodeModeBridgeTestSupport() {
         """{"role":"user","content":[{"type":"input_image","image_url":"${CodeModeImageSamples.intact}"}]}""",
     )
 
-    private fun ledger() = CodeModeUpstreamLedger(
-        storage = CodeModeHistoryStorage(stateLocation(), json, 4L * 1024 * 1024),
-    )
-
     private fun assertStorageRefusal(
         failure: CodeModePersistenceException,
         storage: CodeModeStorageFault,
@@ -301,15 +308,9 @@ class CodeModeDurableAuthorityTest : CodeModeBridgeTestSupport() {
             }
         }
     }
-    private fun user(text: String): JsonElement = item("""{"role":"user","content":"$text"}""")
-    private fun assistant(text: String): JsonElement = item("""{"role":"assistant","content":"$text"}""")
-    private fun item(text: String): JsonElement = json.parseToJsonElement(text)
 }
 
-class CodeModeDurableRetentionTest : CodeModeBridgeTestSupport() {
-    private val json = Json { encodeDefaults = true }
-    private val codec = CodexCodeModeHistoryCodec(json)
-
+class CodeModeDurableRetentionTest : CodeModeDurableTestSupport() {
     @Test
     fun `history journal prefers existing jsonl over a newer legacy json sibling`() {
         val key = "prefer-jsonl"
@@ -476,12 +477,4 @@ class CodeModeDurableRetentionTest : CodeModeBridgeTestSupport() {
         assertEquals(restoredB.sent + user("after-b"), finalById.getValue(childBId).sent)
         assertEquals(restoredA.sent, finalById.getValue(branchAId).sent)
     }
-
-    private fun ledger() = CodeModeUpstreamLedger(
-        storage = CodeModeHistoryStorage(stateLocation(), json, 4L * 1024 * 1024),
-    )
-
-    private fun user(text: String): JsonElement = item("""{"role":"user","content":"$text"}""")
-    private fun assistant(text: String): JsonElement = item("""{"role":"assistant","content":"$text"}""")
-    private fun item(text: String): JsonElement = json.parseToJsonElement(text)
 }

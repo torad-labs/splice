@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test
 import splice.core.turn.TurnOutcome
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeLimits
-import splice.upstream.codemode.CodeModeStep
 
 /** an exec output reads as codex frames it (codex-rs core/src/tools/code_mode/output.rs:31 and
  *  mod.rs:283): status, wall time, "Output:", the script's text, and "Script error:" last on a failure. */
@@ -52,15 +51,7 @@ class CodeModeExecOutputTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a bridge reports elapsed time from its explicit mutable clock`() = runTest {
         val clock = MutableClock(1_000)
-        val runtime = ScriptedRuntime(
-            ArrayDeque(
-                listOf(
-                    CodeModeStep.Calls(listOf(call("read", "Read"))),
-                    CodeModeStep.Completed("done"),
-                ),
-            ),
-        )
-        val manager = bridge(runtime, clock = clock)
+        val manager = bridge(readThenDone(), clock = clock)
         val sink = RecordingSink()
         manager.interceptor(turn(), disableParallel = false)
             .intercept(BASE_REQUEST, sink) { RoundResult.Outcome(outerOutcome()) }

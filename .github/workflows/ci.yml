@@ -250,6 +250,11 @@ jobs:
         env:
           WORKER: ${{ matrix.worker }}
         run: bun tools/gate ci worker "$WORKER"
+      # The worker's own `rules` leg is the verdict. This only shows its findings on the diff, so it never fails. GitHub
+      # keeps about 10 errors and 10 warnings of a step; the rest are in the log.
+      - name: Annotate wall violations
+        if: ${{ !cancelled() && matrix.worker == (github.event_name == 'pull_request' && 'direct' || 'source') }}
+        run: ./node_modules/.bin/ast-grep scan --format github || true
       - name: Keep candidate-bound receipts even on failure
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -465,24 +470,3 @@ jobs:
               }),
             ]);
             await summary.write();
-
-  walls-annotate:
-    # Annotation-only surface for ast-grep wall violations.
-    # The gate job (`npm run gate` = `bun tools/gate run`) remains the SOLE pass/fail authority
-    # (same checker run twice deliberately). The `|| true` is deliberate:
-    # this job exists only to surface violations as PR diff annotations, not
-    # to block merges. GitHub caps annotations at roughly 10 error + 10 warning
-    # per step, so large violation sets truncate to the log.
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.2
-      - name: install workspaces
-        run: bun install --frozen-lockfile
-      - name: annotate wall violations
-        run: ./node_modules/.bin/ast-grep scan --format github || true

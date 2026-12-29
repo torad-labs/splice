@@ -49,8 +49,7 @@ internal interface TurnTerminal : WireSink {
 
     /** True once [emitTerminal] delivered the clean ending — never for an error or an abandon.
      *  What tells a detached compaction's recording (TurnStreamer) apart from a truncated or
-     *  failed one without any consumer reading terminal literals off the frames (L3). Default
-     *  false: the collecting sink has no detached consumer. */
+     *  failed one without any consumer reading terminal literals off the frames (L3). */
     public val endedCleanly: Boolean get() = false
 
     /** The reason this terminal wrote in a clean ending, or null when it did not write one. */

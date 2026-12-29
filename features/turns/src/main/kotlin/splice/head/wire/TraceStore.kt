@@ -2,8 +2,8 @@
 // each response and client frame, and the turn's outcome and perf. One record per JSONL line,
 // one file per UTC day under the state dir's `trace/` directory.
 //
-// ON BY DEFAULT (operator 2026-09-28): every head constructs this store unless its own override
-// explicitly says `trace = false`. `splice doctor` names opted-out heads, and `splice trace
+// ON BY DEFAULT (operator 2026-09-28): every head constructs this store, and its TraceSwitch decides per request
+// whether it records; it starts on unless the head's own override says `trace = false`. `splice doctor` names opted-out heads, and `splice trace
 // <head> --purge` deletes retained days. The directory is OWNER-ONLY because records carry
 // whole conversations (ActivityDays ownerOnly → SecureFile.ownerOnlyDirectory).
 //

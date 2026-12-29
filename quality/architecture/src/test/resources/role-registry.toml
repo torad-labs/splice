@@ -92,7 +92,6 @@ names = [
     "TurnEnd",
     "UpstreamBytes",
     "UnregisteredWork",
-    "UnregisteredWork",
     "WsRoundAbort",
     "NativeGrpcProtocolEvent",
     "NativeGrpcWaitReleased",

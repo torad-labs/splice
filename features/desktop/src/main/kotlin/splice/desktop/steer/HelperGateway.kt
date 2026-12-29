@@ -50,14 +50,18 @@ public class HelperGateway(
     public suspend fun answer(call: ApplicationCall, ask: DoorAsk, cli: String): Boolean = withContext(io) {
         val bindings = coordinator.book.read()
         if (bindings.isEmpty()) return@withContext false
-        val tool = localStep(ask.request) ?: return@withContext false
+        val tools = ask.request["tools"] as? JsonArray ?: return@withContext false
+        val names = tools.mapNotNull { JsonScalars.str(it as? JsonObject, "name") }
+        val tool = localStep(names) ?: return@withContext false
         val last = lastText(ask.request)
         val step = bindings.firstNotNullOfOrNull { select(it, cli, last) } ?: return@withContext false
         val stream = ask.request["stream"] == JsonPrimitive(true)
         val match = resolve(step, cli) ?: return@withContext false
         if (!origin.owns(call, match.file, cli)) return@withContext false
         replies.answer(call, ask.model, stream) {
-            withContext(io) { next(match, cli, last, tool, call) }
+            withContext(io) {
+                if (match.helper) next(match, cli, last, tool, call) else delivery(match, cli, tool, names)
+            }
         }
         true
     }
@@ -117,7 +121,6 @@ public class HelperGateway(
         tool: LocalTool,
         call: ApplicationCall,
     ): LocalTool? {
-        if (!match.helper) return delivery(match, cli, tool)
         val binding = match.binding
         val worker = requireNotNull(binding.worker)
         return when (worker.phase) {
@@ -139,11 +142,22 @@ public class HelperGateway(
             tool
         }
 
-    private suspend fun delivery(match: Bound, cli: String, tool: LocalTool): LocalTool? {
+    private suspend fun delivery(match: Bound, cli: String, tool: LocalTool, names: List<String>): LocalTool? {
         val bell = match.binding.bell ?: return null
         if (bell.destination?.session != cli) return null
-        withTimeoutOrNull(READY_MS) { coordinator.changes.first { coordinator.accepted(bell) } }
-        return tool
+        val ready = withTimeoutOrNull(READY_MS) { coordinator.changes.first { coordinator.accepted(bell) } }
+        if (!bell.choice) return tool
+        val card = coordinator.decide(bell, ready != null && CLOSE_DECISION in names)
+            ?: return tool.copy(id = bell.stepId)
+        val choice = requireNotNull(card.choice)
+        return LocalTool(
+            bell.stepId,
+            CLOSE_DECISION,
+            buildJsonObject {
+                put("message_id", card.id)
+                put("chose", choice)
+            },
+        )
     }
 
     /** The connection waits on inbox changes, not a timer poll. A native tool keeps Desktop's turn active. */
@@ -201,9 +215,7 @@ public class HelperGateway(
         coordinator.book.read().singleOrNull { it.worker?.token == token }
 
     /** Look up an existing tool, or ask the coordinator for zero rows. No file access, project content or prompt. */
-    private fun localStep(request: JsonObject): LocalTool? {
-        val tools = request["tools"] as? JsonArray ?: return null
-        val names = tools.mapNotNull { JsonScalars.str(it as? JsonObject, "name") }
+    private fun localStep(names: List<String>): LocalTool? {
         val id = "toolu_${UUID.randomUUID()}"
         return when {
             SEARCH in names -> LocalTool(id, SEARCH, buildJsonObject { put("query", "select:Read") })

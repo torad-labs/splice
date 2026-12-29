@@ -69,7 +69,12 @@ internal data class HelperBell(
     val id: String? = null,
     val turn: String? = null,
     val forwarded: Boolean = false,
-)
+    val choice: Boolean = false,
+    val recipientTurn: String? = null,
+    val decided: Boolean = false,
+) {
+    val stepId: String get() = "toolu_splice_card_$token"
+}
 
 @Serializable
 internal data class ProjectBinding(
@@ -88,6 +93,7 @@ internal data class ProjectBinding(
                 UUID.randomUUID().toString(),
                 message?.address(),
                 message?.id,
+                choice = message?.card?.choice != null,
             ),
         )
     }

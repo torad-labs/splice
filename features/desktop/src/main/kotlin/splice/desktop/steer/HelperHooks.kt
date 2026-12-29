@@ -15,6 +15,7 @@ public data class ProjectHook(
     val thread: String? = null,
     val restarted: Boolean = false,
     val failed: Boolean = false,
+    val confirmation: CardConfirmation? = null,
 )
 
 /** An opaque coordination message only. Human input goes exclusively to its destination's own waiter. */
@@ -56,7 +57,10 @@ internal class HelperHooks(
             ?: HelperThread(token, HelperPhase.CREATING)
         val next = plan.copy(
             worker = worker,
-            bell = binding.bell?.copy(turn = event.turn),
+            bell = bell?.copy(
+                turn = event.turn,
+                recipientTurn = event.turn.takeIf { bell.destination == binding.main },
+            ),
             renewAt = clock() + helperRenewAfterMs,
         )
         return HelperDispatch(token, worker.target).takeIf { book.replace(binding, next) }

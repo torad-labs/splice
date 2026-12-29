@@ -4,6 +4,7 @@
 // (docs/specs/harness.md, decision 5.)
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { join } from "node:path";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { CodexBackend, FAST, gptEnv, gptHead } from "../speed/lib/codex.ts";
@@ -29,15 +30,17 @@ beforeAll(async () => {
   backend = CodexBackend.start([{ slug: "gpt-6-astra", tiers: [FAST] }]);
   worker = new Worker().start();
   worker.text = (a) => `What the worker found for ${a.body.session}: src/main.ts:10-42 holds the entry point.`;
-  const logins = `/tmp/claude-1000/harness-dialects-${process.pid}`;
-  s = await Splice.boot(
+  s = await Splice.create("", { ...KEYS, ...gptEnv(backend.url) });
+  // in the home, which goes when the check ends
+  const logins = join(s.home, "logins");
+  s.writeConfig(
     mockHead({ key: "chat", command: "claude-chat", port: await freePort(), url: chat.url, model: "chat-large" }) +
       mockHead({ key: "chatoff", command: "claude-chatoff", port: await freePort(), url: chat.url, model: "chat-large" }) +
       gptHead({ key: "gpt", command: "claude-gpt", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }) +
       gptHead({ key: "gptoff", command: "claude-gptoff", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }) +
       capability("brief", { heads: ["chat", "gpt"], url: worker.url }),
-    { ...KEYS, ...gptEnv(backend.url) },
   );
+  await s.start();
   on.chat = await launch(s, "claude-chat");
   off.chat = await launch(s, "claude-chatoff");
   on.gpt = await launch(s, "claude-gpt");

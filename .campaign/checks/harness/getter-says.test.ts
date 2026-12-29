@@ -90,15 +90,15 @@ describe("getter-says", () => {
     up.slow = (body) => (sessionOf(body) === session ? 5000 : 0);
     let done = false;
     const seen: string[] = [];
-    const finished = sending.then((sent) => {
+    const over = () => {
       done = true;
-      return sent;
-    });
+    };
+    void sending.then(over, over);
     while (!done) {
       seen.push(line(astra, session));
       await Bun.sleep(100);
     }
-    const sent = await finished;
+    const sent = await sending;
     expect(sent.status).toBe(200);
     expect(sent.body).toContain(up.reply());
     expect(fake.of(typed).length).toBe(1);

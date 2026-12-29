@@ -6,17 +6,17 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Launched } from "../../speed/lib/session.ts";
+import { type RuleDeclared, ruleTable } from "./capability.ts";
 import type { McpCall, McpScript } from "./mcp-server.ts";
 
 export type { McpCall, McpScript };
 
 const SERVER = join(import.meta.dir, "mcp-server.ts");
 
-/** A server that answers its tools at once with its own text. */
+/** A server that answers its tools at once with empty text. */
 export const READY = (tools: string[]): McpScript => ({ tools, waitMs: 0, progress: [], gapMs: 0, end: { text: "" } });
 
-/** One stdio MCP server a person declares: `bun mcp-server.ts`, told what to do through `script`, recording to
- *  `record`. An `end` with empty text answers with `text(call)`. */
+/** One stdio MCP server a person declares: `bun mcp-server.ts`, told what to do through `script`, recording its calls. */
 export class McpServer {
   readonly name: string;
   readonly tools: string[];
@@ -40,7 +40,7 @@ export class McpServer {
     return { type: "stdio", command: process.execPath, args: [SERVER], env: { FAKE_MCP_SCRIPT: this.scriptFile, FAKE_MCP_RECORD: this.recordFile } };
   }
 
-  /** What the server does with its next calls; `end: { text: "" }` answers with the server's own text. */
+  /** What the server does with its next calls; `end: { text: "" }` answers with empty text. */
   set script(s: Partial<McpScript>) {
     this.current = { ...READY(this.tools), ...s };
     this.write();
@@ -112,34 +112,14 @@ export function seat(l: Launched, session: string, folder: string): void {
   writeFileSync(join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId: session, cwd: folder, startedAt: Date.now(), kind: "interactive", entrypoint: "cli" }));
 }
 
-export interface McpDeclared {
-  heads: string[];
+export interface McpDeclared extends RuleDeclared {
   server: string;
   tool: string;
-  when?: string;
-  place?: string;
-  may?: string;
-  message?: string;
-  color?: string;
-  timeout?: number;
-  onFailure?: string;
-  send?: string[];
 }
 
 /** A capability's table in splice.toml whose worker is the tool `tool` of the MCP server `server`. */
 export function mcpCapability(name: string, o: McpDeclared): string {
-  return `
-[capabilities.${name}]
-heads = [${o.heads.map((h) => `"${h}"`).join(", ")}]
-call = "rule"
-${o.when ? `when = ${o.when}` : ""}
-place = "${o.place ?? "first-user-message"}"
-may = "${o.may ?? "add"}"
-message = "${o.message ?? "Reading the request"}"
-color = "${o.color ?? "cyan"}"
-timeout_s = ${o.timeout ?? 30}
-on_failure = "${o.onFailure ?? "open"}"
-send = [${(o.send ?? ["first_user_message"]).map((f) => `"${f}"`).join(", ")}]
+  return `${ruleTable(name, o)}
 worker = { kind = "mcp", server = "${o.server}", tool = "${o.tool}" }
 `;
 }

@@ -7,7 +7,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { type Launched, launch, sessionKey } from "../speed/lib/session.ts";
-import { KEYS, type Message, PRINT, Provider, type SendOptions, Worker, blocks, capability, first, head, opening, send } from "./lib/capability.ts";
+import { IDLE, KEYS, type Message, PRINT, Provider, type SendOptions, Worker, blocks, capability, first, head, opening, send, today } from "./lib/capability.ts";
 
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
@@ -41,15 +41,11 @@ afterAll(async () => {
 });
 
 afterEach(() => {
-  worker.work = { waitMs: 0, progress: [], gapMs: 0, end: { text: "" }, status: null };
+  worker.work = IDLE;
 });
 
 /** What the provider behind a head with no capability is sent for `messages`: the request as it is today. */
-async function asToday(messages: Message[], o: SendOptions = {}): Promise<Message[]> {
-  const session = crypto.randomUUID();
-  await send(off, session, messages, o);
-  return borealis.of(session).at(-1)!.body.messages;
-}
+const asToday = (messages: Message[], o: SendOptions = {}) => today(off, borealis, messages, o);
 
 describe("capability-http", () => {
   test("the worker is asked once, with the fields its declaration names and nothing else", async () => {

@@ -187,10 +187,10 @@ describe("capability-failure", () => {
 
   test("the log says which capability failed, and never holds the worker's key", async () => {
     brief.work = { ...IDLE, status: 500 };
-    await first(open, "Add a --since flag to the logs command.");
-    const log = readFileSync(s.log, "utf8");
-    expect(log).toContain("brief");
-    expect(log).not.toContain(KEYS.WORKER_KEY);
+    const { session } = await first(open, "Add a --since flag to the logs command.");
+    const log = () => readFileSync(s.log, "utf8");
+    await until("this turn's failure in the log", () => log().split("\n").some((l) => l.includes("capability brief failed") && l.includes(session)));
+    expect(log()).not.toContain(KEYS.WORKER_KEY);
   });
 
   test("open: a worker that cannot be reached leaves the turn as it is today", async () => {

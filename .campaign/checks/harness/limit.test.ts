@@ -28,10 +28,7 @@ afterAll(async () => {
   up?.stop();
 });
 
-beforeEach(() => {
-  up.behaviour.status = null;
-  up.behaviour.replyHeaders = {};
-});
+beforeEach(lift);
 
 const typed = (text: string) => [{ role: "user", content: opening(text) }];
 

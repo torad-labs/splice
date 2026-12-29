@@ -5,35 +5,16 @@
 // Chromium, since pilot.js loads on every console page (Activity, a deck page, since the old Requests page went). Review of PR 450, round 2: the regex's replacement (CodeQL
 // js/redos, alert 31) dropped the units the old pattern spelled from two ("min" from "m" and "in"), so a minutes line
 // became new words.
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { Browser, Page } from "@playwright/test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { layout } from "../gate/src/lib/repo.ts";
-import { launchBrowser } from "../lib/browser.ts";
+import { beforeAll, expect, test } from "bun:test";
+import type { Page } from "@playwright/test";
+import { servePages } from "./page-server.ts";
 
-const consoleDir = join(layout().repoRoot, "app/src/main/resources/console");
-const server = Bun.serve({
-  port: 0,
-  fetch(req) {
-    const path = new URL(req.url).pathname;
-    if (path.startsWith("/api/")) return Response.json({});
-    const file = join(consoleDir, path.slice(1));
-    return path !== "/" && existsSync(file) && file.startsWith(consoleDir) ? new Response(Bun.file(file)) : new Response("no", { status: 404 });
-  },
-});
-
-let browser: Browser;
+const site = servePages();
 let page: Page;
 beforeAll(async () => {
-  browser = await launchBrowser();
-  page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  await page.goto(`http://127.0.0.1:${server.port}/activity.html`, { waitUntil: "load" });
+  page = await site.newPage({ viewport: { width: 1440, height: 1000 } });
+  await page.goto(`${site.url}/activity.html`, { waitUntil: "load" });
 }, 30_000);
-afterAll(async () => {
-  await browser.close();
-  server.stop(true);
-});
 
 // pilot.js declares PILOT with `const` at script level, a binding of the page's global scope and no property of window,
 // so the page's code names it bare.

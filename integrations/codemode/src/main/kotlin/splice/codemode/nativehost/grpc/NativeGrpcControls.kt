@@ -9,7 +9,7 @@ internal class NativeGrpcControls(
     private val executions: NativeGrpcExecutionsRun,
     private val waits: NativeGrpcWaits,
     private val admission: NativeGrpcExecutions,
-    sink: NativeGrpcRunSink,
+    private val sink: NativeGrpcRunSink,
 ) {
     private val yields = NativeGrpcYields(channel, sink)
 
@@ -28,7 +28,7 @@ internal class NativeGrpcControls(
             "operation/yield" -> yield(operation)
             "operation/abandon" -> {
                 executions.abandon(operation)
-                admission.abandon(operation)?.let { NativeGrpcAbandonedCells.terminate(channel, it) }
+                admission.abandon(operation)?.let { NativeGrpcAbandonedCells.terminate(channel, sink, it) }
             }
             else -> error("Unknown CodeMode observation control")
         }

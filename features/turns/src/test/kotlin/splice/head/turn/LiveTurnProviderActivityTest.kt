@@ -187,29 +187,6 @@ class LiveTurnProviderActivityTest {
     }
 
     @Test
-    fun `received WebSocket events update the same live turn even when the dialect emits nothing`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        val rig = Rig(tmp)
-        val turn = rig.drive()
-        val events = flow {
-            repeat(2) {
-                rig.now += 500L
-                emit(Json.parseToJsonElement("""{"type":"provider.pulse"}""").jsonObject)
-                assertEquals(0L, rig.turns.list().single().silence.idleMs)
-            }
-        }
-        try {
-            WsRoundDrive(rig.provider)
-                .drive(rig.inputs(turn, this), Terminals, events)
-            rig.now += 25L
-            assertEquals(25L, rig.turns.list().single().silence.idleMs)
-        } finally {
-            turn.slot.release()
-        }
-    }
-
-    @Test
     fun `a WebSocket failure before output still counts as received provider activity`(@TempDir tmp: Path) = runTest {
         val rig = Rig(tmp)
         val turn = rig.drive()

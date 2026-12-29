@@ -18,6 +18,9 @@ import splice.core.terminal.TerminalOutput
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
+import java.io.PipedReader
+import java.io.PipedWriter
+import java.io.Reader
 import java.io.StringReader
 import java.net.InetSocketAddress
 import java.net.URI
@@ -108,18 +111,23 @@ class McpStdioBridgeWireTest {
             repeat(PROGRESS_EVENTS) { exchange.responseBody.write("data: $progress\n\n".toByteArray()) }
             exchange.responseBody.write("data: {\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}\n\n".toByteArray())
         }
-        val last = StringBuilder()
+        val answered = CountDownLatch(1)
         val stdout = object : OutputStream() {
             override fun write(byte: Int): Unit = error("the bridge writes whole lines")
 
             override fun write(line: ByteArray) {
-                last.setLength(0)
-                last.append(line.decodeToString(0, minOf(line.size, CALL.length)))
+                if ("\"result\"" in line.decodeToString(0, minOf(line.size, CALL.length))) answered.countDown()
             }
         }
+        // The client stays until it has its answer: one that has gone is waited for only a bounded time.
+        val client = PipedWriter()
+        val ran = bridged(PipedReader(client), stdout)
+        client.write("$CALL\n")
+        client.flush()
 
-        assertTrue(bridged("$CALL\n", stdout).get(BACKSTOP_S, TimeUnit.SECONDS))
-        assertTrue("\"result\"" in last, "$last")
+        assertTrue(answered.await(BACKSTOP_S, TimeUnit.SECONDS), "the call was never answered")
+        client.close()
+        assertTrue(ran.get(BACKSTOP_S, TimeUnit.SECONDS))
     }
 
     @Test
@@ -233,8 +241,14 @@ class McpStdioBridgeWireTest {
         input: String,
         output: OutputStream,
         transport: McpStdioTransport = http(),
+    ): Future<Boolean> = bridged(StringReader(input), output, transport)
+
+    private fun bridged(
+        input: Reader,
+        output: OutputStream,
+        transport: McpStdioTransport = http(),
     ): Future<Boolean> = threads.submit<Boolean> {
         val bridge = McpStdioBridge("t", transport, Dispatchers.IO, TerminalOutput {})
-        runBlocking { bridge.run(BufferedReader(StringReader(input)), output) }
+        runBlocking { bridge.run(BufferedReader(input), output) }
     }
 }

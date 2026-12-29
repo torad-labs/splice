@@ -2,6 +2,7 @@ package splice.codemode.bridge
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -15,6 +16,7 @@ import splice.codemode.bridge.stream.CodeModeUpstreamPost
 import splice.codemode.bridge.stream.CodeModeUpstreamPosts
 import splice.core.index.WireBlockIndex
 import splice.core.parse.AnthropicParse
+import splice.core.reasoning.ReasoningReplay
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.ResponseShape
@@ -70,6 +72,34 @@ private val TERMINATED_HEADER = Regex("^Script terminated\nWall time \\d+\\.\\d 
 internal fun terminatedEvidence(output: String): JsonObject {
     val header = checkNotNull(TERMINATED_HEADER.find(output)) { "not a terminated exec output: ${output.take(80)}" }
     return Json.parseToJsonElement(output.substring(header.range.last + 1)).jsonObject
+}
+
+/** The Responses items a client's history is written with, for a suite to import by name. */
+internal object CodeModeWireItems {
+    fun body(items: List<String>): String = """{"input":[${items.joinToString(",")}]}"""
+
+    fun user(text: String): String = """{"role":"user","content":"$text"}"""
+
+    fun read(id: String): String = """{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"}"""
+
+    fun output(id: String, text: String): String =
+        """{"type":"function_call_output","call_id":"$id","output":"$text"}"""
+
+    fun item(text: String): JsonElement = Json.parseToJsonElement(text)
+
+    /** The client's Read call [id] and the "result" it answered with. */
+    fun callback(id: String): List<JsonElement> = listOf(item(read(id)), item(output(id, "result")))
+
+    /** GPT's reasoning item [id], with encrypted content of its own, as an outcome hands it over. */
+    fun reasoningEnvelope(id: String): String = checkNotNull(
+        ReasoningReplay.encodeReasoningEnvelope(
+            buildJsonObject {
+                put("type", "reasoning")
+                put("id", id)
+                put("encrypted_content", "e-$id")
+            },
+        ),
+    )
 }
 
 abstract class CodeModeBridgeTestSupport {
@@ -174,19 +204,16 @@ abstract class CodeModeBridgeTestSupport {
             """"messages":[{"role":"user","content":"hi"}]}""",
     )
 
-    protected fun nonTextResultBody() = parseBody(
-        """{"model":"gpt-6-astra","max_tokens":100,"tools":[{"name":"Read","input_schema":{"type":"object"}}],""" +
-            """"messages":[{"role":"user","content":[{"type":"tool_result",""" +
-            """"tool_use_id":"toolu_splice_test","content":[{"type":"image",""" +
-            """"source":{"type":"base64","media_type":"image/png","data":"${DARK_PNG}"}}]}]}]}""",
-    )
+    protected fun nonTextResultBody() = imageResultBody(DARK_PNG)
 
     /** V4-179: an image the renderer cannot map (empty payload) — omitted, with DR-164's reason. */
-    protected fun unreadableResultBody() = parseBody(
+    protected fun unreadableResultBody() = imageResultBody("")
+
+    private fun imageResultBody(data: String) = parseBody(
         """{"model":"gpt-6-astra","max_tokens":100,"tools":[{"name":"Read","input_schema":{"type":"object"}}],""" +
             """"messages":[{"role":"user","content":[{"type":"tool_result",""" +
             """"tool_use_id":"toolu_splice_test","content":[{"type":"image",""" +
-            """"source":{"type":"base64","media_type":"image/png","data":""}}]}]}]}""",
+            """"source":{"type":"base64","media_type":"image/png","data":"$data"}}]}]}]}""",
     )
 
     /** V4-114 / V4-178: a bridge tool result whose content is text AND then an image.

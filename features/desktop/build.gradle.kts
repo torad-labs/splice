@@ -50,7 +50,13 @@ tasks.register<Jar>("desktopPeersJar") {
     from(desktopPeers.output)
     // Carried, never run by the daemon: whoever holds the pinned key unpacks and starts it (tools/cowork/README.md).
     from(rootProject.layout.projectDirectory.dir("tools/cowork")) {
-        include("*.js", "main.ts", "link.sh", "keyboard-lender@torad.ai/*")
+        include("*.js", "main.ts", "key-hold.ts", "link.sh", "keyboard-lender@torad.ai/*")
+        into("cowork")
+    }
+}
+tasks.processTestResources {
+    from(rootProject.layout.projectDirectory.dir("tools/cowork")) {
+        include("phone.test.ts", "test/desktop.js")
         into("cowork")
     }
 }

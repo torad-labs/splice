@@ -77,10 +77,11 @@ class ProbeEconomicsTest {
         @TempDir dir: Path,
     ) {
         val rows = listOf(SYNTHETIC_PROBE_ROW, MODELED_WORK_ROW, LOCAL_WORK_ROW)
+        var reads = 0
         fun read(torn: String, olderLoop: Boolean = false): EconomicsStoreSource {
-            val file = dir.resolve("head-${torn.length}-perf.jsonl")
+            val home = Files.createDirectory(dir.resolve("read-${reads++}"))
+            val file = home.resolve("head-perf.jsonl")
             Files.writeString(file, (rows + torn).joinToString("\n") + "\n")
-            val home = dir.resolve("store-${torn.length}")
             val store = store(home)
             store.record(turn("", 0, 30, 15, 2L to 1L), outcome = "error:upstream-failed")
             recordWork(store)

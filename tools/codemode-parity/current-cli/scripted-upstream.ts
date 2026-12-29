@@ -27,9 +27,10 @@ export function yieldedCell(input: ObjectValue[], id: string): string {
   const rows = input.filter(item => item.type === "custom_tool_call_output" && item.call_id === id && item.name !== "exec");
   if (rows.length !== 1) throw Error(`Expected exactly one primary exec result for ${id}`);
   const output = rows[0]!.output;
-  const header = typeof output === "string" ? output : Array.isArray(output) ? object(output[0])?.text : undefined;
+  const first = Array.isArray(output) ? object(output[0]) : undefined;
+  const header = typeof output === "string" ? output : first?.type === "input_text" ? first.text : undefined;
   if (typeof header !== "string") throw Error("Yielded cell has no typed status header");
-  const match = header.match(/^Script running with cell ID ([^\n]+)\nWall time /);
+  const match = header.match(/^Script running with cell ID ([^\n]+)\nWall time [0-9]+\.[0-9] seconds\nOutput:\n/);
   if (!match) throw Error("Wait action was not preceded by an actual yielded exec");
   return match[1]!;
 }
@@ -83,6 +84,7 @@ export function startScriptedUpstream(scenario: CliScenario, directory: string, 
         const body = await request.json() as ObjectValue;
         requests.push(body);
         const title = isTitleRequest(body);
+        if (!title && interruptionHeld) throw Error("A task request arrived before the held interruption was aborted");
         if (!title) await reviewControl?.beforeTask();
         const sequence = title ? ++auxiliaryRequests : ++taskRequests;
         const id = `${title ? "title" : "response"}-${sequence}`;
@@ -93,11 +95,15 @@ export function startScriptedUpstream(scenario: CliScenario, directory: string, 
         if (!title && scenario.interruption && sequence === interruptionRequest) {
           const cellId = yieldedCell(input, callId(scenario, scenario.interruption.actionIndex ?? 0));
           const receipt = { schema: 1, request: sequence, cellId, startedAt: Date.now(), abortedAt: undefined as number | undefined };
-          const save = () => writeFile(resolve(directory, "interruption-hold.json"), JSON.stringify(receipt) + "\n");
-          await persist(); await save();
-          const aborted = () => { if (!receipt.abortedAt) { receipt.abortedAt = Date.now(); void save(); } };
+          const save = () => {
+            const bytes = JSON.stringify(receipt) + "\n";
+            persistence = persistence.then(() => writeFile(resolve(directory, "interruption-hold.json"), bytes));
+            return persistence;
+          };
+          const aborted = () => { if (!receipt.abortedAt) { receipt.abortedAt = Date.now(); interruptionHeld = false; void save(); } };
           request.signal.addEventListener("abort", aborted, { once: true });
           interruptionHeld = true;
+          await persist(); await save();
           return new Response(new ReadableStream({
             start(controller) { controller.enqueue(new TextEncoder().encode(stream)); },
             cancel() { aborted(); },

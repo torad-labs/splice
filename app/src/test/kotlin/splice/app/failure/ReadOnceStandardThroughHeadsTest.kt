@@ -1,20 +1,20 @@
 // NEW: failure-handling slice 3. The readings every head of an API type shares, driven through a real head in front of
 // the scripted provider: the rows no vendor deviates from, the stop reasons the Anthropic standard reads, the
-// foreign-key rule every API type shares, and the refusals that answer before any provider request
-// (final-design.md sections 6, 7 and 12). The vendor deviations are ReadOnceThroughHeadsTest's.
+// foreign-key rule every API type shares (final-design.md sections 6, 7 and 12). The vendor deviations are
+// ReadOnceThroughHeadsTest's, and the refusals made before any provider request are NewLeavesTodayTest's.
 package splice.app.failure
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.failure.ClientLines.assertLine
+import splice.app.failure.ClientLines.lineOf
 import splice.core.turn.ReasoningDisplay
 import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
@@ -23,18 +23,13 @@ import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesReplies
 import splice.dialect.responses.ResponsesRoundTripQuirks
-import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.Family
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
-import splice.provider.codex.CodexProvider
 import splice.upstream.ProviderTuning
 import splice.upstream.failure.Replies
 import java.nio.file.Path
-
-/** The prefix every line a person reads opens with. */
-private const val LINE_PREFIX = "[splice] "
 
 /** A 400 that names the field it refused: the request as sent is what it rejects. */
 private const val FIELD_REJECTED =
@@ -260,45 +255,5 @@ class ReadOnceStandardThroughHeadsTest {
             assertLine(answer, "overloaded")
             assertTrue(Family.R in answer.families(), "today's reading lets the client send it again")
         }
-    }
-
-    @Test
-    fun `a codex tool choice naming no declared tool is refused before any provider request`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            val head = custom("codex") { tuning, log ->
-                CodexProvider(tuning, ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"), log = log)
-            }
-
-            val answer = head.client.send(
-                ClientRequest(
-                    extra = buildJsonObject {
-                        put(
-                            "tool_choice",
-                            buildJsonObject {
-                                put("type", "tool")
-                                put("name", "a_tool_this_request_never_declared")
-                            },
-                        )
-                    },
-                ),
-            )
-
-            assertLine(answer, "cannot guarantee the tool choice this request asks for")
-            assertEquals(0, provider.requests.size, "a request splice refuses never reaches the provider")
-        }
-    }
-
-    /** The line the client was given: an in-band error event's message, or the error body of a status. */
-    private fun lineOf(answer: ClientAnswer): String {
-        val message = answer.error?.message ?: ""
-        assertTrue(message.startsWith(LINE_PREFIX), "a person reads one [splice] line: ${answer.describe()}")
-        return message
-    }
-
-    private fun assertLine(answer: ClientAnswer, fragment: String) {
-        val line = lineOf(answer)
-        assertTrue(fragment in line, "says \"$fragment\": $line")
     }
 }

@@ -41,7 +41,7 @@ internal class DoorSystemHook {
     }
 
     fun payload(system: String): String {
-        val parts = splitUtf8(system).filter { it.isNotEmpty() }
+        val parts = splitUtf8(system)
         if (parts.isEmpty()) return "{}"
         val body = buildJsonObject {
             putJsonArray("injectSteps") {

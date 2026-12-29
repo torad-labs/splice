@@ -191,10 +191,12 @@ class SessionsActivityTest {
 
     @Test
     fun `off missing id and absent transcript publish no activity`(@TempDir tmp: Path) {
-        val source = LastSource(null)
-        assertEquals(JsonNull, row(tmp, source, enabled = false)["last"])
-        assertEquals(JsonNull, row(tmp, source, record = record(id = null))["last"])
-        assertEquals(JsonNull, row(tmp, source)["last"])
+        val said = LastSource(TranscriptMessage(0, TranscriptRole.ASSISTANT, 7L, "there to read"))
+        val shown = row(tmp, said).getValue("last").jsonObject
+        assertEquals("there to read", shown.getValue("text").jsonPrimitive.content)
+        assertEquals(JsonNull, row(tmp, said, enabled = false)["last"])
+        assertEquals(JsonNull, row(tmp, said, record = record(id = null))["last"])
+        assertEquals(JsonNull, row(tmp, LastSource(null))["last"])
     }
 
     private fun record(

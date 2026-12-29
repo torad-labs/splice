@@ -236,7 +236,7 @@ function parseInput(text) {
 /** What a call ran on, in one line: the command, the file, the pattern... */
 function mainArg(tool, input, text) {
   if (tool === "TodoWrite" && input && Array.isArray(input.todos)) return { value: `${input.todos.length} items`, path: false };
-  const key = MAIN_KEY[tool] ?? (tool === "NotebookEdit" ? "file_path" : null);
+  const key = MAIN_KEY[tool] ?? null;
   let value = null;
   if (input) {
     value = key ? (typeof input[key] === "string" ? input[key] : null) : null;
@@ -790,7 +790,10 @@ export function mount(container, { history = [], live = [] } = {}) {
       return;
     }
     if (old?.el) {
-      if (old.top) removeTop(e.m.index);
+      if (old.top) {
+        removeTop(e.m.index);
+        histDirty = true;
+      }
       old.el.remove();
     }
     if (old?.thinkingEl) old.thinkingEl.remove();
@@ -857,7 +860,11 @@ export function mount(container, { history = [], live = [] } = {}) {
     else if (m.role === "peer") next = drawPeer(m);
     else if (m.role === "assistant" && m.tool) {
       if (m.tool_use_id) calls.set(m.tool_use_id, m.index);
-      if (m.thinking) e.thinkingEl = old?.thinkingEl ?? thinkingFold(m.thinking);
+      if (m.thinking) {
+        // the fold drawn before stays, open or closed as the person left it, and says what the message says now
+        e.thinkingEl = old?.thinkingEl ?? thinkingFold(m.thinking);
+        e.thinkingEl.querySelector(".rv-thinking-text").textContent = m.thinking;
+      }
       next = drawCall(m, m.tool_use_id ? resultFor(m.tool_use_id) : null);
     } else if (m.role === "assistant") next = drawReply(m);
     place(e, old, next);
@@ -891,7 +898,8 @@ export function mount(container, { history = [], live = [] } = {}) {
 
   const updateLatestMark = () => {
     const groups = [...hist.querySelectorAll(":scope > .rv-turn-group")];
-    const hasLive = turns.size > 0;
+    // an ended turn can stay drawn (a subagent's does): only one still being written takes the mark from history
+    const hasLive = [...turns.values()].some((t) => t.state === "live");
     groups.forEach((g, i) => {
       const want = !hasLive && i === groups.length - 1;
       if (g.classList.contains("is-latest") !== want) g.classList.toggle("is-latest", want);
@@ -1398,7 +1406,11 @@ export function mount(container, { history = [], live = [] } = {}) {
       else if (ev.event === "tool") onTool(d);
       else if (ev.event === "end") onEnd(d);
     }
-    updateLatestMark();
+    // an ended turn hands its held messages to history
+    if (histDirty) {
+      layoutHistory();
+      modelLines();
+    } else updateLatestMark();
     changed();
   };
 

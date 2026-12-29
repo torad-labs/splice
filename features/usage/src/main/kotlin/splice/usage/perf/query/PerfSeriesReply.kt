@@ -21,8 +21,9 @@ internal class PerfSeriesReply(private val query: PerfQuery, private val data: Q
         var width = SERIES_FINEST_MS
         var reply = reply(width)
         while (reply.toString().length > QUERY_REPLY_CHARS && width < span) {
-            width *= 2
-            data.resolution = maxOf(data.resolution, minOf(width, span))
+            // The last width is the period itself: twice the one before can pass it, and pass what a Long holds.
+            width = if (width > span / 2) span else width * 2
+            data.resolution = maxOf(data.resolution, width)
             reply = reply(width)
         }
         return reply

@@ -21,6 +21,9 @@ class ShareAddressTest {
         "http://devbox.lan:3097/door,        http://devbox.lan:3097/door",
         "devbox.lan/door/,                   http://devbox.lan:3097/door",
         "' 100.64.0.7 ',                     http://100.64.0.7:3097/door",
+        "HTTP://devbox.lan,                  http://devbox.lan:3097/door",
+        "http://devbox.lan:,                 http://devbox.lan:3097/door",
+        "http://[fd00::7]:,                  http://[fd00::7]:3097/door",
         "https://devbox.example,             https://devbox.example/door",
     )
     fun `an address names the door of the machine it names, on the share port where it names none`(
@@ -39,6 +42,7 @@ class ShareAddressTest {
             "http://devbox.lan:3097#door",
             "http://devbox lan",
             "http://",
+            "http:///",
         ],
     )
     fun `an address that names more than a machine or its door names no door`(typed: String) {

@@ -15,20 +15,22 @@ test("normalize lowercases, collapses Python whitespace and keeps 500 code point
   expect(Array.from(normalize("😀".repeat(600)).replaceAll(" ", "")).length).toBe(500);
 });
 
-test("score is 0 when a side normalizes to nothing but the join space still compares", () => {
+test("a side with no text still scores the space that joins its title and body", () => {
   expect(score("t", "b", "t", "b")).toBe(1);
-  expect(score(null, null, "x", "y")).toBe(ratio(" ", "x y"));
+  expect(score(null, null, "x", "y")).toBe(0.5);
 });
 
-test("rank drops the target, applies the threshold, sorts high to low and keeps input order on ties", () => {
+test("rank drops the target, applies the threshold, sorts high to low, keeps input order on ties and stops at topK", () => {
   const target = { number: 1, title: "Daemon crashes", body: "segfault on start" };
   const same = { number: 2, title: "Daemon crashes", body: "segfault on start" };
   const twin = { number: 3, title: "Daemon crashes", body: "segfault on start" };
   const near = { number: 4, title: "Daemon crashes", body: "segfault on start up" };
   const far = { number: 5, title: "Docs typo", body: "readme" };
-  const got = rank(target, [target, near, far, same, twin], 0.8, 3);
+  const candidates = [target, near, far, same, twin];
+  const got = rank(target, candidates, 0.8, 5);
   expect(got.map((r) => r.number)).toEqual([2, 3, 4]);
   expect(got[0]!.score).toBe(1);
+  expect(rank(target, candidates, 0.8, 2).map((r) => r.number)).toEqual([2, 3]);
 });
 
 test("round3 rounds the double's exact value, so 0.8075 (a hair under the tie) is 0.807 and a true tie is even", () => {

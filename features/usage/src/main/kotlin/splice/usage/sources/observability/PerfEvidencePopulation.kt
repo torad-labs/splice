@@ -1,11 +1,15 @@
 package splice.usage.sources.observability
 
+import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
+import splice.core.perf.observation.PerfSinkStatus
 import splice.core.util.HandledFailures
 import splice.head.perf.RequestEvidenceFormat
 import splice.usage.perf.history.PerfEvidenceCoverageProof
 import splice.usage.perf.history.PerfEvidencePrefix
 import splice.usage.perf.history.PerfEvidenceQuery
+import splice.usage.sources.PerfLineReader
+import splice.usage.sources.observability.cursor.PERF_CURSOR_MAX_LINE_BYTES
 import splice.usage.sources.observability.cursor.PerfCursorWork
 import splice.usage.sources.observability.cursor.PerfReadIssue
 import splice.usage.sources.observability.cursor.PerfReadRefusal
@@ -32,10 +36,38 @@ internal class PerfEvidencePopulation(
     private val held = ArrayList<PerfEvidenceSegment>()
     val segments: List<PerfEvidenceSegment> get() = held
 
-    /** How much of the window is certified, before anything the scan finds wrong. */
-    val observedMs: Long get() = proof?.coverage?.observedMs ?: 0L
+    /** What the coverage of an answer from this population rests on. */
+    val coverageBasis: String get() = if (proof == null) "unknown" else "committed_observations_as_of"
 
-    fun issues(): List<PerfIssue> = proof?.coverage?.issues ?: inventory.issues()
+    /** Whether the writers lost or still hold events that no proof places outside this window. */
+    fun lossUnplaced(sinks: List<PerfSinkStatus>): Boolean =
+        proof == null && sinks.any { it.failed + it.dropped + it.pending > 0 }
+
+    /**
+     * What this population covers of the window, given what the scan [found] wrong with it, or null when that is
+     * more metadata than an answer may carry. Anything the scan found leaves none of it certified.
+     */
+    fun coverage(found: List<PerfIssue>, sinks: List<PerfSinkStatus>): PerfCoverage? {
+        val certified = proof?.coverage
+        val observed = if (found.isEmpty()) certified?.observedMs ?: 0L else 0L
+        val issues = (certified?.issues ?: inventory.issues()) + found
+        val coverage = PerfCoverage(query.fromMs, query.untilMs, observed, issues.distinct(), sinks)
+        return coverage.takeIf { PerfHistorySize.coverage(it) <= EVIDENCE_COVERAGE_BYTES }
+    }
+
+    /**
+     * Hands each whole line of [segment] to [record], charged as work. Bytes after the last line end are a write that
+     * was never finished, which [issue] is told of.
+     */
+    inline fun lines(segment: PerfEvidenceSegment, issue: (String) -> Unit, record: (String) -> Unit) {
+        val reader = PerfLineReader(segment.channel, 0L, segment.end, PERF_CURSOR_MAX_LINE_BYTES)
+        var raw = reader.next()
+        while (raw != null) {
+            work.charge(raw.toByteArray(Charsets.UTF_8).size.toLong())
+            if (reader.terminated) record(raw) else issue("evidence_uncommitted_tail")
+            raw = reader.next()
+        }
+    }
 
     fun open() {
         val certified = proof
@@ -60,10 +92,11 @@ internal class PerfEvidencePopulation(
     private fun certify(prefix: PerfEvidencePrefix): Boolean = try {
         val path = inventory.resolve(prefix.fileName)
         if (inventory.reaches(path, query.fromMs)) {
-            if (inventory.fingerprints.digest(path, prefix.end, work) != prefix.digest) {
+            // The file held is the file checked: one put at this path later is never read under this digest.
+            val segment = hold(path, prefix.end)
+            if (inventory.fingerprints.digest(segment.channel, prefix.end, work) != prefix.digest) {
                 throw PerfReadRefusal(PerfReadIssue.EVIDENCE_PROOF_SEGMENT_CHANGED)
             }
-            hold(path, prefix.end)
         }
         true
     } catch (failure: NoSuchFileException) {
@@ -71,10 +104,10 @@ internal class PerfEvidencePopulation(
         false
     }
 
-    private fun hold(path: Path, end: Long) {
+    private fun hold(path: Path, end: Long): PerfEvidenceSegment {
         val head = RequestEvidenceFormat.headOf(path.fileName.toString())
             ?: throw PerfReadRefusal(PerfReadIssue.EVIDENCE_PROOF_SEGMENT_INVALID)
-        held += PerfEvidenceSegment(head, FileChannel.open(path, StandardOpenOption.READ), end)
+        return PerfEvidenceSegment(head, FileChannel.open(path, StandardOpenOption.READ), end).also { held += it }
     }
 
     override fun close() {

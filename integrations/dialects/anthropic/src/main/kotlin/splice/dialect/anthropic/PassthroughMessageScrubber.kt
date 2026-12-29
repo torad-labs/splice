@@ -1,8 +1,3 @@
-// NEW: the message content-block scrubbing family — split out of PassthroughRequestBuilder.kt
-// (2026-08-17, concentration campaign). Six functions that only call each other, the allowlist and
-// the stripper — the largest self-contained cluster in the file, and the only one that reads
-// quirks.request.blockAllowlist. Every relocated member kept its identical name and argument list.
-//
 // V4-39 (2026-09-16): the allowlist can empty a message that ARRIVED with blocks, and the emptied
 // message used to ride upstream as `content: []` — a shape no backend here can act on. The live
 // trigger is not exotic: it is what Claude Code sends the first time the operator pastes a
@@ -233,10 +228,9 @@ internal class PassthroughMessageScrubber(
         type == TYPE_THINKING && JsonScalars.strIfString(block[SIGNATURE_FIELD]) == SpliceNotice.SIGNATURE
 
     /** A whitespace-only thinking block holds nothing worth keeping, SIGNED OR NOT (V4-157 in the
-     *  header). The shape has two possible authors and the rule must not care which: an upstream
-     *  that signed a block it then sent no thinking for, and splice itself, since a synthesizing
-     *  profile stamps `splice-synth-v1` at close on any thinking block that never saw a signature
-     *  delta — an empty one included (PassthroughBlockRegistry.retire). */
+     *  header). The rule must not care who signed it: an upstream that signed a block it then sent no
+     *  thinking for, or splice itself, whose older builds stamped `splice-synth-v1` on empty blocks that
+     *  a stored transcript still replays (PassthroughBlockRegistry.retire no longer mints them). */
     private fun isEmptyThinking(type: String, block: JsonObject): Boolean {
         if (type != TYPE_THINKING) return false
         return JsonScalars.strOrEmpty(block["thinking"]).isBlank()

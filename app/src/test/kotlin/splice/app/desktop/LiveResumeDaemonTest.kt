@@ -165,15 +165,15 @@ private class ResumeRig(
     }
 
     suspend fun awaitLaunch(model: String?) {
-        val observed = withTimeoutOrNull(25.seconds) {
-            var pinned = pinned()
-            while (pinned != model.orEmpty()) {
+        var last = "nothing read"
+        withTimeoutOrNull(25.seconds) {
+            last = pinned()
+            while (last != model.orEmpty()) {
                 delay(200.milliseconds)
-                pinned = pinned()
+                last = pinned()
             }
-            true
         }
-        assertTrue(observed == true, "waiting for $model, found ${pinned()}; ${log.takeLast(8)}")
+        assertEquals(model.orEmpty(), last, "the pinned model the daemon lists; ${log.takeLast(8)}")
         if (model == null) {
             val reply = post("launch/box")
             assertEquals(503, reply.status.value, reply.bodyAsText())

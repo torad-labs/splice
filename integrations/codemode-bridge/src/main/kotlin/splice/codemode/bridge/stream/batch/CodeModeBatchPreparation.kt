@@ -16,6 +16,8 @@ import splice.codemode.bridge.stream.source.CodeModeItemPrefix
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.TurnOutcome
 
+private const val BATCH_DISPOSED = "code-mode batch was disposed before it started; its sources were not run"
+
 /** Terminal-only transports still retain one complete response and independent unstarted item identities. */
 internal class CodeModeBatchPreparation(
     private val config: CodeModeBridgeConfig,
@@ -30,8 +32,10 @@ internal class CodeModeBatchPreparation(
             calls.map(GatewayCustomCall::callId).distinct().size == calls.size,
         ) { "duplicate code-mode item identity" }
         calls.forEach { call -> check(validation.outer(call) == null) { "invalid completed code-mode item" } }
+        val prefixes = calls.associate { it.callId to checkNotNull(CodeModeItemPrefix.of(outcome, it)) }
         val factory = CodeModeRecordFactory(config, wire)
         val records = mutableListOf<CodeModeRecord>()
+        var prepared = false
         val admissions = CodeModeBatchAdmissions(
             registry,
             CodeModeStreamAdmission { call ->
@@ -42,7 +46,7 @@ internal class CodeModeBatchPreparation(
                     context.completed.none { it.origin.outerCallId == call.callId },
                 ) { "duplicate completed item identity" }
                 context.scripts++
-                val item = checkNotNull(CodeModeItemPrefix.of(outcome, call))
+                val item = prefixes.getValue(call.callId)
                 val record = checkNotNull(factory.create(context, call, body, item, sent.clientStart(context)))
                 val postId = sent.newest(context)
                 record.update {
@@ -57,19 +61,24 @@ internal class CodeModeBatchPreparation(
                 record
             },
         )
-        calls.forEach { call ->
-            val record = admissions.admit(call)
-            val snapshot = checkNotNull(CodeModeItemPrefix.of(outcome, call))
-            admissions.seal(record, call, wire.continuity(snapshot), snapshot)
-        }
-        admissions.capture(outcome)
-        val owner = records.first()
-        registry.changes.save(owner, wholeKey = true) {
-            records.forEach {
-                it.update { copy(sourceState = checkNotNull(sourceState).copy(complete = true, consumed = true)) }
+        try {
+            calls.forEach { call ->
+                val record = admissions.admit(call)
+                val snapshot = prefixes.getValue(call.callId)
+                check(admissions.seal(record, call, wire.continuity(snapshot), snapshot)) { BATCH_DISPOSED }
             }
+            admissions.capture(outcome)
+            val owner = records.first()
+            registry.changes.save(owner, wholeKey = true) {
+                records.forEach {
+                    it.update { copy(sourceState = checkNotNull(sourceState).copy(complete = true, consumed = true)) }
+                }
+            }
+            prepared = true
+            return owner
+        } finally {
+            admissions.release()
+            if (!prepared) records.forEach { registry.lose(it, BATCH_DISPOSED) }
         }
-        admissions.release()
-        return owner
     }
 }

@@ -20,6 +20,13 @@ export function availabilityScenario(toolMode: AvailabilityToolMode): CliScenari
   };
 }
 
+/** One spelling for each decimal value: 1.50, 15e-1 and 1.5 are the same number, and null is none. */
+function decimalValue(token: string): string {
+  const [, sign, whole = "", fraction = "", exponent = "0"] = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token) ?? [];
+  const digits = (whole + fraction).replace(/^0+/, ""), significant = digits.replace(/0+$/, "");
+  return sign === undefined ? token : `${sign}${significant}e${significant ? Number(exponent) - fraction.length + digits.length - significant.length : 0}`;
+}
+
 /** Only a separately hashed negative catalog changes the selected model's actual typed tool_mode field. */
 export function availabilityCatalog(original: Uint8Array, model: string, toolMode: AvailabilityToolMode): {
   bytes: Uint8Array;
@@ -27,10 +34,10 @@ export function availabilityCatalog(original: Uint8Array, model: string, toolMod
 } {
   if (!modes.includes(toolMode)) throw Error("Unknown source tool mode");
   const text = Buffer.from(original).toString("utf8");
-  // Never round a serde_json integer while deriving a controlled ModelInfo input.
+  // Never change a serde_json number while deriving a controlled ModelInfo input.
   const numericText = text.replace(/"(?:\\.|[^"\\])*"/g, '""');
-  for (const token of numericText.matchAll(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
-    if (!/[.eE]/.test(token[0]) && !Number.isSafeInteger(Number(token[0]))) throw Error("Catalog derivation would round an integer");
+  for (const [token] of numericText.matchAll(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+    if (decimalValue(token) !== decimalValue(JSON.stringify(Number(token)))) throw Error(`Catalog derivation would change the number ${token}`);
   }
   const base: unknown = JSON.parse(text);
   if (!base || typeof base !== "object" || Array.isArray(base) || !Array.isArray((base as { models?: unknown }).models)) throw Error("Expected an actual model catalog object");

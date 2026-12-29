@@ -2,6 +2,7 @@
 package splice.launch.install
 
 import splice.core.terminal.TerminalOutput
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.storage.config.LauncherLinks
 import java.io.IOException
@@ -56,11 +57,28 @@ internal class CommandLinks(
             CommandLink.Failed("$link changed; run splice install again to review the new command")
         } else {
             Files.move(link, taken.backup)
-            output.line("splice: kept $link as ${taken.backup}. To undo: mv '${taken.backup}' '$link'")
-            create(link, shim)
+            claimVacated(taken, shim)
         }
     } catch (failure: IOException) {
         CommandLink.Failed("could not replace ${taken.link}: ${SafeFailureText.render(failure)}")
+    }
+
+    private fun claimVacated(taken: CommandLink.Taken, shim: Path): CommandLink = try {
+        create(taken.link, shim).also {
+            output.line("splice: kept ${taken.link} as ${taken.backup}. To undo: mv '${taken.backup}' '${taken.link}'")
+        }
+    } catch (failure: IOException) {
+        CommandLink.Failed("could not replace ${taken.link}: ${SafeFailureText.render(failure)}; ${putBack(taken)}")
+    }
+
+    /** The command goes back under its name, unless another program took the name meanwhile. A rename, since what
+     *  stopped the new link can be a disk with no room for another entry. */
+    private fun putBack(taken: CommandLink.Taken): String = try {
+        Files.move(taken.backup, taken.link)
+        "it runs as before"
+    } catch (blocked: IOException) {
+        HandledFailures.record("command_links.put_back", blocked)
+        "it is kept as ${taken.backup}"
     }
 
     private fun create(link: Path, shim: Path): CommandLink {

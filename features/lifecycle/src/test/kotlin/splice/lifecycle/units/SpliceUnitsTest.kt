@@ -26,7 +26,6 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.Random
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 
 private const val MARKER = "# splice-owned unit"
 private const val JDK = "/opt/jdks/jdk-21.0.11"
@@ -62,28 +61,13 @@ class SpliceUnitsTest {
     private fun sha256(bytes: ByteArray): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
-    /** What systemd-analyze says about [names] when it loads them by name from a user search path whose folders are
-     *  the stand-in's config and data folders; null where systemd-analyze is not installed. */
+    /** The front's unit names its program, so that program is on the disk systemd-analyze reads. */
     private fun systemdSays(names: Collection<String>): List<String>? {
-        val home = Files.createDirectories(root.resolve("home"))
-        val front = Files.createDirectories(home.resolve(".local/share/splice")).resolve("splice-mcp-front")
+        val analyze = SystemdAnalyze(root)
+        val front = Files.createDirectories(analyze.home.resolve(".local/share/splice")).resolve("splice-mcp-front")
         Files.writeString(front, "#!/bin/sh\n")
         Files.setPosixFilePermissions(front, PosixFilePermissions.fromString("rwx------"))
-        val run = Files.createDirectories(root.resolve("run"))
-        Files.setPosixFilePermissions(run, PosixFilePermissions.fromString("rwx------"))
-        val builder = ProcessBuilder(listOf("systemd-analyze", "--user", "verify") + names).redirectErrorStream(true)
-        builder.environment().putAll(
-            mapOf(
-                "HOME" to home.toString(),
-                "XDG_CONFIG_HOME" to root.resolve("config").toString(),
-                "XDG_DATA_HOME" to root.resolve("data").toString(),
-                "XDG_RUNTIME_DIR" to run.toString(),
-            ),
-        )
-        val process = runCatching { builder.start() }.getOrNull() ?: return null
-        val answer = process.inputStream.bufferedReader().use { it.readText() }
-        process.waitFor(30, TimeUnit.SECONDS)
-        return answer.lines().filter { line -> names.any { it in line } }
+        return analyze.complaints(names)
     }
 
     @Test
@@ -225,10 +209,11 @@ class SpliceUnitsTest {
     @Test
     fun `systemd reads the daemon's unit for generated JDK and link paths, spaces and accents included`() {
         val random = Random(SEED + 2)
-        assumeTrue(systemdSays(emptyList()) != null, "systemd-analyze is not installed here")
         repeat(SYSTEMD_SAMPLES) {
             units().lay(mapOf(DAEMON_UNIT_NAME to daemonUnit(path(random), path(random))))
-            assertEquals(emptyList<String>(), systemdSays(listOf(DAEMON_UNIT_NAME)), laid(DAEMON_UNIT_NAME))
+            val complaints = systemdSays(listOf(DAEMON_UNIT_NAME))
+            assumeTrue(complaints != null, "systemd-analyze is not installed here")
+            assertEquals(emptyList<String>(), complaints, laid(DAEMON_UNIT_NAME))
         }
     }
 

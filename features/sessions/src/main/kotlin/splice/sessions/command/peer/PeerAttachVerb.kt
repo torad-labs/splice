@@ -6,7 +6,6 @@ package splice.sessions.command.peer
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
-import splice.core.util.JsonScalars
 import splice.daemonclient.command.ControlAnswer
 import splice.daemonclient.command.ControlRequest
 import splice.daemonclient.command.JSON_SWITCH
@@ -15,7 +14,6 @@ import splice.daemonclient.command.VerbArgsParser
 import splice.daemonclient.command.VerbExit
 import splice.sessions.command.hook.HarnessHook
 import splice.sessions.command.hook.HookLook
-import splice.sessions.command.hook.SilentTerminal
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerStore
@@ -152,18 +150,14 @@ internal class PeerAttachVerb(
     }
 
     private fun report(look: HookLook, parsed: VerbArgs, answer: ControlAnswer.Ok, owner: NativeProcess?) {
-        val sink = if (look.active) SilentTerminal else out
         val reply = answer.body
         when {
             look.active -> PeerHookExports(reply).appendTo(env("CLAUDE_ENV_FILE"), err)
-            ENV_SWITCH in parsed.switches -> PeerHookExports(reply).lines().forEach(sink::line)
-            JSON_SWITCH in parsed.switches -> sink.line(reply.toString())
+            ENV_SWITCH in parsed.switches -> PeerHookExports(reply).lines().forEach(out::line)
+            JSON_SWITCH in parsed.switches -> out.line(reply.toString())
             else -> {
-                sink.line("attached ${JsonScalars.str(reply, "name")}")
-                sink.line("  session id  ${JsonScalars.str(reply, "sessionId")}")
-                sink.line("  key file    ${JsonScalars.str(reply, "keyFile")}")
-                sink.line("  socket      ${JsonScalars.str(reply, "socket") ?: "not yet: the peer is still starting"}")
-                sink.line("  owner       ${owner?.let { "pid ${it.pid}" } ?: "none"}")
+                PeerLines(out).registration("attached", reply)
+                out.line("  owner       ${owner?.let { "pid ${it.pid}" } ?: "none"}")
             }
         }
     }

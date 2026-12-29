@@ -89,7 +89,7 @@ class PooledAccountHoldPersistenceTest {
             chosen(pool).cooldown.markUnavailable(SIX_DAYS_MS)
         }
         listOf("primary", "backup").forEach {
-            assertTrue(Files.exists(state.stateDir.resolve("head-$it-provider-hold.json")), it)
+            assertTrue(Files.exists(state.stateDir.resolve("head%$it-provider-hold.json")), it)
         }
 
         val rebuilt = requireNotNull(pools.build(wired, trackers(tmp), files.forAccounts("head", wired)))

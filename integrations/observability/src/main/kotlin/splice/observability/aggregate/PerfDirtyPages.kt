@@ -15,17 +15,12 @@ internal class PerfDirtyPages {
 
     fun contains(minute: Long): Boolean = minute in generations
 
-    fun discardEmpty(minute: Long, expected: Long): Boolean {
-        if (generations[minute] != expected) return false
-        generations.remove(minute)
-        return true
-    }
-
+    /** The next dirty minute after the last one given, from the earliest again past the end. A minute that is marked
+     *  while its page is written stays dirty, so the order must not depend on when each was marked. */
     fun nextMinute(): Long? {
-        if (generations.isEmpty()) return null
         val after = afterMinute
-        val next = generations.keys.firstOrNull { after == null || it > after } ?: generations.keys.first()
-        afterMinute = next
+        val next = generations.keys.filter { after == null || it > after }.minOrNull() ?: generations.keys.minOrNull()
+        if (next != null) afterMinute = next
         return next
     }
 
@@ -37,11 +32,8 @@ internal class PerfDirtyPages {
         return expired
     }
 
-    fun acknowledge(minute: Long, expected: Long): Boolean {
-        if (generations[minute] != expected) return false
-        generations.remove(minute)
-        return true
-    }
+    /** Clears [minute] unless it was marked again since [expected]. */
+    fun settle(minute: Long, expected: Long): Boolean = generations.remove(minute, expected)
 
     fun clear() {
         generations.clear()

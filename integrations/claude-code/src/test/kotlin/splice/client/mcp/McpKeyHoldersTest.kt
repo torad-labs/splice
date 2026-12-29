@@ -120,6 +120,12 @@ class McpKeyHoldersTest {
 
         assertEquals(false, holders.replaced(before, mcpConfig(copy), home))
         assertEquals(false, holders.replaced(before, listOf("--mcp-config", Files.readString(copy)), home))
+        assertEquals(false, holders.replaced(before, listOf("--") + mcpConfig(file), home), "splice's file as a prompt")
+        assertEquals(
+            true,
+            holders.replaced(before, mcpConfig(copy) + file.toString(), home),
+            "one --mcp-config takes several files, splice's after the person's",
+        )
     }
 
     @Test

@@ -50,16 +50,20 @@
   const splitRow = (line) => {
     let s = line.trim();
     if (s.startsWith("|")) s = s.slice(1);
-    if (s.endsWith("|")) s = s.slice(0, -1);
-    return s.split("|").map((c) => c.trim());
+    // An escaped pipe is part of its cell, so it neither ends the row nor splits it.
+    return s.replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replaceAll("\\|", "|"));
   };
 
-  const isSep = (line) => /^\|?[\s:|-]+\|?$/.test(line.trim()) && line.includes("-");
+  const isSep = (line, width) => {
+    const markers = splitRow(line);
+    return markers.length === width && markers.every((marker) => /^:?-+:?$/.test(marker));
+  };
 
   const parseMarkdown = (md) => {
     const lines = String(md || "").split(/\r?\n/).map((l) => l.trim()).filter((l) => l.includes("|"));
-    if (lines.length < 2 || !isSep(lines[1])) return null;
+    if (lines.length < 2) return null;
     const h = splitRow(lines[0]);
+    if (!isSep(lines[1], h.length)) return null;
     const r = lines.slice(2).map((l) => {
       const cells = splitRow(l);
       while (cells.length < h.length) cells.push("");
@@ -68,14 +72,27 @@
     return { headers: h, rows: r };
   };
 
+  /** What a cell sorts as: blanks, then numbers, then text, so one order holds for a column that mixes them. */
+  const sortKey = (cell) => {
+    const digits = cell.replace(/[,$%]/g, "");
+    if (cell === "") return { kind: 0 };
+    const number = digits === "" ? NaN : Number(digits);
+    return Number.isNaN(number) ? { kind: 2, text: cell } : { kind: 1, number };
+  };
+
+  const compare = (a, b) => {
+    const x = sortKey(a), y = sortKey(b);
+    if (x.kind !== y.kind) return x.kind - y.kind;
+    if (x.kind === 1) return x.number - y.number;
+    return x.kind === 2 ? x.text.localeCompare(y.text) : 0;
+  };
+
   const render = () => {
     const q = filterEl.value.trim().toLowerCase();
     let shown = q ? rows.filter((r) => r.some((c) => c.toLowerCase().includes(q))) : [...rows];
     if (sortCol >= 0) {
       shown.sort((a, b) => {
-        const av = a[sortCol] || "", bv = b[sortCol] || "";
-        const an = Number(av.replace(/[,$%]/g, "")), bn = Number(bv.replace(/[,$%]/g, ""));
-        const cmp = !Number.isNaN(an) && !Number.isNaN(bn) && av !== "" && bv !== "" ? an - bn : av.localeCompare(bv);
+        const cmp = compare(a[sortCol], b[sortCol]);
         return sortAsc ? cmp : -cmp;
       });
     }
@@ -106,7 +123,15 @@
   const show = (args) => {
     if (!args || typeof args.markdown !== "string") return;
     const parsed = parseMarkdown(args.markdown);
-    if (!parsed) { emptyEl.textContent = "Input is not a Markdown pipe table."; emptyEl.hidden = false; tblEl.hidden = true; return; }
+    if (!parsed) {
+      emptyEl.textContent = "Input is not a Markdown pipe table.";
+      emptyEl.hidden = false;
+      titleEl.hidden = true;
+      filterEl.value = "";
+      filterEl.hidden = true;
+      tblEl.hidden = true;
+      return;
+    }
     headers = parsed.headers;
     rows = parsed.rows;
     sortCol = -1;
@@ -120,10 +145,13 @@
   };
 
   window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
     const m = event.data;
     if (!m || m.jsonrpc !== "2.0") return;
-    if (m.id !== undefined && waiting.has(m.id)) {
+    // An answer names no method. The client numbers its own requests, so one of them can have the id of ours.
+    if (m.method === undefined) {
       const asked = waiting.get(m.id);
+      if (!asked) return;
       waiting.delete(m.id);
       if (m.error) asked.reject(m.error); else asked.resolve(m.result);
     } else if (m.method === "ui/notifications/tool-input") {

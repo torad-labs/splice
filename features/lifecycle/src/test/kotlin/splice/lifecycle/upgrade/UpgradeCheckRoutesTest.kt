@@ -66,7 +66,7 @@ class UpgradeCheckRoutesTest {
         ),
     )
 
-    private fun ApplicationTestBuilder.mount() {
+    private fun ApplicationTestBuilder.mount(checks: UpgradeChecks = this@UpgradeCheckRoutesTest.checks) {
         val routes = UpgradeCheckRoutes({ checks }, Dispatchers.IO)
         application {
             routing {
@@ -122,7 +122,7 @@ class UpgradeCheckRoutesTest {
             env = EnvReader { null },
             clock = WallClock { now },
             settings = beta,
-            channel = ReleaseChannel(UpgradeFetch { list.toByteArray() }),
+            channel = ReleaseChannel(EnvReader { null }, UpgradeFetch { list.toByteArray() }),
         )
         val read = (onBeta.check() as UpgradeCheckOutcome.Done).snapshot
         assertEquals("0.4.1+build.7", read.latest)
@@ -137,12 +137,30 @@ class UpgradeCheckRoutesTest {
             env = EnvReader { null },
             clock = WallClock { now },
             settings = beta,
-            channel = ReleaseChannel(UpgradeFetch { url -> lists += url; list.toByteArray() }),
+            channel = ReleaseChannel(EnvReader { null }, UpgradeFetch { url -> lists += url; list.toByteArray() }),
         )
         val read = (onBeta.check() as UpgradeCheckOutcome.Done).snapshot
         assertEquals("0.4.1-beta.2", read.latest)
         assertEquals(listOf("https://splice.torad.ai/download/releases.json"), lists)
     }
+
+    /** RED before: the beta channel read the process environment while the stable one read the daemon's, so a daemon
+     *  given another release site (SPLICE_RELEASE_URL) asked the public one on beta. */
+    @Test
+    fun `a beta tap reads the release site the daemon was given`() =
+        LocalReleaseSite("""[{"draft":false,"prerelease":true,"tag_name":"v7.7.7-beta.1"}]""").use { site ->
+            val onBeta = UpgradeChecks(
+                env = EnvReader { if (it == "SPLICE_RELEASE_URL") site.url else null },
+                clock = WallClock { now },
+                settings = { AutoUpdatePolicy(enabled = true, beta = true) },
+            )
+            testApplication {
+                mount(onBeta)
+                val tap = client.post("/api/upgrade/check").state()
+                assertEquals("read", tap.getValue("state").jsonPrimitive.content)
+                assertEquals("7.7.7-beta.1", tap.getValue("latest").jsonPrimitive.content)
+            }
+        }
 
     @Test
     fun `a second tap within ten seconds reuses the measured version`() = testApplication {

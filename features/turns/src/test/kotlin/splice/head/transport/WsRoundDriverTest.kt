@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -72,8 +71,6 @@ import splice.core.perf.WsAttemptTiming
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.PlanLimit
@@ -90,22 +87,12 @@ import splice.head.MockChatGptUpstream
 import splice.head.RecordingSink2
 import splice.head.TestResponsesProvider
 import splice.head.admission.RequestMaterializationGate
-import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
 import splice.head.headDeps
 import splice.head.headStores
-import splice.head.pipeline.TurnPipeline
-import splice.head.round.RunnerSignals
 import splice.head.solCatalog
-import splice.head.testVoice
-import splice.head.turn.TurnDrive
-import splice.head.turn.TurnInputs
-import splice.head.turn.TurnSlot
+import splice.head.solDrive
 import splice.head.turn.ZeroEventClassifier
-import splice.head.usage.OutputClamp
 import splice.head.wire.BufferingWireSink
-import splice.head.wire.ClientChannel
-import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.TurnTerminal
 import splice.provider.codex.failure.CodexReplies
 import splice.storage.io.AsyncFileIo
@@ -134,8 +121,6 @@ import splice.upstream.credentials.AccountQuotaSource
 import splice.upstream.credentials.PoolAccount
 import splice.upstream.credentials.Selection
 import splice.upstream.failure.Replies
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.LiveLimit
 import splice.upstream.retry.RateLimitCooldown
 import splice.upstream.retry.TurnWatchdog
 import splice.upstream.sse.WireSink
@@ -144,7 +129,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -480,56 +464,16 @@ private class WsDriverFixture(private val tmp: Path, private val baseUrl: String
         bridge,
     )
 
-    private val codexMeta = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "high",
-            summary = "detailed",
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = "claude-codex--gpt-5.6-sol",
-            upstreamModel = "gpt-5.6-sol",
-            clientMaxTokens = 100,
-        ),
-    )
-
     suspend fun inputs(
         emitter: TurnTerminal,
         scope: CoroutineScope,
         budget: WatchdogBudget = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
         sink: WireSink = RecordingSink2(),
     ): WsRoundInputs {
-        val slot = InflightGate(LiveLimit { 1 }).admittedSlot()
-        val drive = TurnDrive(
-            inputs = TurnInputs(
-                built = BuiltTurn(
-                    requestBody = buildJsonObject { },
-                    meta = codexMeta,
-                    extraHeaders = emptyMap(),
-                    toolSearch = null,
-                ),
-                slot = TurnSlot(slot) {},
-                t0 = 0,
-                perf = TurnPerf(),
-                trace = null,
-                voice = testVoice,
-            ),
-            emitter = emitter,
+        val drive = solDrive(
+            emitter,
+            tmp.resolve("cold-flow-compact.jsonl"),
             watchdog = TurnWatchdog(budget),
-            pipeline = TurnPipeline(
-                CompactStats(tmp.resolve("cold-flow-compact.jsonl")),
-                log = {},
-                clampOutput = OutputClamp { it },
-            ),
-            signals = RunnerSignals(),
-            channel = ClientChannel(
-                ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-                Mutex(),
-                AtomicBoolean(false),
-            ),
         )
         return WsRoundInputs(
             drive = drive,

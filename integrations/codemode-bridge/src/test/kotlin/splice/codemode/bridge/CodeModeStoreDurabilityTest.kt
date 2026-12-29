@@ -82,6 +82,8 @@ class CodeModeStoreDurabilityTest {
             val newFile = location.dir.resolve("$stem.jsonl")
             Files.writeString(oldFile, codec.encodeToString(old) + "\n")
             Files.writeString(newFile, codec.encodeToString(new) + "\n")
+            // Equal file times leave a tie to the format alone, not to which file this loop wrote last.
+            listOf(oldFile, newFile).forEach { Files.setLastModifiedTime(it, FileTime.fromMillis(10)) }
             val restored = store().load()
             assertEquals(expected[index], restored.records.singleOrNull()?.source, "round trip $index")
             if (expected[index] == null) assertEquals("gone", restored.expired.single().lastDigest)

@@ -133,8 +133,9 @@ internal class CodeModeStoredWaitCallTest {
         }
     }
 
-    /** What breaks the goal in one posted input: a call twice, a call with no result after it, a stand-in for a call
-     *  whose result existed (every call here had one), a result with no call, a reasoning id twice. */
+    /** What breaks the goal in one posted input: a call twice, a call without exactly one result of its own kind
+     *  after it, a stand-in for a call whose result existed (every call here had one), a result with no call before
+     *  it, a reasoning id twice. */
     private fun problems(items: List<JsonObject>): List<String> {
         val calls = items.withIndex().filter { ANSWERS.containsKey(JsonScalars.str(it.value, "type")) }
         val twice = calls.groupBy { JsonScalars.str(it.value, "call_id") }.filterValues { it.size > 1 }
@@ -142,18 +143,21 @@ internal class CodeModeStoredWaitCallTest {
         val unanswered = calls.mapNotNull { (at, call) ->
             val id = JsonScalars.str(call, "call_id")
             val kind = ANSWERS.getValue(checkNotNull(JsonScalars.str(call, "type")))
-            val result = items.drop(at + 1).firstOrNull {
-                JsonScalars.str(it, "type") == kind && JsonScalars.str(it, "call_id") == id
-            }
+            val results = items.drop(at + 1).filter { output(it) && JsonScalars.str(it, "call_id") == id }
             when {
-                result == null -> "call $id goes out with no result after it"
-                result["output"] == JsonPrimitive(ABORTED) -> "call $id goes out with a stand-in for its result"
+                results.isEmpty() -> "call $id goes out with no result after it"
+                results.size > 1 -> "call $id goes out with ${results.size} results after it"
+                JsonScalars.str(results.single(), "type") != kind -> "call $id goes out with a result of another kind"
+                results.single()["output"] == JsonPrimitive(ABORTED) ->
+                    "call $id goes out with a stand-in for its result"
                 else -> null
             }
         }
-        val orphans = items.filter(::output).mapNotNull { result ->
+        val orphans = items.withIndex().filter { output(it.value) }.mapNotNull { (at, result) ->
             val id = JsonScalars.str(result, "call_id")
-            "result $id goes out without its call".takeIf { calls.none { JsonScalars.str(it.value, "call_id") == id } }
+            "result $id goes out without its call before it".takeIf {
+                calls.none { it.index < at && JsonScalars.str(it.value, "call_id") == id }
+            }
         }
         val reasoning = items.filter { JsonScalars.str(it, "type") == "reasoning" }
             .groupingBy { JsonScalars.str(it, "id") }.eachCount().filterValues { it > 1 }

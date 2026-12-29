@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Fixed
+- **The console no longer calls a session on the gateway "Direct" or "Not through Splice"** when it has no provider
+  named for it yet.
 - **`splice claude door` no longer refuses because your shell reads another `claude` first**, or has Splice's folder
   off its PATH. It makes the move and gives you the one `export PATH=…` line that points that shell at it.
 

@@ -4,17 +4,12 @@ package splice.usage.quota
 
 import io.ktor.client.HttpClient
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.doubleOrNull
 import splice.core.auth.AuthProvider
 import splice.core.usage.QuotaSlots
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.usage.SEVEN_DAYS_SECONDS
-import splice.core.util.HandledFailures
 import splice.core.util.WallClock
-import java.time.DateTimeException
-import java.time.OffsetDateTime
 
 internal class GrokQuotaProbe(
     client: HttpClient,
@@ -48,29 +43,13 @@ internal class GrokQuotaParser : QuotaParse {
     override fun parse(body: JsonObject, now: Long): QuotaSnapshot? {
         val config = body["config"] as? JsonObject ?: return null
         val period = config["currentPeriod"] as? JsonObject
-        val used = num(config["creditUsagePercent"]) ?: return null
-        val monthly = str(period?.get("type"))?.contains("MONTH") == true
+        val used = QuotaScalars.num(config["creditUsagePercent"]) ?: return null
+        val monthly = QuotaScalars.str(period?.get("type"))?.contains("MONTH") == true
         val seconds = if (monthly) THIRTY_DAYS_SECONDS else SEVEN_DAYS_SECONDS
-        val window = QuotaWindow(used, iso(str(period?.get("end"))), seconds)
+        val reset = QuotaScalars.iso(period?.get("end"), "grok_quota.parse_reset")
+        val window = QuotaWindow(used, reset, seconds)
         return slots.snapshot(listOf(window), null, now)
     }
-
-    private fun iso(text: String?): Long? {
-        if (text == null) return null
-        return try {
-            OffsetDateTime.parse(text).toEpochSecond()
-        } catch (failure: DateTimeException) {
-            HandledFailures.record("grok_quota.parse_reset", failure)
-            null
-        }
-    }
-
-    private fun num(el: kotlinx.serialization.json.JsonElement?): Double? = (el as? JsonPrimitive)?.let { p ->
-        p.doubleOrNull ?: p.content.toDoubleOrNull()
-    }
-
-    private fun str(el: kotlinx.serialization.json.JsonElement?): String? =
-        (el as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
 
 private const val GROK_BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"

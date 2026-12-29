@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
-import splice.core.usage.EPOCH_MILLIS_FLOOR
 import splice.core.usage.FIVE_HOUR_SLOT_MAX_SECONDS
 import splice.core.usage.QuotaSlots
 import splice.core.usage.QuotaSnapshot
@@ -64,7 +63,7 @@ internal class MuseQuotaParser {
     private fun resetAt(el: JsonElement?): Long? {
         val p = el as? JsonPrimitive ?: return null
         val asLong = p.longOrNull ?: p.content.toLongOrNull()
-        return asLong?.let(::epochSeconds) ?: parseResetInstant(p)
+        return asLong?.let(QuotaScalars::epochSeconds) ?: parseResetInstant(p)
     }
 
     private fun parseResetInstant(p: JsonPrimitive): Long? {
@@ -76,9 +75,6 @@ internal class MuseQuotaParser {
             null
         }
     }
-
-    private fun epochSeconds(value: Long): Long =
-        if (value < EPOCH_MILLIS_FLOOR) value else value / MILLIS
 }
 
 internal class MuseMintProbe(
@@ -95,4 +91,3 @@ internal class MuseMintProbe(
 
 private const val SECONDS_PER_MINUTE = 60L
 private const val PERCENT = 100.0
-private const val MILLIS = 1000L

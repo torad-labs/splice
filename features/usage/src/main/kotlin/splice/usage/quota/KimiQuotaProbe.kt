@@ -4,18 +4,12 @@ package splice.usage.quota
 import io.ktor.client.HttpClient
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.longOrNull
 import splice.core.auth.AuthProvider
 import splice.core.usage.QuotaSlots
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.usage.SEVEN_DAYS_SECONDS
-import splice.core.util.HandledFailures
 import splice.core.util.WallClock
-import java.time.DateTimeException
-import java.time.OffsetDateTime
 
 internal class KimiQuotaProbe(
     client: HttpClient,
@@ -48,13 +42,14 @@ internal class KimiQuotaParser : QuotaParse {
         }
         val windows = rows + listOfNotNull(weekly)
         if (windows.isEmpty()) return null
-        val plan = ((body["user"] as? JsonObject)?.get("membership") as? JsonObject)?.let { str(it["level"]) }
+        val membership = (body["user"] as? JsonObject)?.get("membership") as? JsonObject
+        val plan = QuotaScalars.str(membership?.get("level"))
         return slots.snapshot(windows, plan?.removePrefix("LEVEL_")?.lowercase(), now)
     }
 
     private fun windowSeconds(window: JsonObject?): Long? {
-        val duration = int(window?.get("duration")) ?: return null
-        return when (str(window?.get("timeUnit"))) {
+        val duration = QuotaScalars.int(window?.get("duration")) ?: return null
+        return when (QuotaScalars.str(window?.get("timeUnit"))) {
             "TIME_UNIT_SECOND" -> duration
             "TIME_UNIT_HOUR" -> duration * SECONDS_PER_HOUR
             "TIME_UNIT_DAY" -> duration * SECONDS_PER_DAY
@@ -63,32 +58,11 @@ internal class KimiQuotaParser : QuotaParse {
     }
 
     private fun remainingWindow(detail: JsonObject, seconds: Long): QuotaWindow? {
-        val limit = num(detail["limit"])?.takeIf { it > 0 } ?: return null
-        val remaining = num(detail["remaining"]) ?: return null
+        val limit = QuotaScalars.num(detail["limit"])?.takeIf { it > 0 } ?: return null
+        val remaining = QuotaScalars.num(detail["remaining"]) ?: return null
         val used = ((1.0 - remaining / limit) * PERCENT).coerceIn(0.0, PERCENT)
-        return QuotaWindow(used, iso(str(detail["resetTime"])), seconds)
+        return QuotaWindow(used, QuotaScalars.iso(detail["resetTime"], "kimi_quota.parse_reset"), seconds)
     }
-
-    private fun iso(text: String?): Long? {
-        if (text == null) return null
-        return try {
-            OffsetDateTime.parse(text).toEpochSecond()
-        } catch (failure: DateTimeException) {
-            HandledFailures.record("kimi_quota.parse_reset", failure)
-            null
-        }
-    }
-
-    private fun num(el: kotlinx.serialization.json.JsonElement?): Double? = (el as? JsonPrimitive)?.let { p ->
-        p.doubleOrNull ?: p.content.toDoubleOrNull()
-    }
-
-    private fun int(el: kotlinx.serialization.json.JsonElement?): Long? = (el as? JsonPrimitive)?.let { p ->
-        p.longOrNull ?: p.content.toLongOrNull()
-    }
-
-    private fun str(el: kotlinx.serialization.json.JsonElement?): String? =
-        (el as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
 
 private const val PERCENT = 100.0

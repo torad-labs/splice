@@ -2,7 +2,7 @@
 // a block's text until the block closes (a line of prose, a list item, a heading or a table row at its line break; a
 // fenced code block at its closing fence), or until about a second has passed, then draws it whole, as Markdown. While
 // thinking lasts it is one quiet "Thinking…" line and none of its text; once it closes it is the closed Thinking fold
-// history draws. A tool call shows as its one closed line the moment it starts. The turn's end draws everything held.
+// history draws. A tool call shows as its one closed chip the moment it starts. The turn's end draws everything held.
 // A subagent's turn and a compaction are told apart from the main thread, each its own closed line, worded the same
 // everywhere, and a fold a person opened stays open. A follower that joins again gets a snapshot, drawn at once in place
 // of what was drawn, and a turn that failed says why.
@@ -81,10 +81,10 @@ test("a reply grows by whole blocks: a paragraph, a list item, a code block at a
     await pw(t1.locator(".rv-code")).toHaveCount(1, { timeout: SOON });
     expect(await t1.locator(".rv-code pre code").evaluate((c) => c.textContent)).toBe("const a = 1;\nconst b = 2;");
 
-    // a tool call is its one closed line the moment it starts
+    // a tool call is its one closed chip the moment it starts
     await addLive(o.page, [ev("tool", { turn: "T1", index: 2, id: "toolu_l1", name: "Bash" })]);
-    await pw(t1.locator("details.rv-tool > summary")).toContainText("Bash", { timeout: SOON });
-    expect(await isOpen(o.page, `${sel("T1")} details.rv-tool`)).toBe(false);
+    await pw(t1.locator("button.rv-chip")).toContainText("Bash", { timeout: SOON });
+    await pw(t1.locator("button.rv-chip")).toHaveAttribute("aria-expanded", "false");
 
     // the turn's end draws what is still held, at once
     await addLive(o.page, [text("T1", 3, "Waiting for the tests to finish")]);

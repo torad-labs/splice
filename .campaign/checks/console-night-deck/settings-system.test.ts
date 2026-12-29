@@ -4,9 +4,19 @@ import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
 import { browser, daemon, lens, open, WIDE, world, type Daemon } from "./lib/deck.ts";
 
+// Settings draws a setting only where the daemon reports it (GET /api/config's knobs)
+const effective = { mcpIdleTimeoutMs: 900_000, historyRetentionDays: 14, keepTranscriptCopies: true, transcriptCopyDays: 30, traceRetentionDays: 3 };
+const knobs = Object.fromEntries(Object.entries(effective).map(([k, v]) => [k, { value: v, scope: "default", disposition: "live", editable: true }]));
 let b: Browser;
 let d: Daemon;
-beforeAll(async () => { b = await browser(); d = daemon(world()); }, 30_000);
+beforeAll(async () => {
+  b = await browser();
+  d = daemon(world({
+    "/api/config": { effective, layers: { defaults: {}, toml: {}, perHead: {}, file: {}, env: {}, runtime: {} }, knobs },
+    // usage history draws the window GET /api/history resolves, not a setting of its own
+    "/api/history": { window: { forever: false, days: 14 } },
+  }));
+}, 30_000);
 afterAll(async () => { await b?.close(); d?.stop(); });
 
 test("MCP servers, Storage and Splice open their own controls", async () => {

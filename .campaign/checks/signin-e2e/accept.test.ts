@@ -1,15 +1,18 @@
 // signin-e2e accept: `bun tools/release accept`, which release.yml and `bun tools/release beta` run on every release,
-// runs the sign-in check on the jar it accepts, once the bundle's own legs pass and before the install rehearsal, and a
-// sign-in check that fails fails the release, by name. The bundle is synthetic in the way tools/release/test/accept.test.ts
+// runs the sign-in check on the jar it accepts, once the bundle's own legs pass, beside the install rehearsal, and a
+// sign-in check that fails fails the release, by name. The bundle is synthetic, with stand-ins for the pinned seatd
+// archives in the way tools/release/test/accept.test.ts
 // builds one: its jar carries its sidecars, and `java` on PATH answers the version and serves no daemon, so the
 // sign-in check cannot pass on it. CONTRIBUTING's Releasing section says the check runs and how to run it alone.
 
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FINGERPRINT_CLASSES } from "../../../tools/e2e/test/recut-rehearsal.ts";
+import { seatdFixture } from "../../../tools/release/test/seatd-fixture.ts";
 import { ROOT } from "./lib/report.ts";
 
 setDefaultTimeout(600_000);
@@ -62,7 +65,8 @@ function zip(entries: { name: string; body: Buffer }[]): Buffer {
   return Buffer.concat([...local, directory, end]);
 }
 
-/** A staged bundle whose own legs all pass: sums, compliance documents, and a jar carrying its sidecars. */
+/** A staged bundle whose own legs all pass: sums, compliance documents, and a jar carrying its sidecars and the build
+ *  fingerprint the sign-in check's journey is recorded under, a class-file constant of 64 hex digits. */
 function bundle(): string {
   const dist = scratch("signin-e2e-accept-");
   const content: Record<string, string> = {
@@ -76,7 +80,11 @@ function bundle(): string {
     "dependency-licenses.json": '{"dependencies":[{"moduleName":"x"}]}\n',
   };
   for (const [name, body] of Object.entries(content)) writeFileSync(join(dist, name), body);
-  writeFileSync(join(dist, "splice.jar"), zip(SIDECARS.map((n) => ({ name: `META-INF/${n}`, body: readFileSync(join(dist, n)) }))));
+  const stamp = Buffer.from(`\u0001\u0000@${"a".repeat(64)}`, "latin1");
+  writeFileSync(join(dist, "splice.jar"), zip([
+    ...SIDECARS.map((n) => ({ name: `META-INF/${n}`, body: readFileSync(join(dist, n)) })),
+    ...FINGERPRINT_CLASSES.map((name) => ({ name, body: stamp })),
+  ]));
   writeFileSync(
     join(dist, "sha256sums.txt"),
     ASSETS.map((a) => `${createHash("sha256").update(readFileSync(join(dist, a))).digest("hex")}  ${a}\n`).join(""),
@@ -97,7 +105,16 @@ function fakeJava(): string {
 
 test("release accept runs the sign-in check on the jar it accepts, and a failing one fails the release by name", () => {
   const dist = bundle();
-  const r = spawnSync("bun", ["tools/release", "accept", dist], {
+  // the runtime every release ships: stand-ins built here, with the pin that names their bytes
+  const { pin, upstream } = seatdFixture(ROOT, scratch("signin-e2e-seatd-"));
+  for (const { asset, sha256 } of Object.values(pin.platforms)) {
+    copyFileSync(join(upstream, asset), join(dist, asset));
+    appendFileSync(join(dist, "sha256sums.txt"), `${sha256}  ${asset}\n`);
+  }
+  // `bun tools/release accept <dist>`, with that pin in place of the repository's
+  const accept = `import { accept } from ${JSON.stringify(join(ROOT, "tools/release/src/commands/accept.ts"))};
+    process.exit(await accept(${JSON.stringify([dist])}, ${JSON.stringify(ROOT)}, ${JSON.stringify(pin)}));`;
+  const r = spawnSync(process.execPath, ["--eval", accept], {
     cwd: ROOT,
     encoding: "utf8",
     env: { ...process.env, PATH: `${fakeJava()}:${process.env.PATH ?? ""}`, SPLICE_EXPECTED_VERSION: "" },
@@ -105,7 +122,7 @@ test("release accept runs the sign-in check on the jar it accepts, and a failing
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   expect(r.status, out).toBe(1);
   expect(out).toContain("release accept: the sign-in check failed");
-  // the bundle's own legs passed, and the install rehearsal did not run on a release whose sign-in is broken
+  // the bundle's own legs passed, and nothing past the sign-in check named another failure
   expect(out).not.toContain("missing or EMPTY");
   expect(out).not.toContain("did NOT match");
   expect(out).not.toContain("differs from");

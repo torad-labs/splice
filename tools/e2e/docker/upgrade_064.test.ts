@@ -1,7 +1,8 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
+  appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync,
+  unlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -215,7 +216,7 @@ test("the evidence verbs refuse absent, partial and unrelated evidence", sandbox
     expect((await upgrade(["saved-knob", join(dir, "config.json")])).code).toBe(1);
   }
   for (const inherited of ["toString", "constructor", "nothing"]) {
-    for (const verbs of [lib, topology]) {
+    for (const verbs of [lib, topology, script("plan_limit.ts"), script("runtime_head.ts")]) {
       const result = await verbs([inherited]);
       expect(result).toMatchObject({ code: 2, out: expect.stringContaining(`unknown verb '${inherited}'`) });
     }
@@ -342,4 +343,147 @@ test("the shared shell checks refuse a missing key, listener, provider, prerequi
   // First: under Bun 1.4.2 toMatchObject leaves its matcher in the object it compared.
   expect(install.out).not.toContain("installed");
   expect(install).toMatchObject({ code: 1, out: expect.stringContaining("splice.jar is not covered") });
+}));
+
+test("a single-login limit must name its head, its window and the native reset", sandbox(async (dir) => {
+  const reset = Math.floor(Date.now() / 1000) + 7200;
+  // Day and time apart: a system's own way of joining them differs ("Dec 29, 1:34 PM" on Linux, "Dec 29 at 1:34 PM" on macOS).
+  const at = new Date(reset * 1000);
+  const day = at.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  const time = at.toLocaleTimeString("en-US", { timeZone: "UTC", hour: "numeric", minute: "2-digit" }).replaceAll("\u202f", " ");
+  const clock = `${day}, ${time} UTC`;
+  const body = (message: string) => JSON.stringify({ type: "error", error: { type: "rate_limit_error", message } });
+  const native = { "anthropic-ratelimit-unified-reset": String(reset), "anthropic-ratelimit-unified-5h-reset": String(reset) };
+  const probe = async (line: string, told = reset, claim: Record<string, string> = { "anthropic-ratelimit-unified-representative-claim": "five_hour" }) => {
+    const log = join(dir, "upstream.jsonl");
+    file(log, "");
+    const head = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => {
+      appendFileSync(log, JSON.stringify({ path: "/v1/messages", status: 429, headers: native, body: body("native") }) + "\n");
+      return new Response(body(line), { status: 429, headers: {
+        ...native, "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(told),
+        "retry-after": String(told - Math.floor(Date.now() / 1000)), ...claim,
+      } });
+    } });
+    try {
+      return await script("plan_limit.ts")(["probe", String(head.port), join(dir, "answers.json"), log]);
+    } finally {
+      await head.stop(true);
+    }
+  };
+  const line = `[splice] claude-planprobe reached its 5-hour limit, which resets ${clock}.`;
+  expect(await probe(line)).toMatchObject({ code: 0 });
+  expect(await probe(`[splice] limit ${clock}`)).toMatchObject({ code: 1, out: expect.stringContaining("does not say planprobe met its 5-hour limit") });
+  expect(await probe(line.replace("5-hour", "weekly"))).toMatchObject({ code: 1 });
+  expect(await probe(line, Math.floor(Date.now() / 1000) + 30, {})).toMatchObject({ code: 1, out: expect.stringContaining("should be the native reset") });
+}));
+
+test("the mock vendors refuse a body that is not a JSON object", sandbox(async (dir) => {
+  const log = join(dir, "subs.jsonl");
+  const vendor = async (name: string, drive: (origin: string) => Promise<void>) => {
+    const proc = Bun.spawn(["bun", join(import.meta.dir, name), "0"], {
+      stdout: "pipe", stderr: "ignore", env: { ...process.env, MOCK_SUBS_LOG: log, MOCK_SUBS_CODEX_ORIGIN: "http://127.0.0.1:1" },
+    });
+    try {
+      let said = "";
+      for await (const part of proc.stdout) {
+        said += new TextDecoder().decode(part);
+        if (said.includes("\n")) break;
+      }
+      await drive(`http://127.0.0.1:${(JSON.parse(said) as { port: number }).port}`);
+    } finally {
+      proc.kill();
+      await proc.exited;
+    }
+  };
+  const post = (url: string, body: string, headers: Record<string, string> = {}) => fetch(url, { method: "POST", body, headers });
+  await vendor("mock_chat.ts", async (origin) => {
+    for (const [body, status] of [["{}", 200], ["null", 400], ["[]", 400], ["{", 400]] as const) {
+      const answer = await post(`${origin}/chat/completions`, body, { authorization: "Bearer mock-chat-key" });
+      expect({ body, status: answer.status }).toEqual({ body, status });
+    }
+  });
+  await vendor("mock_subs.ts", async (origin) => {
+    const token = `${origin}/kimi/api/oauth/token`;
+    const poll = "grant_type=device_code&device_code=kimi-e2e-device-code";
+    await post(token, poll);
+    const { access_token: key } = (await (await post(token, poll)).json()) as { access_token: string };
+    const turn = async (body: string, credential: string) =>
+      (await post(`${origin}/kimi/v1/messages`, body, { "x-api-key": credential })).status;
+    expect(await turn("{}", key)).toBe(200);
+    expect(await turn("{", key)).toBe(400);
+    expect(await turn("{", "other")).toBe(401);
+  });
+  const statuses = readFileSync(log, "utf8").trim().split("\n").map((row) => JSON.parse(row) as { path: string; status: number })
+    .filter((row) => row.path === "/kimi/v1/messages").map((row) => row.status);
+  expect(statuses).toEqual([200, 400, 401]);
+}));
+
+/** A checkout holding just what run.sh and the receipt selftest read. */
+function checkout(dir: string): string {
+  const root = join(dir, "checkout");
+  const versions = "core/src/main/kotlin/splice/core/Versions.kt";
+  mkdirSync(join(root, versions, ".."), { recursive: true });
+  cpSync(join(import.meta.dir, "../../..", versions), join(root, versions));
+  cpSync(import.meta.dir, join(root, "tools/e2e/docker"), { recursive: true });
+  return root;
+}
+
+test("the receipt selftest reads the pin of every image and every scenario", sandbox(async (dir) => {
+  const docker = join(checkout(dir), "tools/e2e/docker");
+  const selftest = (...args: string[]) => ran(["bun", join(docker, "receipt-selftest.ts"), ...args]);
+  const without = async (name: string, change: (text: string) => string) => {
+    const original = readFileSync(join(docker, name), "utf8");
+    file(join(docker, name), change(original));
+    const result = await selftest();
+    file(join(docker, name), original);
+    return result;
+  };
+  expect(await selftest()).toMatchObject({ code: 0 });
+  const pin = /ARG CLAUDE_CODE_VERSION=.*/g;
+  const images = readFileSync(join(docker, "Dockerfile"), "utf8").match(pin)!.length;
+  expect(images).toBe(2);
+  for (let image = 0; image < images; image++) {
+    let seen = 0;
+    const result = await without("Dockerfile", (text) => text.replace(pin, (arg) => (seen++ === image ? "ARG CLAUDE_CODE_VERSION=1.0.0" : arg)));
+    expect(result).toMatchObject({ code: 1, out: expect.stringContaining("Dockerfile pins Claude Code 1.0.0") });
+  }
+  for (const name of ["inside.sh", "auto-mode.sh", "no-node.sh"]) {
+    const result = await without(name, (text) => text.replace(/^step "Claude Code version matches.*$/m, ""));
+    expect(result).toMatchObject({ code: 1, out: expect.stringContaining(`${name} does not carry the receipt contract`) });
+  }
+  expect((await selftest("a", "b")).out).toContain("usage: bun tools/e2e/docker/receipt-selftest.ts [receipt.json]");
+}));
+
+test("run.sh takes one source of artifacts and gives each run its own receipt", sandbox(async (dir) => {
+  const root = checkout(dir);
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  for (const name of ["bash", "sed", "head", "dirname"]) symlinkSync(Bun.which(name)!, join(bin, name));
+  const run = (args: string[], path = bin) => ran(["bash", join(root, "tools/e2e/docker/run.sh"), ...args], { env: { PATH: path } });
+  for (const [args, why] of [
+    [["--release", "v0.8.1", "--jar", "a.jar", "--shim", "shim"], "--release installs the published pair"],
+    [["--release", "v0.8.1", "--shim", "shim"], "--release installs the published pair"],
+    [["--shim", "shim"], "--shim needs --jar"],
+    [["--jar", "a.jar"], "--jar needs --shim"],
+  ] as const) expect(await run([...args])).toMatchObject({ code: 2, out: expect.stringContaining(why) });
+
+  // A container that leaves one passing receipt, and a clock that stands still.
+  const tested = /TESTED_CLAUDE_CODE: String = "([^"]+)"/.exec(readFileSync(join(root, "core/src/main/kotlin/splice/core/Versions.kt"), "utf8"))![1];
+  file(join(dir, "receipt.json"), { claudeCodeVersion: tested, testedClaudeCodeVersion: tested,
+    steps: [{ step: "Claude Code version matches the splice tested pin", verdict: "PASS" }] });
+  file(join(bin, "docker"), `#!/bin/bash
+[ "$1" = run ] || exit 0
+for arg in "$@"; do case "$arg" in *:/out) cp '${join(dir, "receipt.json")}' "\${arg%:/out}/receipt.json" ;; esac; done
+`);
+  file(join(bin, "date"), "#!/bin/bash\necho 20260101T000000Z\n");
+  for (const name of ["docker", "date"]) chmodSync(join(bin, name), 0o755);
+  file(join(dir, "a.jar"), "jar");
+  file(join(dir, "shim"), "shim");
+  for (let i = 0; i < 2; i++) {
+    const result = await run(["--no-build", "--jar", join(dir, "a.jar"), "--shim", join(dir, "shim")], `${bin}:${process.env["PATH"]}`);
+    expect(result).toMatchObject({ code: 0 });
+  }
+  const receipts = readdirSync(join(root, "tools/e2e/receipts")).filter((name) => name.endsWith(".json"));
+  expect(receipts.length).toBe(2);
+  for (const name of receipts) expect(name).toStartWith("docker-20260101T000000Z-");
 }));

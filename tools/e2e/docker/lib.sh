@@ -336,6 +336,15 @@ install_step() { # [artifacts-dir]  (default $ARTIFACTS; the upgrade scenario in
   splice version
 }
 
+install_candidate() { # wrapper — the scenarios whose topology links one command of its own
+  { [ -f "$CANDIDATE_JAR" ] && [ -f "$ARTIFACTS/splice-launch" ]; } || { echo "no artifacts in $ARTIFACTS"; return 1; }
+  local installer="$REPO/install.sh"
+  [ -f "$ARTIFACTS/install.sh" ] && installer="$ARTIFACTS/install.sh"
+  SPLICE_JAR="$CANDIDATE_JAR" SPLICE_SHIM="$ARTIFACTS/splice-launch" bash "$installer" </dev/null || return 1
+  [ -x "$HOME/.local/bin/$1" ] || { echo "$1 wrapper not linked"; return 1; }
+  splice version
+}
+
 # ── cold start: `splice restart` is the CLI's boot verb (`status` only reports) ──────────────
 cold_start() { # [heads]  (default 3; the topology's own three ports are checked either way)
   splice restart </dev/null || return 1

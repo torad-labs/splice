@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { candidateCommand } from "./candidate-command";
 import { artifact, sha256 } from "./qualification";
@@ -18,6 +17,7 @@ import { runCurrentCoreApi } from "./current-core-api";
 import { budgetBoundaryFixtures } from "./current-boundary-fixtures";
 import { jsonCorpusFixtures, assertJsonCorpus, inJsonCorpus } from "./current-json-fixtures";
 import { audioFixtures } from "./current-audio-fixtures";
+import { schemaFixtures } from "./current-schema-fixtures";
 import { assertMcpSearchRank, mcpSearchRankFixtures } from "./current-cli/mcp-search-cases";
 
 export async function prepareCurrentCoreOracleSources(directory: string, lock: CurrentReference, inventory: CurrentInventory, save: (name: string, value: string | Uint8Array) => Promise<unknown>): Promise<void> {
@@ -185,7 +185,7 @@ export function currentCoreFixtures(): Fixture[] {
     '{\n "cell_id":"λ",\n "yield_time_ms":false\n}', '{"cell_id":"escaped\\n\\u03bb"}', '{"cell_id":"a","yield_time_ms":1,"yield_time_ms":2}',
     '{"cell_id":"a","yield_time_ms":37,"max_tokens":19,"terminate":false}'];
   for (const arguments_ of waitArguments) vectors.push({ operation: "wait_arguments", arguments: arguments_ });
-  vectors.push(...readFileSync(resolve(import.meta.dir, "current-schema-fixtures.jsonl"), "utf8").trimEnd().split("\n").map(line => { const { id: _id, ...body } = parseLosslessJson(line); return body; }));
+  vectors.push(...schemaFixtures());
   // Repeated identical inputs add no witness. Each named case must have exactly one raw row per side.
   return [...new Map(vectors.map(value => { const { caseId } = coreCaseIdentity(value); return [caseId, { id: caseId, ...value }]; })).values()];
 }

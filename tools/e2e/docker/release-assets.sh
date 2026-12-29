@@ -64,10 +64,6 @@ fetch_release() { # tag dest
       elif manifest_lists "$dest/sha256sums.txt" splice-mcp-front; then
         echo "run.sh: $tag advertises only half of the MCP hub pair" >&2; return 1
       fi
-      for asset in "${files[@]}"; do
-        curl -fsSL "$base/$asset" -o "$dest/$asset"
-        verify_asset "$dest" "$asset"
-      done
       ;;
     404)
       legacy_tag "$tag" || { echo "run.sh: no CDN manifest for $tag ($base)" >&2; return 1; }
@@ -75,13 +71,14 @@ fetch_release() { # tag dest
       rm -f "$dest/sha256sums.txt"
       base="https://github.com/torad-labs/splice/releases/download/$tag"
       curl -fsSL "$base/sha256sums.txt" -o "$dest/sha256sums.txt"
-      for asset in splice.jar splice-launch install.sh; do
-        curl -fsSL "$base/$asset" -o "$dest/$asset"
-        verify_asset "$dest" "$asset"
-      done
+      files=(splice.jar splice-launch install.sh)
       ;;
     *) echo "run.sh: $base/sha256sums.txt returned HTTP $status" >&2; return 1 ;;
   esac
+  for asset in "${files[@]}"; do
+    curl -fsSL "$base/$asset" -o "$dest/$asset"
+    verify_asset "$dest" "$asset"
+  done
   chmod 0755 "$dest"; chmod 0644 "$dest"/*
 }
 

@@ -41,8 +41,9 @@ private const val BACKSTOP_S = 30L
 private const val FLOOD_S = 2L
 private const val FLOOD_LINES = 20_000
 
-// why: past the 64 MiB the bridge lets wait for the server.
+// why: lines of a mebicharacter each, past the 64 the bridge holds for a server.
 private const val WAITING_LINES = 70
+private const val WAITING_CHARS = 1024 * 1024
 
 // why: read as JSON, each event is about 45 MB of objects, so holding them all takes more than a test's 2 GB of memory.
 private const val PROGRESS_EVENTS = 64
@@ -83,12 +84,18 @@ class McpStdioBridgeWireTest {
     @Test
     fun `a server that stops taking messages leaves later requests answered and the bridge able to end`() {
         serve { _, _ -> released.await() }
-        val notification = """{"jsonrpc":"2.0","method":"notifications/n","params":"${"x".repeat(1024 * 1024)}"}"""
+        val params = """"params":"${"x".repeat(WAITING_CHARS)}""""
+        val notification = """{"jsonrpc":"2.0","method":"notifications/n",$params}"""
+        val calls = (1..WAITING_LINES).map { """{"jsonrpc":"2.0","id":$it,"method":"tools/call",$params}""" }
 
-        val lines = answers("$notification\n".repeat(WAITING_LINES) + "$CALL\n")
+        // behind a notification the server never takes, and beside requests it never answers
+        val behind = answers("$notification\n".repeat(WAITING_LINES) + calls.last() + "\n")
+        val beside = answers(calls.joinToString("\n", postfix = "\n"))
 
-        assertEquals("4", lines.single()["id"].toString())
-        assertTrue("error" in lines.single(), "$lines")
+        assertEquals(listOf("$WAITING_LINES"), behind.map { it["id"].toString() })
+        assertEquals("$WAITING_LINES", beside.last()["id"].toString())
+        assertTrue(beside.size < WAITING_LINES / 2, "most were handed to the server: ${beside.size} refused")
+        assertTrue((behind + beside).all { "error" in it })
     }
 
     @Test

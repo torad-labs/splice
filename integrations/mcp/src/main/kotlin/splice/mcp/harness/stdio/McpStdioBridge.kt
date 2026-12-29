@@ -8,6 +8,7 @@ package splice.mcp.harness.stdio
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
@@ -106,7 +107,9 @@ public class McpStdioBridge(
             supervisorScope {
                 var line = inbox.next()
                 while (line != null) {
-                    handle(line, out, this, listening)
+                    val taken = line
+                    val request = handle(taken, out, this, listening)
+                    if (request == null) inbox.done(taken) else request.invokeOnCompletion { inbox.done(taken) }
                     line = inbox.next()
                 }
             }
@@ -135,21 +138,25 @@ public class McpStdioBridge(
         request?.let { out.line(replies.error(it, STDIO_SERVER_ERROR, why)) }
     }
 
-    private suspend fun handle(line: String, out: TerminalOutput, scope: CoroutineScope, listening: McpStdioListening) {
+    /** [line] delivered, or for a request the job in [scope] that delivers it beside the lines after it. */
+    private suspend fun handle(
+        line: String,
+        out: TerminalOutput,
+        scope: CoroutineScope,
+        listening: McpStdioListening,
+    ): Job? {
         val message = WireJson.fields(line, STDIO_ROUTING_FIELDS)
         if (message == null) {
             out.line(replies.error(JsonNull, STDIO_PARSE_ERROR, "the line is not a JSON-RPC message"))
-            return
+            return null
         }
         val method = JsonScalars.str(message, STDIO_METHOD)
-        when {
-            method == STDIO_INITIALIZE -> {
-                deliver(message, line, out)
-                listen(listening, out)
-            }
-            method != null && STDIO_ID in message -> scope.launch { deliver(message, line, out) }
-            else -> deliver(message, line, out)
-        }
+        val initialize = method == STDIO_INITIALIZE
+        val request = method != null && STDIO_ID in message
+        if (request && !initialize) return scope.launch { deliver(message, line, out) }
+        deliver(message, line, out)
+        if (initialize) listen(listening, out)
+        return null
     }
 
     /** What the server sends on its own, heard under [listening] so the bridge can stop hearing it when it ends. */

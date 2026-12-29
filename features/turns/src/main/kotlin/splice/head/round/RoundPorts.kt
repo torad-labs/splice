@@ -7,9 +7,8 @@
 // collaborators) moved into splice.head.round because they are a self-contained state machine
 // with zero dependence on TurnDrive/TurnDriver — the runners take only ports. The ports that name
 // their seams belong beside the runners, not in the head package that no longer constructs them
-// directly. ZeroEventClassifier and MaterializedRequest stayed behind in
-// splice.head.turn.DrivePorts.kt: their consumers (WsRoundDriver, RequestMaterializationGate)
-// stayed in head, so the port stays with its consumer.
+// directly. MaterializedRequest stayed behind in splice.head.turn.DrivePorts.kt: its consumer
+// (RequestMaterializationGate) stayed in head, so the port stays with its consumer.
 //
 // WHY [WatchdogTripped] IS NOT [splice.upstream.WatchdogProbe]. They ask different questions and return
 // different types: the SPI's probe returns the [splice.upstream.retry.WatchdogFired] REASON, because a

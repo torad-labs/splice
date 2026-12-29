@@ -8,8 +8,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.testing.ChangeClock
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 
 class JsonlAppendProofTest {
     @Test
@@ -67,6 +69,14 @@ class JsonlAppendProofTest {
         )
         JsonlSink.appendLine(file, "{\"ts\":6}", force = JsonlForce { _, _ -> })
         assertNull(JsonlAppendProof.current(file))
+
+        // Whoever holds the file's lock may be rewriting it beside an append that went on without the lock.
+        JsonlSink.appendLine(file, "{\"ts\":7}")
+        assertNotNull(JsonlAppendProof.current(file))
+        FileChannel.open(file.resolveSibling("synthetic.jsonl.lock"), StandardOpenOption.WRITE).use { other ->
+            other.lock().use { JsonlSink.appendLine(file, "{\"ts\":8}") }
+        }
+        assertNull(JsonlAppendProof.current(file))
     }
 
     @Test
@@ -75,7 +85,7 @@ class JsonlAppendProofTest {
         Files.writeString(file, "{}\n")
         val before = JsonlAppendProof.version(file)
         val after = before.copy(size = before.size + 3, changed = null)
-        JsonlAppendProof.appended(file, before, after)
+        JsonlAppendProof.appended(file, before, after, bytes = 3)
         assertNull(JsonlAppendProof.current(file))
         JsonlSink.appendLine(file, "{\"ts\":1}")
         JsonlAppendProof.forget(file)

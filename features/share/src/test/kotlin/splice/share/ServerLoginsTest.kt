@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.share.server.ServerLogins
@@ -31,7 +32,10 @@ class ServerLoginsTest {
     /** The helper run as Claude Code runs it: its exit code and what it printed on stdout and stderr. */
     private fun run(helper: String): Triple<Int, String, String> {
         val p = ProcessBuilder("sh", "-c", helper).start()
-        p.waitFor(10, TimeUnit.SECONDS)
+        if (!p.waitFor(10, TimeUnit.SECONDS)) {
+            p.destroyForcibly()
+            fail<Unit>("the helper was still running after 10 seconds")
+        }
         return Triple(p.exitValue(), p.inputStream.reader().readText().trim(), p.errorStream.reader().readText())
     }
 
@@ -50,12 +54,29 @@ class ServerLoginsTest {
 
     @Test
     fun `the key file is owner-only and the record beside it never holds the key`() {
-        signIn(key('a'), logins.device(server, "host"))
+        val device = logins.device(server, "host")
+        signIn(key('a'), device)
         val files = Files.list(folder).use { it.toList() }
         val keyFile = files.single { it.toString().endsWith(".key") }
         val ownerOnly = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
         assertEquals(ownerOnly, Files.getPosixFilePermissions(keyFile))
+        val record = files.single { it.toString().endsWith(".json") }
+        assertTrue(device in Files.readString(record), "the record names the device")
         files.filterNot { it == keyFile }.forEach { assertFalse(key('a') in Files.readString(it), "$it holds the key") }
+    }
+
+    @Test
+    fun `an empty key file is no key, and the helper says how to sign in`() {
+        signIn(key('a'), logins.device(server, "host"))
+        val helper = requireNotNull(logins.helpers(server)?.apiKey()) { "a server signed in to has no helper" }
+        val keyFile = Files.list(folder).use { it.toList() }.single { it.toString().endsWith(".key") }
+        Files.writeString(keyFile, "")
+
+        val (code, out, err) = run(helper)
+
+        assertNotEquals(0, code)
+        assertEquals("", out)
+        assertTrue("splice login https://ai.team.example:443" in err, err)
     }
 
     @Test

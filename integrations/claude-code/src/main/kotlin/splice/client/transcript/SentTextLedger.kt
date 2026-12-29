@@ -8,13 +8,10 @@ package splice.client.transcript
 
 import splice.client.resume.TRANSCRIPT_SUFFIX
 import splice.core.session.transcript.SentTexts
-import splice.storage.io.FileIdentity
-import splice.storage.io.FileStat
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.attribute.FileTime
 
 // why: hold the recent sessions and their subagents (419 beside one session on one machine) without keeping every
 // transcript ever visited; an entry is its texts and a 4 KiB tail, so this many cost a few megabytes.
@@ -97,7 +94,7 @@ internal class SentTextLedger(
     fun read(file: Path, ids: Set<String>): SentTexts {
         if (ids.isEmpty()) return SentTexts(file.toString(), emptyMap(), emptySet())
         val key = file.toRealPath()
-        val stamp = stamp(key)
+        val stamp = ReadStat(key).stamp
         val old = held.remove(key)
         val entry = when {
             old?.stamp == stamp -> old
@@ -109,16 +106,7 @@ internal class SentTextLedger(
         return SentTexts(file.toString(), found, ids - found.keys)
     }
 
-    private fun stamp(file: Path): Stamp {
-        val attrs = FileStat(file, "size,lastModifiedTime")
-        return Stamp(
-            attrs["size"] as Long,
-            attrs["lastModifiedTime"] as FileTime,
-            attrs.identity,
-        )
-    }
-
-    private fun refresh(file: Path, stamp: Stamp, old: Held?): Held {
+    private fun refresh(file: Path, stamp: ReadStamp, old: Held?): Held {
         val appended = old?.takeIf { isAppend(file, stamp, it) }
         val from = appended?.offset ?: 0L
         val texts = HashMap(appended?.texts.orEmpty())
@@ -139,7 +127,7 @@ internal class SentTextLedger(
         return Held(stamp, scan.offset, scan.tail, texts, scan.visible())
     }
 
-    private fun isAppend(file: Path, stamp: Stamp, old: Held): Boolean =
+    private fun isAppend(file: Path, stamp: ReadStamp, old: Held): Boolean =
         stamp.size > old.stamp.size && stamp.identity == old.stamp.identity && boundaryMatches(file, old)
 
     private fun boundaryMatches(file: Path, old: Held): Boolean =
@@ -147,10 +135,8 @@ internal class SentTextLedger(
             input.readNBytes(old.tail.size).contentEquals(old.tail)
         }
 
-    private data class Stamp(val size: Long, val modified: FileTime, val identity: FileIdentity?)
-
     private data class Held(
-        val stamp: Stamp,
+        val stamp: ReadStamp,
         val offset: Long,
         val tail: ByteArray,
         val texts: Map<String, String>,

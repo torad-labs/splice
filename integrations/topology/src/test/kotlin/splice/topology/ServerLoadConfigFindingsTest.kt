@@ -8,44 +8,8 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import splice.core.topology.TopologyFinding
-import java.nio.file.Path
 
-class ServerLoadConfigFindingsTest {
-    @TempDir lateinit var directory: Path
-
-    /** A head served as `claude-team`, on a provider signing with an API key. */
-    private fun head(): String =
-        """
-        [providers.box]
-        dialect = "openai-chat"
-        base_url = "http://127.0.0.1:8080/v1"
-        auth = $LOAD_API_KEY
-
-        [[providers.box.models]]
-        id = "team-model"
-        label = "team-model"
-        context_window = 131072
-
-        [heads.box]
-        provider = "box"
-        port = 3190
-        discovery_prefix = "claude-box--"
-        pinned_model = "team-model"
-        [heads.box.claude]
-        command = "claude-team"
-        """.trimIndent() + "\n"
-
-    private fun server(lines: String = ""): String =
-        "[server]\nlisten = \"0.0.0.0:3443\"\ncommands = [\"claude-team\"]\n$lines\n"
-
-    /** The findings under `server`, as `check-config` lists them. */
-    private fun refused(toml: String): List<TopologyFinding> {
-        val read = ConfigFindings.read(toml, directory, configDir = directory)
-        return assertInstanceOf(ConfigRead.Refused::class.java, read).findings.filter { it.path.startsWith("server") }
-    }
-
+class ServerLoadConfigFindingsTest : TeamServerConfigFixture() {
     @Test
     fun `the server's load caps, its stream idle deadline and its drain boot when they can be served`() {
         val lines = """
@@ -133,5 +97,3 @@ class ServerLoadConfigFindingsTest {
         assertEquals(setOf("server.drain_max_seconds"), badMaxTooHigh.map { it.path }.toSet())
     }
 }
-
-private const val LOAD_API_KEY = """{ kind = "api-key", env = "BOX_KEY" }"""

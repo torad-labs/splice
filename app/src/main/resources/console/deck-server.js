@@ -354,6 +354,7 @@
     }
     if (st.config_path) {
       shareCard.append(h('div', 'srv-row-sub', `Config: ${st.config_path}`));
+      if (st.config_error) shareCard.append(h('p', 'srv-ready-body', `splice.toml could not be read, so splice runs on what it read before: ${st.config_error}`));
     }
     grid.append(shareCard);
 

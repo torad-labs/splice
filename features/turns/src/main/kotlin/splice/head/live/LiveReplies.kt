@@ -46,7 +46,7 @@ public class LiveReplies(
     /** Follow [session]: its `hello` and snapshot at once, then every event of its turns. [overflow] is told when the
      *  follower falls [FOLLOWER_QUEUE_EVENTS] behind; its events then close. A session never seen is no error. */
     public fun follow(session: String, overflow: FollowerOverflow): LiveFollow =
-        withSession(session) { it.join(LiveFollower(overflow)) }
+        withSession(session) { it.join(overflow) }
 
     internal fun started(reply: LiveReply): LiveSession = withSession(reply.facts.session) {
         it.started(reply)

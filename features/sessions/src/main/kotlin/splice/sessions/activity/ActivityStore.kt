@@ -60,10 +60,6 @@ public class ActivityHeads(value: String) {
     public fun storesAny(): Boolean = all || heads.isNotEmpty()
 }
 
-/** The console's two activity stores, opened once by the daemon under [activityDir] (the state dir's
- *  ACTIVITY_DIRECTORY) with the activityStoreHeads knob value and [retentionDays], the edges' window
- *  (activityRetentionDays, never under LOCAL_DAY_UTC_DAYS); the labels keep LOCAL_DAY_UTC_DAYS. The
- *  writer (the console publisher) and the readers (the sessions routes) hold this one instance. */
 public enum class KeptState(public val wire: String) {
     ON("on"),
     OFF("off"),

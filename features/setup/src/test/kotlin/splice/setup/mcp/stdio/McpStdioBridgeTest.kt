@@ -34,16 +34,25 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class McpStdioBridgeTest {
+    private val workers = Executors.newCachedThreadPool()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        executor = Executors.newCachedThreadPool()
+        executor = workers
     }
+    private val bridges = mutableListOf<Bridged>()
     private val seen = ConcurrentLinkedQueue<Seen>()
     private val queries = ConcurrentLinkedQueue<String>()
 
     @AfterEach
     fun stop() {
+        bridges.forEach(Bridged::close)
         server.stop(0)
+        workers.shutdownNow()
     }
+
+    private fun bridged(
+        transport: McpStdioTransport,
+        errLines: ConcurrentLinkedQueue<String> = ConcurrentLinkedQueue(),
+    ) = Bridged(transport, errLines).also { bridges += it }
 
     @Test
     fun `streamable http carries the bearer, session and protocol version and answers every message on one line`() {
@@ -51,7 +60,7 @@ class McpStdioBridgeTest {
         server.start()
         val target = McpStdioTarget(url("/mcp/hosted"), mapOf("Authorization" to "Bearer SECRET-MCP-KEY"))
         val errLines = ConcurrentLinkedQueue<String>()
-        val run = Bridged(McpStreamableHttp(target, HttpClient.newHttpClient(), Dispatchers.IO), errLines)
+        val run = bridged(McpStreamableHttp(target, HttpClient.newHttpClient(), Dispatchers.IO), errLines)
 
         run.send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}""")
         val initialized = run.next()
@@ -104,7 +113,7 @@ class McpStdioBridgeTest {
         }
         server.start()
         val target = McpStdioTarget(url("/sse"), emptyMap(), legacySse = true)
-        val run = Bridged(McpLegacySse(target, HttpClient.newHttpClient(), Dispatchers.IO))
+        val run = bridged(McpLegacySse(target, HttpClient.newHttpClient(), Dispatchers.IO))
 
         run.send("""{"jsonrpc":"2.0","id":"a","method":"initialize","params":{}}""")
         assertEquals("a", run.next()["id"]!!.jsonPrimitive.content)
@@ -123,7 +132,7 @@ class McpStdioBridgeTest {
         }
         server.start()
         val errLines = ConcurrentLinkedQueue<String>()
-        val run = Bridged(
+        val run = bridged(
             McpLegacySse(McpStdioTarget(url("/sse"), emptyMap(), true), HttpClient.newHttpClient(), Dispatchers.IO),
             errLines,
         )
@@ -181,14 +190,12 @@ class McpStdioBridgeTest {
     private data class Seen(val method: String, val authorization: String?, val session: String?, val version: String?)
 
     /** A bridge running on its own thread, fed lines and read a line at a time. */
-    private class Bridged(
-        transport: McpStdioTransport,
-        errLines: ConcurrentLinkedQueue<String> = ConcurrentLinkedQueue(),
-    ) {
+    private class Bridged(transport: McpStdioTransport, errLines: ConcurrentLinkedQueue<String>) {
         private val input = QueueReader()
         private val output = LineSink()
         private val bridge = McpStdioBridge("test", transport, Dispatchers.IO, TerminalOutput { errLines += it })
-        private val running = Executors.newSingleThreadExecutor().submit<Boolean> {
+        private val worker = Executors.newSingleThreadExecutor()
+        private val running = worker.submit<Boolean> {
             runBlocking { async(Dispatchers.IO) { bridge.run(BufferedReader(input), output) }.await() }
         }
 
@@ -203,6 +210,12 @@ class McpStdioBridgeTest {
         fun finish(): Boolean {
             input.end()
             return running.get(WAIT_SECONDS, TimeUnit.SECONDS)
+        }
+
+        /** Ends the reader the bridge waits on, and then its thread. */
+        fun close() {
+            input.end()
+            worker.shutdownNow()
         }
 
         fun stdout(): String = output.all.toString()

@@ -96,12 +96,12 @@ internal class DesktopPolicy(private val setup: ClaudeCodeSetup) {
     }
 
     /** Where a marketplace is fetched from, which is what makes two entries the same one: GitHub reads a repository's
-     *  name without regard to case. */
+     *  name without regard to case, and any other address is what it says. */
     private fun place(entry: JsonElement): String {
         val named = entry as? JsonObject
         val kind = JsonScalars.str(named, MARKETPLACE_SOURCE).orEmpty()
         val at = marketplaceAddressOf[kind]?.let { JsonScalars.str(named, it) }.orEmpty()
-        return "$kind $at".lowercase()
+        return "$kind ${if (kind == GITHUB_SOURCE) at.lowercase() else at}"
     }
 }
 

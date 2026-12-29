@@ -86,7 +86,7 @@ public class TailnetStandIns(
 ) {
     private val lock = Mutex()
     private val held = LinkedHashMap<String, StandIn>()
-    private val rate = PeerSendRate(clock)
+    private val rate = PeerSendRate()
     private val peerName = Regex(PEER_NAME_PATTERN)
     private val sessions = SessionNames()
     private val random = SecureRandom()
@@ -293,8 +293,8 @@ public class TailnetStandIns(
             frame.msgId?.takeIf(callerIdShape::matches)?.let { put("id", it) }
         }
         return when (val reply = tailnet.send(peer.machine, body)) {
-            is TailnetPeerReply.Answered -> PeerReplies.string(reply.body, "error")
-                ?.let { Forwarded(it, DeliveryStatus.REFUSED) } ?: Forwarded("HTTP ${reply.status}")
+            is TailnetPeerReply.Answered ->
+                reply.refusal?.let { Forwarded(it, DeliveryStatus.REFUSED) } ?: Forwarded("HTTP ${reply.status}")
             is TailnetPeerReply.Unavailable ->
                 Forwarded(reply.reason, if (reply.sent) DeliveryStatus.UNCONFIRMED else DeliveryStatus.DROPPED)
         }

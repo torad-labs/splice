@@ -1,5 +1,8 @@
 // The settings reader (src/lib/gradle-settings.ts) decides which included builds the coverage proofs count.
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { includedBuildDirs } from "../src/lib/gradle-settings.ts";
 import { layout } from "../src/lib/repo.ts";
 
@@ -22,8 +25,16 @@ describe("the declared included builds", () => {
     expect(dirs(settings)).toEqual(["a", "b", "c", "d", "e"]);
   });
 
-  test("a spelling the reader cannot resolve fails by naming file and line instead of dropping the build", () => {
+  test("a spelling the reader cannot resolve, or a scanner that prints nothing, fails instead of dropping the build", () => {
     expect(() => dirs('val x = 1\nincludeBuild(path)\n')).toThrow(/fixture\/settings\.gradle\.kts:2 includeBuild\(path\)/);
     expect(() => dirs('gradle.includeBuild("logic")\n')).toThrow(/fixture\/settings\.gradle\.kts:1 gradle\.includeBuild/);
+    const root = mkdtempSync(join(tmpdir(), "splice-settings-"));
+    try {
+      mkdirSync(join(root, "node_modules", ".bin"), { recursive: true });
+      writeFileSync(join(root, "node_modules", ".bin", "ast-grep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      expect(() => includedBuildDirs(root, 'includeBuild("logic")\n')).toThrow(/printed no result/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

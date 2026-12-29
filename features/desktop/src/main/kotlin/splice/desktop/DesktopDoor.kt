@@ -18,7 +18,6 @@ import kotlinx.serialization.json.JsonObject
 import splice.client.desktop.GatewayDiscovery
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
-import splice.core.json.SpliceJson
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
@@ -30,7 +29,6 @@ import splice.desktop.catalog.DesktopProviders
 import splice.desktop.catalog.DoorCatalog
 import splice.desktop.catalog.ModelDiscovery
 import splice.desktop.record.CONFIG_REVISION_HEADER
-import splice.http.CappedBodies
 import splice.http.JsonReply
 import splice.http.RefusalVoice
 import splice.launch.install.GEMINI_CODE_HELP
@@ -48,7 +46,7 @@ public class DesktopDoor(
     /** The door's own voice, for a key it holds for no caller: it can't tell whose session that is, so its words name
      *  splice alone and say where each caller's key comes from. */
     private val voice = RefusalVoice("")
-    private val json = SpliceJson.ignoreUnknown
+    private val body = DoorBody()
     private val routing = DoorRouting()
     private val toProvider = DoorRelay(clock, sessionSpeeds)
     private val windows = DoorAppWindows(desktop)
@@ -187,16 +185,10 @@ public class DesktopDoor(
         return null
     }
 
-    /** [call]'s body as a JSON object, or null once [call] has been answered: with no provider in the door, a body past
-     *  what the widest provider takes, or a body that is not JSON. */
+    /** [call]'s body, read for every provider [caller] may run on; null once [call] has been answered. */
     private suspend fun read(call: ApplicationCall, caller: DoorCaller, lineup: DesktopLineup): JsonObject? {
         val candidates = if (caller is DesktopCaller) lineup.providers + lineup.desktopOnly else lineup.providers
-        val widest = candidates.maxByOrNull { it.maxRequestBytes }
-            ?: return null.also { caller.voice.refuse(call, HttpStatus.BAD_REQUEST, caller.noHead) }
-        val body = CappedBodies(caller.voice).read(call, widest.maxRequestBytes, widest.requestReadTimeoutMs)
-            ?: return null
-        return JsonScalars.objectOrNull(json, body.decodeToString())
-            ?: null.also { caller.voice.refuse(call, HttpStatus.BAD_REQUEST, NOT_JSON) }
+        return body.read(call, caller.voice, candidates, caller.noHead)
     }
 }
 
@@ -219,8 +211,6 @@ internal const val NO_DOOR_KEY =
 
 // The header a gateway client may present its key in, in place of Authorization.
 internal const val DOOR_API_KEY_HEADER: String = "x-api-key"
-
-private const val NOT_JSON = "the request body is not a JSON object"
 
 // The query a `/v1/models` page is asked with (Claude Code's gateway discovery).
 private const val LIMIT_PARAM = "limit"

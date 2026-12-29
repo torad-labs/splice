@@ -16,6 +16,8 @@ import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -141,13 +143,19 @@ class RetryReasonDeliveryTest {
     }
 
     /** Every line the person read is one of splice's plain lines, holding none of [providerWords] or [INTERNAL_WORDS],
-     *  and none of them reached the model's text. */
+     *  and none of them reached the model's text. The same words are in no other delta either, signed as splice's or not:
+     *  a client shows those as the model's thinking or answer. */
     private fun assertNothingInternal(wire: String, providerWords: String) {
         (notices(wire) + listOfNotNull(errorLine(wire))).forEach { line ->
             assertTrue(line.startsWith("[splice] "), "not one of splice's lines: $line")
             (INTERNAL_WORDS + providerWords).forEach { word ->
                 assertFalse(line.contains(word, ignoreCase = true), "'$word' reached the person: $line")
             }
+        }
+        val shown = events(wire).mapNotNull { it["delta"] as? JsonObject }.flatMap { it.values }
+            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        (INTERNAL_WORDS + providerWords).forEach { word ->
+            assertTrue(shown.none { it.contains(word, ignoreCase = true) }, "'$word' reached a delta: $shown")
         }
         assertFalse(modelText(wire).contains("[splice]"), wire)
     }

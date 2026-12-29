@@ -425,7 +425,7 @@ export const SESSIONS = {
 /** Feed events, as the reader is handed them. */
 export const ev = (event: string, data: Record<string, unknown>): Ev => ({ event, data });
 export const turnEv = (turn: string, message: string | null, over: Record<string, unknown> = {}): Ev =>
-  ev("turn", { turn, message, agent: null, model: "claude-opus-5-5", head: "claude-splice", compact: false, at: NOW, ...over });
+  ev("turn", { turn, message, agent: null, model: "claude-opus-5-5", head: "claude-splice", compact: false, suggestion: false, at: NOW, ...over });
 export const hello = (live: string[] = []): Ev => ev("hello", { session: SESSION, live });
 export const text = (turn: string, index: number, delta: string): Ev => ev("text", { turn, index, delta });
 export const end = (turn: string, stop: string | null = "end_turn", error: string | null = null): Ev => ev("end", { turn, stop_reason: stop, error });

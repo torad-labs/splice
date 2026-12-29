@@ -10,13 +10,15 @@ import kotlinx.serialization.json.JsonObject
 private const val LIVE_OPENING_FRAME = "event: message_start"
 
 /** What a turn is, for its followers: the session it belongs to, the subagent that sent it (null on the main thread),
- *  the model the client asked for, the head serving it, and whether it is a compaction. */
+ *  the model the client asked for, the head serving it, whether it is a compaction, and whether it is Claude Code's own
+ *  request for what the person might say next, whose text is a suggestion and no reply. */
 internal data class LiveTurnFacts(
     val session: String,
     val agent: String?,
     val model: String,
     val head: String,
     val compact: Boolean,
+    val suggestion: Boolean,
 )
 
 /** A non-stream turn's whole answer, read once it is final. */
@@ -117,6 +119,15 @@ internal class LiveReply(
         if (gathered.ended) return null
         reading.adopt(gathered)
         return listOf(opening()) + gathered.snapshot()
+    }
+
+    /** The whole turn, its `end` included, for a follower that joins after it; null unless its frames, all still held,
+     *  hold the response's end. */
+    fun whole(): List<String>? {
+        val gathered = ReplyReading(id)
+        held.all()?.forEach(gathered::gather)
+        if (!gathered.ended) return null
+        return listOf(opening()) + gathered.snapshot() + LiveWire.end(id, gathered.stopReason, gathered.error)
     }
 
     fun cutEnding(): String = LiveWire.end(id, reading.stopReason, LiveWire.CUT_ENDING)

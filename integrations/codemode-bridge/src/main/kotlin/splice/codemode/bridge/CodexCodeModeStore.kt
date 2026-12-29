@@ -105,7 +105,7 @@ internal class CodexCodeModeStore(
     )
 
     /** Failed keys outlive their last record, so TTL purges keep retrying until disk agrees. */
-    val pendingKeys: Set<String> get() = failedKeys.toSet()
+    val pendingKeys: Set<String> get() = HashSet(failedKeys)
 
     /** Removes a conversation's durable files and index entries under the caller's key lock and monitor.
      *  Used by repository-level trim/clear once all records and markers for [key] are gone, even while

@@ -38,7 +38,7 @@ internal class SessionFallbackStore(private val file: Path) : SessionFallbacks {
     override fun of(session: String): String? = sessions[session]
 
     /** Every session that has a fallback, and its model. */
-    fun all(): Map<String, String> = sessions.toMap()
+    fun all(): Map<String, String> = HashMap(sessions)
 
     /** Sets [session]'s fallback to [model], or clears it when [model] is null. Throws the disk's [IOException] with
      *  nothing changed. */

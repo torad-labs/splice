@@ -23,8 +23,8 @@ RUN curl -fsSL "$SEATD_URL" -o /tmp/seatd.tar.gz \
 # Bun runs the mock upstream and wire probe; match package.json's pinned packageManager. One download for both
 # machines that need it, so the nonode image takes the executable and nothing else.
 FROM ubuntu:24.04 AS bun
-ARG BUN_VERSION=1.4.2
-ARG BUN_SHA256=36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913
+ARG BUN_VERSION=1.4.3
+ARG BUN_SHA256=3e730528d89775f03f87f05c06787c4df4099d0a37f3f252e7b829cb23816e18
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl unzip \
  && curl -fsSL "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip" -o /tmp/bun.zip \

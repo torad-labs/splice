@@ -50,7 +50,7 @@ internal class CodeModeHeldJournals(private val log: LogSink) {
     }
 
     /** The digests of the conversations another daemon still holds. */
-    fun digests(): Set<String> = names.toSet()
+    fun digests(): Set<String> = HashSet(names)
 
     /** Removed under its own lock, so a daemon that takes the hold meanwhile keeps a file others can see. */
     private fun drop(hold: Path) {

@@ -7,7 +7,6 @@ import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodeModeRecordSnapshot
 import splice.codemode.bridge.state.CodeModeKeptState
 import splice.codemode.bridge.state.CodeModeNativeChain
-import splice.codemode.bridge.state.CodeModeStateJournal
 import splice.codemode.bridge.state.collection.CodeModeRecordKeys
 import splice.core.memory.HeapLease
 
@@ -82,7 +81,7 @@ internal class CodeModeSaveSnapshots(
         val nextRecords = snapshots.map { it.snapshot }
         val roots = snapshots.filter(PreparedCell::rootChanged)
         val before = prior?.records.orEmpty().associateBy(CodeModeRecordSnapshot::id)
-        val (same, cells) = snapshots.partition { CodeModeStateJournal.same(it.snapshot, before[it.snapshot.id]) }
+        val (same, cells) = snapshots.partition { it.snapshot == before[it.snapshot.id] }
         same.forEach { it.snapshot.live.retainedBytes = before[it.snapshot.id]?.retainedBytes }
         val markers = expired.filter { it.key == key }
         val next = CodeModePersistedState(records = nextRecords, expired = markers)
@@ -122,7 +121,7 @@ internal class CodeModeSaveSnapshots(
         val cells = indexed.dirty.values.map { live ->
             live.live.saveGeneration++
             PreparedCell(live, live.snapshot())
-        }.filterNot { CodeModeStateJournal.same(it.snapshot, indexed.records[it.snapshot.id]) }
+        }.filterNot { it.snapshot == indexed.records[it.snapshot.id] }
         if (cells.isEmpty()) {
             indexed.dirty.clear()
             return null

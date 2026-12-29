@@ -7,6 +7,7 @@
 package splice.topology
 
 import splice.core.util.TopologyStructureFailure
+import splice.topology.toml.TomlLine
 
 internal object TomlStructurePreflight {
 
@@ -38,15 +39,14 @@ internal object TomlStructurePreflight {
      *
      *  DR-44 redo (codex bypass): the per-section count alone let a REOPENED table smuggle the
      *  same union — `[heads.claude-grok]` twice, one models line each, is one line per section
-     *  while ktoml merges both bodies (the spec forbids redefining a table). So a repeated
-     *  single-bracket header spelling is rejected too. Only the EXACT raw respelling needs this:
-     *  quoted (`[heads."claude-grok"]`) and whitespace (`[ heads . claude-grok ]`) variants
-     *  already fail loudly inside ktoml before any union (probed), and array-of-tables
-     *  (`[[providers.xai.models]]`) legitimately repeats and stays out of the check. */
+     *  while ktoml merges both bodies (the spec forbids redefining a table). So a table opened twice
+     *  is rejected too, by the names its header spells in [text]: the masked header says the same for
+     *  `[projects."/aa"]` and `[projects."/bb"]`. Array-of-tables (`[[providers.xai.models]]`)
+     *  legitimately repeats and stays out of the check. */
     private fun duplicateKeyFailures(text: String, structure: String): List<IllegalArgumentException> {
         val found = mutableListOf<IllegalArgumentException>()
         val bounds = TABLE_HEADER.findAll(structure).map { it.range.first }.toList() + structure.length
-        val seenHeaders = HashSet<String>()
+        val seenTables = HashSet<List<String>>()
         var sectionStart = 0
         for (end in bounds) {
             // DR-96: a header at offset 0 makes the first bound a zero-width slice — skip it, or
@@ -57,13 +57,13 @@ internal object TomlStructurePreflight {
             // DR-96: gate on the SHAPE of the slice's first line, not on the offset. The old
             // `sectionStart > 0` preamble skip also skipped REGISTERING the first table of a
             // header-first file, so one exact reopen of it passed and ktoml merged both bodies —
-            // the DR-44-redo scar, resurrected for the offset-0 table. A preamble slice can never
-            // start with '[' (that line would itself be a TABLE_HEADER bound), so the shape test
-            // is exactly the old preamble exclusion plus the missing first-table registration.
-            if (header.startsWith("[") && !header.startsWith("[[")) {
-                if (!seenHeaders.add(header)) {
+            // the DR-44-redo scar, resurrected for the offset-0 table. A preamble's first line is a
+            // key, which reads as no header.
+            val table = TomlLine(text.substring(sectionStart).lineSequence().first()).header()
+            if (table != null && !table.isArrayTable) {
+                if (!seenTables.add(TomlLine(table.path).dotted())) {
                     found += TopologyStructureFailure(
-                        "table ${tableName(header)} (line ${lineOf(structure, sectionStart)}) " +
+                        "table [${table.path}] (line ${lineOf(structure, sectionStart)}) " +
                             "is defined twice: TOML forbids redefining a table and ktoml silently merges both " +
                             "bodies (a stale roster would ride the union); keep one section per table",
                     )

@@ -38,17 +38,17 @@ export function assertFailedToolOutputRestart(write: any, read: any, nonce: stri
   assert.equal(write.caseId, "runtime.failed-tool-output-write"); assert.equal(read.caseId, "runtime.failed-tool-output-read");
   assert.notEqual(write.pid, read.pid, "result reload must use a fresh actual JVM");
   assert.deepEqual(write.restored, []); assert.ok(write.retained.length > 0); assert.deepEqual(read.restored, write.retained);
+  assert.deepEqual(read.retained, write.retained, "replay lost or changed the retained result");
   assert.deepEqual(read.callbacks, write.callbacks, "reload reissued or changed accepted callback ownership");
   assert.equal(write.callbacks.length, 1); assert.equal(write.callbacks[0].name, "hidden-tool");
   assert.deepEqual(write.callbacks[0].arguments, { value: nonce }); assert.equal(write.callbacks[0].is_error, true);
   const payload = `permission denied ordinary-client-value-${nonce}\nsecond-value`;
-  for (const result of [...write.retained, ...read.restored, ...read.retained]) {
+  for (const result of write.retained) {
     assert.equal(result.is_error, true); assert.equal(result.disposition, "TOOL_OUTPUT"); assert.equal(result.origin, "GENERIC"); assert.equal(result.payload, payload);
   }
   for (const value of [write, read]) {
     const last = value.posted.at(-1); const outputs = outputItems(last, `ordinary-output-${nonce}`);
     assert.equal(outputs.length, 1); assert.deepEqual(textParts(outputs), [`ordinary-value=${payload}`]);
-    assert.equal(textParts(outputs).some(text => text.includes("unexpected-rejection=")), false);
   }
 }
 export async function appendCurrentApiFlows(java: string, jar: string, probeRunner: string, host: string, evidence: string, runId: string, execution: ExecutedVerifier): Promise<void> {

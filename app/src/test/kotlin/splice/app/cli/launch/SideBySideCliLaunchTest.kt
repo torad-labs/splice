@@ -8,7 +8,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -58,7 +57,6 @@ class SideBySideCliLaunchTest {
         UserHome.within(home) {
             val (statePaths, terminal) = openTerminal(listOf(fakeChatGptProvider()), withHookTarget = true)
             val spec = requireNotNull(terminal.launchSideBySide())
-            assertNotNull(spec)
             assertEquals("http://127.0.0.1:3096/door", spec.env["ANTHROPIC_BASE_URL"])
             assertFalse("DISABLE_LOGIN_COMMAND" in spec.env)
             assertTrue("DISABLE_LOGIN_COMMAND" in spec.unset && "DISABLE_LOGOUT_COMMAND" in spec.unset)

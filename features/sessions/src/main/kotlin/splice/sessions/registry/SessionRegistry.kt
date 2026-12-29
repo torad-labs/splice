@@ -124,8 +124,14 @@ public data class SessionRecord(
     /** A live session no head is known for yet: the only kind a head is joined to from what its requests showed. A door
      *  session is placed already: its turns run on whichever head their model names, so its last turn's head is not
      *  its own. */
-    internal fun wantsHead(): Boolean = availability != SessionAvailability.GONE &&
+    private fun wantsHead(): Boolean = availability != SessionAvailability.GONE &&
         route !is SessionRoute.Head && route !is SessionRoute.Door
+
+    /** This session on the head [headOf] names for it, when it wants one and [headOf] knows one. */
+    internal fun joined(headOf: HeadOfSession): SessionRecord {
+        val head = sessionId?.takeIf { wantsHead() }?.let(headOf::invoke) ?: return this
+        return copy(route = SessionRoute.Head(head))
+    }
 }
 
 /** The registry view consumed by session queries. Implementations read on every call so callers never
@@ -217,7 +223,8 @@ public class SessionRegistry(
     /** The registration files, and the failure that listing them met. Only a missing directory reads as empty with no
      *  failure; any other one becomes the listing's error. */
     private fun registrations(): Pair<List<Path>, Throwable?> {
-        if (!Files.exists(sessionsDir)) return emptyList<Path>() to null
+        // notExists, not exists: a folder behind one this user may not enter is neither, and listing it says why.
+        if (Files.notExists(sessionsDir)) return emptyList<Path>() to null
         return try {
             Files.newDirectoryStream(sessionsDir, SessionRegistrationFiles).use { it.toList() } to null
         } catch (failure: NoSuchFileException) {

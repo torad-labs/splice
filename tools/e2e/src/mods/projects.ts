@@ -180,31 +180,34 @@ async function exercise(artifact: string): Promise<void> {
 
     console.log("6. Rows: each project mod lists rows only under its own project's live sessions.");
     for (const name of ["alpha", "beta", "untrusted"]) await hold(name);
+    const expected = ["alpha", "beta"].map(name => `${name}:held-${name}`);
     const listed = await until("project mod rows", async () => {
       const response = await run.daemon.api("/api/sessions?kind=all");
       const body = await response.json() as { rows: { id: string; mod?: string; parent?: string }[] };
       const ours = body.rows.filter(row => row.mod === "alpha" || row.mod === "beta");
-      return ours.length >= 2 ? ours : undefined;
+      return expected.every(id => ours.some(row => row.id === id)) ? ours : undefined;
     });
-    for (const row of listed) {
-      const owner = row.mod === "alpha" ? "alpha" : "beta";
-      assert.equal(row.parent, "held-" + owner, JSON.stringify(row));
-      assert.equal(row.id, `${row.mod}:held-${owner}`);
-    }
+    assert.deepEqual(listed.map(row => row.id).sort(), expected, "one row for each trusted project");
+    for (const row of listed) assert.equal(row.parent, "held-" + row.mod, JSON.stringify(row));
 
     console.log("7. The project's own MCP server record joins its folder's plan, one shared copy per folder.");
     const census = await (await run.daemon.api("/api/mcp")).text();
     console.log(census.slice(0, 4000));
     const plans = (JSON.parse(census) as { plans?: { folder: string; servers: { name: string; class?: string }[] }[] }).plans ?? [];
-    const planned = (name: string) => plans.find(plan => plan.folder === realpathSync(project(name)))?.servers.map(s => s.name) ?? [];
-    assert.ok(planned("alpha").includes("alphasrv"), "alpha's plan: " + planned("alpha").join(","));
-    assert.ok(!planned("untrusted").includes("untrustedsrv"), "an untrusted folder's record must not be planned");
+    const foldersOf = (server: string) =>
+      plans.flatMap(plan => plan.servers.filter(s => s.name === server).map(() => plan.folder));
+    for (const name of ["alpha", "beta"]) {
+      assert.deepEqual(foldersOf(name + "srv"), [realpathSync(project(name))], `${name}'s server is planned once, in its own folder`);
+    }
+    assert.deepEqual(foldersOf("untrustedsrv"), [], "an untrusted folder's record must not be planned");
 
     console.log("8. A replacement takes over; a broken one keeps the last good generation.");
     const ts = join(folder("alpha"), "alpha/hooks/register.ts");
     renameSync(join(makeProjectMod(run, "alpha", 2), "hooks/register.ts"), ts);
     await until("generation 2", async () => (await turn("alpha", offered("alpha"))) === "PEERS: 2:folder-alpha" || undefined);
-    writeFileSync(ts, "broken");
+    writeFileSync(ts, 'export function register() { throw new Error("broken project fixture"); }');
+    // An immediate generation 2 might just predate detection. Require evidence that the save was seen and refused.
+    await until("the broken replacement refused", () => run.log("alpha").includes("broken project fixture") || undefined);
     assert.equal(await turn("alpha", offered("alpha")), "PEERS: 2:folder-alpha");
 
     console.log("9. Withdrawing trust withdraws the project's extensions.");

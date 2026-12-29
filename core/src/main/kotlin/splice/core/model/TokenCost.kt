@@ -126,7 +126,7 @@ public data class LongContextRates(
  *  model row. V4-240: the long-context tier is spelled FLAT on the same card, every key prefixed
  *  `long_context_`, because ktoml 0.7.1 does not read an inline table nested inside a model row's
  *  inline card (measured: MissingRequiredPropertyException on ModelRates, ApiRateCardsTest) and the
- *  sub-table spelling repeats a header per model, which the preflight refuses (AddModel.ratesLine). */
+ *  sub-table spelling repeats a header per model, which the preflight refuses. */
 internal object ModelRatesToml : KSerializer<ModelRates> {
     override val descriptor: SerialDescriptor = TomlRates.serializer().descriptor
 

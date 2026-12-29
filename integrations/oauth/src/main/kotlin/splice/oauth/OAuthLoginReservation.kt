@@ -6,12 +6,17 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
-import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** The lease files this process holds. On POSIX, closing any descriptor of a file drops every lock the process has on
+ *  it, so a second login here must be turned away before it opens the file, or the first login's lease ends for every
+ *  other process. */
+private val heldLeases = ConcurrentHashMap.newKeySet<Path>()
 
 /** Builds a device-login spec from the leased [OAuthLoginAccount] while the reservation guard is active. */
 public fun interface ReservedSpecBuilder<T> {
@@ -75,6 +80,19 @@ public class OAuthLoginReservation(private val accountFiles: OAuthAccountFiles =
     }
 
     private fun tryLease(lockFile: Path, poolDir: Path, label: String, rejectOccupied: Boolean): Lease? {
+        val held = lockFile.parent.toRealPath().resolve(lockFile.fileName)
+        if (!heldLeases.add(held)) return null
+        var retained = false
+        try {
+            val lease = lockedLease(held, poolDir, label, rejectOccupied)
+            retained = lease != null
+            return lease
+        } finally {
+            if (!retained) heldLeases.remove(held)
+        }
+    }
+
+    private fun lockedLease(lockFile: Path, poolDir: Path, label: String, rejectOccupied: Boolean): Lease? {
         val channel = FileChannel.open(
             lockFile,
             StandardOpenOption.CREATE,
@@ -83,15 +101,10 @@ public class OAuthLoginReservation(private val accountFiles: OAuthAccountFiles =
         )
         var retained = false
         try {
-            val lock = try {
-                channel.tryLock()
-            } catch (failure: OverlappingFileLockException) {
-                HandledFailures.record("oauth.login_reservation.lock_held", failure)
-                null
-            } ?: return null
+            val lock = channel.tryLock() ?: return null
             if (rejectOccupied && occupied(poolDir, label)) return null
             retained = true
-            return Lease(label, channel, lock)
+            return Lease(label, lockFile, channel, lock)
         } finally {
             if (!retained) channel.close()
         }
@@ -104,6 +117,7 @@ public class OAuthLoginReservation(private val accountFiles: OAuthAccountFiles =
     /** The lock file remains as a stable inode; close releases only the OS lock and channel. */
     internal class Lease(
         val label: String,
+        private val lockFile: Path,
         private val channel: FileChannel,
         private val lock: FileLock,
     ) : AutoCloseable {
@@ -115,6 +129,7 @@ public class OAuthLoginReservation(private val accountFiles: OAuthAccountFiles =
                 lock.release()
             } finally {
                 channel.close()
+                heldLeases.remove(lockFile)
             }
         }
     }

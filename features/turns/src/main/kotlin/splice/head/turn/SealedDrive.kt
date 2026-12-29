@@ -7,7 +7,7 @@
 // object when the contract is one function.
 //
 // WHAT THE CONTRACT IS, and why it is not merely driveOneTurn: a drive that fails must be turned
-// into an honest ending (failures.catchingTurnFailure plus ending.emitFailure), and a drive that is
+// into an honest ending (the total catch below plus ending.emitFailure), and a drive that is
 // CANCELLED — a head stop, a client that went away — must have its slot and usage settled by the
 // cancellation seal before the throw continues. The finally block settles the account either way.
 // Splitting the seal from the rest of the driver is what lets the two entries state that contract as
@@ -15,6 +15,7 @@
 package splice.head.turn
 
 import splice.core.failure.FailureCause
+import splice.core.util.Cancellables
 import splice.head.hold.HeadOwnLogin
 import splice.upstream.transport.UpstreamAuthMissing
 import splice.upstream.transport.UpstreamEnding
@@ -22,7 +23,6 @@ import splice.upstream.transport.UpstreamFailed
 import java.util.concurrent.CancellationException
 
 internal class SealedDrive(
-    private val failures: TurnFailures,
     private val oneDrive: TurnOneDrive,
     private val ending: TurnEnding,
     private val cancellationSeal: CancellationSeal,
@@ -35,7 +35,10 @@ internal class SealedDrive(
         seal: Boolean = true,
     ) {
         try {
-            failures.catchingTurnFailure { oneDrive.driveOneTurn(drive, pingClient) }
+            // TOTAL since the 2026-11-09 audit: every failure but cancellation and an Error, a checked exception Kotlin
+            // never declares included, ends in an error frame, a log line and a perf row, never a truncated 200. A
+            // cancellation is rethrown so the seal below ends the turn; an Error is rethrown, never masked.
+            Cancellables.runCatchingBestEffort { oneDrive.driveOneTurn(drive, pingClient) }
                 .onSuccess { ended ->
                     if (ended != null) {
                         recordCredentialFailure(drive, ended)

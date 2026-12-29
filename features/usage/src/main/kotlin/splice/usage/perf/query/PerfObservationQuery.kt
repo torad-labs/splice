@@ -31,28 +31,35 @@ internal class PerfObservationQuery(private val sources: PerfQuerySources) {
                 "observation_export_requires_cursor_source",
                 "unsupported",
             )
-        val sourceCursor = cursor?.let { PerfObservationCursor.decode(it, query) }
-        if (cursor != null && sourceCursor == null) return queryError("invalid_cursor", "observation_query_changed")
+        val continued = cursor?.let { PerfObservationCursor.decode(it, query) }
+        if (cursor != null && continued == null) return queryError("invalid_cursor", "observation_query_changed")
         val request =
             PerfEvidenceCursorRequest(
                 PerfEvidenceQuery(query.fromMs, query.untilMs, query.filters["head"]),
-                sourceCursor,
+                continued?.source,
                 pageSize,
                 PerfObservationPredicate { filter.scope(it.scope) && filter.links(it.scope, it.links) },
                 PerfMultiCursor.hash(query),
             )
         val owner: PerfEvidencePage = source.page(request)
-        return owner.use { page -> render(query, page) }
+        return owner.use { page ->
+            val heads = query.filters["head"]?.let(::listOf) ?: sources.heads()
+            val accountIssue = if (continued == null) filter.accountUnavailable(heads) else continued.accountIssue
+            render(query, page, accountIssue)
+        }
     }
 
-    private fun render(query: PerfQuery, page: PerfEvidencePage): JsonObject {
+    private fun render(query: PerfQuery, page: PerfEvidencePage, accountIssue: String?): JsonObject {
         val selected = page.observations
-        val complete = JsonScalars.str(page.metadata, "status") == "complete"
+        val traversed = JsonScalars.str(page.metadata, "status") == "complete"
+        val complete = traversed && accountIssue == null
         val data = QueryData(query)
         data.complete = complete
         data.asOf = JsonScalars.str(page.metadata, "as_of_ms")?.toLongOrNull() ?: query.untilMs
-        data.truncated = !complete
-        if (!complete) data.issue("observation_page_incomplete", "evidence")
+        data.truncated = !traversed
+        if (!traversed) data.issue("observation_page_incomplete", "evidence")
+        accountIssue?.let { data.issue(it, "accounts") }
+        val next = page.nextCursor?.let { PerfObservationCursor.encode(FrozenObservations(it, accountIssue), query) }
         return envelope(
             query,
             data,
@@ -64,7 +71,7 @@ internal class PerfObservationQuery(private val sources: PerfQuerySources) {
                 put("record_unit", "observation")
                 put("observations", JsonArray(selected.map(::observationJson)))
                 put("record_ids", strings(selected.map { it.stamp.observationId }))
-                put("next_cursor", textValue(page.nextCursor?.let { PerfObservationCursor.encode(it, query) }))
+                put("next_cursor", textValue(next))
                 put("metadata", requireNotNull(JsonScalars.objectOrNull(Json, page.metadata.toString())))
                 put(
                     "count_semantics",

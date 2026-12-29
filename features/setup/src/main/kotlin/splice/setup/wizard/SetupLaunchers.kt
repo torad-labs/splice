@@ -46,7 +46,7 @@ internal class SetupLaunchers(
         // An update with every launcher installed has nothing to say about them.
         if (onlyNew && options.isEmpty()) return LauncherChoice()
         intro(prompts, desktop == null || desktop.program != null)
-        if (!prompts.hasConsole() || options.isEmpty()) return LauncherChoice()
+        if (!prompts.hasConsole()) return LauncherChoice()
         return when (val picked = prompts.pickLaunchers(options, defaultSelection(options))) {
             is MultiSelectOutcome.Chosen -> LauncherChoice(
                 cliShortcut = OPT_CLI in picked.values,
@@ -106,10 +106,8 @@ internal class SetupLaunchers(
         (if (choice.cliShortcut) applyCli(frame) else 0) + (if (choice.desktopApp) applyDesktopApp(frame) else 0)
 
     private fun applyCli(frame: WizardFrame): Int = try {
-        val out = mutableListOf<String>()
-        val err = mutableListOf<String>()
-        val cmd = InstallCommand(TerminalOutput { out += it }, TerminalOutput { err += it })
-        when (val res = cmd.linkShortcut(env)) {
+        val quiet = TerminalOutput { }
+        when (val res = InstallCommand(quiet, quiet).linkShortcut(env)) {
             is CommandLink.Linked -> 0.also { frame.step("Installed CLI shortcut: $CLAUDE_SPLICE_COMMAND") }
             CommandLink.Current -> 0
             is CommandLink.Taken -> 1.also { frame.step("CLI shortcut skipped: ${res.reason}") }

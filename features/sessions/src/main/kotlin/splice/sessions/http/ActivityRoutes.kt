@@ -26,19 +26,14 @@ public fun interface ActivitySource {
 
 public class ActivityRoutes(private val source: ActivitySource) {
     /** The physical store census, including rows from a rolled day. No transcript content is read. */
-    public fun kept(kind: KeptActivity): JsonReply {
-        val stores = source() ?: return unwired()
-        return Cancellables.runCatchingCancellable { keptJson(kind, stores, deleted = false) }
-            .fold(
-                onSuccess = { JsonReply(HttpStatusCode.OK, it) },
-                onFailure = { failure -> storageFailure(failure) },
-            )
-    }
+    public fun kept(kind: KeptActivity): JsonReply = reply(kind, deleted = false)
 
     /** The file lane orders this delete after already-queued appends and before later ones. */
-    public fun deleteKept(kind: KeptActivity): JsonReply {
+    public fun deleteKept(kind: KeptActivity): JsonReply = reply(kind, deleted = true)
+
+    private fun reply(kind: KeptActivity, deleted: Boolean): JsonReply {
         val stores = source() ?: return unwired()
-        return Cancellables.runCatchingCancellable { keptJson(kind, stores, deleted = true) }
+        return Cancellables.runCatchingCancellable { keptJson(kind, stores, deleted) }
             .fold(
                 onSuccess = { JsonReply(HttpStatusCode.OK, it) },
                 onFailure = { failure -> storageFailure(failure) },

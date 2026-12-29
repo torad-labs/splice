@@ -131,8 +131,7 @@ public class PeerOwnerProcesses(
         }
 
     /** All three parts must still identify this live non-zombie, non-orphan-helper process. */
-    public fun live(owner: NativeProcess): Boolean =
-        !isDeadOrOrphan(owner.pid) && capture(owner.pid) == owner
+    public fun live(owner: NativeProcess): Boolean = capture(owner.pid) == owner
 
     private fun isDeadOrOrphan(pid: Long): Boolean = isZombie(pid) || isOrphanHelper(pid)
 

@@ -27,13 +27,14 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class HeadlessLaunchRetentionTest {
+    private val noMods = object : InstalledModNames {
+        override fun names(): Set<String> = emptySet()
+    }
+
     @Test
     fun `a gone headless row leaves the listing when its launch expires`(@TempDir dir: Path) {
         var now = 1_789_312_411_660L
-        val installed = object : InstalledModNames {
-            override fun names(): Set<String> = emptySet()
-        }
-        val launches = ModLaunches(dir.resolve("mods"), {}, installed, clock = { now })
+        val launches = ModLaunches(dir.resolve("mods"), {}, noMods, clock = { now })
         val ports = FixturePorts().apply { modLaunches = launches }
         val registry = SessionRegistry(dir.resolve("registry"), routeOf = { SessionRoute.Unknown })
         val routes = SessionsRoutes(
@@ -59,10 +60,7 @@ class HeadlessLaunchRetentionTest {
 
     @Test
     fun `a registered process keeps its own labels when a headless twin serves later`(@TempDir dir: Path) {
-        val installed = object : InstalledModNames {
-            override fun names(): Set<String> = emptySet()
-        }
-        val launches = ModLaunches(dir.resolve("mods"), {}, installed)
+        val launches = ModLaunches(dir.resolve("mods"), {}, noMods)
         val ports = FixturePorts().apply { modLaunches = launches }
         val pid = ProcessHandle.current().pid()
         val id = UUID.randomUUID().toString()

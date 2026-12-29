@@ -36,6 +36,7 @@ import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.headDeps
 import splice.head.noQuota
+import splice.head.syntheticSuccessWire
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -244,12 +245,8 @@ class ForwardedRateLimitTest {
             assertTrue(persisted.contains("seven_day"))
             assertFalse(persisted.contains("synthetic-refused"), "credentials are never persisted")
             val restored = FileProviderHoldStore(directory.resolve("provider-hold.json"), LogSink {})
-            val refused = requireNotNull(
-                CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer synthetic-refused")),
-            )
-            val healthy = requireNotNull(
-                CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer synthetic-healthy")),
-            )
+            val refused = key("synthetic-refused")
+            val healthy = key("synthetic-healthy")
             assertEquals(
                 rig.limitHeaders["anthropic-ratelimit-unified-7d-reset"]?.toLong(),
                 restored.forCredential(refused).load()?.plan?.resetEpochSeconds,
@@ -264,7 +261,6 @@ class ForwardedRateLimitTest {
 private class LimitRig(
     private val directory: Path,
     private val limits: Boolean = true,
-    clock: ElapsedClock = ElapsedClock { 0L },
     names: HeadDeps.CredentialAccountNames = HeadDeps.CredentialAccountNames { null },
     /** When the provider's weekly window resets: one instant, named alike in every refusal until it lifts. */
     val reset: Long = System.currentTimeMillis() / 1_000 + 86_400,
@@ -311,7 +307,7 @@ private class LimitRig(
             requests += credential
             val limited = credential == "synthetic-refused"
             val refusal = if (limits) LIMIT_BODY else HEADERLESS_LIMIT_BODY
-            val body = if (limited) refusal else SUCCESS_WIRE
+            val body = if (limited) refusal else syntheticSuccessWire()
             if (limited) {
                 refused += credential
                 request.responseHeaders.add("x-should-retry", "true")
@@ -335,7 +331,7 @@ private class LimitRig(
         // and 15 s first (section 8), which this real-socket rig takes at once.
         client = providerClient,
         pacing = RetryPacing(waiter = Waiter { }),
-        clock = clock,
+        clock = ElapsedClock { 0L },
         holdStore = FileProviderHoldStore(directory.resolve("provider-hold.json"), LogSink {}),
     )
     private val client = HttpClient(CIO)
@@ -400,7 +396,7 @@ private class LimitRig(
 }
 
 /** Await the rows these turns owe, including an append submitted after the HTTP reply returned. */
-private suspend fun awaitAccounts(
+internal suspend fun awaitAccounts(
     file: Path,
     expectedRows: Int,
     timeout: Duration = 5.seconds,
@@ -420,17 +416,3 @@ private suspend fun awaitAccounts(
 private const val LIMIT_BODY =
     """{"type":"error","error":{"type":"rate_limit_error","message":"synthetic weekly window rejected"}}"""
 private const val HEADERLESS_LIMIT_BODY = """{"type":"error","error":{"type":"rate_limit_error","message":"Error"}}"""
-private val SUCCESS_WIRE = listOf(
-    """{"type":"message_start","message":{"id":"msg_synthetic","type":"message",""" +
-        """"role":"assistant","model":"model","usage":{"input_tokens":1,"output_tokens":0}}}""",
-    """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
-    """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"synthetic success"}}""",
-    """{"type":"content_block_stop","index":0}""",
-    """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}""",
-    """{"type":"message_stop"}""",
-).joinToString("\n\n", postfix = "\n\n") { event ->
-    val kind = event.substringAfter("\"type\":\"").substringBefore('"')
-    "event: $kind\ndata: $event"
-}
-
-/** A burst 429 is sent once and again after each of the 2, 4, 8 and 15 s waits (final-design.md section 8). */

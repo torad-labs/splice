@@ -61,7 +61,7 @@
   let timelineFilter = loadFilter();
 
   /* ---------- live state: all accounts grouped by head, active timeline, and right rail ---------- */
-  let rows = [], sessions = [], keys = [], econ = [], econRead = null, pendingTimer = null, readOk = null, resetLabels = {};
+  let rows = [], sessions = [], keys = [], econ = [], econRead = null, pendingTimer = null, readOk = null, headPools = {};
   let pools = new Map();                 /* headKey -> { head, provider, accounts, order }: a pool is one command's logins */
   /** the heads whose login pools belong to [p] */
   const poolsOf = p => [...pools.keys()].filter(hd => pools.get(hd).provider.key === p.key);
@@ -71,7 +71,6 @@
   let railById = {};
   const railRefs = {};
   const acct = id => byId[id] || railById[id];
-  const headOf = a => a.head;
   const adding = id => (id === 'add' ? { p: null } : typeof id === 'string' && id.startsWith('add:') ? { p: SPLICE.providers.find(x => x.key === id.slice(4)) || null } : null);
   const signKeyOf = id => { const ad = adding(id); if (ad) return id; const a = acct(id); return a ? a.key : id; };
 
@@ -85,9 +84,12 @@
   function accountOf(r, hd, serving, next, poolSize, prov) {
     const rawId = rawIdOf(r), key = hd + '/' + rawId, id = 'lane:' + key, limits = windows(r);
     const full = limits.filter(l => l.used >= 1 && l.reset && l.reset > new Date());
-    const blocked = r.blocked_until_epoch_seconds ? new Date(r.blocked_until_epoch_seconds * 1000) : null;
+    // how long the pool holds this login out, which its own row does not say
+    const held = (headPools[hd]?.account_pool?.accounts || []).find(x => x.label === labelOn(r, hd))?.blocked_until_epoch_seconds;
+    const backs = full.map(l => +l.reset);
+    if (held * 1000 > Date.now()) backs.push(held * 1000);
     const signedOut = r.credential_present === false || (r.last_read_failure && r.last_read_failure.reason === 'signed_out');
-    const until = full.length ? new Date(Math.max(...full.map(l => +l.reset))) : blocked && blocked > new Date() ? blocked : null;
+    const until = backs.length ? new Date(Math.max(...backs)) : null;
     const state = signedOut ? 'out' : until || r.available === false ? 'limit' : rawId === serving ? 'serving' : rawId === next ? 'next' : 'ready';
     const on = sessions.filter(x => isLogin(r, loginKey(x), x.account));
     const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -165,7 +167,7 @@
       if (!byHead.has(hd)) byHead.set(hd, []);
       byHead.get(hd).push(r);
     }
-    resetLabels = ac.body.head_pools || {};
+    headPools = ac.body.head_pools || {};
 
     // a command with one login has no pool to order, and its order route refuses that with a 409
     const multiHeads = [...byHead.entries()].filter(([, list]) => list.length > 1).map(([hd]) => hd);
@@ -191,16 +193,22 @@
       const poolById = Object.fromEntries(list.map(a => [a.id, a]));
       const ranked = ((oRead && oRead.effective_order) || []).map(rawByLabel).filter(Boolean).map(rid => 'lane:' + hd + '/' + rid).filter(id => poolById[id]);
       const poolOrder = [...new Set(ranked), ...list.map(a => a.id).filter(id => !ranked.includes(id))];
-      // where splice names no login to serve, the one serving is the first in its order with room
+      // where splice names no login to serve, the one serving is the first in splice's own order with room, or the only
+      // login there is; with several and no order, the page does not guess
       if (!list.some(a => a.state === 'serving')) {
-        const first = poolOrder.map(id => poolById[id]).find(a => a.state === 'ready' || a.state === 'next');
+        const first = (list.length === 1 ? poolOrder : ranked).map(id => poolById[id]).find(a => a.state === 'ready' || a.state === 'next');
         if (first) first.state = 'serving';
       }
-      nextPools.set(hd, { head: hd, provider: prov, accounts: list, byId: poolById, order: poolOrder });
+      const unsaid = !list.some(a => a.state === 'serving') && list.some(a => a.state === 'ready');
+      nextPools.set(hd, { head: hd, provider: prov, accounts: list, byId: poolById, order: poolOrder, unsaid });
     }
-    pools = nextPools;
-    computeTimeline();
-    if (!drag && !editing) rebuild();
+    const publish = () => {
+      pools = nextPools;
+      computeTimeline();
+      if (!editing) rebuild();
+    };
+    // a lane being dragged moves among the lanes as they are drawn: what was read shows once it is let go
+    if (drag) drag.publish = publish; else publish();
     prefetchResets();
     // a daemon still reading its history answers at once without it: ask again shortly, not at the next minute
     clearTimeout(pendingTimer);
@@ -219,7 +227,9 @@
   function todayOf(pick) {
     const from = new Date(); from.setHours(0, 0, 0, 0);
     const upTo = Math.floor((Date.now() - +from) / HOUR) + 1, at = t => Math.floor((t - +from) / HOUR);
-    const hours = new Array(24).fill(0), unread = new Set();
+    // a day the clocks change on has 23 hours or 25
+    const next = new Date(from); next.setDate(next.getDate() + 1);
+    const hours = new Array(at(+next)).fill(0), unread = new Set();
     let whole = econ.length > 0;                      // splice answered with the day, not with a part still loading
     let requests = 0, dollars = 0, value = 0, pending = false, notRead = false;
     for (const hd of econ) {
@@ -231,7 +241,7 @@
       for (const b of hd.buckets || []) {
         if (b.hour < +from) continue;
         const i = at(b.hour);
-        if (i >= 0 && i < 24) hours[i] += b.turns || 0;
+        if (i < hours.length) hours[i] += b.turns || 0;
         requests += b.turns || 0; dollars += b.cost_usd || 0; value += b.plan_value_usd || 0;
       }
     }
@@ -598,20 +608,19 @@
     s.append(h('h2', 'eyebrow', 'Serving now'));
     if (!a) {
       const sc = scopeLabel();
-      const emptyMsg = readOk === false ? 'splice is not answering' : rows.length === 0 ? 'No account connected yet.' : sc ? 'No ' + sc + ' account is serving.' : 'No account is serving.';
+      const emptyMsg = readOk === false ? 'splice is not answering' : rows.length === 0 ? 'No account connected yet.'
+        : timeline.activeHeads.some(hd => pools.get(hd).unsaid) ? 'Splice did not say which account is serving.' : sc ? 'No ' + sc + ' account is serving.' : 'No account is serving.';
       s.append(h('p', 'faint small', emptyMsg));
       return;
     }
     const lede = h('div', 'lede'); lede.append(lamp('serving'), h('span', '', a.name)); s.append(lede);
     const where = whereOf(a, timeline.multiProvider);
     if (where) s.append(h('div', 'mono small quiet', where));
-    left.lims = {};
     for (const l of a.limits) {
       const box = h('div', 'lim' + (l.used >= 1 ? ' full' : ''));
       const top = h('div', 'top'); top.append(h('span', '', l.window + (l.reset ? ' · resets ' + whenOf(l.reset) : '')), h('span', 'mono', pct(l.used)));
       const m = h('span', 'meter'), i = h('i'); i.style.setProperty('--u', Math.min(1, l.used)); m.style.setProperty('--pc', a.of.color); m.append(i);
       box.append(top, m); s.append(box);
-      left.lims[l.window] = { box, pct: top.lastChild, fill: i };
     }
     const kv = h('div', 'kv'); kv.append(h('span', 'quiet', 'Sessions on it'), h('span', 'mono', String(a.sessions)));
     s.append(kv);
@@ -643,7 +652,7 @@
     const shown = econ.length && !t.missing;
     left.req = h('div', 'big', shown ? fmt(t.requests) : '—');
     left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econ.length ? 'Today’s usage could not be read' : t.missing || money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
-    const bars = h('div', 'bars'); bars.setAttribute('role', 'img');
+    const bars = h('div', 'bars'); bars.setAttribute('role', 'img'); bars.style.setProperty('--hours', t.hours.length);
     const past = t.hours.slice(0, t.upTo), gaps = past.filter(v => v === null).length;
     bars.setAttribute('aria-label', 'Requests by hour' + (!gaps ? '' : gaps === past.length ? ', none read yet' : `, ${Deck.count(gaps, 'hour')} not read`));
     for (const v of t.hours) { const b = h('i', v === null ? 'is-unread' : ''); if (v !== null) b.style.setProperty('--v', v); bars.append(b); }
@@ -706,7 +715,7 @@
         const a = { ...lane, id: 'rail:' + key }, row = h('div', 'acct');
         railById[a.id] = a;
         row.dataset.id = a.id; row.tabIndex = 0; row.setAttribute('role', 'button'); row.setAttribute('aria-label', 'Inspect ' + a.name);
-        const word = a.state === 'limit' && a.until ? 'back ' + whenOf(a.until) : a.state === 'out' ? 'needs sign-in' : a.state === 'serving' ? 'serving' : 'ready';
+        const word = a.state === 'serving' ? 'serving' : a.state === 'next' ? 'ready' : stateWord(a);
         const st = h('span', 'st', word); st.style.setProperty('--c', STATE[a.state === 'ready' || a.state === 'next' ? 'ready' : a.state].c);
         const who = h('span', '', a.name + (r.plan ? ' · ' + r.plan : '')); who.title = who.textContent; row.append(who, st);
         railRefs[a.id] = { row, nm: who, plan: r.plan ? ' · ' + r.plan : '' };
@@ -793,9 +802,9 @@
   /* ---------- limit resets offered by the active pool ---------- */
   const RESET_REASK_MS = 10 * 60000, RESET_RETRY_MS = 60000, RESET_CONCURRENCY = 3;
   const resetsOf = new Map();          /* account key -> { state, login, why, arm, spending, said, again } */
-  const hasResets = a => !!(a && a.state !== 'out' && resetLabels[a.head]?.reset_labels?.includes(labelOn(a.row, a.head)));
+  const hasResets = a => !!(a && a.state !== 'out' && headPools[a.head]?.reset_labels?.includes(labelOn(a.row, a.head)));
   async function readResets(a, said, force, quiet) {
-    const hd = headOf(a); if (!hd) return;
+    const hd = a.head; if (!hd) return;
     const seen = resetsOf.get(a.key);
     if (seen && (seen.state === 'reading' || seen.spending || (!force && Date.now() < seen.again))) return;
     const prevSummary = resetSummaryKey(a);
@@ -864,7 +873,7 @@
   async function useReset(id, kind) {
     const a = acct(id), r = a && resetsOf.get(a.key);
     if (!a || !r || r.state !== 'read' || r.spending || r.arm !== kind) return;
-    const hd = headOf(a);
+    const hd = a.head;
     r.spending = kind; refill();
     const res = await API.post('/api/auth/' + enc(hd) + '/reset', { label: labelOn(a.row, hd), kind });
     const text = res.body && typeof res.body.said === 'string' && res.body.said ? res.body.said : res.ok ? 'Reset' : 'Not reset: ' + why(res);
@@ -1008,7 +1017,7 @@
     const key = a ? a.key : openKey || (p ? 'add:' + p.key : 'add');
     const viewId = a ? openId : key;
     const s = signs.get(key) || {};
-    const hd = a ? headOf(a) : p.route;
+    const hd = a ? a.head : p.route;
     const place = a?.row.login_place;
     const start = place?.route ? enc(place.route) + '/' + enc(place.id) : 'auth/' + enc(hd);
     const body = a ? (place?.route ? {} : { label: labelOn(a.row, hd) }) : p.accountLogin === 'add' ? { intent: 'add' } : {};
@@ -1111,29 +1120,37 @@
   }
   async function setServing(id) {
     const a = acct(id); if (!a || a.state === 'serving' || a.state === 'limit' || a.state === 'out') return;
-    await said(id, () => API.post('/api/auth/' + enc(headOf(a)) + '/switch', { label: labelOn(a.row, headOf(a)) }));
+    await said(id, () => API.post('/api/auth/' + enc(a.head) + '/switch', { label: labelOn(a.row, a.head) }));
     read();
   }
-  async function saveOrder(id, before) {
-    const a = byId[id]; if (!a) return;
-    const hd = a.head;
+  /** moves the login [id] to the place [to] in the order the lanes stand in and in its pool's own; answers what puts the
+   *  pool's order back */
+  function reorder(id, to) {
+    const pool = pools.get(byId[id].head), before = pool.order;
+    order = order.filter(x => x !== id); order.splice(to, 0, id);
+    pool.order = order.filter(x => byId[x].head === pool.head);
+    return () => { pool.order = before; };
+  }
+  async function saveOrder(id, undo) {
+    const hd = byId[id].head;
     const headOrder = order.filter(x => byId[x]?.head === hd && byId[x].pool > 1).map(x => labelOn(byId[x].row, hd));
     const res = await said(id, () => API.put('/api/auth/' + enc(hd) + '/order', { order: headOrder }));
-    if (!res.ok) { order = before; renderLanes(); placeFlips(); drawMarks(); }
+    if (!res.ok) { undo(); computeTimeline(); renderLanes(); placeFlips(); drawMarks(); }
     read();
   }
   function moveTop(id) {
     const a = byId[id]; if (!a || a.pool <= 1) return;
     const { lo } = headBounds(a.head); if (lo < 0) return;
-    const before = order.slice();
-    order = order.filter(x => x !== id);
-    order.splice(lo, 0, id);
-    const pool = pools.get(a.head);
-    if (pool) pool.order = order.filter(x => byId[x] && byId[x].head === a.head);
+    const undo = reorder(id, lo);
     rebuild();
-    saveOrder(id, before);
+    saveOrder(id, undo);
   }
   let editing = false;
+  /** where a login is kept: the path its name and its removal go to */
+  const accountPath = a => {
+    const t = a.row.edit_target;
+    return '/api/auth/' + enc(a.head) + '/accounts/' + enc(t ? t.id : a.row.label) + (t ? '?target_kind=' + enc(t.kind) + '&target_id=' + enc(t.id) : '');
+  };
   function rename(id) {
     const original = acct(id);
     const r = refs[id] || railRefs[id]; if (!r) return;
@@ -1156,10 +1173,7 @@
         return;
       }
       if (e.key === 'Escape' || !v || v === original.name) { rebuild(); return; }
-      const t = a.row.edit_target, hd = headOf(a);
-      const path = '/api/auth/' + enc(hd) + '/accounts/' + enc(t ? t.id : a.row.label)
-        + (t ? '?target_kind=' + enc(t.kind) + '&target_id=' + enc(t.id) : '');
-      said(id, () => (a.row.ref ? API.put('/api/accounts/names/' + enc(a.row.ref), { name: v }) : API.patch(path, { name: v }))).then(res => {
+      said(id, () => (a.row.ref ? API.put('/api/accounts/names/' + enc(a.row.ref), { name: v }) : API.patch(accountPath(a), { name: v }))).then(res => {
         if (!res.ok) r.nm.textContent = a.name + (r.plan || '');
         read();
       });
@@ -1174,13 +1188,23 @@
     lens.querySelector('[data-act="cancel-remove"]').focus();
   }
   async function signOut(id) {
-    const a = acct(id), t = a.row.edit_target, hd = headOf(a);
-    const path = '/api/auth/' + enc(hd) + '/accounts/' + enc(t ? t.id : a.row.label) + (t ? '?target_kind=' + enc(t.kind) + '&target_id=' + enc(t.id) : '');
-    const res = await said(id, () => API.del(path));
+    const path = accountPath(acct(id)), res = await said(id, () => API.del(path));
     if (openId === id) { if (res.ok) closeLens(); else refill(); }
     read();
   }
-  const copyLogin = id => navigator.clipboard && navigator.clipboard.writeText(acct(id).login).then(() => composer.note('idle', 'Copied ' + acct(id).login, 2500), () => composer.note('stalled', 'Could not copy here', 2500));
+  async function copyLogin(id) {
+    const login = acct(id).login;
+    try {
+      await navigator.clipboard.writeText(login);
+      composer.note('idle', 'Copied ' + login, 2500);
+    } catch (err) {
+      // the browser refused, or gives a page no clipboard at all (a console opened over plain http from another machine)
+      API.recordError('accounts.copyLogin', err);
+      if (openId !== id) openLens(id);
+      getSelection().selectAllChildren(lens.querySelector('.login'));
+      composer.note('stalled', 'Could not copy. The login is selected, copy it from there', 5000);
+    }
+  }
   function laneMenu(btn, id) {
     const a = byId[id]; if (!a) return;
     const items = [];
@@ -1221,23 +1245,23 @@
       refs[id].lane.style.setProperty('transform', s ? 'translateY(' + s * drag.lh + 'px)' : '');
     });
   });
-  const endDrag = () => {
+  /** lets the lane go: where it was [dropped], or back where it was when the browser took the pointer away */
+  const endDrag = dropped => {
     if (!drag) return;
-    const { id, to, from, head: hd } = drag, before = order.slice();
+    const { id, from, publish } = drag, to = dropped ? drag.to : from;
     drag.lane.classList.remove('is-dragging');
-    order = order.filter(x => x !== id); order.splice(to, 0, id);
-    const pool = pools.get(hd);
-    if (pool) pool.order = order.filter(x => byId[x] && byId[x].head === hd);
+    const undo = reorder(id, to);
     for (const k of order) { refs[k].lane.style.setProperty('transition', 'none'); refs[k].lane.style.removeProperty('transform'); }
     order.forEach(k => lanesEl.append(refs[k].lane));
     void lanesEl.offsetWidth;
     for (const k of order) refs[k].lane.style.removeProperty('transition');
     drag = null;
     refs[id].lane.focus({ preventScroll: true });
-    if (to !== from) saveOrder(id, before);
+    // a new order is saved and read again; without one, what was read during the drag shows now
+    if (to !== from) saveOrder(id, undo); else if (publish) publish();
   };
-  lanesEl.addEventListener('pointerup', endDrag);
-  lanesEl.addEventListener('pointercancel', endDrag);
+  lanesEl.addEventListener('pointerup', () => endDrag(true));
+  lanesEl.addEventListener('pointercancel', () => endDrag(false));
 
   /* ---------- events ---------- */
   addBtn.addEventListener('click', () => (openId === 'add' ? closeLens() : openAdd(null, addBtn)));
@@ -1286,9 +1310,9 @@
       if (!a || a.pool <= 1) return;
       const { lo, hi } = headBounds(a.head);
       const j = Math.max(lo, Math.min(hi, i + (e.key === 'ArrowUp' ? -1 : 1)));
-      const before = order.slice();
-      order.splice(i, 1); order.splice(j, 0, id); order.forEach(k => lanesEl.append(refs[k].lane)); lane.focus();
-      if (j !== i) saveOrder(id, before);
+      const undo = reorder(id, j);
+      order.forEach(k => lanesEl.append(refs[k].lane)); lane.focus();
+      if (j !== i) saveOrder(id, undo);
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault(); const n = refs[order[i + (e.key === 'ArrowUp' ? -1 : 1)]]; n && n.lane.focus();
     }
@@ -1357,7 +1381,7 @@
     commands: CMDS,
     mentions: () => timeline.accounts.map(a => ({ label: a.name, sub: (timeline.multiProvider ? a.of.name + ' · ' : '') + stateWord(a), state: a.state, insert: '@' + a.name + ' ' }))
       .concat(SPLICE.providers.filter(p => !(timeline.activeProvs || []).includes(p)).map(p => ({ label: p.name, sub: 'provider', color: p.color, insert: '@' + p.name + ' ' }))),
-    context: () => { const s = timeline.accounts.find(a => a.state === 'serving'); return { state: 'serving', text: 'To the manager' + (s ? ' · runs on ' + s.name + ' · ' + s.of.name : '') }; },
+    context: () => ({ state: 'serving', text: 'To the manager' }),
     placeholder: 'Ask the manager anything. @ accounts, / commands',
     workingText: 'Sending to the manager',
     onSend: msg => SPLICE.manager.say(msg.text.trim()),

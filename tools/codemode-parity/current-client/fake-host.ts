@@ -136,8 +136,10 @@ server.addService(definition.codex.code_mode.v1.CodeModeHost.service,{
     if(mode === "wait-empty-content") value.content_items=[{}];
     if(mode === "wait-image-enum") value.content_items=[{image:{image_url:"data:image/png;base64,AA==",detail:99}}];
     const metadata=new grpc.Metadata();metadata.set("codex-code-mode-result-buffered-for-ns",mode === "wait-buffered-invalid" ? "invalid" : "0");call.sendMetadata(metadata);
+    // The next Execute or OpenSession can arrive before the timer: this closure belongs to the cell and session waited for.
+    const held=last,owner=leases.get(call.request.session_id);
     reply(callback,{live_cell:value});
-    if(last) setTimeout(()=>write(lease,"OpenSession",{cell_closed:{execution_id:last.request.execution_id,cell_id:last.cell,final_tool_call_sequence:"0"}}),1);
+    if(held) setTimeout(()=>write(owner,"OpenSession",{cell_closed:{execution_id:held.request.execution_id,cell_id:held.cell,final_tool_call_sequence:"0"}}),1);
   },
   terminate(call:any,callback:any) {
     trace("received","Terminate",call.request);
@@ -145,8 +147,9 @@ server.addService(definition.codex.code_mode.v1.CodeModeHost.service,{
     // completed Wait closes this cell, so awaiting closure here is a real deadlock.
     if(mode === "wait-terminate-yielded-g2") {reply(callback,{live_cell:outcome(call.request.cell_id,"yielded")});return;}
     if(mode === "wait-missing-completed-notification") {
+      const execution_id=last.request.execution_id,owner=leases.get(call.request.session_id);
       reply(callback,{missing_cell:outcome(call.request.cell_id)});
-      setTimeout(()=>write(leases.get(call.request.session_id),"OpenSession",{cell_closed:{execution_id:last.request.execution_id,cell_id:call.request.cell_id,final_tool_call_sequence:"1"}}),300);return;
+      setTimeout(()=>write(owner,"OpenSession",{cell_closed:{execution_id,cell_id:call.request.cell_id,final_tool_call_sequence:"1"}}),300);return;
     }
     reply(callback,{live_cell:outcome(call.request.cell_id,"terminated")});if(mode==="execute-held-until-terminate"&&last?.cell===call.request.cell_id){last.call.end();write(leases.get(call.request.session_id),"OpenSession",{cell_closed:{execution_id:last.request.execution_id,cell_id:last.cell,final_tool_call_sequence:"0"}});}
   },

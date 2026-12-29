@@ -23,12 +23,8 @@ class ClientKeepaliveFailureTest {
             Mutex(),
             AtomicBoolean(false),
         )
-        val once = Ticker { false }
-        val ticker = object : Ticker {
-            var emitted = false
-            override suspend fun awaitTick(intervalMs: Long): Boolean =
-                if (emitted) once.awaitTick(intervalMs) else true.also { emitted = true }
-        }
+        var ticked = false
+        val ticker = Ticker { !ticked.also { ticked = true } }
         channel.launchClientPinger(this, turn, ticker, LostClient("muse", { logs += it })).join()
         val line = logs.single()
         assertTrue(line.contains("client connection closed while writing a keepalive"), line)

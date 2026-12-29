@@ -17,8 +17,11 @@ internal const val OUTPUT_TOKENS = "output_tokens"
  *  A collaborator rather than file-level helpers: a Kotlin `private` member is CLASS-private, and
  *  three types here need the same reader — a second copy is exactly what CX-18 forbade. */
 internal class UsageJson {
-    internal fun num(el: JsonElement?): Long? =
-        (el as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong()
+    /** A whole number exactly as written: a Double holds only the first sixteen digits. A fraction is cut. */
+    internal fun num(el: JsonElement?): Long? {
+        val text = (el as? JsonPrimitive)?.content ?: return null
+        return text.toLongOrNull() ?: text.toDoubleOrNull()?.toLong()
+    }
 
     /** First key whose value parses as a number. CX-18: this chain moved to :core (JsonScalars
      *  firstLong) so the dialects, the Responses harvest and this payload builder share ONE

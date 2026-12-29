@@ -9,20 +9,15 @@ package splice.dialect.responses.reasoning
 
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.index.WireBlockIndex
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
-import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnOutcome
 import splice.core.util.LogSink
@@ -36,13 +31,16 @@ import splice.dialect.responses.ResponsesTurnSeams
 import splice.dialect.responses.ResponsesTurnSeamsDeps
 import splice.dialect.responses.RoundCarry
 import splice.dialect.responses.WatchdogCaps
+import splice.dialect.responses.reasoning.RunToolHistory.afterCall
+import splice.dialect.responses.reasoning.RunToolHistory.opening
+import splice.dialect.responses.reasoning.RunToolHistory.signals
+import splice.dialect.responses.reasoning.RunToolHistory.toolRound
 import splice.dialect.responses.request.ResponsesRequestBuilder
 import splice.dialect.responses.request.ResponsesStableIds
 import splice.dialect.responses.stream.ConversationSummaryParts
 import splice.dialect.responses.tools.ToolSurfaceLatch
 import splice.storage.io.JsonlForce
 import splice.storage.io.JsonlSink
-import splice.upstream.TurnSignals
 import splice.upstream.sse.WireSink
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -52,6 +50,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
@@ -117,45 +116,6 @@ private class ClientCalls : WireSink {
     override suspend fun addRedactedThinking(data: String) = Unit
 }
 
-private const val OPENING = "fix the failing build"
-private const val TOOLS =
-    """"tools":[{"name":"run","description":"run","input_schema":{"type":"object","properties":{}}}]"""
-
-private fun ev(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
-
-private val opening = AnthropicParse.parseAnthropicBody(
-    """{"model":"gpt-5.6-sol","max_tokens":1000,"messages":[{"role":"user","content":"$OPENING"}],$TOOLS}""",
-)
-
-/** The client's request after [callId]'s tool ran: the opening, the call, its result. */
-private fun afterCall(callId: String) = AnthropicParse.parseAnthropicBody(
-    """{"model":"gpt-5.6-sol","max_tokens":1000,"messages":[
-        {"role":"user","content":"$OPENING"},
-        {"role":"assistant","content":[{"type":"tool_use","id":"$callId","name":"run","input":{}}]},
-        {"role":"user","content":[{"type":"tool_result","tool_use_id":"$callId","content":"ok"}]}
-    ],$TOOLS}""",
-)
-
-/** The upstream stream of one tool round: its reasoning item, then the call it planned, then the terminal. */
-private fun toolRound(callId: String) = listOf(
-    ev("""{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning"}}"""),
-    ev(
-        """{"type":"response.output_item.done","output_index":0,""" +
-            """"item":{"type":"reasoning","id":"rs_$callId","encrypted_content":"cipher-$callId","summary":[]}}""",
-    ),
-    ev(
-        """{"type":"response.output_item.added","output_index":1,""" +
-            """"item":{"type":"function_call","call_id":"$callId","name":"run"}}""",
-    ),
-    ev("""{"type":"response.function_call_arguments.done","output_index":1,"arguments":"{}"}"""),
-    ev(
-        """{"type":"response.completed",""" +
-            """"response":{"id":"r_$callId","usage":{"input_tokens":100,"output_tokens":7}}}""",
-    ),
-)
-
-private val signals = TurnSignals(watchdogFired = { null }, clientGone = { false })
-
 /** One claudex head over [cache], wired as ResponsesParts wires it with the shipped quirks (the reasoning cache on,
  *  client replay off): each turn's request is built and its upstream round translated as the daemon does. */
 private class CacheHead(cache: ReasoningCache) {
@@ -201,12 +161,7 @@ private class CacheHead(cache: ReasoningCache) {
         val body = afterCall(callId)
         val input = builder.build(body.typed, body.raw, options.build(body, false, session)).req
             .getValue("input").jsonArray.map { it.jsonObject }
-        val at = input.indexOfFirst {
-            it["type"]?.jsonPrimitive?.content == "function_call" && it["call_id"]?.jsonPrimitive?.content == callId
-        }
-        check(at >= 0) { "the request carries no function_call $callId: $input" }
-        val before = input.getOrNull(at - 1)?.takeIf { it["type"]?.jsonPrimitive?.content == "reasoning" }
-        return before?.get("encrypted_content")?.jsonPrimitive?.content
+        return RunToolHistory.reasoningBefore(input, callId)
     }
 }
 
@@ -235,15 +190,15 @@ class ReasoningCacheWriteBehindTest(@param:TempDir private val state: Path) {
             sessions.submit<Unit> { cache.put("splice-a", listOf("call_a2"), listOf("ea2")) }
             assertTrue(disk.holding(), "the third record never reached the disk")
 
-            val stopping = Thread({ writes.drain(STOP_MS) }, "daemon-stop").apply { start() }
+            val stop = FutureTask { writes.drain(STOP_MS) }
+            val stopping = Thread(stop, "daemon-stop").apply { start() }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BOUND_SECONDS)
-            while (!settled(stopping) && System.nanoTime() < deadline) Thread.onSpinWait()
-            val waited = stopping.isAlive
+            while (stopping.state !in SETTLED && System.nanoTime() < deadline) Thread.onSpinWait()
+            val at = stopping.state
             disk.release()
-            stopping.join(TimeUnit.SECONDS.toMillis(BOUND_SECONDS))
 
-            assertTrue(waited, "the stop returned while the disk still held a record")
-            assertFalse(stopping.isAlive, "the stop did not return once the disk took the records")
+            assertTrue(at in PARKED, "the stop was $at, not waiting, while the disk still held a record")
+            assertTrue(stop.get(BOUND_SECONDS, TimeUnit.SECONDS), "the stop gave up before the disk took the records")
         } finally {
             disk.release()
             sessions.shutdown()
@@ -318,7 +273,7 @@ class ReasoningCacheWriteBehindTest(@param:TempDir private val state: Path) {
             disk.release()
             sessions.shutdown()
         }
-        writes.drain(STOP_MS)
+        assertTrue(writes.drain(STOP_MS), "the disk did not take both sessions' records")
 
         val restartedWrites = lane(dir)
         val restarted = CacheHead(ReasoningCache(writes = restartedWrites))
@@ -346,14 +301,14 @@ class ReasoningCacheWriteBehindTest(@param:TempDir private val state: Path) {
         work.forEach { finished(it, what) }
     }
 
-    /** Whether [thread] has parked on a wait or returned: either way it no longer runs toward its return. */
-    private fun settled(thread: Thread): Boolean = thread.state in SETTLED
-
     private fun holds(file: Path, record: String): Boolean = Files.exists(file) && record in Files.readString(file)
 }
 
 private val KEYS = listOf("splice-a", "splice-b", "splice-c")
-private val SETTLED = setOf(Thread.State.WAITING, Thread.State.TIMED_WAITING, Thread.State.TERMINATED)
+
+// A stop parked on its wait, and one that no longer runs toward its return: parked, or returned.
+private val PARKED = setOf(Thread.State.WAITING, Thread.State.TIMED_WAITING)
+private val SETTLED = PARKED + Thread.State.TERMINATED
 private const val SEEDS = 20
 private const val THREADS = 4
 private const val ACTIONS = 40

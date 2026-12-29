@@ -38,7 +38,7 @@ internal class FleetHeadChoices(
             key,
             JsonScalars.str(status, LABEL) ?: key,
             ready = block == null,
-            why = block?.let { words(it, key) },
+            why = block?.let { words(it) },
             whyCode = block,
         )
     }
@@ -54,8 +54,8 @@ internal class FleetHeadChoices(
     }
 
     /** [block] in plain words, for a reader of the reply; the composer reads the name. */
-    private fun words(block: ManagerHeadBlock, key: String): String = when (block) {
-        ManagerHeadBlock.NOT_INSTALLED -> "not installed as a command: run splice install $key"
+    private fun words(block: ManagerHeadBlock): String = when (block) {
+        ManagerHeadBlock.NOT_INSTALLED -> "not installed as a command: run splice install"
         ManagerHeadBlock.OUT_OF_QUOTA -> "out of quota"
         ManagerHeadBlock.NOT_ANSWERING -> "down: its runtime is not answering"
         ManagerHeadBlock.STOPPED -> "down: it is stopped"

@@ -1,5 +1,6 @@
 package splice.head.wire.direct
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.head.wire.FrameWrite
@@ -58,7 +59,9 @@ internal class DirectClient(
                 // A failed client write is terminal. Cancel the drive and let writeStream abandon this response.
                 throw IOException("Desktop disconnected during a Gemini keepalive", failure)
             } catch (failure: IllegalStateException) {
-                throw IllegalStateException("Desktop closed the Gemini stream during a keepalive", failure)
+                // A CancellationException is one too on the JVM: the turn ended and stopped this keepalive.
+                throw failure as? CancellationException
+                    ?: IllegalStateException("Desktop closed the Gemini stream during a keepalive", failure)
             }
         }
     }

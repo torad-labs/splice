@@ -7,6 +7,7 @@ import splice.daemonclient.command.ControlCall
 import splice.sessions.peer.codex.CodexNames
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peercontrol.HarnessPeerDrivers
 import splice.storage.config.KeyStorePath
 import java.io.IOException
 import java.nio.file.Files
@@ -82,15 +83,8 @@ public class PeerCall(
         return explicit == label?.seat || explicit == label?.displayName || explicit == config?.sessionId
     }
 
-    private fun resolvePeerName(query: String): String {
-        val snap = PeerStore(settingsDir()).snapshot
-        if (query in snap.peers) return query
-        val peers = snap.peers.values
-        return peers.singleOrNull { it.sessionId == query }?.name
-            ?: peers.singleOrNull { snap.labels[it.name]?.seat == query }?.name
-            ?: peers.singleOrNull { snap.labels[it.name]?.displayName == query }?.name
-            ?: query
-    }
+    private fun resolvePeerName(query: String): String =
+        HarnessPeerDrivers.PeerSeatTargets.findPeer(PeerStore(settingsDir()).snapshot, query)?.name ?: query
 
     private fun peerKeyPath(name: String): Path =
         settingsDir().resolve("peers").resolve(name).resolve("peer.key")

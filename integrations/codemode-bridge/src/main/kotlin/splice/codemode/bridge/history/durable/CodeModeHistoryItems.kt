@@ -1,6 +1,7 @@
 package splice.codemode.bridge.history.durable
 
 import kotlinx.serialization.json.JsonElement
+import java.util.Objects
 
 /** A persistent balanced sequence. Every branch shares its unchanged prefix without retaining request sublists. */
 internal class CodeModeHistoryItems internal constructor(
@@ -9,8 +10,7 @@ internal class CodeModeHistoryItems internal constructor(
     override val size: Int get() = root?.size ?: 0
 
     override fun get(index: Int): JsonElement {
-        require(index in indices) { "History item index is out of bounds" }
-        var at = index
+        var at = Objects.checkIndex(index, size)
         var node = checkNotNull(root)
         while (node is HistoryItemBranch) {
             if (at < node.left.size) {

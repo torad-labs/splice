@@ -10,6 +10,7 @@ import io.ktor.server.routing.routing
 import io.netty.channel.Channel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -27,9 +28,11 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
 
 class HeapIngressTest {
     private val testServer = HeapIngressTestServer()
+    private val smallBody = "x".repeat(64)
 
     private fun heldServer(
         ingress: HeapIngress,
@@ -118,37 +121,27 @@ class HeapIngressTest {
         }
     }
 
-    @Test
-    fun `a materialization budget raised while the listener runs admits the next request it refused`() = runBlocking {
-        // The OTHER live ceiling this guard reads per request: the gate's own, which the daemon derives from
-        // materializationHeapBytes. The body is well under the byte cap, so only the materialization arm can refuse
-        // it. Its 413 says the request needs more memory than splice gives one request, and the same listener carries
-        // the body once the limit moves.
-        val heap = HeapBudget(Long.MAX_VALUE, budgetBytes = 8 * 1024 * 1024)
-        val body = "x".repeat(64)
-        val weight = HeapWeights.request(body.length.toLong())
-        var limit = weight - 1
-        val server =
-            testServer(
-                HeapIngress(heap, { 1024 }, AdmissionErrorBody(HeadVoice("splice", loginCommand = null)), { limit }),
-            ) {
-                routing { post("/") { call.respondText(call.receiveText()) } }
-            }
+    /** One listener refuses a 64-byte body with a 413 saying [said], then, once [raise] moved the live limit that
+     *  refused it, carries the same body from the same client, with nothing rebuilt. */
+    private suspend fun assertRaisedLimitAdmits(ingress: HeapIngress, said: String, raise: () -> Unit) {
+        val server = testServer(ingress) {
+            routing { post("/") { call.respondText(call.receiveText()) } }
+        }
         server.start(false)
         try {
             val port = server.engine.resolvedConnectors().single().port
             val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/"))
-                .POST(HttpRequest.BodyPublishers.ofString(body)).build()
+                .POST(HttpRequest.BodyPublishers.ofString(smallBody)).build()
             HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build().use { client ->
                 val refused = client.send(request, HttpResponse.BodyHandlers.ofString())
                 assertEquals(413, refused.statusCode(), refused.body())
-                assertTrue(refused.body().contains(UNFIT_LINE), refused.body())
+                assertTrue(refused.body().contains(said), refused.body())
 
-                limit = weight
+                raise()
 
                 val admitted = client.send(request, HttpResponse.BodyHandlers.ofString())
                 assertEquals(200, admitted.statusCode(), admitted.body())
-                assertEquals(body, admitted.body(), "the raised budget let the same body through the same listener")
+                assertEquals(smallBody, admitted.body(), "the raised limit let the same body through the same listener")
             }
         } finally {
             server.stop(0, 1000)
@@ -156,34 +149,28 @@ class HeapIngressTest {
     }
 
     @Test
+    fun `a materialization budget raised while the listener runs admits the next request it refused`() = runBlocking {
+        // The OTHER live ceiling this guard reads per request: the gate's own, which the daemon derives from
+        // materializationHeapBytes. The body is well under the byte cap, so only the materialization arm can refuse
+        // it. Its 413 says the request needs more memory than splice gives one request, and the same listener carries
+        // the body once the limit moves.
+        val heap = HeapBudget(Long.MAX_VALUE, budgetBytes = 8 * 1024 * 1024)
+        val weight = HeapWeights.request(smallBody.length.toLong())
+        var limit = weight - 1
+        val ingress =
+            HeapIngress(heap, { 1024 }, AdmissionErrorBody(HeadVoice("splice", loginCommand = null)), { limit })
+        assertRaisedLimitAdmits(ingress, UNFIT_LINE) { limit = weight }
+    }
+
+    @Test
     fun `a cap raised while the listener runs admits the next request the old cap refused`() = runBlocking {
         // The operator's knob reaching the guard in front of Ktor, which is the half that used to need a restart: the
         // SAME listener refuses a body at 8 bytes and then carries it once the cap is raised, with nothing rebuilt.
-        var cap = 8
         val heap = HeapBudget(Long.MAX_VALUE, budgetBytes = 8 * 1024 * 1024)
-        val server =
-            testServer(HeapIngress(heap, { cap }, AdmissionErrorBody(HeadVoice("splice", loginCommand = null)))) {
-                routing { post("/") { call.respondText(call.receiveText()) } }
-            }
-        server.start(false)
-        try {
-            val port = server.engine.resolvedConnectors().single().port
-            val body = "x".repeat(64)
-            val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/"))
-                .POST(HttpRequest.BodyPublishers.ofString(body)).build()
-            HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build().use { client ->
-                val refused = client.send(request, HttpResponse.BodyHandlers.ofString())
-                assertEquals(413, refused.statusCode(), refused.body())
-                val said = "[splice] This request is 64 bytes, more than the 8 bytes splice accepts."
-                assertTrue(refused.body().contains(said), refused.body())
-
-                cap = 1024
-                val admitted = client.send(request, HttpResponse.BodyHandlers.ofString())
-                assertEquals(200, admitted.statusCode(), admitted.body())
-                assertEquals(body, admitted.body(), "the raised cap let the same body through the same listener")
-            }
-        } finally {
-            server.stop(0, 1000)
+        var cap = 8
+        val ingress = HeapIngress(heap, { cap }, AdmissionErrorBody(HeadVoice("splice", loginCommand = null)))
+        assertRaisedLimitAdmits(ingress, "[splice] This request is 64 bytes, more than the 8 bytes splice accepts.") {
+            cap = 1024
         }
     }
 
@@ -364,7 +351,7 @@ class HeapIngressTest {
                 socket.soTimeout = 5000
                 val output = socket.getOutputStream()
                 output.write("GET /held HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
-                streaming.await()
+                withTimeout(5.seconds) { streaming.await() }
                 val hold = requireNotNull(heap.reserve(heap.available.value))
                 try {
                     output.write(
@@ -389,6 +376,3 @@ class HeapIngressTest {
         assertEquals(heap.limitBytes, heap.available.value)
     }
 }
-
-/** The line a body splice cannot give enough memory is refused with (Decline.Unfit, failure-handling slice 2). */
-private const val UNFIT_LINE = "[splice] This request needs more memory than splice can give one request."

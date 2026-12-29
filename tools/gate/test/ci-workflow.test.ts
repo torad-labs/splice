@@ -79,6 +79,20 @@ test("a merge lets main's running check finish, and a pull request's new push re
     expect(cancels("pull_request"), file).toBe(true);
   }
 });
+test("a pull request never starts from classes compiled with other build logic, and main saves new ones for each such change", () => {
+  const { on, jobs } = Bun.YAML.parse(readFileSync(join(layout().repoRoot, ".github/workflows/save-classes.yml"), "utf8")) as { on: { push: { paths: string[] } }; jobs: { save: { steps: Step[] } } };
+  type Step = { uses?: string; with?: Record<string, string> };
+  const cache = (steps: Step[], action: string) => steps.find((step) => step.uses?.startsWith(`actions/cache/${action}@`))!.with!;
+  const restore = cache(workflow.jobs["test-classes"].steps, "restore");
+  const key = restore.key!, sameBuild = restore["restore-keys"]!;
+  expect(key.startsWith(sameBuild)).toBe(true);
+  expect(cache(workflow.jobs["test-classes"].steps, "save").key).toBe(key);
+  expect(cache(jobs.save.steps, "restore").key).toBe(key);
+  expect(cache(jobs.save.steps, "save").key).toBe(key);
+  const hashed = [...sameBuild.matchAll(/'([^']+)'/g)].map((found) => found[1]!);
+  expect(hashed).toContain("build-logic/src/main/**");
+  expect([...on.push.paths].sort()).toEqual([...hashed, ".github/workflows/save-classes.yml"].sort());
+});
 test("the macOS job and gate require planned journeys even with no extra platform lanes", () => {
   const { macos, gate } = workflow.jobs;
   const check = gate.steps[0];

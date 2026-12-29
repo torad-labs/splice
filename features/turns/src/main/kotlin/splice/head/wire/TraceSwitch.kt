@@ -22,6 +22,8 @@ public class TraceSwitch(
     initial: Boolean,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val kept: TraceStopFile? = null,
+    /** The longest body the switched store keeps whole, fixed when the store was built; null with no store behind. */
+    public val maxBodyChars: Int? = null,
 ) : TraceBodySaves {
     private val flag = AtomicBoolean(initial)
     private val stop = AtomicReference<TraceStop?>(kept?.load())

@@ -79,8 +79,12 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
     }
 
     private fun read(callId: String): ClientScriptOutput? = try {
-        val text = Files.readString(file(callId))
-        json.decodeFromString(ClientScriptOutput.serializer(), text).also { remember(callId, it, text.length) }
+        val path = file(callId)
+        val text = Files.readString(path)
+        json.decodeFromString(ClientScriptOutput.serializer(), text).also { found ->
+            remember(callId, found, text.length)
+            date(path)
+        }
     } catch (failure: NoSuchFileException) {
         HandledFailures.record("codemode.clientScripts.output_absent", failure)
         null
@@ -90,6 +94,16 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
     } catch (failure: SerializationException) {
         HandledFailures.record("codemode.clientScripts.output_decode", failure)
         null
+    }
+
+    /** A file just read counts as asked for at once, for another daemon's trim. One that cannot be dated was still
+     *  read, and the next trim here dates it again. */
+    private fun date(path: Path) {
+        try {
+            Files.setLastModifiedTime(path, FileTime.from(clock.instant()))
+        } catch (failure: IOException) {
+            HandledFailures.record("codemode.clientScripts.output_date", failure)
+        }
     }
 
     /** Outputs last asked for before [beforeMs] go from memory and disk alike. */

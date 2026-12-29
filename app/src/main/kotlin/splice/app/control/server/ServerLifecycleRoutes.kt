@@ -44,8 +44,8 @@ internal class ServerLifecycleRoutes(
         val running = source?.mode() != null
         val reading = source?.takeIf { running }?.availability()
         val reason = offReason(running, loaded.topology, loaded.readError, source?.absent())
-        ServerLifecycleBodies.status(loaded.topology, running, reason, reading, ports.topology?.path?.toString())
-            .send(call)
+        val file = ConfigFile(ports.topology?.path?.toString(), loaded.readError)
+        ServerLifecycleBodies.status(loaded.topology, running, reason, reading, file).send(call)
     }
 
     private suspend fun configure(call: ApplicationCall) {

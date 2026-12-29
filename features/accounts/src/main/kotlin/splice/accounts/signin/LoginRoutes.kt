@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 import splice.accounts.AccountHead
 import splice.accounts.AccountHeadResolver
 import splice.accounts.AccountReplies
+import splice.accounts.claude.ClaudeLoginKeys
 import splice.http.JsonBody
 
 public class LoginRoutes(
@@ -19,6 +20,7 @@ public class LoginRoutes(
     /** V4-132: read at CALL time (never captured) — ConsoleWiring assigns the accounts port after
      *  this route object is constructed, the same discipline every other console port keeps. */
     private val accounts: ConsoleAccountsSource,
+    private val keys: ClaudeLoginKeys = ClaudeLoginKeys { it },
 ) {
     private val jsonBody = JsonBody()
 
@@ -77,13 +79,13 @@ public class LoginRoutes(
 
     /** DELETE /api/auth/{head}/login/{id}: ends a sign-in [startLogin] or a Claude Code login place began, and
      *  answers once it has ended, with how: cancelled, or its own end when it finished first. The page's Cancel
-     *  waits for this answer, so a card that reads cancelled is one splice holds no sign-in for. */
+     *  waits for this answer, so a card that reads cancelled is one splice holds no sign-in for. The sign-in is matched
+     *  by the key its name reaches, as the poll matches it: Claude Code's own card has no running head to resolve. */
     public suspend fun cancelLogin(call: ApplicationCall) {
-        val key = call.parameters["head"].orEmpty()
-        val head = resolver.resolveOrRespond(call, key) ?: return
+        val key = keys.keyOf(call.parameters["head"].orEmpty())
         val accounts = accounts() ?: return AccountReplies.respondUnwired(call, AccountReplies.ACCOUNTS_PORT)
         val id = call.parameters["id"].orEmpty()
-        val ended = accounts.pollLogin(id)?.takeIf { it.head == head.key }?.let { accounts.cancelLogin(id) }
+        val ended = accounts.pollLogin(id)?.takeIf { it.head == key }?.let { accounts.cancelLogin(id) }
         if (ended == null) {
             AccountReplies.respondError(call, "unknown login id", HttpStatusCode.NotFound)
             return

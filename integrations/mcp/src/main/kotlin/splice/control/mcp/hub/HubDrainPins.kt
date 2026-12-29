@@ -89,24 +89,13 @@ internal class HubDrainPins(dir: Path) {
 
     fun acquire(request: HubDrainPinRequest, claims: Set<HubDrainClaim>): HubDrainPin? = lock.withLock {
         val now = System.currentTimeMillis()
-        when (val read = snapshot.read(file(request))) {
-            PinRead.Unreadable -> null
-            PinRead.Missing -> HubDrainPin(
-                request,
-                UUID.randomUUID().toString(),
-                PIN_PENDING,
-                now + PIN_INTENT_MS,
-            ).takeIf(::write)
-            is PinRead.Present -> if (matches(read.pin, request) && held(read.pin, claims, now)) {
-                read.pin
-            } else {
-                HubDrainPin(
-                    request,
-                    UUID.randomUUID().toString(),
-                    PIN_PENDING,
-                    now + PIN_INTENT_MS,
-                ).takeIf(::write)
-            }
+        val read = snapshot.read(file(request))
+        val reusable = (read as? PinRead.Present)?.pin?.takeIf { matches(it, request) && held(it, claims, now) }
+        when {
+            read == PinRead.Unreadable -> null
+            reusable != null -> reusable
+            else -> HubDrainPin(request, UUID.randomUUID().toString(), PIN_PENDING, now + PIN_INTENT_MS)
+                .takeIf(::write)
         }
     }
 

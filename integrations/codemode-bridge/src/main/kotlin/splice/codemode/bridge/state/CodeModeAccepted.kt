@@ -57,7 +57,7 @@ internal data class CodeModeAccepted(private val entries: Map<String, CodeModeAc
      *  held as a stored record's are, so what a batch replays does not change when its records are restored. */
     fun merging(members: List<CodeModeAccepted>): CodeModeAccepted = CodeModeAccepted(
         buildMap {
-            putAll(entries)
+            putAll(this@CodeModeAccepted.entries)
             members.forEach { member ->
                 member.entries.forEach { (id, entry) ->
                     put(id, entry.copy(media = entry.media?.map(CodeModeFunctionOutput::replay)))

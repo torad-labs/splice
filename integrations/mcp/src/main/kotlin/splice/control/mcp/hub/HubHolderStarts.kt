@@ -108,11 +108,16 @@ internal class HubHolderStarts(
                 process.toHandle().info().startInstant().map { it.toEpochMilli() }.orElse(null),
             )
             val record = holder.records.ownership.started(intent, launch)
-                ?: return@use failedStart(start, intent, "could not persist its holder launch", process = process)
+                ?: return@use failedStart(start, intent, "could not persist its holder launch", process)
             if (!holder.records.files.releaseGate(claim)) {
-                return@use failedStart(start, record, "could not release its holder launch", process = process)
+                return@use failedStart(start, record, "could not release its holder launch", process)
             }
-            ready(start, process, watch, bound, record)
+            try {
+                ready(start, process, watch, bound, record)
+            } catch (cancelled: InterruptedException) {
+                abandon(record, process)
+                throw cancelled
+            }
         }
     }
 
@@ -149,8 +154,8 @@ internal class HubHolderStarts(
             start,
             record,
             "did not open its socket within ${bound.inWholeSeconds} s",
-            true,
             process,
+            timedOut = true,
         )
     }
 
@@ -163,26 +168,27 @@ internal class HubHolderStarts(
         log("[mcp-hub] ${LogSafe.str(start.server)}: holder ${LogSafe.str(process.pid().toString())} serves\n")
         outcome
     } else {
-        failedStart(start, record, "could not attest its child and scope", process = process)
+        failedStart(start, record, "could not attest its child and scope", process)
     }
 
     private fun failedStart(
         start: HubStart,
-        record: HubHolderRecord?,
+        record: HubHolderRecord,
         reason: String,
+        process: Process,
         timedOut: Boolean = false,
-        process: Process? = null,
     ): McpResult<Unit> {
         abandon(record, process)
         return McpResult.Refused("'${start.server}' $reason", timedOut = timedOut)
     }
 
-    private fun abandon(record: HubHolderRecord?, process: Process? = null) {
-        process?.let(cleanup::stop)
-        record?.let { held ->
-            holder.liveness.requestLaunchStop(held)
-            holder.liveness.confirmExit(held, unlaunched = true)
-        }
+    /** Stopping the scope waits on systemctl, so a cancelled start's interrupt is put back only once that is done. */
+    private fun abandon(record: HubHolderRecord, process: Process) {
+        val cancelled = Thread.interrupted()
+        val interrupted = cleanup.stop(process) || cancelled
+        holder.liveness.requestLaunchStop(record)
+        holder.liveness.confirmExit(record, unlaunched = true)
+        if (interrupted) Thread.currentThread().interrupt()
     }
 
     private fun settled(start: HubStart, process: Process, socket: Path): McpResult<Unit>? = when {
@@ -260,7 +266,8 @@ internal class HubHolderStarts(
 
 /** The launcher Process instance is exact, so timeout cleanup never signals a PID that another process could reuse. */
 private class HubHolderLaunchCleanup {
-    fun stop(process: Process) {
+    /** Joins [process]'s exit, and answers whether the caller was interrupted meanwhile. */
+    fun stop(process: Process): Boolean {
         if (process.isAlive) process.destroy()
         var interrupted = false
         var joined = false
@@ -270,10 +277,10 @@ private class HubHolderLaunchCleanup {
                 if (!joined) process.destroyForcibly()
             } catch (failure: InterruptedException) {
                 HandledFailures.record("mcp.hub_holder_starts.stop_interrupted", failure)
-                interrupted = Thread.interrupted() || interrupted
+                interrupted = true
                 process.destroyForcibly()
             }
         }
-        if (interrupted) Thread.currentThread().interrupt()
+        return interrupted
     }
 }

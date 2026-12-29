@@ -55,7 +55,7 @@ class ServedModelsTest {
             "serves none of its 3 listed models: the Console's Gateway page has them all turned off",
             off.reason,
         )
-        val statuses = report(empty, off).unavailableProviders.map { it.status }.distinct()
-        assertEquals(listOf(AvailabilityStatus.NO_MODELS), statuses)
+        val statuses = report(empty, off).unavailableProviders.map { it.provider to it.status }
+        assertEquals(listOf("a" to AvailabilityStatus.NO_MODELS, "b" to AvailabilityStatus.NO_MODELS), statuses)
     }
 }

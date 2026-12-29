@@ -65,10 +65,10 @@ internal class SharedWorkerChannel(
         transport.afterExit { exited.complete(Unit) }
         scope.launch {
             try {
-                runInterruptible(ioDispatcher) { CodeModeFrames.parseReady(CodeModeWire.read(input)) }
+                runInterruptible(ioDispatcher) { CodeModeFrames.parseReady(CodeModeTransport.read(input)) }
                 ready.complete(Unit)
                 while (!closed.get()) {
-                    val reply = runInterruptible(ioDispatcher) { HostProtocol.parse(CodeModeWire.read(input)) }
+                    val reply = runInterruptible(ioDispatcher) { HostProtocol.parse(CodeModeTransport.read(input)) }
                     deliver(reply)
                 }
             } catch (error: CancellationException) {
@@ -209,7 +209,7 @@ internal class SharedWorkerChannel(
 
     private suspend fun writeFrame(frame: JsonObject) = writes.withLock {
         ensureOpen()
-        runInterruptible(ioDispatcher) { CodeModeWire.write(output, frame) }
+        runInterruptible(ioDispatcher) { CodeModeTransport.write(output, frame) }
     }
 
     fun closeCell(id: Long, session: Long) {

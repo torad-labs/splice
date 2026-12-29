@@ -14,19 +14,11 @@ internal class ExportQueueDrainer(
     private val clock: WallClock,
 ) {
     fun drain(): Boolean {
-        val entries = ArrayList<ExportQueued>()
+        val entries = generateSequence(queue::poll).take(MAX_BATCH).toList()
         val spans = ArrayList<SpanData>()
         val logs = ArrayList<LogRecordData>()
         try {
-            repeat(MAX_BATCH) {
-                val entry = queue.poll() ?: return@repeat
-                entries += entry
-                entry.span?.let(spans::add)
-                entry.event?.let { event ->
-                    if (transport?.traces != null) traces.accept(event)?.let(spans::add)
-                    if (transport?.logs != null) logs += ExportLog(event)
-                }
-            }
+            entries.forEach { convert(it, spans, logs) }
             val now = clock()
             val spansOk = if (spans.isEmpty()) {
                 true
@@ -48,6 +40,13 @@ internal class ExportQueueDrainer(
         } finally {
             entries.forEach { it.lease.close() }
         }
+    }
+
+    private fun convert(entry: ExportQueued, spans: MutableList<SpanData>, logs: MutableList<LogRecordData>) {
+        entry.span?.let(spans::add)
+        val event = entry.event ?: return
+        if (transport?.traces != null) traces.accept(event)?.let(spans::add)
+        if (transport?.logs != null) logs += ExportLog(event)
     }
 }
 

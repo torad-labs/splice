@@ -1,8 +1,5 @@
 package splice.codemode.probes
 
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import splice.codemode.bridge.CODE_MODE_FIELD_INPUT
 import splice.core.turn.GatewayCustomCall
 
 internal class CodeModeGatewaySearchPlan(private val nonce: String) {
@@ -17,11 +14,7 @@ internal class CodeModeGatewaySearchPlan(private val nonce: String) {
 
     fun next(): GatewayCustomCall? {
         val (suffix, source) = programs.removeFirstOrNull() ?: return null
-        val id = "$suffix-$nonce"
-        val raw = buildJsonObject {
-            put("type", "custom_tool_call"); put("call_id", id); put("name", "exec"); put(CODE_MODE_FIELD_INPUT, source)
-        }
-        return GatewayCustomCall(id, "exec", source, raw)
+        return CodeModeGatewayCalls.exec("$suffix-$nonce", source)
     }
 
     private fun discovery(version: String): String =

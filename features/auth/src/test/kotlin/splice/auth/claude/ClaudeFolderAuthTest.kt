@@ -162,6 +162,8 @@ class ClaudeFolderAuthTest {
             assertEquals(Credentials.Bearer("access-1"), auth.credentials())
             assertEquals(Credentials.Bearer("access-1"), auth.credentials(), "the kept pair, not a second rotation")
             assertEquals(1, calls.get(), "Anthropic already spent the old refresh token; it is never posted again")
+            val kept = Files.readString(credentialsFile)
+            assertTrue("access-old" in kept && "refresh-old" in kept, "the folder took no write")
         } finally {
             Files.setPosixFilePermissions(folder, writable)
         }
@@ -169,6 +171,7 @@ class ClaudeFolderAuthTest {
         assertEquals(Credentials.Bearer("access-1"), auth.credentials())
         val saved = Files.readString(credentialsFile)
         assertTrue(saved.contains(""""refreshToken":"refresh-1""""), "the kept pair lands once the folder is writable")
+        assertTrue(saved.contains(""""accessToken":"access-1""""), "both of its tokens")
     }
 
     @Test
@@ -188,6 +191,7 @@ class ClaudeFolderAuthTest {
 
         assertTrue(described.present)
         assertEquals("claude-account", described.kind)
-        assertTrue(described.fields.values.none { it.contains("access-live") })
+        assertEquals(credentialsFile.toString(), described.fields["auth_path"])
+        assertTrue(described.fields.values.none { "access-live" in it || "refresh-live" in it })
     }
 }

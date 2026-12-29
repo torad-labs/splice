@@ -21,6 +21,7 @@ import splice.core.head.TurnRouteLifetime
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.codemode.ProcessDispatchers
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -81,7 +82,9 @@ internal class HeadShutdown(
 
     /** #523: the hand-over's head phase. Every head at once stops taking turns, cuts the ones its upstream has not
      *  begun answering and closes its books; a head that can finish its answers beside the next daemon keeps them
-     *  running. Control leaves beside them ([leaveControl]). Returns how many turns are still being answered. */
+     *  running. A head that has not handed its books over within [budgetMs], or failed to, is stopped whole, so the
+     *  next daemon never opens books this one still writes. Control leaves beside them ([leaveControl]). Returns how
+     *  many turns are still being answered. */
     internal suspend fun retireHeads(
         heads: Collection<TurnRouteLifetime>,
         budgetMs: Long,
@@ -89,6 +92,7 @@ internal class HeadShutdown(
         leaveControl: StopControl,
     ): Int {
         val kept = AtomicInteger(0)
+        val handedOver = ConcurrentHashMap.newKeySet<TurnRouteLifetime>()
         val began = System.nanoTime()
         withContext(stopDispatcher) {
             supervisorScope {
@@ -103,8 +107,13 @@ internal class HeadShutdown(
                 // (Daemon.retire).
                 val control = async { leaveControl() }
                 withTimeoutOrNull(budgetMs) {
-                    eachHead(heads, failureHandler(log), log, "retire", HeadStopStep { kept.addAndGet(it.retire()) })
+                    val retire = HeadStopStep {
+                        kept.addAndGet(it.retire())
+                        handedOver.add(it)
+                    }
+                    eachHead(heads, failureHandler(log), log, "retire", retire)
                 }
+                stopWhole(heads - handedOver, log)
                 // A control server that failed to leave is thrown here, once the heads have retired.
                 control.await()
             }
@@ -112,6 +121,17 @@ internal class HeadShutdown(
         val tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
         log("[daemon] retire: heads handed over and control left at ${tookMs}ms, ${kept.get()} turn(s) finishing\n")
         return kept.get()
+    }
+
+    /** Stops [late], the heads that did not hand over, and says which: their answers are cut. */
+    private suspend fun stopWhole(late: List<TurnRouteLifetime>, log: LogSink) {
+        if (late.isEmpty()) return
+        val named = late.joinToString { it.key }
+        log("[daemon] retire: $named did not hand over: stopped whole, answers there are cut\n")
+        val closed = withTimeoutOrNull(CLOSE_BUDGET_MS) {
+            eachHead(late, failureHandler(log), log, "stop", HeadStopStep { it.stop() })
+        }
+        if (closed == null) log("[daemon] retire: a head that did not hand over had not closed by the hand-over\n")
     }
 
     /** Finish retained turns in parallel. The hand-over already released the daemon lock, so retained replies do not

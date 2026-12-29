@@ -20,15 +20,7 @@ class NonTtyParityTest {
         val widgets = declared - EXCLUDED.keys
         val raw = CountingStty()
         val idle = idleTerminal(raw)
-        val seen = mutableSetOf<String>()
-        for (name in widgets) {
-            seen += name
-            checkWidget(name, idle, raw)
-        }
-        assertRawZero(raw)
-        val missing = (widgets - seen).sorted()
-        val unexpected = (seen - widgets).sorted()
-        assertEquals(widgets, seen, "prompt widgets missing=$missing unexpected=$unexpected")
+        for (name in widgets) checkWidget(name, idle, raw)
     }
 
     private fun checkWidget(name: String, idle: TerminalMode, raw: CountingStty) {
@@ -84,8 +76,8 @@ class NonTtyParityTest {
             terminal = idle,
             out = out,
             hasConsole = { false },
-        ).ask("pick", OPTIONS, initiallySelected = setOf("a"), minimum = 1)
-        assertEquals(MultiSelectOutcome.Chosen(listOf("a")), chosen)
+        ).ask("pick", OPTIONS, initiallySelected = linkedSetOf("gone", "b", "a"), minimum = 1)
+        assertEquals(MultiSelectOutcome.Chosen(listOf("a", "b")), chosen, "offered rows alone, in their order")
         assertEquals("", out.toString())
     }
 
@@ -136,10 +128,6 @@ class NonTtyParityTest {
                 else -> append(ch)
             }
         }
-    }
-
-    private fun assertRawZero(raw: CountingStty) {
-        assertEquals(0, raw.calls)
     }
 
     private fun idleTerminal(raw: CountingStty): TerminalMode = TerminalMode(

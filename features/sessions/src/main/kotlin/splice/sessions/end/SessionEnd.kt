@@ -19,6 +19,7 @@ package splice.sessions.end
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import splice.core.session.SessionKey
 import splice.core.session.SessionPane
 import splice.core.util.Cancellables
@@ -67,7 +68,7 @@ public class SessionEnd(
 
     /** POST .../end's body: {"confirm": true} ends it even when that cuts a turn or drops unsent words. */
     public suspend fun endJson(session: String, body: String): JsonReply =
-        end(session, JsonScalars.objectOrNull(Json, body)?.let { JsonScalars.str(it, "confirm") } == "true")
+        end(session, JsonScalars.objectOrNull(Json, body)?.get("confirm") == JsonPrimitive(true))
 
     public suspend fun end(session: String, confirm: Boolean): JsonReply {
         // What End decides on, counted before anything reads the session. Unconfirmed, it is looked at again in the

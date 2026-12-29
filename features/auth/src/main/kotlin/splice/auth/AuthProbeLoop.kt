@@ -95,15 +95,15 @@ public class AuthProbeLoop(
         }
     }
 
-    /** Rolling-window restart count including this one; synchronized — completion handlers run
-     *  on arbitrary threads. */
-    private fun recordRestart(): Int = synchronized(restartTimes) {
+    /** Rolling-window restart count including this one. Called under [lifecycle]: completion handlers run on
+     *  arbitrary threads. */
+    private fun recordRestart(): Int {
         val now = clock()
         while (restartTimes.isNotEmpty() && now - restartTimes.first() > RESTART_WINDOW_MS) {
             restartTimes.removeFirst()
         }
         restartTimes.addLast(now)
-        restartTimes.size
+        return restartTimes.size
     }
 
     public fun stop() {

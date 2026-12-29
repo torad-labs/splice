@@ -34,24 +34,21 @@ public class MultiSelectPrompt(
         initiallySelected: Set<T>,
         minimum: Int,
     ): MultiSelectOutcome<T> {
-        if (!hasConsole()) {
-            return if (initiallySelected.size < minimum) {
-                MultiSelectOutcome.Cancelled
-            } else {
-                MultiSelectOutcome.Chosen(initiallySelected.toList())
-            }
+        val offered = options.map { it.value }.filterTo(mutableSetOf()) { it in initiallySelected }
+        // With no console nothing can be ticked, and with no row there is nothing to tick.
+        if (!hasConsole() || options.isEmpty()) {
+            return confirm(offered, options, minimum) ?: MultiSelectOutcome.Cancelled
         }
-        return terminal.raw { runMenu(question, options, initiallySelected, minimum) }
+        return terminal.raw { runMenu(question, options, offered, minimum) }
     }
 
     private fun <T> runMenu(
         question: String,
         options: List<SelectOption<T>>,
-        initiallySelected: Set<T>,
+        selected: MutableSet<T>,
         minimum: Int,
     ): MultiSelectOutcome<T> {
         var cursor = 0
-        val selected = initiallySelected.toMutableSet()
         var painted = 0
         var notice: String? = null
         var outcome: MultiSelectOutcome<T> = MultiSelectOutcome.Cancelled

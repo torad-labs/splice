@@ -21,9 +21,10 @@ internal class ProfileArtifacts(directory: Path, private val identity: PerfIdent
     private var fileLock: FileLock? = null
 
     init {
+        // First, because making a directory owner-only follows a link and would close the folder it leads to.
+        require(!Files.isSymbolicLink(this.directory)) { "Profile directory must not be a symbolic link" }
         Files.createDirectories(this.directory)
         check(SecureFile.ownerOnlyDirectory(this.directory) == null) { "Profile directory must be owner-only" }
-        require(!Files.isSymbolicLink(this.directory)) { "Profile directory must not be a symbolic link" }
     }
 
     fun lock() {
@@ -101,7 +102,7 @@ internal class ProfileArtifacts(directory: Path, private val identity: PerfIdent
         Files.deleteIfExists(path(record.id, "profile"))
         Files.deleteIfExists(path(record.id, "tmp"))
         record.available = false
-        record.issue = "artifact_expired"
+        record.issue = ARTIFACT_EXPIRED
         metadata(record)
     }
 

@@ -76,7 +76,7 @@ internal class PerfMachineCommand(
     }
 
     private fun offline(env: EnvReader): PerfQueryService {
-        val keys = BooksKeys(TopologyLoader.read(TopologyLoader.configPath(env))).all()
+        val keys = BooksKeys(TopologyLoader.read(TopologyLoader.configPath(env))).read()
         return PerfQueryService(object : PerfQuerySources {
             override fun heads(): Set<String> = keys
             override fun rows(head: String): PerfRowsSource = rows.rows(head, env)

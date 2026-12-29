@@ -229,7 +229,7 @@ public class Daemon internal constructor(
         mcpHosting = McpHostingSettings(share = McpShareChoice { topologyWindows.mcpShare }).with(topology.daemon),
         clientVersions = clientVersions,
         compactionInstructions = compactionInstructions,
-        performanceHeads = BooksKeys(topology).all(),
+        performanceHeads = BooksKeys(topology).read(),
         modeFactory = ControlModes(::modesFor),
         modSecrets = ModSecretSources(statePaths.envReader, providers = topology.providers),
         rosterChanged = CredentialChanged { republishDesktop() },

@@ -299,24 +299,8 @@ class CodeModeStoreDurabilityTest {
 
     @Test
     fun `a complete append with a refused force cannot survive source rollback and a later save`() {
-        var refuse = false
-        val writer = CodeModeStateWrite { path, text ->
-            if (refuse) {
-                check(text.startsWith("{\"key\":"))
-                Files.writeString(path, text + "\n", APPEND)
-                throw IOException("synthetic force refused after complete newline")
-            }
-            CodeModeStateJournal.write(path, text)
-        }
-        val record = CodeModeRecords.of("alpha", 1).apply { update { copy(origin = origin.copy(source = "a;")) } }
-        val store = store(writer)
-        store.load()
-        store.save(listOf(record), emptyList())
-        record.update { copy(origin = origin.copy(source = "a;b;")) }
-        refuse = true
-        assertThrows<CodeModePersistenceException> { store.save(listOf(record), emptyList(), changedRecord = record) }
+        val (store, record) = refusedForce()
         record.update { copy(origin = origin.copy(source = "a;"), error = "lost") }
-        refuse = false
         store.save(listOf(record), emptyList(), changedRecord = record)
         val restored = store().load().records.single()
         assertEquals("a;", restored.source, "failed append must not become durable through a later field patch")
@@ -325,27 +309,35 @@ class CodeModeStoreDurabilityTest {
 
     @Test
     fun `a retry repairs uncertain disk even when every live field equals the last successful state`() {
+        val (store, record) = refusedForce()
+        record.update { copy(origin = origin.copy(source = "a;")) }
+        store.save(listOf(record), emptyList(), retryOnly = true)
+        assertEquals("a;", store().load().records.single().source)
+        assertTrue(store.pendingKeys.isEmpty())
+    }
+
+    /** A store that saved its record's source "a;", then appended the whole line of "a;b;" and had its force refused:
+     *  the disk may hold either. Its writer works again from here on. */
+    private fun refusedForce(): Pair<CodexCodeModeStore, CodeModeRecord> {
         var refuse = false
-        val record = CodeModeRecords.of("alpha", 1).apply { update { copy(origin = origin.copy(source = "a;")) } }
         val store = store(
             CodeModeStateWrite { path, text ->
                 if (refuse) {
+                    check(text.startsWith("{\"key\":"))
                     Files.writeString(path, text + "\n", APPEND)
-                    throw IOException("synthetic force refused")
+                    throw IOException("synthetic force refused after complete newline")
                 }
                 CodeModeStateJournal.write(path, text)
             },
         )
+        val record = CodeModeRecords.of("alpha", 1).apply { update { copy(origin = origin.copy(source = "a;")) } }
         store.load()
         store.save(listOf(record), emptyList())
         record.update { copy(origin = origin.copy(source = "a;b;")) }
         refuse = true
         assertThrows<CodeModePersistenceException> { store.save(listOf(record), emptyList(), changedRecord = record) }
-        record.update { copy(origin = origin.copy(source = "a;")) }
         refuse = false
-        store.save(listOf(record), emptyList(), retryOnly = true)
-        assertEquals("a;", store().load().records.single().source)
-        assertTrue(store.pendingKeys.isEmpty())
+        return store to record
     }
 
     @Test

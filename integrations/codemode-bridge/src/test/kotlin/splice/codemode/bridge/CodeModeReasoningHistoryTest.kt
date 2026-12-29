@@ -10,18 +10,11 @@ package splice.codemode.bridge
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.turn.RoundHandoffs
-import splice.core.turn.RoundText
+import splice.codemode.bridge.CodeModeWireItems.appended
 import splice.core.turn.TurnOutcome
-import splice.core.turn.Usage
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
@@ -72,7 +65,7 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
     fun `a script's own preface, replayed in a history with reasoning, is not new content`() = runTest {
         val runtime = runtime()
         val manager = bridge(runtime)
-        val (read, edit) = start(manager, preface())
+        val (read, edit) = start(manager, prefacedOutcome(PREFACE, outer()))
         val replayed = Json.parseToJsonElement("""{"role":"assistant","content":"$PREFACE"}""")
 
         resume(
@@ -89,13 +82,13 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
     fun `reasoning nothing recorded before the script's preface is new content`() = runTest {
         val runtime = runtime()
         val manager = bridge(runtime)
-        val (read, edit) = start(manager, preface())
+        val (read, edit) = start(manager, prefacedOutcome(PREFACE, outer()))
         val added = Json.parseToJsonElement("""{"type":"reasoning","id":"rs_added","summary":[]}""")
         val replayed = Json.parseToJsonElement("""{"role":"assistant","content":"$PREFACE"}""")
 
         resume(
             manager,
-            history(read, edit, opening = listOf(added, replayed).fold(OPENING, ::appended)),
+            history(read, edit, opening = listOf(added, replayed).fold(OPENING, CodeModeWireItems::appended)),
             CodeModeResult(read, "A"),
             CodeModeResult(edit, "B"),
         )
@@ -124,15 +117,6 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
         return read to edit
     }
 
-    /** The model says [PREFACE], then starts the script. */
-    private fun preface() = TurnOutcome.Success(
-        hasToolUse = false,
-        incomplete = false,
-        usage = Usage(),
-        text = RoundText(bodyText = PREFACE, emittedText = true),
-        handoffs = RoundHandoffs(customCalls = listOf(outer())),
-    )
-
     private suspend fun resume(manager: CodexCodeModeBridge, body: String, vararg results: CodeModeResult) =
         manager.interceptor(turn(results = results.toList()), disableParallel = false)
             .intercept(body, RecordingSink()) { RoundResult.Outcome(completedOutcome()) }.turn()
@@ -151,10 +135,5 @@ class CodeModeReasoningHistoryTest : CodeModeBridgeTestSupport() {
             )
         }
         return calls.fold(opening) { body, item -> appended(body, Json.parseToJsonElement(item)) }
-    }
-
-    private fun appended(body: String, item: JsonElement): String {
-        val root = Json.parseToJsonElement(body).jsonObject
-        return JsonObject(root + ("input" to JsonArray(root.getValue("input").jsonArray + item))).toString()
     }
 }

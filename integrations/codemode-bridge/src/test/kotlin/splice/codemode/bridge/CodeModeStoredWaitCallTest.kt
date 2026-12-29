@@ -105,13 +105,7 @@ internal class CodeModeStoredWaitCallTest {
                 outer = outer,
                 outerCallId = id,
                 source = "",
-                baseline = CodeModeBaseline(
-                    inputCount = boundary.fullCount,
-                    inputDigest = boundary.fullDigest,
-                    logicalCount = boundary.logicalCount,
-                    logicalDigest = boundary.logicalDigest,
-                    metadataVersion = CODE_MODE_METADATA_VERSION,
-                ),
+                baseline = CodeModeRecordFixtures.baseline(boundary),
             ),
             progress = CodeModeProgress(output = WAIT_RESULT, updatedAt = 1_000, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(

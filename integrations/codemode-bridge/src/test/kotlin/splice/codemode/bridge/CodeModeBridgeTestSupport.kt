@@ -2,9 +2,11 @@ package splice.codemode.bridge
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -21,6 +23,7 @@ import splice.core.turn.GatewayCustomCall
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.ResponseShape
 import splice.core.turn.RoundHandoffs
+import splice.core.turn.RoundText
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
 import splice.core.turn.TurnReasoning
@@ -33,6 +36,7 @@ import splice.provider.codex.CodexQuirks
 import splice.upstream.BuiltTurn
 import splice.upstream.InterceptedRoundPost
 import splice.upstream.RoundBody
+import splice.upstream.RoundBodyInterceptor
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeCell
@@ -89,6 +93,12 @@ internal object CodeModeWireItems {
 
     /** The client's Read call [id] and the "result" it answered with. */
     fun callback(id: String): List<JsonElement> = listOf(item(read(id)), item(output(id, "result")))
+
+    /** The request [body] with [item] added after its input. */
+    fun appended(body: String, item: JsonElement): String {
+        val root = Json.parseToJsonElement(body).jsonObject
+        return JsonObject(root + ("input" to JsonArray(root.getValue("input").jsonArray + item))).toString()
+    }
 
     /** GPT's reasoning item [id], with encrypted content of its own, as an outcome hands it over. */
     fun reasoningEnvelope(id: String): String = checkNotNull(
@@ -147,6 +157,23 @@ abstract class CodeModeBridgeTestSupport {
             ),
         ),
     )
+
+    /** A bridge whose one script asks the client for a Read, then completes. */
+    protected fun oneReadBridge() = bridge(
+        QueuedRuntime(
+            ArrayDeque(
+                listOf(
+                    ArrayDeque(
+                        listOf(CodeModeStep.Calls(listOf(call("first", "Read"))), CodeModeStep.Completed("first")),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    /** The bridge's interceptor through the entry the head uses for a round it holds as a tree. */
+    protected fun treeEntry(manager: CodexCodeModeBridge): RoundBodyInterceptor =
+        manager.interceptor(turn(), disableParallel = false) as RoundBodyInterceptor
 
     /** Exercise this conversation's history lookup without advancing or resolving its parked script. */
     protected fun sweepOwnHistory(manager: CodexCodeModeBridge) {
@@ -268,6 +295,15 @@ abstract class CodeModeBridgeTestSupport {
             Usage(),
             handoffs = RoundHandoffs(customCalls = listOf(outer(callId, name = name))),
         )
+
+    /** The model says [preface], then calls [call]. */
+    protected fun prefacedOutcome(preface: String, call: GatewayCustomCall) = TurnOutcome.Success(
+        hasToolUse = false,
+        incomplete = false,
+        usage = Usage(),
+        text = RoundText(bodyText = preface, emittedText = true),
+        handoffs = RoundHandoffs(customCalls = listOf(call)),
+    )
 
     protected fun completedOutcome() = TurnOutcome.Success(
         false,

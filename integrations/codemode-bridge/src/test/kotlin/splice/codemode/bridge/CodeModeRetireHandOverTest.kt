@@ -25,10 +25,7 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a script turn the retiring daemon finishes beside the next one is in that conversation's next request`() =
         runTest {
-            val runtime = ScriptedRuntime(
-                ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done"))),
-            )
-            val retiring = bridge(runtime)
+            val retiring = bridge(ScriptedRuntime(twoStep()))
             val answering = CompletableDeferred<Unit>()
             val upstreamAnswers = CompletableDeferred<Unit>()
             val first = RecordingSink()
@@ -65,8 +62,7 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
     fun `a script the restart stopped is told to that conversation's next request to the next daemon`() = runTest {
         // The script asked its client for a read and waits for the answer when the daemon retires. No turn of the
         // conversation is answering, so the retiring daemon lets it go, and the script is lost with its process.
-        val steps = listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done"))
-        val retiring = bridge(ScriptedRuntime(ArrayDeque(steps)), retention = CodeModeRetention())
+        val retiring = bridge(ScriptedRuntime(twoStep()), retention = CodeModeRetention())
         val first = RecordingSink()
         retiring.interceptor(turn(), disableParallel = false)
             .intercept(BASE_REQUEST, first) { RoundResult.Outcome(outerOutcome()) }

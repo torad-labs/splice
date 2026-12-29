@@ -88,6 +88,10 @@ public data class PoolAccount(
     private var quotaObservation = QuotaObservation(quota.snapshot(), quota.held)
     internal val quotaSnapshot: QuotaSnapshot? get() = quotaObservation.snapshot
     internal val quotaHeld: Boolean get() = quotaObservation.held
+
+    /** One reading of this login is taken, published and weighed at a time ([observeQuota]). Nothing that only reads
+     *  [quotaObservation] takes it. */
+    private val quotaReading = Any()
     private val identitySource = TtlCredentialIdentitySource(auth as? AccountCredentialIdentitySource)
     private val credentialEligibility =
         AccountCredentialEligibility(identitySource, credentialPresent, cooldown.loginHold)
@@ -114,11 +118,15 @@ public data class PoolAccount(
         runInterruptible(loads.ioDispatcher, ::observeQuota)
     }
 
-    /** Reads the login's usage, and ends each plan hold the reading shows reset before its time (PlanHold.weigh). */
+    /** Reads the login's usage, and ends each plan hold the reading shows reset before its time (PlanHold.weigh). An
+     *  admission and a new reading's listener meet here on two threads: a snapshot taken before the other's was
+     *  published must not be published, or weighed, after it. The hearers run after the reading, outside the monitor. */
     private fun observeQuota() {
-        val snapshot = quota.snapshot()
-        quotaObservation = QuotaObservation(snapshot, quota.held)
-        val ended = snapshot?.let(cooldown.planHold::weigh).orEmpty()
+        val ended = synchronized(quotaReading) {
+            val snapshot = quota.snapshot()
+            quotaObservation = QuotaObservation(snapshot, quota.held)
+            snapshot?.let(cooldown.planHold::weigh).orEmpty()
+        }
         if (ended.isNotEmpty()) onEarlyReset?.heard(label, ended)
     }
 

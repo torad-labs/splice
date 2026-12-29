@@ -45,16 +45,21 @@ internal data class StopTarget(
 }
 
 /** How [host] lists the processes listening on a port: macOS has no `ss`. */
-internal class PortLookup(host: HostSystem = HostSystem()) {
+internal class PortLookup(
+    host: HostSystem = HostSystem(),
+    val tool: String = if (host.os == HostSystem.Os.MAC) "/usr/sbin/lsof" else "ss",
+) {
     private val mac = host.os == HostSystem.Os.MAC
     private val pid = Regex(if (mac) "(?m)^(\\d+)$" else "pid=(\\d+)")
-    val tool: String = if (mac) "/usr/sbin/lsof" else "ss"
 
     fun command(port: Int): List<String> = if (mac) {
         listOf(tool, "-nP", "-iTCP:$port", "-sTCP:LISTEN", "-t")
     } else {
         listOf(tool, "-ltnpH", "( sport = :$port )")
     }
+
+    /** Whether [outcome] is how this tool says that nobody listens. */
+    fun foundNone(outcome: ProcessOutcome.Exited): Boolean = mac && outcome.stdout.isBlank()
 
     /** The processes named in what [command] printed. */
     fun pids(printed: String): List<Long> =
@@ -110,11 +115,17 @@ internal class DaemonPortOwner(
             ProcessRequest(
                 command = lookup.command(port),
                 timeoutMs = LOOKUP_TIMEOUT_MS,
-                stderr = ProcessStderr.MERGE_INTO_STDOUT,
+                stderr = ProcessStderr.DISCARD,
             ),
         )
     ) {
-        is ProcessOutcome.Exited -> lookup.pids(outcome.stdout)
+        // A lookup that failed may have listed only some of the owners. lsof also exits 1 when nobody listens.
+        is ProcessOutcome.Exited -> if (outcome.code == 0 || lookup.foundNone(outcome)) {
+            lookup.pids(outcome.stdout)
+        } else {
+            errors.line("[daemon] port->pid lookup via ${lookup.tool} failed (exit ${outcome.code})")
+            emptyList()
+        }
         is ProcessOutcome.TimedOut -> {
             errors.line("[daemon] port->pid lookup via ${lookup.tool} failed (timed out)")
             emptyList()

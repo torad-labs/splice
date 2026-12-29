@@ -308,12 +308,7 @@ internal class HeadAdmission(
 
     private fun hasOtherLogin(door: String?): Boolean {
         val pool = deps.quotaBundle.activePool ?: return false
-        return if (door == null) pool.members.size > 1 else pool.view(null).accounts.count(::usableForDoor) > 1
-    }
-
-    private fun usableForDoor(account: splice.upstream.credentials.AccountView): Boolean {
-        if (!deps.traffic.held.held(account.label)) return false
-        val cred = account.credential
-        return cred.present && cred.block == null && cred.excludedUntilEpochMillis == null
+        if (door == null) return pool.members.size > 1
+        return pool.view(null).accounts.count { deps.turnQuota.usable(it, deps.traffic.held) } > 1
     }
 }

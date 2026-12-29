@@ -30,8 +30,9 @@ internal class ClaudeStartsRead(
 ) {
     private val links = WrapperLinks(WrapperBinSource { bin }, LogSink {})
 
-    fun read(facts: JsonObject): ClaudeStarts {
-        val heads = (facts["heads"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+    /** The starts and lists, or null when [facts] does not say which old commands there are. */
+    fun read(facts: JsonObject): ClaudeStarts? {
+        val heads = (facts["heads"] as? JsonArray)?.map { it as? JsonObject ?: return null } ?: return null
         val found = launchers.all()
         val headLists = heads.mapNotNull { JsonScalars.str(it, "folder") }.flatMap { folder ->
             listOf(Paths.get(folder).resolve(CLAUDE_FOLDER_SETTINGS), Paths.get(folder).resolve(STATE_FILE))

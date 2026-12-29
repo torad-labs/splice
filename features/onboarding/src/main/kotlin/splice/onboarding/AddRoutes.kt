@@ -113,6 +113,7 @@ public class AddRoutes(
                 HttpStatusCode.Conflict,
             )
             AddSignInOutcome.AlreadySaved -> refuse(call, "'$key' is already saved.", HttpStatusCode.Conflict)
+            AddSignInOutcome.Closed -> refuse(call, NO_SUCH_ADD, HttpStatusCode.NotFound)
         }
     }
 
@@ -143,6 +144,7 @@ public class AddRoutes(
                 refuse(call, text, HttpStatusCode.Conflict)
             }
             AddSaveOutcome.AlreadySaved -> refuse(call, "'$key' is already saved.", HttpStatusCode.Conflict)
+            AddSaveOutcome.Closed -> refuse(call, NO_SUCH_ADD, HttpStatusCode.NotFound)
         }
     }
 

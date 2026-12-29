@@ -1,5 +1,3 @@
-// NEW: HeadPerfSource, split from ManagedHead.kt (concentration, 2026-08-19) so the
-// managed-head surface is not billed for a second column-0 type. Same-package.
 package splice.usage.perf
 
 import splice.core.perf.PerfSessionTail

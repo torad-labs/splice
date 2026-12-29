@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestReporter
@@ -452,9 +453,13 @@ private fun firstEventMs(port: Int): Long = Socket("127.0.0.1", port).use { sock
     socket.soTimeout = CLIENT_TIMEOUT_MS
     val started = System.nanoTime()
     writePost(socket, port, "next")
-    val first = socket.getInputStream().bufferedReader().lineSequence().first { it.startsWith("event:") }
-    assertTrue(first.startsWith("event:"), "the first byte must belong to an SSE event")
-    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+    val reply = socket.getInputStream().bufferedReader()
+    val status = reply.readLine()
+    val first = reply.lineSequence().first { it.startsWith("event:") }
+    val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+    assertTrue(status.startsWith("HTTP/1.1 200"), "the next turn must be served: $status")
+    assertEquals("event: message_start", first, "a served turn opens its message; an error is no start")
+    elapsedMs
 }
 
 internal fun writePost(

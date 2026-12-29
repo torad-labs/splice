@@ -72,6 +72,8 @@ describe("the dist enumeration", () => {
 
   test("a published file that is not there fails BY NAME", () => {
     const dir = dist({ "splice.jar": "jar" }, `${HASH}  splice.jar\n`);
-    expect(enumerationProblem(dir, published)).toContain("published set missing from actual dist/");
+    const problem = enumerationProblem(dir, published);
+    expect(problem).toContain("published set missing from actual dist/");
+    expect(problem).toContain("['LICENSE']");
   });
 });

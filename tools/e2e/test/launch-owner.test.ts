@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { layout } from "../../gate/src/lib/repo.ts";
 import { shimMarkers, shimPath } from "../../release/src/lib/shim.ts";
 
+/** One word of a shell command, whatever it holds. */
+const word = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+
 // The real shim and packaged CLI, a synthetic control plane and a local client (run by bun, never by the shim).
 // The client reads its declaration AFTER exec, proving both record-before-exec and PID continuity.
 test("the declaration names the live process after the real launcher exec", async () => {
@@ -15,7 +18,8 @@ test("the declaration names the live process after the real launcher exec", asyn
   const shim = shimPath(repoRoot);
   const markers = shimMarkers(shim);
   if (markers instanceof Error) throw markers;
-  const dir = mkdtempSync(join(tmpdir(), "splice-owner-"));
+  // A folder whose name has a space, as a person's TMPDIR can have.
+  const dir = mkdtempSync(join(tmpdir(), "splice owner-"));
   const state = join(dir, "state");
   const config = join(dir, "splice.toml");
   const client = join(dir, "client.cjs");
@@ -109,8 +113,8 @@ pinned_model = "fixture-model"
     mkdirSync(bin);
     const fakeJava = join(bin, "java");
     writeFileSync(fakeJava, `#!/bin/sh
-case " $* " in *" record-launch "*) exec ${realJava} "$@" ;; esac
-exec ${process.execPath} ${client}
+case " $* " in *" record-launch "*) exec ${word(realJava)} "$@" ;; esac
+exec ${word(process.execPath)} ${word(client)}
 `);
     chmodSync(fakeJava, 0o700);
     const login = Bun.spawn([shim, "login", "--label", "work", "fixture"], {
@@ -131,7 +135,7 @@ exec ${process.execPath} ${client}
     const omitJava = join(omitBin, "java");
     writeFileSync(omitJava, `#!/bin/sh
 case " $* " in *" record-launch "*) exit 1 ;; esac
-exec ${realJava} "$@"
+exec ${word(realJava)} "$@"
 `);
     chmodSync(omitJava, 0o700);
     const mutant = Bun.spawn([shim], {

@@ -1,7 +1,7 @@
 // NEW: durable full-page pin, below-fold reload, verdict, edit, and delete proofs through the real UI.
 import { afterAll, afterEach, beforeAll, beforeEach, test } from "bun:test";
 import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser } from "../lib/browser.ts";
 import { fixture } from "./fixtures/fixture.ts";
@@ -23,10 +23,20 @@ beforeEach(async () => {
   server = await startReview({ ...data, port: 0 });
   await page.goto(server.url.toString());
   await expect(page.locator("#screen-title")).toHaveText("Overview");
-  await expect.poll(() => page.locator("#screen-page").evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(900);
+  // The page opens at a guessed height; a click means a fraction of the mock only once the mock has reported its own.
+  await expect.poll(() => page.locator("#mock").evaluate((el) => el.clientHeight)).toBe(5600);
 });
-afterEach(async () => { server.stop(true); await context.close(); });
+afterEach(async () => { await server.stop(true); await context.close(); data.remove(); });
 async function saved(page: Page) { await expect(page.locator("#save-status")).toHaveText("Saved"); }
+/** How much of the viewport the mock shows between the top edge and the verdict bar. */
+async function mockShare(page: Page) {
+  return page.locator("#screen-canvas").evaluate((el) => {
+    const bounds = el.getBoundingClientRect();
+    const verdict = document.getElementById("verdict-bar")!.getBoundingClientRect();
+    const visible = Math.max(0, Math.min(bounds.bottom - 1, verdict.top) - Math.max(bounds.top + 1, 0));
+    return { viewport: innerHeight, visible, share: visible / innerHeight };
+  });
+}
 async function point(page: Page, x: number, y: number) {
   await page.locator("#screen-canvas").evaluate((el, fraction) => { el.scrollTop = el.scrollHeight * fraction - el.clientHeight / 2; }, y);
   const box = await page.locator("#screen-page").boundingBox();
@@ -115,12 +125,7 @@ test("the review chrome fits wide, light, and narrow viewports without horizonta
 test("unannotated screens give the wide mock three quarters of the viewport", async () => {
   await page.setViewportSize({ width: 3394, height: 1889 });
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  const measured = await page.locator("#screen-canvas").evaluate((el) => {
-    const bounds = el.getBoundingClientRect();
-    const verdict = document.getElementById("verdict-bar")!.getBoundingClientRect();
-    const visible = Math.max(0, Math.min(bounds.bottom - 1, verdict.top) - Math.max(bounds.top + 1, 0));
-    return { viewport: innerHeight, visible, share: visible / innerHeight };
-  });
+  const measured = await mockShare(page);
   console.log("Unannotated mock height:", JSON.stringify(measured));
   expect(measured.share).toBeGreaterThanOrEqual(.75);
   for (const view of [{ width: 3394, height: 1889 }, { width: 1440, height: 900 }, { width: 390, height: 844 }]) {
@@ -172,11 +177,7 @@ test("pin controls remain reachable with a four-line justification", async () =>
     expect(controls.map((control) => control.visible && control.hit)).toEqual([true, true, true, true, true]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (view.width === 3394) {
-      const share = await page.locator("#screen-canvas").evaluate((el) => {
-        const bounds = el.getBoundingClientRect();
-        const bar = document.getElementById("verdict-bar")!.getBoundingClientRect();
-        return Math.max(0, Math.min(bounds.bottom - 1, bar.top) - Math.max(bounds.top + 1, 0)) / innerHeight;
-      });
+      const { share } = await mockShare(page);
       console.log("Long justification mock share:", share);
       expect(share).toBeGreaterThanOrEqual(.75);
     }
@@ -239,4 +240,98 @@ test("pin editing and deletion persist without affecting the other screen", asyn
   await expect(page.locator(".pin")).toHaveCount(0);
   await page.getByRole("button", { name: "Next screen" }).click();
   await expect(page.locator("#decline")).toHaveAttribute("aria-pressed", "true");
+});
+test("a mock that gets shorter shrinks the page to its content", async () => {
+  const folder = join(data.screensRoot, "03-collapsing");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "index.html"), `<!doctype html><body style="margin:0"><div id="content" style="height:3000px"></div><p style="position:absolute;top:1150px;height:50px;margin:0">Synthetic</p></body>`);
+  writeFileSync(join(folder, "justification.json"), JSON.stringify({ title: "Collapsing", why: "Why", value: "Value", dashboard: "Fit" }));
+  await page.goto(new URL("/?screen=03-collapsing", server.url).toString());
+  const height = () => page.locator("#mock").evaluate((el) => el.clientHeight);
+  await expect.poll(height).toBe(3000);
+  await page.frameLocator("#mock").locator("#content").evaluate((el) => { el.style.height = "1000px"; });
+  await expect.poll(height).toBe(1200);
+});
+test("the review opens and changes theme when the browser refuses storage", async () => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", { get() { throw new DOMException("Synthetic denial", "SecurityError"); } });
+  });
+  await page.goto(server.url.toString());
+  await expect(page.locator("#screen-title")).toHaveText("Overview");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Change color theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
+test("the theme changes when storage is full", async () => {
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => { throw new DOMException("Synthetic quota", "QuotaExceededError"); };
+  });
+  await page.goto(server.url.toString());
+  await page.getByRole("button", { name: "Change color theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
+test("an edit the server refuses holds back only its own screen, and can be discarded", async () => {
+  await page.goto(server.url.toString());
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await saved(page);
+  rmSync(join(data.screensRoot, "01-overview"), { recursive: true });
+  await page.getByRole("button", { name: "Add a pin", exact: true }).click();
+  await page.locator("#note").fill("Synthetic note for a removed screen.");
+  await expect(page.locator("#error")).toContainText("Overview: That screen is no longer available.");
+  await page.getByRole("button", { name: "Next screen" }).click();
+  await page.getByRole("button", { name: "Decline", exact: true }).click();
+  const stored = () => JSON.parse(readFileSync(data.feedbackFile, "utf8")).screens;
+  await expect.poll(() => stored()["02-activity"]?.verdict).toBe("declined");
+  await expect(page.locator("#save-status")).toHaveText("Not saved");
+  await page.getByRole("button", { name: "Previous screen" }).click();
+  await page.locator(".note-item").click();
+  await expect(page.locator("#note")).toHaveValue("Synthetic note for a removed screen.");
+  await page.getByRole("button", { name: "Discard unsaved edits" }).click();
+  await saved(page);
+  await expect(page.locator("#error")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Discard unsaved edits" })).toBeHidden();
+  await expect(page.locator(".pin")).toHaveCount(0);
+  await expect(page.locator("#approve")).toHaveAttribute("aria-pressed", "true");
+  expect(stored()["01-overview"]).toMatchObject({ verdict: "approved", pins: [] });
+});
+test("a refused edit is saved by a retry once its screen is back", async () => {
+  await page.goto(server.url.toString());
+  const folder = join(data.screensRoot, "01-overview");
+  renameSync(folder, join(data.root, "away"));
+  await page.getByRole("button", { name: "Add a pin", exact: true }).click();
+  await page.locator("#note").fill("Synthetic note to keep.");
+  await expect(page.locator("#save-status")).toHaveText("Not saved");
+  renameSync(join(data.root, "away"), folder);
+  await page.getByRole("button", { name: "Retry save" }).click();
+  await saved(page);
+  const pins = JSON.parse(readFileSync(data.feedbackFile, "utf8")).screens["01-overview"].pins;
+  expect(pins).toHaveLength(1);
+  expect(pins[0].text).toBe("Synthetic note to keep.");
+});
+test("with no ready screen neither navigation button is offered", async () => {
+  rmSync(data.screensRoot, { recursive: true });
+  await page.goto(server.url.toString());
+  await expect(page.locator("#screen-title")).toHaveText("No ready screens");
+  await expect(page.locator("#previous")).toBeDisabled();
+  await expect(page.locator("#next")).toBeDisabled();
+});
+test("the pin editor stays above the verdict bar when the review itself scrolls", async () => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await page.goto(server.url.toString());
+  const canvas = page.locator("#screen-canvas");
+  await canvas.evaluate((el) => { el.scrollIntoView({ block: "center" }); });
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.click(box.x + 200, box.y + box.height - 40);
+  await expect(page.locator("#editor")).toBeVisible();
+  const clearance = async () => {
+    const card = (await page.locator("#editor").boundingBox())!;
+    return (await page.locator("#verdict-bar").boundingBox())!.y - (card.y + card.height);
+  };
+  expect(await clearance()).toBeGreaterThanOrEqual(0);
+  await page.evaluate(() => { window.scrollTo(0, 0); });
+  await expect.poll(async () => (await canvas.boundingBox())!.y).toBeGreaterThan(box.y);
+  await expect.poll(clearance).toBeGreaterThanOrEqual(0);
 });

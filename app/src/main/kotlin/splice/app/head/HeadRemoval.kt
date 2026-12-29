@@ -53,11 +53,15 @@ internal class HeadRemoval(
     fun read(key: String): JsonReply {
         val topology = stored()?.topology ?: return refusal(HttpStatusCode.ServiceUnavailable, "topology is not wired")
         if (key !in topology.heads) return refusal(HttpStatusCode.NotFound, "unknown head: $key")
+        val requests = facts.requestsOf(key)
+        val sessions = facts.sessionsOf(key)
         return JsonReply(
             HttpStatusCode.OK,
             buildJsonObject {
-                put("requests", facts.requestsOf(key))
-                put("sessions", facts.sessionsOf(key))
+                put("requests", requests.count)
+                put("requests_unread", requests.unread)
+                put("sessions", sessions.count)
+                put("sessions_unread", sessions.unread)
             }.toString(),
         )
     }

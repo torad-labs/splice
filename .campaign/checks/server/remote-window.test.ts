@@ -3,6 +3,7 @@
 // `--window server` gives the command back the server's.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Splice, freePort, mockHead } from "./lib/harness.ts";
+import { recipe } from "./lib/launch.ts";
 import { COMMAND, MODEL, Server } from "./lib/server.ts";
 
 let srv: Server;
@@ -22,10 +23,13 @@ afterAll(async () => {
 
 /** The context window a launch of [command] hands Claude Code. */
 async function windowOf(command: string): Promise<string | undefined> {
-  const body = new URLSearchParams({ dangerouslySkipPermissions: "0", cwd: laptop.home, launch: "1" });
-  const r = await laptop.api(`/launch/${command}`, { method: "POST", body: body.toString(), headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" } });
-  expect(r.status).toBe(200);
-  return ((await r.json()) as { env: Record<string, string> }).env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
+  return (await recipe(laptop, command)).env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
+}
+
+/** Pins a window of 64,000 on the laptop, which its next launch takes. */
+async function pin(): Promise<void> {
+  expect(laptop.cli(["remote", "set", COMMAND, "--window", "64000"]).code).toBe(0);
+  expect(await windowOf(COMMAND)).toBe("64000");
 }
 
 test("a linked command launches with the window the server declares for its model", async () => {
@@ -33,18 +37,18 @@ test("a linked command launches with the window the server declares for its mode
 }, 120_000);
 
 test("remote set --window N pins a window on the laptop, and remote lists it", async () => {
-  const r = laptop.cli(["remote", "set", COMMAND, "--window", "64000"]);
-  expect(r.code).toBe(0);
-  expect(await windowOf(COMMAND)).toBe("64000");
+  await pin();
   expect(laptop.cli(["remote"]).out).toContain("64000");
 }, 120_000);
 
 test("the pinned window outlives a restart of the laptop's daemon", async () => {
+  await pin();
   await laptop.restart();
   expect(await windowOf(COMMAND)).toBe("64000");
 }, 300_000);
 
 test("remote set --window server gives the command back the server's window", async () => {
+  await pin();
   const r = laptop.cli(["remote", "set", COMMAND, "--window", "server"]);
   expect(r.code).toBe(0);
   expect(await windowOf(COMMAND)).toBe("200000");

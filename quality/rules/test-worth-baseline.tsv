@@ -175,7 +175,7 @@ no-entrance	.campaign/checks/server/affinity.test.ts	3
 no-entrance	.campaign/checks/server/budgets.test.ts	5
 no-entrance	.campaign/checks/server/client-header.test.ts	2
 no-entrance	.campaign/checks/server/client-version.test.ts	4
-no-entrance	.campaign/checks/server/export.test.ts	5
+no-entrance	.campaign/checks/server/export.test.ts	3
 no-entrance	.campaign/checks/server/fixed-cost.test.ts	4
 no-entrance	.campaign/checks/server/keepalive.test.ts	3
 no-entrance	.campaign/checks/server/keys.test.ts	8

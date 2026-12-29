@@ -41,5 +41,9 @@ class AccountPoolProviderResetTest {
         backup.cooldown.markUnavailable(THIRTY_SECONDS_MS)
 
         assertEquals(THIRTY_SECONDS_MS, pool.providerResetForMs)
+
+        // With the same elapsed time, a deadline at 1,030.022 s is reported at 1,031 s.
+        fixture.now.set(1_000_022L)
+        assertEquals(30_978L, pool.providerResetForMs)
     }
 }

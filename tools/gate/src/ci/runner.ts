@@ -42,7 +42,7 @@ const PLAN_JVM = "-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1 -X
 const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({
   layout: layout(), label: "ci-partition",
   args: ["--build-cache", "--no-configuration-cache", "--console=plain", "--continue",
-    ...(env.SPLICE_CI_GRAPH && process.env.GITHUB_EVENT_NAME === "pull_request"
+    ...(env.SPLICE_CI_GRAPH && ["pull_request", "merge_group"].includes(process.env.GITHUB_EVENT_NAME ?? "")
       ? ["-Dorg.gradle.jvmargs=" + PLAN_JVM,
          "-Pkotlin.daemon.jvmargs=" + PLAN_JVM] : []), ...args],
   env: { ...env, SPLICE_CI_ROOT: root() },

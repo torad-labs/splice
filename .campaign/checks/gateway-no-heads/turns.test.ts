@@ -7,8 +7,8 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { session, toDoor, type Session } from "../door/lib/claude.ts";
-import { count } from "../door/lib/adds.ts";
 import { carries } from "../catalog/lib/gateway.ts";
+import { countTokens } from "../desktop/lib/desktop.ts";
 import { Splice, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { PEBBLE, SLATE, inputOf, listed, listening, messageOf, provider, selector, send } from "./lib/providers.ts";
@@ -88,8 +88,8 @@ describe("gnh-turns", () => {
 
   test("a count is scaled the same way", async () => {
     const content = "the same words counted on both providers ".repeat(40);
-    const a = await count(x, selector("pebble", PEBBLE), content);
-    const b = await count(x, selector("slate", SLATE), content);
+    const a = await countTokens(x.url, { key: x.key, model: selector("pebble", PEBBLE), content });
+    const b = await countTokens(x.url, { key: x.key, model: selector("slate", SLATE), content });
     expect([a.status, b.status]).toEqual([200, 200]);
     expect(a.input_tokens / b.input_tokens).toBeCloseTo(4, 1);
   });

@@ -58,15 +58,8 @@ internal object NativeGrpcErrors {
         else -> SafeFailureText.render(error)
     }
 
-    fun invalidate(sink: NativeGrpcRunSink, session: NativeGrpcSession?, error: StatusRuntimeException) {
-        if (session != null && NativeGrpcDeadlines.invalidatesSession(error, session.route != null)) {
-            sink.invalidate(session, error)
-        }
-    }
-
-    fun invalidate(sink: NativeGrpcRunSink, session: NativeGrpcSession?, error: NativeGrpcProtocolException) {
-        if (session != null && error.invalidatesSession) sink.invalidate(session, error)
-    }
+    fun endsSession(session: NativeGrpcSession, error: StatusRuntimeException): Boolean =
+        NativeGrpcDeadlines.invalidatesSession(error, session.route != null)
 
     private fun status(error: StatusRuntimeException, operation: String): String {
         val status = error.status

@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # GitHub's merge queue: one pull request on top of main and of those ahead of it, as one commit. It gets the checks its
+  # own diff selects, as on the pull request.
+  merge_group:
   workflow_call:
     inputs:
       staged:
@@ -35,7 +38,7 @@ jobs:
     if: ${{ !cancelled() }}
     # On a pull request this reads receipts for 15 s. On Dec 29, 2026 it queued 4.5 minutes for ubuntu-latest, while the
     # ubuntu-slim jobs of the same commit started in 7 s. Main's also runs Gradle, which needs the larger runner.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-slim' || 'ubuntu-latest' }}
+    runs-on: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && 'ubuntu-slim' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Require every selected worker and macOS
@@ -54,7 +57,7 @@ jobs:
           else
             test "$TEST_WORKERS" = success
           fi
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MACOS_MATRIX" = '{"include":[]}' ]; then
+          if [[ "$GITHUB_EVENT_NAME" =~ ^(pull_request|merge_group)$ ]] && [ "$MACOS_MATRIX" = '{"include":[]}' ]; then
             test "$MACOS" = skipped
           else
             test "$MACOS" = success
@@ -64,13 +67,13 @@ jobs:
           persist-credentials: false
       # PR collection verifies receipts with Bun only. Main and release calls also run Gradle discovery.
       - uses: ./.github/actions/ci-setup
-        if: github.event_name != 'pull_request'
+        if: ${{ !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: github.event_name == 'pull_request'
+        if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         with:
           bun-version: 1.4.2
       - name: Install collector dependencies
-        if: github.event_name == 'pull_request'
+        if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         run: bun install --frozen-lockfile
       - name: Download the CI plan (re-run all jobs if expired)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -120,9 +123,12 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           if [ "$EVENT" = pull_request ]; then
             bun tools/gate ci plan-pr "$PR_HEAD_SHA"
+          elif [ "$EVENT" = merge_group ]; then
+            bun tools/gate ci plan "$QUEUE_BASE_SHA"
           else
             bun tools/gate ci plan
           fi
@@ -153,7 +159,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/ci-setup
       - uses: ./.github/actions/saved-classes
-        if: github.event_name == 'pull_request'
+        if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         id: last
         with:
           do: restore
@@ -168,7 +174,7 @@ jobs:
           if-no-files-found: error
       # GitHub gives a pull request's cache to that pull request alone, and main's to every pull request.
       - name: Keep the classes for the next push
-        if: github.job == 'test-classes' && steps.last.outputs.exact != 'true'
+        if: github.job == 'test-classes' && github.event_name != 'merge_group' && steps.last.outputs.exact != 'true'
         uses: ./.github/actions/saved-classes
         with:
           do: save
@@ -200,7 +206,7 @@ jobs:
         with:
           persist-credentials: false
           # The rules count older faults on the commit a change starts from. Attribution reads ancestry. The PR rehearsal checks the hub tree at HEAD.
-          fetch-depth: ${{ (matrix.worker == 'direct' || ((matrix.worker == 'source' || matrix.worker == 'rehearsal') && github.event_name != 'pull_request')) && '0' || '2' }}
+          fetch-depth: ${{ (matrix.worker == 'direct' || ((matrix.worker == 'source' || matrix.worker == 'rehearsal') && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name))) && '0' || '2' }}
       - uses: ./.github/actions/ci-setup
         with:
           browser: ${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' || matrix.browser }}
@@ -252,7 +258,7 @@ jobs:
       # The worker's own `rules` leg is the verdict. This only shows its findings on the diff, so it never fails. GitHub
       # keeps about 10 errors and 10 warnings of a step; the rest are in the log.
       - name: Annotate wall violations
-        if: ${{ !cancelled() && matrix.worker == (github.event_name == 'pull_request' && 'direct' || 'source') }}
+        if: ${{ !cancelled() && matrix.worker == (github.event_name == 'pull_request' && 'direct' || github.event_name == 'push' && 'source') }}
         run: ./node_modules/.bin/ast-grep scan --format github || true
       - name: Keep candidate-bound receipts even on failure
         if: ${{ !cancelled() }}

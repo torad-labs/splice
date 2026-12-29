@@ -5,8 +5,8 @@
 // Restart) asks the launcher for the next daemon, which starts beside the running one, and the running one hands over.
 // systemd-socket-activate execs the launcher at the first connection to one of its sockets, which this file makes.
 
-import { spawn } from "node:child_process";
-import { existsSync, openSync, readFileSync, statSync } from "node:fs";
+import { type ChildProcess, spawn } from "node:child_process";
+import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Splice, jar, until } from "./harness.ts";
 
@@ -36,14 +36,20 @@ export async function startUnderLauncher(s: Splice, heads: Record<string, number
   const args: string[] = [];
   for (const l of listeners) args.push("-l", `127.0.0.1:${l.port}`);
   args.push(`--fdname=${listeners.map((l) => l.name).join(":")}`);
-  for (const [k, v] of Object.entries(env)) args.push("-E", `${k}=${v}`);
+  // by name: a value in the arguments could be read by every process on the machine
+  for (const k of Object.keys(env)) args.push("-E", k);
   args.push(join(s.home, ".local", "share", "splice", "splice-launch"), "daemon");
   const from = existsSync(s.log) ? statSync(s.log).size : 0;
   const fd = openSync(s.log, "a");
-  const proc = spawn("systemd-socket-activate", args, { cwd: s.home, env, stdio: ["ignore", fd, fd], detached: true });
+  let proc: ChildProcess;
+  try {
+    proc = spawn("systemd-socket-activate", args, { cwd: s.home, env, stdio: ["ignore", fd, fd], detached: true });
+  } finally {
+    closeSync(fd);
+  }
   for (let i = 0; i < 360; i++) {
     if (proc.exitCode !== null) throw new Error(`the launcher exited ${proc.exitCode}:\n${s.logTail()}`);
-    const said = readFileSync(s.log, "utf8").slice(from);
+    const said = readFileSync(s.log).subarray(from).toString("utf8");
     if (said.includes("[daemon] up")) return;
     // Until it execs, systemd-socket-activate waits for a connection. One made before it listens is refused, so one
     // is made at every look until it says it execs; each waits in the queue for the daemon.

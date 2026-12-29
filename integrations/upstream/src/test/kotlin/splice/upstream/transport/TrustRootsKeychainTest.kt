@@ -31,17 +31,39 @@ import kotlin.concurrent.thread
 
 private const val STORE_PASS = "keychain-test-only"
 private const val TRUSTED = "kSecTrustSettingsResult=1"
+private const val EVERYTHING = "2.5.29.37.0"
+private const val TLS = "1.2.840.113635.100.1.3"
+private const val MAIL = "1.2.840.113635.100.1.8"
+
+// A policy as macOS describes itself, over several lines with braces and commas of its own, and its OID behind it.
+private const val FOR_TLS = "kSecTrustSettingsPolicy=<SecPolicy: oid: $TLS.1 name: sslServer options {\n" +
+    "    ExtendedKeyUsage =     (\n        {length = 0, bytes = 0x},\n        {length = 4, bytes = 0x551d2500}\n" +
+    "    );\n} >, SecPolicyOid=$TLS"
+private const val FOR_MAIL = "kSecTrustSettingsPolicy=<SecPolicy: oid: $MAIL name: SMIME options {\n" +
+    "    BasicConstraints = 1;\n} >, SecPolicyOid=$MAIL"
+private const val AT_ONE_HOST = "kSecTrustSettingsPolicyString=other.test"
+private const val FROM_ONE_ADDRESS = "kSecTrustSettingsPolicyString=person@other.test"
 
 /** What the keychain holds, each a self-signed certificate for 127.0.0.1: the purposes its trust settings approve it
  *  for, null for an identity, which has none; and those settings, both as the JDK's KeychainStore words them. */
-private enum class Held(val purposes: String?, val settings: String = "[{$TRUSTED}]") {
+private enum class Held(val purposes: String?, vararg settings: String) {
     IDENTITY(null),
-    ANY_PURPOSE("2.5.29.37.0"),
-    TLS_AND_MAIL("[1.2.840.113635.100.1.8, 1.2.840.113635.100.1.3]"),
-    MAIL_ONLY("1.2.840.113635.100.1.8"),
-    ONE_HOST("1.2.840.113635.100.1.3", "[{kSecTrustSettingsPolicyString=other.test, $TRUSTED}]"),
-    ONE_APP("2.5.29.37.0", "[{kSecTrustSettingsApplication=<app>, $TRUSTED}]"),
+    NO_SETTINGS(EVERYTHING),
+    ANY_PURPOSE(EVERYTHING, TRUSTED),
+    TLS_ONLY(TLS, "$TRUSTED, $FOR_TLS"),
+    TLS_RESULT_UNSAID(TLS, FOR_TLS),
+    TLS_AND_MAIL("[$MAIL, $TLS]", "$TRUSTED, $FOR_MAIL", "$TRUSTED, $FOR_TLS"),
+    MAIL_ONLY(MAIL, "$TRUSTED, $FOR_MAIL"),
+    ONE_HOST(TLS, "$AT_ONE_HOST, $TRUSTED, $FOR_TLS"),
+    ONE_APP(EVERYTHING, "kSecTrustSettingsApplication=<app>, $TRUSTED"),
+    ANY_HOST_AND_ONE_HOST(TLS, "$TRUSTED, $FOR_TLS", "$AT_ONE_HOST, $TRUSTED, $FOR_TLS"),
+    ANY_HOST_AND_ONE_ADDRESS("[$TLS, $MAIL]", "$TRUSTED, $FOR_TLS", "$FROM_ONE_ADDRESS, $TRUSTED, $FOR_MAIL"),
+    ONE_HOST_AND_ANY_MAIL("[$TLS, $MAIL]", "$AT_ONE_HOST, $TRUSTED, $FOR_TLS", "$TRUSTED, $FOR_MAIL"),
+    ONE_HOST_AND_TLS_UNDECIDED(TLS, "$AT_ONE_HOST, $TRUSTED, $FOR_TLS", "kSecTrustSettingsResult=4, $FOR_TLS"),
+    ONE_HOST_CUT_IN_TWO(TLS, "$AT_ONE_HOST}, {, $TRUSTED, $FOR_TLS"),
     ;
+
+    val settings: String = settings.joinToString(prefix = "[", postfix = "]") { "{$it}" }
 
     val alias: String get() = name.lowercase()
 }
@@ -64,7 +86,11 @@ class TrustRootsKeychainTest {
         val trusted = process.inputStream.readAllBytes().decodeToString().lines().filter { it.isNotEmpty() }
 
         assertEquals(0, process.waitFor(), Files.readString(errors))
-        assertEquals(listOf(Held.ANY_PURPOSE.name, Held.TLS_AND_MAIL.name), trusted, Files.readString(errors))
+        val approved = listOf(
+            Held.NO_SETTINGS, Held.ANY_PURPOSE, Held.TLS_ONLY, Held.TLS_RESULT_UNSAID, Held.TLS_AND_MAIL,
+            Held.ANY_HOST_AND_ONE_HOST, Held.ANY_HOST_AND_ONE_ADDRESS,
+        )
+        assertEquals(approved.map { it.name }, trusted, Files.readString(errors))
     }
 
     private fun makeCertificate(store: Path, alias: String) {

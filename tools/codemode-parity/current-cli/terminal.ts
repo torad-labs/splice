@@ -97,14 +97,15 @@ export async function runTerminal(options: TerminalOptions): Promise<{
     while (child.exitCode === null) {
       for (const pid of descendants(child.pid)) {
         if (hosts.has(pid)) continue;
-        let attestedHost: { pid: number; sha256: string } | undefined;
+        let host: { pid: number; sha256: string } | undefined;
         try {
           if (!basename(readlinkSync(`/proc/${pid}/exe`)).startsWith("codex-code-mode-host")) continue;
           observedHosts.add(pid);
-          const sha256 = createHash("sha256").update(readFileSync(`/proc/${pid}/exe`)).digest("hex");
-          if (sha256 === options.expectedHostSha256) { hosts.set(pid, sha256); attestedHost = { pid, sha256 }; }
+          host = { pid, sha256: createHash("sha256").update(readFileSync(`/proc/${pid}/exe`)).digest("hex") };
         } catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.terminal.inspect-child-exe", err); }
-        if (attestedHost) { record("native_host_attested", JSON.stringify(attestedHost)); options.onHostAttested?.(attestedHost); }
+        if (!host || options.hostExpectation.kind === "disabled") continue;
+        if (host.sha256 !== options.expectedHostSha256) throw Error("The actual client ran a native host other than the pinned one");
+        hosts.set(pid, host.sha256); record("native_host_attested", JSON.stringify(host)); options.onHostAttested?.(host);
       }
       if (options.hostExpectation.kind === "disabled" && observedHosts.size) throw Error("Controlled disabled-host case exposed a native host child");
       if (options.interruption && !completedAt) {

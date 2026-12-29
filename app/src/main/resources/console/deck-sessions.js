@@ -75,8 +75,11 @@
   }
 
   /* ---------- the live read: each session in the board's shape ---------- */
-  const S = new Map(), GONE = new Map(), SCREEN = new Map(), seen = new Map();
+  const S = new Map(), GONE = new Map(), SCREEN = new Map();
   let heads = [], teamRows = [], accounts = [], perfRows = new Map(), readOk = null, readAt = 0, reading = true;
+  // each provider's requests as it last answered them, and the providers whose latest read failed
+  const perfOf = new Map();
+  let perfMissed = [];
   let suggestedTasks = [], sessionChapters = [];
   let events = [];
 
@@ -135,6 +138,8 @@
       ask: row.waiting_for ? askOf(row, SCREEN.get(id)) : null,
       window: row.client_context_window || null,
       seenAt: was.seenAt || Date.now() - LOOK_MS,
+      // an ended session opened from history can be resumed: openGone marks the ones that are not running
+      ended: false,
     });
   }
   /** the hour of a session from its requests: per minute, working where splice served it a request */
@@ -147,7 +152,14 @@
     return out;
   }
 
-  async function read() {
+  let lastRead = Promise.resolve(), nextRead = null;
+  /** Reads the page's rows, one read at a time: an older read that answers late would take away what a newer one
+   *  found. Asked while one runs, the next starts when it ends, so what was just written is in it. */
+  function read() {
+    const run = () => { nextRead = null; lastRead = readAll(); return lastRead; };
+    return nextRead ||= lastRead.then(run, run);
+  }
+  async function readAll() {
     // Only the Mod revision shares this beat. Neither a hook nor its listing holds up the teams.
     readMods();
     const [sessions, hd, tm] = await Promise.all([API.get('/api/sessions'), API.get('/api/heads'), API.get('/api/teams'), readTasks()]);
@@ -155,7 +167,9 @@
     if (hd.ok) heads = (hd.body && hd.body.heads) || [];
     if (tm.ok) teamRows = ((tm.body && tm.body.teams) || []).filter(t => !t.archived);
     if (!sessions.ok) { paint(); return; }
+    const wasReading = reading;
     reading = !(sessions.body && sessions.body.reading === false);
+    let resumed = false;
     const lives = new Map(), waits = new Map();
     // a running request is read, and stopped, by the key of the provider it runs on
     const keys = routes();
@@ -171,6 +185,7 @@
       if (row.availability === 'gone') { GONE.set(row.session_id, row); continue; }
       here.add(row.session_id);
       const before = S.get(row.session_id), was = before && before.state;
+      if (before && before.ended && openId === row.session_id) resumed = true;
       const s = sessionOf(row, lives, waits);
       if (!S.has(s.id)) S.set(s.id, s);
       if (was && was !== s.state) {
@@ -180,6 +195,9 @@
     }
     for (const id of [...S.keys()]) if (!here.has(id) && !S.get(id).ended) { S.delete(id); const r = rowEl.get(id); rowEl.delete(id); if (r) r.remove(); if (openId === id) closeOpen(); }
     syncTeams();
+    if (resumed) { showView('conv'); buildFacts(); }
+    // a conversation left open follows the setting, and one opened where splice held no transcript is asked for again
+    if (rd && (reading !== wasReading || (resumed && rd.none))) openReader(rd.id, rd.none && !resumed);
     await readScreens();
     for (const request of pendingMoves.values()) {
       if (!request.waiting || request.sending) continue;
@@ -194,7 +212,7 @@
         sendMove(request, { owner: request.detail.owner });
       }
     }
-    renderIfChanged();
+    renderBoard();
     paint();
   }
   /** the open session's suggested tasks and chapters: the only ones the page shows */
@@ -221,17 +239,20 @@
    *  console's performance queue (api.js perfRequest), four at a time inside the daemon's admission, as every page's do. */
   async function readPerf() {
     const since = Date.now() - WIN * MIN;
-    const got = await Promise.all(routes().map(k => API.perfRequest('perf:sessions:' + k, 'GET', '/api/perf/turns?' + new URLSearchParams({ head: k, since: String(since), n: '2000', usage: '0' })).then(r => r || { ok: false, body: null })));
-    const next = new Map();
-    got.forEach(r => {
-      for (const hd of (r.body && r.body.heads) || []) for (const row of hd.rows || []) {
-        const sid = String(row.session || row.session_id || '').slice(0, 8); if (!sid) continue;
-        if (!next.has(sid)) next.set(sid, []);
-        next.get(sid).push({ t: epoch(row.ts) || 0, kind: 'tool', ok: row.outcome === 'ok', tokens: row.in_tokens ?? null });
-      }
-    });
-    for (const list of next.values()) list.sort((a, b) => a.t - b.t);
-    if (got.some(r => r.ok)) perfRows = next;
+    const asked = routes(), labels = asked.map(k => SPLICE.label(SPLICE.providerOf(k)));
+    const got = await Promise.all(asked.map(k => API.perfRequest('perf:sessions:' + k, 'GET', '/api/perf/turns?' + new URLSearchParams({ head: k, since: String(since), n: '2000', usage: '0' })).then(r => r || { ok: false, body: null })));
+    got.forEach((r, i) => { if (r.ok) perfOf.set(asked[i], ((r.body && r.body.heads) || []).flatMap(hd => hd.rows || [])); });
+    for (const k of perfOf.keys()) if (!asked.includes(k)) perfOf.delete(k);
+    // a provider that did not answer keeps the rows it last gave, as far as they are still in the hour
+    perfMissed = labels.filter((_, i) => !got[i].ok);
+    perfRows = new Map();
+    for (const row of [...perfOf.values()].flat()) {
+      const sid = String(row.session || row.session_id || '').slice(0, 8), t = epoch(row.ts) || 0;
+      if (!sid || t < since) continue;
+      if (!perfRows.has(sid)) perfRows.set(sid, []);
+      perfRows.get(sid).push({ t, kind: 'tool', ok: row.outcome === 'ok', tokens: row.in_tokens ?? null });
+    }
+    for (const list of perfRows.values()) list.sort((a, b) => a.t - b.t);
   }
   async function readAccounts() {
     const r = await API.get('/api/accounts');
@@ -244,10 +265,12 @@
   function syncTeams() {
     const byId = new Map(teamRows.map(t => [t.id, t]));
     const ids = [...order.filter(id => byId.has(id)), ...teamRows.map(t => t.id).filter(id => !order.includes(id))];
+    // an ended session opened to be read still holds its slot on splice, and is on no team here
+    const here = sid => S.has(sid) && !S.get(sid).ended;
     teams = ids.map(id => {
       const t = byId.get(id), slots = t.slots || [];
-      const members = slots.map(sl => sl.session).filter(sid => sid && S.has(sid));
-      const lead = (slots.find(sl => sl.lead && sl.session && S.has(sl.session)) || {}).session || null;
+      const members = slots.map(sl => sl.session).filter(here);
+      const lead = (slots.find(sl => sl.lead && here(sl.session)) || {}).session || null;
       return { id, name: t.name, goal: t.goal || '', repo: t.repo || '', project: t.project ? t.project.name : null, kind: 'team', members, lead, row: t };
     });
     teams.push(...groups(new Set(teams.flatMap(x => x.members))));
@@ -467,7 +490,10 @@
   async function slotOn(row, id) {
     const open = (row.slots || []).find(sl => !sl.session);
     if (open) return { ok: true, slot: open.id };
-    const slot = { id: 'member-' + id.slice(0, 8), role: 'Member', ...SPLICE.slotTarget(S.get(id).row), lead: false };
+    const base = 'member-' + id.slice(0, 8), taken = new Set((row.slots || []).map(sl => sl.id));
+    let free = base;
+    for (let n = 2; taken.has(free); n++) free = base + '-' + n;
+    const slot = { id: free, role: 'Member', ...SPLICE.slotTarget(S.get(id).row), lead: false };
     const r = await API.put('/api/teams/' + enc(row.id), teamBody({ row }, { slots: [...(row.slots || []), slot] }));
     return r.ok ? { ok: true, slot: slot.id } : r;
   }
@@ -480,49 +506,73 @@
     const res = gone.ok ? await bind(row.id, { [place.slot]: id }) : gone;
     if (res.ok) said(res, done);
     await read();
-    if (res.ok || !S.has(id)) return res.ok;
+    if (res.ok) return true;
     const again = ['Try again', 'Move it to ' + row.name, () => moveSession(id, row.id)];
     if (!gone.left.length) {
       offer(id, before + name + ' is not on ' + row.name + ': ' + why(res), [again, ['Leave it where it is', '', () => {}]]);
       return false;
     }
-    const { team, slot } = gone.left[0];
-    offer(id, before + name + ' left ' + team.name + ' but is not on ' + row.name + ': ' + why(res), [again,
-      ['Put it back', 'On ' + team.name, async () => { said(await bind(team.id, { [slot.id]: id }), 'Back on ' + team.name, 'Not put back'); await read(); }],
+    offer(id, before + name + ' left ' + gone.left[0].team.name + ' but is not on ' + row.name + ': ' + why(res), [again,
+      putBack(id, gone.left[0]),
       ['Leave it out', 'Not in a team', () => {}],
     ]);
     return false;
   }
+  /** the choice that seats [id] again where it was */
+  const putBack = (id, { team, slot }) => ['Put it back', 'On ' + team.name, async () => {
+    said(await bind(team.id, { [slot.id]: id }), 'Back on ' + team.name, 'Not put back');
+    await read();
+  }];
   /** what a question about [id]'s team opens beside: the steering row while a session is open, else its column */
   const teamAnchor = id => (openId ? $('#stMsg') : rowEl.get(id).closest('.team'));
   /** says [text] about [id]'s move in the glass, over [choices], each [label, sub, run] */
   function offer(id, text, choices) {
+    if (!S.has(id)) return; // it ended meanwhile, so there is nowhere left to move it
     ins.openBeside(teamAnchor(id), el => {
       const list = h('div', 'pick-list');
       list.append(...choices.map(([label, sub, run]) => pickRow(label, sub, () => { ins.close(); run(); }, false)));
       el.append(h('div', 'eyebrow', 'Move to team'), h('p', 'small', text), list);
     }, document.body);
   }
-  /** makes a group a splice team named [name], with [extra] joining it, and answers the team splice saved */
-  async function makeTeam(g, name, extra) {
-    const ids = [...g.members, ...(extra ? [extra] : [])];
-    const first = S.get(g.lead || ids[0]);
-    const slots = ids.map((sid, i) => ({ id: 'm' + (i + 1), role: sid === g.lead ? 'Lead' : 'Member', ...SPLICE.slotTarget(S.get(sid).row), lead: sid === g.lead }));
-    const body = { name, goal: '', repo: (first.row.repo && first.row.repo.root) || first.place, slots };
-    const r = await API.put('/api/teams', body, { 'Idempotency-Key': 'console-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) });
-    if (!r.ok) return r;
-    if (extra) { const left = await leaveTeam(extra); if (!left.ok) return left; }
-    return API.put('/api/teams/' + enc(r.body.id) + '/sessions', { bindings: Object.fromEntries(ids.map((sid, i) => ['m' + (i + 1), sid])) });
+  // The new teams asked for and not finished, by what was asked. A save can reach splice and lose its answer, so the
+  // same ask sends the same body under the same key, which answers the team it already made.
+  const making = new Map();
+  /** saves a new team for [ask], its body drawn up by [draft] the first time */
+  async function saveTeam(ask, draft) {
+    if (!making.has(ask)) making.set(ask, { body: draft(), key: 'console-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) });
+    const m = making.get(ask);
+    const r = await API.put('/api/teams', m.body, { 'Idempotency-Key': m.key });
+    if (r.status >= 400 && r.status < 500) making.delete(ask); // refused, so nothing was made
+    else if (r.ok) m.team = r.body.id;
+    return r;
+  }
+  /** Makes the group [g] a splice team named [name], with [extra] joining it, and says [done]. One that stops part way
+   *  says how far it got and offers to finish it. */
+  async function makeTeam(g, name, extra, done) {
+    const ids = [...g.members, ...(extra ? [extra] : [])], ask = JSON.stringify([name, ids]);
+    const made = await saveTeam(ask, () => {
+      const first = S.get(g.lead || ids[0]);
+      const slots = ids.map((sid, i) => ({ id: 'm' + (i + 1), role: sid === g.lead ? 'Lead' : 'Member', ...SPLICE.slotTarget(S.get(sid).row), lead: sid === g.lead }));
+      return { name, goal: '', repo: (first.row.repo && first.row.repo.root) || first.place, slots };
+    });
+    const gone = made.ok && extra ? await leaveTeam(extra) : { ok: made.ok, left: [] };
+    const res = !made.ok ? made : !gone.ok ? gone : await bind(made.body.id, Object.fromEntries(ids.map((sid, i) => ['m' + (i + 1), sid])));
+    if (res.ok) { making.delete(ask); said(res, done); }
+    await read();
+    if (res.ok) return;
+    const left = gone.left[0], who = extra || ids[0];
+    offer(who, (made.ok ? name + ' is a team now, but its sessions are not on it: ' : name + ' is not a team yet: ') + why(res), [
+      ['Try again', made.ok ? 'Put them on ' + name : 'Make ' + name, () => makeTeam(g, name, extra, done)],
+      ...(left ? [putBack(who, left)] : []),
+      ['Leave it as it is', '', () => {}],
+    ]);
   }
   async function moveSession(id, lane) {
-    const g = teams.find(x => x.id === lane);
-    if (inferred(g)) {
-      said(await makeTeam(g, g.name, id), 'Moved to ' + g.name + ' · now a team', 'Not moved');
-      return read();
-    }
-    if (lane === 'new') return createTeam(id, true);
     const cur = (teamOf(id) || { id: 'loose' }).id;
     if (cur === lane) return;
+    if (lane === 'new') return createTeam(id, true);
+    const g = teams.find(x => x.id === lane);
+    if (inferred(g)) return makeTeam(g, g.name, id, 'Moved to ' + g.name + ' · now a team');
     if (g) return seat(id, g.row, 'Moved to ' + g.name);
     // the team was there when it was picked, and a read since took it away
     if (lane !== 'loose') return pickTeam(teamAnchor(id), id, 'That team is gone. ' + S.get(id).name + ' has not moved. Pick another.');
@@ -532,21 +582,24 @@
   async function createTeam(sid, inline) {
     const s = sid ? S.get(sid) : null;
     const repo = s ? (s.row.repo && s.row.repo.root) || s.place : '';
-    const body = { name: 'New team', goal: '', repo, slots: s ? [{ id: 'lead', role: 'Lead', ...SPLICE.slotTarget(s.row), lead: true }] : [] };
-    const r = await API.put('/api/teams', body, { 'Idempotency-Key': 'console-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) });
+    const ask = JSON.stringify(['', sid]);
+    const r = await saveTeam(ask, () => ({ name: 'New team', goal: '', repo, slots: s ? [{ id: 'lead', role: 'Lead', ...SPLICE.slotTarget(s.row), lead: true }] : [] }));
     if (!sid || !r.ok) said(r, 'Team made', 'No team made');
     if (!r.ok) return;
+    making.delete(ask);
     if (!sid) await read();
     else if (!await seat(sid, r.body, 'Team made', 'The new team is made. ')) return;
     if (inline) nameInline(r.body.id);
   }
   async function disband(id) {
     const r = await API.post('/api/teams/' + enc(id) + '/archive');
+    // a team he disbanded before it was finished is not finished by asking again: that makes a new one
+    if (r.ok) for (const [ask, m] of making) if (m.team === id) making.delete(ask);
     said(r, 'Team disbanded · its sessions stay live', 'Not disbanded');
     await read();
   }
   async function renameTeam(t, v) {
-    if (inferred(t)) { said(await makeTeam(t, v), 'Named ' + v + ' · now a team', 'Not named'); return read(); }
+    if (inferred(t)) return makeTeam(t, v, null, 'Named ' + v + ' · now a team');
     const r = await API.put('/api/teams/' + enc(t.id), teamBody(t, { name: v }));
     said(r, 'Renamed', 'Not renamed');
     await read();
@@ -568,7 +621,7 @@
     order.splice(0, order.length, ...ids);
     try { localStorage.setItem(ORDER_KEY, JSON.stringify(order)); } catch (err) { API.recordError('sessions.saveTeamOrder', err); }
     syncTeams();
-    renderBoard();
+    renderBoard(true);
     paint();
   }
   function stepLane(id, dir) {
@@ -577,7 +630,7 @@
     if (i < 0 || i >= lanes.length) return;
     moveSession(id, lanes[i]).then(() => { const r = rowEl.get(id); if (r) r.focus({ preventScroll: true }); });
   }
-  function colOf(id) { return board.querySelector('.team[data-lane="' + id + '"]'); }
+  function colOf(id) { return board.querySelector('.team[data-lane="' + CSS.escape(id) + '"]'); }
   function nameInline(id) {
     const t = teams.find(x => x.id === id), col = colOf(id);
     if (!t || !col || !col._p) return;
@@ -627,15 +680,15 @@
   }
 
   /* ---------- the board: a column per team ---------- */
-  function renderIfChanged() {
+  /** builds the columns again when who sits where changed, or when [force] says to */
+  function renderBoard(force) {
     const key = teams.map(t => t.id + ':' + t.name + ':' + t.members.join('.')).join('|') + '#' + looseIds().join('.');
-    if (key !== boardKey) renderBoard();
-  }
-  function renderBoard() {
-    boardKey = teams.map(t => t.id + ':' + t.name + ':' + t.members.join('.')).join('|') + '#' + looseIds().join('.');
+    if (!force && key === boardKey) return;
+    boardKey = key;
     const lanes = [{ id: 'loose', name: 'Not in a team', kind: 'loose', project: null, members: [] }, ...teams];
     const cols = lanes.map(t => makeCol(t));
-    board.replaceChildren(...cols, makeNewCol());
+    // what a search found in history stands after the columns, and stays while they are built again
+    board.replaceChildren(...cols, makeNewCol(), ...board.querySelectorAll('#pastHits'));
     cols.forEach((col, i) => { col._p.body.replaceChildren(...membersOf(lanes[i].id).map(rowFor)); col._p.key = membersOf(lanes[i].id).join(','); paintTeam(col); });
     fitBoard();
   }
@@ -752,7 +805,7 @@
     setTxt(p.foldTxt, folded ? 'Folded · ' + Deck.count(ms.length, 'session') + ' · show' : 'Collapse');
     setTxt(p.doing, doingOf(ms, loose));
     p.spark.update(actOf(ids));
-    if (p.n % 5 === 0 || !p.stripped) { p.stripped = true; Deck.stripInto(p.stripSlot, segsOf(ids)); }
+    if (p.n % 5 === 0) Deck.stripInto(p.stripSlot, segsOf(ids));
     p.n++;
     const key = membersOf(id).join(',');
     if (p.key !== key && !p.body.contains(document.activeElement)) {
@@ -920,8 +973,8 @@
     if (ctx !== lastCtx) { lastCtx = ctx; composer.refresh(); }
   }
   function counts() {
-    const c = { total: liveList().length, working: 0, needs: 0, stalled: 0, idle: 0, silent: 0 };
-    for (const s of liveList()) { c[s.state] = (c[s.state] || 0) + 1; if (s.state === 'idle' && s.stale) c.silent++; }
+    const c = { total: liveList().length, working: 0, needs: 0, stalled: 0, idle: 0 };
+    for (const s of liveList()) c[s.state] = (c[s.state] || 0) + 1;
     return c;
   }
   function paintHead(c) {
@@ -974,7 +1027,12 @@
   function jumpToNeed() {
     if (openId || openEnded) closeOpen();
     const row = board.querySelector('.srow.is-needs');
-    if (row) { row.scrollIntoView({ block: 'center', behavior: 'smooth' }); row.focus({ preventScroll: true }); }
+    if (!row) return;
+    // a team he folded stays folded while it waits on him, and its rows cannot be shown until it opens
+    const col = row.closest('.team');
+    if (col.classList.contains('is-folded')) toggleColFold(col);
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    row.focus({ preventScroll: true });
   }
 
   /* the one fix a stalled session gets: another login when signed out, another model at a limit or a failing provider */
@@ -1014,7 +1072,8 @@
     fleet = { provRows: new Map(), accRows: new Map(), sinceV: {} };
     const sec1 = h('section', 'sec');
     fleet.reqV = h('span', 'inst-v mono'); fleet.reqSpark = Deck.spark(new Array(WIN).fill(0));
-    sec1.append(inst('Model calls a minute', fleet.reqV, fleet.reqSpark.el, h('p', 'inst-cap', 'Model calls across the fleet, last hour')));
+    fleet.reqCap = h('p', 'inst-cap');
+    sec1.append(inst('Model calls a minute', fleet.reqV, fleet.reqSpark.el, fleet.reqCap));
     const sec2 = h('section', 'sec');
     fleet.wV = h('span', 'inst-v mono'); fleet.wSpark = Deck.spark(new Array(WIN).fill(0));
     sec2.append(inst('Working now', fleet.wV, fleet.wSpark.el, h('p', 'inst-cap', 'Sessions working, last hour')));
@@ -1049,6 +1108,7 @@
     const reqs = actOf(all);
     fleet.reqSpark.update(reqs);
     Deck.roll(fleet.reqV, reqs[WIN - 1]);
+    setTxt(fleet.reqCap, 'Model calls across the fleet, last hour' + (perfMissed.length ? '. No newer figures from ' + perfMissed.join(', ') : ''));
     const working = new Array(WIN).fill(0);
     const hists = liveList().map(histOf);
     for (const hist of hists) for (let i = 0; i < WIN; i++) if (hist[i] === 'working') working[i]++;
@@ -1087,8 +1147,12 @@
     // each plan login's week, as Accounts reads it: what is left of it, and when it resets
     const weekly = accounts.filter(a => a.seven_day_used_percent != null);
     setHidden(fleet.accNone, weekly.length > 0);
+    // two providers can each have a login of one label, so the provider is part of what tells them apart
+    const accKey = a => [a.provider, (a.heads || []).join('+'), a.selector_key || a.label].join('/');
+    const shown = new Set(weekly.map(accKey));
+    for (const [k, x] of fleet.accRows) if (!shown.has(k)) { x.row.remove(); fleet.accRows.delete(k); }
     for (const a of weekly) {
-      const key = (a.heads || []).join('+') + '/' + (a.selector_key || a.label);
+      const key = accKey(a);
       let x = fleet.accRows.get(key);
       if (!x) {
         x = { row: h('div', 'rl-prov'), ph: h('div', 'ph'), nm: h('span', 'quiet'), v: h('span', 'mono'), m: Deck.meter(0, 'var(--p-claude)'), sub: h('p', 'rl-sub') };
@@ -1253,8 +1317,7 @@
     return last ? last.getBoundingClientRect().bottom - (footTop() - footGap()) : 0;
   }
   function nearEnd() { return belowRest() <= Deck.px('--sp-7') * 2; }
-  function scrollToEnd(force) {
-    if (!force && !nearEnd()) return;
+  function scrollToEnd() {
     const dy = belowRest();
     if (dy > 0) { window.scrollBy(0, dy); lastScrollY = window.scrollY; }
   }
@@ -1355,7 +1418,7 @@
   function openReader(id, none) {
     closeReader();
     const s = S.get(id);
-    const mine = rd = { id, view: null, conn: null, state: none ? 'gone' : null, more: false, drawn: false, holding: false,
+    const mine = rd = { id, none, view: null, conn: null, state: none ? 'gone' : null, more: false, drawn: false, holding: false,
       marked: false, newFrom: null, newCount: 0, newPlaced: false, seenAt: s ? s.seenAt : 0 };
     atEnd = true;
     lastScrollY = 0;
@@ -1389,7 +1452,7 @@
     // fired, honour that scroll immediately instead of yanking the viewport back to the bottom.
     if (!first && atEnd && window.scrollY < lastScrollY - 4) { atEnd = nearEnd(); lastScrollY = window.scrollY; }
     if (first) { paintNote(); requestAnimationFrame(revealNewest); }
-    else if (atEnd && !rd.holding) scrollToEnd(true);
+    else if (atEnd && !rd.holding) scrollToEnd();
     else if (!atEnd && !rd.holding && !nearEnd()) { hasUnseen = true; setHidden(jumpBtn, false); }
   });
 
@@ -1398,7 +1461,7 @@
     if (!syncAsk(dockEl, s, false)) return;
     if (!isTyping()) dockEl.firstElementChild.focus({ preventScroll: true });
     // a question that arrives while the newest line was in sight comes into sight itself
-    if (atEnd) scrollToEnd(true);
+    if (atEnd) scrollToEnd();
   }
 
   /* the open session's facts and actions, as instruments on the right */
@@ -1500,7 +1563,7 @@
         const btns = h('div', 'rl-task-acts');
         const busy = task.state === 'in_flight';
         const mk = (lbl, mode, cls) => {
-          const b = h('button', 'btn press ' + cls, lbl); b.type = 'button'; b.disabled = busy && mode === 'here';
+          const b = h('button', 'btn press ' + cls, lbl); b.type = 'button';
           b.addEventListener('click', () => actSuggestedTask(task, mode));
           return b;
         };
@@ -1576,7 +1639,7 @@
     setTxt(F.team.v, t2 ? t2.name : 'Not in a team');
     setTxt(F.worktree.v, s.worktree || 'None');
     setTxt(F.place.v, s.place || '—');
-    setTxt(F.sendline, 'SendMessage(to="' + s.name + '")');
+    setTxt(F.sendline, sendLine(s) || 'Its client has given no name or address to message it by yet.');
     paintTasksAndChapters(s);
   }
   const windows = new Map();
@@ -1596,9 +1659,17 @@
     composer.note('idle', 'Renamed in this browser', 2500);
     paint();
   }
+  /** The line another session messages [s] by, as `splice sessions` prints it: the name its own client registered, else
+   *  its address. A name given in this browser, or read off its work, reaches nobody. */
+  function sendLine(s) {
+    const to = (s.row.name || '').trim() || s.row.address;
+    return to ? 'SendMessage(to="' + to.replace(/[\\"]/g, '\\$&') + '")' : null;
+  }
   function copyLine(id) {
     const s = S.get(id); if (!s) return;
-    copyText('SendMessage(to="' + s.name + '")');
+    const line = sendLine(s);
+    if (line) copyText(line);
+    else composer.note('stalled', 'Not copied: its client has given no name or address yet', 5000);
   }
   function copyText(line) {
     const fail = () => composer.note('stalled', 'Could not copy here. Select the line instead', 3000);
@@ -1827,7 +1898,7 @@
   async function endSession(id) {
     const r = await API.post('/api/sessions/' + enc(id) + '/end', { confirm: true });
     said(r, 'Ended', 'Not ended');
-    if (r.ok) closeOpen();
+    if (r.ok && openId === id) closeOpen();
     await read();
   }
   function showView(mode) {
@@ -2006,7 +2077,6 @@
   compBar.append(compBarLamp, compBarLbl, compBarName, compBarProj);
   if (compWrap) compWrap.prepend(compBar);
   function paintCompBar(s) {
-    if (!compBar || !s) return;
     setHidden(compBar, false);
     const st = s.ended ? 'ended' : s.state;
     if (compBar._st !== st) { compBar._st = st; compBarLamp.replaceChildren(Deck.lamp(st)); }
@@ -2030,7 +2100,8 @@
     placeholder: 'Message the open session, a @team or a @session. / for actions',
     workingText: 'Sending',
     onSend,
-    onStop: () => { if (openId) stopSession(openId); },
+    // with no session open the message goes to the manager or to the ones it names, and there is nothing here to stop
+    get onStop() { return openId ? () => stopSession(openId) : undefined; },
   });
 
   /* ---------- the steering row: message, redirect, continue on another model, switch account, stop ---------- */
@@ -2197,7 +2268,8 @@
   /* ---------- the clock, and the reads on their own clocks ---------- */
   function setClock() { setTxt($('#clock'), readOk === false && readAt ? 'last read ' + agoText(Date.now() - readAt) : Deck.clock()); }
   const once = (fn) => { let busy = false; return async () => { if (busy || document.hidden || document.body.classList.contains('locked')) return; busy = true; try { await fn(); } finally { busy = false; } }; };
-  const readNow = once(read), readMods = once(SessionMods.read);
+  // an address is opened by the first read that answers, which a locked or hidden page makes late
+  const readNow = once(async () => { await read(); openDoor(); }), readMods = once(SessionMods.read);
   const perfNow = once(async () => { await readPerf(); await readAccounts(); });
   function tick() {
     tickN++;
@@ -2211,13 +2283,20 @@
   let doorDone = '';
   async function openDoor() {
     const id = doorId();
-    if (!id || id === doorDone || readOk === null) return;
+    if (!id || id === doorDone || !readOk) return;
     doorDone = id;
     if (S.has(id)) return openSession(id);
-    const past = GONE.get(id) || (await (async () => {
+    let past = GONE.get(id);
+    if (!past) {
       const r = await API.get('/api/sessions/history?limit=5&query=' + enc(id));
-      return r.ok && r.body && Array.isArray(r.body.sessions) ? r.body.sessions.find(x => x.session_id === id) : null;
-    })());
+      if (doorDone !== id || doorId() !== id) return; // he opened another meanwhile
+      if (!r.ok) {
+        doorDone = ''; // not looked up is not missing: the next read asks again
+        composer.note('stalled', 'Still looking for session ' + id.slice(0, 8) + ': ' + why(r), READ_MS);
+        return;
+      }
+      past = ((r.body && r.body.sessions) || []).find(x => x.session_id === id);
+    }
     if (past) return openGone(past);
     // splice knows no session by this id: the conversation's place says so, and Back leads to the board
     const s = sessionOf({ session_id: id, name: null, title: null, availability: 'stale', status: 'idle' }, new Map(), new Map());
@@ -2230,10 +2309,10 @@
   /* ---------- start ---------- */
   SessionMods.onChange(() => paintHead(counts()));
   buildFleet();
-  renderBoard();
+  renderBoard(true);
   paint();
   setClock();
-  (async () => { await SPLICE.ready; await readNow(); openDoor(); await perfNow(); readWindows(); paint(); })();
+  (async () => { await SPLICE.ready; await readNow(); await perfNow(); readWindows(); paint(); })();
   setInterval(tick, 1000);
   setInterval(readNow, READ_MS);
   setInterval(perfNow, PERF_MS);

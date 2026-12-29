@@ -288,18 +288,8 @@ class ClaudeCarryingPoolUsageTest {
             assertEquals(setOf(NATIVE_SELECTOR, "added"), accounts.map { it.label }.toSet())
             assertTrue((pool as HeadAccountPinSource).pin("added"))
             HttpClient(Java).use { client ->
-                val turn = client.post("http://127.0.0.1:${rig.head.head.port}/v1/messages") {
-                    bearerAuth("synthetic-caller")
-                    header(LAUNCH_PROOF_HEADER, rig.proof)
-                    contentType(ContentType.Application.Json)
-                    setBody(
-                        """{"model":"synthetic-model","stream":false,"max_tokens":32,""" +
-                            """"messages":[{"role":"user","content":"synthetic pool turn"}]}""",
-                    )
-                }
-                assertEquals(HttpStatusCode.OK, turn.status, turn.bodyAsText())
+                send(client, rig, "moving")
                 assertEquals(listOf("Bearer synthetic-added"), sent)
-                rig.plane.sentCredentials.sent(NATIVE_HEAD, "moving", key("synthetic-added"))
                 assertNull(owner.carrying(NATIVE_HEAD, "moving"))
                 assertEquals(ClaudeLoginPlaceId.NATIVE, owner.carrying(NATIVE_HEAD, "staying"))
 

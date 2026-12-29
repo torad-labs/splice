@@ -78,6 +78,9 @@ test("a user-interrupt plan requires the actual owned PTY abort and resumed user
       const changed = { ...candidate, interruptControl: forged };
       expect(() => compareInterruption(owned.source, changed as ObjectValue)).toThrow("authenticated production HTTP route");
     }
+    const posted = candidate.posted as ObjectValue[][], asText = posted.with(3, [{ role: "user", content: interruptionScenario.interruption!.resumePrompt }]);
+    expect(() => compareInterruption(owned.source, { ...candidate, posted: asText })).not.toThrow();
+    expect(() => compareInterruption(owned.source, { ...candidate, posted: posted.with(3, []) })).toThrow("did not submit the resumed user message");
     candidate.outcomes = ["Success"]; expect(() => compareInterruption(owned.source, candidate)).toThrow();
     expect(candidateOutcomesMatch({ ...owned.source, scenario: { ...owned.source.scenario, interruption: undefined } }, { outcomes: ["Cancelled", "Success"] })).toBe(false);
   } finally { owned.close(); }

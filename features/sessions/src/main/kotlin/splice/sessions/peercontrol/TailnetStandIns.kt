@@ -57,11 +57,11 @@ import splice.sessions.peer.store.InboxHandler
 import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SenderCheck
+import splice.sessions.peerhost.PeerAnchor
 import splice.share.client.ListedPeer
 import splice.share.client.RemotePeer
 import splice.share.client.SessionNames
 import splice.share.client.TailnetPeerReply
-import splice.storage.process.ProcessRunner
 import splice.upstream.Ticker
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessDispatchers
@@ -186,7 +186,7 @@ public class TailnetStandIns(
     private fun open(places: StandInPlaces, listed: ListedPeer): StandIn? {
         if (held.size >= MAX_STAND_INS) held.entries.firstOrNull { !it.value.record.listed }?.let { remove(it.key) }
         if (held.size >= MAX_STAND_INS) return null
-        val anchor = anchor() ?: return null
+        val anchor = PeerAnchor("peers.stand_ins.start_anchor").start() ?: return null
         val pid = anchor.pid()
         val socket = places.sockets.pathFor(pid)
         val bound = when (val bind = places.sockets.bind(socket)) {
@@ -235,17 +235,6 @@ public class TailnetStandIns(
         )
         anchor.destroy()
     }
-
-    /** The pid a stand-in's record names: `cat` on a pipe only the daemon holds, so it ends with the daemon. */
-    private fun anchor(): Process? = Cancellables.runCatchingCancellable {
-        ProcessRunner().anchor()
-    }.fold(
-        onSuccess = { it },
-        onFailure = { failure ->
-            HandledFailures.record("peers.stand_ins.start_anchor", failure)
-            null
-        },
-    )
 
     /** What came of sending a message on: [word] for the log, and, unless the other machine said that it took it, what
      *  its writer's receipt says of it. */

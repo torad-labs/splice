@@ -134,7 +134,8 @@ class AuthProbeLoopTest {
         scope.advanceTimeBy(1000) // tick 2
         scope.advanceTimeBy(1000) // tick 3
         assertEquals(3, auth.credentialsCalls.get())
-        assertTrue(lines.all { it.contains("probe tick threw") })
+        val threw = "[head1][auth-probe] probe tick threw: java.io.IOException: upstream refresh failed\n"
+        assertEquals(List(3) { threw }, lines, "every failed tick is said")
         loop.stop()
     }
 

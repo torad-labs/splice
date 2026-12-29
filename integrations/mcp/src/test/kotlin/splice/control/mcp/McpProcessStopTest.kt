@@ -10,6 +10,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 class McpProcessStopTest {
     @Test
@@ -26,6 +29,28 @@ class McpProcessStopTest {
         val generation = exited(stop, "splice-mcp-unanswered.scope")
         assertEquals(listOf(generation), stop.stopGenerations(listOf(generation)))
         assertTrue(stop.retains(generation))
+    }
+
+    @Test
+    fun `a child whose scope cannot be read stays retained`(@TempDir directory: Path) {
+        val child = ProcessBuilder("true").start()
+        child.waitFor()
+        // a file where the scope's directory belongs: reading in it fails, and not because the scope is gone
+        val unreadable = McpProcessContainment(Files.createFile(directory.resolve("scope")))
+        val state = McpProcessContainmentState.Present(unreadable)
+
+        assertTrue(McpProcessGeneration(child, McpProcessContainmentSource { state }).unresolved())
+    }
+
+    @Test
+    fun `stopping a child keeps the interrupt that arrived while it waited`() {
+        val child = ProcessBuilder("sleep", "30").start()
+        Thread.currentThread().interrupt()
+
+        McpProcessStop().stop(listOf(child))
+
+        assertTrue(Thread.interrupted(), "the interrupt was swallowed")
+        assertFalse(child.isAlive)
     }
 
     private fun exited(stop: McpProcessStop, unit: String): McpProcessGeneration {

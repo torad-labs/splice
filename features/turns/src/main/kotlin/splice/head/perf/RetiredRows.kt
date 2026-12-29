@@ -59,6 +59,9 @@ internal class RetiredRows(private val dir: Path, private val log: LogSink = Log
     private var retired = false
     private val left = AtomicLong(0)
 
+    /** The files this process has counted and could not remove, by name. Guarded by [folding]. */
+    private val counted = HashSet<String>()
+
     /** Whether this process has stopped counting this head's rows. */
     val isRetired: Boolean get() = gate.read { retired }
 
@@ -93,9 +96,11 @@ internal class RetiredRows(private val dir: Path, private val log: LogSink = Log
     }
 
     /** The next daemon's side: each row a retired head left goes to [count] once and its file is removed. A row that
-     *  cannot be read is removed too and said in the log, since it would otherwise be met again at every turn. A
-     *  daemon stopped between a row's count and its removal counts that row again at its next start. A process that
-     *  has itself retired counts nothing: the rows here are then its own.
+     *  cannot be read is removed too and said in the log, since it would otherwise be met again at every turn. A file
+     *  that cannot be removed stays in [counted], so each later turn tries the removal again and counts nothing: its
+     *  turn would otherwise go into its session's cost at every turn. A daemon stopped between a row's count and its
+     *  removal counts that row again at its next start. A process that has itself retired counts nothing: the rows
+     *  here are then its own.
      *
      *  One fold runs at a time, and inside the gate [retire] waits on. Every turn that ends folds, so two turns ending
      *  together would otherwise both read a row before either removed it and count its cost twice; and a process
@@ -108,13 +113,30 @@ internal class RetiredRows(private val dir: Path, private val log: LogSink = Log
 
     private fun foldLocked(count: RetiredRowCount) {
         Cancellables.runCatchingCancellable {
-            dir.listDirectoryEntries().filter { it.name.endsWith(ROW) }.sortedBy { it.name }.forEach { file ->
-                read(file)?.let(count::count)
-                Files.deleteIfExists(file)
+            val files = dir.listDirectoryEntries().filter { it.name.endsWith(ROW) }.sortedBy { it.name }
+            counted.retainAll(files.mapTo(HashSet()) { it.name })
+            files.forEach { file ->
+                if (file.name !in counted) read(file)?.let(count::count)
+                remove(file)
             }
         }.onFailure { failure ->
             log("[retire] the rows in $dir were not all counted (${SafeFailureText.render(failure)})\n")
         }
+    }
+
+    /** Removes a file whose row is counted. One that stays is remembered, and said in the log the first time. */
+    private fun remove(file: Path) {
+        Cancellables.runCatchingCancellable { Files.deleteIfExists(file) }
+            .onSuccess { counted -= file.name }
+            .onFailure { failure ->
+                if (counted.add(file.name)) {
+                    log(
+                        "[retire] ${file.name} in $dir is counted and was not removed " +
+                            "(${SafeFailureText.render(failure)}); the removal is tried again at each turn and " +
+                            "the row is not counted again, unless the daemon restarts first\n",
+                    )
+                }
+            }
     }
 
     private fun read(file: Path): RetiredRow? {

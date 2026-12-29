@@ -13,6 +13,8 @@ import splice.core.failure.FailureCause
 import splice.core.parse.lenientJson
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
+import splice.core.turn.UsageField
+import splice.core.turn.noRequestUsage
 import splice.core.util.JsonScalars
 import splice.harness.agent.AgentAsk
 import splice.harness.agent.AgentTool
@@ -38,7 +40,7 @@ internal class AgentRounds(
     private val offered: List<JsonObject>,
     private val on: CallFor,
     private val answers: AgentAnswers,
-    private val keep: AgentKeep,
+    private val besides: AgentBeside,
     /** Where the request after an answered call comes from. */
     private val next: AgentAsk,
 ) : RoundInterceptor, RoundBodyInterceptor {
@@ -77,7 +79,7 @@ internal class AgentRounds(
 
     /** A round that did not succeed ends the turn as it ended; after an answered call it is not carried on. */
     private fun failed(turn: SoFar, posted: RoundResult): RoundResult =
-        if (turn.answered) unresumable(posted) else posted
+        if (turn.answered) unresumable(turn, posted) else posted
 
     /** Whether [block] is a call of one of the client's own tools. */
     private fun clients(block: JsonObject): Boolean = wire.isCall(block) && wire.callName(block) !in tools
@@ -127,7 +129,7 @@ internal class AgentRounds(
         if (!turn.answered) return made.posted
         val last = made.shown.dropLastWhile(wire::isThinking).ifEmpty { null }
         val produced = turn.produced + listOfNotNull(last?.let { wire.message(wire.assistant, it) })
-        keep.put(session, KeptCall(marks.key(turn.client), produced, offered))
+        besides.put(session, KeptCall(marks.key(turn.client), produced, offered))
         return RoundResult.Outcome(made.outcome.copy(usage = turn.usage(made.outcome.usage)))
     }
 
@@ -139,7 +141,7 @@ internal class AgentRounds(
             offered,
             beside = asked.map { KeptResult(it.id, it.tool.name) },
         )
-        keep.beside(session, call, asked, on)
+        besides.start(session, call, asked, on)
         return RoundResult.Outcome(made.outcome.copy(usage = turn.usage(made.outcome.usage)))
     }
 
@@ -160,11 +162,12 @@ internal class AgentRounds(
     }
 
     /** A round after an answered call failed: it is not carried on from its partial output, which a continuation would
-     *  put after the turn's first request and not after the call. Its usage still counts. */
-    private fun unresumable(posted: RoundResult): RoundResult {
+     *  put after the turn's first request and not after the call. Its usage still counts, and so does the output of
+     *  the rounds before it. */
+    private fun unresumable(turn: SoFar, posted: RoundResult): RoundResult {
         val failure = (posted as? RoundResult.Outcome)?.outcome as? TurnOutcome.Failure ?: return posted
-        val partial = failure.partial ?: return posted
-        return RoundResult.Outcome(failure.copy(partial = null, salvagedUsage = failure.salvagedUsage + partial.usage))
+        val last = failure.salvagedUsage + (failure.partial?.usage ?: noRequestUsage)
+        return RoundResult.Outcome(failure.copy(partial = null, salvagedUsage = turn.written() + last))
     }
 
     /** The turn so far: the blocks the client was shown, the messages the provider produced before the last, and the
@@ -180,6 +183,9 @@ internal class AgentRounds(
             client += shown
             output += usage.outputTokens
         }
+
+        /** The output of the rounds so far, as usage of no request of its own. */
+        fun written(): Usage = noRequestUsage.copy(outputTokens = output, reported = setOf(UsageField.OUTPUT))
 
         /** The last request's input and cache counts, with the output of every round. */
         fun usage(last: Usage): Usage = last.copy(outputTokens = output)

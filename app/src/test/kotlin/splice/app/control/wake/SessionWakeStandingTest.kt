@@ -168,10 +168,13 @@ class SessionWakeStandingTest {
         val rig = rig()
         rig.stopped("a", resetMs = MINUTE)
         rig.seatd.answer = WakeAnswer.Refused("the seat takes no messages")
-        rig.inboxes.answers["a"] = NoteOutcome.Submitted
         val wake = rig.wake(backgroundScope)
         wake.start()
         pass(10 * MINUTE)
+        assertEquals(emptyList<String>(), rig.inboxes.sent.map { it.first }, "its inbox turns it down too")
+
+        rig.inboxes.answers["a"] = NoteOutcome.Submitted
+        pass(3 * MINUTE)
         assertEquals(listOf("a"), rig.inboxes.sent.map { it.first })
         assertEquals(listOf("sending", "woken"), rig.actions())
         wake.stop()

@@ -24,11 +24,13 @@ import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 // why: a turn emits many events; re-read Claude Code's registrations for a session at most this often.
 private const val SESSION_TTL_MS = 5_000L
 
-// why: keep the session cache bounded under many short sessions.
+// why: keep the session cache bounded under many short sessions; a session forgotten early is only read again.
 private const val SESSION_CACHE = 1_024
 
 // why: a project no session has used for this long stops serving, as an idle hosted MCP server does.
@@ -68,6 +70,7 @@ public class ModProjects(
 
     @Volatile private var trust: Trust? = null
     private val remembered = ConcurrentHashMap<Path, Set<String>>()
+    private val saving = ReentrantLock()
     private val assignments = mutableMapOf<Pair<Path, String>, String>()
 
     init {
@@ -173,7 +176,7 @@ public class ModProjects(
         if (session.isNullOrBlank()) return null
         val now = clock()
         val seen = sessions[session]?.takeIf { now - it.at < SESSION_TTL_MS } ?: Seen(resolve(session), now).also {
-            if (sessions.size >= SESSION_CACHE) sessions.entries.removeIf { now - it.value.at >= SESSION_TTL_MS }
+            if (sessions.size >= SESSION_CACHE) sessions.clear()
             sessions[session] = it
         }
         val raw = seen.root ?: return null
@@ -272,7 +275,8 @@ public class ModProjects(
         return target != raw || prior != null || normalized.migrated
     }
 
-    private fun saveRemembered() {
+    /** One save at a time, so the file ends as the newest names and not as an older copy written last. */
+    private fun saveRemembered(): Unit = saving.withLock {
         val body = buildJsonObject {
             remembered.entries.sortedBy { it.key.toString() }.forEach { (root, names) ->
                 put(root.toString(), JsonArray(names.sorted().map(::JsonPrimitive)))

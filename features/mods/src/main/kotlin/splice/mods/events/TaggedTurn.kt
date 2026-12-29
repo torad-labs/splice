@@ -30,8 +30,9 @@ internal class TaggedTurn(
         ordinary.requestSent(facts)
         if (grant.tags == null) return
         val model = facts.model.takeIf(grant.models::contains) ?: "other"
-        round = Round(UUID.randomUUID().toString(), facts.round, model)
-        emit("request", facts.atEpochMs, round ?: return) {}
+        val sent = Round(UUID.randomUUID().toString(), facts.round, model)
+        round = sent
+        emit("request", facts.atEpochMs, sent) {}
     }
 
     override fun attempted(attempt: Long, transport: String, atEpochMs: Long) {

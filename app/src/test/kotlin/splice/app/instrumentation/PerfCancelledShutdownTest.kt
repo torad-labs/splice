@@ -10,16 +10,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
-import splice.core.util.LogSink
-import splice.storage.config.ConfigService
-import splice.storage.config.StatePaths
 import splice.storage.io.PerfWorkBudget
-import splice.usage.alerts.AlertStore
 import splice.usage.observability.PerfTelemetry
 import splice.usage.perf.query.PerfQuery
-import splice.usage.sources.PerfSourceFiles
 import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -36,7 +30,7 @@ class PerfCancelledShutdownTest {
     @Test
     fun `cancelled caller closes telemetry owners and allows the next store owner`(@TempDir directory: Path) = runTest {
         val budget = WorkBudgetMark()
-        val first = telemetry(directory)
+        val first = TestPerfTelemetry.over(directory)
         first.start()
         val until = System.currentTimeMillis()
         val room = PerfWorkBudget.snapshot()
@@ -68,7 +62,7 @@ class PerfCancelledShutdownTest {
         assertEquals("1", schema)
         assertTrue(givenBack > 0, "the caller still owned its returned reply until it released it")
         budget.assertGivenBack()
-        val replacement = telemetry(directory)
+        val replacement = TestPerfTelemetry.over(directory)
         try {
             replacement.start()
         } finally {
@@ -92,15 +86,4 @@ class PerfCancelledShutdownTest {
 
     private fun busy(reply: JsonObject): Boolean =
         (reply["error"] as? JsonObject)?.let { JsonScalars.str(it, "code") } == "memory_busy"
-
-    private fun telemetry(directory: Path): PerfTelemetry {
-        val paths = StatePaths(baseOverride = directory)
-        return PerfTelemetry(
-            ConfigService(paths, envReader = EnvReader { null }),
-            setOf("one"),
-            PerfSourceFiles(paths),
-            AlertStore(directory.resolve("alerts.json")),
-            LogSink {},
-        )
-    }
 }

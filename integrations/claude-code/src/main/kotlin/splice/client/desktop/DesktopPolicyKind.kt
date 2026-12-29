@@ -78,7 +78,7 @@ public sealed class DesktopPolicyKind(public val wire: String) {
      *  configuration is no place for a credential. */
     public data object Marketplaces : DesktopPolicyKind("marketplaces") {
         private val addresses: Map<String, Regex> = mapOf(
-            "github" to Regex("""^[\w.-]+/[\w.-]+$"""),
+            GITHUB_SOURCE to Regex("""^[\w.-]+/[\w.-]+$"""),
             "url" to Regex("""^https?://\S+$"""),
             "git" to Regex("""^(https?://|ssh://|git@)\S+$"""),
         )
@@ -111,10 +111,12 @@ public sealed class DesktopPolicyKind(public val wire: String) {
             }
         }
 
-        /** Why [address] is no address of a [kind] marketplace, or null when it is one. */
+        /** Why [address] is no address of a [kind] marketplace, or null when it is one. The address is not
+         *  repeated: one that is refused may hold a credential. */
         private fun addressRefusal(kind: String?, address: String?): String? = when {
-            address == null || addresses[kind]?.matches(address) != true -> "not a $kind address: ${address.orEmpty()}"
+            address == null -> "a $kind marketplace needs its address"
             credentialed(address) -> "a marketplace address can't carry a credential"
+            addresses[kind]?.matches(address) != true -> "the address is not that of a $kind marketplace"
             else -> null
         }
     }

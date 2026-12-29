@@ -101,7 +101,9 @@ class KimiPassthroughArmTest {
             val headers = wired.provider.extraHeaders(credentials)
             assertEquals(key, headers["User-Agent"])
             assertEquals("splice", headers["X-Msh-Platform"])
-            for (account in wired.accounts.filter { it.credential.present }) {
+            val readable = wired.accounts.filter { it.credential.present }
+            assertEquals(listOf("home", "work"), readable.map(WiredAccount::label), "only the primary has no login")
+            for (account in readable) {
                 val extraHeaders = requireNotNull(account.extraHeaders)
                 assertEquals(headers, extraHeaders(requireNotNull(account.auth.credentials())))
             }

@@ -7,34 +7,20 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ReasoningSettings
+import splice.head.AsksTwice
 import splice.head.TestResponsesProvider
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
 import splice.head.usage.UsageStore
-import splice.upstream.BuiltTurn
-import splice.upstream.Provider
-import splice.upstream.RoundInterceptor
 import java.nio.file.Path
 
 private const val BAD_REQUEST = 400
 
 /** What each scripted whole answer bills in output. */
 private const val ROUND_OUTPUT_TOKENS = 5L
-
-/** [base], asking it a second time in the same turn, as code mode does once a script it ran is answered. */
-private class TwoRounds(private val base: Provider) : Provider by base {
-    override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn =
-        base.buildTurn(body, compact, sessionId).copy(
-            roundInterceptor = RoundInterceptor { bodyJson, _, postRound ->
-                val _ = postRound(bodyJson)
-                postRound(bodyJson)
-            },
-        )
-}
 
 class BilledRoundThenRefusalTest {
     @Test
@@ -51,7 +37,7 @@ class BilledRoundThenRefusalTest {
             )
             val reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed")
             val head = custom("refused-second") { tuning, log ->
-                TwoRounds(TestResponsesProvider(tuning, reasoning, log = log))
+                AsksTwice(TestResponsesProvider(tuning, reasoning, log = log))
             }
 
             val answer = head.client.send(ClientRequest())

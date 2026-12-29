@@ -23,6 +23,9 @@ const ROOT_KIND: Readonly<Record<string, string>> = {
  *  Every `scan` passes this; `ast-grep test` has no such flag. */
 export const SCAN_THREADS: readonly string[] = ["--threads", "4"];
 
+/** A scan of the few files a commit stages: one thread reads them as fast. */
+export const STAGED_SCAN_THREADS: readonly string[] = ["--threads", "1"];
+
 /** npm puts node_modules/.bin first on PATH; `npm run gate:rules` therefore prefers the pinned CLI. */
 export function astGrepBin(repoRoot: string): string {
   const local = join(repoRoot, "node_modules", ".bin", "ast-grep");

@@ -143,9 +143,8 @@ class ClaudeUsageProbeTest {
     @Test
     fun `the GET carries the account's own bearer, the oauth beta header and the client's User-Agent`() = runTest {
         val sent = mutableListOf<Map<String, String>>()
-        val probe = probe(sent, userAgent = "claude-cli/2.1.289 (external, cli)")
 
-        probe.probe()
+        withProbe(sent, userAgent = "claude-cli/2.1.289 (external, cli)") { it.probe() }
 
         val headers = sent.single()
         assertEquals("Bearer added-account-token", headers["Authorization"])
@@ -157,7 +156,7 @@ class ClaudeUsageProbeTest {
     fun `a head that has seen no client sends no User-Agent of its own`() = runTest {
         val sent = mutableListOf<Map<String, String>>()
 
-        probe(sent, userAgent = null).probe()
+        withProbe(sent, userAgent = null) { it.probe() }
 
         assertTrue(sent.single()["User-Agent"].isNullOrEmpty(), "splice names no client it has not seen")
     }
@@ -171,15 +170,18 @@ class ClaudeUsageProbeTest {
             HttpStatusCode.InternalServerError,
         )
         for (status in statuses) {
-            val probe = probe(mutableListOf(), status = status, body = full)
-            val refused = Cancellables.runCatchingCancellable { probe.probe() }.exceptionOrNull()
+            val refused = Cancellables.runCatchingCancellable {
+                withProbe(status = status, body = full) { it.probe() }
+            }.exceptionOrNull()
             assertTrue(refused is QuotaEndpointRefused, "a refusal is not a usage observation")
             assertEquals(status.value, (refused as QuotaEndpointRefused).status)
         }
         // Oct 10, 2026: a 200 naming an error is a failure, so the last reading stays; only a clean answer with no
         // usage clears it.
-        val errorOnly = probe(mutableListOf(), body = """{"error":{"utilization":100,"type":"rate_limit_error"}}""")
-        val failed = Cancellables.runCatchingCancellable { errorOnly.probe() }.exceptionOrNull()
+        val errorOnly = """{"error":{"utilization":100,"type":"rate_limit_error"}}"""
+        val failed = Cancellables.runCatchingCancellable {
+            withProbe(body = errorOnly) { it.probe() }
+        }.exceptionOrNull()
         assertTrue(failed is UsageAnswerError, "an error-only 200 body is a failure, never windows: $failed")
     }
 
@@ -190,31 +192,32 @@ class ClaudeUsageProbeTest {
         val sent = mutableListOf<Map<String, String>>()
 
         val failed = Cancellables.runCatchingCancellable {
-            probe(sent, credentials = Credentials.ClientForwarded).probe()
+            withProbe(sent, credentials = Credentials.ClientForwarded) { it.probe() }
         }.exceptionOrNull()
 
         assertEquals(QuotaReadReason.UNSUPPORTED, (failed as QuotaUnreadable).reason)
         assertTrue(sent.isEmpty(), "splice holds no credential for the caller, so it sends no request at all")
     }
 
-    private fun probe(
-        sent: MutableList<Map<String, String>>,
+    /** Runs [read] against an endpoint that answers [status] and [body], each request's headers added to [sent]. */
+    private suspend fun withProbe(
+        sent: MutableList<Map<String, String>> = mutableListOf(),
         userAgent: String? = null,
         status: HttpStatusCode = HttpStatusCode.OK,
         credentials: Credentials? = Credentials.Bearer("added-account-token"),
         body: String = MAX_PLAN_BODY,
-    ): QuotaProbe {
+        read: suspend (QuotaProbe) -> Unit,
+    ) {
         val engine = MockEngine { request ->
             sent += request.headers.entries().associate { it.key to it.value.joinToString(", ") }
             assertEquals(USAGE_URL, request.url.toString())
             respond(body, status, headersOf("Content-Type", "application/json"))
         }
-        return ClaudeUsageProbe(
-            client = HttpClient(engine),
-            auth = StubAuth(credentials),
-            userAgent = ClientUserAgent { userAgent },
-            clock = WallClock { NOW_MS },
-        )
+        engine.use {
+            HttpClient(engine).use { client ->
+                read(ClaudeUsageProbe(client, StubAuth(credentials), { userAgent }, WallClock { NOW_MS }))
+            }
+        }
     }
 
     private class StubAuth(private val credentials: Credentials?) : AuthProvider {

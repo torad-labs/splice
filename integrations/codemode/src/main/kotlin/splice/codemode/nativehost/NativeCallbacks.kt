@@ -46,26 +46,29 @@ internal class NativeCallbacks(
     }
 
     suspend fun submit(results: List<CodeModeResult>): List<Job> = submitting.withLock {
-        check(!closed.get() || results.isEmpty()) { "Native cell is closed" }
+        check(!closed.get()) { "Native cell is closed" }
         require(results.map { it.id }.distinct().size == results.size) { "Duplicate native callback results" }
         require(results.all { pending.containsKey(it.id) }) { "Result does not belong to a pending native callback" }
         results.mapNotNull { result ->
-            withInvocationContext(result.id) {
-                val id = pending.getValue(result.id).id
-                val completion = connection.send(NativeRequests.delegate(id, result))
-                connection.events.answered(id.toString())
-                pending.remove(result.id)
-                completion
-            }
+            // A cancel or a close can withdraw this call while an earlier answer is sent. Nothing waits for it then.
+            pending[result.id]?.let { call -> within(call.trace) { answer(call, result) } }
         }
+    }
+
+    private suspend fun answer(call: NativeCallbackPending, result: CodeModeResult): Job? {
+        val completion = connection.send(NativeRequests.delegate(call.id, result))
+        connection.events.answered(call.id.toString())
+        pending.remove(result.id)
+        return completion
     }
 
     fun hasPending(): Boolean = pending.isNotEmpty()
 
-    suspend fun <T> withInvocationContext(id: String, action: CodeModeInvocationAction<T>): T {
-        val trace = pending[id]?.trace
-        return if (trace == null) action.run() else trace.invocationContext.within(action)
-    }
+    suspend fun <T> withInvocationContext(id: String, action: CodeModeInvocationAction<T>): T =
+        within(pending[id]?.trace, action)
+
+    private suspend fun <T> within(trace: NativeTraceSpan?, action: CodeModeInvocationAction<T>): T =
+        if (trace == null) action.run() else trace.invocationContext.within(action)
 
     fun isPending(call: CodeModeCall): Boolean = pending.containsKey(call.id)
 

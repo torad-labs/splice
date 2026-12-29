@@ -129,9 +129,11 @@ class DesktopPeerInboxTest {
     fun `rejects wrong peer token with a denied receipt and never forwards to agy`() {
         val env = sessionLayout("deny")
         val sender = bindSender(env, 999002L, null)
+        val prompted = Files.createFile(tmp.resolve("prompted"))
         try {
             val receipt = CompletableDeferred<InboundFrame.Receipt>()
-            val seen = runSession(SessionSpec("$opened\nread l", env)) { scope ->
+            val script = "$opened\nread l; printf '%s' \"\$l\" > '$prompted'"
+            val seen = runSession(SessionSpec(script, env)) { scope ->
                 send(INIT_REQUEST)
                 next { it.str("type") == "control_response" }
                 val pid = ProcessHandle.current().pid()
@@ -153,7 +155,8 @@ class DesktopPeerInboxTest {
             val denied = runBlocking { withTimeout(5_000L) { receipt.await() } }
             assertEquals(DeliveryStatus.DENIED, denied.status)
             assertEquals("msg-bad-1", denied.origMsgId)
-            assertTrue(seen.none { it.str("type") == "user" }, "denied message must not be replayed")
+            assertTrue(seen.none { it.str("type") == "user" }, "denied message must not be replayed: $seen")
+            assertFalse("session/prompt" in Files.readString(prompted), "agy must not be given a denied message")
         } finally {
             sender.close()
         }
@@ -480,6 +483,7 @@ class DesktopPeerInboxTest {
                 assertEquals(0, run.await())
             }
         }
+        driver.takeRest()
         return driver.seen
     }
 
@@ -528,6 +532,11 @@ class DesktopPeerInboxTest {
                 seen += line
                 if (wanted(line)) return seen
             }
+        }
+
+        /** Adds what the session wrote after the last line a test waited for, once it has ended. */
+        fun takeRest() {
+            seen += generateSequence { received.tryReceive().getOrNull() }
         }
 
         fun close() = toSession.close()

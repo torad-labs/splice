@@ -89,15 +89,9 @@ internal class EconomicsReprice(
     private fun needs(bucket: EconomicsBucket): Boolean =
         bucket.unpricedTurns > 0L || bucket.cost.planTurns == null && bucket.costUsd != null
 
+    /** What a settled answer is an answer to: the turns its rows were matched with, and that the hour asked for one. */
     private fun recorded(bucket: EconomicsBucket): List<Long> =
-        listOf(
-            bucket.turns,
-            bucket.localSteps,
-            bucket.inTokens,
-            bucket.cachedTokens,
-            bucket.outTokens,
-            bucket.unpricedTurns,
-        )
+        rows.signature(bucket) + bucket.unpricedTurns + if (needs(bucket)) 1L else 0L
 
     /** The rows' cost for each of [wanted] they can answer for, null where an hour's rows are not its turns. */
     private fun answer(wanted: List<EconomicsBucket>): Map<Long, BucketCost?> {

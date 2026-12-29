@@ -26,7 +26,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
@@ -71,6 +70,9 @@ private class DoorModeProvider {
         pool.shutdownNow()
     }
 }
+
+/** The page the visual mode's jar carries for its drawings. */
+private const val REPLY_PAGE = "splice-modes/visual/resources/reply.html"
 
 class McpModeDoorLaunchTest {
     private val client = HttpClient(CIO)
@@ -257,7 +259,8 @@ class McpModeDoorLaunchTest {
             )
             val page = read.getValue("contents").jsonArray.single().jsonObject
             assertEquals("text/html;profile=mcp-app", page.getValue("mimeType").jsonPrimitive.content)
-            assertTrue(page.getValue("text").jsonPrimitive.content.contains("<"), "the page's html")
+            val shipped = checkNotNull(javaClass.classLoader.getResource(REPLY_PAGE)) { "no $REPLY_PAGE" }.readText()
+            assertEquals(shipped, page.getValue("text").jsonPrimitive.content, "the page the mode ships")
         }
     }
 
@@ -276,6 +279,15 @@ class McpModeDoorLaunchTest {
     /** A daemon over a splice.toml with one provider, no heads and [modes], carrying the modes its jar carries. */
     private fun daemon(tmp: Path, modes: String, check: suspend Running.() -> Unit) {
         val provider = DoorModeProvider()
+        try {
+            daemonOver(provider, tmp, modes, check)
+        } finally {
+            provider.stop()
+            client.close()
+        }
+    }
+
+    private fun daemonOver(provider: DoorModeProvider, tmp: Path, modes: String, check: suspend Running.() -> Unit) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val fixture = mapOf("XDG_CONFIG_HOME" to tmp.resolve("config").toString())
         val config = tmp.resolve("splice.toml").also { Files.writeString(it, toml(tmp, provider.baseUrl, modes)) }
@@ -305,8 +317,6 @@ class McpModeDoorLaunchTest {
                 }
             }
         }
-        provider.stop()
-        client.close()
     }
 
     /** The servers the file of the daemon's own servers in [argv] names at the daemon's MCP address, by name. */

@@ -33,14 +33,15 @@ public class CapturedSentReader internal constructor(
     }
 }
 
-/** Reads [dir]'s trace synchronously, off the transcript route's own read; null wherever the trace holds nothing. */
+/** Reads [dir]'s trace synchronously, off the transcript route's own read; null wherever the trace holds nothing.
+ *  A session is named by its whole id: one whose id only starts with it is another session's conversation. */
 public class TraceSessionSent(private val dir: TraceDirPort) {
     private val rows = TraceRows()
 
     /** A repeatable, read-scoped literal source for paging, without materializing any complete packed body. */
     public fun open(head: String, session: String): CapturedSentReader? {
         val traceDir = dir() ?: return null
-        val ask = TraceAsk(1, session = session)
+        val ask = TraceAsk(1, session = session, exactSession = true)
         return newestKeys(traceDir, head, ask).firstNotNullOfOrNull { openOne(traceDir, it, ask) }
     }
 
@@ -70,7 +71,7 @@ public class TraceSessionSent(private val dir: TraceDirPort) {
     /** The client body of [session]'s newest captured turn under [head], or null when the trace keeps none. */
     public fun newest(head: String, session: String): CapturedSent? {
         val traceDir = dir() ?: return null
-        val ask = TraceAsk(1, session = session)
+        val ask = TraceAsk(1, session = session, exactSession = true)
         return Cancellables.runCatchingBestEffort {
             newestKeys(traceDir, head, ask).firstNotNullOfOrNull { key ->
                 val turn = rows.turns(traceDir, key, ask).lastOrNull() ?: return@firstNotNullOfOrNull null

@@ -20,10 +20,6 @@
 # `Thread.sleep`, `Thread.currentThread()`, `Thread.setDefaultUncaughtExceptionHandler` and
 # `Thread.UncaughtExceptionHandler { }` are untouched — this wall is about CONSTRUCTING a thread,
 # not about naming the type. Main.kt's boot-failure net uses two of those and stays green.
-#
-# PROMOTED 2026-08-16 (HD-18) from the dormant .rules/kotlin/ast-grep pack, which sgconfig.yml
-# references from nowhere and so had never run. Red-proven against a synthetic violation before the
-# census was trusted: 4 hits in gateway/*/src/main, all four converted in the same commit.
 id: kt-no-raw-thread
 language: kotlin
 severity: error

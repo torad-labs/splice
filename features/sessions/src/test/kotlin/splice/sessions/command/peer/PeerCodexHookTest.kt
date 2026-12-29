@@ -43,12 +43,7 @@ class PeerCodexHookTest {
     fun `stdin payloads name the thread and cwd and write nothing`(@TempDir dir: Path) {
         val hits = mutableListOf<Hit>()
         withDaemon(dir, handler = { exchange ->
-            hits += Hit(
-                exchange.requestMethod,
-                exchange.requestURI.path,
-                exchange.requestURI.query,
-                exchange.requestBody.readBytes().decodeToString(),
-            )
+            hits += exchange.hit()
             if (exchange.requestMethod == "DELETE") "{}".encodeToByteArray() else ATTACHED.encodeToByteArray()
         }) { env ->
             val prompt = hook(USER_PROMPT, extra = promptFields, prompt = "line\nwith \"quotes\"")
@@ -108,7 +103,7 @@ class PeerCodexHookTest {
 
     @Test
     fun `a missing id is a no-op and never usage`(@TempDir dir: Path) {
-        val env = daemonEnv(dir, closedPort())
+        val env = peerEnvOf(dir, closedPort())
         val absent = run(verb(ATTACH), hook(USER_PROMPT, session = null), env)
         val empty = run(verb(DETACH), "", env)
         val garbage = run(verb(ATTACH), "not json", env)
@@ -126,12 +121,7 @@ class PeerCodexHookTest {
     fun `camelCase hook payloads with hookEventName and conversationId are parsed identically`(@TempDir dir: Path) {
         val hits = mutableListOf<Hit>()
         withDaemon(dir, handler = { exchange ->
-            hits += Hit(
-                exchange.requestMethod,
-                exchange.requestURI.path,
-                exchange.requestURI.query,
-                exchange.requestBody.readBytes().decodeToString(),
-            )
+            hits += exchange.hit()
             if (exchange.requestMethod == "DELETE") "{}".encodeToByteArray() else ATTACHED.encodeToByteArray()
         }) { env ->
             val camelStart = buildJsonObject {
@@ -155,7 +145,7 @@ class PeerCodexHookTest {
 
     @Test
     fun `a hook whose daemon is down does not exit 2`(@TempDir dir: Path) {
-        val env = daemonEnv(dir, closedPort())
+        val env = peerEnvOf(dir, closedPort())
         val attach = run(verb(ATTACH), hook(USER_PROMPT), env)
         val detach = run(verb(DETACH), hook(SESSION_END), env)
         assertEquals(VerbExit.UNREACHABLE, attach.code)
@@ -180,7 +170,7 @@ class PeerCodexHookTest {
             assertEquals("", detach.out)
             assertTrue(attach.err.contains(HttpStatus.NOT_FOUND.toString()), attach.err)
         }
-        val flags = run(verb(ATTACH, "--nope"), hook(USER_PROMPT), daemonEnv(dir, closedPort()))
+        val flags = run(verb(ATTACH, "--nope"), hook(USER_PROMPT), peerEnvOf(dir, closedPort()))
         assertEquals(VerbExit.REFUSED, flags.code)
         assertEquals("", flags.out)
         assertFalse(flags.err.contains(USAGE), flags.err)
@@ -235,12 +225,7 @@ class PeerCodexHookTest {
     fun `an argument and --cwd win over the payload and stdout stays empty`(@TempDir dir: Path) {
         val hits = mutableListOf<Hit>()
         withDaemon(dir, handler = { exchange ->
-            hits += Hit(
-                exchange.requestMethod,
-                exchange.requestURI.path,
-                exchange.requestURI.query,
-                exchange.requestBody.readBytes().decodeToString(),
-            )
+            hits += exchange.hit()
             "{}".encodeToByteArray()
         }) { env ->
             val args = verb(ATTACH, OTHER_THREAD, "--cwd", FLAG_CWD, "--peer-name", "research")
@@ -253,7 +238,7 @@ class PeerCodexHookTest {
     }
 }
 
-private fun assertQuiet(ran: Ran) {
+private fun assertQuiet(ran: PeerRun) {
     assertEquals(VerbExit.DONE, ran.code, ran.err)
     assertEquals("", ran.out)
     assertEquals("", ran.err)
@@ -274,20 +259,11 @@ private fun hook(
     if (prompt != null) put("prompt", prompt)
 }.toString()
 
-private fun run(args: List<String>, stdin: String, env: Map<String, String>): Ran {
-    val out = StringBuilder()
-    val err = StringBuilder()
-    val code = runBlocking {
-        PeerCommand(
-            out = TerminalOutput { out.appendLine(it) },
-            err = TerminalOutput { err.appendLine(it) },
-            env = EnvReader { env[it] },
-            stdin = PeerStdin { stdin },
-            terminal = StreamTerminal { false },
-        ).run(args)
-    }
-    return Ran(code, out.toString(), err.toString())
-}
+private fun run(args: List<String>, stdin: String, env: Map<String, String>): PeerRun =
+    runPeer(args, env, stdin = stdin, terminal = false)
+
+private fun HttpExchange.hit(): Hit =
+    Hit(requestMethod, requestURI.path, requestURI.query, requestBody.readBytes().decodeToString())
 
 private fun withDaemon(
     dir: Path,
@@ -303,7 +279,7 @@ private fun withDaemon(
     }
     server.start()
     try {
-        block(daemonEnv(dir, server.address.port))
+        block(peerEnvOf(dir, server.address.port))
     } finally {
         server.stop(0)
     }
@@ -317,20 +293,6 @@ private fun field(body: String, key: String): String? =
 private fun absolute(path: String): String = Path.of(path).toAbsolutePath().normalize().toString()
 
 private fun closedPort(): Int = TestPorts.reserve()
-
-private fun daemonEnv(dir: Path, port: Int): Map<String, String> {
-    val state = Files.createDirectories(dir.resolve("state"))
-    Files.writeString(state.resolve("mgmt-key"), "test-mgmt-key")
-    val config = dir.resolve("splice.toml")
-    Files.writeString(config, "[daemon]\nstate_dir = \"${state.toAbsolutePath()}\"\n")
-    return mapOf(
-        "SPLICE_CONFIG" to config.toAbsolutePath().toString(),
-        "SPLICE_CONTROL_PORT" to port.toString(),
-        "SPLICE_STATE_DIR" to state.toAbsolutePath().toString(),
-    )
-}
-
-private data class Ran(val code: Int, val out: String, val err: String)
 
 private data class Hit(val method: String, val path: String, val query: String?, val body: String)
 

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { capturedCommand } from "../current-command";
 import { sha256 } from "../qualification";
 import { nativeReviewCompletion } from "./review-native-events";
-import type { CliRun, CliScenario } from "./types";
+import type { CliRun, CliScenario, ObjectValue } from "./types";
 
 export const reviewProbeFile = "fixture.txt";
 export const reviewExecutionMarker = "REVIEW_INHERITED_CODEMODE_PROVIDER";
@@ -76,7 +76,13 @@ export async function assertReviewProviderRun(run: CliRun): Promise<void> {
   assert.ok(run.hostProcesses.length > 0 && run.hostProcesses.every(host => host.sha256 === run.reference.host.sha256));
   const outputs = run.observations.flatMap(observation => observation.input).filter(item =>
     item.type === "custom_tool_call_output" && item.call_id === `probe-${run.scenario.id}-0`);
-  assert.ok(outputs.some(output => JSON.stringify(output.output).includes(reviewExecutionMarker)), "Actual review child did not execute its inherited provider");
+  assert.ok(outputs.length, "Actual review child has no result of its inherited provider");
+  for (const { output } of outputs) {
+    assert.ok(Array.isArray(output) && output.length === 2, "Actual review child did not execute its inherited provider");
+    const [header, text] = output as ObjectValue[];
+    assert.match(String(header!.text), /^Script completed\nWall time [0-9]+\.[0-9] seconds\nOutput:\n$/, "Actual review child did not complete its inherited provider's script");
+    assert.deepEqual(text, { type: "input_text", text: reviewExecutionMarker }, "Actual review child did not execute its inherited provider");
+  }
   const workspace = JSON.parse(await readFile(resolve(run.directory, "review-workspace.json"), "utf8"));
   assert.equal(workspace.schema, 1);
   assert.match(workspace.head, /^[a-f0-9]{40}$/);

@@ -21,7 +21,7 @@ class KimiCredentialRedactionTest {
     fun `the auth-store snapshot never prints its tokens`() {
         val rendered = KimiAuthStore.Snapshot(
             access = SECRET,
-            refresh = null,
+            refresh = SECRET,
             expiresAtS = 9L,
             expiresInS = 8L,
         ).toString()

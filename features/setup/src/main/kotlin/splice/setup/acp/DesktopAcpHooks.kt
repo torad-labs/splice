@@ -25,18 +25,24 @@ import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.LocalDaemon
+import splice.oauth.BrowserOpener
+import splice.oauth.SystemBrowserOpener
 import splice.provider.antigravity.hooks.AcpLoginOpener
 import splice.provider.antigravity.hooks.AcpSessionHooks
 import splice.provider.antigravity.hooks.AcpSessionStart
 import splice.setup.status.ConsoleCommand
+import splice.setup.status.ConsoleOpened
 import splice.topology.TopologyStatePaths
 import java.util.UUID
 
-/** Builds [AcpSessionHooks] for a live `splice desktop acp` process under [env]. */
+/** Builds [AcpSessionHooks] for a live `splice desktop acp` process under [env]. [provider] is the splice provider the
+ *  harness runs on, whose Teams rules bind first; null for a harness that runs on none, bound by the door's rules. */
 internal class DesktopAcpHooks(
     private val env: EnvReader,
     private val scope: CoroutineScope,
     private val log: LogSink,
+    private val provider: String?,
+    private val browser: BrowserOpener = SystemBrowserOpener { log("[acp-login] $it\n") },
 ) {
     private val local = LocalDaemon(env) { log("$it\n") }
 
@@ -55,23 +61,19 @@ internal class DesktopAcpHooks(
     /** Opens Console Accounts against an already-running daemon without ever printing to stdout or cold-starting. */
     private fun openConsoleAccounts(): String {
         val lines = mutableListOf<String>()
-        val stderrOut = TerminalOutput { log("[acp-login] $it\n") }
-        val ok = Cancellables.runCatchingBestEffort {
+        val opened = Cancellables.runCatchingBestEffort {
             val port = local.controlPort()
             val stateDir = TopologyStatePaths(env).current().stateDir
-            ConsoleCommand(
-                out = TerminalOutput { lines += it },
-                browserOut = stderrOut,
-            ).openOn(port, local.mgmtKey(), stateDir, openBrowser = true)
+            ConsoleCommand(browser, TerminalOutput { lines += it })
+                .openOn(port, local.mgmtKey(), stateDir, openBrowser = true)
         }.onFailure { failure ->
             HandledFailures.record("desktop.acp.open_console", failure, log)
-        }.getOrDefault(false)
-        val joined = lines.joinToString(" ").trim()
-        return if (ok && ACP_CONSOLE_OPENED in joined) {
-            "Opened Splice Console's Accounts page in your browser, signed in. " +
+        }.getOrDefault(ConsoleOpened.NOTHING)
+        return if (opened == ConsoleOpened.BROWSER) {
+            "Opened Splice Console's Accounts page in your browser. " +
                 "Sign in or manage accounts there; nothing was sent to the model."
         } else {
-            val detail = joined.ifBlank { "could not reach the splice daemon or open a browser" }
+            val detail = lines.joinToString(" ").ifBlank { "could not reach the splice daemon or open a browser" }
             "Splice Console's Accounts page did not open ($detail). " +
                 "Run `splice console` in a terminal to open it; nothing was sent to the model."
         }
@@ -83,7 +85,7 @@ internal class DesktopAcpHooks(
                 put("session_id", sessionId)
                 put("cwd", cwd)
                 put("source", STARTUP_SOURCE)
-                put("provider", ACP_PROVIDER_KEY)
+                if (provider != null) put("provider", provider)
             },
         )
         postAsync("/hooks/resume/$DOOR_HOOK_KEY", body, owner)
@@ -127,9 +129,6 @@ internal class DesktopAcpHooks(
         }
     }
 }
-
-private const val ACP_CONSOLE_OPENED = "opened the console"
-private const val ACP_PROVIDER_KEY = "antigravity"
 
 // why: best-effort loopback hook POST bounded at 1s so a busy daemon never stalls an ACP background job.
 private const val ACP_HOOK_TIMEOUT_MS = 1_000

@@ -39,6 +39,7 @@ import splice.provider.muse.MuseOAuthEndpoints
 import splice.upstream.credentials.CredentialLock
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** [output] carries the login-end mint's operator lines (LAYOUT-01: an integration never prints). */
@@ -54,6 +55,9 @@ public class LoginMuse(
     private val loginReservations = OAuthLoginReservation(accountFiles)
     private val authJson = AuthJsonFromResponse { body -> museAuthJson(body) }
     private val mintPersistence = MuseMintPersistence()
+
+    /** What a sign-in keeps of Meta's token answer, in the order the file holds it. */
+    private val keptFields = listOf("access_token", "token_type", "schema", "schema_version")
 
     public fun spec(head: String, authPath: Path, label: String? = null): DeviceLoginSpec =
         loginReservations.withReservedAccount(
@@ -97,30 +101,20 @@ public class LoginMuse(
     }
 
     private fun museAuthJson(responseBody: String): AuthJsonResult {
-        val token = oauth.parseMuseAccessToken(responseBody)
+        val answer = oauth.parseMuseTokenResponse(responseBody)
             ?: return AuthJsonResult.Refused("token endpoint returned no access token; NOT signed in, nothing written")
-        // Optional extra fields only: the access token itself was already read above.
-        val obj = try {
-            json.parseToJsonElement(responseBody) as? JsonObject
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("oauth.muse.parse_token_response", failure)
-            null
-        }
         return AuthJsonResult.Credential(
             buildJsonObject {
-                put("access_token", JsonPrimitive(token))
-                keptString(obj, "token_type")?.let { put("token_type", JsonPrimitive(it)) }
-                keptString(obj, "schema")?.let { put("schema", JsonPrimitive(it)) }
-                keptString(obj, "schema_version")?.let { put("schema_version", JsonPrimitive(it)) }
+                keptFields.forEach { field ->
+                    JsonScalars.strIfString(answer[field]).takeIf(String::isNotBlank)
+                        ?.let { put(field, JsonPrimitive(it)) }
+                }
             },
             // The previous account's key goes with it: kept, it would serve, and bill, the old account whenever the
             // mint below grants none.
             drops = mintPersistence.mintedFields,
         )
     }
-
-    private fun keptString(obj: JsonObject?, field: String): String? =
-        obj?.let { JsonScalars.strIfString(it[field]) }?.takeIf(String::isNotBlank)
 
     private suspend fun mintAfterLogin(authPath: Path, account: OAuthLoginAccount?) {
         val target = writtenPath(authPath, account)
@@ -129,11 +123,7 @@ public class LoginMuse(
     }
 
     private suspend fun mintInto(target: Path) {
-        val current = readObject(target)
-        if (current == null) {
-            output.line("splice: muse key mint skipped: credential missing after login")
-            return
-        }
+        val current = readLogin(target) ?: return
         // The sign-in left no key on this file, so one here is a key a turn minted for it since, and is being sent.
         if (JsonScalars.strIfString(current["api_key"]).isNotBlank()) return
         val access = JsonScalars.strIfString(current["access_token"]).takeIf(String::isNotBlank)
@@ -185,17 +175,21 @@ public class LoginMuse(
         return accountFiles.poolDir(account.kind, authPath).resolve("$label.json")
     }
 
-    // An absent or unparsable account file is the normal pre-login state; every caller treats the null as 'no stored account'.
-    private fun readObject(path: Path): JsonObject? {
-        if (!Files.exists(path)) return null
-        return try {
-            json.parseToJsonElement(Files.readString(path)) as? JsonObject
-        } catch (failure: IOException) {
-            HandledFailures.record("oauth.muse.read_auth_file", failure)
-            null
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("oauth.muse.parse_auth_file", failure)
-            null
+    /** The login just written, or null once the terminal has been told why it cannot be used. The sign-in stands either
+     *  way, and what the file holds is never printed. */
+    private fun readLogin(path: Path): JsonObject? = try {
+        JsonScalars.objectOrNull(json, Files.readString(path)).also { login ->
+            if (login == null) output.line("splice: muse key mint skipped: the login file is not a JSON object")
         }
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("oauth.muse.missing_auth_file", failure)
+        output.line("splice: muse key mint skipped: credential missing after login")
+        null
+    } catch (failure: IOException) {
+        HandledFailures.record("oauth.muse.read_auth_file", failure)
+        output.line(
+            "splice: muse key mint skipped: the login file could not be read (${SafeFailureText.render(failure)})",
+        )
+        null
     }
 }

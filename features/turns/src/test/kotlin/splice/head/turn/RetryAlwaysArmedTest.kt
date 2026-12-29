@@ -10,23 +10,11 @@
 //   (d) a member of the EXPLICIT exclusion list below, each with its reason written down.
 // Anything in none of the four FAILS BY NAME.
 //
-// (d) RECONCILED WITH V4-62 — TWO LAWS THAT TURNED OUT TO GOVERN DIFFERENT LAYERS.
-// The operator's law (retry on any error, no matter what, with different levels of retry
-// and escalation plus backoff) is about what SPLICE does to the upstream, and V4-62 made it so: the
-// status gate is gone from RetryPolicy and a 400 now takes the same 200ms curve as a 503. This list
-// is about what the CLIENT can usefully do with the ENDING. Different questions.
-//
-// SO THE FOUR STAY, AND EVERY REASON BELOW NOW READS AS "SPLICE ALREADY TRIED". The old wording
-// called them "genuinely non-retryable", which V4-62 falsified; the exclusion was never a decision
-// not to retry, it is a statement about EXHAUSTED retries. A 400 that splice backed off on and is
-// STILL a 400 is the request's own body — handing it to the client to retry sends the identical
-// body one more time. A 401 splice already refreshed and retried means the credential is really
-// rejected; the client's retry carries the same one.
-//
-// V4-62 makes this list STRONGER, not weaker: the more turns succeed inside splice, the more of
-// them land in (a) above and never reach this list at all. A type may be added here only when a
-// retry has been RUN and is provably a no-op — which is also why Failure.deterministic is the sole
-// carve-out in the retry path itself, for verdicts splice computed with no upstream involved.
+// (d) IS ABOUT WHAT THE CLIENT CAN DO WITH THE ENDING, not about what splice sends the provider. How often splice asks
+// again is its retry engine's answer to each cause: an overload is waited out, a refused login is renewed once, and a
+// request the provider rejected as sent goes out only once (WsSizeRefusalHeadTest, ZeroEventKnownFailureSentOnceTest).
+// The list holds the endings that the client's own re-send cannot change, whether splice asked again or not. A type may
+// be added only when that re-send has been RUN and is provably a no-op.
 //
 // THIS TEST MUST NOT BE SATISFIABLE BY EDITING A COUNT. Every test that failed us before asserted
 // POLICY — how many upstream calls splice makes — and that is a number we control, so each change
@@ -81,18 +69,16 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 
-/** Excluded CLIENT-side after splice's own retries are EXHAUSTED — never "we did not retry". V4-62
- *  retries every upstream failure; each reason below is about the ending the client is handed once
- *  that has already happened. Anything not here must reach the client in a recoverable shape. */
+/** The endings a client's own re-send cannot change, each with its reason. Anything not here must reach the client in a
+ *  recoverable shape. */
 private val EXCLUDED: Map<ErrorType, String> = mapOf(
     ErrorType.INVALID_REQUEST to
-        "splice already backed off and re-sent it; still a 400 means the body itself, and the " +
-        "client's retry sends that same body again",
+        "the request itself was refused, and the client's retry sends that same body again",
     ErrorType.AUTHENTICATION to
-        "splice already refreshed the credential once (G1) and was rejected again; a client retry " +
-        "carries the same rejected credential, so the fix is re-auth, not repetition",
-    ErrorType.PERMISSION to "an entitlement verdict that survived the retry budget; it is not transient",
-    ErrorType.NOT_FOUND to "the model or route does not exist; the retry budget was spent proving it",
+        "the login was refused, after its one renewal where splice holds it; a client retry carries the same " +
+        "rejected credential, so the fix is re-auth, not repetition",
+    ErrorType.PERMISSION to "an entitlement verdict on this login; it is not transient",
+    ErrorType.NOT_FOUND to "the model or route does not exist, and sending again does not create it",
 )
 
 /** The scenario that drives each type, or null when nothing in the mock can produce it yet. A null
@@ -206,10 +192,14 @@ class RetryAlwaysArmedTest {
 
     /** The four dispositions, as a decision about what the CLIENT got — never about what we sent. */
     private fun classify(status: Int, body: String): String = when {
-        status == 200 && !body.contains("event: error") -> "SUCCEEDED (retry armed internally)"
+        status == 200 && finishedWhole(body) -> "SUCCEEDED (retry armed internally)"
         status in RETRYABLE_STATUSES -> "retryable HTTP status $status"
         else -> classifyBody(body)
     }
+
+    /** Whether the stream reached its end: a whole message_stop frame and no error. One that is empty or cut short
+     *  leaves the client with neither an answer nor an error to retry on. */
+    private fun finishedWhole(body: String): Boolean = COMPLETE_STOP.containsMatchIn(body) && "event: error" !in body
 
     /** The body half of [classify], once the status has ruled out the pre-stream outcomes. Written
      *  as one expression so the dispositions stay a single readable list, first match wins, and
@@ -256,6 +246,9 @@ class RetryAlwaysArmedTest {
         }
     }
 }
+
+/** The frame that ends a clean stream, with its data and the blank line that closes it. */
+private val COMPLETE_STOP = Regex("""event: message_stop\ndata: \{.*\}\n\n""")
 
 /** Statuses Claude Code retries on: 429, 408, and 5xx except 501. */
 private val RETRYABLE_STATUSES = setOf(408, 429, 500, 502, 503, 504, 529)

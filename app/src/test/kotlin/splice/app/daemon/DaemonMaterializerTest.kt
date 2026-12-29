@@ -2,6 +2,7 @@
 // can never reach the model through a capture hook that cannot run.
 package splice.app.daemon
 
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -12,6 +13,7 @@ import splice.client.login.HookExec
 import splice.client.login.TokenCaptureSpec
 import splice.client.resume.ResumeHookTarget
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 
 class DaemonMaterializerTest {
@@ -35,13 +37,25 @@ class DaemonMaterializerTest {
     @Test
     fun `a capture head fails closed when the wired exec reports noexec`(@TempDir tmp: Path) {
         val failing = HookExec { _, _ -> IOException("Cannot run program: error=13, Permission denied") }
-        val materializer = DaemonMaterializer.build(
-            tmp,
-            rewrite = null,
-            hookExec = failing,
-            resumeHook = ResumeHookTarget(3096) { tmp.resolve("turn-auth-header") },
-        )
 
-        assertThrows<IOException> { materializer.materialize(captureSpec(tmp.resolve(".claude-head"))) }
+        val refused = assertThrows<IOException> {
+            materializer(tmp, failing).materialize(captureSpec(tmp.resolve(".claude-head")))
+        }
+
+        val why = refused.message.orEmpty()
+        assertTrue("cannot execute a staged hook" in why, "it is refused for the hook, not for its setup: $why")
+
+        // the same head is written where the wired exec can run its hooks
+        val head = tmp.resolve(".claude-head-runs")
+        materializer(tmp, HookExec { _, _ -> null }).materialize(captureSpec(head))
+        val settings = Files.readString(head.resolve("settings.json"))
+        assertTrue("UserPromptSubmit" in settings, "the hook that catches a pasted credential is registered: $settings")
     }
+
+    private fun materializer(tmp: Path, exec: HookExec) = DaemonMaterializer.build(
+        tmp,
+        rewrite = null,
+        hookExec = exec,
+        resumeHook = ResumeHookTarget(3096) { tmp.resolve("turn-auth-header") },
+    )
 }

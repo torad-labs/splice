@@ -3,11 +3,11 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { dirname, join } from "node:path";
 import { dumps, dumpsIndent, isPyObj, loads, obj, type PyObj, type PyValue } from "../../compat/python-json.ts";
 import {
-  AttributeError, BadZipFile, cpCompare, get, isHTTPException, isKeyError, isOSError, isTypeError, isValueError,
+  AttributeError, BadZipFile, get, isHTTPException, isKeyError, isOSError, isTypeError, isValueError,
   iter, OSError, osError, pyName, setKey, sub, truthy, typeName, ValueError,
 } from "../../compat/python-values.ts";
 import { GUIDANCE_SCENARIO, type Scenario } from "../code-mode-guidance.ts";
-import { MAX_REQUESTS, INPUT_BUDGET, OUTPUT_BUDGET, int } from "./protocol.ts";
+import { MAX_REQUESTS, INPUT_BUDGET, OUTPUT_BUDGET, int, sortKeysDump } from "./protocol.ts";
 import { PROBE_CASES, probeSeams } from "./probe.ts";
 import type { Budget } from "./proxy.ts";
 
@@ -80,15 +80,6 @@ export function validatePromptExperiment(args: { artifact: string; prompt_guidan
 }
 
 const sha256 = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");
-/** json.dumps(v, sort_keys=True) with the default separators: the fixture/catalog hashes. */
-function sortKeysDump(v: PyValue): string {
-  const sortKeys = (x: PyValue): PyValue => {
-    if (Array.isArray(x)) return x.map(sortKeys);
-    if (isPyObj(x)) return obj([...x.__pyObj].sort(([a], [b]) => cpCompare(a, b)).map(([k, y]) => [k, sortKeys(y)]));
-    return x;
-  };
-  return dumps(sortKeys(v));
-}
 /** Path(path).read_bytes(), raising the OSError subclass Python would. */
 const readBytes = (path: string): Buffer => {
   try {
@@ -123,8 +114,7 @@ export async function runComparison(args: ComparisonArgs): Promise<void> {
   if (args.prompt_guidance) {
     scenario = GUIDANCE_SCENARIO;
     experiment = obj([
-      ["kind", "code-mode-prompt-guidance"], ["base_system", scenario.SYSTEM],
-      ["appended_section", scenario.GUIDANCE],
+      ["kind", "code-mode-prompt-guidance"], ["base_system_sha256", sha256(scenario.SYSTEM)],
       ["guidance_sha256", sha256(readFileSync(scenario.GUIDANCE_PATH))],
       ["fixture_sha256", sha256(sortKeysDump(obj(scenario.FILES)))],
       ["catalog_sha256", sha256(sortKeysDump(scenario.TOOLS))],
@@ -166,11 +156,13 @@ export async function runComparison(args: ComparisonArgs): Promise<void> {
           for (const key of iter(before)) {
             if (key !== "error") setKey(row, key as string, pySubtract(sub(after, key as string), sub(before, key as string)));
           }
-          setKey(row, "accounting_complete", !truthy(sub(after, "error")));
+          const unproven = missingEvidence(row, scenario !== null, variant);
+          setKey(row, "accounting_complete", !truthy(sub(after, "error")) && unproven === null);
           process.stdout.write(dumps(row) + "\n");
           if (!truthy(sub(row, "passed")) || truthy(sub(after, "error"))) {
             throw new ValueError("correctness failure or upstream accounting failure; comparison stopped");
           }
+          if (unproven !== null) throw new ValueError(`${variant} run of ${caseName}: ${unproven}; comparison stopped`);
         }
       }
     }
@@ -192,6 +184,16 @@ export async function runComparison(args: ComparisonArgs): Promise<void> {
     ["artifact_sha256", digest], ["completed_runs", int(rows.length)], ["passed", rows.every((r) => truthy(sub(r, "passed")))],
   ])) + "\n");
 }
+/** What the proxy's counters fail to show for one run, or null. A correct answer alone does not say that the run went
+ *  through this proxy, nor that its head was in the mode the variant names. Both heads of the prompt-only comparison
+ *  have code mode on, and only the guided one carries the guidance. */
+function missingEvidence(row: PyObj, promptOnly: boolean, variant: string): string | null {
+  const saw = (key: string) => num(sub(row, key)) > 0;
+  if (!saw("requests") || !saw("request_bytes")) return "the proxy saw no model request";
+  if (saw("code_tool_requests") !== (promptOnly || variant === "code_mode")) return "the proxy saw the wrong code-mode setting";
+  if (promptOnly && saw("guidance_requests") !== (variant === "guided")) return "the proxy saw the wrong guidance setting";
+  return null;
+}
 /** A numeric wire value for a budget comparison; a non-number compares as Python would refuse. */
 function num(v: PyValue): number {
   if (typeof v === "boolean") return v ? 1 : 0;
@@ -205,9 +207,10 @@ export function finalizeReceipt(receipt: string, artifactSha256: string, phase: 
   if (get(finalAccounting, "error") === "comparison ended") setKey(finalAccounting, "error", null);
   let saved: PyObj;
   if (existsSync(receipt)) {
+    const bytes = readBytes(receipt);
     let text: string;
     try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(receipt));
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch (err) {
       const e = new SyntaxError("'utf-8' codec can't decode bytes", { cause: err }); // UnicodeDecodeError is a ValueError
       e.name = "UnicodeDecodeError";

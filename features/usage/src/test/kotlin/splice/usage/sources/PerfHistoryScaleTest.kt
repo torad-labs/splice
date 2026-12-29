@@ -7,11 +7,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.PerfKeys
 import splice.core.util.WallClock
-import splice.usage.UsageHead
-import splice.usage.UsageHeadSinks
-import splice.usage.UsageHeadWarn
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.UsageView
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -24,14 +19,7 @@ class PerfHistoryScaleTest {
         val history = SyntheticPerfHistory(dir)
         history.create()
         val source = PerfRowsFileSource(history.file)
-        val head = UsageHead(
-            "synthetic",
-            "claude-synthetic",
-            HeadUsageSource { UsageView(0, 0, null) },
-            warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-            sinks = UsageHeadSinks(perfRows = source),
-        )
-        val route = PerfTurnsRoute(head, WallClock { SCALE_SINCE + 604_800_000L })
+        val route = PerfTurnsRoute(syntheticHead(source), WallClock { SCALE_SINCE + 604_800_000L })
         val paths = setOf(history.file, history.file.resolveSibling("${history.file.fileName}.1"))
         val first = route.turns(SCALE_SINCE).toString()
         val decoded = source.parsedLines
@@ -52,7 +40,7 @@ class PerfHistoryScaleTest {
         val lines = listOf(
             """{"ts":1}""",
             """{"ts":2,"ts":12}""",
-            """{"ts":3,"ts":13}""",
+            """{"ts":3,"t\u0073":13}""",
             """{"ts":4,"ts":"14"}""",
             """{"ts":5,"detail":{"ts":15}}""",
         )

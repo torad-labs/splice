@@ -15,31 +15,17 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.ClaudeConfigMaterializer
-import splice.client.ClaudePolicy
 import splice.client.resume.ResumeAcrossHeads
 import splice.client.resume.TranscriptModelRewrite
 import splice.client.resume.originals.TranscriptOriginals
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
-import splice.launch.LaunchGateway
-import splice.launch.LaunchModels
 import splice.launch.LaunchRecipe
-import splice.launch.LaunchSignIn
-import splice.launch.LaunchSpec
 import splice.launch.ModelTiers
 import splice.launch.launch
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
-
-// why: on a Mac every launch carries splice's mark in a --settings of its own (LaunchMarker), since macOS hides a
-// hardened client's environment from ps; elsewhere nothing is added. The OS decides, so the OS is asked here.
-private val launchMark: List<String> =
-    if (System.getProperty("os.name").orEmpty().startsWith("Mac")) {
-        listOf("--settings", """{"spliceLaunch":true}""")
-    } else {
-        emptyList()
-    }
 
 // why: a gateway head's session reads its turn key through this command (GatewayBearer.Helper); any one will do here
 private const val KEY_HELPER = "sed -n 's/^Authorization: Bearer //p' /run/turn-auth-header"
@@ -59,32 +45,7 @@ class LaunchServiceTest(@param:TempDir private val tmp: Path) {
         ),
     )
 
-    private fun spec(
-        head: String,
-        pinned: String = "gpt-5.6-sol",
-        available: List<String> = listOf("gpt-5.6-sol", "gpt-5.4-mini"),
-        labels: Map<String, String> = available.associateWith { it },
-    ) = LaunchSpec(
-        trees = HeadTrees(tmp.resolve(".claude-$head")),
-        models = LaunchModels(
-            pinnedModel = pinned,
-            availableModelIds = available,
-            modelLabels = labels,
-            contextWindow = 272000,
-            modelOptionsCache = kotlinx.serialization.json.buildJsonObject { },
-        ),
-        signIn = LaunchSignIn(
-            loginCommand = "claudex login",
-            signInLabel = "Codex (ChatGPT)",
-        ),
-        gateway = LaunchGateway(
-            statuslineCommand = "\"/bin/curl\" -s :3096/statusline",
-            port = 3099,
-            bearer = GatewayBearer.Helper(KEY_HELPER),
-            apiTimeoutMs = 960_000,
-        ),
-        policy = ClaudePolicy(share = emptySet(), isolate = emptySet()),
-    )
+    private val spec = CodexSpecs(tmp, GatewayBearer.Helper(KEY_HELPER))
 
     @Test
     fun `CLAUDE_CODE_RETRY_WATCHDOG is planted for the native head too`() {
@@ -115,8 +76,14 @@ class LaunchServiceTest(@param:TempDir private val tmp: Path) {
                 ),
             )
         }
+        val tree = tmp.resolve(".claude-cap")
+        val planted = listOf("sk-or-", "K_ENV is not configured for OpenRouter")
+        service.launch(armed, emptyList(), dangerouslySkipPermissions = false, keyPresentNow = false)
+        planted.forEach { assertTrue(treeContains(tree, it), "armed without a key: $it") }
+
+        tree.toFile().deleteRecursively()
         service.launch(armed, emptyList(), dangerouslySkipPermissions = false, keyPresentNow = true)
-        assertFalse(treeContains(tmp.resolve(".claude-cap"), "sk-or-"), "capture hook must be disarmed")
+        planted.forEach { assertFalse(treeContains(tree, it), "disarmed by a key: $it") }
     }
 
     private fun treeContains(dir: java.nio.file.Path, needle: String): Boolean =
@@ -382,7 +349,7 @@ class LaunchServiceTest(@param:TempDir private val tmp: Path) {
     // private to its own.
     @Test
     fun `a bare -r is the picker and never adopts a sibling head's session`() {
-        val sibling = seedSiblingSession("abc-123")
+        val sibling = seedSiblingSession(tmp, "abc-123")
         val mine = spec("picker").copy(trees = HeadTrees(tmp.resolve(".claude-picker"), listOf(sibling)))
 
         listOf(emptyList(), listOf("-r")).forEach { args ->
@@ -413,7 +380,7 @@ class LaunchServiceTest(@param:TempDir private val tmp: Path) {
 
     @Test
     fun `-r SESSION_ID adopts across heads, announces it, and leaves argv untouched`() {
-        val sibling = seedSiblingSession("abc-123")
+        val sibling = seedSiblingSession(tmp, "abc-123")
         val mine = spec("adopter").copy(trees = HeadTrees(tmp.resolve(".claude-adopter"), listOf(sibling)))
 
         val recipe = service.launch(mine, extraArgs = listOf("-r", "abc-123"), dangerouslySkipPermissions = false)
@@ -429,20 +396,5 @@ class LaunchServiceTest(@param:TempDir private val tmp: Path) {
             recipe.argv,
             "the copy is additive — the client is still launched with the caller's own argv",
         )
-    }
-
-    /** A SIBLING head's projects tree holding [sessionId] under the encoded cwd `-home-x`. The head
-     *  name is fixed and distinct from every calling head in these tests: seeding the CALLING head's
-     *  own dir would make the adoption a no-op (HeadOwned) and pin nothing. */
-    private fun seedSiblingSession(sessionId: String): Path {
-        val path = tmp.resolve(".claude-sibling/projects/-home-x/$sessionId.jsonl")
-        Files.createDirectories(path.parent)
-        Files.writeString(
-            path,
-            """{"type":"user","sessionId":"$sessionId","message":{"role":"user","content":"hi"}}
-{"type":"assistant","sessionId":"$sessionId","message":{"id":"m1","model":"k3-256k","content":[]}}
-""",
-        )
-        return tmp.resolve(".claude-sibling")
     }
 }

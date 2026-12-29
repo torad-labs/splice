@@ -102,7 +102,7 @@ export function normalize(text: unknown): string {
 export function score(aTitle: unknown, aBody: unknown, bTitle: unknown, bBody: unknown): number {
   const a = `${normalize(aTitle)} ${normalize(aBody)}`;
   const b = `${normalize(bTitle)} ${normalize(bBody)}`;
-  return a && b ? ratio(a, b) : 0;
+  return ratio(a, b);
 }
 
 /** Python's round(x, 3): the DOUBLE'S exact decimal value rounded to three places, half to even on an exact tie.

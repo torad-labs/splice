@@ -100,7 +100,7 @@ internal class PerfWindowReducer(
         return if (filter.waits.test != TurnsTest.WAITED_OUT || floor == null) {
             null
         } else {
-            matching.map { it to TurnsTest.WAITED_OUT.silence(it, floor) }.maxByOrNull { it.second }
+            matching.map { it to RowReads.silence(it, floor) }.maxByOrNull { it.second }
         }
     }
 }

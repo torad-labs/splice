@@ -30,9 +30,7 @@ public object DaemonProbe {
 
     internal val json = SpliceJson.ignoreUnknown
 
-    internal fun interface ResponseRead<T> {
-        operator fun invoke(connection: HttpURLConnection): T
-    }
+    private val runtimes = HeadRuntimeReading()
 
     /** What listens on [port], as its /health says. Unlike AdminSupport.daemonUp this accepts a STALE
      *  daemon: restart must be able to stop one. */
@@ -87,7 +85,7 @@ public object DaemonProbe {
         return (obj["heads"] as? JsonArray).orEmpty().mapNotNull { el ->
             val head = el as? JsonObject ?: return@mapNotNull null
             val health = head["health"] as? JsonObject ?: return@mapNotNull null
-            HeadRuntimeReading.read(JsonScalars.str(head, "key") ?: return@mapNotNull null, health)
+            runtimes.read(JsonScalars.str(head, "key") ?: return@mapNotNull null, health)
         }
     }
 
@@ -124,7 +122,7 @@ public object DaemonProbe {
         url: String,
         method: String = "GET",
         bearer: String? = null,
-        read: ResponseRead<T>,
+        read: ControlPlaneClient.Answer<T>,
     ): T? {
         val connection = DaemonConnection.open(url, PROBE_TIMEOUT_MS, method, bearer)
         return try {

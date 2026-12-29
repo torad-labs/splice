@@ -51,7 +51,8 @@ public object ControlPlaneClient {
         readTimeoutMs: Int = STATUS_TIMEOUT_MS,
     ): ControlReply? = asked(url, method, bearer, readTimeoutMs, ::reply)
 
-    private fun interface Answer<T> {
+    /** What to read from a connection that answered. */
+    internal fun interface Answer<T> {
         operator fun invoke(connection: HttpURLConnection): T
     }
 

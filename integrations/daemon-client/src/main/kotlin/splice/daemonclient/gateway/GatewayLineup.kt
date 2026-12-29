@@ -94,6 +94,7 @@ public class LoopbackGateway : GatewaySource {
 /** The body of GET /api/gateway, read into a [GatewayLineup]. */
 public class GatewayLineupJson {
     private val json = SpliceJson.ignoreUnknown
+    private val runtimes = HeadRuntimeReading()
 
     /** The lineup in [body], or null when it is not that route's answer. */
     public fun parse(body: String): GatewayLineup? {
@@ -105,7 +106,7 @@ public class GatewayLineupJson {
         }
         val health = rows.mapNotNull { row ->
             val key = JsonScalars.str(row, "key") ?: return@mapNotNull null
-            (row["health"] as? JsonObject)?.let { key to HeadRuntimeReading.read(key, it) }
+            (row["health"] as? JsonObject)?.let { key to runtimes.read(key, it) }
         }
         return GatewayLineup(rows.mapNotNull(::provider), unbuilt.toMap(sortedMapOf()), health.toMap())
     }

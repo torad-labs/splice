@@ -77,7 +77,12 @@ class CodexStandInAppServer(
 
     private fun upgrade(input: DataInputStream, output: OutputStream) {
         val request = ByteArrayOutputStream()
-        while (!request.toString(Charsets.US_ASCII).endsWith("\r\n\r\n")) request.write(input.read())
+        while (!request.toString(Charsets.US_ASCII).endsWith("\r\n\r\n")) {
+            val byte = input.read()
+            check(byte >= 0) { "the client hung up inside its upgrade request" }
+            check(request.size() < MAX_REQUEST_BYTES) { "the client's upgrade request passed 16 KiB" }
+            request.write(byte)
+        }
         val key = request.toString(Charsets.US_ASCII).lines()
             .first { it.startsWith("Sec-WebSocket-Key:", ignoreCase = true) }.substringAfter(':').trim()
         val accept = Base64.getEncoder().encodeToString(
@@ -128,6 +133,9 @@ private const val MASK_BYTES = 4
 private const val OPCODE_MASK = 0x0F
 private const val CLOSE_FRAME = 0x8
 private const val TEXT_FRAME = 0x81
+
+// why: the client's upgrade request is under 200 bytes; the client itself allows the answer 16 KiB.
+private const val MAX_REQUEST_BYTES = 16_384
 
 private const val GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 

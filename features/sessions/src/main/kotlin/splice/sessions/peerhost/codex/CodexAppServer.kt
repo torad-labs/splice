@@ -29,6 +29,7 @@ import splice.sessions.peer.codex.TurnStart
 import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
+import java.nio.channels.ClosedByInterruptException
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -40,7 +41,7 @@ private const val READ_TIMEOUT_MS = 15_000L
 private const val TURN_TIMEOUT_MS = 60_000L
 
 // why: opening a WebSocket on a local socket answers at once; 5 s is the desktop connection's.
-private const val OPEN_TIMEOUT_MS = 5_000L
+private const val WEBSOCKET_OPEN_TIMEOUT_MS = 5_000L
 
 /** The thread status of a thread its app-server has not loaded, or has unloaded. */
 internal const val NOT_LOADED: String = "notLoaded"
@@ -118,17 +119,23 @@ internal class CodexAppServers(private val io: CoroutineDispatcher) {
         }
     }
 
-    /** The open WebSocket; null when the app-server did not open one, or not within [OPEN_TIMEOUT_MS]. */
+    /** The open WebSocket; null when the app-server did not open one, or not within [WEBSOCKET_OPEN_TIMEOUT_MS]. */
     private suspend fun connect(path: Path): CodexSocket? {
         var channel: SocketChannel? = null
         var connected: CodexSocket? = null
         try {
-            connected = withTimeoutOrNull(OPEN_TIMEOUT_MS) {
-                runInterruptible(io) {
-                    val opened = SocketChannel.open(StandardProtocolFamily.UNIX)
-                    channel = opened
-                    opened.connect(UnixDomainSocketAddress.of(path))
-                    CodexSocket(opened).takeIf { it.handshake() }
+            connected = withTimeoutOrNull(WEBSOCKET_OPEN_TIMEOUT_MS) {
+                try {
+                    runInterruptible(io) {
+                        val opened = SocketChannel.open(StandardProtocolFamily.UNIX)
+                        channel = opened
+                        opened.connect(UnixDomainSocketAddress.of(path))
+                        CodexSocket(opened).takeIf { it.handshake() }
+                    }
+                } catch (interrupted: ClosedByInterruptException) {
+                    // The deadline ends a waiting socket call this way: no answer in time, not a failed connection.
+                    HandledFailures.record("peer.codex.open_interrupted", interrupted)
+                    null
                 }
             }
             return connected

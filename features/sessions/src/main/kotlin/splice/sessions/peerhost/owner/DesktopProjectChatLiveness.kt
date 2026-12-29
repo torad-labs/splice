@@ -12,10 +12,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.util.UUID
 
-private const val DESKTOP_PEER_PREFIX: String = "dp-"
-private const val DESKTOP_PEER_SUFFIX_LENGTH: Int = 28
 private const val HOST_CWD_NAME: String = "host-cwd"
 private const val SESSIONS_DIR_NAME: String = "local-agent-mode-sessions"
 private const val SPACES_JSON: String = "spaces.json"
@@ -29,6 +26,8 @@ private const val SHORT_ID_LENGTH: Int = 8
  * errors are treated as live so mid-write races never spuriously revoke an active chat.
  */
 public class DesktopProjectChatLiveness {
+    private val records = DesktopChatRecord()
+
     public fun isLive(peerName: String, cwd: String?): Boolean {
         val location = desktopChatLocation(peerName, cwd) ?: return true
         return checkAccountDir(location.accountDir, location.shortId, peerName)
@@ -80,11 +79,7 @@ public class DesktopProjectChatLiveness {
         for (file in candidates) {
             val chat = readJsonOrNull(file) ?: return ChatLookup(transientFailure = true)
             val spaceId = chat["spaceId"] ?: continue
-            val suffix = UUID.nameUUIDFromBytes("$file:$spaceId".toByteArray())
-                .toString()
-                .replace("-", "")
-                .take(DESKTOP_PEER_SUFFIX_LENGTH)
-            if ("$DESKTOP_PEER_PREFIX$suffix" == peerName) return ChatLookup(chat = chat)
+            if (records.peerName(file, spaceId) == peerName) return ChatLookup(chat = chat)
         }
         return null
     }
@@ -95,14 +90,11 @@ public class DesktopProjectChatLiveness {
         val spaces = root["spaces"] as? JsonArray ?: return true
         val space = spaces.firstOrNull { (it as? JsonObject)?.get("id") == spaceId } as? JsonObject
         // An entry that is no space may be this one, so only a list read whole says that the space is gone.
-        return if (space == null) spaces.any { it !is JsonObject } else !hasArchivedAt(space)
+        return if (space == null) spaces.any { it !is JsonObject } else !records.hasArchivedAt(space)
     }
 
     private fun isArchived(chat: JsonObject): Boolean =
-        chat["isArchived"] == JsonPrimitive(true) || hasArchivedAt(chat)
-
-    private fun hasArchivedAt(obj: JsonObject): Boolean =
-        "archivedAt" in obj && obj["archivedAt"] != JsonPrimitive(null)
+        chat["isArchived"] == JsonPrimitive(true) || records.hasArchivedAt(chat)
 
     private fun readJsonOrNull(file: Path): JsonObject? = try {
         Json.parseToJsonElement(Files.readString(file)).jsonObject

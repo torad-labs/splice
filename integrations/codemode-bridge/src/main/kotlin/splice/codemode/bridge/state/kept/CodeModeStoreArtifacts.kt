@@ -104,6 +104,19 @@ internal class CodeModeStoreArtifacts {
         }
     }
 
+    /** Deletes the single-file state [legacyFile] when it was last written before [beforeMs]. One that vanishes
+     *  meanwhile is recorded as [vanishedTag]. */
+    fun trimLegacy(legacyFile: Path, beforeMs: Long, vanishedTag: String) {
+        if (!Files.isRegularFile(legacyFile, NOFOLLOW_LINKS)) return
+        val modified = try {
+            Files.getLastModifiedTime(legacyFile, NOFOLLOW_LINKS).toMillis()
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record(vanishedTag, failure)
+            return
+        }
+        if (modified < beforeMs) Files.deleteIfExists(legacyFile)
+    }
+
     /** Returns the canonical grouping key for [file] so DB sidecars and journal locks are never split. */
     private fun unitKey(file: Path): Path {
         sqliteBase(file)?.let { return it }

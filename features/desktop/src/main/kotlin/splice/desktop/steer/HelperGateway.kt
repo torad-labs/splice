@@ -83,7 +83,8 @@ public class HelperGateway(
             binding
         } ?: return null
         val local = row.worker?.target ?: return null
-        val file = chats.member(row.main, ProjectAddress(row.main.space, local, cli)) ?: return null
+        val address = ProjectAddress(row.main.space, local, cli)
+        val file = chats.workerFile(row, address) ?: return null
         return Bound(row, true, file)
     }
 
@@ -93,7 +94,7 @@ public class HelperGateway(
         val worker = requireNotNull(binding.worker)
         return when {
             worker.phase == HelperPhase.RINGING -> null
-            worker.phase == HelperPhase.STOPPED || chats.stopped(worker) -> null
+            worker.phase == HelperPhase.STOPPED -> null
             last.contains(RESUMED) -> ring(binding.copy(worker = worker.copy(rotate = true)), binding)
             worker.phase == HelperPhase.STARTING -> activate(match, worker, cli)
             worker.phase == HelperPhase.WORKING -> hold(binding, worker, cli, match.file)
@@ -157,7 +158,10 @@ public class HelperGateway(
     }
 
     private fun lastText(request: JsonObject): String {
-        val last = (request["messages"] as? JsonArray)?.lastOrNull() as? JsonObject ?: return ""
+        // Desktop can append a separate system environment row after the current user input.
+        val messages = request["messages"] as? JsonArray ?: return ""
+        val last = messages.asReversed().asSequence().filterIsInstance<JsonObject>()
+            .firstOrNull { it["role"] != JsonPrimitive("system") } ?: return ""
         if (last["role"] != JsonPrimitive("user")) return ""
         val content = last["content"]
         if (content !is JsonArray) return JsonScalars.strIfString(content)

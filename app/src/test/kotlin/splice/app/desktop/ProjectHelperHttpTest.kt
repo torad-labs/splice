@@ -87,7 +87,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
 
         suspend fun turn(chat: ProjectAddress, text: String): JsonObject {
             val body = """{"model":"claude-codex--gpt-6.2-sol","max_tokens":200,"tools":[{"name":"Read"}],""" +
-                """"messages":[{"role":"user","content":"$text"}]}"""
+                """"messages":[{"role":"user","content":"$text"},{"role":"system","content":"environment"}]}"""
             val response = http.post("/door/v1/messages") {
                 header(HttpHeaders.Authorization, "Bearer $key")
                 header(SESSION_HEADER, chat.session)

@@ -39,6 +39,24 @@ internal class HelperChats(private val paths: SignedSteerPaths) {
         }
     }
 
+    /** Desktop can return the native ID before its debounced session file contains the CLI init ID.
+     * The first request still has to present the one-time brief AND own the CLI registration and socket
+     * under this exact account and returned local ID. This exception never releases signed input. */
+    fun workerFile(binding: ProjectBinding, address: ProjectAddress): Path? {
+        val worker = requireNotNull(binding.worker)
+        if (worker.target != address.target) return null
+        if (worker.session != null && worker.session != address.session) return null
+        val file = mainFile(binding.main)?.resolveSibling("${address.target}.json") ?: return null
+        if (Files.notExists(file, NOFOLLOW_LINKS)) return file
+        return file.takeIf { knownWorker(it, binding.main) }
+    }
+
+    private fun knownWorker(file: Path, main: ProjectAddress): Boolean {
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return false
+        val row = read(file) ?: return false
+        return row[MAIN_PARENT] == JsonPrimitive(main.target) && row["spaceId"] == JsonPrimitive(main.space)
+    }
+
     fun thread(main: ProjectAddress, local: String): ProjectAddress? {
         val file = paths.projectFile(local) ?: return null
         val session = JsonScalars.str(read(file), "cliSessionId") ?: return null

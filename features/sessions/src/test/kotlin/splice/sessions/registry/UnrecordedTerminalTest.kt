@@ -48,9 +48,11 @@ import splice.sessions.manager.ManagerTranscripts
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 
 private const val PANES_FILE = "session-panes.json"
 private const val ENDED = "e5e5e5e5-0000-4000-8000-000000000005"
+private const val RUNNING = "f6f6f6f6-0000-4000-8000-000000000006"
 
 class UnrecordedTerminalTest {
     @TempDir
@@ -61,13 +63,23 @@ class UnrecordedTerminalTest {
     private val sessions by lazy { Files.createDirectories(tmp.resolve("sessions")) }
     private val pointers by lazy { ManagerPointerStore(state) }
 
-    /** A registry in which no client runs. */
+    private val panes by lazy { RememberedPanes(state) }
+
+    /** The pids whose client runs. */
+    private val alive = mutableSetOf<Long>()
+
     private val registry by lazy {
-        SessionRegistry(sessions, { SessionRoute.Unknown }, pidAlive = { false }, clock = { AT })
+        SessionRegistry(sessions, { SessionRoute.Head("claude") }, pidAlive = { it in alive }, clock = { AT })
     }
 
+    /** What happens as a client a move ends leaves its terminal. */
+    private var onLeft: () -> Unit = {}
+
     private val handover = object : SessionHandover {
-        override suspend fun left(session: String, pid: Long, seconds: Long): Boolean = true
+        override suspend fun left(session: String, pid: Long, seconds: Long): Boolean {
+            onLeft()
+            return true
+        }
 
         override suspend fun stopped(session: String, seconds: Long): Boolean = true
 
@@ -86,10 +98,17 @@ class UnrecordedTerminalTest {
         override fun dropped(session: String) = Unit
     }
 
-    private fun drive(terminal: SessionTerminal): SessionDrive {
-        Files.writeString(state.resolve(PANES_FILE), "{ not json")
-        val panes = RememberedPanes(state)
-        return SessionDrive(TerminalSource { SessionDriver(terminal, panes) })
+    /** From here on the record of terminals does not parse, under a time that says it changed. */
+    private fun breakRecord() {
+        val file = Files.writeString(state.resolve(PANES_FILE), "{ not json")
+        Files.setLastModifiedTime(file, FileTime.fromMillis(AT))
+    }
+
+    private fun drive(terminal: SessionTerminal) = SessionDrive(TerminalSource { SessionDriver(terminal, panes) })
+
+    private fun registered(pid: Long, session: String) {
+        val row = """{"pid":$pid,"sessionId":"$session","cwd":"$tmp","updatedAt":$AT}"""
+        Files.writeString(sessions.resolve("$pid.json"), row)
     }
 
     private fun manager(terminal: SessionTerminal): ManagerSession {
@@ -134,7 +153,20 @@ class UnrecordedTerminalTest {
         reply.send(call)
     }
 
+    private suspend fun ApplicationTestBuilder.continueOn(session: String, terminal: SessionTerminal): HttpResponse {
+        val moves = moves(terminal)
+        application {
+            routing {
+                post("/api/sessions/{id}/continue") {
+                    answer { body -> moves.moveJson(call.parameters["id"].orEmpty(), body) }
+                }
+            }
+        }
+        return client.post("/api/sessions/$session/continue") { setBody("""{"head": "codex"}""") }
+    }
+
     private suspend fun ApplicationTestBuilder.startManager(terminal: SessionTerminal): HttpResponse {
+        breakRecord()
         val manager = manager(terminal)
         application { routing { post("/api/manager/start") { answer(manager::startJson) } } }
         return client.post("/api/manager/start") { setBody("""{"head": "claude"}""") }
@@ -175,24 +207,49 @@ class UnrecordedTerminalTest {
     @Test
     fun `an ended session continued in a terminal that cannot be recorded is not left running in it`() =
         testApplication {
-            Files.writeString(
-                sessions.resolve("5.json"),
-                """{"pid":5,"sessionId":"$ENDED","cwd":"$tmp","updatedAt":$AT}""",
-            )
-            val moves = moves(opened)
-            application {
-                routing {
-                    post("/api/sessions/{id}/continue") {
-                        answer { body -> moves.moveJson(call.parameters["id"].orEmpty(), body) }
-                    }
-                }
-            }
+            breakRecord()
+            registered(5, ENDED)
 
-            val reply = client.post("/api/sessions/$ENDED/continue") { setBody("""{"head": "codex"}""") }
+            val reply = continueOn(ENDED, opened)
 
             assertClosed()
             assertEquals(HttpStatusCode.BadGateway, reply.status)
             assertEquals("refused", field(reply, "reason"))
             assertTrue(PANES_FILE in field(reply, "error"), reply.bodyAsText())
+        }
+
+    @Test
+    fun `a running session moved while its record breaks leaves neither terminal open and says how to resume it`() =
+        testApplication {
+            // each terminal it opens is another pane, as a real one's is
+            val numbered = object : SessionTerminal by opened {
+                override fun open(
+                    sessionId: String,
+                    command: List<String>,
+                    directory: String,
+                    beside: SessionPane?,
+                ): SessionPane {
+                    val pane = opened.open(sessionId, command, directory, beside)
+                    return SessionPane(pane.id + "-" + opened.opened.size)
+                }
+            }
+            registered(6, RUNNING)
+            alive += 6L
+            panes.remember(RUNNING, SessionPane("%running"))
+            onLeft = {
+                opened.live = false
+                breakRecord()
+            }
+
+            val reply = continueOn(RUNNING, numbered)
+
+            assertEquals(listOf("claude-codex", "claude-claude"), opened.opened.map { it.command.first() })
+            val both = listOf(SessionPane("%$RUNNING-1"), SessionPane("%$RUNNING-2"))
+            assertEquals(both, opened.closed, "the move's terminal and the one it went back in are closed")
+            assertEquals(HttpStatusCode.BadGateway, reply.status)
+            assertEquals("refused", field(reply, "reason"))
+            assertEquals("false", field(reply, "back"))
+            assertTrue(PANES_FILE in field(reply, "error"), reply.bodyAsText())
+            assertEquals("cd $tmp && claude-claude -r $RUNNING", field(reply, "resume"))
         }
 }

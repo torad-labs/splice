@@ -54,7 +54,7 @@ public class ProjectOwners(
         if (chat.cli != session) return@withContext FAILED_ROUTE
         val route = slot(chat).event(chat, steer, body)
         if (JsonScalars.str(body, "action") == "state" && JsonScalars.str(body, STATUS_FIELD) == "idle") {
-            inbox?.recoverPeer(chat.peer)
+            inbox?.idle(chat.peer)
         }
         route
     }

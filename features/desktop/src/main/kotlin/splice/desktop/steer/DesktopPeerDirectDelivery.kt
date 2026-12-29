@@ -73,12 +73,15 @@ public class DesktopPeerDirectDelivery(
     private val lifecycle: LifecycleScope = LifecycleScope(ProcessDispatchers().io()),
     private val scope: CoroutineScope = lifecycle,
 ) : DesktopProjectDelivery, AutoCloseable {
+    private sealed class Work
+    private data object Idle : Work()
+
     private class DeliveryTask(
         val message: DesktopProjectMail,
         val audit: DesktopChatAuditCheck,
         val receipt: DesktopPeerReceipt?,
         val recovered: Boolean = false,
-    ) {
+    ) : Work() {
         val peer = message.peer
         val msgId = message.id
         var handoff: ProjectSteerHandoff? = null
@@ -97,7 +100,7 @@ public class DesktopPeerDirectDelivery(
     }
 
     private data class PeerWorker(
-        val channel: Channel<DeliveryTask> = Channel(Channel.UNLIMITED),
+        val channel: Channel<Work> = Channel(Channel.UNLIMITED),
         val queuedIds: MutableSet<String> = ConcurrentHashMap.newKeySet(),
     )
 
@@ -155,19 +158,20 @@ public class DesktopPeerDirectDelivery(
             if (page.items.isEmpty() || page.next <= cursor) return
             for (row in page.items) {
                 if (requireNotNull(JsonScalars.long(row, "seq")) > through) return
-                acknowledgeRow(peer, row)
+                val message = journalMail.read(peer, row) ?: continue
+                receiptForRow(message, row)?.send(DeliveryStatus.DELIVERED, "Acknowledged by the Project inbox")
             }
             cursor = page.next
         }
     }
 
-    private suspend fun acknowledgeRow(peer: String, row: JsonObject) {
-        val message = journalMail.read(peer, row) ?: return
-        receiptForRow(message, row)?.send(DeliveryStatus.DELIVERED, "Acknowledged by the Project inbox")
+    /** Order the rescan behind the current handoff. The idle event and its MISSED receipt may
+     * arrive in either order; scanning here would skip the very ID still marked in flight. */
+    internal fun idle(peer: String) {
+        workers[peer]?.channel?.trySend(Idle)
     }
 
-    internal fun recoverPeer(peer: String, mailbox: PeerMail? = mail()) {
-        val peerMail = mailbox ?: return
+    private fun recoverPeer(peer: String, peerMail: PeerMail) {
         var cursor = peerMail.readCursor(peer)
         var more = true
         while (more) {
@@ -212,16 +216,19 @@ public class DesktopPeerDirectDelivery(
         scope.launch {
             for (task in worker.channel) {
                 Cancellables.runCatchingCancellable {
-                    if (drainEarlier(task)) processTask(task) else task.waiting(NEXT_TURN_REASON)
+                    when (task) {
+                        Idle -> mail()?.let { recoverPeer(peer, it) }
+                        is DeliveryTask -> if (drainEarlier(task)) processTask(task) else task.waiting(NEXT_TURN_REASON)
+                    }
                 }.onFailure { failure ->
-                    task.waiting(NEXT_TURN_REASON)
+                    if (task is DeliveryTask) task.waiting(NEXT_TURN_REASON)
                     HandledFailures.record("desktop.peer_direct.deliver", failure)
                     log(
                         "[desktop-peer] direct delivery failed for ${LogSafe.str(peer)}: " +
                             "${SafeFailureText.render(failure)}\n",
                     )
                 }
-                worker.queuedIds.remove(task.msgId)
+                if (task is DeliveryTask) worker.queuedIds.remove(task.msgId)
             }
         }
     }

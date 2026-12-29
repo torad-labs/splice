@@ -24,7 +24,7 @@ internal fun interface TokenBodyParser<T> {
 /** Reads and classifies a token endpoint's response once for CodexRefresh, GrokRefresh and KimiRefresh.
  *  401, 403 or an invalid_grant body is the login refused for good, even under a busy status; 429, 500,
  *  502, 503 and 504 say the endpoint could not answer now; any other status is a denial that is no verdict
- *  on the token. Also shares the standard form-encoded refresh POST used by Codex and Grok. */
+ *  on the token. */
 internal class TokenEndpointReply(private val json: Json) {
     private val unavailable = setOf(
         HttpStatus.TOO_MANY_REQUESTS,

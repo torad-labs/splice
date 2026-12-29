@@ -7,6 +7,7 @@ package splice.head.live
 import splice.core.memory.HeapReservations
 import splice.core.model.ModelTierSuffix
 import splice.core.util.WallClock
+import splice.head.round.AskedSilence
 import splice.head.turn.Preparation
 import splice.upstream.memory.JvmHeap
 import java.util.concurrent.ConcurrentHashMap
@@ -26,10 +27,11 @@ public class LiveReplies(
         LiveReply(this, "turn-${minted.incrementAndGet()}", facts, wall(), HeldFrames(heap))
 
     /** [prepared], a turn [head] is about to drive, as its session's followers will see it; none for a turn that
-     *  names no session. */
+     *  names no session, nor for Claude Code's own request for the person's next message, which is no reply. */
     internal fun begin(prepared: Preparation.Ready, head: String): LiveReply? {
         val meta = prepared.built.meta
         val session = meta.scope.sessionId ?: return null
+        if (AskedSilence().of(prepared.built.requestBody)) return null
         return begin(
             LiveTurnFacts(
                 session = session,

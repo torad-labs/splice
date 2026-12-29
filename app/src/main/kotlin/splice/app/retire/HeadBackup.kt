@@ -24,6 +24,8 @@ import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.HexFormat
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isSymbolicLink
 
@@ -77,7 +79,7 @@ internal class HeadBackup(private val root: Path) {
         val entries = try {
             backUp(dir, plan)
         } catch (failure: java.io.IOException) {
-            dir.toFile().deleteRecursively()
+            discard(dir, failure)
             throw failure
         }
         val manifest = BackupManifest(key, command, now.toString(), lane, entries.map { it.first })
@@ -116,6 +118,18 @@ internal class HeadBackup(private val root: Path) {
                     Files.copy(from, path, REPLACE_EXISTING, COPY_ATTRIBUTES, NOFOLLOW_LINKS)
                 }
             }
+        }
+    }
+
+    /** Takes the half-written backup at [dir] away. It holds the head's links as links, and a link there is removed
+     *  itself, never followed: what it points at is the person's. What will not go is said with [failure]. */
+    @OptIn(ExperimentalPathApi::class)
+    private fun discard(dir: Path, failure: java.io.IOException) {
+        try {
+            dir.deleteRecursively()
+        } catch (left: java.io.IOException) {
+            HandledFailures.record("retire.head_backup.discard", left)
+            failure.addSuppressed(left)
         }
     }
 

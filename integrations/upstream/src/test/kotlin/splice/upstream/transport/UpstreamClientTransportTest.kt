@@ -8,7 +8,7 @@
 // answers which failures may be RE-ISSUED as a stream, and it was never meant to gate the
 // connect-phase attempt budget. The pins below cover both directions: the unnamed IOException
 // spends the budget as a possible duplicate, the named types keep their exact phase, and
-// cancellation still aborts on attempt one. What reaches the seam at all is catchCancellable's
+// cancellation still aborts on attempt one. What reaches the seam at all is runCatchingCancellable's
 // catch list — IOException, SerializationException, IllegalArgumentException — so a truncated
 // body now retries (the row's best consequence) and a bad base_url spends the whole ~1.5s budget
 // before failing (its trade). An IllegalState, an NPE, any other RuntimeException is never
@@ -263,7 +263,7 @@ class UpstreamClientTransportTest {
 class UnclassifiedTransportFailureTest {
     @Test
     fun `the transport seam rethrows cancellation with a full budget`() {
-        // The transport path cannot deliver a cancellation here: catchCancellable captures
+        // The transport path cannot deliver a cancellation here: runCatchingCancellable captures
         // IOException, SerializationException and IllegalArgumentException, and a
         // CancellationException is none of them, so it propagates before this seam. The guard
         // V4-66 added is therefore proven where it lives rather than assumed from the call site.

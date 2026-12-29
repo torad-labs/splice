@@ -15,6 +15,7 @@ package splice.diagnostics.doctor.report
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -26,16 +27,20 @@ import splice.accounts.pool.HeadAccountView
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.core.util.JsonScalars
 import splice.diagnostics.doctor.DoctorCheck
+import splice.diagnostics.doctor.FixKind
 
 private const val CONTEXT_WINDOW = "context_window"
 private const val MODELS = "models"
+private val CREDENTIAL_FIELDS = listOf("state", "expires_at", "error")
 
 /** V4-127 §6: the oldest file a state-directory scan found, and how long it has been there. The
  *  MEASUREMENT is not this file's job — every shaper here takes values and returns JSON — so
  *  DoctorStateDirScan walks the directory and hands the result in. [ageMs] is an age rather than a timestamp for
  *  the same reason the perf rows report latency: an age survives being read on another machine. */
 internal data class StateDirFile(val name: String, val ageMs: Long)
+
 internal class DoctorReportShape(private val redaction: DoctorRedaction, private val names: SafeNames) {
 
     fun topology(t: Topology): JsonObject = buildJsonObject {
@@ -96,9 +101,10 @@ internal class DoctorReportShape(private val redaction: DoctorRedaction, private
                             c.notes.details?.let { put("details", safe(it)) }
                             c.notes.command?.let { put("command", safe(it)) }
                             c.notes.cause?.let { put("cause", it.wire) }
-                            put("fix", c.fix?.let(::safe))
+                            val fix = c.fix?.let(::safe)
+                            put("fix", fix)
                             put("fix_id", c.fixId?.wire)
-                            put("fix_kind", c.fixKind?.wire)
+                            put("fix_kind", kind(c, fix)?.wire)
                             put("pending_restart", c.notes.pendingRestart)
                         },
                     )
@@ -106,7 +112,44 @@ internal class DoctorReportShape(private val redaction: DoctorRedaction, private
             }
         }
 
+    /** A command the redaction changed is no longer one to paste, except that the home folder may read as `~` where
+     *  a shell still expands it. */
+    private fun kind(check: DoctorCheck, shown: String?): FixKind? {
+        val fix = check.fix ?: return check.fixKind
+        if (check.fixKind != FixKind.COMMAND || shown == fix) return check.fixKind
+        val same = shown == redaction.home(fix) && "'~" !in shown && "\"~" !in shown
+        return if (same) FixKind.COMMAND else FixKind.ADVICE
+    }
+
     private fun safe(text: String): String = redaction.text(names.scrub(text))
+
+    /** The heads `splice claude` lists, by the fields it writes (LineupJson); a field it gains is absent until it is
+     *  named here. The words a provider or a credential command wrote are free text. */
+    fun heads(heads: List<JsonObject>): JsonArray = JsonArray(
+        heads.map { head ->
+            buildJsonObject {
+                put("provider", JsonScalars.str(head, "provider")?.let(names::provider))
+                put("listed", head["listed"] ?: JsonNull)
+                text(this, head, "reason")
+                (head["credential"] as? JsonObject)?.let { credential ->
+                    putJsonObject("credential") {
+                        CREDENTIAL_FIELDS.forEach { text(this, credential, it) }
+                    }
+                }
+                (head["last_error"] as? JsonObject)?.let { error ->
+                    putJsonObject("last_error") {
+                        put("status", JsonScalars.long(error, "status"))
+                        text(this, error, "at")
+                        text(this, error, "message")
+                    }
+                }
+            }
+        },
+    )
+
+    private fun text(into: JsonObjectBuilder, from: JsonObject, field: String) {
+        JsonScalars.str(from, field)?.let { into.put(field, safe(it)) }
+    }
 
     /** v0.4.0 (FEATURES.md §11): per pooled head, labels, flags, plan windows and the last switch — no ids. */
     fun accounts(pools: Map<String, HeadAccountPoolView>): JsonObject = buildJsonObject {

@@ -1,8 +1,9 @@
 // Removing a command from Models: the read says what a removal
 // would leave and who is on the command now, and the removal drops the head from splice.toml through the one topology
 // writer (backup first), unlinks the wrapper no other head shares, empties its account order, and records it as retired
-// so its requests, sessions and usage stay findable. Every store stays in place. A command a live session is using is
-// refused, naming those sessions. The daemon keeps serving the head until it restarts.
+// so its requests, sessions and usage stay findable. Every store stays in place. A command a session is running on is
+// refused, naming those sessions and what removing it does to them; asked with anyway=true, it is removed. The daemon
+// keeps serving the head until it restarts.
 package splice.app.head
 
 import io.ktor.http.HttpStatusCode
@@ -27,6 +28,7 @@ import splice.core.util.LogSink
 import splice.http.JsonReply
 import splice.launch.install.WrapperBinSource
 import splice.launch.install.WrapperLinks
+import splice.sessions.registry.SessionRecord
 import splice.storage.config.StatePaths
 import splice.storage.retired.RetiredHead
 import splice.storage.retired.RetiredHeads
@@ -75,37 +77,43 @@ internal class HeadRemoval(
         }.toString(),
     )
 
-    fun remove(key: String): JsonReply {
+    /** [key] dropped, or refused while a session runs on it unless [anyway]. One removal at a time: two of one head
+     *  would both record it as retired, and the later one's refused write would take that record back. */
+    @Synchronized
+    fun remove(key: String, anyway: Boolean): JsonReply {
         val stored = stored()
+        val running = facts.runningOn(key)
         return when {
             stored == null -> refusal(HttpStatusCode.ServiceUnavailable, "topology is not readable")
             key !in stored.topology.heads -> refusal(HttpStatusCode.NotFound, "unknown head: $key")
-            facts.liveOn(key).isNotEmpty() -> inUse(key)
+            running.isNotEmpty() && !anyway -> inUse(running)
             else -> drop(key, stored)
         }
     }
 
-    private fun inUse(key: String): JsonReply = JsonReply(
+    private fun inUse(running: List<SessionRecord>): JsonReply = JsonReply(
         HttpStatusCode.Conflict,
         buildJsonObject {
             put("error", "in use")
-            put("live_sessions", facts.sessionList(facts.liveOn(key)))
+            put("live_sessions", facts.sessionList(running))
+            put("anyway", "add ?anyway=true to remove it now; these sessions lose it when splice next restarts")
         }.toString(),
     )
 
     private fun drop(key: String, stored: Stored): JsonReply {
         val topology = stored.topology
         val command = commandOf(key, topology)
+        val earlier = retired.all().firstOrNull { it.key == key }
         // The record comes first: a head gone from splice.toml with no record would lose its history's door.
         retired.retire(RetiredHead(key, command, facts.transcriptRoot(key)?.toString()))
         val result = writer()?.write(without(topology, key), stored.tree)
-        if (result is TopologyWriteResult.Refused) {
-            retired.rejoin(key)
-            return refused(key, result.findings)
-        }
         if (result !is TopologyWriteResult.Written) {
-            retired.rejoin(key)
-            return refusal(HttpStatusCode.ServiceUnavailable, "topology is not wired")
+            if (earlier == null) retired.rejoin(key) else retired.retire(earlier)
+            return if (result is TopologyWriteResult.Refused) {
+                refused(key, result.findings)
+            } else {
+                refusal(HttpStatusCode.ServiceUnavailable, "topology is not wired")
+            }
         }
         unlink(command, topology.heads.filterKeys { it != key }.keys, topology)
         AccountOrderStore(statePaths.stateDir.resolve(ACCOUNT_ORDER_FILE)).set(key, emptyList())

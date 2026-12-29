@@ -44,7 +44,10 @@ internal class ConfigurationMount(
             guard.guarded(call) { removal.read(call.parameters["key"].orEmpty()).send(call) }
         }
         route.delete("/api/heads/{key}") {
-            guard.guarded(call) { removal.remove(call.parameters["key"].orEmpty()).send(call) }
+            guard.guarded(call) {
+                val anyway = call.request.queryParameters["anyway"] == "true"
+                removal.remove(call.parameters["key"].orEmpty(), anyway).send(call)
+            }
         }
         route.get("/api/topology") { guard.guarded(call) { topologyRoutes.read().send(call) } }
         route.post("/api/topology/remove-lines") {

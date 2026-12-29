@@ -15,7 +15,10 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.app.control.ModeMountPorts
 import splice.app.control.api.ControlBodies
 import splice.app.control.mount.ControlGuard
@@ -136,7 +139,8 @@ internal class ModesMount(private val ports: ModeMountPorts, private val guard: 
         }
     }
 
-    /** PUT /api/modes/<name>: the switch written, and the mode's row as it is after it. */
+    /** PUT /api/modes/<name>: the switch written, the mode's row as it is after it, and in `not_published` each
+     *  Desktop library that could not be brought up to date with it, with why. */
     private suspend fun switch(call: ApplicationCall, modes: DaemonModes) {
         val name = call.parameters["name"].orEmpty()
         val body = call.receiveText().takeIf(String::isNotBlank)?.let { text ->
@@ -149,8 +153,11 @@ internal class ModesMount(private val ports: ModeMountPorts, private val guard: 
             is Switched.Done -> {
                 // An mcp mode is one of Claude Desktop's MCP servers while it is on: its configuration follows now,
                 // for Desktop to read at its next start.
-                if (switched.mode.manifest.kind == ModeKind.MCP) ports.desktop?.publishAgain()
-                ControlReplies.respond(call, ModeRows(modes).row(switched.mode).toString())
+                val mcp = switched.mode.manifest.kind == ModeKind.MCP
+                val unwritten = if (mcp) ports.desktop?.publishAgain().orEmpty() else emptyList()
+                val row = ModeRows(modes).row(switched.mode)
+                val said = JsonObject(row + ("not_published" to JsonArray(unwritten.map(::JsonPrimitive))))
+                ControlReplies.respond(call, said.toString())
             }
             is Switched.Refused -> JsonReply(
                 HttpStatusCode.fromValue(switched.status),

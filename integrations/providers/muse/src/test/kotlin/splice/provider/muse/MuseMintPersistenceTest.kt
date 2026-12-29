@@ -1,8 +1,6 @@
 // NEW: MuseMintPersistence write-guard and non-object root pins.
 package splice.provider.muse
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -79,12 +77,4 @@ class MuseMintPersistenceTest {
         assertEquals(1, ran.get())
         assertEquals(original, Files.readString(file))
     }
-
-    private fun usageKey(apiKey: String): MuseSubscriptionKey = MuseSubscriptionKey(
-        apiKey = apiKey,
-        fields = Json.parseToJsonElement(
-            """{"api_key":"$apiKey","is_subs_active":true,"require_payment":false,
-                "subs_usage":{"weekly":{"used_percent":1,"resets_at":1}}}""",
-        ).jsonObject,
-    )
 }

@@ -60,3 +60,13 @@ test("missing archives or newly recomputed sums cannot pass release acceptance",
   manifest.sums.delete(first);
   expect(() => requireSeatdAssets(staged, manifest, pin)).toThrow(`required release asset missing from the release: ${first}`);
 });
+
+test("an archive that is gone from the release fails acceptance while its reviewed sum is still listed", async () => {
+  const { pin, staged, fetcher } = fixture();
+  await fetchSeatdAssets(pin, staged, fetcher);
+  const rows = Object.values(pin.platforms);
+  const manifest = { assets: rows.map((row) => row.asset), sums: new Map(rows.map(({ asset, sha256 }) => [asset, sha256])) };
+  const last = rows.at(-1)!.asset;
+  rmSync(join(staged, last));
+  expect(() => requireSeatdAssets(staged, manifest, pin)).toThrow(`required release asset missing from the release: ${last}`);
+});

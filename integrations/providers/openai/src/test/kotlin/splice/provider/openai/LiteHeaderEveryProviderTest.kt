@@ -3,9 +3,6 @@ package splice.provider.openai
 
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
@@ -17,12 +14,13 @@ import splice.dialect.responses.ResponsesQuirks
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import kotlin.time.Duration.Companion.seconds
 
 class LiteHeaderEveryProviderTest {
     @Test
     fun `an api-key openai head pinned to openai slash gpt-6 emits nothing`() {
-        val built = provider(OpenAiQuirks().defaultQuirks())
+        val built = provider(OpenAiQuirks().defaultQuirks(), model = "openai/gpt-6")
             .buildTurn(body("openai/gpt-6"), compact = false, sessionId = "s")
         assertNull(built.extraHeaders["x-openai-internal-codex-responses-lite"])
     }
@@ -36,20 +34,21 @@ class LiteHeaderEveryProviderTest {
                     responsesLiteModelRegex = Regex("gpt-5\\.6|gpt-6", RegexOption.IGNORE_CASE),
                 ),
             ),
+            model = "gpt-6",
         ).buildTurn(body("gpt-6"), compact = false, sessionId = "s")
         assertNull(built.extraHeaders["x-openai-internal-codex-responses-lite"])
     }
 
-    private fun provider(quirks: ResponsesQuirks) = OpenAiResponsesProvider(
+    private fun provider(quirks: ResponsesQuirks, model: String) = OpenAiResponsesProvider(
         tuning = ProviderTuning(
             name = ProviderName(key = "openai", label = "openai"),
             catalog = ModelCatalog(
                 discoveryPrefix = "claude-openai--",
-                models = listOf(ModelEntry(id = "gpt-6", contextWindow = 1_000_000)),
+                models = listOf(ModelEntry(id = model, contextWindow = 1_000_000)),
                 defaultContextWindow = 1_000_000,
             ),
-            pinnedModel = "gpt-6",
-            auth = LiteAuth,
+            pinnedModel = model,
+            auth = ApiKeyAuthProvider("OPENAI_API_KEY", envReader = { "sk-openai-key-abcdef" }),
             locations = ProviderLocations(baseUrl = "https://example.invalid/v1"),
             watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
         ),
@@ -60,10 +59,4 @@ class LiteHeaderEveryProviderTest {
     private fun body(model: String) = AnthropicParse.parseAnthropicBody(
         """{"model":"$model","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"Hi"}]}""",
     )
-}
-
-private object LiteAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok", null)
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "stub")
 }

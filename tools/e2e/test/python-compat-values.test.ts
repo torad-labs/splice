@@ -12,6 +12,7 @@ import {
   RemoteDisconnected, setKey, SSLCertVerificationError, sub, TimeoutError, TimeoutExpired, truthy, typeName,
   ValueError,
 } from "../src/compat/python-values.ts";
+import { thrown } from "./thrown.ts";
 
 interface ValuesGolden {
   pyInt: { input: string; expected: number }[];
@@ -30,15 +31,6 @@ const golden = JSON.parse(
 const num = (token: string): PyValue => ({
   __pyNum: token, isFloat: /[.eE]/.test(token) || token === "NaN" || token.includes("Infinity"),
 });
-
-function thrown(fn: () => unknown): Error {
-  try {
-    fn();
-  } catch (error) {
-    return error as Error;
-  }
-  throw new Error("expected a throw");
-}
 
 describe("python-values golden parity", () => {
   test("pyInt accepted literals", () => {

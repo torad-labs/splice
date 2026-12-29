@@ -100,7 +100,7 @@ public class PeerSupervisor(
     private val io: CoroutineDispatcher,
     private val log: LogSink,
     private val waiter: Waiter = ProcessWaiter(),
-    private val seatd: SeatdPeerBridge? = null,
+    seatd: SeatdPeerBridge? = null,
     /** seatd's event subscription, held while any peer is registered; its seat ends reconcile at once. */
     private val seats: SeatdSeatEvents? = null,
 ) : PeerHelpers {
@@ -207,10 +207,11 @@ public class PeerSupervisor(
     private suspend fun adopt() {
         val current = build.current()
         val peers = store.list()
+        if (peers.isEmpty()) return
         // One look at the seats for every peer, not one `seatd list` per peer bound to a seat.
-        val liveSeats = if (peers.isEmpty()) null else seatd?.liveSeatNames()
+        val seatLook = owners.look()
         for (peer in peers) {
-            if (owners.retired(peer.name, liveSeats) || !store.inboxRouting.runsHelper(peer.name)) continue
+            if (owners.retired(peer.name, seatLook) || !store.inboxRouting.runsHelper(peer.name)) continue
             adopt(peer.name, peer.sessionId, current)
         }
     }
@@ -235,10 +236,10 @@ public class PeerSupervisor(
         val peers = store.list()
         // No peer, no seat to ask about: the tick reads nothing while none is registered.
         if (peers.isEmpty()) return
-        val liveSeats = seatd?.liveSeatNames()
+        val seatLook = owners.look()
         for (peer in peers) {
             sessions[peer.name] = peer.sessionId
-            if (peer.name in held || owners.retired(peer.name, liveSeats)) continue
+            if (peer.name in held || owners.retired(peer.name, seatLook)) continue
             if (store.inboxRouting.runsHelper(peer.name)) reconcile(peer.name, peer.sessionId)
         }
     }
@@ -258,9 +259,10 @@ public class PeerSupervisor(
     }
 
     /** Starts [name]'s helper, unless it is a codex peer whose helper journaled, since [since], that its thread ended:
-     *  that peer is revoked instead, and nothing starts for it until its thread attaches again. */
+     *  that peer is revoked instead, and nothing starts for it until its thread attaches again. Each caller has just
+     *  asked whether the peer's owner, chat or seat is gone. */
     private suspend fun launch(name: String, failures: Int, since: Long = 0L) {
-        if (owners.retired(name) || ends.retired(name, since)) {
+        if (ends.retired(name, since)) {
             restarts.remove(name)
             sessions.remove(name)
             return
@@ -299,8 +301,15 @@ public class PeerSupervisor(
                 PeerRegistryFiles(places.registryDirs).withdraw(helper.pid, Path.of(helper.socket), sessionId)
             // A socket path is the pid's; when another process holds that pid's record, the socket is its too.
             if (ours) Files.deleteIfExists(Path.of(helper.socket))
-            // A helper started since this one was read has written its own helper.json, which stays.
-            if (helpers.read(files)?.pid == helper.pid) Files.deleteIfExists(files.helperJson)
+            // A helper writes and removes helper.json only while it holds helper.lock, so under that lock the file cannot
+            // change between this read and the delete. One that holds it now, or has written its own, keeps its file.
+            files.tryLock()?.let { lock ->
+                try {
+                    if (helpers.read(files) == helper) Files.deleteIfExists(files.helperJson)
+                } finally {
+                    lock.release()
+                }
+            }
         }
         cleaned.exceptionOrNull()?.let { say("$name: leftovers stay (${SafeFailureText.render(it)})") }
     }

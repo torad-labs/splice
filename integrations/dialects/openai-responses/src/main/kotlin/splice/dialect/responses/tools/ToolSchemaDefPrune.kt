@@ -14,7 +14,7 @@ import java.util.HexFormat
 // "%XY" — the escape char plus two hex digits.
 private const val PERCENT_ESCAPE_LEN = 3
 private const val HEX_RADIX = 16
-private const val ESCAPE: Byte = 0x25 // '%'
+private const val PERCENT_BYTE: Byte = 0x25 // '%'
 
 /** One schema child (a properties value, items, a composition arm, a non-bool
  *  additionalProperties) as the def-reachability walk reaches it. */
@@ -94,7 +94,7 @@ internal class SchemaDefPrune(private val shapes: SchemaShapes) {
         val bytes = ByteBuffer.allocate(source.size)
         var i = 0
         while (i < source.size) {
-            if (source[i] == ESCAPE) {
+            if (source[i] == PERCENT_BYTE) {
                 bytes.put(hexByte(source, i + 1) ?: return null)
                 i += PERCENT_ESCAPE_LEN
             } else {

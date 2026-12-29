@@ -81,13 +81,7 @@ class ApiKeyAuthProviderTest {
         Files.setPosixFilePermissions(externalDir, PosixFilePermissions.fromString("---------"))
         val logs = mutableListOf<String>()
         try {
-            val p = ApiKeyAuthProvider(
-                envVar = "OPENROUTER_API_KEY",
-                keyFile = link,
-                envReader = { null },
-                keyStore = KeyStore(tmp.resolve("keys.toml")),
-                log = logs::add,
-            )
+            val p = loggingProvider(link, KeyStore(tmp.resolve("keys.toml")), logs)
             assertNull(p.credentials(), "an unreadable key file is not a resolved credential")
             assertEquals(
                 1,

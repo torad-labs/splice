@@ -132,5 +132,26 @@ class MgmtKeyTest {
         assertFalse(key.matchesBearer("Bearer $old"), "the replaced key opens nothing")
         assertTrue(key.matchesBearer("Bearer $new"))
         assertEquals(new, MgmtKey(sp, log = {}).get(), "the next start serves the new key")
+
+        // Replaced while the first mint is still under way: the file and the key served end the same.
+        val file = tmp.resolve("state/first")
+        lateinit var held: FileHeldKey
+        val replacing = Thread { held.replace() }
+        val gate = FirstMintGate {
+            replacing.start()
+            replacing.join(500)
+        }
+        held = FileHeldKey(file, "k-", "key", "", {}, firstRun = gate)
+        held.get()
+        replacing.join()
+        assertEquals("${held.get()}\n", Files.readString(file))
+
+        // Two holders of the retired keys, each having read the file before the other wrote it.
+        val one = RetiredKeys(sp).also { it.holds("first") }
+        val other = RetiredKeys(sp).also { it.holds("second") }
+        one.retire("first")
+        other.retire("second")
+        val reread = RetiredKeys(sp)
+        assertTrue(reread.holds("first") && reread.holds("second"), "no retired key is forgotten")
     }
 }

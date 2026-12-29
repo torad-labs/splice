@@ -230,15 +230,5 @@ class LaunchProfileStateTest {
         assertEquals(bytes, sources.map { Files.readAllBytes(it).toList() })
     }
 
-    /** Every path under [root] (links as links), with a file's bytes and time. */
-    private fun snapshot(root: Path): Map<String, String> = Files.walk(root).use { paths ->
-        paths.toList().associate { path ->
-            val what = when {
-                Files.isSymbolicLink(path) -> "link:" + Files.readSymbolicLink(path)
-                Files.isRegularFile(path) -> "file:" + path.readText() + Files.getLastModifiedTime(path)
-                else -> "dir"
-            }
-            root.relativize(path).toString() to what
-        }
-    }
+    private fun snapshot(root: Path): Map<String, String> = FolderSnapshot(root).taken()
 }

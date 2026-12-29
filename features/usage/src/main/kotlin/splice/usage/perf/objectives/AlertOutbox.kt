@@ -23,7 +23,7 @@ internal class AlertOutbox(
             )
         } else {
             val attempt = AlertAttempt(key, rule.id, revision, event)
-            data.copy(deliveries = (retained + attempt).takeLast(MAX_DELIVERIES))
+            data.copy(deliveries = retained + attempt)
         }
     }
 

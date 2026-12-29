@@ -13,46 +13,28 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.index.WireBlockIndex
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
-import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.stream.FoldConfig
+import splice.head.AsksTwice
 import splice.head.TestResponsesProvider
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.HeadShape
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
-import splice.upstream.BuiltTurn
 import splice.upstream.Provider
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
-import splice.upstream.RoundInterceptor
 import splice.upstream.StreamTranslator
 import splice.upstream.TurnSignals
 import splice.upstream.sse.WireSink
 import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
 
 private const val OK = 200
 private const val CUT_TEXT = "The answer is"
 private const val WHOLE_TEXT = "The answer is forty-two."
 private const val EARLIER_TEXT = "Running the numbers."
 private const val FOLD_MODEL = "gpt-5.5"
-
-private class DraftTestAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-draft", "acct-draft")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 /** [base], telling the test once the text a round is cut in is in the sink the turn answers from. */
 private class TellsOnceWritten(
@@ -71,18 +53,6 @@ private class TellsOnceWritten(
             translator.driveTurn(events, telling)
         }
     }
-}
-
-/** [base], asking it twice for each round and answering with both, as code mode does when a script it ran leaves the
- *  client nothing to do. */
-private class AsksTwice(private val base: Provider) : Provider by base {
-    override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn =
-        base.buildTurn(body, compact, sessionId).copy(
-            roundInterceptor = RoundInterceptor { bodyJson, _, postRound ->
-                val _ = postRound(bodyJson)
-                postRound(bodyJson)
-            },
-        )
 }
 
 class TornAttemptDraftTest {
@@ -135,21 +105,4 @@ class TornAttemptDraftTest {
             .map { it.jsonObject["text"]?.jsonPrimitive?.content }
 
     private val reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed")
-
-    private fun provider(): Provider = TestResponsesProvider(
-        tuning = ProviderTuning(
-            name = ProviderName(key = "codex", label = "claudex"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry(FOLD_MODEL, "GPT-5.5", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
-            pinnedModel = "gpt-5.5",
-            auth = DraftTestAuth(),
-            locations = ProviderLocations(baseUrl = "http://127.0.0.1:1"),
-            watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-            loginCommand = "claudex login",
-        ),
-        reasoning = reasoning,
-    )
 }

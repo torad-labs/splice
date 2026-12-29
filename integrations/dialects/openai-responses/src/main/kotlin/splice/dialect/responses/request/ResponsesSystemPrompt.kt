@@ -15,10 +15,8 @@ import splice.core.prompt.Stripped
 import splice.core.prompt.SystemPromptMode
 import splice.core.util.JsonScalars
 
-/** Appends one developer input item after the client-built input, replaces the client's system
- *  text, or (STRIP, V4-170) deletes paragraphs from it where it sits. In append only the input
- *  array's closing edge moves, so every existing item — including lite's leading developer
- *  base-instructions item — stays byte-identical. */
+/** Adds one developer input item ([appended] says where), replaces the client's system text, or
+ *  (STRIP, V4-170) deletes paragraphs from it where it sits. */
 internal class ResponsesSystemPrompt {
     public fun apply(request: JsonObject, text: String, mode: SystemPromptMode): JsonObject {
         if (text.isEmpty()) return request

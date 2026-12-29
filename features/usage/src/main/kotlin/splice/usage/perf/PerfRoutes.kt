@@ -95,7 +95,10 @@ public class PerfRoutes(
             ?.requestsPending(wired, asked.since).orEmpty()
         val read = wired.filter { it.key !in pending }
         // taken here, outside every head's row lock, rather than by the first row that asks
-        if (read.isNotEmpty()) tags.take()
+        if (read.isNotEmpty()) {
+            tags.take()
+            asked.takeProjects()
+        }
         // read before the body is built: naming a login asks the roster, which suspends
         val names = read.associate { it.key to accounts.forHead(it.key) }
 

@@ -28,7 +28,6 @@ import splice.server.profile.ServerKey
 import splice.server.profile.ServerParts
 import splice.server.relay.HeadCommand
 import splice.server.relay.ProviderBound
-import splice.server.relay.ServedCommand
 import splice.server.relay.TurnAdmission
 import splice.server.relay.WatchedRelay
 import splice.server.routing.ServerTurnPaths
@@ -51,6 +50,7 @@ internal data class HeadRouting(
 internal class HeadCommandRoute(private val parts: ServerParts, private val routing: HeadRouting, log: LogSink) {
     private val paths = RequestPaths()
     private val bound = ProviderBound(parts.keys, log)
+    private val upgrade = MessagesUpgrade(routing.admission, routing.minimum, routing.voice)
 
     /** [rest] for the resolved [head], asked by [key]'s person: its turns or its launch. */
     suspend fun answer(call: ApplicationCall, key: ServerKey, head: SharedHead, rest: List<String>) {
@@ -68,9 +68,9 @@ internal class HeadCommandRoute(private val parts: ServerParts, private val rout
         val isTurn = ServerTurnPaths.messages(call, path)
         val minimum = routing.minimum
         val told = if (isTurn) minimum.told(call, TurnIdentity.of(call, key).person) else null
-        if (told != null && refusesUpgrade(call, key, HeadCommand(head), told)) return
+        if (told != null && upgrade.refuses(call, key, HeadCommand(head), told)) return
         if (!isTurn || told != null) {
-            if (!head.running()) return routing.catalog.notRunning(call, head)
+            if (!head.running()) return routing.catalog.notRunning(call, head.command)
             val asked = headTurn(call, key, head, path, told?.let(minimum::notice).orEmpty())
             routing.watched.turn(call, slot = null) { parts.carriers.relay.turn(call, asked) }
             return
@@ -79,18 +79,6 @@ internal class HeadCommandRoute(private val parts: ServerParts, private val rout
             val asked = headTurn(call, key, head, path, mapOf(parts.books.turns.named(turn)))
             parts.carriers.relay.turn(call, asked)
         }
-    }
-
-    private suspend fun refusesUpgrade(
-        call: ApplicationCall,
-        key: ServerKey,
-        command: ServedCommand,
-        told: String,
-    ): Boolean {
-        val admission = routing.admission
-        val denied = if (key.service == null) false else admission.refusesAccess(call, key, command)
-        return denied || admission.refusesNotice(call, key, command) ||
-            routing.minimum.refused(call, routing.voice, told)
     }
 
     /** [path] as [head] is handed it for the effective person, with [named] beside the upstream they prefer. */

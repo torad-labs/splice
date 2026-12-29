@@ -102,28 +102,15 @@ internal class KimiAuthStore(
         persist: RenewalPair.PersistGrant<KimiRefreshedTokens>,
     ): RenewalPair<KimiRefreshedTokens>? {
         val snap = oauth.parseSnapshot(authPath, synthesizeExpiry, text) ?: return null
-        return RenewalPair(snap.access, snap.refresh, adopt = { adopt(snap) }, persist = persist)
+        return RenewalPair(snap.access, snap.refresh, adopt = ::adopt, persist = persist)
     }
 
-    private fun adopt(snap: Snapshot): RefreshOutcome.Refreshed? {
-        // A peer can replace the file between the read and either stat. Cache only a complete snapshot.
-        return Cancellables.runCatchingCancellable {
-            val mtime = Files.getLastModifiedTime(authPath).toMillis()
-            Cache(snap, mtime, clock(), Files.size(authPath))
-        }
-            .onFailure {
-                log(
-                    "[kimi-auth] stat of $authPath failed: ${SafeFailureText.render(it)}; " +
-                        "skipping peer rotation, refreshing instead",
-                )
-            }
-            .getOrNull()
-            ?.let { fresh ->
-                cache = fresh
-                RefreshOutcome.Refreshed(
-                    Credentials.ApiKey(key = fresh.snapshot.access, header = "x-api-key", prefix = ""),
-                )
-            }
+    /** Serves a peer's token as the pair was read and caches nothing. A peer can replace the file again between that read
+     *  and a stat, and the older token under the newer file's stamp would then be served for the whole cache window. The
+     *  next lookup reads the file, its expiry by the one policy [readSnapshot] applies. */
+    private fun adopt(access: String): RefreshOutcome.Refreshed {
+        clearCache()
+        return RefreshOutcome.Refreshed(Credentials.ApiKey(key = access, header = "x-api-key", prefix = ""))
     }
 
     internal fun describe(identity: CredentialFileIdentity?, latch: InvalidGrantLatch): AuthDescription {

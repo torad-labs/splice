@@ -33,7 +33,11 @@ test("availability refuses ambiguous, unknown and lossy catalog inputs", () => {
     { models: [{ slug: "x", tool_mode: "direct" }, { slug: "x", tool_mode: "direct" }] }]) {
     expect(() => availabilityCatalog(bytes(value), "x", "direct")).toThrow();
   }
-  expect(() => availabilityCatalog(Buffer.from('{"models":[{"slug":"x","tool_mode":"direct"}],"opaque":9007199254740993}'), "x", "direct")).toThrow("round an integer");
+  expect(() => availabilityCatalog(Buffer.from('{"models":[{"slug":"x","tool_mode":"direct"}],"opaque":9007199254740993}'), "x", "direct")).toThrow("change the number 9007199254740993");
+  for (const lost of ["1e400", "0.12345678901234567890"]) {
+    expect(() => availabilityCatalog(Buffer.from(`{"models":[{"slug":"x","tool_mode":"direct"}],"opaque":${lost}}`), "x", "direct")).toThrow(`change the number ${lost}`);
+  }
+  expect(() => availabilityCatalog(Buffer.from('{"models":[{"slug":"x","tool_mode":"direct"}],"opaque":[0,1.0,15e-1,-2.50E+3,0.1]}'), "x", "direct")).not.toThrow();
 });
 
 function run(): CliRun {

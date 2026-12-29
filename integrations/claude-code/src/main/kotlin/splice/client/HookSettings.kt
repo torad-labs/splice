@@ -79,16 +79,7 @@ internal object HookSettings {
                 val users = subtract(userEntries(localEvents?.get(event), owned), userEntries(prior, owned))
                 // The local file can already carry inherited entries. Match occurrences, not a set:
                 // intentional duplicates and every surviving local entry retain their exact order.
-                val inherited = users.toMutableList()
-                val fresh = userEntries(globalEvents?.get(event), owned).filter { entry ->
-                    val index = inherited.indexOf(entry)
-                    if (index < 0) {
-                        true
-                    } else {
-                        inherited.removeAt(index)
-                        false
-                    }
-                }
+                val fresh = subtract(userEntries(globalEvents?.get(event), owned), users)
                 nextInherited[event] = JsonArray(fresh)
                 JsonArray(users + fresh + additions[event].orEmpty())
             },

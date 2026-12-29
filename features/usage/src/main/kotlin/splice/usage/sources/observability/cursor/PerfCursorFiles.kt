@@ -14,6 +14,7 @@ import java.nio.channels.OverlappingFileLockException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.DirectoryStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -62,7 +63,7 @@ internal class PerfCursorFiles(private val directory: Path) {
     public fun prune(now: Long, reserveFiles: Int): Long {
         val root = directory.toAbsolutePath().parent
         if (!Files.exists(root)) return 0L
-        return Files.newDirectoryStream(root, "*-cursors").use { directories ->
+        return Files.newDirectoryStream(root) { cursorDirectory(it) }.use { directories ->
             var total = 0L
             var count = 0
             for (path in directories) {
@@ -71,6 +72,12 @@ internal class PerfCursorFiles(private val directory: Path) {
             }
             total
         }
+    }
+
+    /** This owner's folder, the one beside each command's perf log, and the request evidence's. */
+    private fun cursorDirectory(path: Path): Boolean {
+        val name = path.fileName.toString()
+        return path == directory.toAbsolutePath() || name.endsWith(LOG_CURSORS) || name == EVIDENCE_CURSORS
     }
 
     public fun lock(): FileChannel {
@@ -200,23 +207,37 @@ private class CursorPruneSweep(private val stream: DirectoryStream<Path>) : Auto
         throw (failure.cause ?: failure)
     }
 
-    private fun retainedBytes(path: Path, now: Long): Long? = try {
-        if (Files.getLastModifiedTime(path).toMillis() < now - PERF_CURSOR_TTL_MS) {
-            Files.deleteIfExists(path)
+    /** What a live cursor file holds, or null for one now expired and for an entry no cursor wrote, which stays. */
+    private fun retainedBytes(path: Path, now: Long): Long? {
+        val written = CURSOR_FILE.matches(path.fileName.toString())
+        if (!written || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return null
+        return try {
+            if (Files.getLastModifiedTime(path).toMillis() < now - PERF_CURSOR_TTL_MS) {
+                Files.deleteIfExists(path)
+                null
+            } else {
+                Files.size(path)
+            }
+        } catch (failure: NoSuchFileException) {
+            // Another cooperating process may have expired this entry between bounded passes.
+            HandledFailures.record("perf_cursor_pruning.entry_expired", failure)
             null
-        } else {
-            Files.size(path)
         }
-    } catch (failure: NoSuchFileException) {
-        // Another cooperating process may have expired this entry between bounded passes.
-        HandledFailures.record("perf_cursor_pruning.entry_expired", failure)
-        null
     }
 
     override fun close() {
         Cancellables.withCleanup({ lease?.close() }) { stream.close() }
     }
 }
+
+// The folder beside a command's perf log is named after the log.
+private const val LOG_CURSORS = ".jsonl-cursors"
+private const val EVIDENCE_CURSORS = "perf-evidence-cursors"
+
+// A cursor's index, manifest and scratch table, and the temporary file SecureFile leaves when a manifest's save dies.
+private val CURSOR_FILE = Regex(
+    "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(idx|json|seen)|\\.secure[0-9]+\\.tmp",
+)
 
 private data class CursorPruneRead(val files: Int, val bytes: Long, val more: Boolean)
 

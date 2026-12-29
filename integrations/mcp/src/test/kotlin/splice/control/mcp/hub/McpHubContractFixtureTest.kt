@@ -22,7 +22,7 @@ class McpHubContractFixtureTest {
     private val codec = JsonRpcCodec()
 
     @Test
-    fun `JVM hub storage, fields, routes, and headers match shared contract fixture`() {
+    fun `JVM hub storage and field names match the shared contract, whose paths and headers stay fixed`() {
         val contract = loadContract()
         val files = contract.getValue("files").jsonObject
         val fields = contract.getValue("front_state_fields").jsonObject
@@ -50,6 +50,10 @@ class McpHubContractFixtureTest {
         val report = checkNotNull(HubFront(frontFile).report()) { "sample front state must decode cleanly" }
         assertSampleRoutesAndBindings(report)
         assertSampleDrainsAndRelay(report)
+
+        // The front reads only a JSON false as a per-session route, so the daemon does too.
+        Files.writeString(frontFile, sampleState.toString().replace("\"shared\":false", "\"shared\":\"false\""))
+        assertEquals(listOf(true, true), HubFront(frontFile).report()?.routes?.map { it.shared })
     }
 
     private fun assertSampleRoutesAndBindings(report: HubReport) {

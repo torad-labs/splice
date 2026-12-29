@@ -111,7 +111,6 @@ internal class PreDriveRefusals(
         val tag = if (defect) OutcomeTag.UNEXPECTED.wire else OutcomeTags.failure(cause)
         val refusal = LocalRefusal(tag, said(call, request, sentence), trace)
         driver.recordLocalRefusal(meta, admitted.perf, admitted.t0, refusal)
-        admitted.close()
         responses.respondRefusal(call, cause, if (defect) OutcomeTag.UNEXPECTED else null)
     }
 

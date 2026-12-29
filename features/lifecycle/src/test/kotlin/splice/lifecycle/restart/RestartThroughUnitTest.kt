@@ -6,7 +6,6 @@
 // plays systemd's part: `restart` brings up the new version, `start` serves it again after a stop.
 package splice.lifecycle.restart
 
-import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -20,6 +19,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.ServerAddress
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonSettings
+import splice.lifecycle.reply
 import splice.lifecycle.start.DaemonColdStart
 import splice.lifecycle.start.SupervisedStart
 import splice.lifecycle.start.Systemctl
@@ -110,13 +110,6 @@ internal open class UnitRestartRig {
         }
 
         fun close() = server.stop(0)
-
-        private fun HttpExchange.reply(body: String) {
-            val bytes = body.toByteArray()
-            responseHeaders.add("Content-Type", "application/json")
-            sendResponseHeaders(200, bytes.size.toLong())
-            responseBody.use { it.write(bytes) }
-        }
     }
 
     /** `cat` finds the unit; `is-active` answers [active]; `restart` and `start` play systemd, and `kill` is the
@@ -127,6 +120,7 @@ internal open class UnitRestartRig {
         private val onRestart: () -> Unit = {},
         private val onStart: () -> Unit = {},
         private val onSignal: () -> Unit = {},
+        private val signalled: Int = 0,
         val environment: String? = null,
     ) : Systemctl {
         val calls = CopyOnWriteArrayList<List<String>>()
@@ -137,7 +131,7 @@ internal open class UnitRestartRig {
                 "is-active" -> isActive()
                 "restart" -> restart()
                 "start" -> 0.also { onStart() }
-                "kill" -> 0.also { onSignal() }
+                "kill" -> signalled.also { onSignal() }
                 else -> error("unexpected systemctl verb: $args")
             }
         }
@@ -242,19 +236,25 @@ internal class EnsureLaunchTest : UnitRestartRig() {
         }
     }
 
+    /** An older daemon whose launcher can start the next one beside it. */
+    private fun staleDaemon() = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
+
+    /** A unit whose launcher answers its signal with the current daemon in place of [daemon]. */
+    private fun rolls(daemon: FakeDaemon, restartOk: Boolean = true) = FakeSystemctl(
+        active = true,
+        restartOk = restartOk,
+        onSignal = {
+            daemon.process = ""","pid":202,"launcher":"$SHIM_VERSION""""
+            daemon.version = GATEWAY_VERSION
+        },
+    )
+
     @Test
     fun `a stale wrapper launch rolls the matching legacy unit through its symlink`(@TempDir tmp: Path) {
         val root = Files.createDirectories(tmp.resolve(LEGACY_STATE))
         val alias = Files.createSymbolicLink(tmp.resolve("alias"), root)
-        val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
-        val ctl = FakeSystemctl(
-            active = true,
-            restartOk = false,
-            onSignal = {
-                daemon.process = ""","pid":202,"launcher":"$SHIM_VERSION""""
-                daemon.version = GATEWAY_VERSION
-            },
-        )
+        val daemon = staleDaemon()
+        val ctl = rolls(daemon, restartOk = false)
         try {
             val verb = command(tmp, daemon.port, ctl, mapOf("SPLICE_STATE_DIR" to alias.toString()))
             val launch = verb.ensureLaunch()
@@ -415,14 +415,8 @@ internal class EnsureLaunchTest : UnitRestartRig() {
 
     @Test
     fun `an XDG config root that is the unit's own does not stop a stale launch from rolling it`(@TempDir tmp: Path) {
-        val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
-        val ctl = FakeSystemctl(
-            active = true,
-            onSignal = {
-                daemon.process = ""","pid":202,"launcher":"$SHIM_VERSION""""
-                daemon.version = GATEWAY_VERSION
-            },
-        )
+        val daemon = staleDaemon()
+        val ctl = rolls(daemon)
         try {
             val xdg = mapOf("XDG_CONFIG_HOME" to tmp.resolve(".config").toString())
             val launch = command(tmp, daemon.port, ctl, xdg).ensureLaunch()

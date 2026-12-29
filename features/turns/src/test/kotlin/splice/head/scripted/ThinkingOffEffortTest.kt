@@ -43,13 +43,17 @@ class ThinkingOffEffortTest {
     fun `a Chat head sends the asked effort when thinking is off`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { chatAnswer("answered") })
+            val head = chat()
 
-            val answer = chat().client.send(thinkingOff("high"))
+            // Two efforts, so a head that always sends one of them is caught.
+            for (asked in listOf("high", "low")) {
+                val answer = head.client.send(thinkingOff(asked))
 
-            val sent = sentTo("/chat/completions")
-            val seen = "sent $sent: ${answer.describe()}"
-            assertEquals("high", sent["reasoning_effort"]?.jsonPrimitive?.content, seen)
-            assertEquals("high", (sent["reasoning"] as? JsonObject)?.get("effort")?.jsonPrimitive?.content, seen)
+                val sent = sentTo("/chat/completions")
+                val seen = "asked $asked, sent $sent: ${answer.describe()}"
+                assertEquals(asked, sent["reasoning_effort"]?.jsonPrimitive?.content, seen)
+                assertEquals(asked, (sent["reasoning"] as? JsonObject)?.get("effort")?.jsonPrimitive?.content, seen)
+            }
         }
     }
 

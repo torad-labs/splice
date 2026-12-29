@@ -13,23 +13,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.FixturePorts
-import splice.app.control.HeadSources
 import splice.app.control.ManagedHead
+import splice.app.control.NoCredentials
+import splice.app.control.StandInHead
 import splice.app.control.StatuslineContext
-import splice.app.control.UsageWarning
-import splice.app.control.UsageWarningSource
+import splice.app.control.managedStandIn
 import splice.app.control.mount.fallback.SessionFallbackRoute
 import splice.app.head.SESSION_FALLBACKS_FILE
 import splice.app.head.SessionFallbackStore
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.http.JsonReply
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
@@ -39,9 +32,6 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import java.nio.file.Path
 
 private const val SESSION = "0b9c-a-session"
@@ -79,6 +69,12 @@ class SessionFallbackRouteTest {
         val reply = route(tmp).set(SESSION, """{"model":"gpt-6-luna"}""")
         assertEquals(HttpStatusCode.BadRequest, reply.status)
         assertTrue(error(reply).contains("gpt-6-luna"), error(reply))
+
+        // a command splice no longer runs has no model, whatever another command has
+        val retired = registry(record(SESSION, "builder").copy(route = SessionRoute.Head("retired")))
+        val gone = route(tmp, retired).set(SESSION, """{"model":"$OPUS"}""")
+        assertEquals(HttpStatusCode.BadRequest, gone.status)
+        assertTrue(error(gone).contains("retired"), error(gone))
         assertEquals(emptyMap<String, String>(), listed(route(tmp).list()))
     }
 
@@ -142,30 +138,7 @@ class SessionFallbackRouteTest {
     private fun listed(reply: JsonReply): Map<String, String> =
         body(reply).getValue("sessions").jsonObject.mapValues { it.value.jsonPrimitive.content }
 
-    private fun claudeHead(): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = "claude"
-            override val label: String = "claude"
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = object : AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = AuthDescription(false, "client", emptyMap())
-        },
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
+    private fun claudeHead(): ManagedHead = managedStandIn(StandInHead("claude"), NoCredentials("client")).copy(
         statusline = StatuslineContext(
             catalog = ModelCatalog(
                 discoveryPrefix = "claude--",

@@ -57,8 +57,9 @@ class ConfigPreflightTest {
         val (code, said) = run(root, demo.replace("provider = \"demo\"", "provider = \"missing\""))
 
         assertEquals(CONFIG_REFUSED_EXIT, code)
-        assertTrue(said.contains("splice: off: heads.one (line"), said)
-        assertTrue(said.contains("line"), said)
+        // The line of the head's own `provider = "missing"`, counted in the file as written.
+        val line = Files.readAllLines(root.resolve("splice.toml")).indexOf("provider = \"missing\"") + 1
+        assertTrue(said.contains("splice: off: heads.one (line $line):"), said)
         assertFalse(said.contains(SECRET), "no value reaches the report")
     }
 

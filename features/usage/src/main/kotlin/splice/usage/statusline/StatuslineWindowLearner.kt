@@ -16,15 +16,13 @@ internal class StatuslineWindowLearner(
     private val store: ClientWindows?,
 ) {
     fun learn(root: JsonObject) {
-        val id = text((root["model"] as? JsonObject)?.get("id")) ?: return
+        val id = JsonScalars.str((root["model"] as? JsonObject)?.get("id")) ?: return
         val current = catalog ?: return
         val learnedClaude = id.startsWith("claude-") && !current.presented.selectorSized(id)
         if (!current.envGoverned(id) && !learnedClaude) return
         val size = long((root["context_window"] as? JsonObject)?.get("context_window_size"))
-        store?.record(text(root["session_id"]), size)
+        store?.record(JsonScalars.str(root["session_id"]), size)
     }
-
-    private fun text(element: JsonElement?): String? = JsonScalars.str(element)
 
     private fun long(element: JsonElement?): Long? = JsonScalars.str(element)?.toLongOrNull()
 }

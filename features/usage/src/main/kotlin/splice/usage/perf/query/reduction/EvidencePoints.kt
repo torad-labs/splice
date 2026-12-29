@@ -22,7 +22,7 @@ import splice.usage.perf.query.reduction.PerfEvidenceWindow.inside
 internal class EvidencePoints(private val query: PerfQuery) {
     val supported = setOf(
         "requests_arrived", "requests_finished", "requests_good", "requests_bad", "requests_unknown",
-        "attempts_started", "attempts_finished", "input_tokens", "output_tokens", "cached_tokens", "missing_usage",
+        "attempts_started", "attempts_finished",
         "arrival_to_terminal_ms", "arrival_to_first_meaningful_content_ms", "arrival_to_first_reasoning_ms",
         "arrival_to_first_text_ms", "arrival_to_first_tool_ms", "arrival_to_first_client_byte_ms",
         "queue_wait_ms", "upstream_gap_max_ms", "downstream_gap_max_ms", "attempt_duration_ms",

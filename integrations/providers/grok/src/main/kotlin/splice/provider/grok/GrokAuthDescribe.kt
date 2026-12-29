@@ -4,6 +4,7 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.INVALID_GRANT_REASON
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
 import splice.core.util.LoopbackOverride
 import splice.core.util.SafeFailureText
 import splice.upstream.credentials.TokenRenewal
@@ -37,7 +38,7 @@ internal class GrokAuthDescribe(
 ) {
     internal fun describe(): AuthDescription {
         val presentOutcome = Cancellables.runCatchingCancellable {
-            authJson.tokensOf()?.get("access_token") != null
+            JsonScalars.str(authJson.tokensOf(), "access_token") != null
         }
         val readFailure = presentOutcome.exceptionOrNull()
         val present = readFailure == null && presentOutcome.getOrThrow()

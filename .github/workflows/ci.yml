@@ -152,15 +152,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/ci-setup
-      # The key's first part covers what every module compiles with. A set from before such a change saves nothing, and GitHub
-      # offers a pull request its own old set before main's: on Dec 29, 2026 four pull requests took theirs and compiled all.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/saved-classes
         if: github.event_name == 'pull_request'
         id: last
         with:
-          path: .ci/plugins
-          key: classes-${{ hashFiles('build-logic/src/main/**', 'build-logic/*.kts', 'build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/**') }}-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts') }}
-          restore-keys: classes-${{ hashFiles('build-logic/src/main/**', 'build-logic/*.kts', 'build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/**') }}-
+          do: restore
       - run: bun tools/gate ci "$GITHUB_JOB"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -172,11 +168,10 @@ jobs:
           if-no-files-found: error
       # GitHub gives a pull request's cache to that pull request alone, and main's to every pull request.
       - name: Keep the classes for the next push
-        if: github.job == 'test-classes' && steps.last.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.job == 'test-classes' && steps.last.outputs.exact != 'true'
+        uses: ./.github/actions/saved-classes
         with:
-          path: .ci/plugins
-          key: classes-${{ hashFiles('build-logic/src/main/**', 'build-logic/*.kts', 'build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/**') }}-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts') }}
+          do: save
 
   # The same with every module's tests, for the workers that run them. The others start on the job above, a minute or more
   # sooner. Until Dec 27, 2026 each of ten JVM workers compiled its share of the tests: 3,561 s in all, against 2,941 s

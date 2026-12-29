@@ -77,7 +77,7 @@ public class PeerSendRoute(
     }
 
     internal suspend fun sendAnswer(principal: PeerPrincipal, body: JsonObject?): PeerAnswer {
-        val config = store.get(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+        if (store.get(principal) == null) return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
         val to = PeerReplies.string(body, "to")?.trim()?.takeIf { it.isNotEmpty() }
         val text = PeerReplies.string(body, "text")
         if (to == null || text == null) {
@@ -86,9 +86,9 @@ public class PeerSendRoute(
         PeerReplies.textRefusal(text)?.let { return it }
         return when (val destination = tailnet.destination(to)) {
             is PeerDestination.Malformed -> PeerReplies.refuse(HttpStatusCode.BadRequest, destination.reason)
-            is PeerDestination.Here -> requested(principal, config, destination.target, text, body)
+            is PeerDestination.Here -> requested(principal, destination.target, text, body)
             is PeerDestination.Machine ->
-                requested(principal, config, destination.address, text, body, onWire(destination))
+                requested(principal, destination.address, text, body, onWire(destination))
         }
     }
 
@@ -98,7 +98,6 @@ public class PeerSendRoute(
      *  to [remote], another machine, goes there once this peer's scope and rate allow it. */
     private suspend fun requested(
         principal: PeerPrincipal,
-        config: PeerConfig,
         to: String,
         text: String,
         body: JsonObject?,
@@ -107,8 +106,8 @@ public class PeerSendRoute(
         val request = PeerSendRequests.of(body, text)
         val malformed = request.refusal(body)
         val id = request.id?.takeIf { malformed == null }
-        return oneAtATime(config.name, id) {
-            val prior = id?.let { parts.mail?.prior(config.name, it) }
+        return oneAtATime(principal.name, id) {
+            val prior = id?.let { parts.mail?.prior(principal.name, it) }
             val turn = PeerSendRequests.turn(prior, request, to)
             when {
                 malformed != null -> PeerReplies.refuse(HttpStatusCode.BadRequest, malformed)
@@ -123,8 +122,8 @@ public class PeerSendRoute(
                         repeat = true,
                     ),
                 )
-                remote != null -> forward(config, remote, Sending(to, text, request, turn))
-                else -> here(principal, config, Sending(to, text, request, turn))
+                remote != null -> forward(principal, remote, Sending(to, text, request, turn))
+                else -> here(principal, Sending(to, text, request, turn))
             }
         }
     }
@@ -132,7 +131,7 @@ public class PeerSendRoute(
     /** A target that names no machine: a session here first, as it always was. Only when nothing here answers to it
      *  are the owner's other machines asked: one session there is sent to over the tailnet, several are answered with
      *  their addresses to choose from, and none is the local miss. */
-    private suspend fun here(principal: PeerPrincipal, config: PeerConfig, sending: Sending): PeerAnswer {
+    private suspend fun here(principal: PeerPrincipal, sending: Sending): PeerAnswer {
         val to = sending.to
         val resolution = drivers.resolve(to)
         if (resolution.target !is PeerTarget.None) return resolved(principal, resolution, sending)
@@ -140,7 +139,8 @@ public class PeerSendRoute(
         val only = found.singleOrNull()
         return when {
             found.isEmpty() -> PeerReplies.unresolved(resolution.target)
-            only != null -> forward(config, PeerDestination.Machine(only.name, only.machine, only.target), sending, to)
+            only != null ->
+                forward(principal, PeerDestination.Machine(only.name, only.machine, only.target), sending, to)
             else -> PeerReplies.choices(to, found)
         }
     }
@@ -216,13 +216,15 @@ public class PeerSendRoute(
 
     /** Scope, then rate, then the other machine: the order a local send keeps, with the other machine's own target
      *  resolution standing in for this one's. The sender is this peer's registered name, never the request's. A send
-     *  by a [plain] name the directory found meets the scope by that name, or by the whole address. */
+     *  by a [plain] name the directory found meets the scope by that name, or by the whole address. Asking the other
+     *  machines and waiting for the id's turn take a while, so the registration and its scope are read here. */
     private suspend fun forward(
-        config: PeerConfig,
+        principal: PeerPrincipal,
         remote: PeerDestination.Machine,
         sending: Sending,
         plain: String? = null,
     ): PeerAnswer {
+        val config = store.get(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
         val byName = plain != null && store.mayReach(config, plain, null, listOf(remote.peer))
         if (!byName && !store.mayReach(config, remote.address, null)) {
             return PeerReplies.refuse(HttpStatusCode.Forbidden, "the target is outside this peer's sendTo")

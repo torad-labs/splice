@@ -31,6 +31,7 @@ internal class NativeObservations(
     )
     private var retirement: Deferred<Unit>? = null
     private var initialClaimed = false
+    private var dispatching: NativeControlPreemption? = null
 
     /** Only responses already received before forwarding a reply can be stale. A pending observation
      *  can still return a deliberate yield_control() from the code that runs after the callback. */
@@ -51,6 +52,19 @@ internal class NativeObservations(
             }
             return it
         }
+        // Until dispatch registers the wait, the transport cannot route a yield by operation id.
+        val preemption = NativeControlPreemption()
+        synchronized(this) { dispatching = preemption }
+        val observation = try {
+            dispatchWait(yieldTimeMs)
+        } finally {
+            synchronized(this) { dispatching = null }
+        }
+        if (preemption.requested) connection.send(NativeRequests.control("operation/yield", observation.id))
+        return observation
+    }
+
+    private suspend fun dispatchWait(yieldTimeMs: BigInteger): NativeObservation {
         return NativeTraceContext.preserve {
             val operation = connection.prepare()
             val observation = NativeObservation(operation.id, operation.response, initial = false)
@@ -87,7 +101,14 @@ internal class NativeObservations(
     }
 
     suspend fun yieldObservation() {
-        current?.let { connection.send(NativeRequests.control("operation/yield", it.id)) }
+        val observation = synchronized(this) {
+            dispatching?.let {
+                it.request()
+                return
+            }
+            current
+        } ?: return
+        connection.send(NativeRequests.control("operation/yield", observation.id))
     }
 
     suspend fun abandon() {

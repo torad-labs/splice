@@ -75,8 +75,9 @@ public fun interface TeamGatewayBooks {
 @Serializable
 private data class BindBody(val bindings: Map<String, String?> = emptyMap())
 
+/** The field has no default: null clears a slot's instructions, so a body that leaves it out is refused. */
 @Serializable
-private data class InstructionsBody(val instructions: String? = null)
+private data class InstructionsBody(val instructions: String?)
 
 public class TeamsRoutes(
     private val teams: TeamSource,

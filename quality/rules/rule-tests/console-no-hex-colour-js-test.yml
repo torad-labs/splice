@@ -3,7 +3,15 @@ valid:
   - 'const color = getComputedStyle(el).getPropertyValue("--ink");'
   - 'const anchor = "#section";'
   - 'const note = "issue #123456";'
+  - 'el.style.cssText = "color: var(--ink); fill: var(--verdigris)";'
+  - 'const link = `<a href="#abc" style="color: var(--ink)">jump</a>`;'
 invalid:
   - 'const color = "#ff0000";'
   - 'const short = "#abc";'
   - 'const alpha = "#11223344";'
+  # inside CSS or HTML text
+  - 'el.style.cssText = "color:#abc;";'
+  - 'el.style.cssText = "padding: 0; background: #11223344";'
+  - 'const icon = `<svg><path fill="#112233"/></svg>`;'
+  - 'el.style.border = "1px solid #abcd";'
+  - 'el.style.backgroundImage = "linear-gradient(90deg, #abc, #fff)";'

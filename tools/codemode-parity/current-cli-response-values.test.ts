@@ -74,6 +74,10 @@ test("a raw typed member cannot inherit a sibling call or an unrelated frontend 
   expect(() => cliResponseMemberValues(source, candidate, inventory)).toThrow("call ownership changed");
   rows[0]!.call_id = "exec-1"; rows[0]!.type = "function_call";
   expect(() => cliResponseMemberValues(source, candidate, inventory)).toThrow();
+  const incomplete = paired([{ type: "function_call", name: "wait", arguments: "{}" }]);
+  expect(() => cliResponseMemberValues(incomplete.source, incomplete.candidate, inventory)).toThrow("lacks its required call_id");
+  const anonymous = paired([{ type: "function_call_output", output: "no call named" }]);
+  expect(() => cliResponseMemberValues(anonymous.source, anonymous.candidate, inventory)).not.toThrow();
 });
 
 test("gateway value plans cannot waive unrelated fields, functions or changed source bindings", () => {

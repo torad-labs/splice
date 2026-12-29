@@ -95,5 +95,6 @@ class ListedPricingTest {
         assertNull(ratesOf("""{"prompt":"cheap","completion":"0.00001"}"""), "a price that is not a number")
         assertNull(ratesOf("""{"prompt":"0.000002","completion":"-1"}"""), "one side dynamic")
         assertNull(ratesOf("""["prompt"]"""), "a pricing value that is not an object")
+        assertNull(ratesOf("""{"prompt":"1e400","completion":"0"}"""), "a price past any number a card holds")
     }
 }

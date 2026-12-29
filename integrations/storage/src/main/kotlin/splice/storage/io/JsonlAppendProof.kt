@@ -50,16 +50,11 @@ public object JsonlAppendProof {
 
     public fun version(file: Path): JsonlFileVersion {
         val attributes = FileStat(file, "isRegularFile,creationTime,lastModifiedTime,size")
-        val changed = if ("unix" in file.fileSystem.supportedFileAttributeViews()) {
-            Files.getAttribute(file, "unix:ctime") as? FileTime
-        } else {
-            null
-        }
         return JsonlFileVersion(
             attributes.identity,
             attributes["creationTime"] as? FileTime ?: error("missing creation time"),
             attributes["lastModifiedTime"] as? FileTime ?: error("missing modification time"),
-            changed,
+            attributes.changed,
             attributes["size"] as? Long ?: error("missing file size"),
             attributes["isRegularFile"] == true,
         )
@@ -79,10 +74,10 @@ public object JsonlAppendProof {
     public fun current(file: Path): JsonlAppendReceipt? = receipts[file.toAbsolutePath().normalize()]
 
     @Synchronized
-    internal fun appended(file: Path, before: JsonlFileVersion?, after: JsonlFileVersion) {
+    internal fun appended(file: Path, before: JsonlFileVersion?, after: JsonlFileVersion, bytes: Int) {
         val path = file.toAbsolutePath().normalize()
         val previous = receipts.remove(path)
-        if (before == null || !valid(before, after)) return
+        if (before == null || !valid(before, after, bytes)) return
         receipts[path] = previous?.extend(before, after) ?: JsonlAppendReceipt(before, after, AppendChain())
         if (receipts.size > APPEND_PROOF_PATHS) receipts.remove(receipts.keys.first())
     }
@@ -92,7 +87,8 @@ public object JsonlAppendProof {
         receipts.remove(file.toAbsolutePath().normalize())
     }
 
-    private fun valid(before: JsonlFileVersion, after: JsonlFileVersion): Boolean =
+    /** Whether the one change between the two is an append of [bytes]. */
+    private fun valid(before: JsonlFileVersion, after: JsonlFileVersion, bytes: Int): Boolean =
         before.regular && after.regular && before.changed != null && after.changed != null &&
-            before.key != null && before.key == after.key && before.size < after.size
+            before.key != null && before.key == after.key && after.size - before.size == bytes.toLong()
 }

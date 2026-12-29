@@ -51,6 +51,12 @@ class CurrentWorkTest {
         return Json.parseToJsonElement(parts.single().jsonObject.getValue("text").jsonPrimitive.content).jsonObject
     }
 
+    /** Whether [response] is a JSON-RPC error or a tool result marked as one. */
+    private fun refused(response: String): Boolean {
+        val answer = Json.parseToJsonElement(response).jsonObject
+        return "error" in answer || answer["result"]?.jsonObject?.get("isError") == JsonPrimitive(true)
+    }
+
     @Test
     fun `assigned seats can recover their own criteria but never claim verification`() = runBlocking {
         val session = session()
@@ -96,7 +102,7 @@ class CurrentWorkTest {
             assertTrue("current_work" in session.toolNames())
             val refusal = session.answer(call.replace("\"arguments\":{}", "\"arguments\":{\"seat\":\"neighbor\"}"))!!
             assertFalse("Benchmark" in refusal)
-            assertTrue("isError" in refusal || "error" in refusal)
+            assertTrue(refused(refusal), refusal)
             reply = replacement
             assertFalse("Benchmark" in session.answer(call)!!)
             reply = initial

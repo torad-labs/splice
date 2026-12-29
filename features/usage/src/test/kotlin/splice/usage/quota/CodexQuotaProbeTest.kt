@@ -10,10 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
 import splice.core.util.WallClock
 
@@ -73,12 +70,10 @@ class CodexQuotaProbeTest {
 
     @Test
     fun `codex GET sends Authorization then Accept then ChatGPT-Account-Id and no xAI headers`() = runTest {
-        var captured: Map<String, String>? = null
-        var order: List<String>? = null
+        var captured: List<Pair<String, String>>? = null
         val body = """{"rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000}}}"""
         val engine = MockEngine { request ->
             captured = probeHeaders(request.headers)
-            order = request.headers.entries().map { it.key }
             respond(content = body, status = HttpStatusCode.OK)
         }
         val probe = CodexQuotaProbe(
@@ -89,34 +84,12 @@ class CodexQuotaProbeTest {
         )
         probe.probe()
         assertEquals(
-            mapOf(
+            listOf(
                 "Authorization" to "Bearer tok",
                 "Accept" to "application/json",
                 "ChatGPT-Account-Id" to "acct-1",
             ),
             captured,
         )
-        val iAuth = order!!.indexOfFirst { it.equals("Authorization", ignoreCase = true) }
-        val iAccept = order.indexOfFirst { it.equals("Accept", ignoreCase = true) }
-        val iAcct = order.indexOfFirst { it.equals("ChatGPT-Account-Id", ignoreCase = true) }
-        assertTrue(iAuth >= 0 && iAccept > iAuth && iAcct > iAccept)
-    }
-
-    private fun probeHeaders(headers: io.ktor.http.Headers): Map<String, String> {
-        val names = listOf(
-            "Authorization",
-            "Accept",
-            "ChatGPT-Account-Id",
-            "x-api-key",
-            "x-grok-client-mode",
-            "x-grok-client-version",
-            "X-XAI-Token-Auth",
-        )
-        return names.mapNotNull { n -> headers[n]?.let { n to it } }.toMap()
-    }
-
-    private class FixedAuth(private val creds: Credentials?) : AuthProvider {
-        override suspend fun credentials(): Credentials? = creds
-        override suspend fun describe(): AuthDescription = AuthDescription(creds != null, "test")
     }
 }

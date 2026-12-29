@@ -49,7 +49,8 @@ export function findRepoRoot(from: string): string {
 const SKIP = new Set(["node_modules", ".git", "build", ".gradle", ".kotlin", "dist", ".cache", ".idea"]);
 
 /** Repo-relative file list for a gitless Splice snapshot (where the remote runner already excluded ignored paths
- *  except any worker-installed dependencies or build outputs). */
+ *  except any worker-installed dependencies or build outputs). An entry removed while the walk runs is left out; a folder
+ *  that cannot be read throws, because the walls would pass over the files it holds. */
 export function snapshotTreeFiles(repoRoot: string): string[] {
   const out: string[] = [];
   const visit = (dir: string): void => {
@@ -57,8 +58,8 @@ export function snapshotTreeFiles(repoRoot: string): string[] {
     try {
       entries = readdirSync(dir);
     } catch (err) {
-      if (!isErrno(err, "ENOENT", "EACCES", "ENOTDIR")) recordHandledError("repo.snapshotReadDir", err);
-      return;
+      if (isErrno(err, "ENOENT")) return;
+      throw err;
     }
     for (const name of entries) {
       if (SKIP.has(name) || name === ".DS_Store" || name.startsWith(".gradle-slot.lock")) continue;
@@ -67,7 +68,7 @@ export function snapshotTreeFiles(repoRoot: string): string[] {
       try {
         st = lstatSync(full);
       } catch (err) {
-        if (isErrno(err, "ENOENT", "EACCES", "ENOTDIR")) continue;
+        if (isErrno(err, "ENOENT")) continue;
         throw err;
       }
       if (st.isDirectory()) visit(full);

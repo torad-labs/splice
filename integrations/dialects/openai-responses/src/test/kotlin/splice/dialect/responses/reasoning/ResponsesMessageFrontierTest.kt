@@ -4,14 +4,12 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -81,8 +79,9 @@ class ResponsesMessageFrontierTest(@param:TempDir private val state: Path) {
         }
         val sink = MessageWireProbe()
         val outcome = provider.streamTranslator(built.meta, signals).driveTurn(frames.asFlow(), sink)
-        assertTrue(outcome is TurnOutcome.Success, "a repeated delta cannot fail an already completed answer")
-        val success = checkNotNull(outcome as? TurnOutcome.Success)
+        val success = checkNotNull(outcome as? TurnOutcome.Success) {
+            "a repeated delta cannot fail an already completed answer: $outcome"
+        }
         assertEquals("Hello", sink.text)
         assertEquals(1, sink.textBlocks.size)
         assertEquals("Hello", success.text.bodyText)
@@ -104,7 +103,7 @@ class ResponsesMessageFrontierTest(@param:TempDir private val state: Path) {
             listOf(
                 delta("Hello", "msg_first", 0),
                 DeliveryFrames.done(first, 0),
-                added(second, 0),
+                DeliveryFrames.added(second, 0),
                 delta("Wor", "msg_second", 0),
                 DeliveryFrames.done(second, 0),
                 delta("ld", "msg_second", 0),
@@ -128,13 +127,11 @@ class ResponsesMessageFrontierTest(@param:TempDir private val state: Path) {
         text: String,
         reasons: List<JsonObject>,
     ) {
-        val client = AnthropicParse.parseAnthropicBody(
-            """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"Check the answer."},""" +
-                """{"role":"assistant","content":${JsonPrimitive(text)}},{"role":"user","content":"Continue."}]}""",
-        )
+        val client = DeliveryFrames.followup(text)
         val input = provider.buildTurn(client, false, "session").requestBody.getValue("input").jsonArray
         val initial = seed.getValue("input").jsonArray
-        assertEquals(initial, JsonArray(input.take(initial.size)), "configured seed metadata remains byte-exact")
+        val seeded = JsonArray(input.take(initial.size))
+        assertEquals(initial.toString(), seeded.toString(), "configured seed metadata remains byte-exact")
         val tail = input.drop(initial.size).map { it.jsonObject }
         val expected = if (reasons.size == 2) {
             listOf(JsonScalars.str(reasons.first(), "id"), text, JsonScalars.str(reasons.last(), "id"), "user")
@@ -156,11 +153,5 @@ class ResponsesMessageFrontierTest(@param:TempDir private val state: Path) {
         put("item_id", id)
         index?.let { put("output_index", it) }
         put("delta", text)
-    }
-
-    private fun added(item: JsonObject, index: Int): JsonObject = buildJsonObject {
-        put("type", "response.output_item.added")
-        put("output_index", index)
-        put("item", item)
     }
 }

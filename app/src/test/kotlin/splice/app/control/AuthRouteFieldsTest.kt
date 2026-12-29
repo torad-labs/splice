@@ -11,6 +11,7 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
@@ -22,20 +23,12 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
 import splice.core.util.EnvReader
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.storage.config.ConfigService
 import splice.storage.config.KeyStore
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.upstream.credentials.ApiKeyAuthProvider
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import java.nio.file.Path
 
 private const val OAUTH = "oauth"
@@ -75,7 +68,10 @@ class AuthRouteFieldsTest {
         )
         control = controlServerFor(
             port = 0,
-            heads = mapOf(OAUTH to head(OAUTH, oauth), KEYED to head(KEYED, keyed)),
+            heads = mapOf(
+                OAUTH to managedStandIn(StandInHead(OAUTH), oauth),
+                KEYED to managedStandIn(StandInHead(KEYED), keyed),
+            ),
             config = ConfigService(paths),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
@@ -88,65 +84,28 @@ class AuthRouteFieldsTest {
         client.close()
     }
 
-    private fun answer(): Map<String, Set<String>> = runBlocking {
-        val text = client.get("http://127.0.0.1:${control.listeningPort}/api/auth") {
+    private fun answer(): String = runBlocking {
+        client.get("http://127.0.0.1:${control.listeningPort}/api/auth") {
             header("Authorization", "Bearer $key")
         }.bodyAsText()
-        Json.parseToJsonElement(text).jsonObject.mapValues { it.value.jsonObject.keys }
     }
 
-    private fun reasonOf(head: String): String = runBlocking {
-        val text = client.get("http://127.0.0.1:${control.listeningPort}/api/auth") {
-            header("Authorization", "Bearer $key")
-        }.bodyAsText()
-        Json.parseToJsonElement(text).jsonObject.getValue(head).jsonObject.getValue("read_error").jsonPrimitive.content
-    }
+    private fun loginOf(head: String, answer: String): JsonObject =
+        Json.parseToJsonElement(answer).jsonObject.getValue(head).jsonObject
 
     @Test
     fun `an oauth login answers with its state, never its path, and a read failure as words`() {
-        assertEquals(
-            setOf("present", "verdict", "read_error"),
-            answer().getValue(OAUTH),
-        )
-        val reason = reasonOf(OAUTH)
+        val login = loginOf(OAUTH, answer())
+        assertEquals(setOf("present", "verdict", "read_error"), login.keys)
+        val reason = login.getValue("read_error").jsonPrimitive.content
         assertEquals("can't read the login file", reason, "the reason stays, without the provider's text or path")
     }
 
     @Test
     fun `an api-key login answers with its variable and masked key, never the key or its file`() {
-        assertEquals(
-            setOf("present", "verdict", "env_var", "api_key_masked"),
-            answer().getValue(KEYED),
-        )
-        val body = runBlocking {
-            client.get("http://127.0.0.1:${control.listeningPort}/api/auth") { header("Authorization", "Bearer $key") }
-                .bodyAsText()
-        }
+        val body = answer()
+        assertEquals(setOf("present", "verdict", "env_var", "api_key_masked"), loginOf(KEYED, body).keys)
         assertFalse(body.contains(SECRET), "the key itself is never in the answer")
         assertFalse(body.contains("key-file"), "the key file's path is never in the answer")
     }
-
-    private fun head(key: String, provider: AuthProvider): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = key
-            override val label: String = key
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = provider,
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-        authSurface = HeadAuthSurface(accountPool = null),
-    )
 }

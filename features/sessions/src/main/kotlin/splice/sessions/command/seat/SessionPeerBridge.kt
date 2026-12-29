@@ -3,6 +3,7 @@ package splice.sessions.command.seat
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.json.SpliceJson
@@ -55,9 +56,14 @@ internal class ControlPlanePeerBridge(
         }
     }
 
+    /** The peer is attached once its row says it is up on this machine; the row of a session on another machine names
+     *  that machine. */
     private fun findAttachedPeer(name: String, body: String): PeerLookupOutcome {
         val peers = JsonScalars.objectOrNull(json, body)?.get("peers") as? JsonArray
-        val match = peers?.mapNotNull { it as? JsonObject }?.firstOrNull { JsonScalars.str(it, "name") == name }
+            ?: return PeerLookupOutcome.Unavailable("the daemon's peer list could not be read")
+        val match = peers.filterIsInstance<JsonObject>().firstOrNull {
+            JsonScalars.str(it, "name") == name && it["machine"] == null && it["alive"] == JsonPrimitive(true)
+        }
         return if (match != null) {
             PeerLookupOutcome.Attached(JsonScalars.str(match, "socket"))
         } else {

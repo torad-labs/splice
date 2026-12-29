@@ -4,13 +4,11 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -18,14 +16,18 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
 import splice.core.parse.AnthropicParse
 import splice.core.parse.lenientJson
-import splice.core.turn.ReasoningDisplay
 import splice.core.util.JsonWire
 import splice.core.wire.AnthropicRequest
 import splice.core.wire.DocumentBlock
 import splice.core.wire.MessageFragmentInputs
-import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
+import splice.dialect.responses.request.DocumentRequestFixture.blockText
+import splice.dialect.responses.request.DocumentRequestFixture.document
+import splice.dialect.responses.request.DocumentRequestFixture.options
+import splice.dialect.responses.request.DocumentRequestFixture.request
+import splice.dialect.responses.request.DocumentRequestFixture.source
+import splice.dialect.responses.request.DocumentRequestFixture.standard
+import splice.dialect.responses.request.DocumentRequestFixture.text
 
 /**
  * A document's title and context remain literal, ordered text before its body, never a filename or MIME guess.
@@ -236,7 +238,7 @@ class ResponsesDocumentMetadataTest {
                 val original = AnthropicParse.parseAnthropicBody(JsonWire.string(raw)).typed.messages.single()
                 val plain = AnthropicParse.parseAnthropicBody(
                     JsonWire.string(
-                        request(listOf(document(source, null, null)), false),
+                        request(listOf(document(source, "title", "context")), false),
                     ),
                 ).typed.messages.single()
                 assertTrue(MessageFragmentInputs.bytes(snapshot) > MessageFragmentInputs.bytes(plain))
@@ -274,66 +276,11 @@ class ResponsesDocumentMetadataTest {
         }
     }
 
-    private fun request(blocks: List<JsonObject>, toolResult: Boolean): JsonObject {
-        val userContent = if (toolResult) {
-            listOf(
-                obj(
-                    "type" to JsonPrimitive("tool_result"),
-                    "tool_use_id" to JsonPrimitive("call-document"),
-                    "content" to JsonArray(blocks),
-                ),
-            )
-        } else {
-            blocks
-        }
-        val user = obj("role" to JsonPrimitive("user"), "content" to JsonArray(userContent))
-        val messages = if (toolResult) {
-            listOf(
-                obj(
-                    "role" to JsonPrimitive("assistant"),
-                    "content" to JsonArray(
-                        listOf(
-                            obj(
-                                "type" to JsonPrimitive("tool_use"),
-                                "id" to JsonPrimitive("call-document"),
-                                "name" to JsonPrimitive("Read"),
-                                "input" to obj(),
-                            ),
-                        ),
-                    ),
-                ),
-                user,
-            )
-        } else {
-            listOf(user)
-        }
-        return obj("model" to JsonPrimitive("m"), "messages" to JsonArray(messages))
-    }
+    private fun metadata(title: String?, context: String?): List<JsonObject> =
+        listOfNotNull(title, context).map { text(it) }
 
-    private fun document(source: JsonObject, title: String?, context: String?): JsonObject = buildJsonObject {
-        put("type", "document")
-        put("source", source)
-        title?.let { put("title", it) }
-        context?.let { put("context", it) }
-    }
-
-    private fun source(
-        type: String,
-        field: String,
-        value: JsonElement,
-        mime: String? = null,
-    ): JsonObject = buildJsonObject {
-        put("type", type)
-        put(field, value)
-        mime?.let { put("media_type", it) }
-    }
-
-    private fun metadata(title: String?, context: String?): List<JsonObject> = listOfNotNull(title, context).map(::text)
-    private fun blockText(value: String): JsonObject =
-        obj("type" to JsonPrimitive("text"), "text" to JsonPrimitive(value))
-    private fun text(value: String): JsonObject =
-        obj("type" to JsonPrimitive("input_text"), "text" to JsonPrimitive(value))
     private fun obj(vararg fields: Pair<String, JsonElement>): JsonObject = JsonObject(linkedMapOf(*fields))
+
     private fun documentMarker(provider: String, toolResult: Boolean, reason: String): String {
         val subject = if (toolResult) "document from tool_result call-document" else "document"
         return "[$subject omitted by $provider proxy: $reason]"
@@ -347,13 +294,6 @@ class ResponsesDocumentMetadataTest {
         """[{"type":"text","text":"literal"}]""",
         "雪",
         "context",
-    )
-    private val standard = ResponsesQuirks(providerTag = "openai", lite = ResponsesLiteQuirks())
-    private val options = BuildOptions(
-        compact = false,
-        models = ModelIds(original = "openai--gpt-4.1", upstream = "gpt-4.1"),
-        reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-        handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
     )
 }
 

@@ -24,7 +24,8 @@ internal class PerfPeak(private val rows: List<PerfRow>) {
         val held = rows.flatMap { row ->
             val waited = row.fields[PerfKeys.ADMIT_WAIT_MS] ?: 0L
             val started = row.ts - (row.fields[PerfKeys.TOTAL] ?: 0L) + waited
-            listOf(Slot(started, 1), Slot(row.ts, -1))
+            // A wait longer than the request took leaves no span to hold: its end would count before its start.
+            if (started > row.ts) emptyList() else listOf(Slot(started, 1), Slot(row.ts, -1))
         }.sortedWith(compareBy<Slot> { it.at }.thenBy { it.step })
         var open = 0
         var peak = 0

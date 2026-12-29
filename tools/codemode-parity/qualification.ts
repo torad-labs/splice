@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readdir, readFile, realpath, stat, writeFile, mkdir } from "node:fs/promises";
 import { dirname, resolve, relative } from "node:path";
@@ -37,6 +38,9 @@ export async function identity(path: string): Promise<Identity> {
 export async function artifact(path: string): Promise<Artifact> {
   const found = await identity(path);
   return { ...found, bytes: (await stat(found.path)).size };
+}
+export async function checkedArtifact(proof: Artifact): Promise<Buffer> {
+  const bytes = await readFile(proof.path); assert.equal(bytes.length, proof.bytes); assert.equal(sha256(bytes), proof.sha256); return bytes;
 }
 export async function rawArtifactFindings(receipt: Pick<Receipt, "cases">): Promise<string[]> {
   const findings: string[] = [];

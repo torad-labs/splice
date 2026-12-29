@@ -93,7 +93,6 @@ class SharedTranscriptsResumeTest {
         val onB = headB.resolve("projects").resolve(encodedCwd(cwd)).resolve("$sessionId.jsonl")
         assertTrue(Files.isRegularFile(onB), "head B must see the transcript head A wrote at $onB")
         assertEquals(onA.toRealPath(), onB.toRealPath(), "--resume on head B needs the SAME file, not a copy")
-        assertArrayEquals(Files.readAllBytes(onA), Files.readAllBytes(onB))
         // compaction follows the session too: no registry entry, resolved from the global transcript
         val project = SessionProject(home.resolve(".claude/sessions"), global).projectFor(sessionId)
         assertEquals(cwd.toAbsolutePath().normalize(), project)

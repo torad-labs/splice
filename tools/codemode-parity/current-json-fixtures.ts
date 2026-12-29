@@ -31,6 +31,8 @@ export function jsonCorpusFixtures(): Fixture[] {
   for (const value of scalarTexts.concat(Array.from({ length: 32 }, (_, index) => String.fromCharCode(index)))) for (const before of ["", "\\", "\\u", "\\u0", "\\u000", "\\uD800", "\\uD800\\u"]) for (const after of ['"}', '0123"}', ""]) rows.push({ operation: "wait_arguments", arguments: '{"unknown":"' + before + value + after, corpus: "json-ignored-value" });
   const text = readFileSync(resolve(import.meta.dir, "current-json-string-fixtures.jsonl"), "utf8");
   for (const line of text.trimEnd().split("\n")) rows.push({ operation: "json_value", source: JSON.parse(line).text, corpus: "json-value-string" });
+  // Around serde's limit of 128 nested values.
+  for (let depth = 1; depth <= 134; depth++) rows.push({ operation: "json_value", source: "[".repeat(depth) + "0" + "]".repeat(depth), corpus: "json-value-string" });
   return [...new Map(rows.map(row => [JSON.stringify(row), row])).values()];
 }
 

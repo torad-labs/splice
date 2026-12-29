@@ -13,7 +13,6 @@ public class ModeRoutePaths {
         val captured = LinkedHashMap<String, String>()
         for ((part, value) in expected.zip(actual)) {
             if (parameter(part)) {
-                if (value.isEmpty()) return null
                 captured[part.substring(1, part.length - 1)] = value
             } else if (part != value) {
                 return null
@@ -22,7 +21,8 @@ public class ModeRoutePaths {
         return captured
     }
 
-    private fun parameter(part: String): Boolean {
+    /** Whether a route's segment is a `{name}`, which captures. */
+    internal fun parameter(part: String): Boolean {
         if (part.length <= 2) return false
         return part.startsWith('{') && part.endsWith('}')
     }

@@ -64,6 +64,14 @@ internal class GatewayModelPolicyTest {
         assertEquals(ModelServeMode.NONE, reloaded.forProvider("kimi").mode)
         assertEquals(ModelServeMode.LATEST, reloaded.forProvider("grok").mode)
         assertFalse("grok" in reloaded.providers)
+
+        Files.delete(file)
+        val said = ArrayList<String>()
+        assertTrue(GatewayModelPolicyStore(stateDir) { said += it }.get().providers.isEmpty())
+        assertEquals(emptyList<String>(), said, "a record never written needs no word")
+        Files.createSymbolicLink(file, tmp.resolve("not-mounted.json"))
+        assertTrue(GatewayModelPolicyStore(stateDir) { said += it }.get().providers.isEmpty())
+        assertTrue(said.single().startsWith("[gateway-models] gateway-models.json could not be read"), "$said")
     }
 
     @Test

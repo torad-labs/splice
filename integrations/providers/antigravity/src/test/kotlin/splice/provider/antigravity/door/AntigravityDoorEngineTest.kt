@@ -4,7 +4,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -57,7 +56,7 @@ class AntigravityDoorEngineTest {
 
     @Test
     fun `streams thinking and text and reuses the same session across replies and an interruption`() = runBlocking {
-        val script = writeFakeAgy(multiTurnAgyScript())
+        val script = DoorTestFixtures.writeScript(tempDir, multiTurnAgyScript())
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             val sink1 = RecordingSink()
             val res1 = engine.serve(chatRequest(listOf("user" to "hello")), "gem-4-neon", sink1)
@@ -89,7 +88,7 @@ class AntigravityDoorEngineTest {
 
     @Test
     fun `a warm prompt fits even when replaying that conversation would overflow`() = runBlocking {
-        val script = writeFakeAgy(multiTurnAgyScript())
+        val script = DoorTestFixtures.writeScript(tempDir, multiTurnAgyScript())
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             val first = "界".repeat(63_650)
             val history = listOf("user" to first)
@@ -160,7 +159,7 @@ class AntigravityDoorEngineTest {
 
     @Test
     fun `a model agy does not offer fails the turn, and the chat goes on once another is picked`() = runBlocking {
-        val script = writeFakeAgy(multiTurnAgyScript())
+        val script = DoorTestFixtures.writeScript(tempDir, multiTurnAgyScript())
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             val sink = RecordingSink()
             val request = chatRequest(listOf("user" to "hello"))
@@ -188,7 +187,7 @@ class AntigravityDoorEngineTest {
             read -r line
         """.trimIndent()
         for (script in listOf(opening, prompting)) {
-            val agy = listOf(writeFakeAgy(script).toString())
+            val agy = listOf(DoorTestFixtures.writeScript(tempDir, script).toString())
             AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = agy).use { engine ->
                 val res = engine.serve(chatRequest(listOf("user" to "hello")), "gem-4-neon", RecordingSink())
                 assertEquals(DoorAgyTurnResult.Failed(AGY_SIGN_IN, signedOut = true), res)
@@ -199,18 +198,18 @@ class AntigravityDoorEngineTest {
     @Test
     fun `bridges Desktop Chat tools via loopback MCP and rejects built-in agy tools`() = runBlocking {
         val permLog = tempDir.resolve("perm.log")
-        val script = writeFakeAgy(toolBridgeAgyScript(permLog))
-        val tools = lookupPriceTools()
+        val script = DoorTestFixtures.writeScript(tempDir, toolBridgeAgyScript(permLog))
+        val tools = DoorTestFixtures.lookupPriceTools()
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             val sink1 = RecordingSink()
-            val res1 = engine.serve(initialToolRequest(tools), "gem-4-neon", sink1)
+            val res1 = engine.serve(DoorTestFixtures.toolRequest(tools, NVDA_QUESTION), "gem-4-neon", sink1)
             assertTrue(res1 is DoorAgyTurnResult.Completed && res1.hasToolUse, "expected tool_use pause: $res1")
-            val (toolId, toolName, toolInput) = sink1.tools.single()
-            assertEquals("lookup_price", toolName)
-            assertEquals("""{"symbol":"NVDA"}""", toolInput)
+            val call = sink1.tools.single()
+            assertEquals("lookup_price", call.second)
+            assertEquals("""{"symbol":"NVDA"}""", call.third)
 
             val sink2 = RecordingSink()
-            val req2 = toolResultRequest(tools, toolId, toolName, toolInput, "$142.50")
+            val req2 = DoorTestFixtures.toolFollowUp(tools, NVDA_QUESTION, listOf(call), listOf("$142.50"))
             val res2 = engine.serve(req2, "gem-4-neon", sink2)
             assertEquals(DoorAgyTurnResult.Completed(false, false, 20, 12), res2)
             assertEquals(listOf("Price is $142.50"), sink2.text)
@@ -292,7 +291,7 @@ class AntigravityDoorEngineTest {
     @Test
     fun `door session declines colliding native tool and missing one-time approval over live ACP`() = runBlocking {
         val permLog = tempDir.resolve("perm-hardened.log")
-        val script = writeFakeAgy(hardenedPermissionAgyScript(permLog))
+        val script = DoorTestFixtures.writeScript(tempDir, hardenedPermissionAgyScript(permLog))
         val tools = buildJsonArray {
             add(
                 buildJsonObject {
@@ -311,7 +310,7 @@ class AntigravityDoorEngineTest {
         }
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             val sink = RecordingSink()
-            val res = engine.serve(initialToolRequest(tools), "gem-4-neon", sink)
+            val res = engine.serve(DoorTestFixtures.toolRequest(tools, NVDA_QUESTION), "gem-4-neon", sink)
             assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), res)
 
             val perms = Files.readString(permLog)
@@ -380,21 +379,9 @@ class AntigravityDoorEngineTest {
         put("options", options)
     }
 
-    private fun hardenedPermissionAgyScript(permLog: Path): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-perm\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    private fun hardenedPermissionAgyScript(permLog: Path): String = DoorTestFixtures.agyScript(
+        session = "sess-perm",
+        onPrompt = """
             echo '{"jsonrpc":"2.0","id":101,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"tc-raw","name":"run_command","kind":"execute"},"options":[{"optionId":"allow-raw","kind":"allow_once"},{"optionId":"reject-raw","kind":"reject_once"}]}}'
             IFS= read -r p1
             echo "native-raw:${'$'}p1" >> "$permLog"
@@ -406,93 +393,14 @@ class AntigravityDoorEngineTest {
             echo "no-once:${'$'}p3" >> "$permLog"
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-perm\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"done\"}}}}"
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
-          fi
-        done
-    """.trimIndent()
+        """.trimIndent(),
+    )
 
-    private fun lookupPriceTools(): JsonArray = buildJsonArray {
-        add(
-            buildJsonObject {
-                put("name", "lookup_price")
-                put("description", "Lookup a ticker price")
-                putJsonObject("input_schema") {
-                    put("type", "object")
-                    putJsonObject("properties") {
-                        putJsonObject("symbol") { put("type", "string") }
-                    }
-                }
-            },
-        )
-    }
-
-    private fun initialToolRequest(tools: JsonArray): JsonObject = buildJsonObject {
-        put("model", "gem-4-neon")
-        put("tools", tools)
-        putJsonArray("messages") {
-            add(buildJsonObject { put("role", "user"); put("content", "what is NVDA price?") })
-        }
-    }
-
-    private fun toolResultRequest(
-        tools: JsonArray,
-        toolId: String,
-        toolName: String,
-        toolInput: String,
-        resultText: String,
-    ): JsonObject = buildJsonObject {
-        put("model", "gem-4-neon")
-        put("tools", tools)
-        putJsonArray("messages") {
-            add(buildJsonObject { put("role", "user"); put("content", "what is NVDA price?") })
-            add(
-                buildJsonObject {
-                    put("role", "assistant")
-                    putJsonArray("content") {
-                        add(
-                            buildJsonObject {
-                                put("type", "tool_use")
-                                put("id", toolId)
-                                put("name", toolName)
-                                put("input", Json.parseToJsonElement(toolInput))
-                            },
-                        )
-                    }
-                },
-            )
-            add(
-                buildJsonObject {
-                    put("role", "user")
-                    putJsonArray("content") {
-                        add(
-                            buildJsonObject {
-                                put("type", "tool_result")
-                                put("tool_use_id", toolId)
-                                put("content", resultText)
-                            },
-                        )
-                    }
-                },
-            )
-        }
-    }
-
-    private fun multiTurnAgyScript(): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        prompt_count=0
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-1\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
+    private fun multiTurnAgyScript(): String = DoorTestFixtures.agyScript(
+        session = "sess-1",
+        onStart = "prompt_count=0",
+        onPrompt = """
             prompt_count=${'$'}((prompt_count + 1))
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-1\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"thinking-${'$'}prompt_count\"}}}}"
             if [[ "${'$'}line" == *"hold-until-interrupted"* && "${'$'}prompt_count" == 3 ]]; then
               read -r command
@@ -502,29 +410,12 @@ class AntigravityDoorEngineTest {
             fi
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply-${'$'}prompt_count\"}}}}"
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
-          fi
-        done
-    """.trimIndent()
+        """.trimIndent(),
+    )
 
-    private fun toolBridgeAgyScript(permLog: Path): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        mcp_url=""
-        mcp_auth=""
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            mcp_url=${'$'}(echo "${'$'}line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
-            mcp_auth=${'$'}(echo "${'$'}line" | sed -n 's/.*"value":"\(Bearer [^"]*\)".*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-tools\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    private fun toolBridgeAgyScript(permLog: Path): String = DoorTestFixtures.agyScript(
+        session = "sess-tools",
+        onPrompt = """
             echo '{"jsonrpc":"2.0","id":91,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"tc-shell","name":"run_command","kind":"execute"},"options":[{"optionId":"allow-1","kind":"allow_once"},{"optionId":"reject-1","kind":"reject_once"}]}}'
             IFS= read -r perm1
             echo "shell:${'$'}perm1" >> "$permLog"
@@ -535,9 +426,8 @@ class AntigravityDoorEngineTest {
             val=${'$'}(echo "${'$'}mcp_res" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-tools\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Price is ${'$'}val\"}}}}"
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":20,\"outputTokens\":12}}}"
-          fi
-        done
-    """.trimIndent()
+        """.trimIndent(),
+    )
 
     private fun chatRequest(turns: List<Pair<String, String>>): JsonObject = buildJsonObject {
         put("model", "gem-4-neon")
@@ -547,30 +437,6 @@ class AntigravityDoorEngineTest {
             }
         }
     }
-
-    private fun writeFakeAgy(script: String): Path {
-        val file = tempDir.resolve("fake-agy-${System.nanoTime()}.sh")
-        Files.writeString(file, script + "\n")
-        file.toFile().setExecutable(true)
-        return file
-    }
-
-    private class RecordingSink(private val started: CompletableDeferred<Unit>? = null) : DoorAgySink {
-        val thinking = mutableListOf<String>()
-        val text = mutableListOf<String>()
-        val tools = mutableListOf<Triple<String, String, String>>()
-
-        override suspend fun onThinking(text: String) {
-            thinking += text
-            started?.complete(Unit)
-        }
-
-        override suspend fun onText(text: String) {
-            this.text += text
-        }
-
-        override suspend fun onToolUse(id: String, name: String, inputJson: String) {
-            tools += Triple(id, name, inputJson)
-        }
-    }
 }
+
+private const val NVDA_QUESTION = "what is NVDA price?"

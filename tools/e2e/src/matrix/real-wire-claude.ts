@@ -73,7 +73,11 @@ const hooksObj =
     ? (overlay.hooks as Record<string, unknown>)
     : undefined;
 const sessionStartEntries = Array.isArray(hooksObj?.SessionStart) ? (hooksObj.SessionStart as unknown[]) : [];
+const startSource = isResume ? "resume" : "startup";
 for (const entry of sessionStartEntries) {
+  // Splice emits literal SessionStart sources; a group without a matcher runs on every start.
+  const matcher = (entry as { matcher?: string } | null)?.matcher;
+  if (matcher && matcher !== startSource) continue;
   const inner =
     entry && typeof entry === "object" && Array.isArray((entry as { hooks?: unknown[] }).hooks)
       ? ((entry as { hooks: unknown[] }).hooks)
@@ -86,7 +90,7 @@ for (const entry of sessionStartEntries) {
           session_id: sid,
           cwd: process.cwd(),
           hook_event_name: "SessionStart",
-          source: isResume ? "resume" : "startup",
+          source: startSource,
         });
         const proc = Bun.spawnSync(["/bin/sh", "-c", cmd], {
           cwd: process.cwd(),

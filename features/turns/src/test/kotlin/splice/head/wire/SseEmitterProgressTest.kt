@@ -29,29 +29,12 @@ class SseEmitterProgressTest {
     /** A quiet line in the test head's voice, the kind the pinger writes, [seconds] into the turn. */
     private fun quiet(seconds: Long) = testVoice.quiet(QuietTurn(seconds * 1000, answering = false, again = false))
 
-    private fun collector(toolInput: ToolInputNotices? = null): Pair<MutableList<String>, SseEmitter> {
-        val frames = mutableListOf<String>()
-        val emitter = emitters.create(
-            write = { frames.add(it) },
-            model = "claude-codex--gpt-5.6-sol",
-            usagePayload = { u ->
-                buildJsonObject {
-                    put("input_tokens", u?.inputTokens ?: 0)
-                    put("output_tokens", u?.outputTokens ?: 0)
-                }
-            },
-            streaming = StreamWiring(messageId = "msg_fixed", toolInput = toolInput),
-            voice = testVoice,
-        )
-        return frames to emitter
-    }
-
     @Test
     fun `tool input notices respect the live opt out, client activity and terminal`() = runTest {
         var now = 0L
         var lastFrame = 0L
         var enabled = false
-        val (frames, emitter) = collector(ToolInputNotices({ now }, { enabled }, { lastFrame }))
+        val (frames, emitter) = sseCollector(toolInput = ToolInputNotices({ now }, { enabled }, { lastFrame }))
         emitter.ensureStarted()
         val opened = frames.size
         emitter.toolInputProgress()
@@ -79,7 +62,7 @@ class SseEmitterProgressTest {
 
     @Test
     fun `progress - silent before start, ONE thinking block for the turn, closed by the terminal`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         e.progress { quiet(1) }
         assertTrue(frames.isEmpty(), "no status line ahead of message_start: $frames")
         e.ensureStarted()

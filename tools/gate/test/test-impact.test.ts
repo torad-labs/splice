@@ -213,12 +213,8 @@ describe("the tests a change reaches", () => {
   });
 
   test("a renamed class selects the tests that name it by its old name or its new one", () => {
-    const impact = testImpact(
-      pushOf({
-        [MONEY]: kt("splice.core", "class Cash(val cents: Long)"),
-        [unit("core", "splice.core", "CashTest.kt")]: junit("splice.core", "CashTest", "check(Cash(1).cents == 1L)"),
-      }),
-    );
+    const base = { ...BASE, [unit("core", "splice.core", "CashTest.kt")]: junit("splice.core", "CashTest", "check(Cash(1).cents == 1L)") };
+    const impact = testImpact(pushOf({ [MONEY]: kt("splice.core", "class Cash(val cents: Long)") }, base));
     expect(shape(impact)).toEqual({
       ":core": ["splice.core.CashTest", "splice.core.MoneyTest", "splice.core.WalletTest"],
       ":app": ["splice.app.CheckoutTest"],
@@ -609,11 +605,10 @@ const CATALOG_BASE: Readonly<Record<string, string>> = {
   "app/build.gradle.kts": 'plugins { id("splice.kotlin-common") }\ndependencies { constraints { implementation("com.google.guava:guava:${libs.versions.guava.get()}") } }\n',
   [COMMON]: 'val catalog = CatalogReader(extensions.getByType<VersionCatalogsExtension>().named("libs"))\nconfigure<KtlintExtension> { version.set(catalog.version("ktlint")) }\n',
 };
-const bump = (from: string, to: string): string => CATALOG.replace(from, to);
 
 describe("a version catalog change runs the modules whose build scripts read the changed entries, whole", () => {
   test("a version a library pins runs the module that reads the library whole, and every module that depends on it, which resolves the new bytes through it", () => {
-    const impact = testImpact(pushOf({ [CATALOG_PATH]: bump('serialization = "1.11.0"', 'serialization = "1.11.1"') }, CATALOG_BASE));
+    const impact = testImpact(pushOf({ [CATALOG_PATH]: CATALOG.replace('serialization = "1.11.0"', 'serialization = "1.11.1"') }, CATALOG_BASE));
     // TurnJsonTest names no class of :core, only Json, which :core's `api` puts on :features-turns's classpath: no reference from
     // :core reaches it, and a release that parses or prints JSON differently breaks it, so the module runs whole, not narrowed
     expect(shape(impact)).toEqual({ ":core": "all", ":app": "all", ":features-turns": "all" });
@@ -622,13 +617,19 @@ describe("a version catalog change runs the modules whose build scripts read the
     expect(whyWhole(impact, ":features-turns")).toContain("kotlinx-serialization-json");
   });
 
-  test("an entry a module with no dependents reads runs that module alone: nothing resolves the entry through it", () => {
-    const impact = testImpact(pushOf({ [CATALOG_PATH]: bump('guava = "33.7.1-jre"', 'guava = "33.8.0-jre"') }, CATALOG_BASE));
+  test("an entry a module with no dependents reads runs that module alone, and with it a module whose tests alone depend on that one", () => {
+    const impact = testImpact(pushOf({ [CATALOG_PATH]: CATALOG.replace('guava = "33.7.1-jre"', 'guava = "33.8.0-jre"') }, CATALOG_BASE));
     expect(shape(impact)).toEqual({ ":core": "none", ":app": "all", ":features-turns": "none" });
+
+    // A test runs on the new bytes too, so a module that depends on the reader for its tests alone runs whole.
+    const tested = { ...CATALOG_BASE, "features/turns/build.gradle.kts": 'plugins { id("splice.kotlin-common") }\ndependencies { testImplementation(project(":app")) }\n' };
+    const reached = testImpact(pushOf({ [CATALOG_PATH]: CATALOG.replace('guava = "33.7.1-jre"', 'guava = "33.8.0-jre"') }, tested));
+    expect(shape(reached)).toEqual({ ":core": "none", ":app": "all", ":features-turns": "all" });
+    expect(whyWhole(reached, ":features-turns")).toContain("it depends on :app");
   });
 
   test("an entry a convention plugin every module applies reads runs the full suite, and the reason names both", () => {
-    const impact = testImpact(pushOf({ [CATALOG_PATH]: bump('ktlint = "1.8.0"', 'ktlint = "1.8.1"') }, CATALOG_BASE));
+    const impact = testImpact(pushOf({ [CATALOG_PATH]: CATALOG.replace('ktlint = "1.8.0"', 'ktlint = "1.8.1"') }, CATALOG_BASE));
     expect(impact.mode).toBe("full");
     if (impact.mode === "full") {
       expect(impact.why).toContain("`ktlint`");
@@ -638,7 +639,7 @@ describe("a version catalog change runs the modules whose build scripts read the
 
   test("a catalog entry and a source in one push: the entry's module runs whole, and the source's tests are reached as ever", () => {
     const impact = testImpact(
-      pushOf({ [CATALOG_PATH]: bump('guava = "33.7.1-jre"', 'guava = "33.8.0-jre"'), [TURN]: kt("splice.turns", "class Turn(val id: Int = 0)") }, CATALOG_BASE),
+      pushOf({ [CATALOG_PATH]: CATALOG.replace('guava = "33.7.1-jre"', 'guava = "33.8.0-jre"'), [TURN]: kt("splice.turns", "class Turn(val id: Int = 0)") }, CATALOG_BASE),
     );
     expect(shape(impact)).toEqual({ ":core": "none", ":app": "all", ":features-turns": ["splice.turns.TurnTest"] });
   });
@@ -783,6 +784,12 @@ describe("the scan of one source", () => {
         "@Disabled class DisabledTest {",
         "    @Test fun off() {}",
         "}",
+        "class DisabledFirstTest {",
+        "    @Disabled @Test fun off() {}",
+        "}",
+        "class PrivateFirstTest {",
+        "    private @Test fun hidden() {}",
+        "}",
         "class ExpressionTest {",
         "    @Test fun returnsSomething() = listOf(1)",
         "}",
@@ -804,6 +811,8 @@ describe("the scan of one source", () => {
       PlainTest: { law: false, runnable: true },
       BaseTest: { law: false, runnable: false },
       DisabledTest: { law: false, runnable: false },
+      DisabledFirstTest: { law: false, runnable: false },
+      PrivateFirstTest: { law: false, runnable: false },
       ExpressionTest: { law: false, runnable: false },
       ParamTest: { law: false, runnable: false },
       PrivateTest: { law: false, runnable: false },
@@ -836,7 +845,7 @@ describe("the scan of one source", () => {
   });
 
   test("an unterminated comment, string or brace is a source the scan cannot read", () => {
-    for (const text of ['val s = "open\nval t = 1\n', "/* open\nclass A\n", "class A {\n", "class A }\n", 'val s = """open\n', "val s = \"${open\"\n"]) {
+    for (const text of ['val s = "open\nval t = 1\n', "/* open\nclass A\n", "class A {\n", "class A }\n", 'val s = """open\n', "val s = \"${open\"\n", 'val s = "${f(}"\n', "val s = f(]\n"]) {
       expect({ text, parsed: scanSource(kt("splice.core", text), "core/src/main/kotlin/splice/core/A.kt").parsed }).toEqual({ text, parsed: false });
     }
   });
@@ -1214,8 +1223,8 @@ interface GenRepo {
   readonly files: Record<string, string>;
   /** Resources and goldens, by module path. */
   readonly resources: Map<string, string[]>;
-  /** The classes a module's build script names, by full name, with the module that names them. */
-  readonly named: Map<string, string>;
+  /** The classes the modules' build scripts name, by full name, with the modules that name them. */
+  readonly named: Map<string, string[]>;
   /** The modules whose test task the build logic depends on by name. */
   readonly whole: Set<string>;
 }
@@ -1365,16 +1374,18 @@ function generateRepo(r: Rand): GenRepo {
   }
 
   const files: Record<string, string> = { "settings.gradle.kts": 'rootProject.name = "gen"\n', "build.gradle.kts": "plugins { base }\n" };
-  const named = new Map<string, string>();
+  const named = new Map<string, string[]>();
   const whole = new Set<string>();
   for (const m of GEN_MODULES) {
     let script = 'plugins { id("splice.kotlin-common") }\n';
     const types = mains().filter((s) => /^[QS]/.test(s.names[0] ?? ""));
-    if (types.length > 0 && r.chance(0.15)) {
-      const target = r.pick(types);
+    if (types.length > 0 && r.chance(0.3)) {
+      // Two scripts often name one class: a change to it runs both modules whole.
+      const already = types.filter((s) => named.has(`${s.pkg}.${s.names[0]}`));
+      const target = r.pick(already.length > 0 && r.chance(0.5) ? already : types);
       const fqn = `${target.pkg}.${target.names[0]}`;
       script += `\ntasks.test {\n    systemProperty("splice.hook", "${fqn}")\n}\n`;
-      named.set(fqn, m.path);
+      named.set(fqn, [...(named.get(fqn) ?? []), m.path]);
     }
     files[`${m.dir}/build.gradle.kts`] = script;
   }
@@ -1404,10 +1415,12 @@ interface GenPush {
 function generatePush(r: Rand, repo: GenRepo): GenPush {
   const edits: Record<string, string | null> = {};
   const added: GenSource[] = [];
+  const scripted = repo.sources.filter((s) => repo.named.has(`${s.pkg}.${s.names[0]}`));
   const count = 1 + r.int(4);
   for (let i = 0; i < count; i++) {
     const roll = r.next();
-    const source = r.pick(repo.sources);
+    // A class a build script names is one of about thirty sources, so it is picked more often than chance would.
+    const source = r.pick(scripted.length > 0 && r.chance(0.3) ? scripted : repo.sources);
     if (roll < 0.35) edits[source.path] = `${source.text}\nprivate val edited = 0\n`;
     else if (roll < 0.45 && !source.test && /^[QS]/.test(source.names[0] ?? "")) {
       // A rename in the file alone: its dependents still name the old name, and only the push's own build can say so.
@@ -1477,11 +1490,8 @@ function oracle(repo: GenRepo, push: GenPush): Set<string> {
   for (const s of repo.sources) {
     if (!changed.includes(s.path)) continue;
     for (const name of s.names) {
-      const naming = repo.named.get(`${s.pkg}.${name}`);
-      if (naming) {
-        unsure(naming, false);
-        unsure(s.module.path, s.test);
-      }
+      // The class's own module is not whole for it: its tests are reached by reference.
+      for (const naming of repo.named.get(`${s.pkg}.${name}`) ?? []) unsure(naming, false);
     }
   }
 
@@ -1506,28 +1516,8 @@ function oracle(repo: GenRepo, push: GenPush): Set<string> {
   return required;
 }
 
-function inputOf(repo: GenRepo, push: GenPush): ImpactInput {
-  const tip: Record<string, string> = { ...repo.files };
-  for (const [path, text] of Object.entries(push.edits)) {
-    if (text === null) delete tip[path];
-    else tip[path] = text;
-  }
-  return {
-    modules: GEN_MODULES.map((m) => ({ path: m.path, dir: m.dir })),
-    // the generator declares no project dependencies, so the graph has no edges; the catalog is not among its edits
-    graph: new Map<string, readonly string[]>(GEN_MODULES.map((m) => [m.path, []])),
-    changed: Object.keys(push.edits).sort(),
-    tree: {
-      paths: Object.keys(tip).sort(),
-      read: (path) => {
-        const text = tip[path];
-        if (text === undefined) throw new Error(`${path} is not in the pushed commit`);
-        return text;
-      },
-      before: (path) => repo.files[path],
-    },
-  };
-}
+// The generator declares no project dependencies, so the graph has no edges; the catalog is not among its edits.
+const GEN_GRAPH: ModuleGraph = new Map(GEN_MODULES.map((m) => [m.path, []]));
 
 /**
  * What gradle runs for a pre-push whose scope checks [checked] and requests lawSuites, plus [args]: whether a test class runs, and
@@ -1573,7 +1563,7 @@ describe("the selection skips no test the change can affect", () => {
       const r = rand(seed * 7919);
       const repo = generateRepo(r);
       const push = generatePush(r, repo);
-      const input = inputOf(repo, push);
+      const input = pushOf(push.edits, repo.files, GEN_MODULES, GEN_GRAPH);
       const checked = GEN_MODULES.filter(() => r.chance(0.5)).map((m) => m.path);
       const impact = confineTo(testImpact(input), checked);
       const args = testArgs(impact, checked, GEN_MODULES.map((m) => m.path));
@@ -1633,7 +1623,7 @@ describe("the selection skips no test the change can affect", () => {
       const push = generatePush(r, repo);
       const trigger = r.pick(full)(r.pick(GEN_MODULES));
       const edits = { ...push.edits, [trigger]: "changed\n" };
-      const impact = testImpact(inputOf(repo, { edits, added: push.added }));
+      const impact = testImpact(pushOf(edits, repo.files, GEN_MODULES, GEN_GRAPH));
       const checked = GEN_MODULES.filter(() => r.chance(0.5)).map((m) => m.path);
       const args = testArgs(impact, checked, GEN_MODULES.map((m) => m.path));
       const unchecked = GEN_MODULES.map((m) => m.path).filter((m) => !checked.includes(m));
@@ -1642,7 +1632,7 @@ describe("the selection skips no test the change can affect", () => {
     for (const maker of narrow) {
       const repo = generateRepo(rand(7));
       const trigger = maker(GEN_MODULES[0]!);
-      const impact = testImpact(inputOf(repo, { edits: { [trigger]: "changed\n" }, added: [] }));
+      const impact = testImpact(pushOf({ [trigger]: "changed\n" }, repo.files, GEN_MODULES, GEN_GRAPH));
       expect({ trigger, mode: impact.mode }).toEqual({ trigger, mode: "selected" });
     }
   });

@@ -1,10 +1,8 @@
 // NEW: V4-37 — one session's spend, computed rather than believed.
 //
-// The segment this feeds REPLACES Claude Code's `cost.total_cost_usd`, which is a per-SESSION
-// number. So this must be a per-session number too: a head-wide tail total would change what the
-// displayed figure means and would be wrong for two concurrent sessions on one head — which the
-// operator runs constantly. Where the session is unknown the answer is null, and the statusline
-// falls back to the client's own number; it is NEVER another session's, and never a head-wide sum.
+// The figure is one session's, as Claude Code's `cost.total_cost_usd` is: never another session's, and
+// never a head-wide sum, which two sessions on one head would both read. Where the session is unknown
+// the answer is null, and StatuslineBars.costSegment decides what shows instead.
 // This row exists because a confidently displayed cost was wrong by 20x, so a differently-wrong
 // confident number would defeat the whole exercise.
 package splice.usage.statusline
@@ -132,7 +130,7 @@ internal class SessionCost(
  *
  * [sessionCost] is V4-37: this session's spend from the head's own token counts against rates
  * declared in TOML, instead of the client's `total_cost_usd` (priced with an Anthropic card, a
- * measured ~20x high on every non-Anthropic head). Null = render the client's number.
+ * measured ~20x high on every non-Anthropic head). Null = [StatuslineBars.costSegment]'s fallback.
  *
  * [perfSkips] is V4-45: how many perf rows the COST reader had to drop. A source rather than a
  * number, deliberately: RendererCacheTest pins that the renderer is cached per head and built once,

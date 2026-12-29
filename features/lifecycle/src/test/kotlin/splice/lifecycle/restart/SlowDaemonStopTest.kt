@@ -25,10 +25,12 @@ class SlowDaemonStopTest {
     /** Released when the busy daemon is told to shut down, or the test ends. */
     private val released = CountDownLatch(1)
 
+    private val workers = Executors.newCachedThreadPool()
+
     /** A daemon whose /health answers only once it is told to stop: busier than any probe waits for. */
     private fun busyDaemon(): HttpServer {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.executor = Executors.newCachedThreadPool()
+        server.executor = workers
         server.createContext("/health") { ex ->
             released.await()
             val bytes = """{"version":"busy-daemon"}""".toByteArray()
@@ -72,6 +74,7 @@ class SlowDaemonStopTest {
         } finally {
             released.countDown()
             server.stop(0)
+            workers.shutdown()
         }
     }
 }

@@ -137,6 +137,11 @@
       "expected": "{\"a\": 1}"
     },
     {
+      "name": "second_utf8_bom",
+      "hex": "efbbbfefbbbf31",
+      "errorName": "JSONDecodeError"
+    },
+    {
       "name": "plain_utf8",
       "hex": "7b2261223a2022c3a9227d",
       "expected": "{\"a\": \"\\u00e9\"}"

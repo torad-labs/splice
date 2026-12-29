@@ -113,11 +113,10 @@ internal class SseRoundConsume(
         // now — launched once in driveOneTurn, cancelled there.)
         try {
             // DR-90: baseline THIS ATTEMPT, not the round — UpstreamClient reuses [inputs] across
-            // stream reissues (G5), so the round-scoped [WsRoundInputs.eventsBase] counts attempt
-            // 1's events against a reissued attempt and skips the G2 zero-event reclassify exactly
-            // when the reissue came back as a dead-head body (HTML login 200). The inputs field
-            // stays for the WS overlay, which runs at most once per round and always FIRST.
-            val eventsBase = drive.perfCounter(PerfKeys.EVENTS_IN)
+            // stream reissues (G5), so a round-scoped baseline would count attempt 1's events against a
+            // reissued attempt and skip the G2 zero-event reclassify exactly when the reissue came back
+            // as a dead-head body (HTML login 200).
+            val eventsBase = drive.perf.count(PerfKeys.EVENTS_IN)
             val capture = ZeroEventCapture()
             val end = RoundEnd(postedAtMs)
             val events = tearAwareEvents.run(drive, body, capture, inputs.frameEmittedThisRound, end)
@@ -134,7 +133,7 @@ internal class SseRoundConsume(
                 drive,
                 rawOutcome,
                 capture.snippet.toString(),
-                drive.perfCounter(PerfKeys.EVENTS_IN) - eventsBase,
+                drive.perf.count(PerfKeys.EVENTS_IN) - eventsBase,
                 telemetry,
             )
             return StreamRead.Read(drive.emptyReasoning.ended(classified))

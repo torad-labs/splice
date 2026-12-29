@@ -97,7 +97,7 @@ mod source_functions {
     struct JsonOutputValue { value:JsonValue }
     #[derive(Serialize)] #[serde(transparent)] struct McpOutputValue(JsonValue);
     include!("native-output-value-impls.rs");
-    pub(super) fn tool_output(v:&Value)->Value{
+    pub fn tool_output(v:&Value)->Value{
         let value=if let Some(payload)=v.get("payload"){
             if v["origin"]=="mcp"{McpOutputValue(payload.clone()).code_mode_result(&ToolPayload).into_json()}else{JsonOutputValue{value:payload.clone()}.code_mode_result(&ToolPayload).into_json()}
         }else if let Some(content)=v.get("content"){
@@ -105,7 +105,7 @@ mod source_functions {
         }else{JsonValue::String(v["output"].as_str().unwrap_or_default().to_string())};
         json!({"value":value,"rejected":v["is_error"].as_bool().unwrap_or(false)&&v["disposition"].as_str().unwrap_or("tool_output")=="reject"})
     }
-    pub(super) fn format(v:&Value)->Value{
+    pub fn format(v:&Value)->Value{
         let host=v.get("host_duration_ns").filter(|v|!v.is_null()).map(|v|Duration::from_nanos(v.as_u64().unwrap_or_else(||v.as_str().unwrap().parse().unwrap())));
         let content_items:Vec<crate::FunctionCallOutputContentItem>=serde_json::from_value(v.get("content").cloned().unwrap_or(json!([]))).unwrap();
         let cell_id=v["cell_id"].as_str().unwrap_or("fixture").to_string();
@@ -119,5 +119,4 @@ mod source_functions {
         json!({"content":output.to_response_item("fixture",&ToolPayload).body,"success":output.success_for_logging()})
     }
 }
-pub fn evaluate(v:&Value)->Value{source_functions::format(v)}
-pub fn evaluate_tool_output(v:&Value)->Value{source_functions::tool_output(v)}
+pub use source_functions::{format as evaluate,tool_output as evaluate_tool_output};

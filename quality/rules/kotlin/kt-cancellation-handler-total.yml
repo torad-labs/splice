@@ -26,13 +26,8 @@
 # discarded. Any name ending `Quietly` satisfies this rule by construction, since the matcher keys
 # on the bare verbs (`close(`, `waitFor(`, `destroy*(`) and `closeQuietly(` is not one of them.
 #
-# THE CENSUS (measured 2026-09-17, gateway/*/src/main). Denominator from the source: 3
-# `invokeOnCancellation` handlers in the whole tree, 1 RED:
-#   RED   integrations/codemode/src/main/kotlin/splice/codemode/WorkerChannel.kt:57   { close() }
-#   green integrations/upstream/src/main/kotlin/splice/upstream/retry/InflightGate.kt:137   { synchronized(lock) { queue.remove(waiter) } }
-#   green features/turns/src/main/kotlin/splice/head/turn/CollectTurn.kt:111 { future.removeListener(listener) }
-# The two green ones are the law satisfied, not the matcher failing: both bodies do bounded,
-# non-throwing bookkeeping, which is what a cancellation handler is for.
+# Bounded, non-throwing bookkeeping (removing a waiter from a queue, dropping a listener) is what a
+# cancellation handler is for, and stays green.
 #
 # THE MATCHER IS THE CALL SITE, and its limit is worth stating: it flags the named blocking and
 # throwing verbs LEXICALLY inside the handler, so a handler that calls a local helper which in turn

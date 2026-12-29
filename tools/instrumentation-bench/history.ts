@@ -5,11 +5,14 @@ import { hash, type Manifest } from './manifest';
 import { numericProjection } from './telemetry';
 import { readSourceCosts, sourceCostDelta } from './costs';
 export interface RetainedFixture { directory: string; receipt_sha256: string; source_commit: string }
-const FIXTURE_HISTOGRAM_METRICS = ['arrival_to_terminal_ms', 'arrival_to_first_meaningful_content_ms', 'queue_wait_ms'] as const;
+export const FIXTURE_HISTOGRAM_METRICS = ['arrival_to_terminal_ms', 'arrival_to_first_meaningful_content_ms', 'queue_wait_ms'] as const;
 const FIXTURE_DURATION_BOUNDS_MS = [0, 1, 2, 5, 10, 20, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000];
 // Exact identity literals emitted by app/src/test/.../BenchmarkFixtureSeed.kt; no arbitrary fixture labels pass.
 const RETAINED_FIXTURE_BOOT_ID = 'benchmark-retained-fixture';
 const RETAINED_FIXTURE_CONFIG_REVISION = 'fixture-config-v1';
+/** The one identity a frozen seed's rows carry, as boundedIdentityCohortProjection returns it. */
+export const retainedSeedIdentity = (sourceCommit: string) =>
+  ({ boot_id: RETAINED_FIXTURE_BOOT_ID, build: `source:${sourceCommit}`, boot_config_revision: RETAINED_FIXTURE_CONFIG_REVISION, schema_version: 1 });
 export function boundedIssueProjection(value: unknown) {
   if (!Array.isArray(value)) return { issues: [], valid: false, truncated: false };
   const truncated = value.length > 64;
@@ -61,7 +64,8 @@ export function fixtureHistogramProfiles(value: Record<string, any>) {
       const bounds = Array.isArray(sample.bounds_ms) ? sample.bounds_ms : null;
       const buckets = Array.isArray(sample.buckets) ? sample.buckets.map(counter) : null;
       if (count === null || sum === null || min === null || max === null || !bounds || JSON.stringify(bounds) !== JSON.stringify(FIXTURE_DURATION_BOUNDS_MS)
-        || !buckets || buckets.length !== target.buckets.length || buckets.some((n: number | null) => n === null)) { target.valid = false; continue; }
+        || !buckets || buckets.length !== target.buckets.length || buckets.some((n: number | null) => n === null)
+        || min > max || buckets.reduce((total: number, n: number) => total + n, 0) !== count) { target.valid = false; continue; }
       const nextCount = target.count + count, nextSum = target.sum + sum;
       const nextBuckets = target.buckets.map((n, index) => n + (buckets[index] ?? 0));
       if (!Number.isSafeInteger(nextCount) || !Number.isFinite(nextSum) || nextBuckets.some(n => !Number.isSafeInteger(n))) { target.valid = false; continue; }
@@ -86,8 +90,8 @@ export async function installHistory(fixture: RetainedFixture, state: string) {
   for (const file of receipt.files) {
     if (typeof file.path !== 'string' || !/^state\/perf-(aggregates|evidence)\/[a-zA-Z0-9_.-]+$/.test(file.path) || seen.has(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) || counter(file.bytes) === null || file.bytes > 8 * 1024 ** 2) throw new Error('history_file_invalid');
     seen.add(file.path); total += file.bytes; if (total > 384 * 1024 ** 2) throw new Error('history_fixture_limit');
-    const source = resolve(root, file.path); if (await realpath(source) !== source || !(await lstat(source)).isFile()) throw new Error('history_fixture_symlink');
-    if (hash(await readFile(source)) !== file.sha256) throw new Error('history_source_changed');
+    const source = resolve(root, file.path); const info = await lstat(source); if (await realpath(source) !== source || !info.isFile()) throw new Error('history_fixture_symlink');
+    if (info.size !== file.bytes || hash(await readFile(source)) !== file.sha256) throw new Error('history_source_changed');
     const target = join(state, file.path.slice('state/'.length)); await mkdir(dirname(target), { recursive: true, mode: 0o700 });
     await copyFile(source, target, 1);
     if ((await lstat(target)).size !== file.bytes || hash(await readFile(target)) !== file.sha256) throw new Error('history_copy_changed');
@@ -115,8 +119,8 @@ export async function queryHistory(desk: OwnedDesk, fixture: { from_ms: number; 
     const work_cost = sourceCostDelta(before, await readSourceCosts(desk));
     const queryBoundsMatch = v.query?.from_ms === from && v.query?.until_ms === until && v.query?.source === source;
     if (!queryBoundsMatch) errorClass ??= 'history_query_bounds_changed';
-    const histogramCount = source === 'history' && Array.isArray(v.series) ? v.series.reduce((n: number, row: any) => n + Object.values(row.metrics ?? {}).reduce<number>((s, value: any) => s + (counter(value.count) ?? 0), 0), 0) : null;
     const histogramProfiles = source === 'history' ? fixtureHistogramProfiles(v) : null;
+    const histogramCount = histogramProfiles && FIXTURE_HISTOGRAM_METRICS.reduce((sum, metric) => sum + histogramProfiles.metrics[metric].count, 0);
     const identityCohorts = boundedIdentityCohortProjection(v.identity_cohorts);
     const workload = v.comparison?.workload;
     const observedArrivals = source === 'evidence' ? counter(workload?.observed_arrivals) : null;

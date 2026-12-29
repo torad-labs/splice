@@ -3,8 +3,9 @@
 # bare "$0.85" in a status line reads as money spent that was not spent.
 #
 # LAW: the one place a `$` is glued to an amount is splice.usage.ApiCostText, which attaches the basis
-# by construction ("API est. $0.85", "an estimated $0.85 in API cost") and is exempt BY PATH below.
-# Anywhere else in main sources these spellings of a figure are red:
+# by construction ("API est. $0.85", "an estimated $0.85 in API cost"). It needs no exemption: it keeps the
+# "$" in its SIGN constant and joins that, which none of the shapes below match.
+# In main sources these spellings of a figure are red:
 #   "\$$amount", "\$${amount}"   an escaped dollar right before an interpolation (tree-sitter-kotlin
 #                                  keeps both in ONE string_content, measured on ast-grep 0.45)
 #   "\$0.85"                      an escaped dollar before a decimal literal

@@ -161,15 +161,15 @@ object CodeModeRetainedHeapProbe {
         val start = CountDownLatch(1)
         return Executors.newThreadPerTaskExecutor(Thread.ofPlatform().factory()).use { executor ->
             val workers = registries.mapIndexed { head, registry ->
-                executor.submit<List<Pair<Int, Boolean>>> {
+                executor.submit<List<Boolean>> {
                     check(start.await(RETAINED_CHILD_SECONDS, TimeUnit.SECONDS))
                     (head until attempts step registries.size).map { index ->
-                        index to admit(registry, name, index, payloadBytes)
+                        admit(registry, name, index, payloadBytes)
                     }
                 }
             }
             start.countDown()
-            workers.flatMap { it.get(RETAINED_CHILD_SECONDS, TimeUnit.SECONDS) }.sortedBy { it.first }.map { it.second }
+            workers.flatMap { it.get(RETAINED_CHILD_SECONDS, TimeUnit.SECONDS) }
         }
     }
 

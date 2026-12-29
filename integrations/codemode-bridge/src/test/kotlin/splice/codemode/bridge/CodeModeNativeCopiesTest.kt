@@ -13,7 +13,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.codemode.bridge.state.CodeModeCellPatch
 import splice.codemode.bridge.state.CodeModeHistoryAnchor
-import splice.codemode.bridge.state.CodeModeJournalEncoding
 import splice.codemode.bridge.state.CodeModeReplayAnchors
 import splice.codemode.bridge.state.CodeModeStateDirectory
 import splice.codemode.bridge.state.CodeModeStateJournal
@@ -65,7 +64,7 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
         assertEquals(listOf(1 to 2, 3 to 1), loaded.nativeSegments.map { it.logicalOffset to it.items.size })
         val kept = listOf(CodeModeNativeSegment(1, listOf(big, small)), CodeModeNativeSegment(3, listOf(big)))
         val expected = copied.snapshot().copy(nativeSegments = kept)
-        assertTrue(CodeModeJournalEncoding.same(expected, loaded), "every other field is the stored one")
+        assertEquals(expected, loaded, "every other field is the stored one")
         assertEquals(1, lines(file), "the journal is rewritten as one checkpoint")
         assertTrue(Files.size(file) < MAX_REWRITTEN_BYTES, "the journal stayed ${Files.size(file)} bytes")
     }
@@ -74,8 +73,6 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
     @ValueSource(booleans = [false, true])
     fun `a saved cell without posted history restores the image and caption in both output forms`(patched: Boolean) {
         val heap = HeapBudget(Long.MAX_VALUE, 96L * 1024 * 1024)
-        val directory = CodeModeStateDirectory(Files.createDirectories(stateFiles.dir), Json, {}, heap)
-        val file = directory.path("alpha")
         val url = CodeModeImageSamples.jpeg
         fun image(value: String) = buildJsonObject {
             put("type", "input_image")
@@ -94,15 +91,8 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
             initial.update { copy(progress = progress.copy(nativeOutput = saved)) }
             initial.update { copy(progress = progress.copy(output = saved.toString())) }
         }
-        val state = CodeModePersistedState(records = listOf(initial.snapshot()))
-        CodeModeStateJournal.write(file, Json.encodeToString(state))
-        if (patched) {
-            val fields = buildJsonObject { put("nativeOutput", saved); put("output", saved.toString()) }
-            val patch = CodeModeStatePatch("alpha", listOf(CodeModeCellPatch(initial.id, fields)), emptyList())
-            CodeModeStateJournal.write(file, Json.encodeToString(patch))
-        }
 
-        val resumed = directory.restore("alpha").records.single().restore()
+        val resumed = resumed(heap, initial.snapshot(), saved.takeIf { patched })
         val caption = buildJsonObject { put("type", "input_text"); put("text", "caption") }
         val notice = buildJsonObject { put("type", "input_text"); put("text", CodeModeImageSamples.NOTICE) }
         val expected = JsonArray(listOf(image(url), caption, notice, image(whole)))
@@ -115,8 +105,6 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
     fun `a saved script resumes within budget without a matching posted request`(patched: Boolean) {
         // Enough to read the old record, but not to re-encode thousands of individual text objects.
         val heap = HeapBudget(Long.MAX_VALUE, 96L * 1024 * 1024)
-        val directory = CodeModeStateDirectory(Files.createDirectories(stateFiles.dir), Json, {}, heap)
-        val file = directory.path("alpha")
         val piece = buildJsonObject { put("type", "input_text"); put("text", "x") }
         val items = JsonArray(List(16_385) { piece })
         val original = record(emptyList()).apply {
@@ -124,17 +112,24 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
             update { copy(progress = progress.copy(output = items.toString())) }
         }.snapshot()
         val initial = if (patched) record(emptyList()).snapshot() else original
-        CodeModeStateJournal.write(file, Json.encodeToString(CodeModePersistedState(records = listOf(initial))))
-        if (patched) {
-            val fields = buildJsonObject { put("nativeOutput", items); put("output", original.output) }
-            val patch = CodeModeStatePatch("alpha", listOf(CodeModeCellPatch(original.id, fields)), emptyList())
-            CodeModeStateJournal.write(file, Json.encodeToString(patch))
-        }
 
-        val resumed = directory.restore("alpha").records.single().restore()
+        val resumed = resumed(heap, initial, items.takeIf { patched })
         val expected = JsonPrimitive("x\n".repeat(16_384) + "x")
         assertEquals(expected, resumed.progress.nativeOutput as? JsonPrimitive)
         assertEquals(expected.toString(), resumed.progress.output)
+    }
+
+    /** What a restart reads within [heap] of the checkpoint [initial], and of the patch that gave it [output]. */
+    private fun resumed(heap: HeapBudget, initial: CodeModeRecordSnapshot, output: JsonArray?): CodeModeRecord {
+        val directory = CodeModeStateDirectory(Files.createDirectories(stateFiles.dir), Json, {}, heap)
+        val file = directory.path("alpha")
+        CodeModeStateJournal.write(file, Json.encodeToString(CodeModePersistedState(records = listOf(initial))))
+        if (output != null) {
+            val fields = buildJsonObject { put("nativeOutput", output); put("output", output.toString()) }
+            val patch = CodeModeStatePatch("alpha", listOf(CodeModeCellPatch(initial.id, fields)), emptyList())
+            CodeModeStateJournal.write(file, Json.encodeToString(patch))
+        }
+        return directory.restore("alpha").records.single().restore()
     }
 
     private fun record(natives: List<CodeModeNativeSegment>) = CodeModeRecords.of("alpha", 3).apply {

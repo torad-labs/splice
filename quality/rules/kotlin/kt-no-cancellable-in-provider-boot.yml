@@ -16,6 +16,10 @@ files:
   - "app/src/main/kotlin/splice/app/head/ServedProviderAssembly.kt"
 rule:
   kind: call_expression
+  # the call's own callee, qualified or imported bare
   has:
-    kind: navigation_expression
-    regex: '\brunCatchingCancellable$'
+    any:
+      - kind: navigation_expression
+        regex: '\brunCatchingCancellable$'
+      - kind: simple_identifier
+        regex: '^runCatchingCancellable$'

@@ -72,10 +72,11 @@ class UnknownFieldsWordingTest {
 
     @Test
     fun `a refusal of long names is said whole, so the way out is never cut`() {
-        val long = List(3) { "x".repeat(64) }
+        val long = listOf("x", "y", "z").map { it.repeat(64) }
 
         val said = refusal(long, "providers.codex.overrides")
 
+        assertTrue("the request fields `${long[0]}`, `${long[1]}` and `${long[2]}` or their values" in said, said)
         assertTrue(said.endsWith("[providers.codex.overrides] in splice.toml, then run `splice restart`."), said)
     }
 }

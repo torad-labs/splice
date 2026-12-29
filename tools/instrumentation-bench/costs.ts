@@ -1,6 +1,6 @@
 import { control, counter, runtimeIdentity, type OwnedDesk, type RuntimeIdentity } from './control';
 import { recordHandledError } from '../gate/src/lib/handled-error';
-const counters = ['queries', 'cacheMisses', 'rowsScanned', 'bytesScanned', 'queryMs', 'busy', 'warmProjections', 'coldProjections'] as const;
+export const counters = ['queries', 'cacheMisses', 'rowsScanned', 'bytesScanned', 'queryMs', 'busy', 'warmProjections', 'coldProjections'] as const;
 const gauges = ['activeQueries', 'historyBytes', 'retainedBytes'] as const;
 export type SourceCost = Record<typeof counters[number] | typeof gauges[number], number>;
 export interface SourceCosts { identity: RuntimeIdentity; process_id: number; as_of_ms: number; sources: { aggregate: SourceCost; evidence: SourceCost }; retained_bytes_scope: 'process_shared_work_pool' }

@@ -201,7 +201,8 @@ test("source inventory discovers new crates, helpers, schema fields, enums and R
     await writeFile(resolve(root, "codex-rs/utils/fixture/src/lib.rs"), 'pub fn sanitize_shape() { private_helper(); }\nfn private_helper() {}\n');
     await writeFile(resolve(root, "codex-rs/code-mode-future/Cargo.toml"), '[package]\nname="codex-code-mode-future"\nversion="0.0.0"\n');
     await writeFile(resolve(root, "codex-rs/code-mode-future/src/lib.rs"), 'use codex_utils_fixture::sanitize_shape;\npub struct Shape { pub value: bool }\npub enum Choice { A, B { field: String } }\npub fn visible() { fn helper() {} sanitize_shape(); }\nconst TYPES: &str = r#"type Result = { content: string; };"#;\n#[cfg(test)] mod tests { fn hidden_test() {} }\n');
-    await writeFile(resolve(root, "codex-rs/code-mode-future/src/host.proto"), 'syntax="proto3"; service CodeModeHost { rpc NewApi (Args) returns (Result); } message Args { string query = 1; }');
+    const proto = Buffer.from('// é\nsyntax="proto3"; service CodeModeHost { rpc NewApi (Args) returns (Result); } message Args { string query = 1; }');
+    await writeFile(resolve(root, "codex-rs/code-mode-future/src/host.proto"), proto);
     run(["init", "-q"]); run(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "add", "."]);
     run(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"]);
     const revision = run(["rev-parse", "HEAD"]), first = await generateCurrentInventory(root, revision);
@@ -216,6 +217,9 @@ test("source inventory discovers new crates, helpers, schema fields, enums and R
     expect(first.units.some(unit => unit.kind === "enum_variant")).toBe(true);
     expect(first.units.some(unit => unit.kind === "typescript-property_signature" && unit.label.includes("content"))).toBe(true);
     expect(first.grpcMethods).toEqual(["NewApi"]);
+    const units = first.units.filter(unit => unit.kind === "proto-rpc" || unit.kind === "proto-message");
+    expect(units.map(unit => [Number(unit.id.split("@")[1]), proto.subarray(unit.start, unit.end).toString()])).toEqual(units.map(unit => [unit.start, unit.kind === "proto-rpc" ? "rpc NewApi" : "message Args"]));
+    expect(units).toHaveLength(2);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

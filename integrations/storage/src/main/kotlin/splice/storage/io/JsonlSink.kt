@@ -106,16 +106,18 @@ public object JsonlSink {
         force: JsonlForce,
     ): Unit = appendLine(file, (line + "\n").toByteArray(StandardCharsets.UTF_8), maxBytes, archive, force)
 
-    /** Append one already UTF-8 encoded, newline-terminated record without creating a whole record String. */
+    /** Append one already UTF-8 encoded, newline-terminated record without creating a whole record String. A file that
+     *  is also replaced whole passes [JsonlWhole.WAIT_MS] as [waitMs]. */
     public fun appendLine(
         file: Path,
         line: ByteArray,
         maxBytes: Long,
         archive: RotationArchive,
         force: JsonlForce,
+        waitMs: Long = APPEND_LOCK_WAIT_MS,
     ) {
         require(line.isNotEmpty() && line.last() == NEWLINE_BYTE) { "an encoded JSONL record ends in a newline" }
-        JsonlLocks.holding(file) { lock ->
+        JsonlLocks.holding(file, waitMs) { lock ->
             // Without the cross-process lock the line is appended UNROTATED, and counted.
             if (lock == null) unrotated.incrementAndGet()
             append(file, line, RotatePolicy(maxBytes, rotate = lock != null, archive, force))
@@ -313,6 +315,12 @@ public object JsonlSink {
     // a test does not have to duplicate the number — one source, the same law const-single-source
     // enforces for every other repeated constant.
     public const val DEFAULT_MAX_BYTES: Long = 64L * 1024 * 1024
+
+    // why (DR-178): three orders of magnitude above a healthy hold (stat + maybe-rename + append) and far
+    // below the multi-second parking that harms the lane. Deliberately much tighter than
+    // KeyStore's 5s, because what waits here is not one CLI command but every other writer in the
+    // process.
+    private const val APPEND_LOCK_WAIT_MS = 250L
 }
 
 /** [JsonlSink.readTailAt]'s result: the complete lines in the trailing window, and the absolute

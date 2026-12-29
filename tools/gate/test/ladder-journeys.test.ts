@@ -21,7 +21,7 @@ const selects = (path: string, task: string): boolean =>
   prePushScope({ legs, modules: found.map((m) => m.path), moduleOf: (p) => moduleOf(found, p), changed: [path], graph })
     .decisions.find((decision) => decision.kind === "check" && decision.name === task)?.selected === true;
 
-const ENV = "envE2eMatrix", FULL = "e2eFullMatrix", ACCOUNTS = "accountJourneys", MOD = "modClientJourney", OWNER = "launchOwnerPackagedProof", RENEWAL = "loginRenewalPackaged";
+const ENV = "envE2eMatrix", FULL = "e2eFullMatrix", ACCOUNTS = "accountJourneys", MOD = "modClientJourney", OWNER = "launchOwnerPackagedProof", RENEWAL = "loginRenewalPackaged", HARNESS = "e2eHarnessTests";
 
 describe("a change to what a journey judges selects that journey", () => {
   test("the platform owners select the install and matrix rows, and the hub's gate the matrix that runs the hub", () => {
@@ -84,13 +84,10 @@ describe("a change to what a journey judges selects that journey", () => {
 });
 
 describe("every hermetic arm of the journeys is in a row that a change to it selects", () => {
-  const arms = [
-    "tools/e2e/test/conformance-ownership.test.ts", "tools/e2e/test/signin-report.test.ts",
-    "tools/desktop-sandbox/test/daemon-ownership.test.ts", "tools/codemode-parity/interactive-gateway-ownership.test.ts",
-    "tools/e2e/test/matrix-wire.test.ts", "tools/e2e/test/signin-isolation.test.ts", "tools/e2e/docker/upgrade_064.test.ts",
-    "tools/e2e/test/pict-generator.test.ts", "tools/e2e/test/mod-client-e2e.test.ts", "tools/e2e/test/launch-owner.test.ts",
-    "tools/e2e/test/login-renewal.test.ts", "tools/e2e/test/start-session.test.ts",
-  ];
+  // The release runs this one: it supplies the published build the test compares with.
+  const releaseOnly = "tools/e2e/test/published-recut.test.ts";
+  const e2e = [...new Bun.Glob("tools/e2e/{test,docker}/*.test.ts").scanSync(repoRoot)].filter((file) => file !== releaseOnly);
+  const arms = [...e2e, "tools/desktop-sandbox/test/daemon-ownership.test.ts", "tools/codemode-parity/interactive-gateway-ownership.test.ts"];
   test("the test is named by a row's command, and editing it selects that row", () => {
     for (const arm of arms) {
       expect(existsSync(`${repoRoot}/${arm}`), arm).toBe(true);
@@ -122,7 +119,7 @@ describe("a journey row's inputs cover every local file its entry points import"
     return [...seen].map((file) => relative(repoRoot, file));
   };
 
-  for (const task of [ENV, FULL, ACCOUNTS, MOD, OWNER, RENEWAL]) {
+  for (const task of [ENV, FULL, ACCOUNTS, MOD, OWNER, RENEWAL, HARNESS]) {
     test(task, () => {
       const row = legs.find((leg) => leg.task === task)!;
       const roots = [...(entries[task] ?? []), ...row.command.filter((arg) => arg.endsWith(".test.ts"))];

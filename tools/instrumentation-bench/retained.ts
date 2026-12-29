@@ -121,10 +121,10 @@ export async function readRetainedEvidence(directory: string, candidate: { sourc
   if (typeof run.jvm !== 'string' || !run.jvm || hash(await readFile(run.java_executable)) !== run.java_sha256) throw new Error('retained_java_binding');
   if (run.manifest.source_commit !== candidate.source_commit || run.manifest.artifact_sha256 !== candidate.artifact_sha256 || (await verifyArtifact(artifactManifest(run.manifest))).artifact_receipt_sha256 !== run.artifact_receipt_sha256 || classDigest(await classes(run.manifest)) !== classDigest(run.fixture_classes)) throw new Error('retained_artifact_binding');
   for (const point of run.points) {
-    const path = await realpath(point.histogram_path); if (!path.startsWith(root + '/') || Bun.file(path).size > 4 * 1024 ** 2) throw new Error('retained_histogram_path');
+    const processRoot = join(root, `pair-${point.pair}-${point.mode}`);
+    const path = await realpath(point.histogram_path); if (path !== join(processRoot, `histogram-${point.point}.txt`) || Bun.file(path).size > 4 * 1024 ** 2) throw new Error('retained_histogram_path');
     const text = await Bun.file(path).text(); if (hash(text) !== point.histogram_sha256 || JSON.stringify(parseHistogram(text)) !== JSON.stringify(point.heap)) throw new Error('retained_histogram_changed');
     const binding = run.process_bindings.find(b => b.pair === point.pair && b.mode === point.mode && b.pid === point.pid && b.start_ticks === point.start_ticks);
-    const processRoot = join(root, `pair-${point.pair}-${point.mode}`);
     if (binding?.verification !== 'spawned-child-start-ticks-exact-cmdline' || binding.args[0] !== run.java_executable || !binding.args.includes(mainClass) || !binding.args.includes(`${run.manifest.artifact_path}:${run.manifest.fixture_classes_root}`) || !binding.args.includes(`-Duser.home=${join(processRoot, 'home')}`) || !binding.args.includes(`-Djava.io.tmpdir=${join(processRoot, 'tmp')}`) || retainedProtocol.java_flags.some(flag => !binding.args.includes(flag))) throw new Error('retained_process_binding');
   }
   return { ...compareRetained(run), environment: run.environment, jvm: run.jvm, java_flags: run.manifest.protocol.java_flags, artifact_sha256: run.manifest.artifact_sha256 };

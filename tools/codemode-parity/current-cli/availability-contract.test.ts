@@ -103,7 +103,7 @@ test("availability comparison requires the real warning capture and concrete can
     expect(() => compareAvailabilityBoundary(source, candidate)).not.toThrow();
     const changes: ObjectValue[] = [{ clientText: ["Invented assistant warning"] }, { callbacks: [{ name: "Ping" }] },
       { declarations: [{ input: [{ type: "additional_tools", tools: [{ name: "Ping" }] }] }] },
-      { availability: { host: "disabled", toolMode: "code_mode_only", notices: [] } }];
+      { availability: { ...(candidate.availability as ObjectValue), notices: [] } }];
     for (const change of changes) {
       expect(() => compareAvailabilityBoundary(source, { ...candidate, ...change })).toThrow();
     }

@@ -61,6 +61,12 @@ describe("tests that catch nothing", () => {
     expect(gate("tests").code).toBe(1);
   });
 
+  test("a test after a class that hands an interface on is seen", () => {
+    const recorder = "class Recorder(inner: Sink) : Sink by inner {\n    override fun send() = Unit\n}\n\nclass ";
+    put(SENDER_TEST, kotlinTest("        Sender().send(\"hello\")").replace("class ", recorder));
+    expect(gate("tests").out).toContain(`asserts-nothing: ${SENDER_TEST}`);
+  });
+
   test("TypeScript is judged too", () => {
     put("web/send.test.ts", 'import { test, expect } from "bun:test";\ntest("sends", () => { expect(send(fake("hello"))).toBe("hello"); });\n');
     expect(gate("tests").out).toContain("echo: web/send.test.ts");

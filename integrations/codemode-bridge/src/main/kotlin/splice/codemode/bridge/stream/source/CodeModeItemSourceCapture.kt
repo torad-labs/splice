@@ -140,8 +140,7 @@ internal class CodeModeItemSourceCapture(
         val current = checkNotNull(record) { "exec source has no admitted item" }
         check(event.callId == current.origin.outerCallId) { "streamed exec identity changed" }
         check(completedCall == null) { "exec source continued after item completion" }
-        val appended = source.text + event.text
-        if (!source.publish(appended)) {
+        if (!source.publish(event.text)) {
             config.log("[code-mode] a streamed exec delta arrived after its source failed; dropped")
         }
     }

@@ -25,15 +25,18 @@ internal class SseRoundConsume(
     private val telemetry: TurnTelemetry,
     private val tearAwareEvents: TearAwareEvents,
 ) {
-    /** The first-event wait excludes client opening, which is synchronous downstream delivery too. */
-    private suspend fun openClient(drive: TurnDrive) {
+    /** Opens the client's response and answers how long that took. The first-event wait excludes client opening, which
+     *  is synchronous downstream delivery too. */
+    private suspend fun openClient(drive: TurnDrive): Long {
         val openingStartedMs = drive.perf.elapsedMs()
+        val blockedMs: Long
         try {
             drive.emitter.ensureStarted()
         } finally {
-            val blockedMs = drive.perf.elapsedMs() - openingStartedMs
+            blockedMs = drive.perf.elapsedMs() - openingStartedMs
             drive.perf.maxCount(PerfKeys.UP_BLOCKED_MAX_MS, blockedMs)
         }
+        return blockedMs
     }
 
     suspend fun consume(inputs: WsRoundInputs, resp: UpstreamResponse): StreamRead<TurnOutcome> {
@@ -50,9 +53,8 @@ internal class SseRoundConsume(
         )
         val translator = provider.streamTranslator(drive.meta, signals)
         translator.prepareSink(inputs.sink)
-        val openingStartedMs = drive.perf.elapsedMs()
-        openClient(drive)
-        val postedAtMs = resp.postedAtMs?.plus(drive.perf.elapsedMs() - openingStartedMs)
+        val openingMs = openClient(drive)
+        val postedAtMs = resp.postedAtMs?.plus(openingMs)
         // Fresh upstream round/attempt: clear a stale Idle sentinel (DR-7). The idle TIER needs no
         // reset — the poller below reads this round's own client-frame probe, so a (possibly long,
         // silent) prefill is judged against firstByteTimeout until the client has seen content.

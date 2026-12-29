@@ -15,15 +15,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
+import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
 import splice.upstream.ProviderLocations
@@ -41,12 +39,6 @@ private val TOOL_CALL_THEN_FAILURE = listOf(
     """{"type":"response.output_item.done","output_index":0}""",
     """{"type":"response.failed","response":{"error":{"code":"server_error","message":"synthetic failure"}}}""",
 ).joinToString("") { "data: $it\n\n" }
-
-private class ToolCutAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("synthetic-token")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "synthetic")
-}
 
 class ToolCutHealthTest {
     private val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -69,7 +61,7 @@ class ToolCutHealthTest {
                     defaultContextWindow = 272_000,
                 ),
                 pinnedModel = "synthetic-model",
-                auth = ToolCutAuth(),
+                auth = SignedInAuth(),
                 locations = ProviderLocations(baseUrl = "http://127.0.0.1:${upstream.address.port}"),
                 watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
             ),

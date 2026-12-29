@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 // tools/gate — the repository's gate CLI. Dispatch only: every verb's behaviour lives in
 // src/commands/<verb>.ts, and everything two verbs share lives in src/lib/.
+import { layout } from "./src/lib/repo.ts";
+import { BUILD_HERE, commandElsewhere, inChecksGroup } from "./src/lib/elsewhere.ts";
 import { ci, usage as ciUsage } from "./src/commands/ci.ts";
 import { allowlist, usage as allowlistUsage } from "./src/commands/allowlist.ts";
 import { attribution, usage as attributionUsage } from "./src/commands/attribution.ts";
@@ -39,6 +41,10 @@ const VERBS = {
   landing: { usage: landingUsage, exec: (argv: string[]) => landing(argv) },
 } satisfies Record<string, { usage: string; exec: (argv: string[]) => number | Promise<number> }>;
 
+/** The checks that read the whole tree in seconds. They run on this machine, in the checks group this checkout names.
+ *  (`no-python --guard` judges one proposed write; `run` places its own phases.) */
+const TAKES_SECONDS: ReadonlySet<string> = new Set(["typecheck", "tests", "dead-ends", "no-python"]);
+
 const [verb, ...argv] = process.argv.slice(2);
 
 if (!verb || verb === "--help" || verb === "-h" || verb === "help") {
@@ -52,4 +58,11 @@ if (!selected) {
   console.error(`gate: no such verb "${verb}" — expected one of ${Object.keys(VERBS).join(", ")}`);
   process.exit(2);
 }
-process.exit(await selected.exec(argv));
+let status: number | undefined;
+if (Bun.env[BUILD_HERE] || (TAKES_SECONDS.has(verb) && argv[0] !== "--guard")) {
+  status = await inChecksGroup({ buildRoot: layout().repoRoot, env: Bun.env }, [process.execPath, Bun.main, verb, ...argv]);
+} else if (verb === "rules" && argv.length === 0) {
+  // The walls over the whole tree take minutes of processor time, so they go to the machine this checkout names.
+  status = await commandElsewhere({ buildRoot: layout().repoRoot, env: Bun.env }, ["bun", "tools/gate", "rules"], { typed: "bun tools/gate rules" });
+}
+process.exit(status ?? await selected.exec(argv));

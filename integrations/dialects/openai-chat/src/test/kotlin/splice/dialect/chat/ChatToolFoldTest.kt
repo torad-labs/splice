@@ -6,41 +6,10 @@ package splice.dialect.chat
 
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.index.WireBlockIndex
 import splice.core.turn.TurnOutcome
-import splice.upstream.sse.WireSink
-
-private class FoldRec : WireSink {
-    val calls = mutableListOf<String>()
-    val toolOpens = mutableListOf<Pair<String, String>>() // (id, name) — inspect ids without disturbing `calls`
-    private var n = 0
-    override suspend fun openText() = WireBlockIndex(n++).also { calls.add("openText") }
-    override suspend fun openThinking() = WireBlockIndex(n++).also { calls.add("openThinking") }
-    override suspend fun openTool(id: String, name: String) = WireBlockIndex(n++).also {
-        calls.add("openTool:$name")
-        toolOpens.add(id to name)
-    }
-    override suspend fun textDelta(index: WireBlockIndex, text: String) { calls.add("text:$text") }
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) { calls.add("think:$thinking") }
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) { calls.add("json:$partialJson") }
-
-    // DR-153: was a bare "close". An index-blind record cannot tell WHICH block was closed, so an
-    // assertion that a tool open closed the PROSE block could not be written at all — the same
-    // fake-green shape DR-143 fixed in Rec.
-    override suspend fun closeBlock(index: WireBlockIndex) { calls.add("close#${index.value}") }
-    override suspend fun closeAll() { calls.add("closeAll") }
-    override suspend fun addTextBlock(text: String) { calls.add("addText:$text") }
-    override suspend fun addRedactedThinking(data: String) = Unit
-}
-
-private fun foldEv(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
-private fun foldCtx() = ChatTurnContext({ false }, { null }, 180_000, 900_000)
 
 class ChatToolFoldTest {
 
@@ -52,12 +21,12 @@ class ChatToolFoldTest {
     // slot. Without this arm the mutant's coverage claim would have been overstated.
     @Test
     fun `a final echo adopting a pending slot closes the prose block first`() = runTest {
-        val sink = FoldRec()
-        val outcome = ChatStreamTranslator(foldCtx()).driveTurn(
+        val sink = Rec()
+        val outcome = ChatStreamTranslator(ctx()).driveTurn(
             listOf(
-                foldEv("""{"choices":[{"delta":{"content":"answer first"}}]}"""),
-                foldEv("""{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1","function":{}}]}}]}"""),
-                foldEv(
+                ev("""{"choices":[{"delta":{"content":"answer first"}}]}"""),
+                ev("""{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1","function":{}}]}}]}"""),
+                ev(
                     """{"choices":[{"message":{"role":"assistant","tool_calls":[""" +
                         """{"id":"t1","type":"function","function":{"name":"run","arguments":"{\"x\":1}"}}""" +
                         """]},"finish_reason":"tool_calls"}]}""",
@@ -83,14 +52,14 @@ class ChatToolFoldTest {
         // array AND carries no function.name. With a delta already open, the old
         // `gapFill || name.isNotEmpty()` guard matched no branch and dropped t2 while the turn still
         // reported tool_use — it must be surfaced under the "tool" fallback instead (finding 5a).
-        val sink = FoldRec()
-        val outcome = ChatStreamTranslator(foldCtx()).driveTurn(
+        val sink = Rec()
+        val outcome = ChatStreamTranslator(ctx()).driveTurn(
             listOf(
-                foldEv(
+                ev(
                     """{"choices":[{"delta":{"tool_calls":[""" +
                         """{"index":0,"id":"t1","function":{"name":"first","arguments":"{}"}}]}}]}""",
                 ),
-                foldEv(
+                ev(
                     """{"choices":[{"message":{"role":"assistant","tool_calls":[""" +
                         """{"id":"t1","type":"function","function":{"name":"first","arguments":"{}"}},""" +
                         """{"id":"t2","type":"function","function":{"arguments":"{\"y\":2}"}}""" +
@@ -111,14 +80,14 @@ class ChatToolFoldTest {
         // The stream under-delivers a call's arguments (partial JSON) and the trailing consolidated message echoes the
         // SAME id with the complete arguments. The echo is not a second call, and the rest of its arguments is sent,
         // so the turn succeeds with valid tool input instead of dispatching truncated JSON.
-        val sink = FoldRec()
-        val outcome = ChatStreamTranslator(foldCtx()).driveTurn(
+        val sink = Rec()
+        val outcome = ChatStreamTranslator(ctx()).driveTurn(
             listOf(
-                foldEv(
+                ev(
                     """{"choices":[{"delta":{"tool_calls":[""" +
                         """{"index":0,"id":"t1","function":{"name":"run","arguments":"{\"x\":"}}]}}]}""",
                 ),
-                foldEv(
+                ev(
                     """{"choices":[{"message":{"role":"assistant","tool_calls":[""" +
                         """{"id":"t1","type":"function","function":{"name":"run","arguments":"{\"x\":1}"}}""" +
                         """]},"finish_reason":"tool_calls"}]}""",
@@ -137,14 +106,14 @@ class ChatToolFoldTest {
         // Some vendors stream a tool call with no id and repeat it WITH an id in the final message. The echo is
         // matched back to the streamed call by its position and name, so the next turn's tool_result pairs with the
         // one tool_use the client was given.
-        val sink = FoldRec()
-        val outcome = ChatStreamTranslator(foldCtx()).driveTurn(
+        val sink = Rec()
+        val outcome = ChatStreamTranslator(ctx()).driveTurn(
             listOf(
-                foldEv(
+                ev(
                     """{"choices":[{"delta":{"tool_calls":[""" +
                         """{"index":0,"function":{"name":"run","arguments":"{\"x\":1}"}}]}}]}""",
                 ),
-                foldEv(
+                ev(
                     """{"choices":[{"message":{"role":"assistant","tool_calls":[""" +
                         """{"id":"call_7","type":"function","function":{"name":"run","arguments":"{\"x\":1}"}}""" +
                         """]},"finish_reason":"tool_calls"}]}""",

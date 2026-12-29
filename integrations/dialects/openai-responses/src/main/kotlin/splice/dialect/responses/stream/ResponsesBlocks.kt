@@ -5,8 +5,6 @@ package splice.dialect.responses.stream
 
 import splice.core.index.WireBlockIndex
 
-// Mutable per-block cursor. A data class here documents it as pure per-block state; it is only
-// ever stored/looked up by wire index, never compared by value.
 internal data class BlockState(
     val index: WireBlockIndex,
     var sawDelta: Boolean,

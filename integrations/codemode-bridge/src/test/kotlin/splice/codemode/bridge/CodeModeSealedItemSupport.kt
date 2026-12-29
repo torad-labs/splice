@@ -188,32 +188,33 @@ abstract class CodeModeSealedItemSupport : CodeModeItemCompletionSupport() {
         } else {
             listOf(followingReason)
         }
-
-        private fun message(id: String, text: String): JsonObject = buildJsonObject {
-            put("type", "message")
-            put("id", id)
-            put("role", "assistant")
-            put("phase", "commentary")
-            put("content", JsonArray(listOf(buildJsonObject { put("type", "output_text"); put("text", text) })))
-        }
-
-        private fun event(type: String, index: Int, item: JsonObject): JsonObject = buildJsonObject {
-            put("type", type)
-            put("output_index", index)
-            put("item", item)
-        }
-
-        private fun prose(index: Int, item: JsonObject, text: String): List<JsonObject> = listOf(
-            event("response.output_item.added", index, item),
-            buildJsonObject {
-                put("type", "response.output_text.delta")
-                put("output_index", index)
-                put("item_id", item.getValue("id"))
-                put("delta", text)
-            },
-            event("response.output_item.done", index, item),
-        )
     }
+
+    protected fun message(id: String, text: String, status: String? = null): JsonObject = buildJsonObject {
+        put("type", "message")
+        put("id", id)
+        status?.let { put("status", it) }
+        put("role", "assistant")
+        put("phase", "commentary")
+        put("content", JsonArray(listOf(buildJsonObject { put("type", "output_text"); put("text", text) })))
+    }
+
+    protected fun event(type: String, index: Int, item: JsonObject): JsonObject = buildJsonObject {
+        put("type", type)
+        put("output_index", index)
+        put("item", item)
+    }
+
+    protected fun prose(index: Int, item: JsonObject, text: String): List<JsonObject> = listOf(
+        event("response.output_item.added", index, item),
+        buildJsonObject {
+            put("type", "response.output_text.delta")
+            put("output_index", index)
+            put("item_id", item.getValue("id"))
+            put("delta", text)
+        },
+        event("response.output_item.done", index, item),
+    )
 
     protected data class SourceRun(val calls: List<SeenTool>, val outcome: TurnOutcome)
 
@@ -236,6 +237,16 @@ abstract class CodeModeSealedItemSupport : CodeModeItemCompletionSupport() {
         val outcome = manager.interceptor(turn(results = results), disableParallel = false)
             .intercept(transcript(calls, "A" + post.suffix), SourceSink(), post).turn()
         return SourceRun(calls, outcome)
+    }
+
+    /** The input [manager] posts upstream for the client history [client]. */
+    protected suspend fun restoredInput(manager: CodexCodeModeBridge, client: String): JsonArray {
+        var posted: JsonObject? = null
+        manager.interceptor(turn(), disableParallel = false).intercept(client, SourceSink()) {
+            posted = Json.parseToJsonElement(it).jsonObject
+            RoundResult.Outcome(completedOutcome())
+        }
+        return checkNotNull(posted).getValue("input").jsonArray
     }
 
     protected fun transcript(calls: List<SeenTool>, prose: String): String {

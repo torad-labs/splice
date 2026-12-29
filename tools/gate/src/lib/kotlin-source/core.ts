@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { Language, Parser } from "web-tree-sitter";
+import { Language, Parser, type Tree } from "web-tree-sitter";
 export type TsNode = import("web-tree-sitter").Node;
 
 /** A top-level class or object, as a unit `test` task sees it. */
@@ -87,8 +87,35 @@ export const loadGrammar = async (asset: string): Promise<Language> => {
 };
 
 await Parser.init();
-export const kotlinParser = new Parser().setLanguage(await loadGrammar("kotlin.wasm.gz"));
+const kotlinGrammar = new Parser().setLanguage(await loadGrammar("kotlin.wasm.gz"));
 export const javaParser = new Parser().setLanguage(await loadGrammar("java.wasm.gz"));
+
+/** Where the `by` stands of the first class or object whose body the grammar took for a lambda. */
+function swallowedBody(node: TsNode): number | undefined {
+  for (const child of node.namedChildren) {
+    if (child === null) continue;
+    if (child.type === "explicit_delegation" && !node.nextNamedSibling) {
+      // In `by made { … }` the first call owns the braces; whatever follows it was swallowed into the same expression.
+      let call: TsNode | null = child.namedChildren.at(-1) ?? null;
+      while (call && call.type !== "call_expression") call = call.namedChildren[0] ?? null;
+      if (call?.namedChildren.at(-1)?.namedChildren.at(-1)?.type === "annotated_lambda") return child.children.find((part) => part?.type === "by")?.startIndex;
+    }
+    const inside = swallowedBody(child);
+    if (inside !== undefined) return inside;
+  }
+  return undefined;
+}
+
+/** The syntax of [text], at its own offsets. The grammar reads `class A : B by made { … }` as a call with a lambda and takes
+ *  the rest of the file into it, without an error: until Dec 29, 2026 the tests in four files were invisible to the gate for
+ *  that. Such a `by` is read as the comma of a second supertype, which has the same length and names the same things. */
+export function parseKotlin(text: string): Tree | null {
+  const tree = kotlinGrammar.parse(text);
+  const by = tree === null || !/\bby\b/.test(text) ? undefined : swallowedBody(tree.rootNode);
+  if (by === undefined) return tree;
+  tree!.delete();
+  return parseKotlin(`${text.slice(0, by)}, ${text.slice(by + 2)}`);
+}
 export interface ImportInfo {
   readonly path: string;
   readonly wildcard: boolean;

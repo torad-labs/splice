@@ -2,7 +2,7 @@
 Description=Splice and seatd local agy generation observer
 
 [Service]
-ExecStart=%h/.local/share/splice-agy-observer/bun %h/.local/share/splice-agy-observer/agy-cache.ts
+ExecStart=%h/.local/share/splice-agy-observer/bun %h/.local/share/splice-agy-observer/agy-cache.js
 Restart=on-failure
 RestartSec=10s
 Nice=10

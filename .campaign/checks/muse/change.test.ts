@@ -30,13 +30,6 @@ const DESK = tool("mcp__desk__run_process", ["command"]);
 /** A name longer than the 64 characters Meta takes for a tool. */
 const LONG = tool("mcp__claude_ai_Team_Workspace_Calendar__list_the_events_of_one_person_for_a_week", ["person"]);
 
-/** The request the backend was sent last. */
-function last(): Turn {
-  const t = backend.turns().at(-1);
-  if (!t) throw new Error("the backend was sent nothing");
-  return t;
-}
-
 /** A conversation with a history behind it, whose Claude Code started with `extra` beside its own tools. */
 async function started(extra: Tool[] = []): Promise<Conversation> {
   const c = new Conversation(muse, [tool("Read"), tool("Bash"), tool("ToolSearch", ["query"]), ...extra]);
@@ -53,45 +46,45 @@ function added(before: Turn, after: Turn): string {
 describe("muse-tool-change", () => {
   test("the request that carries tools a server added reads everything before it from the cache", async () => {
     const c = await started();
-    const before = last();
+    const before = backend.last();
     expect((await c.added([DOCS, DOCS_EDIT]).say("Say OK.").send()).text).toBe("OK");
-    const after = last();
+    const after = backend.last();
     expect(after.cached).toBeGreaterThanOrEqual(before.input);
     expect(after.fresh).toBeLessThan(600);
     expect((await c.say("Say OK once more.").send()).text).toBe("OK");
-    expect(last().cached).toBeGreaterThanOrEqual(after.input);
+    expect(backend.last().cached).toBeGreaterThanOrEqual(after.input);
   });
 
   test("an added tool is the model's to call, and the call reaches Claude Code under the tool's own name", async () => {
     const c = await started();
-    const before = last();
+    const before = backend.last();
     const reply = await c.added([DOCS, LONG]).say(call("mcp__docs__create_doc", { title: "Notes" })).send();
-    const after = last();
+    const after = backend.last();
     expect(after.cached).toBeGreaterThanOrEqual(before.input);
     expect(reply.calls.map((x) => ({ name: x.name, input: x.input }))).toEqual([{ name: "mcp__docs__create_doc", input: { title: "Notes" } }]);
     const long = await c.result(reply.calls[0]!.id, "created", call(LONG.name, { person: "ana" })).send();
     expect(long.calls.map((x) => ({ name: x.name, input: x.input }))).toEqual([{ name: LONG.name, input: { person: "ana" } }]);
-    expect(last().cached).toBeGreaterThanOrEqual(after.input);
+    expect(backend.last().cached).toBeGreaterThanOrEqual(after.input);
   });
 
   test("a tool the conversation started with is taken away: the cache stands, and the model is told which tool went", async () => {
     const c = await started([DESK]);
-    const before = last();
+    const before = backend.last();
     expect((await c.removed([DESK.name]).say("Say OK.").send()).text).toBe("OK");
-    const after = last();
+    const after = backend.last();
     expect(after.cached).toBeGreaterThanOrEqual(before.input);
     expect(added(before, after)).toContain(DESK.name);
     expect((await c.say("Say OK once more.").send()).text).toBe("OK");
-    expect(last().cached).toBeGreaterThanOrEqual(after.input);
+    expect(backend.last().cached).toBeGreaterThanOrEqual(after.input);
   });
 
   test("an added tool is taken away again: the cache stands, and the model is told which tool went", async () => {
     const c = await started();
     expect((await c.added([DOCS, DOCS_EDIT]).say("Say OK.").send()).text).toBe("OK");
     expect((await c.say("Say OK again.").send()).text).toBe("OK");
-    const before = last();
+    const before = backend.last();
     expect((await c.removed([DOCS.name]).say("Say OK.").send()).text).toBe("OK");
-    const after = last();
+    const after = backend.last();
     expect(after.cached).toBeGreaterThanOrEqual(before.input);
     expect(added(before, after)).toContain(DOCS.name);
     // The tool that stayed is still the model's to call.
@@ -104,10 +97,10 @@ describe("muse-tool-change", () => {
     const c = await started();
     expect((await c.added([DOCS]).say("Say OK.").send()).text).toBe("OK");
     expect((await c.removed([DOCS.name]).say("Say OK.").send()).text).toBe("OK");
-    const before = last();
+    const before = backend.last();
     const again = tool(DOCS.name, ["title", "folder"]);
     const reply = await c.added([again]).say(call(DOCS.name, { title: "Notes", folder: "team" })).send();
-    const after = last();
+    const after = backend.last();
     expect(after.cached).toBeGreaterThanOrEqual(before.input);
     expect(reply.calls.map((x) => ({ name: x.name, input: x.input }))).toEqual([{ name: DOCS.name, input: { title: "Notes", folder: "team" } }]);
   });

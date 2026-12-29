@@ -29,7 +29,6 @@ import splice.dialect.responses.ResponsesRoundTripQuirks
 import splice.dialect.responses.ResponsesTurnOptions
 import splice.dialect.responses.ResponsesTurnSeams
 import splice.dialect.responses.ResponsesTurnSeamsDeps
-import splice.dialect.responses.RoundCarry
 import splice.dialect.responses.WatchdogCaps
 import splice.dialect.responses.reasoning.RunToolHistory.afterCall
 import splice.dialect.responses.reasoning.RunToolHistory.opening
@@ -143,7 +142,7 @@ private class CacheHead(cache: ReasoningCache) {
             continuity = continuity,
             summaryParts = ConversationSummaryParts(),
             turnOptions = options,
-            carry = RoundCarry(fold = null),
+            fold = null,
             caps = WatchdogCaps(streamIdleMs = 180_000, upstreamTimeoutMs = 900_000),
         ),
     )

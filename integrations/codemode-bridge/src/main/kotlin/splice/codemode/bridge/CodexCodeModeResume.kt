@@ -11,7 +11,6 @@ import splice.codemode.bridge.stream.CodeModeRejection
 import splice.codemode.bridge.stream.CodeModeSourceReset
 import splice.codemode.bridge.stream.reader.CodeModeReaderTermination
 import splice.core.turn.TurnOutcome
-import splice.upstream.codemode.CodeModePerfContext
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.sse.WireSink
@@ -186,12 +185,7 @@ internal class CodexCodeModeResume(
                     }
                 }
             }
-            withContext(
-                CodeModePerfContext(
-                    context.link.post.perf?.observations,
-                    context.link.post.perf?.upstream?.observations?.links,
-                ),
-            ) {
+            withContext(context.perfContext()) {
                 machine.advance(
                     CodeModeAdvanceRequest(
                         record,

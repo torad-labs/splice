@@ -890,3 +890,26 @@ test("starting the manager from the overview composer on a fresh install selects
     localStub.stop();
   }
 }, 30_000);
+
+test("two sessions whose ids start alike each show their own requests, and an older row that names neither counts for both", async () => {
+  const busy = "c0ffee01-1111-4000-8000-000000000001", quiet = "c0ffee01-2222-4000-8000-000000000002", tag = busy.slice(0, 8);
+  const localStub = board(() => [row(busy, "tide-reader"), row(quiet, "tide-writer")], {
+    "/api/perf/turns": { heads: [{ rows: [
+      { session: tag, session_id: busy, ts: Date.now() - 2_000, outcome: "ok" },
+      { session: tag, session_id: busy, ts: Date.now() - 1_000, outcome: "ok" },
+      { session: tag, session_id: null, ts: Date.now() - 3_000, outcome: "ok" },
+    ] }] },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const activity = page.locator("#railR .inst", { hasText: "Requests, in five-minute blocks" }).locator(".inst-v");
+  try {
+    for (const [id, count] of [[busy, 3], [quiet, 1]] as const) {
+      await page.goto(`${localStub.url}/sessions.html#${id}`);
+      await page.reload();
+      await expect(activity).toHaveText(`${count} in 5 min`, { timeout: 10_000 });
+    }
+  } finally {
+    await page.close();
+    localStub.stop();
+  }
+}, 30_000);

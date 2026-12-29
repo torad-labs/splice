@@ -1,7 +1,4 @@
-// NEW: the finite quirk surface separating codex / xai / openai-platform on this dialect, split out
-// of ResponsesRequestBuilder.kt (2026-08-17, concentration campaign) so the module's most widely
-// consumed type (20 files, 10 outside this module) is not read from inside one of its many
-// consumers. Every member kept its identical name and argument list.
+// NEW: the finite quirk surface separating codex / xai / openai-platform on this dialect.
 package splice.dialect.responses
 
 import splice.dialect.responses.request.AssistantPhase

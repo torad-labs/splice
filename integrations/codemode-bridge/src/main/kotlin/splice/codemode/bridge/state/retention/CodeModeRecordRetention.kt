@@ -20,9 +20,9 @@ import java.util.IdentityHashMap
  *  started on top of them, was measured on the oldest's canonical items, so without it none of them places
  *  again (canonicalize omits each, every turn; a running one is abandoned). They therefore go before the
  *  history a new script is measured on is built: at the start of that conversation's turn ([beginTurn])
- *  when it alone reached a bound, and for any OTHER conversation at an admission ([makeRoom]). Its scripts
- *  so far then stay in its history as the ordinary tool calls the client already saw, and a script it runs
- *  afterwards is measured on that history and places as any other. */
+ *  when it alone reached a bound, and for any OTHER conversation at an admission ([makeRoom]). Only their
+ *  execution state goes: what GPT was sent of its scripts stays in the durable upstream history as it was
+ *  sent, and a script it runs afterwards is measured on that history and places as any other. */
 internal class CodeModeRecordRetention(
     private val bounds: CodeModeRetention,
     private val json: Json,
@@ -115,17 +115,8 @@ internal class CodeModeRecordRetention(
         busy: Set<String>,
         now: Long,
     ): Boolean {
-        val own = CodeModeRecordKeys.of(records, key)
-        val stays = key in busy || !idle(own) || own.any { it.phase == CodeModePhase.LOST || mayBill(it) }
-        if (stays || overBound(records, busy) == null) return false
-        Gone(records, expired, now).finished(key, "the head is past its bounds at the timed sweep") ?: return false
-        // Every lease left here guards a round that already ended, so ending it cancels nothing, and no lease is left
-        // held by a record the head let go (round 12 of #247).
-        own.forEach(CodeModeRecord::endSource)
-        // The session its scripts ran in goes too, or its engine and host lease stay held after the head let it go
-        // (round 11 of #247).
-        closeSession(key)
-        return true
+        if (key in busy || overBound(records, busy) == null) return false
+        return letGoIdle(records, expired, key, now, "the head is past its bounds at the timed sweep")
     }
 
     /** A memory-only or explicitly count-bounded head cannot retain this conversation as a cold journal. */
@@ -140,7 +131,11 @@ internal class CodeModeRecordRetention(
         val busy = own.any { it.phase == CodeModePhase.LOST || mayBill(it) }
         if (!idle(own) || busy) return false
         Gone(records, expired, now).finished(key, why) ?: return false
+        // Every lease left here guards a round that already ended, so ending it cancels nothing, and no lease is left
+        // held by a record the head let go (round 12 of #247).
         own.forEach(CodeModeRecord::endSource)
+        // The session its scripts ran in goes too, or its engine and host lease stay held after the head let it go
+        // (round 11 of #247).
         closeSession(key)
         return true
     }

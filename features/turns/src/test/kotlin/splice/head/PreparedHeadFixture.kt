@@ -23,7 +23,7 @@ internal fun preparedSolProvider(): TestResponsesProvider = TestResponsesProvide
         name = ProviderName(key = "codex", label = "claudex"),
         catalog = solCatalog(),
         pinnedModel = "gpt-5.6-sol",
-        auth = TestLoginAuth(),
+        auth = SignedInAuth(),
         locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
         watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
     ),

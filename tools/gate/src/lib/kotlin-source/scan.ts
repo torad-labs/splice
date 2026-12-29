@@ -12,7 +12,7 @@ import {
   SAFE_CLASS_ANNOTATIONS,
   STRING_TEXT_KINDS,
   javaParser,
-  kotlinParser,
+  parseKotlin,
   stripBackticks,
   type ScanState,
   type SourceScan,
@@ -166,8 +166,7 @@ export function scanSource(text: string, path: string): SourceScan {
     const rec = found >= 0 ? lexical.records[found] : undefined;
     return rec !== undefined && start >= rec.start && end <= rec.end;
   };
-  const parser = java ? javaParser : kotlinParser;
-  const tree = parser.parse(text);
+  const tree = java ? javaParser.parse(text) : parseKotlin(text);
   if (!tree) {
     // An empty or unparsable text still has its lexical facts (and closure verdict).
     if (!ok) {
@@ -585,7 +584,7 @@ export function scanSource(text: string, path: string): SourceScan {
         }
         const startPos = recoveryStart(i);
         const slice = text.slice(startPos, endPos);
-        const recTree = kotlinParser.parse(slice);
+        const recTree = parseKotlin(slice);
         if (!recTree) continue;
         try {
           let decl: TsNode | undefined;

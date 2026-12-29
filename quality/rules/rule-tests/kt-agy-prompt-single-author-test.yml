@@ -5,6 +5,9 @@ valid:
   - 'val answer = agy.request("session/new", params)'
   - 'val resumed = agy.request("session/resume", params)'
   - 'val prefix = "session/" + otherMethod'
+  # neither spells session/prompt
+  - 'val label = "session" + "prompt"'
+  - 'val label = "session/" + "/prompt"'
 invalid:
   - 'val method = "session/prompt"'
   - 'agy.post("session/prompt", params)'

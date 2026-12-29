@@ -149,12 +149,6 @@ class CodeModeDispatchCrashTest {
 
         fun interceptor(turn: CodexCodeModeBridge.Turn) =
             CodeModeRoundInterceptor(turn, null, false, wire, controller, driver.streams)
-
-        fun stop() {
-            driver.streams.stop()
-            registry.onHeadStop()
-            run.end()
-        }
     }
 
     /** The parent kills this daemon-shaped process while its first runtime dispatch waits before an effect. */

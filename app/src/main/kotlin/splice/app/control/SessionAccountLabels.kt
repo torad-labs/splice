@@ -48,7 +48,7 @@ internal class SessionAccountLabels(
             if (ids.isEmpty()) return@mapNotNull null
             key to source.sessionAccounts(ids)
         }.toMap()
-        return ListingViews(saved, byKey, served)
+        return ListingViews(live, saved, byKey, served)
     }
 
     /** The provider a door session's login is read on; null for every other session, which names its head. */
@@ -66,15 +66,22 @@ internal class SessionAccountLabels(
     }
 
     override fun label(head: String?, sessionId: String): String? = head?.let {
-        val pool = books.all()[it]?.takeUnless { book -> book.authKind == CLIENT_AUTH_KIND }?.accounts
-        account(it, sessionId, null, pool?.view(sessionId)?.selectedLabel, HashMap())
+        val book = books.all()[it]
+        val pool = book?.takeUnless { read -> read.authKind == CLIENT_AUTH_KIND }?.accounts
+        account(book, sessionId, null, pool?.view(sessionId)?.selectedLabel, HashMap())
     }
 
-    override fun pin(head: String?, sessionId: String): String? = pinOf(head, sessionId)
+    /** The label this session is pinned to on its head's pool (its own pin, else the head's), or null. */
+    override fun pin(head: String?, sessionId: String): String? =
+        head?.let { books.all()[it]?.accounts?.view(sessionId)?.pinnedLabel }
 
-    override fun headPin(head: String?): String? = headPinOf(head)
+    override fun headPin(head: String?): String? =
+        head?.let { books.all()[it]?.accounts?.view(null)?.pinnedLabel }
 
-    override fun switchOf(head: String?, sessionId: String): SessionAccountSwitch? = lastSwitch(head, sessionId)
+    /** The session's own last switch on its head's pool (the pool's per-session record), or null. */
+    override fun switchOf(head: String?, sessionId: String): SessionAccountSwitch? =
+        head?.let { books.all()[it]?.accounts?.view(sessionId)?.lastSwitch }
+            ?.let { SessionAccountSwitch(it.from, it.to, it.reason, it.atEpochMillis) }
 
     /** The labels as [forRecords] read them, with the accounts the perf rows saved for the sessions in view. One
      *  listing reads each head's pool once for all its sessions ([ids]), with each door session under the provider
@@ -82,6 +89,7 @@ internal class SessionAccountLabels(
      *  per row, 590 rows took /api/sessions to 23.5 s on a cold daemon, and one view per session still left 1.1 s of a
      *  1.6 s warm listing there. */
     private inner class ListingViews(
+        private val live: Map<String, LiveBook>,
         private val saved: Map<String, PerfSessionAccountIndex.Snapshot>,
         private val ids: Map<String, List<String>>,
         private val served: Map<String, LiveBook>,
@@ -101,7 +109,7 @@ internal class SessionAccountLabels(
 
         /** A pool that cannot read a listing at once (a test double) is asked per session, as before. */
         private fun read(head: String): HeadAccountSessions? {
-            val pool = books.all()[head]?.accounts ?: return null
+            val pool = live[head]?.accounts ?: return null
             val sessions = ids[head].orEmpty()
             return (pool as? HeadAccountSessionSource)?.sessions(sessions) ?: HeadAccountSessions(
                 headPinnedLabel = pool.view(null).pinnedLabel,
@@ -119,7 +127,7 @@ internal class SessionAccountLabels(
         private val named = HashMap<String, String>()
 
         override fun label(head: String?, sessionId: String): String? =
-            head?.let { account(it, sessionId, saved[it], choiceOf(it, sessionId)?.selectedLabel, named) }
+            head?.let { account(live[it], sessionId, saved[it], choiceOf(it, sessionId)?.selectedLabel, named) }
 
         override fun pin(head: String?, sessionId: String): String? = choiceOf(head, sessionId)?.pinnedLabel
 
@@ -130,28 +138,16 @@ internal class SessionAccountLabels(
                 ?.let { SessionAccountSwitch(it.from, it.to, it.reason, it.atEpochMillis) }
     }
 
-    /** The label this session is pinned to on its head's pool (its own pin, else the head's), or null. */
-    private fun pinOf(head: String?, session: String): String? =
-        head?.let { books.all()[it]?.accounts?.view(session)?.pinnedLabel }
-
-    private fun headPinOf(head: String?): String? =
-        head?.let { books.all()[it]?.accounts?.view(null)?.pinnedLabel }
-
-    /** The session's own last switch on its head's pool (the pool's per-session record), or null. */
-    private fun lastSwitch(head: String?, session: String): SessionAccountSwitch? =
-        head?.let { books.all()[it]?.accounts?.view(session)?.lastSwitch }
-            ?.let { SessionAccountSwitch(it.from, it.to, it.reason, it.atEpochMillis) }
-
     private fun account(
-        head: String,
+        book: LiveBook?,
         session: String,
         saved: PerfSessionAccountIndex.Snapshot?,
         selected: String?,
         named: MutableMap<String, String>,
     ): String? {
-        val book = books.all()[head] ?: return null
+        if (book == null) return null
         return when {
-            book.authKind == CLIENT_AUTH_KIND -> clientAccount(head, session, saved, named)
+            book.authKind == CLIENT_AUTH_KIND -> clientAccount(book.key, session, saved, named)
             book.accounts != null -> selected
             book.authKind?.let(AuthKindRegistry::isOAuth) == true -> SINGLE_LOGIN_LABEL
             else -> null

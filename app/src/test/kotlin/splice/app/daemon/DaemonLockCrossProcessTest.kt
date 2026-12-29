@@ -100,6 +100,20 @@ class DaemonLockCrossProcessTest {
     }
 
     @Test
+    fun `a state dir reached through a link is the same lock - DR-162`(@TempDir tmp: Path) {
+        val real = java.nio.file.Files.createDirectories(tmp.resolve("real"))
+        val alias = java.nio.file.Files.createSymbolicLink(tmp.resolve("alias"), real)
+        val winner = DaemonLock(real.resolve("daemon.lock"))
+        assertTrue(winner.tryAcquire())
+        try {
+            assertFalse(DaemonLock(alias.resolve("daemon.lock")).tryAcquire(), "the link names the lock already held")
+            assertEquals("refused", foreignAttempt(real.resolve("daemon.lock")), "and the winner still holds it")
+        } finally {
+            winner.close()
+        }
+    }
+
+    @Test
     fun `two spellings of one path are one reservation - DR-162`(@TempDir tmp: Path) {
         java.nio.file.Files.createDirectories(tmp.resolve("sub")) // so the roundabout spelling resolves
         val direct = tmp.resolve("daemon.lock")

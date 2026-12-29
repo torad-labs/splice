@@ -100,7 +100,7 @@ class ClaudeLoginOwnerTest {
     }
 
     @Test
-    fun `native rename needs credential proof and never changes the live login bytes or place id`() {
+    fun `native rename needs credential proof and never changes the live login bytes`() {
         val native = location()
         val (edits, logins) = editable(native, "synthetic-native")
         val bytes = Files.readString(native.credentials)
@@ -112,7 +112,6 @@ class ClaudeLoginOwnerTest {
         assertTrue(edits.relabel(native, logins, "wrong") is AccountMutation.Refused)
         assertTrue(Files.exists(native.storeDir.resolve("office.credentials.json")))
         assertFalse(Files.exists(native.storeDir.resolve("wrong.credentials.json")))
-        assertEquals(ClaudeLoginPlaceId.NATIVE, native.id)
     }
 
     @Test

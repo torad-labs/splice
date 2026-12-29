@@ -18,6 +18,7 @@ package splice.sessions.end
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -39,7 +40,7 @@ public class TeamEnd(
     private val losses = setOf(Refusal.WORKING.key, Refusal.DRAFT.key)
 
     public suspend fun endJson(teamId: String, body: String): JsonReply =
-        endAll(teamId, JsonScalars.objectOrNull(Json, body)?.let { JsonScalars.str(it, "confirm") } == "true")
+        endAll(teamId, JsonScalars.objectOrNull(Json, body)?.get("confirm") == JsonPrimitive(true))
 
     public suspend fun endAll(teamId: String, confirm: Boolean): JsonReply {
         val store = teams() ?: return Refusals.reply(HttpStatusCode.ServiceUnavailable, TEAMS_UNWIRED)

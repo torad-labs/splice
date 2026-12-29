@@ -28,14 +28,22 @@ class ExportCheckpointAdmissionTest {
     @Test
     fun `a sample that meets a checkpoint waits for it and the scrape becomes ready`() {
         val checkpoint = requireNotNull(PerfWorkPhase.tryCheckpoint())
+        val otherWorkers = exportWorkers().keys
         val exports = PerfExports(
             PerfExportConfig(prometheus = true),
             ExportFixtures.identity,
             PerfTotalsSource { ExportFixtures.snapshot(count = 3) },
         )
         try {
-            // The first sample starts at once, finds the checkpoint holding the phase, and the worker parks.
-            awaitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(1)) { exportWorkerParked() }
+            // The first sample starts at once, finds the checkpoint holding the phase, and waits for it.
+            assertTrue(
+                awaitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(3)) {
+                    (exportWorkers() - otherWorkers).values.any { frames ->
+                        frames.any { it.methodName == PerfWorkPhase::awaitExportWork.name }
+                    }
+                },
+                "the first sample did not wait for the checkpoint",
+            )
             exports.scrape().use { assertEquals("unsampled", it.state) }
             checkpoint.close()
             // Well before the next five-second sample.
@@ -163,9 +171,8 @@ class ExportCheckpointAdmissionTest {
         )
     }
 
-    private fun exportWorkerParked(): Boolean = Thread.getAllStackTraces().keys.any {
-        it.name == "splice-telemetry-export" && it.state == Thread.State.TIMED_WAITING
-    }
+    private fun exportWorkers(): Map<Thread, Array<StackTraceElement>> =
+        Thread.getAllStackTraces().filterKeys { it.name == "splice-telemetry-export" }
 
     private inline fun awaitUntil(deadlineNanos: Long, condition: () -> Boolean): Boolean {
         while (true) {

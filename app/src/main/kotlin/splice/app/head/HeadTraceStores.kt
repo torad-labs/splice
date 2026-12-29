@@ -1,7 +1,3 @@
-// NEW: V4-174/V4-387 — where each head's default-on trace store is built: null only when that
-// head explicitly opts out with `trace = false`, day files named after the head under the
-// owner-only trace directory, the head's own retention and body cap. Its own file because
-// ManagedHeadFactory is already the app's densest assembly and the concentration ratchet said so.
 package splice.app.head
 
 import splice.core.config.SpliceConfig

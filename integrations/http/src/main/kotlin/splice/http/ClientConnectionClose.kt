@@ -19,10 +19,7 @@ public object ClientConnectionClose {
     /** Returns when [call]'s connection closes. A call no Netty connection carries never returns, only cancels. */
     public suspend fun await(call: ApplicationCall) {
         val netty = nettyCall(call)
-        if (netty == null) {
-            awaitCancellation()
-            return
-        }
+        if (netty == null) awaitCancellation()
         suspendCancellableCoroutine { cont ->
             val future = netty.context.channel().closeFuture()
             val listener = GenericFutureListener<ChannelFuture> {

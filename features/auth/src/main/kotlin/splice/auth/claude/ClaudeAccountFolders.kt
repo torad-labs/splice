@@ -34,6 +34,7 @@ import splice.upstream.credentials.CredentialLock
 import splice.upstream.credentials.CredentialRefresh
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -52,6 +53,23 @@ private const val ACCOUNTS_DIR = "claude-accounts"
 // why: a landing folder sits under a sibling root, so a half-finished sign-in is never read as an account and the
 // real folder is written only after the account is proven.
 private const val PENDING_DIR = "claude-accounts-pending"
+
+// why: what joins a sign-in's label and its attempt in the name of its pending folder. No label holds one.
+private const val ATTEMPT_JOIN = "%"
+
+// why: a sign-in lasts minutes, so a pending folder a day old was left by a splice that stopped during one. A younger
+// one can belong to a sign-in still running, here or in a terminal.
+private const val ABANDONED_AFTER_SECONDS = 24L * 60L * 60L
+
+// why: the lock one head's sign-ins take, in turn, to look for their account and file it.
+private const val MEMBERSHIP_FILE = ".membership"
+
+// why: what a sign-in says when its label's folder, or its command's, is a link to somewhere splice does not own.
+private const val FOLDER_IS_A_LINK =
+    "that login's folder is a link, and splice writes a login only in a folder of its own. Sign in under another label"
+
+// why: the pool's name for one of Claude Code's own logins starts with it; an added account's label never does.
+private const val NATIVE_PREFIX = "native:"
 
 // why: what a sign-in says when Claude Code finished it and Anthropic did not say whose account it is.
 private const val SIGN_IN_ACCOUNT_UNCONFIRMED =
@@ -75,8 +93,12 @@ internal class ClaudeAccountPaths(private val stateDir: Path) {
     /** [label]'s own folder on [head]. */
     public fun account(head: String, label: String): Path = accounts(head).resolve(label)
 
-    /** Where a sign-in for [label] on [head] runs before it is proven: a sibling root, never read as an account. */
-    public fun pending(head: String, label: String): Path = stateDir.resolve(PENDING_DIR).resolve(head).resolve(label)
+    /** Where [head]'s sign-ins run before they are proven: a sibling root, never read as an account. */
+    public fun pending(head: String): Path = stateDir.resolve(PENDING_DIR).resolve(head)
+
+    /** True when [label]'s folder on [head], or [head]'s own, is a link: what it leads to is not splice's. */
+    public fun linked(head: String, label: String): Boolean =
+        Files.isSymbolicLink(accounts(head)) || Files.isSymbolicLink(account(head, label))
 }
 
 /** One added account: its [label], the identity Claude Code recorded, when it was added, and the folder splice owns
@@ -177,13 +199,22 @@ public class ClaudeAccountFolders(
     )
 
     /** [label]'s current access token, read at send or probe time, or null when nothing is filed under it. */
-    public fun token(head: String, label: String): String? =
-        if (paths.label(label) && paths.names(head)) facts.token(paths.account(head, label)) else null
+    public fun token(head: String, label: String): String? = folder(head, label)?.let(facts::token)
 
-    /** Where Claude Code should write a sign-in for [label] on [head]. The caller creates it; this reads nothing of
-     *  any added account's folder, so a sign-in in flight cannot damage an account already added. Whatever an earlier
-     *  sign-in for this label left there (a daemon stopped mid-sign-in) is cleared first, so a sign-in never files a
-     *  credential it did not write. */
+    /** Where [label]'s own folder on [head] is or would be; null for a name no folder can carry, and for a link. */
+    private fun folder(head: String, label: String): Path? {
+        if (!paths.label(label) || !paths.names(head)) return null
+        return if (paths.linked(head, label)) null else paths.account(head, label)
+    }
+
+    /** True when something already sits where [label]'s folder on [head] goes, readable as a login or not. */
+    internal fun occupied(head: String, label: String): Boolean =
+        Files.exists(paths.account(head, label), NOFOLLOW_LINKS)
+
+    /** Where Claude Code should write a sign-in for [label] on [head]: a new, empty, owner-only folder no other
+     *  sign-in has had, so a sign-in never files a credential it did not write. This reads nothing of any added
+     *  account's folder, so a sign-in in flight cannot damage an account already added. What a daemon stopped
+     *  mid-sign-in left for this label goes too. */
     public fun pending(head: String, label: String): ClaudePendingAccount {
         require(paths.label(label)) {
             "'$label' is not a valid account label (lowercase letters, digits, '.', '-' or '_', up to 48, " +
@@ -191,7 +222,25 @@ public class ClaudeAccountFolders(
         }
         require(label != OWN_SIGN_IN_LABEL) { "'$label' names your own Claude Code sign-in; choose another label" }
         require(paths.names(head)) { "'$head' is not a valid command name" }
-        return ClaudePendingAccount(head, label, paths.pending(head, label)).also { discard(it.directory) }
+        val under = Files.createDirectories(paths.pending(head))
+        val fresh = Files.createTempDirectory(under, "$label$ATTEMPT_JOIN")
+        HandledFailures.recordResult(
+            Cancellables.runCatchingBestEffort { abandoned(label, fresh).forEach(::discard) },
+            "auth.claude_account_folders.abandoned",
+            log,
+        )
+        return ClaudePendingAccount(head, label, fresh)
+    }
+
+    /** The pending folders of [label] beside [fresh] that no sign-in still uses. Until Dec 29, 2026 every sign-in of a
+     *  label shared one folder with the label's own name. */
+    private fun abandoned(label: String, fresh: Path): List<Path> {
+        val before = Files.getLastModifiedTime(fresh).toInstant().minusSeconds(ABANDONED_AFTER_SECONDS)
+        return Files.list(fresh.parent).use { entries ->
+            entries.filter { it.fileName.toString().substringBefore(ATTEMPT_JOIN) == label }
+                .filter { Files.getLastModifiedTime(it, NOFOLLOW_LINKS).toInstant().isBefore(before) }
+                .toList()
+        }
     }
 
     /** Proves a completed native sign-in with that pending folder's own captured credential. */
@@ -218,9 +267,7 @@ public class ClaudeAccountFolders(
      *  person's real Claude Code login and splice has never held it. */
     internal suspend fun remove(head: String, label: String): ClaudeAccountRemoval {
         if (label == OWN_SIGN_IN_LABEL) return ClaudeAccountRemoval.OwnSignIn
-        val owned = paths.label(label) && paths.names(head)
-        val directory = if (owned) paths.account(head, label) else null
-        if (directory == null || !Files.isDirectory(directory)) return ClaudeAccountRemoval.NotFound
+        val directory = folder(head, label)?.takeIf { Files.isDirectory(it) } ?: return ClaudeAccountRemoval.NotFound
         changes?.withdraw(head, label)
         try {
             settled(directory) { discard(directory) }
@@ -266,8 +313,28 @@ public class ClaudeAccountFolders(
      *  blocked card's menu offers, so it never ends with the card still held (Nov 11, 2026: a person signed in again
      *  because the card said it was blocked). */
     private suspend fun file(pending: ClaudePendingAccount, identity: ClaudeAccountIdentity): ClaudeAccountLanding {
-        // The native proof can wait for Anthropic. Read the destination only once that wait is over.
+        // The native proof can wait for Anthropic, so it comes before the turn below.
         val native = held.label(pending.head, identity.uuid)
+        if (paths.linked(pending.head, pending.label)) return ClaudeAccountLanding.Unreadable(FOLDER_IS_A_LINK)
+        val landed = membership(pending.head) { place(pending, identity, native) }
+        return when (landed) {
+            is ClaudeAccountLanding.Added ->
+                landed.copy(membershipPublished = changes?.signedIn(pending.head, landed.label) == true)
+            is ClaudeAccountLanding.AlreadyAdded -> {
+                changes?.signedIn(pending.head, landed.label)
+                landed.copy(label = landed.label.removePrefix(NATIVE_PREFIX))
+            }
+            is ClaudeAccountLanding.LabelTaken, is ClaudeAccountLanding.Unreadable -> landed
+        }
+    }
+
+    /** Decides where [identity] goes among [ClaudePendingAccount.head]'s accounts, and moves it there when it is new.
+     *  The accounts are read here, in the head's turn, so no other sign-in files one between the look and the move. */
+    private suspend fun place(
+        pending: ClaudePendingAccount,
+        identity: ClaudeAccountIdentity,
+        native: String?,
+    ): ClaudeAccountLanding {
         val added = accounts(pending.head)
         val same = added.firstOrNull { it.identity?.uuid == identity.uuid }
         val other = added.firstOrNull { it.label == pending.label }?.identity
@@ -275,19 +342,26 @@ public class ClaudeAccountFolders(
         val there = if (same != null) {
             same.label.takeIf { it != pending.label }
         } else {
-            native?.let { "native:$it" }
+            native?.let { "$NATIVE_PREFIX$it" }
         }
         return when {
-            there != null -> {
-                changes?.signedIn(pending.head, there)
-                ClaudeAccountLanding.AlreadyAdded(there.removePrefix("native:"))
-            }
+            there != null -> ClaudeAccountLanding.AlreadyAdded(there)
             other != null && other.uuid != identity.uuid -> ClaudeAccountLanding.LabelTaken(pending.label)
             else -> {
                 move(pending, addedAt = same?.addedAtEpochMillis?.takeIf { it != Long.MAX_VALUE } ?: filedAt(added))
-                ClaudeAccountLanding.Added(pending.label, changes?.signedIn(pending.head, pending.label) == true)
+                ClaudeAccountLanding.Added(pending.label)
             }
         }
+    }
+
+    /** Runs [decide] as the only sign-in filing an account on [head]. Two that finished together each found their
+     *  account missing and filed it twice, under two labels: the lock on a label's own folder never saw the other. */
+    private suspend fun membership(
+        head: String,
+        decide: CredentialRefresh<ClaudeAccountLanding>,
+    ): ClaudeAccountLanding {
+        val root = Files.createDirectories(paths.accounts(head))
+        return CredentialLock.withLock(root.resolve(MEMBERSHIP_FILE), log = log, block = decide)
     }
 
     /** When splice files a new account: the clock, carried past the newest account this command already holds so two
@@ -331,9 +405,9 @@ public class ClaudeAccountFolders(
     private fun read(head: String): List<Pair<String, ClaudeAccount?>> {
         if (!paths.names(head)) return emptyList()
         val directory = paths.accounts(head)
-        if (!Files.exists(directory)) return emptyList()
+        if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) return emptyList()
         val labels = Files.list(directory).use { entries ->
-            entries.filter { Files.isDirectory(it) }.map { it.fileName.toString() }.toList()
+            entries.filter { Files.isDirectory(it, NOFOLLOW_LINKS) }.map { it.fileName.toString() }.toList()
         }
         val (taken, skipped) = labels.partition(paths::label)
         skipped.filter(skippedLabels::add).forEach { name ->
@@ -356,11 +430,12 @@ public class ClaudeAccountFolders(
     }
 
     /** Deletes [directory] and everything in it: a sign-in's pending folder once the attempt ends, or a removed
-     *  account's folder. Best effort; what cannot be deleted is left for the next sign-in of that label to clear. */
+     *  account's folder. Best effort; what cannot be deleted is left for a later sign-in of that label to clear, and
+     *  no sign-in reads it. */
     public fun discard(directory: Path) {
         HandledFailures.recordResult(
             Cancellables.runCatchingBestEffort {
-                if (!Files.isDirectory(directory)) return@runCatchingBestEffort
+                if (!Files.exists(directory, NOFOLLOW_LINKS)) return@runCatchingBestEffort
                 Files.walk(directory).use { entries ->
                     entries.sorted(Comparator.reverseOrder()).forEach(Files::delete)
                 }

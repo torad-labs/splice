@@ -363,7 +363,9 @@ There is one JSON object per line, appended and flushed with `force(true)` befor
   `delivered` for the append alone. Neither is command-start evidence. On authenticated, registered
   records the original peer ID is the envelope's `claimedName`; the registry's `name` can be a
   different display title. Live and recovered mail include the original message ID. The sender gets
-  a final receipt only after an entered steer or a matching Desktop command start, or a terminal loss.
+  a final receipt after an entered steer, a matching command start, an explicit Project inbox
+  acknowledgement, or a terminal loss. Mail for an idle or ended chat stays unread until its next
+  turn. No window or input device is used. Recovery reconciles existing receipts, never resubmits.
 - **`replyTo`.** A message's `from` carries `replyTo` only when the envelope named another address than the
   frame (1.3), as a Claude Code peer's sends do. Receipts go to `address`; a reply goes to `replyTo` when it
   is there.

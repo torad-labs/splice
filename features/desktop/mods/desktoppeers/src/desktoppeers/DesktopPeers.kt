@@ -36,7 +36,7 @@ internal class DesktopPeers(
             !mail.pending(project, call.store) -> return ModeHookAnswer.Pass
             else -> {
                 // A fixed signal, never sender-controlled content or an extra user turn.
-                val description = "New peer mail: read inbox. " + Fields.text(tool, "description").orEmpty()
+                val description = "New peer mail: read inbox, then ack. " + Fields.text(tool, "description").orEmpty()
                 val notice = JsonObject(tool + ("description" to JsonPrimitive(description)))
                 tools.map { if (it == tool) notice else it }
             }

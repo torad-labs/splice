@@ -200,7 +200,7 @@ linux("a resting phone reply preserves a draft and reconciles Enter during the p
   rig.untouched();
 });
 
-linux("guarded wake waits out a typing burst but not a minute; an unguarded wake still waits", () => {
+linux("only --now skips the pause before a signed phone action", () => {
   const rig = phone();
   const look = (pause: string, idle: number) => {
     rig.view({ page: "target", idle });
@@ -213,10 +213,9 @@ linux("guarded wake waits out a typing burst but not a minute; an unguarded wake
     return command.exitCode;
   };
   // GJS reports 15 (wait) or 10 (the requested page is here) to the launcher.
-  expect(look("guarded", 150)).toBe(15);
-  expect(look("guarded", 500)).toBe(10);
-  expect(look("wake", 500)).toBe(15);
-  expect(look("wake", 60000)).toBe(10);
+  expect(look("own", 150)).toBe(15);
+  expect(look("own", 500)).toBe(10);
+  expect(look("now", 150)).toBe(10);
   rig.untouched();
 });
 

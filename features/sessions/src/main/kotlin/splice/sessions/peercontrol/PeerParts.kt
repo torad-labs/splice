@@ -61,6 +61,9 @@ public fun interface DesktopProjectDelivery {
         receipt: DesktopPeerReceipt?,
     )
 
+    /** An explicit acknowledgement from the authenticated Project inbox, not a cursor observed on disk. */
+    public suspend fun acknowledge(peer: String, after: Long, through: Long) {}
+
     /** A verified start that outlived the sender's return socket. Never sends or acknowledges mail. */
     public fun confirmedAt(peer: String, id: String, sender: String): Long? = null
 }
@@ -232,6 +235,9 @@ internal object PeerReplies {
             putJsonObject("to") {
                 put("name", name)
                 put("sessionId", sessionId)
+            }
+            if (name?.startsWith("dp-") == true && status in setOf("accepted", "queued", "submitted")) {
+                put("reason", "Queued for the current or next Project chat turn")
             }
             if (repeat) put("repeat", true)
         }

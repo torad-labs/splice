@@ -87,6 +87,9 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
             through == null -> PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"through\": <seq>}")
             mail == null -> PeerReplies.refuse(HttpStatusCode.ServiceUnavailable, PEER_MAIL_UNWIRED)
             else -> {
+                if (principal.name.startsWith("dp-")) {
+                    parts.desktopDelivery?.acknowledge(principal.name, mail.readCursor(principal.name), through)
+                }
                 val read = mail.ack(principal.name, through)
                 PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("read", read) })
             }

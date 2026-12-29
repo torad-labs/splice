@@ -102,8 +102,8 @@ private const val OTHER_SHARE = 8
 private const val SUB_DIR = "sub"
 private const val TWIN_LINK = "twin"
 
-// why: how often a line, and a body, is asked for with the volume near the floor; a body below it evicts every
-// completed day before it is refused, so it comes less often and leaves the cases older days to evict
+// why: how often a line, and a body, is asked for with the volume near the floor; a body
+// there is refused whatever is kept, so it comes less often and leaves the cases bodies that evict older days
 private const val LOW_FREE_SHARE = 3
 private const val LOW_FREE_BODY_SHARE = 1
 
@@ -123,7 +123,7 @@ private val MARKER = (BODY_BUDGET_EVICTED_REASON + "\n").toByteArray()
 
 /** [dir] relative to the working directory, where the filesystem reads that as [dir] too, and else [dir] itself:
  *  where the working directory's own path runs through a symlink, its `..` would lead the filesystem elsewhere than
- *  the lock, which reads every path by its text. */
+ *  [dir]. */
 private fun relative(dir: Path): Path {
     val relative = Path.of("").toAbsolutePath().relativize(dir)
     return if (Files.exists(relative) && Files.isSameFile(relative, dir)) relative else dir

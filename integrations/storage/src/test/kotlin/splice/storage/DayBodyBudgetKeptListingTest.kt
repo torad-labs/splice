@@ -74,6 +74,7 @@ class DayBodyBudgetKeptListingTest {
             Since.OWN_RECORD_OF_A_DAY_LONG_OVER -> folder.record(mine, LONG_OVER, ADDED_BYTES)
             Since.ANOTHERS_RECORD_OF_TODAY -> folder.record(writer(), TODAY, ADDED_BYTES)
             Since.ANOTHERS_RECORD_OF_YESTERDAY -> folder.record(writer(), YESTERDAY, ADDED_BYTES)
+            Since.ANOTHERS_RECORD_OF_A_DAY_LONG_OVER -> folder.record(writer(), LONG_OVER, ADDED_BYTES)
             Since.ANOTHERS_NEW_FILE -> folder.record(writer(), TODAY, ADDED_BYTES, head = "kimi")
             Since.ANOTHERS_NEW_FILE_IN_ONE_TICK -> {
                 folder.record(writer(), TODAY, ADDED_BYTES, head = "kimi")
@@ -107,6 +108,7 @@ private enum class Since {
     OWN_RECORD_OF_A_DAY_LONG_OVER,
     ANOTHERS_RECORD_OF_TODAY,
     ANOTHERS_RECORD_OF_YESTERDAY,
+    ANOTHERS_RECORD_OF_A_DAY_LONG_OVER,
     ANOTHERS_NEW_FILE,
     ANOTHERS_NEW_FILE_IN_ONE_TICK,
 

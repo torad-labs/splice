@@ -768,6 +768,7 @@
           return c;
         };
         ctl.append(make(null, sv, r));
+        (item.problems || []).forEach(p => r.append(h('div', 'lr-problem', p)));
         out.push(r);
         if (item.perCommand && S.knob(item.key).target !== null) out.push(perCommand(item, make));
         break;

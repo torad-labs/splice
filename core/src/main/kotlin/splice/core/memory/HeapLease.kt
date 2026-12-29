@@ -30,6 +30,13 @@ public class HeapLease internal constructor(
         budget.resize(allocation, bytes)
     }
 
+    /** [resize] for an owner that outgrew the share it was admitted against: it is charged to the process ledger alone
+     *  from here on, whichever handle of it is asked, and the share has its room back. */
+    public fun resizeInRoot(bytes: Long): Boolean = synchronized(lock) {
+        check(!closed)
+        budget.resizeInRoot(allocation, bytes)
+    }
+
     /** Partition a sole-owned peak without refunding any bytes during the transfer.
      *  Shared peaks cannot be split because another owner still retains their whole allocation.
      */

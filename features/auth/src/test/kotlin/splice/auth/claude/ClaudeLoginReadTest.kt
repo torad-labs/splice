@@ -1,4 +1,4 @@
-// current credential joins cannot read either the head aggregate or another native command's observations.
+// A login's account and quota come from its own current credential, never from the head-wide file or an old token.
 package splice.auth.claude
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -28,23 +28,15 @@ class ClaudeLoginReadTest {
     @TempDir
     lateinit var home: Path
 
-    /** [account] is the subscription the folder's record names: the two places hold ONE account when it is equal,
-     *  which is what a person signing the same login into both commands has, and null when splice cannot read one. */
-    private fun place(
-        id: ClaudeLoginPlaceId,
-        token: String,
-        account: String? = null,
-        verified: Boolean = true,
-    ): ClaudeLoginLocation {
-        val folder = Files.createDirectories(home.resolve(id.wire))
+    /** Claude Code's own login, holding [token], which Anthropic has named as [account]'s. */
+    private fun place(token: String, account: String): ClaudeLoginLocation {
+        val folder = Files.createDirectories(home.resolve("claude"))
         val record = folder.resolve(".claude.json")
-        val uuid = account?.let { """"accountUuid":"$it"""" } ?: ""
         Files.writeString(folder.resolve(".credentials.json"), """{"claudeAiOauth":{"accessToken":"$token"}}""")
-        Files.writeString(record, """{"oauthAccount":{$uuid}}""")
-        if (account != null && verified) {
-            ClaudeCredentialProfiles(paths().stateDir, {}).observed(key(token), ClaudeAccountIdentity(account, null))
-        }
-        return ClaudeLoginLocation(id, ClaudeLoginTarget(ClaudeHead("claude-splice", folder), record), home)
+        Files.writeString(record, """{"oauthAccount":{"accountUuid":"$account"}}""")
+        ClaudeCredentialProfiles(paths().stateDir, {}).observed(key(token), ClaudeAccountIdentity(account, null))
+        val target = ClaudeLoginTarget(ClaudeHead("claude-splice", folder), record)
+        return ClaudeLoginLocation(ClaudeLoginPlaceId.NATIVE, target, home)
     }
 
     private fun paths(): StatePaths =
@@ -69,7 +61,7 @@ class ClaudeLoginReadTest {
 
     @Test
     fun `account attribution uses verified matching credentials rather than conflicting copied identities`() {
-        val first = place(ClaudeLoginPlaceId.NATIVE, "first-synthetic", account = "first-account")
+        val first = place("first-synthetic", account = "first-account")
         val reader = ClaudeLoginRead(paths(), {}, WallClock { 100_000 })
         val locations = listOf(first)
         assertEquals("first-account", reader.accountForCredential(locations, key("first-synthetic"))?.uuid)
@@ -87,7 +79,7 @@ class ClaudeLoginReadTest {
     @Test
     fun `credential rotation never falls back to old or head-wide quota`() {
         val paths = paths()
-        val first = place(ClaudeLoginPlaceId.NATIVE, "first-synthetic", account = "first-account")
+        val first = place("first-synthetic", account = "first-account")
         Files.writeString(paths.quotaFile("claude-splice"), QuotaJson().encode(window(99.0, 100_000)))
         assertNull(used(read(first), ClaudeLoginPlaceId.NATIVE))
         observations(paths).observed(key("first-synthetic"), window(11.0, 100_000))
@@ -105,7 +97,7 @@ class ClaudeLoginReadTest {
 
     @Test
     fun `a held login reads as held until its reset, and a rotated token lends no hold`() {
-        val native = place(ClaudeLoginPlaceId.NATIVE, "native-held-synthetic", account = "one-subscription")
+        val native = place("native-held-synthetic", account = "one-subscription")
         hold("native-held-synthetic", 18_000L)
 
         val held = read(native)

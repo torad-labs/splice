@@ -194,8 +194,6 @@ public class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? = 
         }
     }
 
-    /** An INNER class (not a top-level one — the wall bans those in main sources) so it can reach
-     *  the outer [controlView] without widening it past `private`. */
     private inner class PoolSource(
         private val pool: AccountPool,
         private val head: String? = null,

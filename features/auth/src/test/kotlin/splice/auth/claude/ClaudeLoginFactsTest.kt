@@ -46,8 +46,7 @@ class ClaudeLoginFactsTest {
         assertTrue(facts.present)
         assertEquals("proved", facts.account?.uuid)
         assertEquals("proved@synthetic.test", facts.account?.email)
-        val expected = CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer synthetic-token"))
-        assertEquals(expected, facts.key)
+        assertEquals(digest, facts.key)
         assertNull(facts.refusal)
     }
 

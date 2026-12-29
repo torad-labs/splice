@@ -57,7 +57,7 @@ export const register: Register = on => {
         try {
           // Resolves on entry, even for a delivery absorbed into an existing turn. A new
           // plugin turn wraps the text; matching turn.start by text loses that receipt.
-          const result = await $.prompt.submit({ text: item.text, asUser: false, wait: false })
+          const result = await $.prompt.submit({ text: item.text, wait: false })
           status = result.drop === undefined ? 'entered' : 'missed'
         } catch {
           status = 'unknown'
@@ -81,7 +81,8 @@ export const register: Register = on => {
   on('session.state', async ($, e, next) => {
     const answer = await next(e)
     if (running && e.status === 'idle') {
-      const tip = (await $.session.messages({ last: 1 }))[0]?.uuid
+      const messages = await $.session.messages({ last: 1 })
+      const tip = Array.isArray(messages) ? messages[0]?.uuid : undefined
       void post('idle', { tip })
     }
     return answer

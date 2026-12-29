@@ -21,7 +21,7 @@ type FetchFn = (
 ) => Promise<{ status: number; ok: boolean; text: string }>
 type ReadAuthFn = () => Promise<string>
 type SleepFn = (ms: number) => Promise<unknown>
-type SubmitFn = (opts: { text: string; asUser: boolean; wait: false }) => Promise<unknown>
+type SubmitFn = (opts: { text: string; asUser?: true; wait: false }) => Promise<unknown>
 type HeldItem = { id: string; text: string; asUser: boolean; turnId: string }
 
 const ROUTE = MAILBOX + '/project'
@@ -39,7 +39,8 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     if (!active || e.origin.kind !== 'sdk') return next(e)
     const id = (await $.session.info()).promptId ?? String(++ordinal)
-    const tip = (await $.session.messages({ last: 1 }))[0]?.uuid
+    const messages = await $.session.messages({ last: 1 })
+    const tip = Array.isArray(messages) ? messages[0]?.uuid : undefined
     const route = await send('prompt', { id, tip, text: e.text, attachments: !!e.attachments?.length })
     if (route === 'local' || route === 'other') return next(e)
     const confirmation = route === 'sent' ? SENT : UNSENT + e.text
@@ -52,7 +53,7 @@ export const register: Register = on => {
     const row = e.message
     const block = row.content[0]
     if (row.type !== 'system' || row.content.length !== 1 || block?.type !== 'text' ||
-        !block.text?.startsWith(PREFIX)) return next(e)
+        typeof block.text !== 'string' || !block.text.startsWith(PREFIX)) return next(e)
     const text = block.text.slice(PREFIX.length)
     if (!notices.delete(text)) return next(e)
     return next({ ...e, message: { ...row, content: [{ type: 'text', text }] } })
@@ -148,7 +149,7 @@ export const register: Register = on => {
     }
     submittedInTurn.set(item.id, item.turnId)
     try {
-      await submitFn({ text: item.text, asUser: item.asUser, wait: false })
+      await submitFn({ text: item.text, asUser: item.asUser || undefined, wait: false })
       const stillTracked = submittedInTurn.delete(item.id)
       if (!stillTracked) return
       if (activeTurnId === item.turnId) {

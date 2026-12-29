@@ -17,7 +17,7 @@ declare module 'claude-code' {
       id(): Promise<string>
       messages(options: { last: number }): Promise<{ uuid?: string }[]>
     }
-    prompt: { submit(options: { text: string; asUser: boolean; wait: boolean }): Promise<{ drop?: string }> }
+    prompt: { submit(options: { text: string; asUser?: true; wait: boolean }): Promise<{ drop?: string }> }
     tool: {
       register(spec: {
         name: string

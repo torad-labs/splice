@@ -33,7 +33,7 @@ internal data class PendingMessage(
 }
 
 // Silence is not evidence of a miss. The same ticket can still establish entry after this point.
-private const val RECEIPT_WAIT_MS = 30_000L
+internal const val RECEIPT_WAIT_MS = 30_000L
 
 @Serializable
 internal data class ProjectStamp(val receipt: ProjectReceipt, val digest: String, val ticket: String?)

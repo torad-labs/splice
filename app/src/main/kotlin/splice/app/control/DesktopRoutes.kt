@@ -118,18 +118,7 @@ internal class DesktopRoutes(
         route.post("/api/desktop/off") { guard.guarded(call) { act(call) { it.switch.off() } } }
         route.post("/api/desktop/rotate-key") { guard.guarded(call) { act(call) { it.switch.rotate() } } }
         route.post("/api/desktop/publish") { guard.guarded(call) { publish(call) } }
-        route.post("/api/desktop/project-helper") {
-            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.helper(call, it.projects) } }
-        }
-        route.post("/hooks/steer/project") {
-            guard.guarded(call, Door.SESSION) { steerOf(call)?.let { projects.hook(call, it.projects, projectOrigin) } }
-        }
-        route.post("/api/desktop/project-inbox") {
-            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.submit(call, it.projects) } }
-        }
-        route.get("/api/desktop/project-inbox/{id}") {
-            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.status(call, it.projects) } }
-        }
+        projectRoutes(route)
         route.post("/api/desktop/steer") { guard.guarded(call) { steer(call) } }
         route.get("/api/desktop/steer/{id}") { guard.guarded(call) { steerStatus(call) } }
         route.get("/hooks/steer/next") { guard.guarded(call, Door.SESSION) { steerNext(call) } }
@@ -195,6 +184,24 @@ internal class DesktopRoutes(
             return JsonReply(HttpStatusCode.InternalServerError, why).send(call)
         }
         JsonReply(HttpStatusCode.OK, buildJsonObject { put("ok", true) }.toString()).send(call)
+    }
+
+    private fun projectRoutes(route: Route) {
+        route.post("/api/desktop/project-control") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { opened(call)?.let { projects.control(call, it) } }
+        }
+        route.post("/api/desktop/project-helper") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.helper(call, it.projects) } }
+        }
+        route.post("/hooks/steer/project") {
+            guard.guarded(call, Door.SESSION) { steerOf(call)?.let { projects.hook(call, it.projects, projectOrigin) } }
+        }
+        route.post("/api/desktop/project-inbox") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.submit(call, it.projects) } }
+        }
+        route.get("/api/desktop/project-inbox/{id}") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.status(call, it.projects) } }
+        }
     }
 
     /** The open Desktop part's steer line, or null once its absence is answered. */
@@ -330,6 +337,10 @@ internal class DesktopRoutes(
         JsonReply(
             HttpStatusCode.OK,
             buildJsonObject {
+                if (delivered.stopTurn != null) {
+                    put("stopTurn", delivered.stopTurn)
+                    return@buildJsonObject
+                }
                 put("id", delivered.id)
                 put("text", delivered.text)
                 put("asUser", delivered.asUser)

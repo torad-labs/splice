@@ -48,12 +48,13 @@ public fun interface SteerReceiptListener {
     public operator fun invoke(delivery: SteerDelivery)
 }
 
-/** A verified steering message claimed by a live session mod for delivery via `$.prompt.submit`. */
+/** One waiter result. A Stop is sent as a separate wire shape, never as a prompt. */
 public data class DeliveredSteer(
     public val id: String,
     public val text: String,
     public val asUser: Boolean = true,
     public val confirmation: CardConfirmation? = null,
+    public val stopTurn: String? = null,
 )
 
 private data class SteerWaiter(
@@ -255,6 +256,16 @@ public class DesktopSteer(
             waiters.remove(sessionId)
         }
         removed?.delivery?.complete(null)
+    }
+
+    /** The live poll supplies the turn, never the phone's guess about which turn is running. */
+    public fun control(request: ProjectControl): ProjectResult {
+        val inbox = projects ?: return ProjectResult.Absent
+        val session = request.chat.session
+        val poll = synchronized(lock) { waiters[session]?.project }
+        val result = inbox.controls.apply(request, poll)
+        if (result is ProjectControlStatus && result.status == PROJECT_STOPPING) offerProject(session)
+        return result
     }
 
     /** Whether a live session mod is currently holding a `/hooks/steer/next` request for [sessionId]. */

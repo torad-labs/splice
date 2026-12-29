@@ -69,6 +69,7 @@ public class ProjectCoordinator internal constructor(
     /** Never accept an instruction or target from the mod. It reports facts or asks for a reserved operation. */
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
+        inbox.controls.finish(poll, event)
         if (event.event in setOf("start", "clear", "abort", "finish")) clearPermission(poll, event)
         return when (event.event) {
             "confirm" -> confirm(poll, event)

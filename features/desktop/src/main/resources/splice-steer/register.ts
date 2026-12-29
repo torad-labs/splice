@@ -208,6 +208,7 @@ export const register: Register = on => {
     fetchFn: FetchFn,
     readAuth: ReadAuthFn,
     sleepFn: SleepFn,
+    abort: ((turnId: string) => Promise<void>) | undefined,
     myGen: number,
   ) => {
     let backoffMs = 250
@@ -216,7 +217,8 @@ export const register: Register = on => {
         const auth = await authHeader(readAuth)
         // Splice keeps one waiter for a session: a request for an ended turn would send the next turn's away.
         if (activeTurnId === null || generation !== myGen) return
-        const url = `${MAILBOX}/next?session=${encodeURIComponent(sessionId)}&turn=${encodeURIComponent(activeTurnId)}`
+        const url = `${MAILBOX}/next?session=${encodeURIComponent(sessionId)}&turn=${encodeURIComponent(activeTurnId)}` +
+          (abort ? '&controls=1' : '')
         const resp = await fetchFn(url, {
           method: 'GET',
           headers: { authorization: auth },
@@ -224,7 +226,16 @@ export const register: Register = on => {
         })
         if (resp.status === 200) {
           backoffMs = 250
-          const payload = JSON.parse(resp.text) as Partial<HeldItem>
+          const payload = JSON.parse(resp.text) as Partial<HeldItem> & { stopTurn?: string }
+          if (payload.stopTurn && abort && payload.stopTurn === activeTurnId && generation === myGen) {
+            try {
+              await abort(payload.stopTurn)
+            } catch {
+              await project(fetchFn, readAuth, sessionId, payload.stopTurn, { event: 'stop_failed' })
+              continue
+            }
+            return
+          }
           if (typeof payload.id === 'string' && typeof payload.text === 'string' && payload.text.length > 0) {
             const turnId = activeTurnId
             if (turnId === null || generation !== myGen) {
@@ -259,10 +270,13 @@ export const register: Register = on => {
   }
 
   // Claude Code refuses a module that passes its `$` to a helper declared in here, so each caller hands over functions.
-  const startLoops = (fetchFn: FetchFn, readAuth: ReadAuthFn, submitFn: SubmitFn, sleepFn: SleepFn) => {
+  const startLoops = (
+    fetchFn: FetchFn, readAuth: ReadAuthFn, submitFn: SubmitFn, sleepFn: SleepFn,
+    abort?: (turnId: string) => Promise<void>,
+  ) => {
     const myGen = ++generation
     void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
-    void runLoop(fetchFn, readAuth, sleepFn, myGen)
+    void runLoop(fetchFn, readAuth, sleepFn, abort, myGen)
   }
 
   on('session.start', async ($, e, next) => {
@@ -292,12 +306,13 @@ export const register: Register = on => {
       const info = await $.session.info()
       sessionId = sessionIdFromPath(info?.transcriptPath)
     }
-    activeTurnId = e?.turnId ?? `turn-${Date.now()}`
+    activeTurnId = e.turnId
     mainToolDepth = 0
     if (sessionId) {
       const fetchFn: FetchFn = (u, init) => $.http.fetch(u, init)
       const readAuth: ReadAuthFn = () => $.fs.read(AUTH_FILE)
-      startLoops(fetchFn, readAuth, opts => $.prompt.submit(opts), ms => $.clock.sleep(ms))
+      startLoops(fetchFn, readAuth, opts => $.prompt.submit(opts), ms => $.clock.sleep(ms),
+        turnId => $.turn.abort({ turnId }))
       listenForThreads(
         activeTurnId,
         async () => (await $.tool.list()).some(tool => tool.name === 'mcp__session_info__send_message'),
@@ -402,6 +417,7 @@ export const register: Register = on => {
     if (e?.agentId) return next(e)
     const aborted = e?.isAborted === true
     const ended = activeTurnId
+    if (e.turnId && ended !== e.turnId && !ended?.startsWith('busy-')) return next(e)
     activeTurnId = null
     mainToolDepth = 0
     generation++

@@ -25,6 +25,7 @@ public class ProjectInbox internal constructor(
     private val ready: ProjectReady,
 ) {
     public val coordinator: ProjectCoordinator = ProjectCoordinator(directory, paths, clock, this)
+    internal val controls = ProjectControls(directory, paths, verifier, clock)
     private val journal = ProjectJournal(directory)
     private val chats = DesktopProjectChatLiveness()
     private val decisions = ProjectDecisions(paths)
@@ -137,6 +138,14 @@ public class ProjectInbox internal constructor(
 
     /** Bind the waiter and a fresh receipt capability together, under the same lock as cancellation and restart. */
     internal inline fun take(session: String, poll: ProjectPoll, claim: () -> Boolean): DeliveredSteer? {
+        val stop = controls.interrupt(session, poll)
+        if (stop != null) {
+            return if (claim()) DeliveredSteer(stop.id, "", asUser = false, stopTurn = stop.turn) else null
+        }
+        return takeMessage(session, poll, claim)
+    }
+
+    private inline fun takeMessage(session: String, poll: ProjectPoll, claim: () -> Boolean): DeliveredSteer? {
         if (!journal.hasWork() || coordinator.needsComputer(session)) return null
         val row = candidate(session, poll) ?: return null
         if (row.turn == poll.turn) return null

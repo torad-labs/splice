@@ -109,14 +109,14 @@ describe("the generator", () => {
     refuses("# no exemptions at all\n", "refusing to emit an empty allowlist");
   });
 
-  test("a grep that is missing or killed fails the check: it judged no pattern", () => {
+  test("a grep that cannot start or is killed fails the check: it judged no pattern", () => {
     const dir = mkdtempSync(join(tmpdir(), "gate-allowlist-grep-"));
     try {
       const check = () => spawnSync(process.execPath, [join(repoRoot, "tools/gate/index.ts"), "allowlist", "--check"], { env: { PATH: join(dir, "bin") }, encoding: "utf8" });
       mkdirSync(join(dir, "bin"));
-      const missing = check();
-      writeFileSync(join(dir, "bin", "grep"), "#!/bin/sh\nkill -TERM $$\n", { mode: 0o755 });
-      for (const ran of [missing, check()]) {
+      for (const script of ["#!/no/such/shell\n", "#!/bin/sh\nkill -TERM $$\n"]) {
+        writeFileSync(join(dir, "bin", "grep"), script, { mode: 0o755 });
+        const ran = check();
         expect(ran.status).not.toBe(0);
         expect(ran.stderr).toContain("grep did not judge");
       }

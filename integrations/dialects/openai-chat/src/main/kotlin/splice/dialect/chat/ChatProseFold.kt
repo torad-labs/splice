@@ -8,8 +8,8 @@ import splice.core.util.JsonScalars
 import splice.upstream.transport.BufferCapacity
 
 // FILE SCOPE ON PURPOSE: one shared key list walked per delta; as a member it would be rebuilt per
-// translator instance (one per turn).
-private val REASONING_KEYS = listOf("reasoning_content", "reasoning", "thinking", "reasoning_text")
+// translator instance (one per turn). The answer meter reads the same fields as the model speaking.
+internal val reasoningKeys = listOf("reasoning_content", "reasoning", "thinking", "reasoning_text")
 
 /** The chat dialect's vendor-shape prose rules: which key carries CoT, how a final message dedups
  *  against streamed prose, how a refusal fragment accumulates. Stateless — every buffer stays on
@@ -18,7 +18,7 @@ internal class ChatProseFold {
 
     /** First non-empty cleartext reasoning field on a chat delta/message. */
     fun reasoningDeltaText(obj: JsonObject): String? {
-        for (key in REASONING_KEYS) {
+        for (key in reasoningKeys) {
             val v = JsonScalars.strOrEmpty(obj[key])
             if (v.isNotEmpty()) return v
         }
@@ -69,6 +69,6 @@ internal class ChatProseFold {
         if (refusal.isEmpty()) return
         if (!isDelta && refusal.isBlank()) return
         if (!isDelta && buf.isNotBlank()) return
-        if (buf.length < BufferCapacity.MAX_BUFFERED_CHARS) buf.append(refusal)
+        buf.append(refusal.take(BufferCapacity.MAX_BUFFERED_CHARS - buf.length))
     }
 }

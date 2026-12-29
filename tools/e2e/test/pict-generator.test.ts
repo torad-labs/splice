@@ -36,5 +36,12 @@ describe("2-way pairwise covering-array generator", () => {
         isValid,
       ),
     ).toThrow(/violates constraint/);
+
+    // A level the axis does not have must throw, however complete the other rows are.
+    expect(() => verifyPairwiseCoverage(axes, [...matrix, { a: "a4", b: "b1", c: "c1" } as never], isValid)).toThrow(/no level of axis a/);
+
+    // Values that spell another pair's text stay their own pairs.
+    const lookalikes = [{ name: "a", values: ["x", "x&&b=y"] }, { name: "b", values: ["y&&b=z", "z"] }] as const;
+    expect(verifyPairwiseCoverage(lookalikes, generatePairwiseMatrix(lookalikes)).reachablePairCount).toBe(4);
   });
 });

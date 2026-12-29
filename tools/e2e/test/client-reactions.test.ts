@@ -145,7 +145,7 @@ test("every row names its evidence or says unobserved", () => {
   expect(load(toml(replace(id, (r) => ({ ...r, evidence: [JOURNAL] }))))).toContain(
     `case ${id}: says unobserved but names evidence`,
   );
-  for (const field of ["printed", "resent", "identical"]) {
+  for (const field of ["printed", "resent", "identical", "after", "times"]) {
     expect(load(toml(replace(id, (r) => ({ ...r, [field]: "yes" }))))).toContain(
       `case ${id}: says unobserved but claims ${field}`,
     );

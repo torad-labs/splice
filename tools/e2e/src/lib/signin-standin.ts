@@ -72,6 +72,9 @@ export const PROFILES: Record<string, ProviderProfile> = {
   },
 };
 
+/** The code the provider page hands back in `bun tools/e2e signin`'s loopback callback. */
+const CALLBACK_CODE = "synthetic-auth-code";
+
 export type StandInMode = "approve" | "refuse" | "expire" | "unnamed";
 
 export interface FixtureLogin {
@@ -220,7 +223,8 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
         const params = new URLSearchParams(body);
         const code = params.get("device_code") ?? "";
         const refresh = params.get("refresh_token");
-        const login = refresh ? byRefresh.get(refresh) : profile.flow === "device" ? byDevice.get(code) : current;
+        const login = refresh ? byRefresh.get(refresh) : profile.flow === "device" ? byDevice.get(code)
+          : profile.flow === "loopback" && params.get("code") !== CALLBACK_CODE ? undefined : current;
         if (!login) return Response.json({ error: "invalid_grant" }, { status: 400 });
         if (!refresh && profile.flow === "device") {
           if (mode === "refuse" || mode === "expire") {
@@ -291,8 +295,8 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
         });
       }
 
-      // Inference endpoints (Responses or Anthropic Messages)
-      if (path.endsWith("/responses") || path.endsWith("/v1/messages") || path.endsWith("/messages")) {
+      // The profile's own inference endpoint: Responses, or Anthropic Messages. Any other is not this provider's.
+      if (req.method === "POST" && path.endsWith(profile.dialect === "openai-responses" ? "/responses" : "/messages")) {
         const cred = extractCredential(req);
         seenCreds.push(cred);
         let stream = true;

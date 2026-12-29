@@ -76,11 +76,12 @@ internal class PerfReducedRequest(
     }
 
     private fun checkpoint(event: PerfObservation, selectedScope: PerfScope, selectedLinks: PerfLinks) {
-        if (event.kind == PerfEventKind.CHECKPOINT && terminalWall < 0) {
-            scope = selectedScope; links = selectedLinks; checkpoint = true
-            checkpointWall = event.stamp.wallMs; checkpointMono = event.stamp.monotonicMs
-            checkpointOutcome = event.outcome
-        }
+        if (event.kind != PerfEventKind.CHECKPOINT || terminalWall >= 0) return
+        // Events arrive in file order, which can put an older checkpoint after a newer one.
+        if (checkpoint && event.stamp.monotonicMs < checkpointMono) return
+        scope = selectedScope; links = selectedLinks; checkpoint = true
+        checkpointWall = event.stamp.wallMs; checkpointMono = event.stamp.monotonicMs
+        checkpointOutcome = event.outcome
     }
 
     private fun terminal(event: PerfObservation, selectedScope: PerfScope, selectedLinks: PerfLinks) {
@@ -125,64 +126,33 @@ internal class PerfReducedRequest(
 
     private fun boundaries(): List<PerfObservation> = buildList {
         if (arrivalWall >= 0) {
-            add(
-                event(PerfEventKind.REQUEST_ARRIVED, arrivalWall, arrivalMono, requireNotNull(arrivalScope)),
-            )
+            val arrived = stamp(arrivalWall, arrivalMono)
+            add(event(PerfEventKind.REQUEST_ARRIVED, arrived, requireNotNull(arrivalScope), arrivalOutcome))
         }
         val current = scope ?: arrivalScope ?: PerfScope()
         if (terminalWall >= 0) {
-            add(event(PerfEventKind.REQUEST_FINISHED, terminalWall, terminalMono, current, terminalValues()))
+            val finished = stamp(terminalWall, terminalMono)
+            add(event(PerfEventKind.REQUEST_FINISHED, finished, current, outcome, terminalValues()))
         } else if (checkpoint) {
-            add(event(PerfEventKind.CHECKPOINT, checkpointWall, checkpointMono, current))
+            add(event(PerfEventKind.CHECKPOINT, stamp(checkpointWall, checkpointMono), current, checkpointOutcome))
         }
         if (usageWall >= 0) {
-            add(
-                event(
-                    PerfEventKind.USAGE_RECORDED,
-                    usageWall,
-                    usageMono,
-                    usageScope ?: current,
-                    PerfReducedValues.values(PerfReducedValues.usage, usage),
-                ),
-            )
+            val recorded = stamp(usageWall, usageMono)
+            val values = PerfReducedValues.values(PerfReducedValues.usage, usage)
+            add(event(PerfEventKind.USAGE_RECORDED, recorded, usageScope ?: current, usageOutcome, values))
+            if (usageMultiple) add(event(PerfEventKind.USAGE_RECORDED, recorded, current, usageOutcome))
         }
-        if (usageMultiple) add(event(PerfEventKind.USAGE_RECORDED, usageWall, usageMono, current))
     }
 
     private fun event(
         kind: PerfEventKind,
-        wall: Long,
-        mono: Long,
+        stamp: PerfStamp,
         scope: PerfScope,
+        outcome: String?,
         values: Map<String, Double> = emptyMap(),
-    ): PerfObservation =
-        PerfObservation(
-            PerfStamp("reduced", identity, wall, mono),
-            scope,
-            kind,
-            values,
-            links.copy(requestId = id),
-            when (kind) {
-                PerfEventKind.REQUEST_ARRIVED -> arrivalOutcome
-                PerfEventKind.CHECKPOINT -> checkpointOutcome
-                PerfEventKind.USAGE_RECORDED -> usageOutcome
-                PerfEventKind.REQUEST_ADMITTED,
-                PerfEventKind.REQUEST_FINISHED,
-                PerfEventKind.ATTEMPT_STARTED,
-                PerfEventKind.ATTEMPT_FINISHED,
-                PerfEventKind.PROTOCOL_PROGRESS,
-                PerfEventKind.CONTENT_PROGRESS,
-                PerfEventKind.CLIENT_PROGRESS,
-                PerfEventKind.GAP,
-                PerfEventKind.GATE_STATE,
-                PerfEventKind.TOOL_STARTED,
-                PerfEventKind.TOOL_FINISHED,
-                PerfEventKind.TOOL_PHASE,
-                PerfEventKind.RUNTIME,
-                PerfEventKind.SELF_COST,
-                -> outcome
-            },
-        )
+    ): PerfObservation = PerfObservation(stamp, scope, kind, values, links.copy(requestId = id), outcome)
+
+    private fun stamp(wall: Long, mono: Long): PerfStamp = PerfStamp("reduced", identity, wall, mono)
 
     private fun terminalValues(): Map<String, Double> = PerfReducedValues.values(PerfReducedValues.terminal, terminal) +
         if (usageWall < 0) PerfReducedValues.values(PerfReducedValues.usage, usage) else emptyMap()

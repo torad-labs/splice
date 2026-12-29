@@ -2,7 +2,7 @@ package splice.lifecycle.seatd
 
 import splice.core.util.HandledFailures
 import splice.lifecycle.release.ReleaseDirectories
-import splice.lifecycle.upgrade.ReleaseOrder
+import splice.storage.install.ReleaseOrder
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files

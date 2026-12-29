@@ -21,7 +21,7 @@ import splice.usage.testing.CursorFixture
 import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.FileTime
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 
 class PerfEvidenceScratchTest {
@@ -119,7 +119,7 @@ class PerfEvidenceScratchTest {
     fun `cancelled fallback releases its lease and a subsequent real read remains complete`() {
         StreamingEvidenceFixture(root).use { fixture ->
             fixture.seed(2)
-            failedCleanup(root)
+            full(root)
             val source = fixture.evidence()
             val budget = WorkBudgetMark()
             assertThrows(CancellationException::class.java) {
@@ -134,13 +134,13 @@ class PerfEvidenceScratchTest {
     }
 
     private fun overfull(root: Path) {
-        val directory = Files.createDirectories(root.resolve("old-cursors"))
-        repeat(130) { Files.writeString(directory.resolve("old-$it.idx"), "unexpired") }
+        val directory = Files.createDirectories(root.resolve("old.jsonl-cursors"))
+        repeat(130) { Files.writeString(directory.resolve("${UUID.randomUUID()}.idx"), "unexpired") }
     }
 
-    private fun failedCleanup(root: Path) {
-        val stale = Files.createDirectories(root.resolve("broken-cursors/stale.idx"))
-        Files.writeString(stale.resolve("occupied"), "not a cursor")
-        Files.setLastModifiedTime(stale, FileTime.fromMillis(-2_000_000))
+    /** As many live cursor files as one folder may hold, so the read's own scratch table has no place there. */
+    private fun full(root: Path) {
+        val directory = Files.createDirectories(root.resolve("evidence-cursors"))
+        repeat(128) { Files.writeString(directory.resolve("${UUID.randomUUID()}.idx"), "unexpired") }
     }
 }

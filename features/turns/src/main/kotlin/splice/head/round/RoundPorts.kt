@@ -7,9 +7,8 @@
 // collaborators) moved into splice.head.round because they are a self-contained state machine
 // with zero dependence on TurnDrive/TurnDriver — the runners take only ports. The ports that name
 // their seams belong beside the runners, not in the head package that no longer constructs them
-// directly. ZeroEventClassifier and MaterializedRequest stayed behind in
-// splice.head.turn.DrivePorts.kt: their consumers (WsRoundDriver, RequestMaterializationGate)
-// stayed in head, so the port stays with its consumer.
+// directly. MaterializedRequest stayed behind in splice.head.turn.DrivePorts.kt: its consumer
+// (RequestMaterializationGate) stayed in head, so the port stays with its consumer.
 //
 // WHY [WatchdogTripped] IS NOT [splice.upstream.WatchdogProbe]. They ask different questions and return
 // different types: the SPI's probe returns the [splice.upstream.retry.WatchdogFired] REASON, because a
@@ -60,12 +59,13 @@ internal fun interface PostRound {
 }
 
 /**
- * Ends the turn downstream with its final outcome — called EXACTLY ONCE per turn, with usage summed
- * across every round.
+ * Ends the turn downstream with its final outcome — called EXACTLY ONCE for a turn that has one, with
+ * usage summed across every round.
  *
- * The once is the contract, and it is L3: one honest terminal downstream. Both runners take one,
- * both call it on every exit path including the failed ones, and a truncated or failed turn must
- * reach it with a Failure rather than reaching it with a success or not reaching it at all.
+ * The once is the contract, and it is L3: one honest terminal downstream. A truncated or failed turn
+ * must reach it with a Failure, never with a success. A turn whose last round had no outcome
+ * ([RoundResult.Ended]) does not come here: the runner returns that ending, and the turn's boundary
+ * writes its one terminal.
  */
 internal fun interface FinishTurn {
     suspend operator fun invoke(outcome: TurnOutcome)

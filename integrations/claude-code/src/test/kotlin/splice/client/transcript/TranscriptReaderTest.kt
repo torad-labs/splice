@@ -21,12 +21,16 @@ import splice.core.session.transcript.TranscriptRole
 import splice.core.session.transcript.TranscriptSource
 import splice.core.session.transcript.TranscriptToolUse
 import splice.core.util.HandledFailures
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 
 private const val ID = "3f2a9c1e-0000-4000-8000-000000000001"
 private const val TS = "2026-09-18T10:00:00.000Z"
 private const val TS_MS = 1_789_725_600_000L
+
+/** An instant that parses, and whose milliseconds do not fit a Long. */
+private const val FAR_TS = "+1000000000-12-31T23:59:59Z"
 
 /** One record per line, in the order Claude Code writes them. */
 private val FIXTURE = listOf(
@@ -130,6 +134,7 @@ class TranscriptReaderTest {
             root,
             listOf(
                 """{"type":"user","timestamp":"not-a-timestamp","message":{"role":"user","content":"hello"}}""",
+                """{"type":"user","timestamp":"$FAR_TS","message":{"role":"user","content":"far"}}""",
                 """{"type":"attachment"}""",
             ),
         )
@@ -137,26 +142,35 @@ class TranscriptReaderTest {
 
         val page = found(TranscriptReader().page(ID, listOf(root), null, 100))
 
-        assertEquals(listOf(TranscriptMessage(0, TranscriptRole.USER, null, "hello")), page.messages)
+        val undated = listOf("hello", "far").mapIndexed { at, text ->
+            TranscriptMessage(at.toLong(), TranscriptRole.USER, null, text)
+        }
+        assertEquals(undated, page.messages)
         assertEquals(before, HandledFailures.totalCount())
     }
 
     @Test
-    fun `malformed seek timestamps leave the seek undated without a handled failure`() {
+    fun `a seek ends between whole records, whatever their timestamps, without a handled failure`() {
         val root = home.resolve(".claude")
         transcript(
             root,
             listOf(
                 """{broken""",
                 """{"type":"user","timestamp":"bad","message":{"role":"user","content":"early"}}""",
+                """{"type":"user","timestamp":"$FAR_TS","message":{"role":"user","content":"far"}}""",
                 """{"type":"user","timestamp":"$TS","message":{"role":"user","content":"late"}}""",
             ),
         )
         val before = HandledFailures.totalCount()
 
-        val lookup = TranscriptReader().pageAt(ID, listOf(root), TS_MS - 1, 100, null)
+        val page = found(TranscriptReader().pageAt(ID, listOf(root), TS_MS - 1, 100, null))
 
-        assertTrue(lookup is TranscriptLookup.Found, lookup.toString())
+        assertEquals(listOf("early", "far"), page.messages.map { it.text })
+
+        // One record longer than the stretch a seek walks: half of it is no place for a page to end.
+        val long = "x ".repeat(150 shl 10)
+        transcript(root, listOf("""{"type":"user","timestamp":"$TS","message":{"role":"user","content":"$long"}}"""))
+        assertEquals(1, found(TranscriptReader().pageAt(ID, listOf(root), TS_MS + 1, 100, null)).messages.size)
         assertEquals(before, HandledFailures.totalCount())
     }
 
@@ -307,12 +321,13 @@ class TranscriptReaderTest {
         assertEquals(forward.takeLast(3), pages.first().messages.map { it.role to it.text })
         // stitched from the oldest page forward, the pages are the conversation once
         assertEquals(forward, pages.reversed().flatMap { it.messages }.map { it.role to it.text })
-        assertNull(pages.last().earlier, "the origin has nothing earlier")
-        assertTrue(pages.dropLast(1).all { it.earlier != null })
+        // each page names the record it starts at: the slash command, then the reply's first line, then the origin
+        val starts = listOf(9, 2).map { line -> FIXTURE.take(line).sumOf { it.toByteArray().size + 1 }.toString() }
+        assertEquals(starts + null, pages.map { it.earlier })
     }
 
     @Test
-    fun `an earlier page never splits an assistant message whose blocks are several lines`() {
+    fun `an earlier page never splits a reply of several lines or a row of several results`() {
         transcript(home.resolve(".claude"))
         val reader = TranscriptReader()
         val roots = listOf(home.resolve(".claude"))
@@ -321,6 +336,14 @@ class TranscriptReaderTest {
         assertEquals(listOf(6, 1), pages.map { it.messages.size })
         val firstTwo = pages.first().messages.take(2).map { it.text }
         assertEquals(listOf("Reading it now.", """{"file_path":"/w/splice.toml"}"""), firstTwo)
+
+        // two results of one row share one offset, which is all a cursor holds: a page takes both
+        val row = """{"type":"user","message":{"role":"user","content":[""" +
+            """{"type":"tool_result","tool_use_id":"a","content":"one"},""" +
+            """{"type":"tool_result","tool_use_id":"b","content":"two"}]}}"""
+        transcript(home.resolve(".claude"), listOf(row))
+        val results = backwards(reader, roots, 1).map { page -> page.messages.map { it.text } }
+        assertEquals(listOf(listOf("one", "two")), results)
     }
 
     @Test
@@ -357,5 +380,14 @@ class TranscriptReaderTest {
         assertEquals(listOf(200, 100), pages.map { it.messages.size })
         val texts = pages.reversed().flatMap { it.messages }.map { it.text.substringBefore(' ') }
         assertEquals((0 until 300).map { "m$it" }, texts)
+
+        // The file cut short under the read: nothing earlier can be read, so no block before the first is asked for.
+        var opened = 0
+        val cutShort = TranscriptReader { _, _ ->
+            opened += 1
+            InputStream.nullInputStream()
+        }
+        assertEquals(emptyList<TranscriptMessage>(), found(cutShort.pageBefore(ID, roots, null, 200)).messages)
+        assertEquals(1, opened)
     }
 }

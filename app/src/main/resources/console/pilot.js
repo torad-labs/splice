@@ -145,9 +145,11 @@ const PILOT = (() => {
     refs.set(ref, { el: new WeakRef(el), file: here().file, page: here().name, label: label(d), again });
     return ref;
   }
-  const controlAgain = (key, nth) => () => {
+  // The nth of [total] controls that read alike. With one of them gone or added nothing tells which is which, so none is
+  // answered: an act never lands on another row's control.
+  const controlAgain = (key, nth, total) => () => {
     const hits = controls().filter((c) => keyOf(describe(c)) === key);
-    return hits[nth] || (hits.length === 1 ? hits[0] : null);
+    return hits.length === total ? hits[nth] : null;
   };
   function byRef(word) {
     const ref = word.replace(/^@/, ""), kept = refs.get(ref);
@@ -170,11 +172,16 @@ const PILOT = (() => {
   }
   // Each hit with the way back to it after a redraw: the nth control of its kind.
   function withAgain(els) {
-    const counts = new Map();
+    const told = new Map(), alike = new Map();
+    for (const el of controls()) {
+      const d = describe(el), key = keyOf(d);
+      told.set(el, d);
+      if (!alike.has(key)) alike.set(key, []);
+      alike.get(key).push(el);
+    }
     return els.map((el) => {
-      const d = describe(el), key = keyOf(d), nth = counts.get(key) || 0;
-      counts.set(key, nth + 1);
-      return { el, d, again: controlAgain(key, nth) };
+      const d = told.get(el), key = keyOf(d), same = alike.get(key);
+      return { el, d, again: controlAgain(key, same.indexOf(el), same.length) };
     });
   }
   function ambiguous(target, hits) {
@@ -207,7 +214,7 @@ const PILOT = (() => {
       if (!hits.length) {
         const texts = textHits(want);
         if (acting) {
-          const around = [...new Set(texts.map((el) => el.closest(CONTROLS)).filter((el) => el && shown(el)))];
+          const showing = new Set(controls()), around = [...new Set(texts.map((el) => el.closest(CONTROLS)).filter((el) => showing.has(el)))];
           if (texts.length && !around.length) throw refuse(`"${target}" is text on ${here().name}, not something a person presses or types in. Run \`splice console snapshot\` to see the controls.`);
           hits = withAgain(around);
         } else {
@@ -234,10 +241,10 @@ const PILOT = (() => {
       barHeight = probe.offsetHeight;
       probe.remove();
     }
-    // a bar folded into its tab is not drawn, so nothing is under it
-    const dock = document.querySelector(".cmp"), cmp = dock && getComputedStyle(dock).visibility !== "hidden" ? dock.getBoundingClientRect() : null;
-    const under = cmp && cmp.height && (!rect || (rect.right > cmp.left && rect.left < cmp.right));
-    return { top: barHeight + 8, bottom: under ? cmp.top - 12 : innerHeight - 8 };
+    // a composer that is not drawn, as a bar folded into its tab, has nothing under it
+    const docks = [...document.querySelectorAll(".cmp, .comp-wrap")].filter((el) => getComputedStyle(el).visibility !== "hidden")
+      .map((el) => el.getBoundingClientRect()).filter((b) => b.height && (!rect || (rect.right > b.left && rect.left < b.right)));
+    return { top: barHeight + 8, bottom: Math.min(innerHeight - 8, ...docks.map((b) => b.top - 12)) };
   }
   // Room under this page, so a thing near its foot can still be brought above the composer's open sheet. It is set on
   // the page's own main, so it goes with the page when another one opens.
@@ -331,7 +338,7 @@ const PILOT = (() => {
     track();
   }
   // The person's own press anywhere but the composer (its folded tab too), or their Escape, puts the rings away.
-  addEventListener("pointerdown", (e) => { if (e.isTrusted && rings.length && !e.target.closest?.(".cmp, .cmp-tab")) clearRings(); }, true);
+  addEventListener("pointerdown", (e) => { if (e.isTrusted && rings.length && !e.target.closest?.(".cmp, .cmp-tab, .comp-wrap")) clearRings(); }, true);
   addEventListener("keydown", (e) => { if (e.isTrusted && e.key === "Escape" && rings.length) clearRings(); }, true);
 
   // ---- what an act changed -------------------------------------------------------------------------------------
@@ -396,11 +403,28 @@ const PILOT = (() => {
     const b = el.getBoundingClientRect();
     return { bubbles: true, cancelable: true, composed: true, view: window, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, button: 0 };
   }
-  async function swapped(before, ms) {
-    const until = Date.now() + ms;
-    while (mainNode() === before && Date.now() < until) await sleep(50);
-    return mainNode() !== before;
+  // Clicks [el]. A link that would replace this page takes the answer with it, so its move is held here and handed back
+  // (the way there, or null) for obey to make once the answer is sent. A click the page handles itself, and a link to
+  // another tab, a download or a place on this page, go on as they are.
+  function click(el) {
+    let open = null;
+    const hold = (e) => {
+      const link = e.target.closest?.("a[href]");
+      if (e.defaultPrevented || !link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      const [there, place] = link.href.split("#");
+      if (!/^https?:/.test(there) || (place !== undefined && there === location.href.split("#")[0])) return;
+      e.preventDefault();
+      open = link.href;
+    };
+    addEventListener("click", hold);
+    if (typeof el.click === "function") el.click(); else el.dispatchEvent(new MouseEvent("click", point(el)));
+    removeEventListener("click", hold);
+    return open;
   }
+  const opening = (href) => {
+    const to = new URL(href), name = to.origin === location.origin && pages().find(([f]) => to.pathname.endsWith(`/${f}`))?.[1];
+    return `Opening ${name || href}. Run \`splice console snapshot\` once it has loaded.`;
+  };
 
   async function tap([target]) {
     const { el } = find(target, true), d = describe(el);
@@ -414,9 +438,8 @@ const PILOT = (() => {
     take(el);
     el.dispatchEvent(new PointerEvent("pointerup", { ...at, ...touch }));
     el.dispatchEvent(new MouseEvent("mouseup", at));
-    if (typeof el.click === "function") el.click(); else el.dispatchEvent(new MouseEvent("click", at));
-    const link = el.closest("a[href]"), to = link && new URL(link.href, location.href);
-    if (to && to.origin === location.origin && to.pathname !== location.pathname && !link.target) await swapped(before.main, 8000);
+    const open = click(el);
+    if (open) return { text: `Tapped ${label(d)}. ${opening(open)}`, after: () => location.assign(open) };
     return { text: `Tapped ${label(d)}. ${await after(el, d, before)}` };
   }
   async function fill([target, text]) {
@@ -500,16 +523,17 @@ const PILOT = (() => {
     const init = { ...k, bubbles: true, cancelable: true, composed: true };
     const go = el.dispatchEvent(new KeyboardEvent("keydown", init));
     const plain = !k.ctrlKey && !k.metaKey && !k.altKey;
-    let moved = null, held = false;
+    let moved = null, held = false, open = null;
     if (go && plain) {
       if ((k.key === "Enter" && el.matches("button, a[href], summary, [role=button], [role=link], [data-act]"))
-        || (k.key === " " && el.matches("button, summary, [role=button], [role=checkbox], [role=switch], input[type=checkbox], input[type=radio]"))) el.click();
+        || (k.key === " " && el.matches("button, summary, [role=button], [role=checkbox], [role=switch], input[type=checkbox], input[type=radio]"))) open = click(el);
       else if (k.key === "Enter" && el.matches("input") && el.form) el.form.requestSubmit?.();
       else if (k.key === "Tab") { moved = moveFocus(el, k.shiftKey); held = !moved && typing(); }
     }
     el.dispatchEvent(new KeyboardEvent("keyup", init));
     const where = moved ? ` Focus is now on ${label(describe(moved))}.` : held ? " Focus stayed in the composer, where the person is typing." : "";
     const on = target || el !== mainNode() ? ` on ${label(d)}` : "";
+    if (open) return { text: `Pressed ${spec}${on}. ${opening(open)}`, after: () => location.assign(open) };
     return { text: `Pressed ${spec}${on}.${where} ${await after(el, d, before)}` };
   }
   async function hover([target]) {
@@ -556,14 +580,12 @@ const PILOT = (() => {
     const hidden = found.some(({ el }) => covered(el)) ? " Part of it sits behind the composer's sheet, so the person sees it only once the sheet is closed." : "";
     return { text: `Highlighted ${named}.${hidden} The ring stays until the person presses anywhere, or you clear it.` };
   }
-  async function go([where]) {
-    const want = where.toLowerCase(), before = mainNode();
+  function go([where]) {
+    const want = where.toLowerCase();
     if (want === "back") {
-      history.back();
-      if (!(await swapped(before, 8000))) throw refuse("There is no page to go back to, so nothing moved.");
-      const failed = routeError();
-      if (failed) throw refuse(`The page could not open: ${failed}`);
-      return { text: `Went back. Now on ${here().name}.` };
+      if (history.length < 2) throw refuse("There is no page to go back to, so nothing moved.");
+      // the page before can be another document, which takes this one and its answer away, or a place on this page
+      return { text: "Going back. Run `splice console snapshot` to see where that is.", after: () => history.back() };
     }
     const list = pages();
     const page = list.find(([f, name]) => f === want || f === `${want}.html` || name.toLowerCase() === want)
@@ -572,7 +594,7 @@ const PILOT = (() => {
     if (here().file === page[0]) return { text: `Already on ${page[1]}.` };
     clearRings();
     // a page moves by plain navigation: the answer goes first, since this page goes with it
-    return { text: `Opening ${page[1]}. Run \`splice console snapshot\` once it has loaded.`, open: page[0] };
+    return { text: opening(new URL(page[0], location.href).href), after: () => location.assign(page[0]) };
   }
   function read([target]) {
     const el = target ? find(target, false).el : modal() || mainNode() || document.body;
@@ -604,17 +626,19 @@ const PILOT = (() => {
   }
 
   const ACTIONS = { snapshot, read, tap, fill, select, press, hover, scroll, highlight, goto: go };
+  // An act that leaves this page makes the move only [after] its answer is sent, since this page goes with it.
   async function obey(order) {
-    let said;
+    let said, after = null;
     try {
       const act = ACTIONS[order.action];
       if (!act) throw refuse(`The console has no action called "${order.action}".`);
-      said = { ok: true, ...(await act(order.words || [], order)) };
-      if (said.open) { const open = said.open; delete said.open; await API.post("/api/console/pilot/answer", { ...said, page: here().file, id: order.id }); location.assign(open); return; }
+      ({ after = null, ...said } = await act(order.words || [], order));
+      said.ok = true;
     } catch (error) {
       said = { ok: false, error: String(error?.message || error) };
     }
     await API.post("/api/console/pilot/answer", { ...said, page: here().file, id: order.id });
+    after?.();
   }
 
   // ---- asking the daemon for orders ----------------------------------------------------------------------------

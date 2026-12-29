@@ -17,8 +17,9 @@ class CodexMessageValuesTest {
             .use { it.readAllBytes() }
         val vectors = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
         assertEquals("def35dcf1e9d26e96d542cbe87d9db15d088cb6b", JsonScalars.str(vectors, "sourceRevision"))
-        for (element in vectors.getValue("cases").jsonArray) {
-            val case = element.jsonObject
+        val cases = vectors.getValue("cases").jsonArray.map { it.jsonObject }
+        assertEquals(CASES, cases.map { JsonScalars.str(it, "id") })
+        for (case in cases) {
             val result = ModelMetadataProbe.evaluate(case.getValue("input").jsonObject)
             for (destination in listOf("metadata", "cached_metadata")) {
                 val row = (result.getValue(destination) as JsonArray).single() as JsonObject
@@ -30,3 +31,6 @@ class CodexMessageValuesTest {
         }
     }
 }
+
+private val CASES = List(5) { "model-message-prefix-$it" } +
+    listOf("api/model_metadata/2b82e8a9aac4c6c23764", "model-message-budget", "model-message-budget-null")

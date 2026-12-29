@@ -11,16 +11,11 @@
 // rewritten for the reader, which replaced the page's own drawing of messages and folded tool runs.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, provider, served, servedFamilies, stub, type Answer, type Stub } from "./deck-stub.ts";
+import { launch, provider, served, servedFamilies, stub, type Stub } from "./deck-stub.ts";
+import { board, row } from "./sessions-fixture.ts";
 
 const MIN = 60_000;
 const DAEMON_WORDS = "java.nio.file.AccessDeniedException: /made/up/projects/x.jsonl";
-const row = (id: string, name: string, over: Record<string, unknown> = {}) => ({
-  session_id: id, name, head: "acme", route: "head", availability: "live", status: "idle", cwd: `/work/harbor/${name}`,
-  last: { role: "assistant", tool: null, text: `${name} finished a step.`, ts: Date.now() - MIN },
-  updated_at: new Date(Date.now() - 2 * MIN).toISOString(), status_updated_at: Date.now() - 2 * MIN,
-  project: { id: "/work/harbor", name: "harbor", label: "harbor" }, ...over,
-});
 const SESSIONS = [
   row("s-talk", "chart-writer", { status: "working" }),
   row("s-ask", "chart-checker", {
@@ -116,7 +111,7 @@ async function at(hash: string, width = 1440): Promise<Page> {
   await page.goto(`${s.url}/sessions.html${hash}`);
   return page;
 }
-const posts = (path: string) => s.calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
+const posts = (path: string) => bodies(s, path);
 
 test("the conversation has no top live band, opens compaction summaries in place, and groups tool calls into a horizontal chip strip with a swappable shared detail drawer", async () => {
   const page = await at("#s-talk");
@@ -187,8 +182,13 @@ test("scrolling up during streaming reveals the New messages below pill and clic
     const jump = page.locator("#cvJump");
     await expect(jump).toBeVisible({ timeout: 10_000 });
     await expect(jump).toContainText("New messages below");
+    // the whole reply is in before the press, so nothing but the press can bring its end into view
+    const newest = page.locator("#thread .rv-turn").getByText("Paragraph 40 of the long report");
+    await expect(newest).toBeAttached({ timeout: 10_000 });
+    await expect(newest).not.toBeInViewport();
     await jump.click();
     await expect(jump).toBeHidden({ timeout: 5_000 });
+    await expect(newest).toBeInViewport();
   } finally {
     release();
     holdGrow = null;
@@ -263,28 +263,16 @@ test("the question a session waits on is a numbered answer, and pressing 2 sends
 
 test("screen-backed permission answers carry the choice's words and the prompt they were read from, from board and open dock, and failed /screen reads clear stale choices", async () => {
   let screenFail = false;
-  const localStub = stub({
-    "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
-    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]]}]),
-    "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
-    "/api/sessions": () => ({
-      reading: true,
-      sessions: [
-        row("s-perm", "perm-runner", {
-          status: "waiting",
-          waiting_for: "permission",
-          last: { role: "assistant", tool: "Bash", text: JSON.stringify({ command: "git status" }), ts: Date.now() - MIN },
-        }),
-      ],
-    }),
-    "/api/teams": { teams: [] },
+  const localStub = board(() => [row("s-perm", "perm-runner", {
+    status: "waiting",
+    waiting_for: "permission",
+    last: { role: "assistant", tool: "Bash", text: JSON.stringify({ command: "git status" }), ts: Date.now() - MIN },
+  })], {
     "/api/sessions/s-perm/transcript": { messages: [], earlier: null },
     "/api/sessions/s-perm/screen": () => (screenFail
       ? Response.json({ error: "screen unreadable" }, { status: 503 })
       : { asked: "Run git status?", choices: [{ choice: 1, label: "Allow once" }, { choice: 2, label: "Deny" }] }),
-    "/api/sessions/history": { sessions: [] },
   });
-  const localPosts = (path: string) => localStub.calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     // Board card answer posts the choice, its words and the prompt
@@ -292,14 +280,14 @@ test("screen-backed permission answers carry the choice's words and the prompt t
     const boardAsk = page.locator("#board .srow .ask");
     await expect(boardAsk).toContainText("Run git status?", { timeout: 10_000 });
     await boardAsk.locator(".opt", { hasText: "Allow once" }).click();
-    await expect.poll(() => localPosts("/api/sessions/s-perm/answer")).toEqual([{ choice: 1, label: "Allow once", asked: "Run git status?" }]);
+    await expect.poll(() => bodies(localStub, "/api/sessions/s-perm/answer")).toEqual([{ choice: 1, label: "Allow once", asked: "Run git status?" }]);
 
     // Open session dock answer posts the same
     await page.goto(`${localStub.url}/sessions.html#s-perm`);
     const dockAsk = page.locator("#dock .ask");
     await expect(dockAsk).toContainText("Run git status?", { timeout: 10_000 });
     await dockAsk.locator(".opt", { hasText: "Deny" }).click();
-    await expect.poll(() => localPosts("/api/sessions/s-perm/answer")).toEqual([
+    await expect.poll(() => bodies(localStub, "/api/sessions/s-perm/answer")).toEqual([
       { choice: 1, label: "Allow once", asked: "Run git status?" },
       { choice: 2, label: "Deny", asked: "Run git status?" },
     ]);
@@ -315,16 +303,6 @@ test("screen-backed permission answers carry the choice's words and the prompt t
   }
 }, 40_000);
 
-/** a page over [sessions], with [more] answers; the sessions are read afresh on every request */
-const board = (sessions: () => unknown[], more: Record<string, Answer> = {}) => stub({
-  "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
-  ...servedFamilies([{ key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]] }]),
-  "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
-  "/api/sessions": () => ({ reading: true, sessions: sessions() }),
-  "/api/teams": { teams: [] },
-  "/api/sessions/history": { sessions: [] },
-  ...more,
-});
 const bodies = (on: Stub, path: string) => on.calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
 
 // Dec 24, 2026: a question was told from another by its words and options alone, so the page kept drawing the first
@@ -456,6 +434,29 @@ test("a message goes to the session it names, spaces in the name and all, and on
   }
 }, 40_000);
 
+test("a picked mention written over with a longer name goes to the session of that name", async () => {
+  const on = board(() => [row("s-open", "chart-writer"), row("s-sam", "Sam"), row("s-jones", "Sam Jones")], {
+    "/api/sessions/s-open/transcript": { messages: [], earlier: null },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${on.url}/sessions.html#s-open`);
+    await expect(page.locator("#title")).toHaveText("chart-writer", { timeout: 10_000 });
+    const box = page.locator("#compWrap textarea");
+    await box.pressSequentially("@Sam");
+    await page.locator(".suggest .sg-row").filter({ has: page.getByText("@Sam", { exact: true }) }).click();
+    await expect(box).toHaveValue("@Sam ");
+    await box.press("ControlOrMeta+a");
+    await page.keyboard.insertText("@Sam Jones check the tide");
+    await box.press("Enter");
+    await expect.poll(() => bodies(on, "/api/sessions/s-jones/say")).toEqual([{ text: "@Sam Jones check the tide" }]);
+    bunExpect(bodies(on, "/api/sessions/s-sam/say")).toEqual([]);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
 test("the composer offers only what it sends, and a refused message comes back to the box", async () => {
   const on = board(() => [row("s-open", "chart-writer")], {
     "/api/sessions/s-open/transcript": { messages: [], earlier: null },
@@ -475,6 +476,37 @@ test("the composer offers only what it sends, and a refused message comes back t
     await expect(box).toHaveValue("Read the tide table again");
     await expect(comp.getByRole("button", { name: "Send" })).toBeEnabled();
   } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("words sent while a message is still on its way go out next, in order", async () => {
+  const first = Promise.withResolvers<void>();
+  const on = board(() => [row("s-open", "chart-writer")], {
+    "/api/sessions/s-open/transcript": { messages: [], earlier: null },
+    "POST /api/sessions/s-open/say": async (_u: URL, body: { text: string }) => {
+      if (body.text === "Read the tide table") await first.promise;
+      return { ok: true };
+    },
+  });
+  const said = () => bodies(on, "/api/sessions/s-open/say");
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${on.url}/sessions.html#s-open`);
+    await expect(page.locator("#title")).toHaveText("chart-writer", { timeout: 10_000 });
+    const box = page.locator("#compWrap textarea");
+    await box.fill("Read the tide table");
+    await box.press("Enter");
+    await expect.poll(said).toEqual([{ text: "Read the tide table" }]);
+    await box.fill("Then draw it");
+    await box.press("Enter");
+    await expect(page.locator(".comp-context")).toContainText("Sends when the last message has arrived");
+    first.resolve();
+    await expect.poll(said).toEqual([{ text: "Read the tide table" }, { text: "Then draw it" }]);
+    await expect(box).toHaveValue("");
+  } finally {
+    first.resolve();
     await page.close();
     on.stop();
   }
@@ -629,7 +661,6 @@ for (const ended of [false, true]) {
       }, { status: 409 }),
     });
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    const moves = () => local.calls.filter(c => c.method === "POST" && c.path === path).map(c => c.body);
     try {
       await page.goto(local.url + "/sessions.html#s-talk");
       const picker = page.locator(".lens:visible");
@@ -645,12 +676,12 @@ for (const ended of [false, true]) {
       if (ended) {
         await expect(pending).toContainText("no longer running here");
         await expect(page.locator("#title")).toHaveText("1 model change needs you");
-        bunExpect(moves()).toEqual([target]);
+        bunExpect(bodies(local, path)).toEqual([target]);
         await pending.getByRole("button", { name: "Resume in new terminal" }).click();
       }
       await expect(pending).toBeHidden();
       if (ended) await expect(page.locator("#title")).toHaveText("Nothing needs you");
-      bunExpect(moves()).toEqual([target, { ...target, owner: ended ? "ended" : "42:10:5" }]);
+      bunExpect(bodies(local, path)).toEqual([target, { ...target, owner: ended ? "ended" : "42:10:5" }]);
     } finally {
       await page.close();
       local.stop();

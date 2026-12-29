@@ -92,7 +92,6 @@ internal class McpProcessGeneration(
 internal class McpProcessContainment(private val directory: Path) {
     fun members(): List<ProcessHandle>? {
         val procs = directory.resolve("cgroup.procs")
-        if (!Files.exists(procs)) return emptyList()
         return try {
             val ids = Files.readAllLines(procs).map { it.toLongOrNull() }
             if (ids.any { it == null }) {
@@ -112,11 +111,6 @@ internal class McpProcessContainment(private val directory: Path) {
         }
     }
 }
-
-private data class McpStopWait(
-    val exited: Boolean,
-    val interrupted: Boolean,
-)
 
 /** `systemctl --user show <unit> -p ControlGroup --value`: the scope's cgroup, blank when systemd knows no such
  *  unit, null when systemd could not be asked. A seam, because when systemd registers or removes a scope is not a
@@ -188,7 +182,7 @@ internal class McpProcessStop(private val scopes: McpScopeLookup = SystemdScopeL
             forced,
             System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DESTROY_GRACE_MS),
         )
-        if ((first + second).any(McpStopWait::interrupted)) Thread.currentThread().interrupt()
+        if (first || second) Thread.currentThread().interrupt()
         unresolved.clear()
         unresolved += owned.filter(McpProcessGeneration::unresolved)
         unresolved.toList()
@@ -202,11 +196,11 @@ internal class McpProcessStop(private val scopes: McpScopeLookup = SystemdScopeL
     /** Callers that already signalled every child wait one shared grace. */
     fun await(processes: List<Process>) {
         val generations = processes.map(::capture)
-        val waits = waitFor(
+        val interrupted = waitFor(
             generations.flatMap(McpProcessGeneration::handles).distinct(),
             System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DESTROY_GRACE_MS),
         )
-        if (waits.any(McpStopWait::interrupted)) Thread.currentThread().interrupt()
+        if (interrupted) Thread.currentThread().interrupt()
     }
 
     private fun containment(process: ProcessHandle, unit: String?): McpProcessContainmentState {
@@ -240,18 +234,19 @@ internal class McpProcessStop(private val scopes: McpScopeLookup = SystemdScopeL
         }
     }
 
-    private fun waitFor(handles: List<ProcessHandle>, deadline: Long): List<McpStopWait> =
-        handles.map { handle -> waitFor(handle, deadline) }
+    /** Every one of [handles] waited for until [deadline]; whether this thread was interrupted meanwhile. */
+    private fun waitFor(handles: List<ProcessHandle>, deadline: Long): Boolean =
+        handles.map { handle -> interruptedWaiting(handle, deadline) }.any { it }
 
-    private fun waitFor(process: ProcessHandle, deadline: Long): McpStopWait = try {
+    private fun interruptedWaiting(process: ProcessHandle, deadline: Long): Boolean = try {
         val left = (deadline - System.nanoTime()).coerceAtLeast(0L)
         process.onExit().get(left, TimeUnit.NANOSECONDS)
-        McpStopWait(exited = true, interrupted = false)
+        false
     } catch (failure: InterruptedException) {
         HandledFailures.record("mcp.process_stop.wait_interrupted", failure)
-        McpStopWait(exited = false, interrupted = Thread.interrupted())
+        true
     } catch (failure: TimeoutException) {
         HandledFailures.record("mcp.process_stop.wait_timeout", failure)
-        McpStopWait(exited = false, interrupted = false)
+        false
     }
 }

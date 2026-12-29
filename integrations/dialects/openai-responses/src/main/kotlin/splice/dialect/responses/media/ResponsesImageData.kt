@@ -43,9 +43,38 @@ internal object ResponsesImageData {
         null
     }
 
-    // An EOI may be followed by padding or additional pictures.
-    private fun hasJpegEnd(data: ByteArray): Boolean =
-        (data.lastIndex downTo 1).any { data[it] == JPEG_END && data[it - 1] == JPEG_MARKER }
+    // The picture's own EOI, past every length-delimited segment: an EXIF thumbnail carries an EOI of its own.
+    // Padding or additional pictures may follow it.
+    private fun hasJpegEnd(data: ByteArray): Boolean {
+        val bytes = ByteBuffer.wrap(data).position(JPEG_SOI_BYTES)
+        var marker = nextJpegMarker(bytes)
+        while (marker != null && marker != JPEG_END) {
+            marker = if (skipJpegSegment(bytes)) nextJpegMarker(bytes) else null
+        }
+        return marker == JPEG_END
+    }
+
+    // The next marker that opens a segment or ends the picture; a scan's own bytes hold only markers that stand alone.
+    private fun nextJpegMarker(bytes: ByteBuffer): Byte? {
+        var previous: Byte = 0
+        while (bytes.hasRemaining()) {
+            val byte = bytes.get()
+            if (previous == JPEG_MARKER && !standsAlone(byte)) return byte
+            previous = byte
+        }
+        return null
+    }
+
+    private fun standsAlone(code: Byte): Boolean =
+        code == JPEG_STUFFED || code == JPEG_TEM || code == JPEG_MARKER || code in JPEG_RST_FIRST..JPEG_RST_LAST
+
+    private fun skipJpegSegment(bytes: ByteBuffer): Boolean {
+        if (bytes.remaining() < Short.SIZE_BYTES) return false
+        val length = bytes.getShort(bytes.position()).toUShort().toInt()
+        if (length !in Short.SIZE_BYTES..bytes.remaining()) return false
+        bytes.position(bytes.position() + length)
+        return true
+    }
 
     private fun shortWebp(data: ByteArray): Boolean {
         val size = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt(Int.SIZE_BYTES)
@@ -95,6 +124,19 @@ internal object ResponsesImageData {
 
     // why: 0xD9 is the second byte of JPEG's EOI (0xFF 0xD9) end-of-image marker.
     private const val JPEG_END: Byte = -39
+
+    // why: a JPEG opens with the two bytes of its SOI marker, 0xFF 0xD8.
+    private const val JPEG_SOI_BYTES = 2
+
+    // why: a scan writes a 0xFF data byte as 0xFF 0x00, which is no marker.
+    private const val JPEG_STUFFED: Byte = 0
+
+    // why: 0x01 is TEM, a marker with no segment behind it.
+    private const val JPEG_TEM: Byte = 1
+
+    // why: 0xD0 to 0xD7 are the restart markers a scan holds between its intervals.
+    private const val JPEG_RST_FIRST: Byte = -48
+    private const val JPEG_RST_LAST: Byte = -41
 
     // why: RIFF's 4-byte tag plus 4-byte little-endian size precede the payload bytes that size counts.
     private const val WEBP_RIFF_PREAMBLE_BYTES = 8

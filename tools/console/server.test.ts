@@ -180,6 +180,25 @@ test("server.html shows share conflict warning and disables starting when [share
   }
 }, 30_000);
 
+test("server.html says why splice.toml could not be read, beside where it is", async () => {
+  const s: Stub = stub({
+    "GET /api/server/status": {
+      enabled: false, running: false, reason: null, listen: null, tls: false, commands: [], admins: [], drain_seconds: 60, drain_max_seconds: 900,
+      share_conflict: false, eligible_commands: [], ineligible_commands: [], dynamic_upstreams: [],
+      config_path: "/etc/splice/splice.toml", config_error: "line 12: expected a value",
+    },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${s.url}/server.html`);
+    await expect(page.locator("#srvBody")).toContainText("Config: /etc/splice/splice.toml", { timeout: 10_000 });
+    await expect(page.locator("#srvBody")).toContainText("splice.toml could not be read, so splice runs on what it read before: line 12: expected a value");
+  } finally {
+    await page.close();
+    s.stop();
+  }
+}, 30_000);
+
 test("server.html says when a revoke or an offboarding is refused, and never draws a failed read as nothing or as $0.00", async () => {
   const refused = (error: string) => () => Response.json({ error }, { status: 500 });
   const s: Stub = stub({

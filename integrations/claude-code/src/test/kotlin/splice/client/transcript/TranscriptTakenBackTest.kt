@@ -3,13 +3,10 @@
 package splice.client.transcript
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.transcript.KIND_TAKEN_BACK
 import splice.core.session.transcript.TranscriptLookup
-import splice.core.session.transcript.TranscriptMessage
-import java.nio.file.Files
 import java.nio.file.Path
 
 private const val TAKEN_BACK_SESSION = "3f2a9c1e-0000-4000-8000-0000000000cc"
@@ -19,19 +16,7 @@ class TranscriptTakenBackTest {
     @TempDir
     lateinit var home: Path
 
-    private fun file(vararg lines: String): Path {
-        val file = home.resolve("projects/-w-repo/$TAKEN_BACK_SESSION.jsonl")
-        Files.createDirectories(file.parent)
-        Files.writeString(file, lines.joinToString("\n", postfix = "\n"))
-        return file
-    }
-
-    private fun forward(vararg lines: String): List<TranscriptMessage> {
-        file(*lines)
-        val found = TranscriptReader().page(TAKEN_BACK_SESSION, listOf(home), null, 100)
-        assertTrue(found is TranscriptLookup.Found, found.toString())
-        return (found as TranscriptLookup.Found).page.messages
-    }
+    private val transcript by lazy { WrittenTranscript(home, TAKEN_BACK_SESSION) }
 
     private fun person(uuid: String, parent: String, text: String) =
         """{"type":"user","uuid":"$uuid","parentUuid":"$parent","message":{"role":"user","content":"$text"}}"""
@@ -45,7 +30,7 @@ class TranscriptTakenBackTest {
 
     @Test
     fun `a message whose branch the next message abandoned is taken back, the next one is not`() {
-        val messages = forward(
+        val messages = transcript.read(
             reply("a0", "root", "ready"),
             person("u1", "a0", "take your time with the rounding"),
             attachment("t1", "u1"),
@@ -64,7 +49,7 @@ class TranscriptTakenBackTest {
 
     @Test
     fun `a message that was answered is not taken back even when a later message shares its parent`() {
-        val messages = forward(
+        val messages = transcript.read(
             reply("a0", "root", "ready"),
             person("u1", "a0", "first"),
             attachment("t1", "u1"),
@@ -76,7 +61,7 @@ class TranscriptTakenBackTest {
 
     @Test
     fun `the newest message with nothing after it is never called, and a read from the end agrees`() {
-        file(
+        transcript.write(
             reply("a0", "root", "ready"),
             person("u1", "a0", "stopped, or still thinking"),
             person("u2", "a0", "sent again"),
@@ -99,6 +84,7 @@ class TranscriptTakenBackTest {
             ),
         )
         assertEquals("Please run the tests again.", fixture.reader.last(ACTIVITY_ID, listOf(tmp))?.text)
+        assertEquals("the previous reply", fixture.reader.tail(ACTIVITY_ID, listOf(tmp))?.answered?.text)
         fixture.write(
             listOf(
                 reply("a0", "root", "the previous reply"),

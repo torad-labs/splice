@@ -9,13 +9,13 @@ import splice.hub.http.JsonText
 import splice.hub.http.NOT_FOUND
 import splice.hub.http.OK
 import splice.hub.http.Rpc
-import splice.hub.http.UNAVAILABLE
 import splice.hub.io.Clock
 import splice.hub.lifecycle.Daemon
 import splice.hub.lifecycle.Timers
 
 internal class RouteReplacements(
     private val known: Map<RouteKey, Route>,
+    private val requests: RouteRequests,
     private val daemon: Daemon,
     private val timers: Timers,
     private val clock: Clock,
@@ -34,7 +34,7 @@ internal class RouteReplacements(
             put(OLD_SOCKET, oldSocket)
             put(OLD_GENERATION, oldGeneration)
         }
-        ask(route, REPLACEMENT_START, clock.now() + START_BUDGET, extra) { status, reply ->
+        requests.ask(route, REPLACEMENT_START, START_BUDGET, extra) { status, reply ->
             val result = candidateReplies.parse(status, reply, oldSocket)
             then(result.value, result.refusal)
         }
@@ -48,10 +48,10 @@ internal class RouteReplacements(
         candidate: ReplacementCandidate,
         then: (String?) -> Unit,
     ) {
-        ask(
+        requests.ask(
             route,
             REPLACEMENT_COMMIT,
-            clock.now() + START_BUDGET,
+            START_BUDGET,
             body(oldSocket, oldGeneration, candidate),
         ) { status, reply ->
             completion(status, reply, "the candidate no longer matches the canonical replacement", then)
@@ -95,10 +95,10 @@ internal class RouteReplacements(
         candidate: ReplacementCandidate,
         then: (String?) -> Unit,
     ) {
-        ask(
+        requests.ask(
             route,
             REPLACEMENT_RETIRE,
-            clock.now() + START_BUDGET,
+            ASKED_ONCE,
             claimedBody(drain, candidate),
         ) { status, reply ->
             completion(status, reply, "the daemon did not retire the exact old holder", then)
@@ -111,10 +111,10 @@ internal class RouteReplacements(
         candidate: ReplacementCandidate,
         then: (String?) -> Unit,
     ) {
-        ask(
+        requests.ask(
             route,
             REPLACEMENT_ROLLBACK,
-            clock.now() + START_BUDGET,
+            START_BUDGET,
             claimedBody(drain, candidate),
         ) { status, reply ->
             completion(status, reply, "the daemon could not confirm safe replacement rollback", then)
@@ -177,29 +177,6 @@ internal class RouteReplacements(
             put(CANDIDATE_TUPLE, candidate.tuple)
             put(CANDIDATE_GENERATION, candidate.generation)
         }
-
-    private fun ask(
-        route: Route,
-        path: String,
-        until: Long,
-        extra: JsonObject,
-        then: (Int, String) -> Unit,
-    ) {
-        val body = buildJsonObject {
-            put(SERVER, route.server)
-            put(LAUNCH, route.launch)
-            extra.forEach { (key, value) -> put(key, value) }
-        }
-        daemon.call(path, Rpc.encode(body)) { status, text ->
-            val unreachable = status == 0 || status == UNAVAILABLE
-            val retryable = unreachable && path != REPLACEMENT_RETIRE
-            if (retryable && clock.now() < until) {
-                timers.at(clock.now() + RETRY) { ask(route, path, until, extra, then) }
-            } else {
-                then(status, text)
-            }
-        }
-    }
 }
 
 private class CandidateReplyParser {
@@ -248,7 +225,8 @@ private data class CandidateReply(
     val refusal: String?,
 )
 
-private data class CandidateRecord(
+/** A candidate as the daemon answers it or a saved drain holds it: a candidate only once all of it is there. */
+internal data class CandidateRecord(
     val socket: String?,
     val tuple: String?,
     val generation: String?,

@@ -134,6 +134,9 @@ class WrapSurvivesUpdateTest {
         Files.delete(rig.realBinary)
 
         assertEquals(ReconcileResult.Rewrapped(newest.toString()), rig.head.reconcile())
+
+        val longer = Files.copy(newest, rig.versions.resolve("2.1.285.0"))
+        assertEquals(ReconcileResult.Rewrapped(longer.toString()), rig.head.reconcile(), "it follows its prefix")
     }
 
     @Test

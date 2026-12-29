@@ -40,9 +40,7 @@ const fitResultBody = (result: Record<string, unknown>): string => {
       encoded = encoded.subarray(0, encoded.length - 1)
     }
     if (encoded.length > 0 && encoded[encoded.length - 1]! >= 0xc0) {
-      const lead = encoded[encoded.length - 1]!
-      const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2
-      if (need > 1) encoded = encoded.subarray(0, encoded.length - 1)
+      encoded = encoded.subarray(0, encoded.length - 1)
     }
     result.text = `${decoder.decode(encoded)}${TRUNCATED_OUTPUT}`
     body = JSON.stringify({ results: [result] })

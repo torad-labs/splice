@@ -66,8 +66,10 @@ private data class BudgetWire(
     val action: String? = null,
 )
 
+/** The PUT body. [budgets] has no default: a body without it (a misspelled field) says nothing about the saved caps, and
+ *  read as an empty list it would clear them all. An explicit empty list does clear them. */
 @Serializable
-private data class BudgetsWireBody(val budgets: List<BudgetWire> = emptyList())
+private data class BudgetsWireBody(val budgets: List<BudgetWire>)
 
 public class BudgetRoutes(
     private val source: BudgetSource,

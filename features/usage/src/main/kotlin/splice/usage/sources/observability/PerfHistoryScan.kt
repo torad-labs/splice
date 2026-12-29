@@ -45,10 +45,9 @@ internal class PerfHistoryScan(
         return PerfHistoryRead(fold.snapshots(), coverage.result(sink), fold.resolution)
     }
 
-    private fun eligible(entry: PerfHistoryEntry, hours: Set<Long>): Boolean {
-        if (entry.fromMs >= until || entry.fromMs + entry.resolutionMs <= maxOf(from, retainedFrom)) return false
-        return entry.resolutionMs != PERF_MINUTE_MS || PerfHistoryFormat.hour(entry.fromMs) !in hours
-    }
+    /** An hour file holds its minutes, so a minute left beside it would count twice. */
+    private fun eligible(entry: PerfHistoryEntry, hours: Set<Long>): Boolean =
+        entry.resolutionMs != PERF_MINUTE_MS || PerfHistoryFormat.hour(entry.fromMs) !in hours
 
     private fun read(entry: PerfHistoryEntry): Boolean {
         val limited = bytes + entry.bytes > PERF_HISTORY_DISK_BYTES || MonoClock.nowMs() - started > QUERY_TIME_MS

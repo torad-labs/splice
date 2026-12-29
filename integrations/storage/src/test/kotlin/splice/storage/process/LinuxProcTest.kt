@@ -33,6 +33,14 @@ class LinuxProcTest {
             }
             assertEquals(false, proc.holdsWriteLock(pid, file))
         }
+
+        // Descriptors that close while the table is read hide no lock that is held.
+        val fds = Files.createDirectories(root.resolve("42/fd"))
+        repeat(20) { Files.createSymbolicLink(fds.resolve("$it"), root.resolve("closed")) }
+        Files.createSymbolicLink(fds.resolve("20"), file)
+        val info = Files.createDirectories(root.resolve("42/fdinfo")).resolve("20")
+        Files.writeString(info, "lock:\t1: POSIX  ADVISORY  WRITE 42 08:01:7 0 EOF\n")
+        assertEquals(true, LinuxProc(root).holdsWriteLock(42, file))
     }
 
     @Test

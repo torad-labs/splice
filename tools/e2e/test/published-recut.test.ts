@@ -186,6 +186,7 @@ async function recut(original: Bundle, candidate: Bundle) {
         if (consent) {
           await sb.startDaemon();
           before = await serving();
+          expect(before.version).toBe(markers.gateway);
           expect(before.fingerprint).toBe(fpOriginal);
           if (procEvidence) expect(ranBytes(await observeProcess(before.pid, isJar), original.digest(original.jar))).toBe(true);
           if (original.rehearsal) {
@@ -330,6 +331,7 @@ test.skipIf(!procEvidence)("a serving daemon is told by its process: the version
   const first = daemon(port);
   try {
     const serving = await awaitServing(port, state);
+    expect(serving.version).toBe("0.7.0");
     expect(serving.fingerprint).toBe(original);
     expect(serving.pid).toBe(first.pid);
     expect(ranBytes(await observeProcess(serving.pid, isJar), baseSha)).toBe(true);
@@ -435,6 +437,43 @@ test.skipIf(!procEvidence)("a saved seatd launched directly shows which build ra
     for (const launched of running) await launched.stop();
   }
 }, 60_000);
+
+test("a daemon that names no version or no boot is not taken for a serving one", async () => {
+  const state = tempDir("recut-unnamed-");
+  writeFileSync(join(state, "mgmt-key"), "fixture-management-key");
+  const build = `compiled-artifact-inputs-sha256:${fingerprintOf("unnamed")}`;
+  const answering = (health: object, identity: object) => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    return Response.json(new URL(request.url).pathname === "/health" ? { ok: true, pid: process.pid, ...health } : { process_id: process.pid, identity });
+  } });
+  const whole = answering({ version: "0.7.0" }, { build, bootId: "boot-one" });
+  const versionless = answering({}, { build, bootId: "boot-one" });
+  const bootless = answering({ version: "0.7.0" }, { build });
+  try {
+    expect(await servingDaemon(whole.port!, state)).toEqual({ pid: process.pid, version: "0.7.0", fingerprint: fingerprintOf("unnamed"), bootId: "boot-one" });
+    await expect(servingDaemon(versionless.port!, state)).rejects.toThrow("names no version");
+    await expect(servingDaemon(bootless.port!, state)).rejects.toThrow("names no boot");
+  } finally {
+    for (const server of [whole, versionless, bootless]) server.stop(true);
+  }
+});
+
+test.skipIf(!procEvidence)("a launch that cannot be observed leaves no process behind", async () => {
+  const dir = tempDir("recut-unobserved-");
+  const program = join(dir, "serving");
+  // It holds itself open on descriptor 3, so the look at its open files reaches `holds`.
+  writeFileSync(program, `#!/bin/sh\nexec 3<"$0"\necho $$ > "$SEATD_FIXTURE_READY"\nexec sleep 60\n`, { mode: 0o755 });
+  const ready = join(dir, "ready");
+  await expect(launchServing(program, {}, ready, () => {
+    throw new Error("the look failed");
+  })).rejects.toThrow("the look failed");
+  const pid = Number(readFileSync(ready, "utf8"));
+  try {
+    expect(pid).toBeGreaterThan(0);
+    expect(alive(pid), "the launch outlived its failed observation").toBe(false);
+  } finally {
+    if (alive(pid)) process.kill(pid, "SIGKILL");
+  }
+});
 
 test("sandbox stop ends a detached launch without trusting the control listener", async () => {
   const sb = createEnvSandbox({ gatewayVersion: "0.7.0", versionUrl: "http://127.0.0.1:1/v0.7.0" });

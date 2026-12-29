@@ -22,8 +22,11 @@ export interface PrePushTree {
 
 const LOCK_WAIT_MS = 30 * 60 * 1000;
 
+/** Git in [cwd], and only there. Git starts a hook with GIT_DIR naming the worktree it runs for, and a checkout in the build
+ *  tree that heard it would move that worktree's HEAD. */
 function git(cwd: string, args: readonly string[]): { status: number; stdout: string; stderr: string } {
-  const proc = spawnSync("git", [...args], { cwd });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const proc = spawnSync("git", [...args], { cwd, env });
   return { status: proc.status ?? 1, stdout: proc.stdout?.toString().trim() ?? "", stderr: proc.stderr?.toString() ?? "" };
 }
 

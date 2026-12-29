@@ -14,6 +14,7 @@ import platform.posix.O_TRUNC
 import platform.posix.O_WRONLY
 import platform.posix.chmod
 import platform.posix.close
+import platform.posix.getpid
 import platform.posix.mkdir
 import platform.posix.mkdtemp
 import platform.posix.mkfifo
@@ -165,15 +166,23 @@ class HubFramingAndFilesTest {
         val dir = tempDir()
         val target = "$dir/front.json"
         val decoy = "$dir/decoy.json"
-        val fixedTmp = "$target.tmp"
+        val firstTmp = "$target.${getpid()}.0.tmp"
         try {
-            writeRaw(decoy, "untouched", MODE_FILE_PRIVATE)
-            symlink(decoy, fixedTmp)
             val logs = ArrayList<String>()
+            writeRaw(decoy, "untouched", MODE_FILE_PRIVATE)
+            symlink(decoy, firstTmp)
+            assertEquals(StateWriteOutcome.FAILED, HubStateWriter(logs::add) { true }.write(target, """{"v":0}"""))
+            assertEquals(HubFileReadResult.Content("untouched"), HubSafeFileReader().read(decoy))
+
+            unlink(firstTmp)
+            writeRaw(firstTmp, "taken", MODE_FILE_PRIVATE)
+            assertEquals(StateWriteOutcome.FAILED, HubStateWriter(logs::add) { true }.write(target, """{"v":0}"""))
+            assertEquals(HubFileReadResult.Content("taken"), HubSafeFileReader().read(firstTmp))
+            assertEquals(HubFileReadResult.Missing, HubSafeFileReader().read(target))
+            unlink(firstTmp)
 
             val committed = HubStateWriter(logs::add) { true }.write(target, """{"v":1}""")
             assertEquals(StateWriteOutcome.COMMITTED, committed)
-            assertEquals(HubFileReadResult.Content("untouched"), HubSafeFileReader().read(decoy))
 
             val ambiguous = HubStateWriter(logs::add) { false }.write(target, """{"v":2}""")
             assertEquals(StateWriteOutcome.AMBIGUOUS, ambiguous)
@@ -181,7 +190,6 @@ class HubFramingAndFilesTest {
             assertTrue(logs.any { it.contains("ambiguous") })
 
             unlink(target)
-            unlink(fixedTmp)
             unlink(decoy)
         } finally {
             rmdir(dir)

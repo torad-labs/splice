@@ -23,7 +23,7 @@ import java.time.Duration
 private const val SIGNIN_HTTP_TIMEOUT_S = 15L
 
 // why: the daemon's answers here are a few hundred bytes, and `logins` holds one of them for each open sign-in.
-private const val MAX_REPLY_BYTES = 262_144
+private const val SIGN_IN_REPLY_BYTES = 262_144
 
 /** The daemon's answer. [status] is 0 where there was none; then [sent] says whether it may have had the request. */
 internal data class CliHttpResponse(
@@ -70,9 +70,9 @@ internal class ClaudeCliSignInHttp : ClaudeCliSignInClient {
 
     private fun send(req: HttpRequest): CliHttpResponse = Cancellables.runCatchingBestEffort {
         val res = http.send(req, HttpResponse.BodyHandlers.ofInputStream())
-        val bytes = res.body().use { it.readNBytes(MAX_REPLY_BYTES + 1) }
-        if (bytes.size > MAX_REPLY_BYTES) {
-            CliHttpResponse(res.statusCode(), null, "the daemon's answer is larger than $MAX_REPLY_BYTES bytes")
+        val bytes = res.body().use { it.readNBytes(SIGN_IN_REPLY_BYTES + 1) }
+        if (bytes.size > SIGN_IN_REPLY_BYTES) {
+            CliHttpResponse(res.statusCode(), null, "the daemon's answer is larger than $SIGN_IN_REPLY_BYTES bytes")
         } else {
             CliHttpResponse(res.statusCode(), parsed(bytes.decodeToString()))
         }

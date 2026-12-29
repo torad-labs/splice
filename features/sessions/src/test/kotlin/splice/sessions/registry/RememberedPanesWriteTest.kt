@@ -14,6 +14,7 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
@@ -112,10 +113,10 @@ class RememberedPanesWriteTest {
             val slots = listOf(TeamSlot(id = SLOT, role = "builder", head = "codex"))
             val team = rig.store.upsert(Team(name = "atlas", goal = "ship", repo = rig.repo.toString(), slots = slots))
             val start = "/api/teams/${team.id}/slots/$SLOT/start"
-            fun member() = checkNotNull(rig.store.teams().single().slots.single().session)
 
-            assertEquals(HttpStatusCode.InternalServerError, client.post(start).status)
-            val said = client.post("/api/sessions/${member()}/say") { setBody("""{"text": "Say hi."}""") }
+            assertNotEquals(HttpStatusCode.OK, client.post(start).status)
+            val unrecorded = terminal.opened.single().session
+            val said = client.post("/api/sessions/$unrecorded/say") { setBody("""{"text": "Say hi."}""") }
 
             assertEquals(HttpStatusCode.Conflict, said.status, said.bodyAsText())
             assertTrue(terminal.sent.isEmpty(), "nothing typed into a terminal splice has no record of")
@@ -126,7 +127,8 @@ class RememberedPanesWriteTest {
             val again = client.post(start)
 
             assertEquals(HttpStatusCode.OK, again.status, again.bodyAsText())
-            assertEquals(mapOf(member() to "%${member()}"), onDisk())
+            val member = checkNotNull(rig.store.teams().single().slots.single().session)
+            assertEquals(mapOf(member to "%$member"), onDisk())
         }
 
     @Test

@@ -18,7 +18,6 @@ import splice.app.control.wake.SessionWakeTimers
 import splice.core.perf.OutcomeTag
 import splice.head.perf.PerfStats
 import splice.head.scripted.ClientRequest
-import splice.head.scripted.ScriptedHeads
 import splice.head.scripted.VirtualTime
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
@@ -29,7 +28,6 @@ import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -49,14 +47,14 @@ internal class HeldResetRestartTest : HoldRouteFixtures() {
             val leader = launched(ClientRequest(text = "leader"))
             val follower = launched(ClientRequest(text = "follower"))
             val first = head.client.open(leader)
-            eventually { head.heldTurns().size == 1 }
+            awaitParkedFor(2.minutes)
             val second = head.client.open(follower)
             eventually { head.heldTurns().size == 2 }
-            awaitBothParkedFor(2.minutes)
+            // The follower's arrival makes the leader drop its wait and park again for the same probe.
+            eventually { time.parksFor(2.minutes) == 2 }
             time.advanceBy(2.minutes)
-            // The follower waits for 4:00 as soon as the leader claims the probe, before the leader has sent it.
             eventually { provider.requests.size == 3 }
-            awaitBothParkedFor(4.minutes)
+            awaitParkedFor(4.minutes)
             assertTrue("leader" in provider.requests.last().body)
 
             time.advanceBy(1.seconds)
@@ -87,9 +85,6 @@ internal class HeldResetRestartTest : HoldRouteFixtures() {
             assertEquals(4.minutes, provider.requests.last().at)
         }
     }
-
-    private suspend fun ScriptedHeads.awaitBothParkedFor(due: Duration) =
-        eventually { time.parkedDues().count { it == due } == 2 }
 
     @Test
     fun `a head restart retains retry timing on disk and a served retry clears it`(@TempDir tmp: Path) = runTest {

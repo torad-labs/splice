@@ -267,6 +267,36 @@ internal class ProjectInboxHttpTest : DesktopSteerHttpFixture() {
         }
 
     @Test
+    fun `a changed CLI or archived or removed chat explains why queued words cannot leave`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val file = chat()
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val phone = Bridge(client, daemon)
+                val item = message("stale")
+                assertEquals("queued", phone.send(item).value())
+                val next = UUID.randomUUID().toString()
+                Files.writeString(file, Files.readString(file).replace(session, next))
+                assertEquals("session_changed", phone.status(item.id).value("reason"))
+                assertEquals(HttpStatusCode.NoContent, phone.poll(next).status)
+                assertEquals(HttpStatusCode.NoContent, phone.poll().status)
+                chat(archived = true)
+                assertEquals("archived", phone.status(item.id).value("reason"))
+                chat()
+                Files.writeString(
+                    file.resolveSibling("spaces.json"),
+                    """{"spaces":[{"id":"$SPACE","isArchived":true}]}""",
+                )
+                assertEquals("archived", phone.status(item.id).value("reason"))
+                Files.move(file, file.resolveSibling("removed"))
+                assertEquals("gone", phone.status(item.id).value("reason"))
+                assertEquals("queued", phone.status(item.id).value())
+                assertEquals("cancelled", phone.send(message(item.id, "cancel")).value())
+            }
+        }
+
+    @Test
     fun `a shared hook key and claimed CLI cannot collect a Project without its registered process`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {

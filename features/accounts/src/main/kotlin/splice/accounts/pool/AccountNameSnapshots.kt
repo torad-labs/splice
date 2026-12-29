@@ -73,10 +73,7 @@ private class NameProjection {
         val label = JsonScalars.str(row, "display_name")
         val heads = row["heads"] as? JsonArray
         if (label == null || heads == null) return false
-        val valid = listOf(
-            heads.size <= MAX_ACCOUNT_NAME_HEADS,
-            label.length <= MAX_TEXT,
-        ).all { it }
+        val valid = heads.size <= MAX_ACCOUNT_NAME_HEADS && label.length <= MAX_TEXT
         return valid && heads.all { headValue ->
             val head = JsonScalars.str(headValue)
             head != null && head.length <= MAX_TEXT && aliases(row, head, label)

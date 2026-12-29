@@ -42,7 +42,7 @@ class TeamWiringTest {
             sessions.resolve("$pid.json"),
             """{"pid":$pid,"sessionId":"$SESSION","messagingSocketPath":"/run/lead.sock"}""",
         )
-        val address = ConsoleWiring.sessionAddress(paths)
+        val address = ConsoleSessionWiring.sessionAddress(paths)
         assertEquals("uds:/run/lead.sock", address(SESSION))
         assertNull(address("someone-else"))
     }

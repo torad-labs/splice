@@ -102,6 +102,7 @@ private class FakeUpstream(
         url: String,
         headers: Map<String, String>,
         body: String?,
+        awaited: JsonElement?,
     ): CompactHttpReply {
         val msg = body?.let { Json.parseToJsonElement(it).jsonObject }
         val rpc = JsonScalars.str(msg, "method")
@@ -320,13 +321,17 @@ class McpCompactHttpUpstreamTest {
         val unrelated = """{"jsonrpc":"2.0","id":99,"error":{"code":-32001,"message":"Session expired"}}"""
         val ownResult = """{"jsonrpc":"2.0","id":1,"result":{"content":[]}}"""
         val ownToolError = """{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Tool exploded"}}"""
-        for (answer in listOf(sse(ownResult, unrelated), json(HttpStatus.OK, ownToolError))) {
+        for ((answer, own) in listOf(
+            sse(unrelated, ownResult) to ownResult,
+            json(HttpStatus.OK, ownToolError) to ownToolError,
+        )) {
             val upstream = FakeUpstream(rejection = { answer }, rejectLive = true)
             val compact = compactHost(upstream)
 
             val reply = call(compact, open(compact), 1)
 
             assertEquals(HttpStatus.OK, reply.status)
+            assertEquals(Json.parseToJsonElement(own), Json.parseToJsonElement(reply.body.orEmpty()))
             assertEquals(1, upstream.count("initialize"), "${reply.body}")
             assertEquals(1, upstream.count("tools/call"), "${reply.body}")
         }

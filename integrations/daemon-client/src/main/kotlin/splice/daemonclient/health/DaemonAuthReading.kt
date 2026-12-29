@@ -11,7 +11,8 @@ import splice.core.auth.CredentialVerdictRead
 import splice.core.util.JsonScalars
 import splice.daemonclient.HeadAuthSeen
 
-/** Missing verdicts predate the feature; malformed sent verdicts remain unverified. */
+/** Only a daemon that sent no verdict predates verdicts. One that is sent but unreadable (a newer word, a dated state
+ *  with no date) is not "nothing to verify" (V4-293). */
 internal object DaemonAuthReading {
     fun read(head: JsonObject): HeadAuthSeen {
         val sent = head["verdict"]?.takeUnless { it is JsonNull }

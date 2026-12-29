@@ -12,6 +12,7 @@ import splice.codemode.bridge.CodeModeRuntimes
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.diagnostics.CodeModeGatewayBridgeSink
 import splice.codemode.bridge.diagnostics.CodeModeGatewayProbeSupport
+import splice.codemode.probes.CodeModeGatewayCalls
 import splice.codemode.probes.CodeModeInterruptControl
 import splice.core.turn.RoundHandoffs
 import splice.core.turn.TurnOutcome
@@ -44,8 +45,8 @@ internal class CodeModeGatewayScenarioProbe(
 
     private suspend fun scenario(bytes: ByteArray, specification: JsonObject, directory: Path): JsonObject {
         val plan = CodeModeGatewayScenarioPlan(specification, fixture.json)
-        val manager = manager(specification)
         val requests = CodeModeGatewayScenarioAdapter(fixture, specification, directory)
+        val manager = manager(specification)
         val trace = Trace()
         try {
             while (!plan.finished) {
@@ -67,11 +68,7 @@ internal class CodeModeGatewayScenarioProbe(
                         ),
                     )
                 }
-                trace.outcomes += when (result) {
-                    is RoundResult.Outcome -> (result.outcome as? TurnOutcome.Failure)?.evidence?.message
-                        ?: result.outcome::class.simpleName.orEmpty()
-                    is RoundResult.Ended -> "Ended"
-                }
+                trace.outcomes += CodeModeGatewayCalls.outcome(result)
                 trace.clientText += sink.text.toString()
                 plan.accept(sink)
             }

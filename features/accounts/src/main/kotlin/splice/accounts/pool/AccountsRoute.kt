@@ -150,12 +150,12 @@ public class AccountsRoute(
                     plan = quota?.plan,
                     // The length the provider reported rides the head's QuotaView (null when it gave none), so a long
                     // window is 30 days where the provider says 30 days, never a week by default.
-                    fiveHour = QuotaWindowView(
+                    fiveHour = HeadAccountWindow(
                         quota?.fiveHour?.usedPct?.toDouble(),
                         quota?.fiveHour?.resetsAt,
                         quota?.fiveHour?.windowSeconds,
                     ),
-                    sevenDay = QuotaWindowView(
+                    sevenDay = HeadAccountWindow(
                         quota?.sevenDay?.usedPct?.toDouble(),
                         quota?.sevenDay?.resetsAt,
                         quota?.sevenDay?.windowSeconds,
@@ -209,16 +209,8 @@ public class AccountsRoute(
         primary = account.primary,
         quota = JoinedQuota(
             plan = account.plan,
-            fiveHour = QuotaWindowView(
-                account.quota.fiveHour.usedPercent,
-                account.quota.fiveHour.resetEpochSeconds,
-                account.quota.fiveHour.windowSeconds,
-            ),
-            sevenDay = QuotaWindowView(
-                account.quota.sevenDay.usedPercent,
-                account.quota.sevenDay.resetEpochSeconds,
-                account.quota.sevenDay.windowSeconds,
-            ),
+            fiveHour = account.quota.fiveHour,
+            sevenDay = account.quota.sevenDay,
             observedAtEpochSeconds = account.quota.observedAtEpochSeconds,
             sevenDayModels = account.quota.sevenDayModels,
             noUsageAt = account.quota.noUsageAtEpochSeconds,
@@ -265,10 +257,8 @@ public class AccountsRoute(
     ) {
         extras.write(into, row, providers)
         val first = first(row)
-        // a login with a ref can always be named: the name lives in splice's own state, never in its credential file
-        val target = management.edit(row, first)
-        val edit = if (row.authExclusion.ref != null) target.copy(canRename = true) else target
-        management.write(into, name(row, first, naming), row.authExclusion.ref != null, edit)
+        val verified = row.authExclusion.ref != null
+        management.write(into, name(row, first, naming), verified, management.edit(row, first))
         into.put("email", naming.email(row.authExclusion.email))
         writeQuota(into, row, nowSeconds)
         // A credential two heads share is read once per head: the newest failure is the one the page names. A head's

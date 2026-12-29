@@ -7,7 +7,14 @@ import java.time.Clock
 
 // why: task IDs are `task_` followed by 8 lowercase hex digits (4 random bytes).
 private const val TASK_ID_BYTES = 4
+
+// why: a claim's id only has to differ from the claims the same task had before it.
+private const val CLAIM_ID_BYTES = 8
 private const val INDEX_KEY = "_index"
+
+// why: the store turns every character but letters, digits, `-` and `_` into `_`, so each of these ids would share
+// the index's file.
+private val INDEX_NAMESAKE = Regex("[^A-Za-z0-9-]index")
 
 internal class CcdSessionStore(
     private val codec: CcdSessionCodec,
@@ -35,8 +42,8 @@ internal class CcdSessionStore(
         bucket.active.add(task)
         index.taskToSession[task.taskId] = sessionId
         save(store, sessionId, bucket, index)
-        val position = bucket.active.count { it.state == TaskState.PENDING }
-        SpawnResult(task, position, evicted, bucket.active.toList())
+        val pending = bucket.active.filter { it.state == TaskState.PENDING }
+        SpawnResult(task, pending.size, evicted, pending)
     }
 
     fun dismiss(store: ModeStore, sessionId: String, taskId: String): DismissOutcome = synchronized(lock) {
@@ -86,7 +93,8 @@ internal class CcdSessionStore(
         if (activeIdx >= 0) {
             val task = bucket.active[activeIdx]
             if (task.state == TaskState.IN_FLIGHT) return ClaimOutcome.InFlight
-            val claimed = task.copy(state = TaskState.IN_FLIGHT, claim = TaskClaim(surface, clock.instant()))
+            val claim = TaskClaim(surface, clock.instant(), randomHex(CLAIM_ID_BYTES))
+            val claimed = task.copy(state = TaskState.IN_FLIGHT, claim = claim)
             bucket.active[activeIdx] = claimed
             save(store, sessionId, bucket, index)
             return ClaimOutcome.Claimed(claimed)
@@ -94,16 +102,20 @@ internal class CcdSessionStore(
         if (bucket.resolved.any { it.taskId == taskId }) ClaimOutcome.NotPending else ClaimOutcome.NotFound
     }
 
-    fun resolve(store: ModeStore, taskId: String, outcome: String, startedSessionId: String?): ResolveOutcome =
+    fun resolve(store: ModeStore, taskId: String, asked: TaskResolution): ResolveOutcome =
         synchronized(lock) {
             val index = codec.decodeIndex(store.read(INDEX_KEY))
             val sessionId = index.taskToSession[taskId] ?: return ResolveOutcome.NotFound
             // A late confirmation of actual delivery wins over a pending dismissal.
-            val bucket = codec.decodeBucket(store.read(sessionId))
+            val bucket = codec.decodeBucket(store.read(bucketKey(sessionId)))
             val activeIdx = bucket.active.indexOfFirst { it.taskId == taskId }
             if (activeIdx < 0) return ResolveOutcome.NotFound
-            val updated = queue.resolveActive(bucket, activeIdx, outcome, startedSessionId)
-                ?: return ResolveOutcome.BadRequest("unknown outcome '$outcome'")
+            // A release gives back one claim. The task may be held under a newer one by now, which stays.
+            val held = bucket.active[activeIdx].claim
+            val namesAnotherClaim = held != null && held.id != asked.claimId
+            if (asked.outcome == "released" && namesAnotherClaim) return ResolveOutcome.ClaimNotHeld
+            val updated = queue.resolveActive(bucket, activeIdx, asked.outcome, asked.startedSessionId)
+                ?: return ResolveOutcome.BadRequest("unknown outcome '${asked.outcome}'")
             save(store, sessionId, bucket, index)
             ResolveOutcome.Resolved(updated)
         }
@@ -113,7 +125,7 @@ internal class CcdSessionStore(
 
     /** What [sessionId] holds now, with every claim whose lease has run out back in the queue. */
     private fun load(store: ModeStore, sessionId: String): SessionBucket =
-        codec.decodeBucket(store.read(sessionId)).also { queue.releaseLapsed(it, clock.instant()) }
+        codec.decodeBucket(store.read(bucketKey(sessionId))).also { queue.releaseLapsed(it, clock.instant()) }
 
     /** Keeps [bucket] as [sessionId]'s, the newest session in [index]; the index then names only the tasks the bucket
      *  still holds, and the oldest sessions past [MAX_KEPT_SESSIONS] are forgotten, their files emptied. */
@@ -126,18 +138,24 @@ internal class CcdSessionStore(
         forgotten.forEach { gone ->
             index.sessions.remove(gone)
             index.taskToSession.values.removeIf { it == gone }
-            store.write(gone, codec.encodeBucket(SessionBucket()))
+            store.write(bucketKey(gone), codec.encodeBucket(SessionBucket()))
         }
-        store.write(sessionId, codec.encodeBucket(bucket))
+        store.write(bucketKey(sessionId), codec.encodeBucket(bucket))
         store.write(INDEX_KEY, codec.encodeIndex(index))
     }
 
+    /** Where [sessionId]'s bucket is kept. A session named like the index lost its bucket to it before this, so there
+     *  is no earlier one to move. */
+    private fun bucketKey(sessionId: String): String =
+        if (INDEX_NAMESAKE.matches(sessionId)) "session-$sessionId" else sessionId
+
     private fun newTaskId(index: GlobalIndex): String {
-        val bytes = ByteArray(TASK_ID_BYTES)
         while (true) {
-            random.nextBytes(bytes)
-            val id = "task_" + bytes.joinToString("") { "%02x".format(it) }
+            val id = "task_" + randomHex(TASK_ID_BYTES)
             if (id !in index.taskToSession) return id
         }
     }
+
+    private fun randomHex(bytes: Int): String =
+        ByteArray(bytes).also(random::nextBytes).joinToString("") { "%02x".format(it) }
 }

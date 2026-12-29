@@ -44,7 +44,7 @@ internal class PerfCheckpointPages(
     private fun captureMinute(minute: Long, until: Long): PerfAggregateSnapshot? {
         val generation = cells.dirtyPages.generation(minute) ?: return null
         val pageUntil = minOf(minute + PerfObservationLimits.AGGREGATE_MINUTE_MS, until)
-        val copy = cells.copyMinute(minute)
+        val copy = cells.copy(minute)
         if (pageUntil > minute) gauges.previewMinute(copy, minute, pageUntil)
         val points = copy.points(pageUntil)
         if (points.isEmpty()) {

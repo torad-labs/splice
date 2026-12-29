@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { closeSync, constants, openSync, readFileSync, rmSync } from "node:fs";
 import { cp, mkdtemp, mkdir, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -174,6 +175,20 @@ test("the request tag mod serves only the private event and writes only to a loc
   await child.event("request.tagged", sample);
   await child.frame("handled");
   expect(await Bun.file(pipe).text()).toBe("not a pipe");
+
+  // A live reader of the owner's own pipe gets one line: the event's declared fields and nothing the host adds later.
+  rmSync(pipe);
+  expect(Bun.spawnSync(["mkfifo", "-m", "600", pipe]).exitCode).toBe(0);
+  const reader = openSync(pipe, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    await child.event("request.tagged", { ...sample, cwd: "/private" });
+    await child.frame("handled");
+    const line = readFileSync(reader, "utf8");
+    expect(line.endsWith("\n")).toBe(true);
+    expect(JSON.parse(line)).toEqual({ source: "splice", ...sample });
+  } finally {
+    closeSync(reader);
+  }
   await child.stop();
   expect(await child.exited()).toBe(0);
 });
@@ -230,7 +245,8 @@ test("oversized and malformed JSON lines are dropped without losing the next eve
   const { root, data } = await fixture("hangs");
   const child = new RunningMod(root, data);
   await child.frame("ready");
-  await child.raw("x".repeat(256 * 1024 + 1));
+  // Whole and well formed, so only its size can drop it.
+  await child.event("turn.complete", { padding: "x".repeat(256 * 1024) });
   await child.raw("{");
   expect((await child.frame("dropped")).count).toBe(1);
   expect((await child.frame("dropped")).count).toBe(1);
@@ -254,6 +270,57 @@ test("a mod receives session-only rows through its handle, without blocking inpu
   const rows: readonly HostSessionRow[] = [{ id: "session", title: "One session", kind: "session", status: "waiting" }];
   await child.send({ type: "reply", id: call.id, rows });
   await child.line(JSON.stringify(rows));
+  await child.stop();
+  expect(await child.exited()).toBe(0);
+});
+
+test("an event a handler froze itself and passed on reaches the next handler frozen all the way down", async () => {
+  const { root, data } = await fixture("recorder", { tools: ["probe"] });
+  await Bun.write(join(root, "tools/probe.json"), '{"type":"object"}');
+  await Bun.write(join(root, "tools/probe.md"), "Probe.");
+  await Bun.write(join(root, "hooks/register.ts"), `
+    export function register(on) {
+      on("tool.call", { server: "recorder" }, async ($, e, next) =>
+        next({ ...e, arguments: Object.freeze({ child: { x: 1 } }) }));
+      on("tool.call", { server: "recorder" }, async ($, e) => {
+        let wrote = true;
+        try { e.arguments.child.x = 2; } catch { wrote = false; }
+        return { content: [{ type: "text", text: "wrote " + wrote + ", x " + e.arguments.child.x }] };
+      });
+    }
+  `);
+  const child = new RunningMod(root, data);
+  await child.frame("ready");
+  await child.request(1, "tool.call", { caller: "app", server: "recorder", tool: "probe", arguments: {} });
+  expect((await child.result(1)).value).toEqual({ content: [{ type: "text", text: "wrote false, x 1" }] });
+  await child.stop();
+  expect(await child.exited()).toBe(0);
+});
+
+test("the example mod keeps a review open until a request for changes says what should change", async () => {
+  const data = await mkdtemp(join(tmpdir(), "splice-reviews-test-"));
+  projects.add(data);
+  const child = new RunningMod(join(import.meta.dir, "../../example"), data, "reviews");
+  await child.frame("ready");
+  await child.event("session.start", { session: "one", cwd: "/work", labels: { review: "Rename the flag" }, seenBefore: false });
+  await child.frame("handled");
+  const resolve = (id: number, reason?: string) => child.request(id, "tool.call", {
+    caller: "app", server: "reviews", tool: "resolve", arguments: { review: "one", verdict: "changes", reason },
+  });
+  const listed = async (id: number) => {
+    await child.request(id, "command.run", { command: "reviews", args: "" });
+    return (await child.result(id)).value;
+  };
+  await resolve(1);
+  expect((await child.result(1)).error).toBe("Say what should change; the review stays open.");
+  await resolve(2, "  ");
+  expect((await child.result(2)).error).toBe("Say what should change; the review stays open.");
+  expect(await listed(3)).toEqual({ text: "1 open review\nRename the flag" });
+  await resolve(4, "Keep the old name working");
+  expect((await child.result(4)).value).toEqual({
+    content: [{ type: "text", text: "Review one closed as changes: Keep the old name working." }],
+  });
+  expect(await listed(5)).toEqual({ text: "0 open reviews" });
   await child.stop();
   expect(await child.exited()).toBe(0);
 });

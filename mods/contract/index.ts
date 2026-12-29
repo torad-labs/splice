@@ -689,10 +689,16 @@ type SingleEvent<E extends EventName, Whole = E> = E extends EventName
   ? [Whole] extends [E] ? E : never
   : never;
 
+/** Without a filter, a "serve" handler of tool.call names no tool to answer, so it only observes. */
+type Unfiltered<S extends HookSurface> = S extends "serve" ? "observe" : S;
+
 /** Register one event at a time: narrow a dynamic name before calling. The event determines the
  *  filter, the payload and the result of both the handler and its error handler. */
 export interface On<S extends HookSurface = "observe"> {
-  <E extends EventName>(event: E & NoInfer<SingleEvent<E>>, handler: Handler<NoInfer<E>, S>): Registration<E, S>;
+  <E extends EventName>(
+    event: E & NoInfer<SingleEvent<E>>,
+    handler: Handler<NoInfer<E>, Unfiltered<S>>,
+  ): Registration<E, Unfiltered<S>>;
   <E extends EventName>(
     event: E & NoInfer<SingleEvent<E>>,
     filter: Filter<NoInfer<E>>,

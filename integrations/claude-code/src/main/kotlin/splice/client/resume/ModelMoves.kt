@@ -83,10 +83,9 @@ public class ModelMoves(private val dir: Path) {
             SecureFile.writeAtomic0600(dir.resolve("$session$TRIED_SUFFIX"), body)
         }
         val all = of(session)
-        val launched = all.lastOrNull()?.takeIf {
-            it.fromCommand == null && it.command == command && it.movedAt >= since
-        } ?: return
-        write(session, all - launched)
+        val launched = all.lastOrNull()?.let { it.fromCommand == null && it.command == command && it.movedAt >= since }
+        if (launched != true) return
+        write(session, all.dropLast(1))
     }
 
     /** When [sessionId]'s moves that did not come back were pressed, oldest first; none for a session never tried. */
@@ -122,10 +121,11 @@ public class ModelMoves(private val dir: Path) {
 
     /** The moves recorded for [sessionId], oldest first; none for a session that was never moved. */
     public fun of(sessionId: String): List<ModelMove> {
+        if (!sessionIdShape.matches(sessionId)) return emptyList()
         val file = dir.resolve("$sessionId.json")
-        // A session never moved has no file, and /api/sessions asks this twice for every row: one stat answers it, where a
-        // read that failed built a NoSuchFileException each time (Oct 13).
-        if (!sessionIdShape.matches(sessionId) || !Files.exists(file)) return emptyList()
+        // A session never moved has no file, and /api/sessions asks this twice for every row: one stat answers it,
+        // where a read that failed built a NoSuchFileException each time (Oct 13).
+        if (!Files.exists(file)) return emptyList()
         val text = try {
             Files.readString(file)
         } catch (failure: NoSuchFileException) {
@@ -141,7 +141,7 @@ public class ModelMoves(private val dir: Path) {
         messageId = row[MOVED_MESSAGE]?.jsonPrimitive?.content,
         model = row.getValue(Keys.MODEL).jsonPrimitive.content,
         command = row[HEAD_COMMAND]?.jsonPrimitive?.content,
-        movedAt = row[MOVED_AT]?.jsonPrimitive?.longOrNull ?: row.getValue(MOVED_AT).jsonPrimitive.long,
+        movedAt = row.getValue(MOVED_AT).jsonPrimitive.long,
         fromCommand = row[FROM_COMMAND]?.jsonPrimitive?.content,
         fromModel = row[FROM_MODEL]?.jsonPrimitive?.content,
         thinkingDropped = row[THINKING_DROPPED]?.jsonPrimitive?.booleanOrNull == true,

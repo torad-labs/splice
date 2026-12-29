@@ -64,14 +64,7 @@ class AccountsRouteTest {
 
     @Test
     fun `a credential two heads share is pinned only on the head that pins it`() = runBlocking {
-        val account = HeadAccountView(
-            "backup",
-            false,
-            true,
-            true,
-            "plus",
-            HeadAccountQuota(HeadAccountWindow(10.0, 100L, 18_000L), HeadAccountWindow(5.0, 200L, 604_800L), 1L),
-        )
+        val account = HeadAccountView("backup", false, true, true, "plus")
         val pinned = HeadAccountPoolView(
             selectedLabel = "backup",
             accounts = listOf(account),

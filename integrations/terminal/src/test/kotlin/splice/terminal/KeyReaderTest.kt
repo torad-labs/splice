@@ -3,10 +3,12 @@
 package splice.terminal
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTimeout
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
 import java.time.Duration
 
 class KeyReaderTest {
@@ -32,27 +34,30 @@ class KeyReaderTest {
 
     @Test
     fun `a CSI sequence split across two reads still yields Up`() {
-        val src = CountingStream(ByteArrayInputStream(byteArrayOf(27, 91, 65)))
-        assertEquals(Key.Up, KeyReader(src).read())
-        assertEquals(3, src.reads, "the three CSI bytes must not be consumed as one read")
+        assertEquals(Key.Up, KeyReader(LateStream(byteArrayOf(27, 91, 65))).read())
     }
 
     @Test
     fun `a lone ESC yields Escape and does not block forever`() {
-        assertTimeout(Duration.ofSeconds(30)) {
-            assertEquals(Key.Escape, readBytes(27))
+        // The keyboard stays open and says nothing more, as it does when a person presses Escape alone.
+        PipedOutputStream().use { keyboard ->
+            val open = PipedInputStream(keyboard)
+            keyboard.write(27)
+            assertTimeoutPreemptively(Duration.ofSeconds(30)) { assertEquals(Key.Escape, KeyReader(open).read()) }
         }
     }
 
     private fun readBytes(vararg bytes: Byte): Key =
         KeyReader(ByteArrayInputStream(bytes)).read()
 
-    private class CountingStream(private val inner: InputStream) : InputStream() {
-        var reads = 0
+    /** Each byte after the first is not there yet the first time it is looked for. */
+    private class LateStream(bytes: ByteArray) : InputStream() {
+        private val inner = ByteArrayInputStream(bytes)
+        private var looked = false
         override fun read(): Int {
-            reads += 1
+            looked = false
             return inner.read()
         }
-        override fun available(): Int = inner.available()
+        override fun available(): Int = if (looked) inner.available() else 0.also { looked = true }
     }
 }

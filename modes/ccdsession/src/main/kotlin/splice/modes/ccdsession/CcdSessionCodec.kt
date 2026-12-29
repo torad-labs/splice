@@ -24,6 +24,7 @@ private const val F_STARTED_SESSION_ID = "started_session_id"
 private const val F_CLAIMED_BY = "claimed_by"
 private const val F_DISMISS_ON_RELEASE = "dismiss_on_release"
 private const val F_CLAIMED_AT = "claimed_at"
+private const val F_CLAIM_ID = "claim_id"
 private const val F_SUMMARY = "summary"
 
 internal class CcdSessionCodec {
@@ -40,6 +41,12 @@ internal class CcdSessionCodec {
         if (task.claim?.dismissOnRelease == true) put(F_DISMISS_ON_RELEASE, true)
         put(F_CREATED_AT, task.createdAt)
         put(F_STARTED_SESSION_ID, task.startedSessionId?.let(::JsonPrimitive) ?: JsonNull)
+    }
+
+    /** What a claim answers: the task, and the claim its holder names when it gives the task back. */
+    fun claimedJson(task: SuggestedTask): JsonObject = buildJsonObject {
+        put("task", taskJson(task))
+        task.claim?.let { put(F_CLAIM_ID, it.id) }
     }
 
     fun chapterJson(chapter: ChapterMark): JsonObject = buildJsonObject {
@@ -99,6 +106,7 @@ internal class CcdSessionCodec {
         task.claim?.let {
             put(F_CLAIMED_BY, it.surface)
             put(F_CLAIMED_AT, it.at.toString())
+            put(F_CLAIM_ID, it.id)
             if (it.dismissOnRelease) put(F_DISMISS_ON_RELEASE, true)
         }
     }
@@ -130,6 +138,7 @@ internal class CcdSessionCodec {
         TaskClaim(
             surface,
             JsonScalars.str(obj, F_CLAIMED_AT)?.let(Instant::parse) ?: Instant.EPOCH,
+            id = JsonScalars.str(obj, F_CLAIM_ID).orEmpty(),
             dismissOnRelease = obj[F_DISMISS_ON_RELEASE] == JsonPrimitive(true),
         )
     }

@@ -607,13 +607,13 @@
   animation: rv-pulse 1.6s ease-in-out infinite;
 }
 .rv .rv-turn-tail:not(:empty) { margin-top: 0.5rem; }
-.rv .rv-subagent, .rv details.rv-turn.rv-compaction {
+.rv .rv-subagent, .rv .rv-suggestion, .rv details.rv-turn.rv-compaction {
   border: 1px dashed var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
   border-radius: 10px;
 }
 .rv details.rv-turn.rv-compaction { margin: 0.75rem 0 0; }
 .rv details.rv-turn.rv-compaction > summary::after { display: none; }
-.rv .rv-subagent > summary, .rv details.rv-turn.rv-compaction > summary {
+.rv .rv-subagent > summary, .rv .rv-suggestion > summary, .rv details.rv-turn.rv-compaction > summary {
   padding: 0.35rem 0.7rem;
   font-size: 0.85em;
   color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));

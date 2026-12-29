@@ -20,7 +20,6 @@ import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.sse.WireSink
 import java.nio.file.Files
-import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 
 // why: 48 pairs expose repeated prefixes while the whole old journal remains below its 8 MiB compaction floor.
@@ -31,7 +30,7 @@ abstract class CodeModeTailJournalSupport : CodeModeSealedItemSupport() {
         val tailSent = CompletableDeferred<Unit>()
         val terminalRelease = CompletableDeferred<Unit>()
         val continuation = CompletableDeferred<String>()
-        val journal = TailJournalBytes(stateFiles.dir)
+        val journal = TailJournalBytes(stateFiles)
         val completed = outer(source = script).let {
             it.copy(raw = JsonObject(it.raw + ("status" to JsonPrimitive("completed"))))
         }
@@ -160,7 +159,7 @@ abstract class CodeModeTailJournalSupport : CodeModeSealedItemSupport() {
 }
 
 /** Filesystem bytes, including checkpoint replacements, rather than a count of persistence methods or writes. */
-class TailJournalBytes(private val directory: Path) {
+class TailJournalBytes(private val state: CodeModeStateFiles) {
     private var identity: Any? = null
     private var size = 0L
     var persisted = 0L
@@ -168,8 +167,9 @@ class TailJournalBytes(private val directory: Path) {
 
     fun observe() {
         synchronized(this) {
-            if (!Files.exists(directory)) return
-            val file = Files.list(directory).use { it.toList().singleOrNull() } ?: return
+            val journals = state.files()
+            if (journals.isEmpty() && identity == null) return
+            val file = journals.single()
             val attributes = Files.readAttributes(file, BasicFileAttributes::class.java)
             val next = attributes.size()
             persisted += if (identity == attributes.fileKey() && next >= size) next - size else next

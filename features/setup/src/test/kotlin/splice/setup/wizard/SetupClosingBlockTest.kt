@@ -9,14 +9,13 @@ import splice.core.terminal.ColorDepth
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.gateway.GatewayReadiness
+import splice.lifecycle.CapturedStdout
 import splice.setup.TestHost
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 
 class SetupClosingBlockTest {
     @Test
     fun `every command in the closing block lines up its description`() {
-        val log = captureStdout {
+        val log = CapturedStdout.of {
             SetupSignIn(
                 HeadSignIn { true },
                 EnvReader { null },
@@ -37,17 +36,5 @@ class SetupClosingBlockTest {
             line.indexOf(purpose)
         }
         assertEquals(1, columns.toSet().size, "the descriptions start in one column: $log")
-    }
-
-    private fun captureStdout(block: () -> Unit): String {
-        val buf = ByteArrayOutputStream()
-        val prev = System.out
-        System.setOut(PrintStream(buf, true))
-        return try {
-            block()
-            buf.toString()
-        } finally {
-            System.setOut(prev)
-        }
     }
 }

@@ -1,6 +1,5 @@
 // Discovery, charset, ServiceLoader and JUnit test declaration checks.
 import {
-  MODIFIERS,
   SKIPS_METHOD,
   TEST_ANNOTATIONS,
   isBackticked,
@@ -8,10 +7,9 @@ import {
   type TsNode,
 } from "./core.ts";
 import {
-  annotationInfo,
   childrenOf,
+  declarationModifiers,
   directChild,
-  isAnnotationNode,
   isComment,
   javaCallInfo,
   kotlinCallSuffix,
@@ -20,7 +18,6 @@ import {
   namedOf,
   navigationPath,
   peekToken,
-  type AnnInfo,
 } from "./ast.ts";
 
 // ─── Discovery and class tests ────────────────────────────────────────────────────────────────────
@@ -163,35 +160,11 @@ export function classBodyMembers(body: TsNode): TsNode[] {
 export function declaresTest(body: TsNode, unitCalls: ReadonlySet<string>): boolean {
   for (const member of classBodyMembers(body)) {
     if (member.type !== "function_declaration") continue;
-    const modifiers = directChild(member, "modifiers");
-    if (!modifiers) continue;
-    const items: ({ kind: "ann"; info: AnnInfo } | { kind: "mod"; word: string })[] = [];
-    for (const child of childrenOf(modifiers)) {
-      if (isAnnotationNode(child)) {
-        items.push({ kind: "ann", info: annotationInfo(child, false) });
-      } else {
-        const word = child.text.trim();
-        if (MODIFIERS.has(word)) items.push({ kind: "mod", word });
-        else if (child.isNamed) {
-          for (const w of word.match(/[\p{L}_][\p{L}\p{N}_]*/gu) ?? []) if (MODIFIERS.has(w)) items.push({ kind: "mod", word: w });
-        }
-      }
-    }
-    for (let i = 0; i < items.length; i++) {
-      const first = items[i];
-      if (!first || first.kind !== "ann" || !TEST_ANNOTATIONS.has(first.info.name)) continue;
-      const names = [first.info.name];
-      const mods = new Set<string>();
-      for (let j = i + 1; j < items.length; j++) {
-        const item = items[j];
-        if (!item) continue;
-        if (item.kind === "ann") names.push(item.info.name);
-        else mods.add(item.word);
-      }
-      if (mods.has("private") || mods.has("abstract")) continue;
-      if (names.some((name) => SKIPS_METHOD.test(name))) continue;
-      if (returnsNothing(member, unitCalls)) return true;
-    }
+    const { mods, anns } = declarationModifiers(member, false);
+    if (!anns.some(({ name }) => TEST_ANNOTATIONS.has(name))) continue;
+    if (mods.has("private") || mods.has("abstract")) continue;
+    if (anns.some(({ name }) => SKIPS_METHOD.test(name))) continue;
+    if (returnsNothing(member, unitCalls)) return true;
   }
   return false;
 }
@@ -202,10 +175,9 @@ export function classHasParams(node: TsNode): boolean {
   const text = constructor.text.trimStart();
   if (text.startsWith("@") || /^constructor\b/.test(text)) return true;
   if (!text.startsWith("(")) return false;
-  const open = text.indexOf("(");
   const close = text.lastIndexOf(")");
-  if (open < 0 || close < 0) return false;
-  const inner = text.slice(open + 1, close).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  if (close < 0) return false;
+  const inner = text.slice(1, close).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
   return inner.trim() !== "";
 }
 

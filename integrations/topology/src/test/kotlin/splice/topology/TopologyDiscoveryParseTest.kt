@@ -19,15 +19,7 @@ import java.nio.file.Path
 
 class TopologyDiscoveryParseTest {
 
-    private fun parsed(discovery: String) = TopologyLoader.parse(
-        """
-        [providers.openrouter]
-        dialect = "openai-chat"
-        base_url = "https://openrouter.ai/api/v1"
-        auth = { kind = "api-key", env = "OPENROUTER_API_KEY" }
-        $discovery
-        """.trimIndent(),
-    )
+    private fun parsed(discovery: String) = OpenRouterTopology.parsed(discovery)
 
     private fun provider(discovery: String) = parsed(discovery).providers.getValue("openrouter")
 

@@ -26,7 +26,7 @@ import java.net.http.HttpTimeoutException
 import java.nio.channels.ClosedChannelException
 
 // How long the port that takes the connection is waited for: loopback connects well within it.
-private const val SILENT_MS = 1_000L
+private const val SILENT_MS = 1_500L
 
 class ShareHttpTest {
     private val http = ShareHttp(Dispatchers.IO)
@@ -65,10 +65,12 @@ class ShareHttpTest {
 
     @Test
     fun `an ask that got no answer had gone out when the port took it, and had not when nothing listened`() {
-        val listening = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val listening = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val port = URI.create("http://127.0.0.1:${listening.localPort}/")
         val silent = listening.use { runBlocking { http.post(port, "{}", answerMs = SILENT_MS) } }
-        assertTrue(assertInstanceOf(ShareAnswer.Unreachable::class.java, silent).sent, "$silent")
+        val unanswered = assertInstanceOf(ShareAnswer.Unreachable::class.java, silent)
+        assertTrue(unanswered.sent, "$silent")
+        assertTrue("sent no answer within 1.5 s" in unanswered.why, "it says the wait this ask was given: $silent")
 
         val refused = runBlocking { http.post(port, "{}") }
         assertFalse(assertInstanceOf(ShareAnswer.Unreachable::class.java, refused).sent, "$refused")

@@ -80,20 +80,24 @@ internal class QuotaReadGap(private val cadence: QuotaCadence) {
 
     /** The shortest gap: the poll cadence, or the probe floor when the cadence is the longer of the two. Asked for
      *  rather than captured, so a cadence an operator changes governs the gap the next attempt sets. */
-    fun floorMs(): Long = minOf(cadence.intervalMs(), QUOTA_PROBE_FLOOR_MS)
+    fun floorMs(): Long = floorOf(cadence.intervalMs())
+
+    private fun floorOf(intervalMs: Long): Long = minOf(intervalMs, QUOTA_PROBE_FLOOR_MS)
 
     /** The gap after a read that ended in [failure], null when it answered, [quietForMs] after the read before it. */
     fun after(failure: Throwable?, quietForMs: Long?): Long {
-        val interval = maxOf(cadence.intervalMs(), floorMs())
+        // ONE reading for this attempt: a cadence that moves between two readings would put the floor above the cap.
+        val interval = cadence.intervalMs()
+        val floor = floorOf(interval)
         when {
-            failure == null -> if (quietForMs == null || quietForMs >= interval) paceMs = floorMs()
+            failure == null -> if (quietForMs == null || quietForMs >= interval) paceMs = floor
             (failure as? QuotaEndpointRefused)?.status == HttpStatus.TOO_MANY_REQUESTS -> paceMs *= 2
             // Any other refusal, and a login splice cannot read at all, is an answer that seconds do not change.
             failure is QuotaEndpointRefused || failure is QuotaUnreadable -> return interval
             // An endpoint that could not be reached is asked again by the cadence's own early retry.
-            else -> return floorMs()
+            else -> return floor
         }
-        paceMs = paceMs.coerceIn(floorMs(), interval)
+        paceMs = paceMs.coerceIn(floor, interval)
         return paceMs
     }
 }

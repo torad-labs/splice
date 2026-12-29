@@ -15,12 +15,6 @@
 //      (PassthroughUsage.)
 // L3 honesty is identical to the chat translator: a truncated/failed stream is a retryable Failure,
 // never a clean success; ClientAbandoned when the client vanished before any finish.
-//
-// HD-25 decomposition (2026-08-18): the frame-shape knowledge, block/signature invariant, honesty
-// state machine, prose buffers and usage accounting now live on collaborators (PassthroughEventRouter,
-// PassthroughBlockRegistry/PassthroughBlocks, PassthroughTerminalState, PassthroughProseChannels,
-// PassthroughUsage) in this same package. This file keeps exactly what the StreamTranslator contract
-// owns: collect the flow, run the NF-06 buffer check, close the sink, and map the terminal.
 package splice.dialect.anthropic
 
 import kotlinx.coroutines.flow.Flow
@@ -98,15 +92,17 @@ public class PassthroughStreamTranslator(
 
     private fun clientSawContent(): Boolean = channels.emittedText || channels.emittedThinking
 
-    /** What this round produced before it died, for [ReanchorPolicy]. Mirrors successOutcome's
-     *  reads so a continuation and a success see the SAME buffers. */
+    /** The round's text as it stands now, read the same way for a success and for a continuation. */
+    private fun roundText(): RoundText = RoundText(
+        thinkingText = channels.thinkingBuf.toString(),
+        bodyText = channels.textBuf.toString(),
+        emittedText = channels.emittedText,
+        emittedThinking = channels.emittedThinking,
+    )
+
+    /** What this round produced before it died, for [ReanchorPolicy]. */
     private fun partialRound(): TurnOutcome.PartialRound = TurnOutcome.PartialRound(
-        text = RoundText(
-            thinkingText = channels.thinkingBuf.toString(),
-            bodyText = channels.textBuf.toString(),
-            emittedText = channels.emittedText,
-            emittedThinking = channels.emittedThinking,
-        ),
+        text = roundText(),
         hasToolUse = blocks.hasToolUse,
         toolTearOpen = blocks.toolTearOpen,
         usage = usage.toUsage(),
@@ -116,12 +112,7 @@ public class PassthroughStreamTranslator(
         hasToolUse = blocks.hasToolUse,
         incomplete = terminal.incomplete,
         usage = usage.toUsage(),
-        text = RoundText(
-            thinkingText = channels.thinkingBuf.toString(),
-            bodyText = channels.textBuf.toString(),
-            emittedText = channels.emittedText,
-            emittedThinking = channels.emittedThinking,
-        ),
+        text = roundText(),
         // A message the model closed itself (message_stop after end_turn or stop_sequence) is its answer, empty or
         // not: graded empty_model, Claude Code's prompt-suggestion requests, whose prompt asks for silence, became
         // overloaded errors the client re-sent three times at ~300k cached tokens each (24 turns on Oct 12). A stream

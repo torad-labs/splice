@@ -28,23 +28,12 @@ internal class HolderHandshakeFlow(
     internal val notifications = HolderInitializedDelivery(context, persistence, outcomes)
     val recovery = HolderHandshakeRecovery(this)
 
-    fun retained(holder: Holder, generation: String?): Boolean = proof.retained(holder, generation)
-
-    fun observed(holder: Holder): Boolean = proof.observed(holder)
-
-    fun baseline(holder: Holder): Boolean = proof.baseline(holder)
-
     fun adopt(holder: Holder, generation: String) {
         if (holder.generation == null && proof.baseline(holder)) {
             holder.generation = generation
         } else if (holder.generation != generation) {
-            reset(holder, generation)
+            holder.resetGeneration(generation)
         }
-    }
-
-    fun reset(holder: Holder, generation: String) {
-        holder.resetGeneration(generation)
-        attempts.clear(holder)
     }
 }
 

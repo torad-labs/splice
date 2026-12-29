@@ -130,7 +130,7 @@ public class PerfTelemetry(
     private fun closeOwners(phase: PerfWorkPhase.Lease?, settle: PerfSettle) = cleanup.finish(
         { finalCheckpoints(phase, settle) },
         { collection.closePersistence(cleanup, settle) },
-        ::closeReaders,
+        { cleanup.run("profiles") { inspection.stopProfiles() } },
         ::closeAdapters,
         { cleanup.run("accumulator") { collection.close() } },
     )
@@ -141,8 +141,6 @@ public class PerfTelemetry(
         { if (phase == null) cleanup.failed("checkpoint_unsettled") },
         { cleanup.run("aggregate_checkpoint") { if (enabled) collection.checkpointFinal(phase, settle) } },
     )
-
-    private fun closeReaders() = cleanup.finish({ cleanup.run("profiles") { inspection.stopProfiles() } })
 
     private fun closeAdapters() = cleanup.finish(
         { cleanup.run("delivery_client") { alerting.close() } },

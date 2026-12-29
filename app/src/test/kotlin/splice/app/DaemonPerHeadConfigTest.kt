@@ -4,7 +4,6 @@ package splice.app
 
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.RefreshAttempt
@@ -74,14 +73,8 @@ class DaemonPerHeadConfigTest {
             assertEquals(1_200_000.milliseconds, slow.faultPlan.watchdog.totalCap)
             assertEquals(slow.faultPlan.watchdog.totalCap, fast.faultPlan.watchdog.totalCap)
 
-            // A missing head key still collapses admission capacity, which is independent of the shared timing.
-            assertNotEquals(
-                slow.cfg.maxInflight,
-                fast.cfg.maxInflight,
-                "per-head maxInflight collapsed to one shared value — getConfig(key) lost somewhere",
-            )
-
-            // maxInflight is the knob the Daemon comment quantifies; it feeds the admission gate.
+            // maxInflight is the knob the Daemon comment quantifies; it feeds the admission gate, whose capacity a
+            // lost head key would collapse to one shared value. It is independent of the shared timing.
             assertEquals(3, slow.cfg.maxInflight)
             assertEquals(40, fast.cfg.maxInflight)
 

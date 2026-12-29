@@ -119,7 +119,7 @@ public data class PeerParts(
         return DesktopPeerReceipt { status, detail ->
             // A frame alone cannot redirect receipts. A native sender may have an unlisted return helper;
             // rebind it only if the sender's own outbox links this ID to this Project.
-            val local = store.get(sender) != null && store.inboxRouting.runsHelper(sender)
+            val local = hasHelper(sender)
             val to = if (local && mail?.prior(sender, id)?.name == peer) {
                 receiptHelper(supervisor, sender)?.address
             } else {
@@ -133,11 +133,14 @@ public data class PeerParts(
         }
     }
 
+    /** Whether [name] is registered now as a peer a helper runs for; one registered anew may no longer be. */
+    private fun hasHelper(name: String): Boolean = store.get(name) != null && store.inboxRouting.runsHelper(name)
+
     private suspend fun receiptHelper(supervisor: PeerHelpers, name: String): PeerSender? {
         var running = supervisor.running(name)
         if (running == null) log("[desktop-peer] waiting for the receipt helper of ${LogSafe.str(name)}\n")
         val waiter = ProcessWaiter()
-        while (running == null && store.get(name) != null) {
+        while (running == null && hasHelper(name)) {
             waiter.wait(HELPER_WAIT_MS)
             running = supervisor.running(name)
         }
@@ -174,7 +177,8 @@ internal object PeerReplies {
      *  address to send to instead (for two plain sessions of one name on one machine, each one's session id there). */
     fun choices(to: String, found: List<RemotePeer>): PeerAnswer {
         val repeated = found.groupingBy { it.address }.eachCount()
-        val addresses = found.map { peer -> if ((repeated[peer.address] ?: 0) > 1) peer.idAddress else peer.address }
+        val addresses = found
+            .map { peer -> if ((repeated[peer.address] ?: 0) > 1) peer.idAddress(found) else peer.address }
             .distinct()
             .sorted()
         return PeerAnswer(

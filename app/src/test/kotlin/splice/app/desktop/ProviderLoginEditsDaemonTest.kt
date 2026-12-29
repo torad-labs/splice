@@ -39,11 +39,14 @@ import splice.auth.LoginSessions
 import splice.auth.SignInResult
 import splice.core.auth.RefreshAttempt
 import splice.core.testing.TestPorts
+import splice.core.usage.PlanLimit
 import splice.head.awaitListening
 import splice.storage.config.FileHeldKey
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
+import splice.upstream.retry.FileProviderHoldStore
+import splice.upstream.retry.ProviderHold
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -55,6 +58,9 @@ class ProviderLoginEditsDaemonTest {
     private val logged = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val controlPort = TestPorts.reserve()
     private val gamma = FormatProvider(Format.RESPONSES, "gamma-1", "gamma-ok")
+
+    /** Another provider's block in splice.toml, when a test serves two. */
+    private var neighbor = ""
 
     @TempDir
     lateinit var tmp: Path
@@ -99,6 +105,36 @@ class ProviderLoginEditsDaemonTest {
                 addFreshLogin()
             }
         }
+
+    @Test
+    fun `a hold an earlier splice named by a hyphen is kept for its login and never lent to another`() = runBlocking {
+        val file = tmp.resolve("neighbor-oauth.json").toString().replace("\\", "/")
+        neighbor = """
+            [providers.gamma-spare]
+            dialect = "openai-responses"
+            base_url = "${gamma.baseUrl}"
+            auth = { kind = "chatgpt-oauth", file = "$file" }
+            [[providers.gamma-spare.models]]
+            id = "gamma-2"
+            context_window = 200000
+        """.trimIndent()
+        val spent = ProviderHold(null, PlanLimit("five_hour", System.currentTimeMillis() / 1_000L + 7_200L))
+        val neighborHold = statePaths.stateDir.resolve("gamma-spare-provider-hold.json")
+        listOf(statePaths.stateDir.resolve("gamma-work-provider-hold.json"), neighborHold).forEach { file ->
+            FileProviderHoldStore(file) { logged.add(it) }.save(spent)
+        }
+
+        running(accounts = scriptedSignIn()) {
+            assertEquals(200, put("/api/auth/gamma/order", orderBody(listOf("work", "spare", "primary"))).first)
+            assertEquals(200, door(SELECTOR, session = "session-upgraded").first)
+            assertEquals(SPARE_TOKEN, lastToken(), "work is still held, and the other provider's hold is not spare's")
+
+            val removed = delete("/api/auth/gamma/accounts/spare")
+
+            assertEquals(200, removed.first, removed.second)
+            assertEquals(spent, FileProviderHoldStore(neighborHold) { logged.add(it) }.load())
+        }
+    }
 
     /** The provider refuses two logins, so a turn is held off both and is served on the third. */
     private suspend fun primeHeldLogins() {
@@ -360,7 +396,7 @@ class ProviderLoginEditsDaemonTest {
             [[providers.gamma.models]]
             id = "gamma-1"
             context_window = 200000
-        """.trimIndent()
+        """.trimIndent() + "\n" + neighbor
     }
 
     /** A ChatGPT sign-in; a [label]led one is filed in the pool, marked as the login it is (OAuthAccountFiles). */

@@ -18,13 +18,17 @@ import kotlin.math.roundToInt
 // why: a provider reports a window that is spent as 100.
 internal const val USED_UP_PERCENT = 100.0
 
-/** What is said of [head]'s one [login], which a person knows as [name], at [atSeconds]. */
+/** What is said of [head]'s one account at [atSeconds], read from its [login], which a person knows as [name] and
+ *  which is one of [among]. */
 internal class OneLoginNotice(
     private val head: String,
     private val login: HeadAccountView,
     private val name: String,
     private val atSeconds: Long,
+    among: Int = 1,
 ) {
+    private val lead = if (among == 1) "$head has one login" else "$head's logins are all of one account"
+
     /** The login's fullest window still running; null where its provider reports none. */
     private val fullest: LimitWindow? = login.quota.let { quota ->
         val weeks = quota.sevenDayModels.filter { it.runsAt(atSeconds) }
@@ -37,6 +41,9 @@ internal class OneLoginNotice(
         (refused + weeks + plan).filter { it.resetsAt == null || it.resetsAt > atSeconds }.maxByOrNull { it.percent }
     }
 
+    /** How much of that window is used. */
+    val percent: Double get() = fullest?.percent ?: 0.0
+
     /** That the login is out, or past [NEAR_MARK] of a limit; null below the mark and with no window. */
     fun notice(): LoginNotice? = fullest?.let { if (it.percent >= USED_UP_PERCENT) out(it) else near(it) }
 
@@ -45,7 +52,7 @@ internal class OneLoginNotice(
         return LoginNotice(
             head,
             "$head|login|$LOGIN_NOTICE_NONE",
-            "$head has one login, and $name has used up its ${window.words}, so sessions on $head are waiting.$back",
+            "$lead, and $name has used up its ${window.words}, so sessions on $head are waiting.$back",
         )
     }
 
@@ -56,7 +63,7 @@ internal class OneLoginNotice(
         return LoginNotice(
             head,
             "$head|login|${window.words}|$NEAR_MARK",
-            "$head has one login, and $name has used ${window.percent.roundToInt()}% of its ${window.words}$resets. " +
+            "$lead, and $name has used ${window.percent.roundToInt()}% of its ${window.words}$resets. " +
                 "When it runs out, sessions on $head wait.",
         )
     }

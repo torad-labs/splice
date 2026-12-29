@@ -73,7 +73,7 @@ class PlaygroundCompareRecordTest {
             assertEquals(OutcomeTag.OK.wire, row.outcome)
             assertEquals(7L, row.fields[PerfKeys.OUT_TOKENS])
             assertEquals(40L, row.fields[PerfKeys.CACHED_TOKENS])
-            assertNotNull(row.fields[PerfKeys.IN_TOKENS])
+            assertEquals(100L, row.fields[PerfKeys.IN_TOKENS])
             assertNull(row.facts.session)
             fixture.first.head.stop()
         }

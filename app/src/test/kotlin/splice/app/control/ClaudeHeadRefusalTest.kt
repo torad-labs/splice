@@ -78,8 +78,5 @@ class ClaudeHeadRefusalTest {
             "claude" in error.content && "not configured" in error.content,
             "the refusal must name the head and say what is wrong: ${error.content}",
         )
-        // The wizard prints this verbatim, so it has to read as a sentence to a person, not as a
-        // code plus a hint that the reason is elsewhere.
-        assertTrue(error.content.length > "unconfigured".length, error.content)
     }
 }

@@ -1,14 +1,18 @@
 // NEW: local review persistence, discovery, and HTTP boundary controls over synthetic files only.
-import { describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { discover, parseMutation, ReviewStore } from "./store.ts";
 import { startReview } from "./server.ts";
 import { fixture } from "./fixtures/fixture.ts";
+import type { Feedback, Screen } from "./types.ts";
+
+let f: ReturnType<typeof fixture>;
+beforeEach(() => { f = fixture(); });
+afterEach(() => f.remove());
 
 describe("screen review", () => {
   test("verdict and normalized note position survive a new store, with private file permissions", () => {
-    const f = fixture();
     const at = "2026-10-07T12:00:00-05:00";
     const store = new ReviewStore(f.feedbackFile, () => at);
     store.apply({ action: "verdict", screen: "01-overview", verdict: "approved" });
@@ -19,7 +23,6 @@ describe("screen review", () => {
     expect(statSync(f.feedbackFile).mode & 0o777).toBe(0o600);
   });
   test("editing a pin is idempotent and deletion survives reload", () => {
-    const f = fixture();
     const store = new ReviewStore(f.feedbackFile);
     const pin = { action: "pin" as const, screen: "01-overview", id: "synthetic-pin", x: .2, y: .8, width: 1440, text: "First" };
     store.apply(pin);
@@ -30,7 +33,6 @@ describe("screen review", () => {
     expect(new ReviewStore(f.feedbackFile).read().screens["01-overview"]!.pins).toEqual([]);
   });
   test("incomplete folders do not hide ready screens and become ready after their files land", () => {
-    const f = fixture();
     const added = join(f.screensRoot, "03-building");
     mkdirSync(added);
     expect(discover(f.screensRoot).map((screen) => screen.ready)).toEqual([true, true, false]);
@@ -51,23 +53,68 @@ describe("screen review", () => {
     expect(() => parseMutation({ screen: "01-overview", action: "verdict", verdict: "invented" })).toThrow();
   });
   test("corrupt feedback is never replaced by an empty document", () => {
-    const f = fixture();
     writeFileSync(f.feedbackFile, "{broken");
     expect(() => new ReviewStore(f.feedbackFile)).toThrow();
     expect(readFileSync(f.feedbackFile, "utf8")).toBe("{broken");
   });
-  test("symlinked proposal files cannot expose unrelated local data", () => {
-    const f = fixture();
-    const folder = join(f.screensRoot, "03-linked");
-    mkdirSync(folder);
-    symlinkSync(f.feedbackFile, join(folder, "index.html"));
-    writeFileSync(join(folder, "justification.json"), "{}");
-    expect(discover(f.screensRoot).map((screen) => [screen.id, screen.ready])).toEqual([
-      ["01-overview", true], ["02-activity", true], ["03-linked", false],
-    ]);
+  test("symlinked proposal files cannot expose unrelated local data", async () => {
+    const page = "<!doctype html><p>Synthetic private page</p>";
+    const proposal = JSON.stringify({ title: "Added", why: "Why", value: "Value", dashboard: "Fit" });
+    writeFileSync(join(f.root, "private.html"), page);
+    writeFileSync(join(f.root, "private.json"), proposal);
+    for (const name of ["03-regular", "04-linked-page", "05-linked-proposal"]) mkdirSync(join(f.screensRoot, name));
+    writeFileSync(join(f.screensRoot, "03-regular", "index.html"), page);
+    writeFileSync(join(f.screensRoot, "03-regular", "justification.json"), proposal);
+    symlinkSync(join(f.root, "private.html"), join(f.screensRoot, "04-linked-page", "index.html"));
+    writeFileSync(join(f.screensRoot, "04-linked-page", "justification.json"), proposal);
+    writeFileSync(join(f.screensRoot, "05-linked-proposal", "index.html"), page);
+    symlinkSync(join(f.root, "private.json"), join(f.screensRoot, "05-linked-proposal", "justification.json"));
+    const server = await startReview({ ...f, port: 0 });
+    try {
+      const screens = await (await fetch(new URL("/api/screens", server.url))).json() as Screen[];
+      expect(screens.map((screen) => [screen.id, screen.ready])).toEqual([
+        ["01-overview", true], ["02-activity", true], ["03-regular", true], ["04-linked-page", false], ["05-linked-proposal", false],
+      ]);
+      const served = (id: string) => fetch(new URL(`/screens/${id}/index.html`, server.url));
+      expect(await (await served("03-regular")).text()).toContain("Synthetic private page");
+      expect((await served("04-linked-page")).status).toBe(404);
+      expect((await served("05-linked-proposal")).status).toBe(404);
+    } finally { await server.stop(true); }
+  });
+  test("a stored screen with an empty or repeated pin id is refused and its file left alone", async () => {
+    const pin = (id: string) => ({ screen: "01-overview", id, x: .5, y: .5, width: 1440, text: "Synthetic", at: "" });
+    const stored = (...ids: string[]) => JSON.stringify({ version: 1, screens: { "01-overview": { verdict: "pending", at: "", pins: ids.map(pin) } } });
+    for (const invalid of [stored(""), stored("p", "p")]) {
+      writeFileSync(f.feedbackFile, invalid);
+      await expect(startReview({ ...f, port: 0 })).rejects.toThrow("Feedback is invalid. The existing file was left unchanged.");
+      expect(readFileSync(f.feedbackFile, "utf8")).toBe(invalid);
+    }
+    writeFileSync(f.feedbackFile, stored("p", "q"));
+    const server = await startReview({ ...f, port: 0 });
+    try {
+      const feedback = await (await fetch(new URL("/api/feedback", server.url))).json() as Feedback;
+      expect(feedback.screens["01-overview"]!.pins.map((one) => one.id)).toEqual(["p", "q"]);
+    } finally { await server.stop(true); }
+  });
+  test("a save stays private beside a leftover readable file, and a failed one leaves nothing behind", async () => {
+    const leftover = `${f.feedbackFile}.tmp`;
+    writeFileSync(leftover, "Synthetic leftover", { mode: 0o644 });
+    const server = await startReview({ ...f, port: 0 });
+    const approve = () => fetch(new URL("/api/feedback", server.url), {
+      method: "POST", headers: { Origin: server.url.origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ screen: "01-overview", action: "verdict", verdict: "approved" }),
+    });
+    try {
+      expect((await approve()).status).toBe(200);
+      expect(statSync(f.feedbackFile).mode & 0o777).toBe(0o600);
+      rmSync(f.feedbackFile);
+      mkdirSync(f.feedbackFile);
+      const before = readdirSync(f.root);
+      expect((await approve()).status).toBe(400);
+      expect(readdirSync(f.root)).toEqual(before);
+    } finally { await server.stop(true); }
   });
   test("shell assets stay in the startup bundle snapshot during source edits", async () => {
-    const f = fixture();
     const server = await startReview({ ...f, port: 0 });
     const files = spyOn(Bun, "file").mockImplementation(() => { throw new Error("Synthetic source edit after startup"); });
     try {
@@ -82,7 +129,6 @@ describe("screen review", () => {
     }
   });
   test("the server binds loopback, rejects foreign writes, and retains approved feedback", async () => {
-    const f = fixture();
     const server = await startReview({ ...f, port: 0 });
     try {
       expect(server.hostname).toBe("127.0.0.1");

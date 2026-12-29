@@ -4,10 +4,6 @@
 # second profile) read and wrote the real home's config, credentials and state (found 2026-09-25 on
 # the isolated film stack). The launch shim passes the same answer to the JVMs it starts.
 #
-# CENSUS AT AUTHORING (2026-09-27, derived from the tree with this rule): 32 reads of
-# System.getProperty("user.home") in 25 main files, every one moved onto UserHome in V4-218; 0 reads
-# of HOME from the environment.
-#
 # WHAT IS MATCHED, beyond the literal call. The property's NAME anywhere in main, so a const holding
 # it or `System.getProperties()["user.home"]` reads the same as the call. HOME read through anything
 # read-shaped: `System.getenv("HOME")`, the EnvReader seam's two spellings `env("HOME")` and

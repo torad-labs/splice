@@ -55,6 +55,19 @@ class ClassifierRefusalDeliveryTest {
 
     private fun pipeline() = TurnPipeline(CompactStats(tmp.resolve("compact.jsonl")), {}, { it })
 
+    private fun emitter(frames: MutableList<String>, partial: Boolean) = SseEmitterFactory().create(
+        write = { frames.add(it) },
+        model = "claude-splice",
+        usagePayload = { buildJsonObject {} },
+        streaming = StreamWiring(contentReached = { partial }),
+        voice = testVoice,
+    )
+
+    /** The text of each delta in [frames], in the order they were written. */
+    private fun textsIn(frames: List<String>): List<String> = frames
+        .map { Json.parseToJsonElement(it.substringAfter("data: ").trim()).jsonObject }
+        .mapNotNull { (it["delta"] as? JsonObject)?.get("text")?.jsonPrimitive?.content }
+
     private suspend fun refuse(terminal: TurnTerminal, details: String?, partial: Boolean) {
         val events = buildList {
             add("""{"type":"message_start","message":{"usage":{"input_tokens":17}}}""")
@@ -85,20 +98,12 @@ class ClassifierRefusalDeliveryTest {
         val details = """{"type":"refusal","category":"cyber","explanation":"$EXPLANATION"}"""
         for (partial in listOf(false, true)) {
             val frames = mutableListOf<String>()
-            val emitter = SseEmitterFactory().create(
-                write = { frames.add(it) },
-                model = "claude-splice",
-                usagePayload = { buildJsonObject {} },
-                streaming = StreamWiring(contentReached = { partial }),
-                voice = testVoice,
-            )
+            val emitter = emitter(frames, partial)
             refuse(emitter, details, partial)
             assertTrue(frames.last().startsWith("event: error\n"), frames.toString())
             assertFalse(emitter.endedCleanly)
             assertTrue(frames.none { it.startsWith("event: message_delta") || it.startsWith("event: message_stop") })
-            val deltas = frames.map { Json.parseToJsonElement(it.substringAfter("data: ").trim()).jsonObject }
-                .mapNotNull { (it["delta"] as? JsonObject)?.get("text") }
-            assertEquals(if (partial) listOf("partial") else emptyList(), deltas.map { it.jsonPrimitive.content })
+            assertEquals(if (partial) listOf("partial") else emptyList(), textsIn(frames))
             val error = Json.parseToJsonElement(frames.last().substringAfter("data: ").trim()).jsonObject
             assertRefusal(error.getValue("error").jsonObject.getValue("message").jsonPrimitive.content)
             assertEquals("invalid_request_error", error.getValue("error").jsonObject["type"]?.jsonPrimitive?.content)
@@ -188,13 +193,7 @@ class ClassifierRefusalDeliveryTest {
     fun `every failure cause uses the error channel after partial output`() = runTest {
         for (cause in everyLeaf) {
             val frames = mutableListOf<String>()
-            val emitter = SseEmitterFactory().create(
-                write = { frames.add(it) },
-                model = "claude-splice",
-                usagePayload = { buildJsonObject {} },
-                streaming = StreamWiring(contentReached = { true }),
-                voice = testVoice,
-            )
+            val emitter = emitter(frames, partial = true)
             emitter.addTextBlock("partial")
             pipeline().finishStream(
                 emitter,
@@ -211,7 +210,7 @@ class ClassifierRefusalDeliveryTest {
             assertTrue(
                 frames.none { it.startsWith("event: message_delta") || it.startsWith("event: message_stop") },
             )
-            assertTrue(frames.filter { it.contains("text_delta") }.all { it.contains("\"text\":\"partial\"") })
+            assertEquals(listOf("partial"), textsIn(frames), "$cause: $frames")
         }
     }
 }

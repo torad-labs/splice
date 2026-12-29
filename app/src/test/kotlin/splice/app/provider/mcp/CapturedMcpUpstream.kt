@@ -7,9 +7,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
+import splice.app.provider.ResponsesRounds
 import splice.core.util.HandledFailures
 import java.net.InetSocketAddress
 import java.util.UUID
@@ -45,44 +44,11 @@ internal class CapturedMcpUpstream {
 
     private fun execute(source: String): List<JsonObject> {
         val id = UUID.randomUUID().toString()
-        fun call(input: String) = buildJsonObject {
-            put("type", "custom_tool_call"); put("id", "item-$id"); put("call_id", "call-$id")
-            put("name", "exec"); put("input", input)
-        }
-        return listOf(
-            buildJsonObject {
-                put(
-                    "type",
-                    "response.output_item.added",
-                ); put("output_index", 0); put("item", call(""))
-            },
-            buildJsonObject {
-                put("type", "response.custom_tool_call_input.delta"); put("output_index", 0); put("delta", source)
-            },
-            completed(JsonArray(listOf(call(source)))),
-        )
+        return ResponsesRounds.exec("item-$id", "call-$id", "response-${UUID.randomUUID()}", source)
     }
 
-    private fun answer(): List<JsonObject> {
-        val item = buildJsonObject { put("type", "message"); put("id", "answer-${UUID.randomUUID()}") }
-        return listOf(
-            buildJsonObject { put("type", "response.output_item.added"); put("output_index", 0); put("item", item) },
-            buildJsonObject { put("type", "response.output_text.delta"); put("output_index", 0); put("delta", "done") },
-            buildJsonObject { put("type", "response.output_item.done"); put("output_index", 0); put("item", item) },
-            completed(JsonArray(emptyList())),
-        )
-    }
-
-    private fun completed(output: JsonArray): JsonObject = buildJsonObject {
-        put("type", "response.completed")
-        put(
-            "response",
-            buildJsonObject {
-                put("id", "response-${UUID.randomUUID()}"); put("status", "completed"); put("output", output)
-                put("usage", buildJsonObject { put("input_tokens", 100); put("output_tokens", 7) })
-            },
-        )
-    }
+    private fun answer(): List<JsonObject> =
+        ResponsesRounds.answer("answer-${UUID.randomUUID()}", "response-${UUID.randomUUID()}")
 
     fun observation(tag: String): JsonObject = bodies.asReversed().asSequence()
         .flatMap { (it["input"] as? JsonArray).orEmpty().asSequence() }

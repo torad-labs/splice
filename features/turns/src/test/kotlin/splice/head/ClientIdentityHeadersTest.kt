@@ -105,13 +105,7 @@ class ClientIdentityHeadersTest {
         withHead(tmp, clientAuth = true, staticHeaders = emptyMap()) { rig ->
             assertEquals(HttpStatusCode.OK, rig.turn(emptyMap()).first)
             val sent = rig.requests.single()
-            CLIENT_IDENTITY.forEach { (name, value) ->
-                if (name == "User-Agent") {
-                    assertFalse(sent["user-agent"].orEmpty().contains(value), sent.toString())
-                } else {
-                    assertFalse(sent.containsKey(name.lowercase()), name)
-                }
-            }
+            assertNoClientIdentity(sent)
         }
     }
 
@@ -120,13 +114,7 @@ class ClientIdentityHeadersTest {
         withHead(tmp, clientAuth = false, staticHeaders = emptyMap()) { rig ->
             assertEquals(HttpStatusCode.OK, rig.turn(CLIENT_IDENTITY).first)
             val sent = rig.requests.single()
-            CLIENT_IDENTITY.forEach { (name, value) ->
-                if (name == "User-Agent") {
-                    assertFalse(sent["user-agent"].orEmpty().contains(value), sent.toString())
-                } else {
-                    assertFalse(sent.containsKey(name.lowercase()), name)
-                }
-            }
+            assertNoClientIdentity(sent)
             assertEquals(listOf("provider-owned-key"), sent["x-api-key"])
             assertFalse(sent.containsKey("authorization"))
         }
@@ -173,6 +161,16 @@ class ClientIdentityHeadersTest {
                 }
             }
             assertTrue(rig.requests.isEmpty(), "new headers must not create a local-key leak")
+        }
+    }
+
+    /** The upstream saw none of [CLIENT_IDENTITY]. Every request carries some User-Agent, so that one may only not be the
+     *  client's; the other headers must be absent. */
+    private fun assertNoClientIdentity(sent: Map<String, List<String>>) = CLIENT_IDENTITY.forEach { (name, value) ->
+        if (name == "User-Agent") {
+            assertFalse(sent["user-agent"].orEmpty().contains(value), sent.toString())
+        } else {
+            assertFalse(sent.containsKey(name.lowercase()), name)
         }
     }
 

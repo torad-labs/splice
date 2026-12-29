@@ -164,8 +164,9 @@ the session id rather than the name it typed. Only a receipt whose status is
 `delivered` means the recipient accepted the message. A read the daemon refuses, such as an id this peer never sent,
 prints nothing on stdout and exits non-zero.
 
-A text is at most 32,768 bytes. A peer may send 20 messages at once and 60 a minute after that, enough for a program
-that tells a whole team at once. `splice peer limit <name> <per-minute> <burst>` gives one peer its own limit, from 1
+A text is at most 32,768 bytes, and its message at most 65,536 bytes once written as JSON, where a quote, a backslash
+or a line end takes two: text made mostly of those is refused below the first limit. A peer may send 20 messages at
+once and 60 a minute after that, enough for a program that tells a whole team at once. `splice peer limit <name> <per-minute> <burst>` gives one peer its own limit, from 1
 to 600 a minute and a burst of 1 to 100, and `splice peer limit <name> --default` gives it the default back.
 `splice peer list` shows each peer's limit.
 

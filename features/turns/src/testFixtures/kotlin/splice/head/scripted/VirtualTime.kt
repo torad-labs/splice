@@ -5,7 +5,6 @@ package splice.head.scripted
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.yield
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
@@ -37,6 +36,8 @@ public class VirtualTime(
     private var closed = false
     private val sleepers = mutableListOf<Sleeper>()
     private val alarms = mutableListOf<Alarm>()
+
+    /** The size of [sleepers], set under [lock] whenever they change, so a wait that was woken is never counted. */
     private val parked = MutableStateFlow(0)
     private var parks = 0L
 
@@ -126,7 +127,10 @@ public class VirtualTime(
     public fun close() {
         val woken = synchronized(lock) {
             closed = true
-            sleepers.toList().also { sleepers.clear() }
+            sleepers.toList().also {
+                sleepers.clear()
+                countParked()
+            }
         }
         woken.forEach { it.wake(reached = false) }
     }
@@ -150,6 +154,7 @@ public class VirtualTime(
                 else -> {
                     sleepers += sleeper
                     parks++
+                    countParked()
                     null
                 }
             }
@@ -158,20 +163,28 @@ public class VirtualTime(
             yield()
             return settled
         }
-        parked.update { it + 1 }
         try {
             return sleeper.await()
         } finally {
-            synchronized(lock) { sleepers.remove(sleeper) }
-            parked.update { it - 1 }
+            synchronized(lock) {
+                sleepers.remove(sleeper)
+                countParked()
+            }
         }
+    }
+
+    /** Called with [lock] held, after [sleepers] changed. */
+    private fun countParked() {
+        parked.value = sleepers.size
     }
 
     private fun advanceTo(targetMs: Long): Int {
         val (rung, due) = synchronized(lock) {
             if (targetMs > passedMs) passedMs = targetMs
             val rung = alarms.filter { it.dueMs <= passedMs }.also { alarms.removeAll(it) }
-            rung to sleepers.filter { it.isDue(passedMs) }.also { sleepers.removeAll(it) }
+            val due = sleepers.filter { it.isDue(passedMs) }.also { sleepers.removeAll(it) }
+            countParked()
+            rung to due
         }
         rung.forEach { it.action() }
         due.forEach { it.wake(reached = true) }

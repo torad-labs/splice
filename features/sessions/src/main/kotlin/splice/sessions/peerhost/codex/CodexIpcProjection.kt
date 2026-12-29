@@ -9,6 +9,8 @@ import com.fasterxml.jackson.core.StreamReadConstraints
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.Reader
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
 
@@ -32,6 +34,10 @@ private const val IPC_END_OF_STREAM = -1
 
 // why: convert signed JVM bytes to their unsigned value when reading one frame byte.
 private const val IPC_UNSIGNED_BYTE_MASK = 0xFF
+
+// why: the reader keeps what the parser may still be inside, its 4,000 character buffer, and a string of the retained
+// length past it.
+private const val IPC_READ_WINDOW_CHARS = 8_192
 private val IPC_ROUTING_FIELDS =
     setOf("requestId", "method", "sourceClientId", "resultType", "error", "handledByClientId")
 
@@ -54,7 +60,8 @@ internal object CodexIpcProjection {
         val input = BoundedChannelInputStream(channel, frameBytes)
         val output = LimitedByteArrayOutputStream(IPC_MAX_PROJECTED_BYTES)
         val context = ProjectionContext(frameBytes)
-        IPC_JSON_FACTORY.createParser(input).use { parser ->
+        val reader = FrameReader(InputStreamReader(input, Charsets.UTF_8.newDecoder()))
+        IPC_JSON_FACTORY.createParser(reader).use { parser ->
             projectRoot(parser, output, context)
         }
         if (input.remaining != 0L) invalid("the desktop IPC frame length did not match its JSON")
@@ -66,6 +73,14 @@ internal object CodexIpcProjection {
 
     internal fun scalarText(parser: JsonParser): String? =
         if (parser.currentToken() == JsonToken.VALUE_STRING) parser.text else null
+
+    /** The string [parser] stands at, or null when it is longer than a status may be. A longer one is left for the
+     *  parser to pass over, as reading it would hold it whole. */
+    internal fun boundedText(parser: JsonParser): String? {
+        val frame = parser.inputSource as? FrameReader ?: invalid("a desktop IPC frame had no reader")
+        val ends = frame.stringEnds(parser.currentLocation().charOffset, IPC_MAX_RETAINED_STRING_CHARS)
+        return if (ends) scalarText(parser) else null
+    }
 
     internal fun skipValue(parser: JsonParser, token: JsonToken) {
         if (token == JsonToken.START_OBJECT || token == JsonToken.START_ARRAY) parser.skipChildren()
@@ -193,6 +208,67 @@ private class BoundedChannelInputStream(
         if (read < 0) CodexIpcProjection.invalid("the desktop IPC frame ended before its declared length")
         if (read > 0) remaining -= read.toLong()
         return read
+    }
+}
+
+/** A frame's characters as the parser takes them, able to look ahead of it for the end of a string. */
+private class FrameReader(private val source: Reader) : Reader() {
+    private val window = CharArray(IPC_READ_WINDOW_CHARS)
+
+    /** The frame offset of the window's first character. */
+    private var start = 0L
+
+    /** How much of the window holds characters. */
+    private var filled = 0
+
+    /** How much of the window the parser has taken. */
+    private var taken = 0
+
+    override fun read(target: CharArray, offset: Int, length: Int): Int {
+        if (taken == filled) {
+            start += filled
+            taken = 0
+            filled = source.read(window).coerceAtLeast(0)
+        }
+        if (filled == 0) return -1
+        val count = minOf(length, filled - taken)
+        window.copyInto(target, offset, taken, taken + count)
+        taken += count
+        return count
+    }
+
+    /** Whether the string whose first character is at [offset] ends within [limit] characters. */
+    fun stringEnds(offset: Long, limit: Int): Boolean {
+        val first = lookFrom((offset - start).toInt(), limit)
+        var at = first
+        while (at < filled && at - first <= limit) {
+            when (window[at]) {
+                '"' -> return true
+                '\\' -> at += 2
+                else -> at += 1
+            }
+        }
+        return false
+    }
+
+    /** Moves what the parser has left behind [from] out of the window and reads on until [limit] characters follow it
+     *  or the frame ends. Where [from] now is. */
+    private fun lookFrom(from: Int, limit: Int): Int {
+        if (filled - from > limit) return from
+        window.copyInto(window, 0, from, filled)
+        start += from
+        taken -= from
+        filled -= from
+        while (filled <= limit) {
+            val read = source.read(window, filled, window.size - filled)
+            if (read < 0) break
+            filled += read
+        }
+        return 0
+    }
+
+    override fun close() {
+        source.close()
     }
 }
 

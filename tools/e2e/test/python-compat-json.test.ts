@@ -10,6 +10,7 @@ import { join } from "node:path";
 import {
   dumps, dumpsIndent, fromJS, isPyNum, isPyObj, JSONDecodeError, loads, loadsBytes, num, obj, objGet,
 } from "../src/compat/python-json.ts";
+import { thrown } from "./thrown.ts";
 
 interface Golden {
   dumps: { name: string; input: string; expected: string }[];
@@ -22,15 +23,6 @@ interface Golden {
 const golden = JSON.parse(
   readFileSync(join(import.meta.dir, "fixtures/python-compat/json-golden.json"), "utf8"),
 ) as Golden;
-
-function thrown(fn: () => unknown): Error {
-  try {
-    fn();
-  } catch (error) {
-    return error as Error;
-  }
-  throw new Error("expected a throw");
-}
 
 describe("python-json golden parity", () => {
   for (const c of golden.dumps) {
@@ -80,7 +72,7 @@ describe("python-json golden parity", () => {
     expect(isPyNum(num("12"))).toBe(true);
     expect(isPyNum(num("12.0"))).toBe(true);
     expect(isPyObj(o)).toBe(true);
-    expect(isPyNum(loads("1")) && (loads("1") as { isFloat: boolean }).isFloat).toBe(false);
+    expect(loads("1")).toEqual({ __pyNum: "1", isFloat: false });
     expect(fromJS({ x: [1, 1.5, null, true, "s"] })).toEqual(
       obj([["x", [num("1"), num("1.5"), null, true, "s"]]]),
     );

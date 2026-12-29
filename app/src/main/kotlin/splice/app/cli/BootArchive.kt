@@ -25,7 +25,15 @@ internal class BootArchive(private val target: Path) {
             Files.move(beside, target, ATOMIC_MOVE, REPLACE_EXISTING)
         } catch (failure: IOException) {
             HandledFailures.record("cli.boot_archive.keep", failure)
+            dropPart(beside)
+        }
+    }
+
+    private fun dropPart(beside: Path) {
+        try {
             Files.deleteIfExists(beside)
+        } catch (failure: IOException) {
+            HandledFailures.record("cli.boot_archive.drop_part", failure)
         }
     }
 }

@@ -45,8 +45,11 @@ internal class PerfRepresentativeTimeline(private val memory: PerfReductionMemor
     private fun makeRoom(group: MutableList<PerfObservation>, event: PerfObservation): Boolean {
         if (group.size < MAX_TIMELINE_EVENTS) return true
         truncated = true
-        if (event.kind !in setOf(PerfEventKind.REQUEST_FINISHED, PerfEventKind.USAGE_RECORDED)) return false
-        val removed = charge(group.removeLast())
+        if (event.kind !in ENDING_KINDS) return false
+        // How a request finished and what it used both stay, so the place comes from the last event that is neither.
+        val replaced = group.indexOfLast { it.kind !in ENDING_KINDS }
+        if (replaced < 0) return false
+        val removed = charge(group.removeAt(replaced))
         bytes -= removed
         memory.give(removed)
         return true
@@ -121,6 +124,7 @@ private const val VALUE_BYTES = 96L
 
 // Charge four bytes per retained timeline character for copied text and its rendered representation.
 private const val TIMELINE_CHAR_BYTES = 4L
+private val ENDING_KINDS = setOf(PerfEventKind.REQUEST_FINISHED, PerfEventKind.USAGE_RECORDED)
 private val TIMELINE_KINDS = setOf(
     PerfEventKind.REQUEST_ARRIVED,
     PerfEventKind.CHECKPOINT,

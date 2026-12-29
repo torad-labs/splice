@@ -7,9 +7,10 @@
 //
 // Each ratchet records existing legacy occurrences in a committed baseline under quality/rules/.
 // Adding a new occurrence is blocked immediately at PreToolUse write time AND fails `gate rules` / CI.
-// Removing a legacy occurrence requires shrinking the baseline so debt only moves monotonically toward 0.
+// A file may never have more than its baseline or than the commit the change starts from, so a removed one cannot come back.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { loweredToBase } from "./base-commit.ts";
 import { isErrno, recordHandledError } from "./handled-error.ts";
 
 export const JSON_BUILDER_RULE = "kt-no-new-json-builder";
@@ -327,28 +328,20 @@ function countRatchetProblems(
   baselineRel: string,
   ruleId: string,
   actual: Map<string, number>,
+  pattern: RegExp,
   guidance: string,
-  changed?: ReadonlySet<string>,
 ): string[] {
-  const baseline = loadCountBaseline(repoRoot, baselineRel);
-  if (baseline === null) {
+  const stored = loadCountBaseline(repoRoot, baselineRel);
+  if (stored === null) {
     return [`${ruleId}: missing baseline ${baselineRel}`];
   }
+  const baseline = loweredToBase(repoRoot, stored, (_, text) => collectPatternLines(text, pattern).length);
   const problems: string[] = [];
   for (const [file, count] of actual) {
     const allowed = baseline.get(file) ?? 0;
     if (count > allowed) {
       problems.push(
         `${ruleId}: ${file} has ${count} occurrence(s), exceeding baseline ${allowed} (${guidance})`,
-      );
-    }
-  }
-  for (const [file, allowed] of baseline) {
-    if (changed?.has(file) === false) continue;
-    const current = actual.get(file) ?? 0;
-    if (current < allowed) {
-      problems.push(
-        `${ruleId}: stale baseline entry ${file} (baseline ${allowed}, actual ${current}) — shrink ${baselineRel}`,
       );
     }
   }
@@ -364,8 +357,8 @@ export function hygieneRatchetProblems(repoRoot: string, changed?: ReadonlySet<s
       JSON_BUILDER_BASELINE,
       JSON_BUILDER_RULE,
       scanJsonBuilderCounts(repoRoot, changed),
+      JSON_BUILDER_RE,
       `reuse shared codecs in ${CANONICAL_JSON_FILE}`,
-      changed,
     ),
   );
   problems.push(
@@ -374,8 +367,8 @@ export function hygieneRatchetProblems(repoRoot: string, changed?: ReadonlySet<s
       HTTP_CLIENT_BASELINE,
       HTTP_CLIENT_RULE,
       scanHttpClientCounts(repoRoot, changed),
+      HTTP_CLIENT_RE,
       "inject or share an existing HttpClient factory instead of constructing a new pool",
-      changed,
     ),
   );
   const dupBaseline = loadPairBaseline(repoRoot, DUPLICATE_TYPE_BASELINE);

@@ -11,9 +11,9 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
@@ -50,7 +50,7 @@ internal class CollectTurn(
      *  calls (the Node predecessor served them by collecting the terminal object). Drives the SAME
      *  fold/translator/honesty machinery into a [CollectingTerminal], then writes ONE Anthropic
      *  Messages JSON body — no SSE channel, no liveness pinger. */
-    suspend fun collect(call: ApplicationCall, inputs: TurnInputs): Boolean {
+    suspend fun collect(call: ApplicationCall, inputs: TurnInputs) {
         val built = inputs.built
         val terminal = CollectingTerminal(
             built.meta.route.relay.askedModel?.let(ModelTierSuffix::strip)
@@ -84,10 +84,6 @@ internal class CollectTurn(
         // HeadEngine remains the bootstrap; this file is the second head file that names Netty,
         // and only to READ closeFuture off the call's ChannelHandlerContext.
         driveCollected(call, inputs, terminal, channel)
-        // V4-99 item 3 held until the answer ledger existed: a collect turn WITH a hold hands its slot to
-        // the detached drive exactly as the streaming compaction does (markHandedOff in the launcher); a
-        // collect turn with no session ends with its call and returns no handoff.
-        return false
     }
 
     /** The collect side's drive stage, extracted from [collect]: assembly with its 429 relay and the
@@ -127,18 +123,14 @@ internal class CollectTurn(
         val drive = driveFactory.assembleDrive(inputs, terminal, channel, stream = false)
         drive.collectPerf.defer()
         coroutineScope {
-            val parent = coroutineContext[Job]
-            val watch = if (parent == null) {
-                null
-            } else {
-                launch {
-                    ClientConnectionClose.await(call)
-                    // A held turn's reader is its hold from here on, so it is detached before the loss is visible:
-                    // the drive never reads a client gone with no reader (ClientChannel.readerGone) and an upstream
-                    // tear in between is carried on from, not taken for an abandoned turn.
-                    if (heldKey != null) channel.detached.set(true)
-                    channel.connectionClosed(parent)
-                }
+            val parent = coroutineContext.job
+            val watch = launch {
+                ClientConnectionClose.await(call)
+                // A held turn's reader is its hold from here on, so it is detached before the loss is visible:
+                // the drive never reads a client gone with no reader (ClientChannel.readerGone) and an upstream
+                // tear in between is carried on from, not taken for an abandoned turn.
+                if (heldKey != null) channel.detached.set(true)
+                channel.connectionClosed(parent)
             }
             try {
                 if (heldKey == null) {
@@ -148,7 +140,7 @@ internal class CollectTurn(
                 }
                 respond(call, inputs, drive, terminal)
             } finally {
-                watch?.cancel()
+                watch.cancel()
                 withContext(NonCancellable) { drive.collectPerf.publish(drive) }
             }
         }

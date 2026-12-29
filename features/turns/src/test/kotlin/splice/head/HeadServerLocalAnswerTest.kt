@@ -28,8 +28,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.SERVED_NOTICE_HEADER
 import splice.core.turn.ServedNoticeText
@@ -71,11 +69,7 @@ class HeadServerLocalAnswerTest {
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
-                    catalog = ModelCatalog(
-                        discoveryPrefix = "claude-codex--",
-                        models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                        defaultContextWindow = 272_000,
-                    ),
+                    catalog = solCatalog(),
                     pinnedModel = "gpt-5.6-sol",
                     auth = LocalAnswerAuth(),
                     locations = ProviderLocations(baseUrl = mock.baseUrl),
@@ -111,16 +105,17 @@ class HeadServerLocalAnswerTest {
             """{"role":"user","content":"Describe your most recent action in 3-5 words using present tense """ +
             """(-ing). Name the file or function, not the branch. Do not use tools."}]}"""
 
-    private suspend fun post(stream: Boolean): String =
+    private suspend fun post(stream: Boolean, session: String = "sess-label"): String =
         client.post("http://127.0.0.1:$port/v1/messages") {
             header("Content-Type", "application/json")
-            header("x-claude-code-session-id", "sess-label")
+            header("x-claude-code-session-id", session)
             setBody(body(stream))
         }.bodyAsText()
 
     @Test
     fun `the streamed side query gets a one-block end_turn answer and upstream sees nothing`() = runBlocking {
         val before = mock.upstreamBodies.size
+        val linesBefore = lines.size
         val sse = post(stream = true)
         assertTrue(sse.contains("event: message_start"), sse)
         assertTrue(sse.contains("Reading runAgent.ts"), sse)
@@ -131,15 +126,19 @@ class HeadServerLocalAnswerTest {
         assertTrue(sse.contains("\"usage\":"), "the synthesized answer must carry a usage block: $sse")
         assertTrue(MESSAGE_ID.containsMatchIn(sse), "the message id must match the shape the client parses: $sse")
         assertEquals(before, mock.upstreamBodies.size, "no upstream turn may happen for the side query")
-        assertTrue(
-            lines.any { it.contains("activity label answered locally: \"Reading runAgent.ts\"") },
-            lines.joinToString(),
+        val said = lines.drop(linesBefore)
+        assertEquals(
+            1,
+            said.count { it.contains("activity label answered locally: \"Reading runAgent.ts\"") },
+            said.joinToString(),
         )
     }
 
     @Test
     fun `an answered side query leaves a perf row that names its kind and counts as no turn`() = runBlocking {
-        post(stream = true)
+        // This class's other side queries leave rows in the same file, so this one goes under a session of its own.
+        val session = "sess-perf-row"
+        post(stream = true, session = session)
 
         // The head records the row AFTER the answer's last byte has gone out (TurnDriver.answerLocally), and the
         // write itself is queued on AsyncFileIo, so the client can hold the whole answer before the row is even
@@ -150,7 +149,7 @@ class HeadServerLocalAnswerTest {
             assertTrue(AsyncFileIo.drain(), "the queued writes must drain")
             rows = if (Files.exists(perfFile)) {
                 Files.readAllLines(perfFile).map { Json.parseToJsonElement(it).jsonObject }
-                    .filter { it["activity_query"] != null }
+                    .filter { it["session_id"]?.jsonPrimitive?.content == session }
             } else {
                 emptyList()
             }

@@ -19,6 +19,7 @@ const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("he
 function fakeR2() {
   const kept = new Map<string, Uint8Array>();
   const whole: string[] = [];
+  const partsOf = new Map<string, number>();
   const uploads = new Map<string, { key: string; parts: Map<number, Uint8Array> }>();
   let next = 0;
   const xml = (body: string, status = 200) => new Response(`<?xml version="1.0" encoding="UTF-8"?>${body}`, { status, headers: { "content-type": "application/xml" } });
@@ -59,6 +60,7 @@ function fakeR2() {
           at += part.length;
         }
         keep(upload.key, bytes);
+        partsOf.set(upload.key, parts.length);
         uploads.delete(uploadId);
         return xml(`<CompleteMultipartUploadResult><Bucket>${bucket}</Bucket><Key>${key}</Key><ETag>"${sha(bytes)}"</ETag></CompleteMultipartUploadResult>`);
       }
@@ -67,12 +69,14 @@ function fakeR2() {
         return new Response(null, { status: 204 });
       }
       if (request.method === "PUT") {
+        // The body first: the condition is judged and the object kept in one step, so of two writers only one can win.
+        const bytes = new Uint8Array(await request.arrayBuffer());
         const current = kept.has(key) ? `"${sha(kept.get(key)!)}"` : null;
         const match = request.headers.get("if-match");
         if ((match !== null && match !== current) || (request.headers.get("if-none-match") === "*" && current !== null)) {
           return xml("<Error><Code>PreconditionFailed</Code></Error>", 412);
         }
-        keep(key, new Uint8Array(await request.arrayBuffer()));
+        keep(key, bytes);
         return new Response(null, { headers: { etag: `"${sha(kept.get(key)!)}"` } });
       }
       const found = kept.get(key);
@@ -82,7 +86,7 @@ function fakeR2() {
     },
   });
   const store = s3Store({ endpoint: `http://127.0.0.1:${server.port}`, accessKeyId: "test", secretAccessKey: "test" });
-  return { store, kept, whole, stop: () => server.stop(true) };
+  return { store, kept, whole, partsOf, stop: () => server.stop(true) };
 }
 
 /** A built release whose jar is [jarBytes] long, every MiB marked with its index so a misplaced part shows. */
@@ -113,6 +117,7 @@ describe("release publish through R2's S3 API", () => {
       const now = () => new Date("2026-10-31T23:00:00Z");
       expect(await publish(r2.store, { version: "0.4.0", dist: built.dir, now })).toBeUndefined();
       expect(sha(r2.kept.get("v0.4.0/splice.jar")!)).toBe(sha(built.jar));
+      expect(r2.partsOf.get("v0.4.0/splice.jar")).toBeGreaterThan(1);
       expect(new TextDecoder().decode(r2.kept.get("v0.4.0/install.sh"))).toBe("installer");
       const list = JSON.parse(new TextDecoder().decode(r2.kept.get("releases.json")));
       expect(list.map((r: { tag_name: string }) => r.tag_name)).toEqual(["v0.4.0"]);
@@ -133,6 +138,10 @@ describe("release publish through R2's S3 API", () => {
       expect(await write("[3]", etag)).toBe(true);
       expect(await write("[4]", etag)).toBe(false);
       expect(new TextDecoder().decode((await r2.store.get("releases.json"))!.bytes)).toBe("[3]");
+      // Two creates at once, each body long enough to still be arriving when the other request is read.
+      const create = (fill: number) =>
+        r2.store.replace("raced.bin", new Uint8Array(32 * MiB).fill(fill), { contentType: "application/octet-stream" }, null);
+      expect((await Promise.all([create(1), create(2)])).filter((won) => won)).toEqual([true]);
     } finally {
       r2.stop();
     }

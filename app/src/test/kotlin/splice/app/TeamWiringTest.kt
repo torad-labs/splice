@@ -2,13 +2,11 @@
 // the registry /api/sessions reads, and ONE store shared by the routes and the heads.
 package splice.app
 
-import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.SilentHeadProbes
 import splice.core.util.EnvReader
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
@@ -42,7 +40,7 @@ class TeamWiringTest {
             sessions.resolve("$pid.json"),
             """{"pid":$pid,"sessionId":"$SESSION","messagingSocketPath":"/run/lead.sock"}""",
         )
-        val address = ConsoleWiring.sessionAddress(paths)
+        val address = ConsoleSessionWiring.sessionAddress(paths)
         assertEquals("uds:/run/lead.sock", address(SESSION))
         assertNull(address("someone-else"))
     }
@@ -57,28 +55,13 @@ class TeamWiringTest {
             DaemonEnvironment(paths, ConfigService(paths), MgmtKey(paths), { }),
             { },
         )
-        val srv = checkNotNull(
-            runBlocking {
-                plane.start(
-                    controlPort = 0, // OS-assigned at bind: no leased port to lose before the bind
-                    heads = emptyMap(),
-                    failedHeads = { 0 },
-                    headCount = 0,
-                    probes = SilentHeadProbes,
-                )
-            },
-        ) { "the control plane did not bind" }
-        try {
+        PortZeroPlane.serve(plane) { srv ->
             val store = checkNotNull(srv.ports.teams) { "the control plane must offer the team store" }
             val slots = checkNotNull(plane.console.slots) { "the control plane must give the heads a slot resolver" }
             val team = Team(name = "atlas", slots = listOf(TeamSlot(id = "b1", role = "builder", head = "h")))
             val id = store.upsert(team).id
             store.bind(id, mapOf("b1" to SESSION))
             assertEquals("slot:$id/b1", slots.forSession(SESSION)?.source, "a bind via the routes reaches the heads")
-        } finally {
-            srv.stop()
-            plane.cancelProbes()
-            runBlocking { plane.performance.close() }
         }
     }
 }

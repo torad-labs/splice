@@ -19,8 +19,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.model.TurnBill
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
@@ -40,6 +38,7 @@ import splice.head.compact.CompactStats
 import splice.head.perf.PerfStats
 import splice.head.pipeline.TurnPipeline
 import splice.head.round.RunnerSignals
+import splice.head.solCatalog
 import splice.head.testVoice
 import splice.head.transport.SseRoundConsume
 import splice.head.transport.SseRoundPost
@@ -83,15 +82,7 @@ class AccountTurnTimeoutTest {
         val drive = rig.drive()
         val turnJob = Job()
         try {
-            val inputs = WsRoundInputs(
-                drive,
-                RoundBody.Text("{}"),
-                rig.terminal,
-                this,
-                turnJob,
-                ClientFrameEmitted { false },
-                0L,
-            )
+            val inputs = rig.inputs(drive, this, turnJob)
             assertTrue(rig.post.outcome(inputs) is TurnOutcome.Success)
             assertEquals(0L, drive.perf.snapshot().marks[PerfKeys.STREAM_END])
             // The prior POST completed; this next POST has attempt zero but no whole-turn budget left.
@@ -221,11 +212,7 @@ class AccountTurnTimeoutTest {
         val provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
-                catalog = ModelCatalog(
-                    discoveryPrefix = "claude-codex--",
-                    models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                    defaultContextWindow = 272_000,
-                ),
+                catalog = solCatalog(),
                 pinnedModel = "gpt-5.6-sol",
                 auth = auth,
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
@@ -244,8 +231,6 @@ class AccountTurnTimeoutTest {
             provider,
             upstream,
             UsageStore(tmp.resolve("usage.json"), tmp.resolve("rate-limit.json")),
-            // V4-99 item 1: SseRoundPost's quota seam is now a required TurnQuota (non-null) rather
-            // than a nullable tracker, so the test supplies the empty one instead of null.
             TurnQuota(null, emptyMap(), null),
             SseRoundConsume(
                 provider,

@@ -36,6 +36,9 @@ class UpgradeCheckRoutesTest {
     private var now = 1_000_000L
     private var shim: String? = launchShim("0.4.1")
     private var sums: String? = null
+
+    /** The release the site publishes as soon as one read has its shim. */
+    private var next: String? = null
     private var hold: CountDownLatch? = null
     private var entered = CountDownLatch(1)
 
@@ -50,7 +53,7 @@ class UpgradeCheckRoutesTest {
         hold?.await(WAIT_S, TimeUnit.SECONDS)
         when (url.substringAfterLast('/')) {
             SUMS_ASSET -> (sums ?: shim?.let { "${sha(it)}  $SHIM_ASSET\n" })?.toByteArray()
-            SHIM_ASSET -> shim?.toByteArray()
+            SHIM_ASSET -> shim?.toByteArray().also { next?.let { shim = it } }
             else -> null
         }
     }
@@ -66,7 +69,7 @@ class UpgradeCheckRoutesTest {
         ),
     )
 
-    private fun ApplicationTestBuilder.mount() {
+    private fun ApplicationTestBuilder.mount(checks: UpgradeChecks = this@UpgradeCheckRoutesTest.checks) {
         val routes = UpgradeCheckRoutes({ checks }, Dispatchers.IO)
         application {
             routing {
@@ -111,6 +114,16 @@ class UpgradeCheckRoutesTest {
         assertTrue(tap.getValue("reason").jsonPrimitive.content.contains("sha256 verification FAILED"))
     }
 
+    /** RED before: a version line that is not a version was published as the newest release. */
+    @Test
+    fun `a shim whose version line is no version is not read`() = testApplication {
+        mount()
+        shim = launchShim("1.2.3bad")
+        val tap = client.post("/api/upgrade/check").state()
+        assertEquals("not_read", tap.getValue("state").jsonPrimitive.content)
+        assertEquals(JsonNull, tap.getValue("latest"))
+    }
+
     @Test
     fun `a beta tap names the newest release even when its tag carries build metadata`() {
         val list = """
@@ -122,7 +135,7 @@ class UpgradeCheckRoutesTest {
             env = EnvReader { null },
             clock = WallClock { now },
             settings = beta,
-            channel = ReleaseChannel(UpgradeFetch { list.toByteArray() }),
+            channel = ReleaseChannel(EnvReader { null }, UpgradeFetch { list.toByteArray() }),
         )
         val read = (onBeta.check() as UpgradeCheckOutcome.Done).snapshot
         assertEquals("0.4.1+build.7", read.latest)
@@ -137,31 +150,51 @@ class UpgradeCheckRoutesTest {
             env = EnvReader { null },
             clock = WallClock { now },
             settings = beta,
-            channel = ReleaseChannel(UpgradeFetch { url -> lists += url; list.toByteArray() }),
+            channel = ReleaseChannel(EnvReader { null }, UpgradeFetch { url -> lists += url; list.toByteArray() }),
         )
         val read = (onBeta.check() as UpgradeCheckOutcome.Done).snapshot
         assertEquals("0.4.1-beta.2", read.latest)
         assertEquals(listOf("https://splice.torad.ai/download/releases.json"), lists)
     }
 
+    /** RED before: the beta channel read the process environment while the stable one read the daemon's, so a daemon
+     *  given another release site (SPLICE_RELEASE_URL) asked the public one on beta. */
+    @Test
+    fun `a beta tap reads the release site the daemon was given`() =
+        LocalReleaseSite("""[{"draft":false,"prerelease":true,"tag_name":"v7.7.7-beta.1"}]""").use { site ->
+            val onBeta = UpgradeChecks(
+                env = EnvReader { if (it == "SPLICE_RELEASE_URL") site.url else null },
+                clock = WallClock { now },
+                settings = { AutoUpdatePolicy(enabled = true, beta = true) },
+            )
+            testApplication {
+                mount(onBeta)
+                val tap = client.post("/api/upgrade/check").state()
+                assertEquals("read", tap.getValue("state").jsonPrimitive.content)
+                assertEquals("7.7.7-beta.1", tap.getValue("latest").jsonPrimitive.content)
+            }
+        }
+
     @Test
     fun `a second tap within ten seconds reuses the measured version`() = testApplication {
         mount()
         client.post("/api/upgrade/check")
         val fetches = asked.size
+        shim = launchShim("0.4.2")
         now += 4_000
         val again = client.post("/api/upgrade/check")
         assertEquals(HttpStatusCode.OK, again.status)
         assertEquals("0.4.1", again.state().getValue("latest").jsonPrimitive.content)
         assertEquals(fetches, asked.size)
         now += 6_000
-        assertEquals(HttpStatusCode.OK, client.post("/api/upgrade/check").status)
+        assertEquals("0.4.2", client.post("/api/upgrade/check").state().getValue("latest").jsonPrimitive.content)
     }
 
     @Test
     fun `a tap while a read is running shares its answer`() = testApplication {
         mount()
         hold = CountDownLatch(1)
+        next = launchShim("0.4.2")
         coroutineScope {
             val first = async(Dispatchers.IO) { client.post("/api/upgrade/check") }
             assertTrue(entered.await(WAIT_S, TimeUnit.SECONDS), "the first read started")

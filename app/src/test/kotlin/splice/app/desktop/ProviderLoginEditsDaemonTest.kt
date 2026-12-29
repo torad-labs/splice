@@ -2,22 +2,9 @@
 // the running provider at once, and its Console rows are the provider's own with live edit targets.
 package splice.app.desktop
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
-import io.ktor.client.request.delete
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.request.post
-import io.ktor.client.request.put
-import io.ktor.client.request.request
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
@@ -28,7 +15,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.Daemon
 import splice.app.DaemonStartup
@@ -38,29 +24,20 @@ import splice.auth.LoginFlow
 import splice.auth.LoginSessions
 import splice.auth.SignInResult
 import splice.core.auth.RefreshAttempt
-import splice.core.testing.TestPorts
+import splice.core.usage.PlanLimit
 import splice.head.awaitListening
-import splice.storage.config.FileHeldKey
-import splice.storage.config.MgmtKey
-import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
+import splice.upstream.retry.FileProviderHoldStore
+import splice.upstream.retry.ProviderHold
 import java.nio.file.Files
-import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
-import kotlin.time.Duration.Companion.milliseconds
 
-class ProviderLoginEditsDaemonTest {
-    private val client = HttpClient(CIO)
-    private val json = Json { ignoreUnknownKeys = true }
-    private val logged = java.util.concurrent.CopyOnWriteArrayList<String>()
-    private val controlPort = TestPorts.reserve()
+internal class ProviderLoginEditsDaemonTest : ProviderDaemonSupport("provider-login-edits") {
     private val gamma = FormatProvider(Format.RESPONSES, "gamma-1", "gamma-ok")
 
-    @TempDir
-    lateinit var tmp: Path
+    /** Another provider's block in splice.toml, when a test serves two. */
+    private var neighbor = ""
 
-    private val statePaths by lazy { StatePaths(baseOverride = tmp.resolve("state")) }
-    private val terminal by lazy { FileHeldKey(statePaths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get() }
     private val primaryFile by lazy { tmp.resolve("gamma-oauth.json") }
     private val poolDir by lazy { tmp.resolve("chatgpt-oauth").resolve(primaryFile.fileName.toString()) }
 
@@ -99,6 +76,36 @@ class ProviderLoginEditsDaemonTest {
                 addFreshLogin()
             }
         }
+
+    @Test
+    fun `a hold an earlier splice named by a hyphen is kept for its login and never lent to another`() = runBlocking {
+        val file = tmp.resolve("neighbor-oauth.json").toString().replace("\\", "/")
+        neighbor = """
+            [providers.gamma-spare]
+            dialect = "openai-responses"
+            base_url = "${gamma.baseUrl}"
+            auth = { kind = "chatgpt-oauth", file = "$file" }
+            [[providers.gamma-spare.models]]
+            id = "gamma-2"
+            context_window = 200000
+        """.trimIndent()
+        val spent = ProviderHold(null, PlanLimit("five_hour", System.currentTimeMillis() / 1_000L + 7_200L))
+        val neighborHold = statePaths.stateDir.resolve("gamma-spare-provider-hold.json")
+        listOf(statePaths.stateDir.resolve("gamma-work-provider-hold.json"), neighborHold).forEach { file ->
+            FileProviderHoldStore(file) { logged.add(it) }.save(spent)
+        }
+
+        running(accounts = scriptedSignIn()) {
+            assertEquals(200, put("/api/auth/gamma/order", orderBody(listOf("work", "spare", "primary"))).first)
+            assertEquals(200, door(SELECTOR, session = "session-upgraded").first)
+            assertEquals(SPARE_TOKEN, lastToken(), "work is still held, and the other provider's hold is not spare's")
+
+            val removed = delete("/api/auth/gamma/accounts/spare")
+
+            assertEquals(200, removed.first, removed.second)
+            assertEquals(spent, FileProviderHoldStore(neighborHold) { logged.add(it) }.load())
+        }
+    }
 
     /** The provider refuses two logins, so a turn is held off both and is served on the third. */
     private suspend fun primeHeldLogins() {
@@ -142,15 +149,17 @@ class ProviderLoginEditsDaemonTest {
     /** Asking again lifts spare's hold, and removing it takes it out of the live provider: no file, hold, row or
      *  choice. */
     private suspend fun removeSpareLogin() {
-        val holdFile = statePaths.stateDir.resolve("gamma-spare-provider-hold-login.json")
+        val holdFile = statePaths.stateDir.resolve("gamma%spare-provider-hold-login.json")
         assertTrue(Files.exists(holdFile), "the refused spare login keeps its hold")
         val asked = post("/api/auth/gamma/ask", """{"label":"spare"}""")
         assertEquals(200, asked.first, asked.second)
+        assertTrue(!Files.exists(holdFile), "asking again lets go of spare's hold, before anything is removed")
+        val quotaFile = Files.writeString(poolDir.resolve("spare-quota.json"), "{}")
         val removed = delete("/api/auth/gamma/accounts/spare")
         assertEquals(200, removed.first, removed.second)
         assertTrue(!Files.exists(poolDir.resolve("spare.json")), "spare's credential file is removed")
-        assertTrue(!Files.exists(poolDir.resolve("spare-quota.json")), "spare's quota file is gone")
-        assertTrue(!Files.exists(holdFile), "spare's hold is gone")
+        assertTrue(!Files.exists(quotaFile), "spare's quota file is gone")
+        assertTrue(!Files.exists(holdFile), "and its removal brings no hold back")
         val afterRemove = gammaRows()
         assertTrue("spare" !in afterRemove, "the removed login has no console row: $afterRemove")
         assertTrue("spare" !in orderLabels("gamma"), "the removed login is gone from the order")
@@ -207,102 +216,11 @@ class ProviderLoginEditsDaemonTest {
         return json.parseToJsonElement(body).jsonObject.labels("effective_order")
     }
 
-    private suspend fun awaitLive(key: String, done: (List<JsonObject>) -> Boolean): List<JsonObject> =
-        withTimeout(WAIT_MS) {
-            var turns = live(key)
-            while (!done(turns)) {
-                delay(POLL)
-                turns = live(key)
-            }
-            turns
-        }
-
-    private suspend fun live(key: String): List<JsonObject> {
-        val (status, body) = get("/api/heads/$key/turns/live")
-        assertEquals(200, status, "a provider's live turns read by its key: $body")
-        return json.parseToJsonElement(body).jsonObject.getValue("turns").jsonArray.map { it.jsonObject }
-    }
-
-    /** The state sign-in [id] on [key] ends in. */
-    private suspend fun awaitLogin(key: String, id: String): String = withTimeout(WAIT_MS) {
-        var state = ""
-        while (state !in setOf("signed_in", "live_after_restart", "restarting", "failed")) {
-            delay(POLL)
-            val (status, body) = get("/api/auth/$key/login/$id")
-            assertEquals(200, status, body)
-            state = json.parseToJsonElement(body).jsonObject.str("state")
-        }
-        state
-    }
-
     /** The credential the gamma provider's newest turn was sent with. */
     private fun lastToken(): String? {
         val auth = gamma.turns.last().headers["authorization"].orEmpty()
         val tokens = listOf(PRIMARY_TOKEN_AGAIN, PRIMARY_TOKEN, SPARE_TOKEN, WORK_TOKEN, FRESH_TOKEN)
         return tokens.firstOrNull { it in auth }
-    }
-
-    private fun orderBody(labels: List<String>) = labels.joinToString(",", "{\"order\":[", "]}") { "\"$it\"" }
-
-    private fun JsonObject.labels(key: String): List<String> = getValue(key).jsonArray.map { it.jsonPrimitive.content }
-
-    private fun JsonObject.str(key: String): String = getValue(key).jsonPrimitive.content
-
-    private suspend fun door(
-        selector: String,
-        stream: Boolean = false,
-        session: String = "provider-login-edits",
-    ): Pair<Int, String> {
-        val response = client.post("http://127.0.0.1:$controlPort/door/v1/messages") {
-            header("Authorization", "Bearer $terminal")
-            header("Content-Type", "application/json")
-            header("x-claude-code-session-id", session)
-            val messages = """[{"role":"user","content":"hello"}]"""
-            setBody("""{"model":"$selector","stream":$stream,"max_tokens":64,"messages":$messages}""")
-        }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private suspend fun get(path: String): Pair<Int, String> {
-        val response = client.get("http://127.0.0.1:$controlPort$path") { bearer() }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private suspend fun delete(path: String): Pair<Int, String> {
-        val response = client.delete("http://127.0.0.1:$controlPort$path") { bearer() }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private suspend fun post(path: String, body: String): Pair<Int, String> {
-        val response = client.post("http://127.0.0.1:$controlPort$path") {
-            bearer()
-            header("Content-Type", "application/json")
-            setBody(body)
-        }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private suspend fun put(path: String, body: String): Pair<Int, String> {
-        val response = client.put("http://127.0.0.1:$controlPort$path") {
-            bearer()
-            header("Content-Type", "application/json")
-            setBody(body)
-        }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private suspend fun patch(path: String, body: String): Pair<Int, String> {
-        val response = client.request("http://127.0.0.1:$controlPort$path") {
-            method = HttpMethod.Patch
-            bearer()
-            header("Content-Type", "application/json")
-            setBody(body)
-        }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private fun io.ktor.client.request.HttpRequestBuilder.bearer() {
-        header("Authorization", "Bearer ${MgmtKey(statePaths).get()}")
     }
 
     private suspend fun <T> running(accounts: ConsoleAccounts? = null, checks: suspend () -> T): T {
@@ -313,10 +231,10 @@ class ProviderLoginEditsDaemonTest {
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
             startup = DaemonStartup(accounts = accounts, traceStores = gatewayTraceStores(statePaths)),
         )
-        daemon.start()
-        runCatching { awaitListening(controlPort) }
-            .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
         try {
+            daemon.start()
+            runCatching { awaitListening(controlPort) }
+                .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
             return checks()
         } finally {
             gamma.midway?.countDown()
@@ -360,7 +278,7 @@ class ProviderLoginEditsDaemonTest {
             [[providers.gamma.models]]
             id = "gamma-1"
             context_window = 200000
-        """.trimIndent()
+        """.trimIndent() + "\n" + neighbor
     }
 
     /** A ChatGPT sign-in; a [label]led one is filed in the pool, marked as the login it is (OAuthAccountFiles). */
@@ -377,4 +295,3 @@ private const val WORK_TOKEN = "gamma-work-token"
 private const val SPARE_TOKEN = "gamma-spare-token"
 private const val FRESH_TOKEN = "gamma-fresh-token"
 private const val WAIT_MS = 20_000L
-private val POLL = 50.milliseconds

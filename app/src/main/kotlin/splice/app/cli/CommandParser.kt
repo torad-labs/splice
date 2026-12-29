@@ -149,7 +149,8 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         "[--no-browser | <head> [--label <name> [--discard]] | <server> [--key-stdin]]",
         CommandFactory { a ->
             val flag = a.indexOf(LABEL_FLAG)
-            val label = if (flag > 0) a.getOrNull(flag + 1) else null
+            // An option where the name should be is a forgotten name, never a label called --discard.
+            val label = if (flag > 0) a.getOrNull(flag + 1)?.takeUnless { it.startsWith("--") } else null
             val discard = DISCARD_FLAG in a
             val keyStdin = KEY_STDIN_FLAG in a
             val noBrowser = CONSOLE_NO_BROWSER in a

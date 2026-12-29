@@ -17,14 +17,12 @@
 // the transient cell goes red BY NAME; re-introduce a content fork here and the content-blind cell
 // goes red — so each pins one thing this file still owns.
 //
-// The rig mirrors TurnEndingAccountingTest's (same package, same provider/telemetry/drive idiom);
-// it is rebuilt here rather than shared because these cells need a RECORDING terminal where that
-// file needs a dead-client one, and its Rig is private to it.
+// The provider and the drive are the shared ones (ClaudexTurnFixture). The rig stays here because these
+// cells need a RECORDING terminal where TurnEndingAccountingTest's needs a dead-client one.
 package splice.head.turn
 
 import io.ktor.utils.io.ClosedWriteChannelException
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -35,9 +33,6 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.ClientWire
 import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
@@ -46,66 +41,33 @@ import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.Tear
 import splice.core.failure.Unreach
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.turn.CodeModeDivergenceMarker
 import splice.core.turn.ErrorType
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
-import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
-import splice.core.util.WallClock
-import splice.dialect.responses.ReasoningSettings
+import splice.head.CODEX_DAY_FILE
 import splice.head.HeadHealthCounters
-import splice.head.TestResponsesProvider
-import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
+import splice.head.claudexProvider
+import splice.head.codexDayTrace
 import splice.head.perf.PerfStats
-import splice.head.pipeline.TurnPipeline
-import splice.head.round.RunnerSignals
+import splice.head.solDrive
+import splice.head.solMeta
 import splice.head.testVoice
-import splice.head.usage.OutputClamp
-import splice.head.wire.ClientChannel
-import splice.head.wire.ClientInbound
-import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.SseEmitter
 import splice.head.wire.SseEmitterFactory
 import splice.head.wire.StreamWiring
 import splice.head.wire.TurnTerminal
-import splice.storage.ActivityDays
 import splice.storage.io.AsyncFileIo
-import splice.upstream.BuiltTurn
-import splice.upstream.Provider
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.failure.ErrorMessage
 import splice.upstream.failure.FailedReply
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.LiveLimit
-import splice.upstream.retry.TurnWatchdog
 import splice.upstream.transport.SseFrameTooLarge
 import splice.upstream.transport.StreamTornBeforeClient
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.time.Duration.Companion.seconds
-
-private const val TRACE_DAY_EPOCH_MS = 1_789_725_600_000L
-
-/** Holds a credential so provider construction is honest; the surface under test never dials out. */
-private class ConnEndFakeAuth : RefreshableAuthProvider {
-    override suspend fun credentials() = Credentials.Bearer("tok", "acct")
-    override suspend fun refresh() = credentials()
-    override suspend fun describe() = AuthDescription(true, "fake")
-}
 
 /** The real emitter, recording what it was handed: the cause's own TYPE and whether a re-send repeats it. The words
  *  the client reads are in [frames], as the emitter wrote them. */
@@ -141,23 +103,6 @@ class TurnConnEndTest {
         tmp = tempDir
     }
 
-    private fun provider(): Provider = TestResponsesProvider(
-        tuning = ProviderTuning(
-            name = ProviderName(key = "codex", label = "claudex"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
-            pinnedModel = "gpt-5.6-sol",
-            auth = ConnEndFakeAuth(),
-            locations = ProviderLocations(baseUrl = "http://127.0.0.1:1"),
-            watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-            loginCommand = "claudex login",
-        ),
-        reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
-    )
-
     /** One TurnConnEnd plus the drive it is handed; [tag] isolates each case's perf file. */
     private inner class Rig(private val tag: String, private val traceEnabled: Boolean = false) {
         val logged = CopyOnWriteArrayList<String>()
@@ -169,8 +114,8 @@ class TurnConnEndTest {
         lateinit var emitter: ConnEndRecordingTerminal
         val connEnd: TurnConnEnd
         init {
-            val p = provider()
-            connEnd = TurnConnEnd(p, log, telemetry, TurnFailures(p), health)
+            val p = claudexProvider()
+            connEnd = TurnConnEnd(p, log, telemetry, health)
         }
 
         /** The real emitter for a turn whose content counter is [perf]'s, as the streaming path builds it. */
@@ -191,69 +136,22 @@ class TurnConnEndTest {
         /** The turn record the trace wrote, once the async writer has drained. */
         fun turnRecord() = run {
             assertEquals(true, AsyncFileIo.drain())
-            Json.parseToJsonElement(Files.readAllLines(traceDir.resolve("codex-2026-09-18.jsonl")).last()).jsonObject
+            Json.parseToJsonElement(Files.readAllLines(traceDir.resolve(CODEX_DAY_FILE)).last()).jsonObject
         }
 
         suspend fun drive(): TurnDrive {
             val perf = TurnPerf()
             emitter = emitterFor(perf)
-            val meta = TurnMeta(
-                compact = false,
-                reasoning = TurnReasoning(
-                    showReasoning = ReasoningDisplay.TEXT,
-                    effort = "high",
-                    summary = "detailed",
-                    budgetTokens = null,
-                ),
-                route = TurnRoute(
-                    stream = true,
-                    originalModel = "claude-codex--gpt-5.6-sol",
-                    upstreamModel = "gpt-5.6-sol",
-                    clientMaxTokens = 100,
-                ),
-            )
-            return TurnDrive(
-                inputs = TurnInputs(
-                    built = BuiltTurn(
-                        requestBody = buildJsonObject { },
-                        meta = meta,
-                        extraHeaders = emptyMap(),
-                        toolSearch = null,
-                    ),
-                    slot = TurnSlot(InflightGate(LiveLimit { 1 }).admittedSlot()) {},
-                    t0 = 0,
-                    perf = perf,
-                    trace = if (traceEnabled) newTrace(meta) else null,
-                    voice = testVoice,
-                ),
-                emitter = emitter,
-                watchdog = TurnWatchdog(WatchdogBudget(10.seconds, 10.seconds, 30.seconds)),
-                pipeline = TurnPipeline(
-                    CompactStats(perfFile.resolveSibling("compact-$tag.jsonl")),
-                    log = log,
-                    clampOutput = OutputClamp { it },
-                ),
-                signals = RunnerSignals(),
-                channel = ClientChannel(
-                    ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-                    Mutex(),
-                    AtomicBoolean(false),
-                ),
+            val meta = solMeta()
+            return solDrive(
+                emitter,
+                perfFile.resolveSibling("compact-$tag.jsonl"),
+                log,
+                meta,
+                perf = perf,
+                trace = if (traceEnabled) codexDayTrace(traceDir, meta) else null,
             )
         }
-
-        private fun newTrace(meta: TurnMeta) = splice.head.syntheticTraceStore(
-            ActivityDays(
-                traceDir,
-                "codex",
-                retentionDays = 7,
-                clock = WallClock { TRACE_DAY_EPOCH_MS },
-                ownerOnly = true,
-            ),
-            head = "codex",
-            maxBodyChars = 4096,
-            now = WallClock { TRACE_DAY_EPOCH_MS },
-        ).begin(meta, ClientInbound("POST", "/v1/messages", emptyMap(), "synthetic request"))
     }
 
     /** Drives the oversized-event arm with [contentFrames] frames already counted for the turn. */
@@ -394,7 +292,7 @@ class TurnConnEndTest {
         }
         val row = Json.parseToJsonElement(Files.readAllLines(rig.perfFile).last()).jsonObject
         assertEquals("1", row.getValue(PerfKeys.CODE_MODE_DIVERGENCE).jsonPrimitive.content)
-        val day = rig.traceDir.resolve("codex-2026-09-18.jsonl")
+        val day = rig.traceDir.resolve(CODEX_DAY_FILE)
         val turn = Json.parseToJsonElement(Files.readAllLines(day).last()).jsonObject
         val divergence = turn.getValue("perf").jsonObject.getValue("counters").jsonObject
             .getValue(PerfKeys.CODE_MODE_DIVERGENCE).jsonPrimitive.content
@@ -413,7 +311,7 @@ class TurnConnEndTest {
         val drive = rig.drive()
         repeat(3) { rig.health.provider() }
         repeat(5) { rig.health.local() }
-        val p = provider()
+        val p = claudexProvider()
         val ending = TurnKnownEnd(p, rig.log, rig.telemetry, rig.health)
         val body = """{"error":{"type":"rate_limit_error","message":"synthetic rate limit"}}"""
         val reply = FailedReply(429, emptyMap(), body, LoginOwner.SPLICE, sent = { _, _ -> false }, Instant.EPOCH)

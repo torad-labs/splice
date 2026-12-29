@@ -44,10 +44,12 @@ function diagnostic(error: unknown): ModError {
     : { message: String(error).slice(0, 2048) };
 }
 
-function frozen<T>(value: T): T {
-  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+// A handler can hand on an object it froze itself, whose children are still open, so a frozen parent is walked too.
+function frozen<T>(value: T, seen = new Set<unknown>()): T {
+  if (value && typeof value === "object" && !seen.has(value)) {
+    seen.add(value);
     Object.freeze(value);
-    for (const child of Object.values(value)) frozen(child);
+    for (const child of Object.values(value)) frozen(child, seen);
   }
   return value;
 }
@@ -564,9 +566,8 @@ class Host {
   readonly #pipe = new Pipe();
   readonly #stop = Promise.withResolvers<string>();
   readonly #admission = Promise.withResolvers<boolean>();
-  readonly #started = Promise.withResolvers<void>();
+  readonly #started = Promise.withResolvers<Hooks>();
   readonly #abort = new AbortController();
-  #hooks?: Hooks;
   #eventPending = false;
   #requests = 0;
 
@@ -595,7 +596,6 @@ class Host {
       const hooks = new Hooks(surfaces, this.#pipe, this.#handle(store, surfaces));
       await this.#load(hooks.on, files);
       if (this.#abort.signal.aborted) return 0;
-      this.#hooks = hooks;
       const notice = `Mod ${this.name}: turn handlers observe only; Register<"full"> is not served.`;
       const refused = [...hooks.refused];
       if (!this.#pipe.send({
@@ -605,7 +605,7 @@ class Host {
       const lifecycle = { mod: this.name, version: manifest.version } satisfies ModLifecycle;
       const start = { ...lifecycle, served: hooks.events, refused } satisfies ModStart;
       await hooks.dispatch("mod.start", start, EVENT_MS, this.#abort.signal);
-      this.#started.resolve();
+      this.#started.resolve(hooks);
       const reason = await this.#stop.promise;
       await hooks.dispatch("mod.stop", { ...lifecycle, reason } satisfies ModStop, STOP_MS);
       return 0;
@@ -658,10 +658,9 @@ class Host {
     try {
       const name = requests.find(key => key === event);
       if (!name || !object(payload)) throw new Error(`Invalid request: ${event}.`);
-      await this.#started.promise;
-      if (!this.#hooks) throw new Error("Mod not ready.");
+      const hooks = await this.#started.promise;
       handed = true;
-      const value = await this.#hooks.request(name, payload, this.#abort.signal, release);
+      const value = await hooks.request(name, payload, this.#abort.signal, release);
       if (!this.#pipe.send({ type: "result", id, value })) throw new Error("Could not send answer (256 KiB maximum).");
     } catch (error) {
       if (!handed) release();
@@ -673,9 +672,9 @@ class Host {
   async #event(name: string, payload: Payload) {
     let handled = false;
     try {
-      await this.#started.promise;
+      const hooks = await this.#started.promise;
       handled = name === "mod.start" || name === "mod.stop" ||
-        await this.#hooks?.dispatch(name, payload, EVENT_MS, this.#abort.signal) === true;
+        await hooks.dispatch(name, payload, EVENT_MS, this.#abort.signal);
     } catch (error) {
       this.#pipe.send({ type: "error", event: name, message: diagnostic(error).message });
     } finally {

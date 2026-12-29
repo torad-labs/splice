@@ -17,7 +17,7 @@ internal class LedgerIndex {
     private val recent = ArrayDeque<HeldRow>()
     private val hours = HashMap<Instant, HourRows>()
     private val kept = Duration.ofDays(HELD_DAYS)
-    private var newest = Instant.EPOCH
+    private var newest = Instant.MIN
 
     // Every row that arrived from here on is in [recent].
     private var heldFrom = Instant.MIN

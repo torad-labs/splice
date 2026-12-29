@@ -39,7 +39,7 @@ internal class DesktopHarnessRouteOps {
         val set = mutableMapOf<HarnessFamily, HarnessEdit>()
         val reset = mutableSetOf<HarnessFamily>()
         body.forEach { (key, value) ->
-            val family = words.family(key) ?: return@forEach
+            val family = checkNotNull(words.family(key))
             if (value is JsonObject) set[family] = edit(family, value) else reset += family
         }
         return HarnessPatch.Changes(set, reset)

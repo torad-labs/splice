@@ -61,6 +61,7 @@ import splice.desktop.REMOTE_DOOR_PATH
 import splice.desktop.harness.DesktopHarnessRoutes
 import splice.desktop.harness.HarnessTargetSource
 import splice.desktop.setup.DesktopAct
+import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.SteerDelivery
 import splice.desktop.steer.SteerSubmission
 import splice.http.JsonBody
@@ -171,12 +172,25 @@ internal class DesktopRoutes(
         JsonReply(HttpStatusCode.OK, buildJsonObject { put("ok", true) }.toString()).send(call)
     }
 
+    /** The open Desktop part's steer line, or null once its absence is answered. */
+    private suspend fun steerOf(call: ApplicationCall): DesktopSteer? {
+        val steer = (opened(call) ?: return null).steer
+        if (steer == null) {
+            JsonReply(HttpStatusCode.ServiceUnavailable, ControlBodies.errorJson(NOT_OPEN)).send(call)
+        }
+        return steer
+    }
+
+    /** The session a request names, or null once a request that names none is answered. */
+    private suspend fun sessionOf(call: ApplicationCall): String? {
+        val session = call.request.queryParameters["session"]?.trim().orEmpty()
+        if (session.isNotEmpty()) return session
+        JsonReply(HttpStatusCode.BadRequest, ControlBodies.errorJson("session is required")).send(call)
+        return null
+    }
+
     private suspend fun steer(call: ApplicationCall) {
-        val desktop = opened(call) ?: return
-        val steer = desktop.steer ?: return JsonReply(
-            HttpStatusCode.ServiceUnavailable,
-            ControlBodies.errorJson(NOT_OPEN),
-        ).send(call)
+        val steer = steerOf(call) ?: return
         val body = jsonBody.parse(call)
         val target = JsonScalars.str(body, STEER_KEY_TARGET).orEmpty()
         val id = JsonScalars.str(body, "id").orEmpty()
@@ -229,11 +243,7 @@ internal class DesktopRoutes(
     }
 
     private suspend fun steerStatus(call: ApplicationCall) {
-        val desktop = opened(call) ?: return
-        val steer = desktop.steer ?: return JsonReply(
-            HttpStatusCode.ServiceUnavailable,
-            ControlBodies.errorJson(NOT_OPEN),
-        ).send(call)
+        val steer = steerOf(call) ?: return
         val id = call.parameters["id"]?.trim().orEmpty()
         val found = steer.status(id)
         if (found == null) {
@@ -265,15 +275,8 @@ internal class DesktopRoutes(
     }
 
     private suspend fun steerNext(call: ApplicationCall) {
-        val desktop = opened(call) ?: return
-        val steer = desktop.steer ?: return JsonReply(
-            HttpStatusCode.ServiceUnavailable,
-            ControlBodies.errorJson(NOT_OPEN),
-        ).send(call)
-        val session = call.request.queryParameters["session"]?.trim().orEmpty()
-        if (session.isEmpty()) {
-            return JsonReply(HttpStatusCode.BadRequest, ControlBodies.errorJson("session is required")).send(call)
-        }
+        val steer = steerOf(call) ?: return
+        val session = sessionOf(call) ?: return
         val timeoutMs = call.request.queryParameters["timeout_ms"]
             ?.toLongOrNull()
             ?.coerceIn(STEER_POLL_MIN_MS, STEER_POLL_MAX_MS)
@@ -294,11 +297,7 @@ internal class DesktopRoutes(
     }
 
     private suspend fun steerReceipt(call: ApplicationCall) {
-        val desktop = opened(call) ?: return
-        val steer = desktop.steer ?: return JsonReply(
-            HttpStatusCode.ServiceUnavailable,
-            ControlBodies.errorJson(NOT_OPEN),
-        ).send(call)
+        val steer = steerOf(call) ?: return
         val body = jsonBody.parse(call)
         val id = JsonScalars.str(body, "id").orEmpty()
         val rawStatus = JsonScalars.str(body, STEER_KEY_STATUS).orEmpty()
@@ -318,15 +317,8 @@ internal class DesktopRoutes(
     }
 
     private suspend fun steerIdle(call: ApplicationCall) {
-        val desktop = opened(call) ?: return
-        val steer = desktop.steer ?: return JsonReply(
-            HttpStatusCode.ServiceUnavailable,
-            ControlBodies.errorJson(NOT_OPEN),
-        ).send(call)
-        val session = call.request.queryParameters["session"]?.trim().orEmpty()
-        if (session.isEmpty()) {
-            return JsonReply(HttpStatusCode.BadRequest, ControlBodies.errorJson("session is required")).send(call)
-        }
+        val steer = steerOf(call) ?: return
+        val session = sessionOf(call) ?: return
         steer.markIdle(session)
         JsonReply(HttpStatusCode.NoContent, "").send(call)
     }

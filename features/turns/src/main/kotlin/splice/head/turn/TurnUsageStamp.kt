@@ -61,15 +61,10 @@ internal class TurnUsageStamp(
     }
 
     /** A turn that ended before its finish (an ending, a connection that threw, a cancellation) has no aggregate
-     *  outcome. Stamp the returned raw-post prefix and nothing from the interrupted post; [claimUsageStamp] makes
+     *  outcome. Stamp the returned raw-post prefix and nothing from the interrupted post; the claim makes
      *  repeated cleanup safe. */
-    suspend fun stampKnown(drive: TurnDrive) = withContext(NonCancellable) {
-        val known = drive.rawRoundUsage() ?: return@withContext
-        if (!drive.claimUsageStamp()) return@withContext
-        setKnownCounters(drive, known)
-        if (known.unrecordedOutputTokens > 0) {
-            drive.perf.timed(PerfKeys.USAGE_MS) { usageStore.appendOutputTokens(known.unrecordedOutputTokens) }
-        }
+    suspend fun stampKnown(drive: TurnDrive) {
+        drive.rawRoundUsage()?.let { known -> stampSalvaged(drive, known) }
     }
 
     private fun setKnownCounters(drive: TurnDrive, usage: Usage) {

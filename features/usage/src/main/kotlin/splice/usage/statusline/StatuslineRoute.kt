@@ -49,7 +49,7 @@ public class StatuslineRoute(
         // kt-head-scoped-config-must-be-keyed on its first tree scan (2026-07-26). `key` is
         // non-empty here — the managed == null early return above guarantees it resolved.
         val roots = config.getConfig(key).statuslineGitRoots
-        val renderer = renderers.get(managed.key, managed.label, roots, managed.statusline.catalog) {
+        val renderer = renderers.get(managed, roots) {
             StatuslineRenderer(
                 managed.label,
                 StatuslineGit(roots, home = UserHome.dir()),
@@ -93,7 +93,6 @@ public class StatuslineRoute(
     // A statusline payload splice did not author and cannot answer to: a missing session id is the
     // absence of an OPTIONAL field, not a failure, and the render path has no sink — it degrades to
     // the no-session view.
-    // A missing optional session id is absence, not a failure.
     private fun sessionId(stdin: String): String? =
         JsonScalars.objectOrNull(json, stdin)?.let { JsonScalars.str(it, "session_id") }
 }

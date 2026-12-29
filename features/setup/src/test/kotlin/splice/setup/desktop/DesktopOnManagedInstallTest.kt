@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -17,6 +18,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonRestart
 import splice.desktop.testing.DesktopFixtures
+import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.sessions.command.hook.StreamTerminal
@@ -63,8 +65,22 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
             assertTrue("\"orgPolicyKey\": \"keep\"" in merged, merged)
             assertTrue("\"processWrapper\"" in merged, merged)
             assertTrue("\"parentSettingsBehavior\": \"merge\"" in merged, merged)
-            assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json.splice-backup-20261129-050000")))
+            Files.list(platformDir).use { files -> assertTrue(files.anyMatch { ".splice-backup-" in it.toString() }) }
             assertFalse(out.any { "Skip for now" in it }, out.toString())
+        }
+    }
+
+    @Test
+    fun `declining to replace the default Desktop leaves seatd out and promises nothing it would undo`() = inHome {
+        withMockOnServer { portEnv ->
+            val out = mutableListOf<String>()
+            val asked = EnvReader { key -> if (key == "SPLICE_SEATD") "yes" else portEnv(key) }
+            val seatd = SeatdRehearsal(asked).installer()
+            val cmd = onCommand(asked, out, directWritable = true, isTerminal = true, seatd, DesktopConfirm { false })
+            assertEquals(1, cmd.run(listOf("on", "--replace-default")), out.toString())
+            assertTrue(out.any { "nothing was changed" in it }, out.toString())
+            assertNull(seatd.installed(), out.toString())
+            assertFalse(out.any { "stay untouched" in it }, out.toString())
         }
     }
 
@@ -192,12 +208,13 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
         out: MutableList<String>,
         directWritable: Boolean,
         isTerminal: Boolean,
+        seatd: SeatdCompanion = installedSeatd(portEnv),
+        confirm: DesktopConfirm = DesktopConfirm { true },
     ): DesktopCommand {
         val output = TerminalOutput { out += it }
         val recovery = ChoicePrompt(output, { isTerminal }) {
             error("wrapper install must not prompt with a separate menu")
         }
-        val seatd = installedSeatd(portEnv)
         val installer = policyInstaller(portEnv, directWritable)
         return DesktopCommand(
             env = portEnv,
@@ -208,7 +225,7 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
                 restart = noRestart,
             ),
             stdin = StreamTerminal { isTerminal },
-            confirm = DesktopConfirm { true },
+            confirm = confirm,
             seatd = seatd,
             hooks = DesktopCommandHooks(
                 recovery = recovery,

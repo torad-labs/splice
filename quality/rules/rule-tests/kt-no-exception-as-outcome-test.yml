@@ -25,16 +25,20 @@ valid:
   # census found). Pinned so a future widening is a deliberate edit, not an accident.
   - 'public class OAuthAccountRefused(public val reason: String) : IllegalArgumentException(reason)'
   - 'internal class WizardCancelled(reason: String) : Exception(reason)'
+  # an exception as a type ARGUMENT of the supertype is not the supertype
+  - 'internal class FailureHolder : Holder<RuntimeException>()'
 invalid:
   # the named scar
   - 'public class AllAccountsExhausted(public val earliestResetEpochSeconds: Long?) : IllegalStateException(AccountResetText.exhausted(earliestResetEpochSeconds))'
   # supertype WITH arguments — reached through the constructor_invocation wrapper
   - 'public class UpstreamAuthMissing : RuntimeException("no upstream credentials")'
   - 'public class StreamTornBeforeClient(cause: Throwable) : RuntimeException("stream torn before first client frame", cause)'
-  # ...and the BARE supertype spelling, which has no wrapper at all
   - 'internal class RequestBodyTooLarge(val limit: Int) : RuntimeException()'
-  # fully-qualified spelling must not escape
+  # ...and the BARE supertype, which has no wrapper at all: a secondary constructor makes the call
+  - 'internal class RoundRefused : RuntimeException { constructor() : super("round refused") }'
+  # fully-qualified spellings must not escape
   - 'public class GatewayAtCapacityException : kotlin.RuntimeException("gateway at capacity")'
+  - 'public class GatewayAtCapacityException : java.lang.RuntimeException("gateway at capacity")'
   # a multi-line declaration with constructor properties
   - |
     public class UpstreamFailed(

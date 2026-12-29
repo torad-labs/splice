@@ -44,12 +44,7 @@ import splice.head.usage.TurnSpend
 import splice.head.wire.TurnTrace
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.FileIoTask
-
-// V4-122: ERR_SNIPPET lives in splice.core.util now, at the same 200 this declaration carried.
-// It was declared three times — here at 200, in UpstreamClient.kt and WsLogKeys.kt at 160 — for one
-// meaning, so the same upstream message appeared at two lengths in one investigation. This value
-// was the one KEPT because it is what FailureText.kt and TurnKnownEnd.kt use for text the client
-// can SEE, and those bytes are oracle-pinned; the two log-only surfaces widened to match.
+import java.time.Instant
 
 /** Renders the per-turn observability: the turn line, error lines, the perf row+line, and the
  *  cache log line. Split out so the driver stays drive-only (the audit's god-file finding). */
@@ -112,16 +107,17 @@ internal class TurnTelemetry(
         failure: PerfFailure,
         cause: FailureCause?,
     ) {
-        recordEndingTimes(drive, cause)
+        recordEndingTimes(drive, cause?.resumeAt, cause)
         drive.perf.mark(PerfKeys.TOTAL)
-        drive.perf.setCount(PerfKeys.ATTEMPTS, drive.perfCounter(PerfKeys.ATTEMPTS))
+        drive.perf.setCount(PerfKeys.ATTEMPTS, drive.perf.count(PerfKeys.ATTEMPTS))
         val ending = RowEnding(outcomeTag, rateLimited, failure, perfStats.clock(), cause)
         held.write(drive.sourceRow, drive.meta) { usage -> writeRow(drive, ending, usage) }
     }
 
-    /** A retry horizon also schedules a held session, but only an actual quota reset describes a spent window. */
-    private fun recordEndingTimes(drive: TurnDrive, cause: FailureCause?) {
-        cause?.resumeAt?.epochSecond?.let { resume ->
+    /** When the turn [resumes], and the quota reset [cause] proves: a retry horizon also schedules a held session, but
+     *  only an actual quota reset describes a spent window. */
+    private fun recordEndingTimes(drive: TurnDrive, resumes: Instant?, cause: FailureCause?) {
+        resumes?.epochSecond?.let { resume ->
             drive.perf.setCount(PerfKeys.RESUME_AT_EPOCH_SECONDS, resume)
         }
         HeldCauseTimes.quotaResetEpochSeconds(cause)?.let { reset ->
@@ -132,12 +128,7 @@ internal class TurnTelemetry(
     /** A restart retains the exact active hold's wake horizon and its separately proved quota reset, where stated. */
     fun recordHeldTimes(drive: TurnDrive) {
         val ledger = drive.retry?.ledger ?: return
-        ledger.resumeAt?.epochSecond?.let { resume ->
-            drive.perf.setCount(PerfKeys.RESUME_AT_EPOCH_SECONDS, resume)
-        }
-        HeldCauseTimes.quotaResetEpochSeconds(ledger.heldCause)?.let { reset ->
-            drive.perf.setCount(PerfKeys.EARLIEST_RESET_EPOCH_SECONDS, reset)
-        }
+        recordEndingTimes(drive, ledger.resumeAt, ledger.heldCause)
     }
 
     /** Every row still waiting on a source round, written with what is known: a head stop calls this once its

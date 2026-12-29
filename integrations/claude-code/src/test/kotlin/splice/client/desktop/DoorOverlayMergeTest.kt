@@ -5,6 +5,7 @@ package splice.client.desktop
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -31,11 +32,25 @@ class DoorOverlayMergeTest(@param:TempDir private val tmp: Path) {
         overlay.getValue("env").jsonObject.mapValues { (_, value) -> value.jsonPrimitive.content }
 
     @Test
-    fun `a caller env that is not an object cannot drop splice's env`() {
+    fun `a caller env or hooks of the wrong shape cannot drop splice's own`() {
         val overlay = overlayOf(merged(listOf("--settings", """{"env":"nope","statusLine":$status}""")))
         assertEquals("605760000", envOf(overlay)["API_TIMEOUT_MS"])
         assertEquals("0", envOf(overlay)["CLAUDE_CODE_USE_BEDROCK"])
         assertEquals(Json.parseToJsonElement(status), overlay["statusLine"])
+
+        val login = Json.parseToJsonElement("""{"hooks":[{"type":"command","command":"/login"}]}""").jsonObject
+        val theirs = Json.parseToJsonElement("""{"hooks":[{"type":"command","command":"acme"}]}""").jsonObject
+        val own = session.overlay(marked = false, markKey = "spliceLaunch", mapOf("UserPromptSubmit" to listOf(login)))
+        val given = mapOf(
+            "null" to listOf(login),
+            "7" to listOf(login),
+            """{"UserPromptSubmit":null}""" to listOf(login),
+            """{"UserPromptSubmit":[$theirs]}""" to listOf(login, theirs),
+        )
+        given.forEach { (hooks, wanted) ->
+            val merged = overlayOf(DoorOverlayMerge(own, null).merge(listOf("--settings", """{"hooks":$hooks}""")))
+            assertEquals(wanted, merged.getValue("hooks").jsonObject.getValue("UserPromptSubmit").jsonArray, hooks)
+        }
     }
 
     @Test
@@ -56,5 +71,12 @@ class DoorOverlayMergeTest(@param:TempDir private val tmp: Path) {
         assertEquals("bar", env["FOO"])
         assertEquals("x-splice-wrapper: acme-ai/1.4.0", result.headers)
         assertTrue(result.hasCallerSettings)
+
+        // a word that only spells --settings is another option's prompt, or the prompt itself
+        val prompt = listOf("--system-prompt", "--settings", "hello", "--append-system-prompt", "--")
+        val tail = listOf("--", "--settings", "x")
+        val sorted = merged(prompt + listOf("--settings", inline, "--settings={}") + tail)
+        assertEquals(prompt + tail, (sorted as DoorOverlayMerge.Merged.Ready).args)
+        assertEquals(result.headers, sorted.headers)
     }
 }

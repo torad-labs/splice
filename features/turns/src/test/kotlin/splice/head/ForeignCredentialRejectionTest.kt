@@ -26,12 +26,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
-import splice.core.usage.QuotaSnapshot
-import splice.core.usage.QuotaWindow
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
 import splice.head.usage.QuotaTracker
@@ -110,8 +106,8 @@ private class PoolRig(root: Path, val upstream: RejectingUpstream) {
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
 
     init {
-        primaryQuota.record(quota(10.0))
-        backupQuota.record(quota(37.0))
+        primaryQuota.record(plusPlanQuota(10.0))
+        backupQuota.record(plusPlanQuota(37.0))
         runBlocking { head.start() }
         awaitListening(head.port)
     }
@@ -143,23 +139,10 @@ private class PoolRig(root: Path, val upstream: RejectingUpstream) {
             credentialPresent = true,
         )
 
-    private fun quota(used: Double): QuotaSnapshot {
-        val reset = System.currentTimeMillis() / MS_PER_S + HOUR_S
-        return QuotaSnapshot(
-            fiveHour = QuotaWindow(used, reset, FIVE_HOURS_S),
-            sevenDay = QuotaWindow(20.0, reset + WEEK_RESET_AFTER_S, WEEK_S),
-            plan = "plus",
-        )
-    }
-
     private fun provider(): CodexProvider = CodexProvider(
         tuning = ProviderTuning(
             name = ProviderName(key = "codex", label = "claudex"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
+            catalog = solCatalog(),
             pinnedModel = "gpt-5.6-sol",
             auth = primaryAuth,
             locations = ProviderLocations(baseUrl = upstream.baseUrl),
@@ -192,11 +175,12 @@ class ForeignCredentialRejectionTest(@param:TempDir private val root: Path) {
         val rig = PoolRig(root, RejectingUpstream { rejection(FOREIGN_MASKED_KEY) })
         try {
             rig.turn()
+            val firstTurns = rig.upstream.authorizations.size
             rig.turn()
             assertEquals(
-                "Bearer $PRIMARY_TOKEN",
-                rig.upstream.authorizations.last(),
-                "the account's credential was not marked unavailable, so the next turn keeps it",
+                setOf("Bearer $PRIMARY_TOKEN"),
+                rig.upstream.authorizations.drop(firstTurns).toSet(),
+                "the account's credential was not marked unavailable, so the next turn goes upstream with it",
             )
         } finally {
             rig.close()
@@ -245,9 +229,3 @@ private const val BACKUP_TOKEN = "backup-token"
 private val FOREIGN_MASKED_KEY = "sk-test0" + "*".repeat(40) + "Zq9x"
 private val OWN_MASKED_KEY = "prima" + "*".repeat(12) + "oken"
 private val BACKUP_MASKED_KEY = "backu" + "*".repeat(12) + "oken"
-
-private const val MS_PER_S = 1_000L
-private const val HOUR_S = 3_600L
-private const val WEEK_RESET_AFTER_S = 82_800L
-private const val FIVE_HOURS_S = 18_000L
-private const val WEEK_S = 604_800L

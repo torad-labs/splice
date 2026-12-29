@@ -89,7 +89,7 @@ class PooledAccountHoldPersistenceTest {
             chosen(pool).cooldown.markUnavailable(SIX_DAYS_MS)
         }
         listOf("primary", "backup").forEach {
-            assertTrue(Files.exists(state.stateDir.resolve("head-$it-provider-hold.json")), it)
+            assertTrue(Files.exists(state.stateDir.resolve("head%$it-provider-hold.json")), it)
         }
 
         val rebuilt = requireNotNull(pools.build(wired, trackers(tmp), files.forAccounts("head", wired)))
@@ -119,6 +119,8 @@ class PooledAccountHoldPersistenceTest {
         val again = requireNotNull(pools.build(wired, trackers(tmp), files.forPool("head", wired)))
 
         assertEquals(0L, again.providerResetForMs, "the new login is not held, so the command is not out of logins")
+        val held = again.members.associate { it.label to (it.cooldown.providerUnavailableForMs() > 0L) }
+        assertEquals(mapOf("primary" to true, "backup" to false), held, "only the login that stayed is still held")
     }
 }
 

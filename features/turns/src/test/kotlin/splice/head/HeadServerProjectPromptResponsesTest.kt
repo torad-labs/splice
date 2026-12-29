@@ -15,11 +15,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -27,8 +29,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.prompt.HeadSystemPrompt
 import splice.core.prompt.SystemPromptLayers
 import splice.core.topology.ProjectConfig
@@ -78,11 +78,7 @@ class HeadServerProjectPromptResponsesTest(@param:TempDir private val root: Path
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = HEAD_KEY, label = "claudex"),
-                    catalog = ModelCatalog(
-                        discoveryPrefix = "claude-codex--",
-                        models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                        defaultContextWindow = 272_000,
-                    ),
+                    catalog = solCatalog(),
                     pinnedModel = "gpt-5.6-sol",
                     auth = ResponsesProjectAuth(),
                     locations = ProviderLocations(baseUrl = mock.baseUrl),
@@ -127,6 +123,9 @@ class HeadServerProjectPromptResponsesTest(@param:TempDir private val root: Path
 
     private fun JsonObject.input() = getValue("input").jsonArray.map { it.jsonObject }
 
+    /** The first [count] input items as text, where the order of an item's keys counts, as it does for a cached prefix. */
+    private fun JsonObject.serialized(count: Int): List<String> = input().take(count).map { it.toString() }
+
     private fun JsonObject.ruleIndexes(): List<Int> = input().mapIndexedNotNull { index, item ->
         index.takeIf { item["role"]?.jsonPrimitive?.content == "developer" && ruleText(item) in RULES }
     }
@@ -149,9 +148,13 @@ class HeadServerProjectPromptResponsesTest(@param:TempDir private val root: Path
         val one = upstreamBody(first)
         val two = upstreamBody(second)
 
-        val at = one.ruleIndexes().first()
-        assertEquals(at, two.ruleIndexes().first(), "the prompts stay put while the conversation grows")
-        assertEquals(one.input().take(at), two.input().take(at), "everything before them is byte-identical")
-        assertEquals(one["prompt_cache_key"], two["prompt_cache_key"], "the cache key is the conversation's")
+        val at = one.ruleIndexes()
+        assertEquals(RULES.size, at.size, "every prompt rides: $one")
+        assertEquals(at, two.ruleIndexes(), "the prompts all stay put while the conversation grows")
+        val prefix = at.last() + 1
+        assertEquals(one.serialized(prefix), two.serialized(prefix), "everything through the last is byte-identical")
+        val cacheKey = one["prompt_cache_key"]?.jsonPrimitive?.contentOrNull
+        assertFalse(cacheKey.isNullOrBlank(), "a turn with a session carries a cache key: $one")
+        assertEquals(cacheKey, two["prompt_cache_key"]?.jsonPrimitive?.contentOrNull, "the key is the conversation's")
     }
 }

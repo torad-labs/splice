@@ -24,7 +24,7 @@ internal class PerfQueryFilter(
     private val sources: PerfQuerySources,
 ) {
     private val tags: ProjectTags? = if (PROJECT_FILTER in query.filters) projects?.invoke() else null
-    private val accountNames = HashMap<String, AccountReading?>()
+    private val accountNames = HashMap<String, AccountReading>()
     private val missingAccounts = HashSet<String>()
     private val legacy = (
         TurnsFilterReader()(
@@ -63,7 +63,7 @@ internal class PerfQueryFilter(
             key in ignored || when (key) {
                 SESSION_FILTER -> links.sessionId == value
                 PROJECT_FILTER -> project(links.sessionId, links.projectId, value)
-                ACCOUNT -> account(scope.head)?.matches(links.accountId, value) == true
+                ACCOUNT -> account(scope.head).matches(links.accountId, value)
                 else -> true
             }
         }
@@ -77,16 +77,22 @@ internal class PerfQueryFilter(
     private fun rowFilter(key: String, value: String, head: String, row: PerfRow): Boolean = when (key) {
         "head" -> head == value
         SESSION_FILTER -> row.transcript.sessionId == value
-        ACCOUNT -> account(head)?.matches(row.facts.account, value) == true
+        ACCOUNT -> account(head).matches(row.facts.account, value)
         PROJECT_FILTER -> rowProject(row, value)
         "local" -> (row.fields[PerfKeys.LOCAL_STEP] == 1L) == flag(value)
-        "compact" -> row.facts.compact == flag(value)
         "transport", "streaming" -> false
         else -> true
     }
 
     private fun rowProject(row: PerfRow, asked: String): Boolean =
         project(row.facts.session ?: row.transcript.sessionId, null, asked)
+
+    /** Why an account asked of [heads] matched recorded values alone. An export asks for every head it froze: a ref can
+     *  name rows of a head whose names were never read. */
+    fun accountUnavailable(heads: Iterable<String>): String? {
+        if (ACCOUNT in query.filters) heads.forEach { account(it) }
+        return accountUnavailable()
+    }
 
     fun accountUnavailable(): String? = if (missingAccounts.isEmpty()) {
         null
@@ -96,7 +102,7 @@ internal class PerfQueryFilter(
         "account_alias_mapping_unavailable"
     }
 
-    private fun account(head: String): AccountReading? = accountNames.getOrPut(head) {
+    private fun account(head: String): AccountReading = accountNames.getOrPut(head) {
         val names = sources.accountNames(head)
         if (names == null) missingAccounts.add(head)
         AccountReading(names ?: HeadAccountNames { null })

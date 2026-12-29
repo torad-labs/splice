@@ -1,21 +1,16 @@
-// NEW (V4-108): the two BEHAVIOURAL halves of the shutdown-order fix that the source-order
-// observer (DaemonStopOrderTest, in :app) can only read, not run. Both drive the REAL production
-// path, not a mirror of the policy:
+// NEW (V4-108): the BEHAVIOURAL half of the shutdown-order fix that the source-order observer
+// (DaemonStopOrderTest, in :app) can only read, not run. It drives the REAL production path, not a
+// mirror of the policy:
 //
-//   (b) a restart does not wait for a detached compaction. A compaction whose client hung up outlives its
-//       client (5f3df5cb), and its handed-off slot travels with the drive. Since Oct 29, 2026 the stop's drain is
-//       0 (the new daemon just takes over), so stopDetached ends it at once and releases its
-//       slot, and the next daemon is not held. A console restart still waits for compactions first
-//       (RestartAfterCompactions); `splice restart --now` does not.
+//   a restart does not wait for a detached compaction. A compaction whose client hung up outlives its
+//   client (5f3df5cb), and its handed-off slot travels with the drive. Since Oct 29, 2026 the stop's drain is
+//   0 (the new daemon just takes over), so stopDetached ends it at once and releases its
+//   slot, and the next daemon is not held. A console restart still waits for compactions first
+//   (RestartAfterCompactions); `splice restart --now` does not.
 //
-//   (d) stopDetached ends the compactions (cancelChildren) and LEAVES THE SCOPE ALIVE for a restart,
-//       so a compaction after a head stop+start can still detach (the compaction-outlives-its-client
-//       feature). The scope is injectable on TurnStreamer; after stopDetached the injected scope must
-//       STILL be active. An earlier fix cancelled the scope instead, which disabled detach across a
-//       restart and broke HeadServerCompactionReplayTest.
+// That a compaction after the restart can still detach is HeadServerCompactionReplayTest's.
 package splice.head
 
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -24,8 +19,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
@@ -35,10 +28,8 @@ import splice.upstream.ProviderTuning
 import splice.upstream.Waiter
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
-import java.net.Socket
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 // why 50ms: the precondition polls (a slot held, a detach logged) flip at human speed; a 50ms
@@ -55,32 +46,12 @@ private class DetachedStopOrderAuth : RefreshableAuthProvider {
     override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
 }
 
-/** A waiter that counts every drain poll and yields a beat so a background finally (the detached
- *  drive's slot release) has a chance to run between polls. No wall-clock assertion is made on it. */
-private class CountingWaiter : Waiter {
-    val polls = AtomicInteger(0)
-    override suspend fun wait(ms: Long) {
-        polls.incrementAndGet()
-        yield()
-    }
-}
-
 class HeadServerDetachedStopOrderTest {
-    // Claude Code's verbatim summarizer marker makes this a compaction; SCENARIO:hold parks the
-    // upstream after its first delta until the test releases it.
-    private val body = """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":64,""" +
-        """"system":"SCENARIO:hold You are tasked with summarizing conversations for another agent.",""" +
-        """"messages":[{"role":"user","content":"compact"}]}"""
-
     private fun provider(mock: MockChatGptUpstream): TestResponsesProvider =
         TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
-                catalog = ModelCatalog(
-                    discoveryPrefix = "claude-codex--",
-                    models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                    defaultContextWindow = 272_000,
-                ),
+                catalog = solCatalog(),
                 pinnedModel = "gpt-5.6-sol",
                 auth = DetachedStopOrderAuth(),
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
@@ -95,38 +66,16 @@ class HeadServerDetachedStopOrderTest {
         tmp: Path,
         gate: InflightGate,
         lines: CopyOnWriteArrayList<String>,
-        waiter: Waiter,
     ): HeadDeps = headDeps(
         tmp = tmp,
         upstream = UpstreamClient(totalTimeoutMs = 900_000),
         gate = gate,
         log = { lines += it },
-        seams = HeadDeps.HeadSeams(waiter = waiter),
+        // Each drain poll yields a beat, so the detached drive's slot release can run between polls.
+        seams = HeadDeps.HeadSeams(waiter = Waiter { yield() }),
     )
 
-    /** A real client whose close() is a real FIN — no HTTP-client pool or cancellation semantics. */
-    private fun openCompaction(port: Int): Socket {
-        val socket = Socket("127.0.0.1", port)
-        val request = "POST /v1/messages HTTP/1.1\r\n" +
-            "Host: 127.0.0.1:$port\r\n" +
-            "Authorization: Bearer test-inference-token\r\n" +
-            "Content-Type: application/json\r\n" +
-            "x-claude-code-session-id: sess-compaction\r\n" +
-            "Content-Length: ${body.toByteArray().size}\r\n" +
-            "Connection: close\r\n\r\n" + body
-        socket.getOutputStream().write(request.toByteArray())
-        socket.getOutputStream().flush()
-        return socket
-    }
-
-    private suspend fun waitFor(capMs: Long, cond: () -> Boolean): Boolean {
-        val deadline = System.currentTimeMillis() + capMs
-        while (System.currentTimeMillis() < deadline) {
-            if (cond()) return true
-            delay(POLL_INTERVAL_MS)
-        }
-        return cond()
-    }
+    private suspend fun waitFor(capMs: Long, cond: () -> Boolean): Boolean = pollUntil(capMs, POLL_INTERVAL_MS, cond)
 
     /** Opens a compaction, holds its slot, then hangs up the client so the drive detaches. */
     private suspend fun openDetachedCompaction(
@@ -136,7 +85,7 @@ class HeadServerDetachedStopOrderTest {
         port: Int,
     ) {
         val upstreamBefore = mock.upstreamBodies.size
-        val socket = openCompaction(port)
+        val socket = openTurn(port, "sess-compaction", HELD_COMPACTION)
         assertTrue(
             waitFor(20_000) { mock.upstreamBodies.size > upstreamBefore },
             "precondition: the compaction must reach upstream before the client hangs up",
@@ -154,13 +103,12 @@ class HeadServerDetachedStopOrderTest {
         @TempDir tmp: Path,
     ) = runBlocking {
         val mock = MockChatGptUpstream()
-        val waiter = CountingWaiter()
         val gate = InflightGate({ 4 }, { 4 })
         val lines = CopyOnWriteArrayList<String>()
         val head = HeadServer(
             provider = provider(mock),
             listenPort = 0,
-            deps = deps(tmp, gate, lines, waiter),
+            deps = deps(tmp, gate, lines),
         )
         try {
             mock.resetHold()

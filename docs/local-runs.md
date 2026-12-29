@@ -20,7 +20,8 @@ carry leading arguments, such as `ssh build-host --` or `my-runner --platform li
 its trailing arguments on that platform (`<command> sh -c …`); for platform-specific work the slot verifies both the
 remote OS and architecture. The runner copies the current
 tree, serializes runs in its remote checkout, and needs Bun, Node and JDK 21 there, with access to the package registry
-when the copied tree carries no `node_modules`. Pre-push sends the clean pushed
+when the copied tree carries no `node_modules`. `git config splice.gradleRunnerShort <command>` names the one for the legs a push sends, which take seconds, so a
+shared queue can start them beside long builds. Pre-push sends the clean pushed
 commit, not the live checkout. Do not put credentials in the tree you send to a build runner.
 
 A standalone fat-jar build can use either platform (using `splice.gradleRunnerPortable` when set, else preferring this
@@ -57,7 +58,12 @@ The hook checks that the ref still names that tip. It reports **SENT**, not a bu
 Open or update the PR: branch publication alone does not start required PR CI. The merge
 candidate gets the diff-selected source checks, compilers, tests and platform jobs there.
 
-Pre-commit keeps the staged Kotlin checks, rule cases, module boundaries and allowlist checks.
+Pre-commit keeps the staged Kotlin checks, rule cases, module boundaries and allowlist checks. In a checkout that names a
+runner it starts no JVM: ktlint and detekt judge the push's changed Kotlin files once instead, on this machine, and a finding
+stops the push. `git config splice.checksGroup <command>` names a command prefix that keeps them inside a limit you set,
+such as a group of processes that shares a few cores. There a worktree whose
+own gate is older than this is judged by a shared one, checked out under `.git/splice-gate` by `bun tools/gate hook install`;
+every other worktree is judged by its own. Run the install again from an updated `main` when the gate changes.
 TypeScript's whole-project census runs in CI, not on each edit. For local feedback against
 main, use `bun tools/gate run --since origin/main` on the committed change. The unqualified
 `bun tools/gate run` is the full clean gate and release rehearsal.

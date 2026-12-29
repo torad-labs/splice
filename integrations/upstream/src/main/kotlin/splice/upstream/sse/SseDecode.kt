@@ -94,6 +94,7 @@ internal class DecodeScratch {
  */
 internal class SseEventAssembler(
     private val onMalformed: MalformedLine,
+    private val maxLineChars: Int,
     private val maxEventChars: Int,
 ) {
     // Joined `data:` field values for the event not yet dispatched. A single `data:` line with an
@@ -103,9 +104,15 @@ internal class SseEventAssembler(
     // empty-only buffer fails `parseToJsonElement("")` identically either way (no emitted event).
     val dataBuffer = StringBuilder()
 
-    /** Set when an event grew past [maxEventChars]; the reader stops there rather than throw. */
+    /** Set when a line grew past [maxLineChars] or an event past [maxEventChars]; the reader stops there
+     *  rather than throw. */
     var tooLarge: SseFrameTooLarge? = null
         private set
+
+    /** Measures one line of [length] characters, complete or still arriving, against [maxLineChars]. */
+    fun measureLine(length: Int) {
+        if (length > maxLineChars) tooLarge = SseFrameTooLarge("SSE line", maxLineChars, length)
+    }
 
     fun append(buf: StringBuilder, start: Int, end: Int) {
         val separator = if (dataBuffer.isEmpty()) 0 else 1

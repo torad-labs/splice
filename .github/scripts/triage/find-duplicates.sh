@@ -83,5 +83,5 @@ if [ "$label_present" -eq 1 ]; then
     warn "failed to add label potential-duplicate to issue #$n"
   fi
 else
-  warn "label potential-duplicate does not exist; skipping label (comment posted)"
+  warn "label potential-duplicate does not exist; skipping label"
 fi

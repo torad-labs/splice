@@ -153,12 +153,22 @@ class DescriptorAdoptionTest {
         kept.soTimeout = TIMEOUT_MS.toInt()
         kept.getOutputStream().write("GET /hi HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
         kept.getOutputStream().flush()
-        val first = ByteArray(1024).let { buffer -> String(buffer, 0, kept.getInputStream().read(buffer)) }
-        assertTrue(
-            first.startsWith("HTTP/1.1 200") && first.endsWith("draining"),
-            "the first request is served: $first",
-        )
+        val (head, body) = framedReply(kept)
+        assertTrue(head.startsWith("HTTP/1.1 200") && body == "draining", "the first request is served: $head$body")
         return kept
+    }
+
+    /** One reply off a connection that stays open: its headers, then as many body bytes as they declare. */
+    private fun framedReply(from: Socket): Pair<String, String> {
+        val input = from.getInputStream()
+        val head = StringBuilder()
+        while (!head.endsWith("\r\n\r\n")) {
+            val next = input.read()
+            check(next >= 0) { "closed after $head" }
+            head.append(next.toChar())
+        }
+        val length = Regex("(?i)content-length: (\\d+)").find(head)!!.groupValues[1].toInt()
+        return head.toString() to input.readNBytes(length).decodeToString()
     }
 
     @Test
@@ -235,20 +245,7 @@ class DescriptorAdoptionTest {
     }
 
     @Test
-    fun `a hand-off that is not a listening loopback socket is refused, with the reason`() {
-        val manager = Manager()
-        try {
-            // Descriptor 0 is this JVM's stdin: a real descriptor, not a socket, which is the shape a manager that
-            // passed the wrong thing produces.
-            val notASocket = DescriptorAdoption().adopt(mapOf(CONTROL to 0), mapOf(CONTROL to 1))
-            assertTrue(assertInstanceOf<Adoption.Refused>(notASocket).reasons.single().startsWith("malformed"))
-        } finally {
-            manager.close()
-        }
-    }
-
-    @Test
-    fun `server listener adopts non-loopback IPv4 and IPv6 sockets while control still refuses them`() {
+    fun `server listener adopts non-loopback IPv4 and IPv6 sockets while control refuses them and what is no socket`() {
         val wildcardV4 = Manager(SocketProtocolFamily.INET, InetAddress.getByName("0.0.0.0"))
         val wildcardV6 = Manager(SocketProtocolFamily.INET6, InetAddress.getByName("::"))
         try {
@@ -263,6 +260,11 @@ class DescriptorAdoptionTest {
                 mapOf(CONTROL to wildcardV6.port),
             )
             assertTrue(assertInstanceOf<Adoption.Refused>(refusedV6).reasons.single().startsWith("wrong_endpoint"))
+
+            // Descriptor 0 is this JVM's stdin: a real descriptor, not a socket, which is the shape a manager that
+            // passed the wrong thing produces.
+            val notASocket = DescriptorAdoption().adopt(mapOf(CONTROL to 0), mapOf(CONTROL to 1))
+            assertTrue(assertInstanceOf<Adoption.Refused>(notASocket).reasons.single().startsWith("malformed"))
 
             // Server adopts 0.0.0.0 and serves real HTTP on it.
             val adoptedV4 = assertInstanceOf<Adoption.Ready>(

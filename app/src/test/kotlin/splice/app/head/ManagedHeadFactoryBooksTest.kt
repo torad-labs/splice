@@ -4,7 +4,6 @@
 // other's hours.
 package splice.app.head
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,63 +17,36 @@ import splice.accounts.order.HeadAccountOrderSource
 import splice.accounts.pool.HeadAccountAskSource
 import splice.accounts.pool.HeadAccountPinSource
 import splice.accounts.pool.HeadAccountPoolSource
-import splice.app.TokenUrlRefreshCall
-import splice.app.head.books.QuotaPollSeams
 import splice.app.head.books.StartQuotaPoller
-import splice.app.provider.ClaudeAccountWiring
-import splice.app.provider.HeadBuildInputs
-import splice.app.provider.ProviderAssembly
-import splice.app.provider.ProviderBuild
-import splice.app.provider.UpstreamFaultPlan
-import splice.auth.SignInPlanner
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.topology.AuthConfig
 import splice.core.topology.AuthKind
-import splice.core.topology.ClaudeWrapperConfig
-import splice.core.topology.Dialect
-import splice.core.topology.HeadConfig
-import splice.core.topology.ProviderConfig
-import splice.core.topology.Topology
-import splice.core.topology.gateway.GatewayProviderRoute
-import splice.core.turn.WatchdogBudget
 import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.usage.SEVEN_DAY_CLAIM
-import splice.core.util.LogSink
+import splice.core.util.ElapsedClock
+import splice.head.usage.QuotaTracker
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
 import splice.oauth.OAuthAccountFiles
-import splice.storage.config.ConfigService
-import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.Selection
+import splice.usage.quota.QuotaCadence
+import splice.usage.quota.QuotaClocks
+import splice.usage.quota.QuotaPoller
+import splice.usage.quota.QuotaProbe
+import splice.usage.quota.QuotaSnapshotSink
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
 
 class ManagedHeadFactoryBooksTest {
-    private class Rig(
-        val factory: ManagedHeadFactory,
-        val assembly: ProviderAssembly,
-        private val inputs: HeadBuildInputs,
-    ) {
-        fun gatewayFor(ctx: ProviderBuild): ProviderBuild {
-            val provider = ctx.head.provider
-            val route = GatewayProviderRoute(provider, ctx.providerCfg.copy(models = ctx.catalog.models))
-            return inputs.gatewayContext(provider, route, "providers.$provider")
-        }
-    }
-
     @Test
     fun `a same-key head shows the gateway's usage and quota`(@TempDir tmp: Path) = runTest {
         val statePaths = StatePaths(baseOverride = tmp.resolve("same"))
-        val rig = rig(statePaths, backgroundScope)
-        val ctx = build(statePaths, key = "codex", provider = "codex")
+        val rig = ManagedHeadRig(statePaths, backgroundScope)
+        val ctx = ManagedHeadBuilds.codex(statePaths, key = "codex")
         val managed = rig.factory.assembleHead(ctx, controlPort = 3098)
         val route = rig.factory.assembleRoute(rig.gatewayFor(ctx), layer = "providers.codex")
 
@@ -92,8 +64,8 @@ class ManagedHeadFactoryBooksTest {
         @TempDir tmp: Path,
     ) = runTest {
         val statePaths = StatePaths(baseOverride = tmp.resolve("other"))
-        val rig = rig(statePaths, backgroundScope)
-        val ctx = build(statePaths, key = "codex", provider = "codex")
+        val rig = ManagedHeadRig(statePaths, backgroundScope)
+        val ctx = ManagedHeadBuilds.codex(statePaths, key = "codex")
         rig.factory.assembleHead(ctx, controlPort = 3098)
         val unrelated = ctx.copy(head = ctx.listener.copy(provider = "openrouter"))
 
@@ -114,8 +86,27 @@ class ManagedHeadFactoryBooksTest {
         Files.writeString(authFile, "{}")
         OAuthAccountFiles().writeLabeled(AuthKind.ChatgptOAuth, authFile, "backup", buildJsonObject {})
 
-        val rig = rig(statePaths, backgroundScope)
-        val headCtx = build(statePaths, key = "claudex", provider = "codex", quotaPoll = "auto")
+        // One poller per account, each reading a figure of its own, so a tracker filled by the wrong one shows.
+        val started = mutableListOf<QuotaTracker>()
+        val probedAt = System.currentTimeMillis()
+        val pollers = StartQuotaPoller { head, _, tracker, intervalMs ->
+            started += tracker
+            val usedPercent = 10.0 * started.size
+            QuotaPoller(
+                backgroundScope,
+                head,
+                QuotaProbe {
+                    val window = QuotaWindow(usedPercent, probedAt / 1_000L + 3_600L, 604_800L)
+                    QuotaSnapshot(sevenDay = window, plan = "plus", updatedAt = probedAt)
+                },
+                QuotaSnapshotSink(tracker::record),
+                { },
+                cadence = QuotaCadence(intervalMs = intervalMs),
+                clocks = QuotaClocks(elapsed = ElapsedClock { 0L }),
+            )
+        }
+        val rig = ManagedHeadRig(statePaths, backgroundScope, startQuotaPoller = pollers)
+        val headCtx = ManagedHeadBuilds.codex(statePaths, key = "claudex", quotaPoll = "auto")
         val routeCtx = rig.gatewayFor(headCtx)
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
@@ -128,8 +119,17 @@ class ManagedHeadFactoryBooksTest {
 
         val headPoolSource = requireNotNull(managed.authSurface.accountPool)
         val routePool = requireNotNull(route.books.stores.accounts.pool)
+        val quotas = route.books.stores.accounts.quotas
+        assertEquals(setOf("primary", "backup"), quotas.keys)
+        assertEquals(2, started.size, "each account is polled once, however many routes serve it")
+        assertEquals(quotas.values.toSet(), started.toSet(), "the pollers fill the trackers the books hold")
+        managed.sources.usage.probeNow()
+        val headUsed = headPoolSource.view(null).accounts.associate { it.label to it.quota.sevenDay.usedPercent }
+        assertEquals(setOf(10.0, 20.0), headUsed.values.toSet(), "one probe reads every account")
+        assertEquals(headUsed, quotas.mapValues { (_, tracker) -> tracker.snapshot()?.sevenDay?.usedPercent })
+
         val nowMs = System.currentTimeMillis()
-        route.books.stores.accounts.quotas.getValue("primary").record(
+        quotas.getValue("primary").record(
             QuotaSnapshot(null, QuotaWindow(73.0, nowMs / 1_000L + 3_600L, 604_800L), "plus", nowMs),
         )
         val primaryView = headPoolSource.view(null).accounts.single { it.label == "primary" }
@@ -147,12 +147,12 @@ class ManagedHeadFactoryBooksTest {
         @TempDir tmp: Path,
     ) = runTest {
         val statePaths = StatePaths(baseOverride = tmp.resolve("shared-claude"))
-        seedClaudeAccount(statePaths, head = "claude", label = "acct-a")
-        seedClaudeAccount(statePaths, head = "claude", label = "acct-b")
+        ManagedHeadBuilds.seedClaudeAccount(statePaths, head = "claude", label = "acct-a")
+        ManagedHeadBuilds.seedClaudeAccount(statePaths, head = "claude", label = "acct-b")
 
         val declared = DeclaredHeads { mapOf("claude" to DeclaredHead("anthropic", emptyList())) }
-        val rig = rig(statePaths, backgroundScope, declared = declared)
-        val headCtx = claudeBuild(statePaths, key = "claude")
+        val rig = ManagedHeadRig(statePaths, backgroundScope, declared = declared)
+        val headCtx = ManagedHeadBuilds.claude(statePaths, key = "claude")
         val routeCtx = rig.gatewayFor(headCtx)
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
@@ -180,7 +180,7 @@ class ManagedHeadFactoryBooksTest {
             excludedForRoute = setOf("claude-code"),
         )
         assertFalse(
-            Files.exists(statePaths.stateDir.resolve("anthropic-acct-b-provider-hold.json")),
+            Files.exists(statePaths.stateDir.resolve("anthropic%acct-b-provider-hold.json")),
             "second route must not create duplicate provider hold files under its own key",
         )
     }
@@ -229,9 +229,9 @@ class ManagedHeadFactoryBooksTest {
         OAuthAccountFiles().writeLabeled(AuthKind.ChatgptOAuth, authA, "backup", buildJsonObject {})
         OAuthAccountFiles().writeLabeled(AuthKind.ChatgptOAuth, authB, "backup", buildJsonObject {})
 
-        val rig = rig(statePaths, backgroundScope)
-        val first = build(statePaths, key = "claudex-a", provider = "codex", authFile = authA)
-        val second = build(statePaths, key = "claudex-b", provider = "codex", authFile = authB)
+        val rig = ManagedHeadRig(statePaths, backgroundScope)
+        val first = ManagedHeadBuilds.codex(statePaths, key = "claudex-a", authFile = authA)
+        val second = ManagedHeadBuilds.codex(statePaths, key = "claudex-b", authFile = authB)
 
         val headA = rig.factory.assembleHead(first, controlPort = 3098)
         val headB = rig.factory.assembleHead(second, controlPort = 3100)
@@ -248,116 +248,5 @@ class ManagedHeadFactoryBooksTest {
         val bPrimary =
             requireNotNull(headB.authSurface.accountPool).view(null).accounts.single { it.label == "primary" }
         assertEquals(null, bPrimary.quota.sevenDay.usedPercent, "quota on first file does not leak to second")
-    }
-
-    private fun seedClaudeAccount(statePaths: StatePaths, head: String, label: String) {
-        val dir = statePaths.stateDir.resolve("claude-accounts").resolve(head).resolve(label)
-        Files.createDirectories(dir)
-        Files.writeString(
-            dir.resolve(".credentials.json"),
-            """{"claudeAiOauth":{"accessToken":"synthetic-$label","refreshToken":"synthetic-r-$label",""" +
-                """"expiresAt":4102444800000}}""",
-        )
-        Files.writeString(
-            dir.resolve(".claude.json"),
-            """{"oauthAccount":{"accountUuid":"uuid-$label","emailAddress":"$label@example.invalid"}}""",
-        )
-    }
-
-    private fun rig(
-        statePaths: StatePaths,
-        scope: CoroutineScope,
-        declared: DeclaredHeads = DeclaredHeads { emptyMap() },
-    ): Rig {
-        val log = LogSink { }
-        val config = ConfigService(statePaths)
-        val mgmtKey = MgmtKey(statePaths)
-        val signInPlanner = SignInPlanner()
-        val inputs = HeadBuildInputs(config, signInPlanner)
-        val assembly = ProviderAssembly(
-            statePaths,
-            scope,
-            log,
-            TokenUrlRefreshCall { _, _ -> error("refresh must not run during assembly") },
-            claudeAccounts = ClaudeAccountWiring(statePaths, log, declared = declared),
-        )
-        val factory = ManagedHeadFactory(
-            statePaths = statePaths,
-            providerAssembly = assembly,
-            serving = HeadServing(HeadServerFactory(config, mgmtKey, log)),
-            launchSpecFactory = LaunchSpecFactory(
-                topology = Topology(),
-                signInPlanner = signInPlanner,
-                mgmtKey = mgmtKey,
-                buildInputs = inputs,
-            ),
-            log = log,
-            quotaSeams = QuotaPollSeams(scope, log, startQuotaPoller = StartQuotaPoller { _, _, _, _ -> null }),
-        )
-        return Rig(factory, assembly, inputs)
-    }
-
-    private fun build(
-        statePaths: StatePaths,
-        key: String,
-        provider: String,
-        quotaPoll: String = "off",
-        authFile: Path = statePaths.stateDir.resolve("auth.json"),
-    ): ProviderBuild {
-        val model = ModelEntry(id = "gpt-5.6-sol", contextWindow = 400_000)
-        return ProviderBuild(
-            key = key,
-            head = HeadConfig(
-                provider = provider,
-                port = 3099,
-                discoveryPrefix = "claude-$key--",
-                pinnedModel = model.id,
-                claude = ClaudeWrapperConfig(command = key, configDir = statePaths.stateDir.toString()),
-            ),
-            providerCfg = ProviderConfig(
-                dialect = Dialect.OPENAI_RESPONSES,
-                baseUrl = "https://chatgpt.com/backend-api/codex",
-                auth = AuthConfig(kind = "chatgpt-oauth", file = authFile.toString()),
-            ),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-$key--",
-                models = listOf(model),
-                defaultContextWindow = model.contextWindow,
-            ),
-            faultPlan = UpstreamFaultPlan(
-                watchdog = WatchdogBudget(300.seconds, 300.seconds, 900.seconds),
-                loginCommand = "$key login",
-            ),
-            cfg = ConfigService(statePaths, headOverrides = mapOf("quotaPoll" to quotaPoll)).getConfig(),
-        )
-    }
-
-    private fun claudeBuild(statePaths: StatePaths, key: String): ProviderBuild {
-        val model = ModelEntry(id = "claude-test-model", contextWindow = 200_000)
-        return ProviderBuild(
-            key = key,
-            head = HeadConfig(
-                provider = "anthropic",
-                port = 3099,
-                discoveryPrefix = "claude-$key--",
-                pinnedModel = model.id,
-                claude = ClaudeWrapperConfig(command = key, configDir = statePaths.stateDir.toString()),
-            ),
-            providerCfg = ProviderConfig(
-                dialect = Dialect.ANTHROPIC_PASSTHROUGH,
-                baseUrl = "https://api.anthropic.com",
-                auth = AuthConfig(kind = "client"),
-            ),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-$key--",
-                models = listOf(model),
-                defaultContextWindow = model.contextWindow,
-            ),
-            faultPlan = UpstreamFaultPlan(
-                watchdog = WatchdogBudget(300.seconds, 300.seconds, 900.seconds),
-                loginCommand = "$key login",
-            ),
-            cfg = ConfigService(statePaths, headOverrides = mapOf("quotaPoll" to "off")).getConfig(),
-        )
     }
 }

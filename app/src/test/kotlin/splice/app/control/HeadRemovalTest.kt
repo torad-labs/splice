@@ -10,6 +10,9 @@ import io.ktor.client.request.request
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -45,6 +48,7 @@ import java.nio.file.Path
 
 private const val TIMEOUT_MS = 20_000L
 private const val POLL_MS = 20L
+private const val REMOVALS = 8
 private val TOML = """
     [providers.local]
     dialect = "openai-chat"
@@ -274,6 +278,33 @@ class HeadRemovalTest {
         assertTrue(heads().containsKey("gamma"), "the head is still in the file")
         assertTrue(Files.isSymbolicLink(wrapper), "the wrapper stays")
         assertTrue(RetiredHeads(paths.stateDir).all().isEmpty(), "nothing is recorded as retired")
+    }
+
+    @Test
+    fun `a command a quiet session still runs on is removed only when asked anyway`() {
+        serve(live("gamma", "s-1", SessionAvailability.STALE)) { call ->
+            val refused = call(HttpMethod.Delete, "/api/heads/gamma")
+            assertEquals(409, refused.status.value, "a quiet session is still running")
+            assertEquals("s-1", liveSession(refused, "id"))
+            assertTrue(json(refused.bodyAsText()).getValue("anyway").jsonPrimitive.content.contains("anyway=true"))
+            assertTrue(heads().containsKey("gamma"))
+
+            assertEquals(200, call(HttpMethod.Delete, "/api/heads/gamma?anyway=true").status.value)
+        }
+        assertFalse(heads().containsKey("gamma"))
+        assertEquals(listOf("gamma"), RetiredHeads(paths.stateDir).all().map { it.key })
+    }
+
+    @Test
+    fun `removals of one command that arrive together leave it removed and recorded`() {
+        serve { call ->
+            val answers = coroutineScope {
+                List(REMOVALS) { async { call(HttpMethod.Delete, "/api/heads/gamma").status.value } }.awaitAll()
+            }
+            assertEquals(mapOf(200 to 1, 404 to REMOVALS - 1), answers.groupingBy { it }.eachCount())
+        }
+        assertFalse(heads().containsKey("gamma"))
+        assertEquals(listOf("gamma"), RetiredHeads(paths.stateDir).all().map { it.key }, "its history keeps its key")
     }
 
     @Test

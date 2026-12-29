@@ -83,9 +83,11 @@ internal class NativeGrpcPipe(
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
-            listener.close()
-            accepted.getAndSet(null)?.close()
-            process.destroyForcibly()
+            try {
+                listener.use { accepted.getAndSet(null)?.close() }
+            } finally {
+                process.destroyForcibly()
+            }
         }
     }
 }

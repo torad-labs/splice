@@ -37,8 +37,6 @@ import splice.core.auth.RefreshableAuthProvider
 import splice.core.budget.BudgetBlock
 import splice.core.budget.HeadBudget
 import splice.core.failure.VoiceFacts
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
 import splice.core.turn.ReasoningDisplay
@@ -244,16 +242,13 @@ private class BudgetRig(root: Path, val budget: RecordingBudget) {
 
     /** The perf rows the head wrote, once [count] have landed (the append is asynchronous). */
     suspend fun perfRows(count: Int): List<JsonObject> = withTimeout(BUDGET_WAIT_MS) {
-        var lines = rowLines()
+        var lines = wholeRows(perfFile)
         while (lines.size < count) {
             delay(BUDGET_POLL_MS)
-            lines = rowLines()
+            lines = wholeRows(perfFile)
         }
         lines.map { Json.parseToJsonElement(it).jsonObject }
     }
-
-    private fun rowLines(): List<String> =
-        if (Files.exists(perfFile)) Files.readAllLines(perfFile).filter { it.isNotBlank() } else emptyList()
 
     suspend fun close() {
         head.stop()
@@ -264,11 +259,7 @@ private class BudgetRig(root: Path, val budget: RecordingBudget) {
     private fun provider(): CodexProvider = CodexProvider(
         tuning = ProviderTuning(
             name = ProviderName(key = "codex", label = "claudex"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
+            catalog = solCatalog(),
             pinnedModel = "gpt-5.6-sol",
             auth = auth,
             locations = ProviderLocations(baseUrl = mock.baseUrl),

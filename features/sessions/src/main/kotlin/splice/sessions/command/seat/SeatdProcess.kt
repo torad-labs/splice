@@ -1,15 +1,15 @@
 // NEW: injectable subprocess execution seam for `seatd` and direct launch fallbacks.
 package splice.sessions.command.seat
 
+import splice.core.process.ProcessTree
 import splice.core.util.SafeFailureText
 import splice.storage.process.ProcessContext
 import splice.storage.process.ProcessRunner
 import splice.storage.process.SpawnRequest
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.Executor
-import java.util.concurrent.ForkJoinPool
+import java.util.concurrent.FutureTask
 
 // why: POSIX standard exit code for a command that could not be executed.
 internal const val SEATD_EXEC_FAILED: Int = 127
@@ -32,10 +32,9 @@ internal fun interface SeatdRunner {
     fun run(invocation: SeatdInvocation): SeatdCommandResult
 }
 
-/** Runs `seatd` subprocesses, draining stdout and stderr concurrently so large captures never stall. */
-internal class ProcessSeatdRunner(
-    private val drains: Executor = ForkJoinPool.commonPool(),
-) : SeatdRunner {
+/** Runs `seatd` subprocesses, draining stdout and stderr concurrently so large captures never stall. A run that is
+ *  interrupted ends the process it started. */
+internal class ProcessSeatdRunner : SeatdRunner {
 
     override fun run(invocation: SeatdInvocation): SeatdCommandResult {
         val command = listOf(invocation.binary.toString()) + invocation.args
@@ -51,20 +50,30 @@ internal class ProcessSeatdRunner(
     }
 
     private fun execute(builder: ProcessBuilder, inheritIo: Boolean): SeatdCommandResult = try {
-        val process = builder.start()
-        if (inheritIo) {
-            SeatdCommandResult(process.waitFor(), "", "")
-        } else {
-            process.outputStream.close()
-            val out = CompletableFuture.supplyAsync({ process.inputStream.bufferedReader().readText() }, drains)
-            val err = CompletableFuture.supplyAsync({ process.errorStream.bufferedReader().readText() }, drains)
-            val code = process.waitFor()
-            SeatdCommandResult(code, out.get(), err.get())
-        }
+        finished(builder.start(), inheritIo)
     } catch (e: IOException) {
         SeatdCommandResult(SEATD_EXEC_FAILED, "", SafeFailureText.render(e))
     } catch (e: InterruptedException) {
         Thread.currentThread().interrupt()
         SeatdCommandResult(SEATD_EXEC_FAILED, "", SafeFailureText.render(e))
     }
+
+    private fun finished(process: Process, inheritIo: Boolean): SeatdCommandResult = try {
+        if (inheritIo) {
+            SeatdCommandResult(process.waitFor(), "", "")
+        } else {
+            process.outputStream.close()
+            val out = drained(process.inputStream)
+            val err = drained(process.errorStream)
+            val code = process.waitFor()
+            SeatdCommandResult(code, out.get(), err.get())
+        }
+    } finally {
+        // Ending the process closes its pipes, which ends their readers.
+        if (process.isAlive) ProcessTree(process).kill()
+    }
+
+    /** [stream] read whole on a thread of its own, so neither pipe waits on the other or on work elsewhere. */
+    private fun drained(stream: InputStream): FutureTask<String> =
+        FutureTask { stream.bufferedReader().readText() }.also { Thread.ofVirtual().start(it) }
 }

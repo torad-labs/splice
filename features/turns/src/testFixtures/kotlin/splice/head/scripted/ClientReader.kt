@@ -104,10 +104,14 @@ private object WireJson {
     fun type(event: SseEvent): String? = event.name ?: str(parse(event.data), "type")
 }
 
-/** One content block as the client assembled it from its start, its deltas and its signature. [startedAt] is the
- *  index of the event that opened it. */
-private class ClientBlock(val type: String, val startedAt: Int) {
-    private val written = StringBuilder()
+/** One content block as the client assembled it from its start, its deltas and its signature. [opening] is the
+ *  content_block its start carried, whose text the deltas add to. [startedAt] is the index of the event that opened
+ *  it. */
+private class ClientBlock(opening: JsonObject?, val startedAt: Int) {
+    val type: String = WireJson.str(opening, "type").orEmpty()
+
+    // A text block opens with its "text" and a thinking block with its "thinking".
+    private val written = StringBuilder(WireJson.str(opening, type).orEmpty())
     private var signature: String? = null
     private var deltas = 0
 
@@ -257,7 +261,7 @@ public data class ClientAnswer(
             when {
                 index == null -> Unit
                 WireJson.type(event) == "content_block_start" -> byIndex[index] =
-                    ClientBlock(WireJson.str(WireJson.obj(data, "content_block"), "type").orEmpty(), startedAt = at)
+                    ClientBlock(WireJson.obj(data, "content_block"), startedAt = at)
                 WireJson.type(event) == "content_block_delta" ->
                     WireJson.obj(data, "delta")?.let { delta -> byIndex[index]?.add(delta) }
             }
@@ -307,8 +311,18 @@ public class ClientStream internal constructor() {
         progress.update { it.copy(answer = change(it.answer)) }
     }
 
-    internal fun end(change: (ClientAnswer) -> ClientAnswer) {
-        progress.update { Progress(change(it.answer), ended = true) }
+    /** Ends the answer, cut short when [failure] says why. An answer that already ended stays as it is. */
+    internal fun end(failure: Throwable?) {
+        progress.update { now ->
+            when {
+                now.ended -> now
+                failure == null -> now.copy(ended = true)
+                else -> Progress(
+                    now.answer.copy(cut = true, failure = "${failure::class.simpleName}: ${failure.message}"),
+                    ended = true,
+                )
+            }
+        }
     }
 }
 
@@ -356,7 +370,10 @@ public class ClientReader(
     /** Sends [request] and returns at once with the answer as it arrives. */
     public fun open(request: ClientRequest = ClientRequest()): ClientStream {
         val stream = ClientStream()
-        stream.call = scope.launch { read(request, stream) }
+        val call = scope.launch { read(request, stream) }
+        stream.call = call
+        // A call cancelled before it started never runs [read], so its end is told here.
+        call.invokeOnCompletion(stream::end)
         return stream
     }
 
@@ -377,9 +394,7 @@ public class ClientReader(
                 setBody(body(request))
             }.execute { response -> readAnswer(response, stream) }
         }.exceptionOrNull()
-        stream.end { answer ->
-            failure?.let { answer.copy(cut = true, failure = "${it::class.simpleName}: ${it.message}") } ?: answer
-        }
+        stream.end(failure)
         if (failure is CancellationException) throw failure
     }
 

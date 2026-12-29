@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
+import splice.dialect.responses.request.FIELD_CALL_ID
 import java.io.OutputStream
 import java.security.DigestOutputStream
 import java.security.MessageDigest

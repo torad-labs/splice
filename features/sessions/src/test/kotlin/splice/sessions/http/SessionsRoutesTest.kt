@@ -139,50 +139,40 @@ class SessionsRoutesTest {
         )
     }
 
-    @Test
-    fun `each running session carries its own account instead of the head-wide choice`(@TempDir dir: Path) {
+    /** Sessions "first" and "second", both live on claudex. */
+    private fun twoOnClaudex(dir: Path): SessionRegistry {
         listOf("first", "second").forEachIndexed { index, id ->
             Files.writeString(
                 dir.resolve("${index + 1}.json"),
                 """{"pid":${index + 1},"sessionId":"$id","updatedAt":$now}""",
             )
         }
-        val registry = SessionRegistry(
+        return SessionRegistry(
             sessionsDir = dir,
             routeOf = { SessionRoute.Head("claudex") },
             pidAlive = { true },
             clock = { now },
         )
+    }
+
+    @Test
+    fun `each running session carries its own account instead of the head-wide choice`(@TempDir dir: Path) {
         val route = SessionsRoutes(
-            registry,
+            twoOnClaudex(dir),
             TestTranscripts(),
             facts = SessionRowFacts(
                 accountOf = SessionAccountOf { _, session -> if (session == "first") "work" else "spare" },
             ),
         )
-        val rows = Json.parseToJsonElement(route.sessionsJson()).jsonObject.getValue("sessions").jsonArray
-            .map { it.jsonObject }
-            .associateBy { it.getValue("session_id").jsonPrimitive.content }
+        val rows = SessionRows.of(route)
         assertEquals("work", rows.getValue("first").getValue("account").jsonPrimitive.content)
         assertEquals("spare", rows.getValue("second").getValue("account").jsonPrimitive.content)
     }
 
     @Test
     fun `a session reports the account it is pinned to, and null when it is under no pin`(@TempDir dir: Path) {
-        listOf("first", "second").forEachIndexed { index, id ->
-            Files.writeString(
-                dir.resolve("${index + 1}.json"),
-                """{"pid":${index + 1},"sessionId":"$id","updatedAt":$now}""",
-            )
-        }
-        val registry = SessionRegistry(
-            sessionsDir = dir,
-            routeOf = { SessionRoute.Head("claudex") },
-            pidAlive = { true },
-            clock = { now },
-        )
         val route = SessionsRoutes(
-            registry,
+            twoOnClaudex(dir),
             TestTranscripts(),
             facts = SessionRowFacts(
                 accountOf = object : SessionAccountOf {
@@ -193,9 +183,7 @@ class SessionsRoutesTest {
                 },
             ),
         )
-        val rows = Json.parseToJsonElement(route.sessionsJson()).jsonObject.getValue("sessions").jsonArray
-            .map { it.jsonObject }
-            .associateBy { it.getValue("session_id").jsonPrimitive.content }
+        val rows = SessionRows.of(route)
         assertEquals("work", rows.getValue("first").getValue("account_pin").jsonPrimitive.content)
         assertEquals(JsonNull, rows.getValue("second").getValue("account_pin"))
     }

@@ -29,14 +29,12 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
 
 class LoginPersistShapeTest {
-    private fun persist(path: Path, authJson: String): Pair<Boolean, String> =
-        SignInPersistence().persistWithOutput(path, authJson)
-
     // JsonNull is a JsonPrimitive whose content is the string "null": a null token must not read as one.
     @Test
     fun `a JSON null token under tokens is not a sign-in`(@TempDir tmp: Path) {
         val authPath = tmp.resolve("auth.json")
-        val (ok, printed) = persist(authPath, """{"tokens":{"access_token":null,"refresh_token":"r"}}""")
+        val body = """{"tokens":{"access_token":null,"refresh_token":"r"}}"""
+        val (ok, printed) = SignInPersistence().persistWithOutput(authPath, body)
         assertFalse(ok, printed)
         assertFalse(Files.exists(authPath), "nothing may be written for a null token: $printed")
     }

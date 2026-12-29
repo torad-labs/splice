@@ -8,13 +8,13 @@
 // tryLock inside that window, printed "the winner serves", and exited — while the "winner" was
 // the process on its way out. Nothing served, and restart reported "did not come up".
 //
-// So the loser now polls the lock for the old daemon's whole teardown floor (STOP_DEADLINE_MS +
-// TEARDOWN_TAIL_GRACE_MS in Main.kt, 10s) — still inside the spawner's 15s health budget — and
-// yields at once to a peer that ANSWERS /health, because that one is a live winner, not a
+// So the loser now polls the lock for the old daemon's whole teardown (LOCK_WAIT_POLLS), still
+// inside the spawner's startup budget (DaemonLaunch), and yields at once to a peer that ANSWERS /health, because that one is a live winner, not a
 // leaving one. Thread.sleep, not delay: this runs before any coroutine scope exists, the same
 // way the CLI's own port polls do.
 package splice.app.daemon
 
+import splice.core.util.MonoClock
 import splice.daemonclient.DaemonProbe
 
 /** Answers whether a daemon is serving on [port]; injected so the wait is testable without a socket. */
@@ -31,7 +31,9 @@ internal class DaemonLockWait(
 ) {
     /** Poll [lock] until it is ours, a live peer answers on [controlPort], or the window expires. */
     fun acquire(lock: DaemonLock, controlPort: Int): LockOutcome {
-        repeat(polls) {
+        // By the clock, not by counting polls: a listener that never answers holds each probe for a while of its own.
+        val deadline = MonoClock.nowMs() + windowMs()
+        while (MonoClock.nowMs() < deadline) {
             if (lock.tryAcquire()) return LockOutcome.WON
             if (peer.serving(controlPort)) return LockOutcome.PEER_SERVING
             Thread.sleep(pollIntervalMs)

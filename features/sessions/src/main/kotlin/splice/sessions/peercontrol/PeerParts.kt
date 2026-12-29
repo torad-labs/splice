@@ -174,7 +174,8 @@ internal object PeerReplies {
      *  address to send to instead (for two plain sessions of one name on one machine, each one's session id there). */
     fun choices(to: String, found: List<RemotePeer>): PeerAnswer {
         val repeated = found.groupingBy { it.address }.eachCount()
-        val addresses = found.map { peer -> if ((repeated[peer.address] ?: 0) > 1) peer.idAddress else peer.address }
+        val addresses = found
+            .map { peer -> if ((repeated[peer.address] ?: 0) > 1) peer.idAddress(found) else peer.address }
             .distinct()
             .sorted()
         return PeerAnswer(

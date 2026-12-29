@@ -45,8 +45,8 @@ internal class PerfCursorScan(
             val issue = try {
                 candidate(path, index)
                 null
-            } catch (failure: PerfCursorScanRefusal) {
-                failure.issue
+            } catch (failure: PerfReadRefusal) {
+                failure.issue.code
             } catch (failure: IOException) {
                 HandledFailures.record("perf_cursor_scan.segment_io", failure)
                 "cursor_read_error"
@@ -109,7 +109,9 @@ internal class PerfCursorScan(
         if (row == null) {
             malformed++
         } else if (!parsed.probe && eligible(row)) {
-            if ((matching + 1) * PERF_CURSOR_ENTRY_BYTES > indexBytes) throw PerfCursorScanRefusal("cursor_index_limit")
+            if ((matching + 1) * PERF_CURSOR_ENTRY_BYTES > indexBytes) {
+                throw PerfReadRefusal(PerfReadIssue.CURSOR_INDEX_LIMIT)
+            }
             val position = ByteBuffer.allocate(PERF_CURSOR_ENTRY_BYTES)
                 .putInt(segments.lastIndex).putLong(start).putLong(end)
             position.flip()
@@ -141,6 +143,3 @@ private class SegmentDigest {
 
     fun hex(): String = digest.digest().joinToString("") { "%02x".format(it) }
 }
-
-/** Only locally constructed cursor reason codes cross the evidence boundary; arbitrary I/O text never does. */
-private class PerfCursorScanRefusal(val issue: String) : IOException()

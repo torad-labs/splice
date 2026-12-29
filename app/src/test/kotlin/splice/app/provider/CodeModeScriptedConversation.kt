@@ -683,13 +683,15 @@ internal class BackendLedger(private val heads: ScriptedHeads, private val gpt: 
         }
     }
 
-    /** Each request sends every call once with a result after it, sends no result without its call, carries each
+    /** Each request sends every call once with one result after it, sends no result before its call, carries each
      *  reasoning id once, keeps GPT's reasoning and calls in the order GPT wrote them, and never answers with a
      *  stand-in a call whose result was sent before. */
     fun assertPaired(context: String, vararg rigs: CodeModeRig) {
         val sent = HashSet<String>()
         val written = buildMap { answeredBy.forEachIndexed { at, id -> if (id != null) putIfAbsent(id, at) } }
-        val problems = reads().mapNotNull { read ->
+        val reads = reads()
+        assertTrue(reads.isNotEmpty()) { "$context: nothing went out to check" }
+        val problems = reads.mapNotNull { read ->
             (problems(read, sent) + orderProblems(read.input, written)).takeIf { it.isNotEmpty() }
                 ?.let { "request ${read.at} (${read.transport}): ${it.joinToString("; ")}\n  ${shape(read.input)}" }
         }
@@ -717,7 +719,7 @@ internal class BackendLedger(private val heads: ScriptedHeads, private val gpt: 
         return problems
     }
 
-    /** Each call once, with a result after it, and never a stand-in where its result was sent before. */
+    /** Each call once, with one result after it, and never a stand-in where its result was sent before. */
     private fun callProblems(items: List<JsonObject>, sent: Set<String>): List<String> {
         val calls = items.withIndex().filter { ANSWERS.containsKey(type(it.value)) }
         val copies = calls.groupBy { type(it.value) to callId(it.value) }.filterValues { it.size > 1 }
@@ -728,18 +730,23 @@ internal class BackendLedger(private val heads: ScriptedHeads, private val gpt: 
     private fun answerProblem(items: List<JsonObject>, at: Int, call: JsonObject, sent: Set<String>): String? {
         val kind = ANSWERS.getValue(checkNotNull(type(call)))
         val id = callId(call)
-        val result = items.drop(at + 1).firstOrNull { type(it) == kind && callId(it) == id }
-            ?: return "call $id goes out with no result after it"
-        return "call $id goes out with a stand-in where its result was sent before"
-            .takeIf { result["output"] == JsonPrimitive(ABORTED) && id in sent }
+        val results = items.drop(at + 1).filter { type(it) == kind && callId(it) == id }
+        return when {
+            results.isEmpty() -> "call $id goes out with no result after it"
+            results.size > 1 && !serverSearch(results.first()) -> "call $id goes out with ${results.size} results"
+            results.first()["output"] == JsonPrimitive(ABORTED) && id in sent ->
+                "call $id goes out with a stand-in where its result was sent before"
+            else -> null
+        }
     }
 
-    /** No result goes out whose call the request does not carry, a server-side tool search aside. */
+    /** No result goes out without its call before it, a server-side tool search aside. */
     private fun resultProblems(items: List<JsonObject>): List<String> =
-        items.filter { type(it) in ANSWERS.values && !serverSearch(it) }.mapNotNull { result ->
-            val owner = items.any { ANSWERS[type(it)] == type(result) && callId(it) == callId(result) }
-            "result ${callId(result)} goes out without its call".takeUnless { owner }
-        }
+        items.withIndex().filter { type(it.value) in ANSWERS.values && !serverSearch(it.value) }
+            .mapNotNull { (at, result) ->
+                val owner = items.take(at).any { ANSWERS[type(it)] == type(result) && callId(it) == callId(result) }
+                "result ${callId(result)} goes out without its call before it".takeUnless { owner }
+            }
 
     /** GPT's reasoning and calls go out in the order GPT wrote them: [written] is when the backend first gave each
      *  response, so an item may not follow one from a response GPT wrote after its own. */
@@ -807,31 +814,19 @@ internal class CodeModeRig(
     /** One request of [talk], answered by [answers] in order, the last repeating. A head that never answers fails
      *  the test with what the backend read and what the head logged, rather than holding the run. */
     suspend fun turn(talk: CodeModeConversation, vararg answers: GptAnswer): ClientAnswer {
-        val before = ledger.requestCount()
-        ledger.script(answers.toList())
-        val body = JsonObject(talk.body() + ("model" to JsonPrimitive(model)))
-        val request = ClientRequest(text = "", stream = true, session = talk.session, extra = body)
-        val answer = withTimeoutOrNull(TURN_LIMIT_MS) {
-            val stream = head.client.open(request)
-            val deliveries = answers.mapNotNull { it.delivery }
-            require(deliveries.size <= 1) { "One client observation may release at most one truncated reply" }
-            val delivery = deliveries.singleOrNull()
+        val deliveries = answers.mapNotNull { it.delivery }
+        require(deliveries.size <= 1) { "One client observation may release at most one truncated reply" }
+        val delivery = deliveries.singleOrNull() ?: return watch(talk, *answers) {}
+        return watch(talk, *answers) { stream ->
             try {
-                delivery?.let {
-                    val seen = stream.awaitText(it.text)
-                    assertTrue(
-                        it.text in seen.text,
-                    ) { "The intended partial output never reached the client: ${seen.describe()}" }
-                    it.observed.complete(Unit)
+                val seen = stream.awaitText(delivery.text)
+                assertTrue(delivery.text in seen.text) {
+                    "The intended partial output never reached the client: ${seen.describe()}"
                 }
-                stream.finish()
             } finally {
-                delivery?.observed?.complete(Unit)
-                if (!stream.finished) stream.hangUp()
+                delivery.observed.complete(Unit)
             }
         }
-        ledger.took(before, answers.toList())
-        return answer ?: fail("the head never answered within ${TURN_LIMIT_MS / 1000} s\n${ledger.summary(this)}")
     }
 
     /** One request of [talk] as [turn] makes it, with [watch] reading the answer while it still arrives. */

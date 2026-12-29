@@ -1,9 +1,5 @@
-// NEW: the tool-schema quirks wrapper — split out of PassthroughRequestBuilder.kt (2026-08-17,
-// concentration campaign). Sits beside MfjsSanitizer.kt, which already owns the other half of this
-// exact responsibility. NOT folded into MfjsSanitizer.kt — that object is a pure, quirks-unaware
-// schema rewrite with its own DEPTH_CAP and its own TYPE/ITEMS constant namespace; folding the
-// quirks-aware wrapper in would re-create the "collaborator in the same file" pattern this
-// campaign exists to undo. Every relocated member kept its identical name and argument list.
+// The tool-list half of a head's quirks. MfjsSanitizer owns the schema rewrite itself: a pure function that knows no
+// quirks and bounds its own depth. This class decides which tools ride and which of their keys are rewritten.
 //
 // 2026-10-27: on a head that cannot carry the block that loads a deferred tool, the tool list loads it. Claude Code
 // sends each deferred tool's definition with `defer_loading: true` and loads one by answering ToolSearch with a
@@ -80,6 +76,16 @@ internal class PassthroughToolSanitizer(
         }
     }
 
+    /** The client's `tool_choice` as this head sends it. A choice that names one tool names it as [sanitizeTools]
+     *  declared it, or the upstream is told to call a tool it was never offered; every other field rides. */
+    fun toolChoice(choice: JsonElement): JsonElement {
+        val stripped = cache.stripCacheControl(choice)
+        if (stripped !is JsonObject) return stripped
+        val name = stripped[NAME] as? JsonPrimitive
+        if (name == null || !name.isString) return stripped
+        return JsonObject(stripped + (NAME to JsonPrimitive(names.shorten(name.content))))
+    }
+
     private fun sanitizeTool(tool: JsonObject, clientStreams: Boolean, loaded: Boolean): JsonObject =
         buildJsonObject {
             val dropped = if (loaded) loadedToolKeys else droppedToolKeys
@@ -100,8 +106,6 @@ internal class PassthroughToolSanitizer(
         return type == null || type == JsonPrimitive("custom")
     }
 
-    /** Split from [sanitizeTool] so the per-key decision does not push the loop over detekt's
-     *  cyclomatic threshold — the V4-32 name rewrite was the branch that tipped it. */
     private fun sanitizedValue(key: String, value: JsonElement): JsonElement = when {
         key == INPUT_SCHEMA && quirks.request.mfjsSanitize ->
             MfjsSanitizer.sanitize(value as? JsonObject ?: EMPTY_OBJECT)

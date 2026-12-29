@@ -13,7 +13,11 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
-/** An intermediate full-snapshot authority is forced to a staging journal before its name becomes live. */
+/**
+ * An intermediate full-snapshot authority is forced to a staging journal before its name becomes live. One with no
+ * posts has nothing a journal can hold, its next post id included, so its snapshot stays the authority until the first
+ * post makes the journal, which every later read takes first.
+ */
 internal class CodeModeHistoryMigration(
     private val paths: CodeModeHistoryPaths,
     private val json: Json,
@@ -24,10 +28,13 @@ internal class CodeModeHistoryMigration(
     fun migrate(key: String): Pair<CodeModeHistoryState, CodeModeJournaled> {
         val old = paths.legacy(key)
         val live = paths.journal(key)
-        val staging = live.resolveSibling("${live.fileName}.migrating")
+        val staging = paths.migrating(live)
         val migrated = HeapText.Reader.read(old, heap).use { stage ->
             val legacy = json.decodeFromString<CodeModeHistoryState>(stage.text)
             CodeModeHistoryValidation.legacy(legacy, key)
+            if (legacy.posts.isEmpty()) {
+                return CodeModeHistoryState(key, emptyList(), legacy.nextId) to CodeModeJournaled(0L, 0L, null)
+            }
             entries(legacy, staging)
         }
         Files.move(staging, live, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)

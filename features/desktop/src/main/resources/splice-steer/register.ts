@@ -173,12 +173,7 @@ export const register: Register = on => {
   ) => {
     while (activeTurnId !== null && generation === myGen) {
       while (mainToolDepth > 0 && activeTurnId !== null && generation === myGen && heldQueue.length > 0) {
-        const nextItem = heldQueue.shift()!
-        if (nextItem.turnId !== activeTurnId) {
-          await sendReceipt(fetchFn, readAuth, nextItem.id, 'missed')
-          continue
-        }
-        await submitNow(fetchFn, readAuth, submitFn, nextItem)
+        await submitNow(fetchFn, readAuth, submitFn, heldQueue.shift()!)
       }
       notifyDrainIdle()
       if (activeTurnId === null || generation !== myGen) return
@@ -198,6 +193,8 @@ export const register: Register = on => {
     while (activeTurnId !== null && generation === myGen && sessionId) {
       try {
         const auth = await authHeader(readAuth)
+        // Splice keeps one waiter for a session: a request for an ended turn would send the next turn's away.
+        if (activeTurnId === null || generation !== myGen) return
         const url = `${MAILBOX}/next?session=${encodeURIComponent(sessionId)}`
         const resp = await fetchFn(url, {
           method: 'GET',
@@ -233,6 +230,13 @@ export const register: Register = on => {
     }
   }
 
+  // Claude Code refuses a module that passes its `$` to a helper declared in here, so each caller hands over functions.
+  const startLoops = (fetchFn: FetchFn, readAuth: ReadAuthFn, submitFn: SubmitFn, sleepFn: SleepFn) => {
+    const myGen = ++generation
+    void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
+    void runLoop(fetchFn, readAuth, sleepFn, myGen)
+  }
+
   on('session.start', async ($, e, next) => {
     const answer = await next(e)
     const info = await $.session.info()
@@ -259,12 +263,12 @@ export const register: Register = on => {
     sessionId = sessionIdFromPath(info?.transcriptPath)
     if (sessionId && info?.state?.status === 'busy' && activeTurnId === null) {
       activeTurnId = `busy-${Date.now()}`
-      const myGen = ++generation
-      const fetchFn: FetchFn = (u, init) => $.http.fetch(u, init)
-      const readAuth: ReadAuthFn = () => $.fs.read(AUTH_FILE)
-      const submitFn: SubmitFn = opts => $.prompt.submit(opts)
-      void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
-      void runLoop(fetchFn, readAuth, ms => $.clock.sleep(ms), myGen)
+      startLoops(
+        (u, init) => $.http.fetch(u, init),
+        () => $.fs.read(AUTH_FILE),
+        opts => $.prompt.submit(opts),
+        ms => $.clock.sleep(ms),
+      )
     }
     return answer
   })
@@ -278,12 +282,12 @@ export const register: Register = on => {
     activeTurnId = e?.turnId ?? `turn-${Date.now()}`
     mainToolDepth = 0
     if (sessionId) {
-      const myGen = ++generation
-      const fetchFn: FetchFn = (u, init) => $.http.fetch(u, init)
-      const readAuth: ReadAuthFn = () => $.fs.read(AUTH_FILE)
-      const submitFn: SubmitFn = opts => $.prompt.submit(opts)
-      void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
-      void runLoop(fetchFn, readAuth, ms => $.clock.sleep(ms), myGen)
+      startLoops(
+        (u, init) => $.http.fetch(u, init),
+        () => $.fs.read(AUTH_FILE),
+        opts => $.prompt.submit(opts),
+        ms => $.clock.sleep(ms),
+      )
     }
     return next(e)
   })

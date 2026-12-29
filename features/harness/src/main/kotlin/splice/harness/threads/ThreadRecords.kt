@@ -99,6 +99,9 @@ internal fun interface RecordChange {
 internal class ThreadRecords(private val dir: Path?, private val log: LogSink, private val upkeep: RecordUpkeep) {
     private val records = ConcurrentHashMap<String, Live>()
 
+    /** The threads whose first turn is being decided. */
+    private val deciding = ConcurrentHashMap.newKeySet<String>()
+
     fun of(thread: String): ThreadRecord {
         val record = live(thread) { it }
         if (upkeep.due()) upkeep.scope.launch { clean() }
@@ -106,11 +109,24 @@ internal class ThreadRecords(private val dir: Path?, private val log: LogSink, p
     }
 
     /** Whether [thread]'s first turn is [turn], decided once: at the thread's first request that streams and carries
-     *  tools. One that already holds an answer marks the thread as first seen mid-conversation, which never has one. */
+     *  tools. One that already holds an answer marks the thread as first seen mid-conversation, which never has one. A
+     *  first turn is its caller's alone until [decided]: a request that comes meanwhile is a later one. */
     fun firstTurn(thread: String, turn: Boolean, answered: Boolean): Boolean {
-        if (!turn || of(thread).first != FirstTurn.UNDECIDED) return false
-        if (answered) update(thread) { it.copy(first = FirstTurn.MIDWAY) }
-        return !answered
+        if (!turn || !deciding.add(thread)) return false
+        var first = false
+        try {
+            if (of(thread).first == FirstTurn.UNDECIDED) {
+                if (answered) update(thread) { it.copy(first = FirstTurn.MIDWAY) } else first = true
+            }
+        } finally {
+            if (!first) decided(thread)
+        }
+        return first
+    }
+
+    /** The request [firstTurn] named as [thread]'s first turn has been taken or refused. */
+    fun decided(thread: String) {
+        deciding.remove(thread)
     }
 
     /** Replaces [thread]'s record with what [change] makes of it, on disk before it returns. */

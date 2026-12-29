@@ -88,13 +88,19 @@ internal class UpgradeLayout(
             Upgraded.Refused("release version '$version' is not a normalized SemVer version")
         }
 
-    fun stagingDir(): Path = releases.resolve("$STAGING_PREFIX${ProcessHandle.current().pid()}")
+    /** A stage no earlier upgrade can have left files in: a pid comes round again, the instant does not. */
+    fun stagingDir(): Path = releases.resolve("$STAGING_PREFIX${ProcessHandle.current().pid()}-${System.nanoTime()}")
 
     /** The version the live jar points at: the current link when one exists, else this CLI's own. */
     fun installedVersion(): String = pointedVersion(current) ?: GATEWAY_VERSION
 
-    fun pointedVersion(link: Path): String? =
-        if (Files.isSymbolicLink(link)) Files.readSymbolicLink(link).fileName.toString() else null
+    /** What [link] names, or null when there is no link there; a folder that cannot be read throws, since the link
+     *  may well be in it. */
+    fun pointedVersion(link: Path): String? {
+        if (Files.notExists(link, LinkOption.NOFOLLOW_LINKS)) return null
+        val isLink = Files.getAttribute(link, "isSymbolicLink", LinkOption.NOFOLLOW_LINKS) == true
+        return if (isLink) Files.readSymbolicLink(link).fileName.toString() else null
+    }
 
     /** A flat install (install.sh before 0.4.0) has no release copy of what it runs; record the live
      *  jar AND shim under its version so rollback has somewhere to go. The live shim is the one that
@@ -131,20 +137,26 @@ internal class UpgradeLayout(
         // Named per process and instant: two upgrades racing on one install never share a temp link.
         val stamp = "${ProcessHandle.current().pid()}-${System.nanoTime()}"
         val tmp = link.resolveSibling("${link.fileName}.upgrade-$stamp.tmp")
-        Files.createSymbolicLink(tmp, target)
-        Files.move(tmp, link, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        try {
+            Files.createSymbolicLink(tmp, target)
+            Files.move(tmp, link, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(tmp)
+        }
     }
 
-    /** Every release directory that is neither current nor previous, oldest debris included — but
-     *  never the staging directory of an upgrade that is still running (its pid is alive). A folder that
-     *  [setAside] moved out of the way is debris too, once its upgrade has settled. */
+    /** Every release that is neither current nor previous, oldest debris included — but never the staging
+     *  directory of an upgrade that is still running (its pid is alive), nor a folder no upgrade made. A folder
+     *  that [setAside] moved out of the way is debris too, once its upgrade has settled. */
     fun prunable(): List<Path> {
         val keep = setOfNotNull(pointedVersion(current), pointedVersion(previous))
         return ReleaseDirectories.children(releases).filter { dir ->
             val name = dir.fileName.toString()
-            val pid = name.removePrefix(STAGING_PREFIX).takeIf { name.startsWith(STAGING_PREFIX) }?.toLongOrNull()
+            val staging = name.startsWith(STAGING_PREFIX)
+            val pid = name.removePrefix(STAGING_PREFIX).substringBefore('-').takeIf { staging }?.toLongOrNull()
             val liveStaging = pid != null && ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
-            name !in keep && !liveStaging
+            val ours = staging || name.startsWith(DISPLACED_RELEASE_PREFIX) || ReleaseDirectories.isVersion(name)
+            ours && name !in keep && !liveStaging
         }
     }
 

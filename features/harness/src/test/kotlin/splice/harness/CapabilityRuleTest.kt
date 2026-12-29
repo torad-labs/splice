@@ -5,6 +5,7 @@
 package splice.harness
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
@@ -55,6 +56,24 @@ class CapabilityRuleTest(@param:TempDir private val tmp: Path) {
             assertEquals(listOf("brief"), asked("again"), "the first was answered before the second came")
             assertEquals(listOf("brief"), asked("typed-over"), "the second came while the first waited")
         }
+
+    @Test
+    fun `of two requests of one thread sent at once, only one stays held`() = runBlocking {
+        val always = rig.capability("always").ruled(CapabilityRule(turn = CapabilityTurn.ANY))
+        val head = rig.head(listOf(always))
+        rig.reply = { WorkerReply(listOf("""{"type":"result","text":"late"}"""), held = true) }
+
+        val sending = List(THREADS) { thread ->
+            listOf("Fix the bug", "Add a flag").map { asks ->
+                launch(Dispatchers.IO) { rig.send(head, Turn("thread-$thread", opening(asks))) }
+            }
+        }.flatten()
+
+        rig.awaitUntil("one request of each thread goes on without the worker") { rig.provider.size == THREADS }
+        head.retire()
+        sending.joinAll()
+        assertEquals(2 * THREADS, rig.provider.size)
+    }
 
     @Test
     fun `the client name in the user agent is compared whole`() = runBlocking {
@@ -163,6 +182,9 @@ class CapabilityRuleTest(@param:TempDir private val tmp: Path) {
             delegate.buildTurn(body, compact, sessionId).copy(onEnd = TurnEnd { })
     }
 }
+
+/** Enough pairs that some meet between the two steps of taking a thread's wait. */
+private const val THREADS = 25
 
 /** why: the opening of the policy Claude Code 2.1.325 sends as the auto-mode review's system text. */
 private const val REVIEW = "You are a security monitor for autonomous AI coding agents. Judge the action."

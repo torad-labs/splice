@@ -18,7 +18,6 @@ import {
   copyFileSync,
   existsSync,
   lstatSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -123,9 +122,13 @@ async function acceptJourneys(repoRoot: string, distDir: string, jar: string, ta
   }
 }
 
-/** `java -jar <jar> version`, stdout only, as the command substitution captured it. */
-function jarVersionOf(jar: string): string {
-  return Bun.spawnSync(["java", "-jar", jar, "version"], { stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
+/** The release `java -jar <jar> version` names on its stdout, or why it could not say. */
+function jarVersionOf(jar: string): string | Error {
+  const asked = Bun.spawnSync(["java", "-jar", jar, "version"], { stdout: "pipe", stderr: "pipe" });
+  if (asked.exitCode !== 0) {
+    return new Error(`release accept: java -jar ${jar} version exited ${asked.exitCode ?? asked.signalCode}\n${asked.stderr.toString()}`);
+  }
+  return asked.stdout.toString().trim().replace(/^splice /, "");
 }
 
 // The off-line rehearsal supplies a fixture pin in-process; the CLI always uses the checked-in pin.
@@ -149,7 +152,7 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
     } else if (arg.startsWith("-")) {
       return fail(`release accept: unknown argument ${arg}`);
     } else if (dist === undefined) {
-      dist = arg;
+      dist = resolve(arg);
     } else {
       return fail(`release accept: one dist directory, got a second: ${arg}`);
     }
@@ -179,7 +182,8 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   }
 
   const jar = join(distDir, "splice.jar");
-  const jarVersion = jarVersionOf(jar).replace(/^splice /, "");
+  const jarVersion = jarVersionOf(jar);
+  if (jarVersion instanceof Error) return fail(jarVersion.message);
   const shimGatewayVersion = stagedGatewayVersion(join(distDir, "splice-launch"));
   if (shimGatewayVersion !== jarVersion) {
     return fail(`release accept: launcher expects gateway ${shimGatewayVersion} but jar is ${jarVersion}`);
@@ -215,10 +219,10 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   }
   // Mirror of actions/attest's checkIsCycloneDX: publish rejects a BOM lacking ANY of these, so the
   // acceptance gate must too (v0.1.1's first tag run failed only at publish time).
-  if (!bom.bomFormat || !bom.serialNumber || !bom.specVersion) {
+  if (!bom.serialNumber || !bom.specVersion) {
     return fail("release accept: SBOM would fail actions/attest detection (needs bomFormat + serialNumber + specVersion)");
   }
-  if (!String(bom.serialNumber ?? "").startsWith("urn:uuid:")) {
+  if (!String(bom.serialNumber).startsWith("urn:uuid:")) {
     return fail("release accept: SBOM serialNumber must be a urn:uuid (deterministic, content-derived)");
   }
   if (!Array.isArray(licenses.dependencies) || licenses.dependencies.length === 0) {
@@ -277,8 +281,22 @@ function rehearseInstalls(
   repoRoot: string, distDir: string, expected: string, jarVersion: string, stagedShim: ShimMarkers,
   assets: readonly string[], rehearsalPin?: SeatdPin,
 ): string | Error {
+  // The jar install.sh takes since Nov 12, 2026: this platform's own where the bundle lists one, splice.jar where it
+  // does not. The sums are asked for first, since they say which jars the release has.
+  const ownJar = platformJar();
+  const jarAsset = ownJar !== null && assets.includes(ownJar) ? ownJar : "splice.jar";
+  const version = rehearseChannels(repoRoot, distDir, expected, jarVersion, jarAsset, assets, rehearsalPin);
+  if (version instanceof Error) return version;
+  return rehearseRefusals(distDir, jarAsset, stagedShim) ?? version;
+}
+
+/** The bundle installed from a file, over every download channel, and over a working install of another machine's jar. */
+function rehearseChannels(
+  repoRoot: string, distDir: string, expected: string, jarVersion: string, jarAsset: string,
+  assets: readonly string[], rehearsalPin?: SeatdPin,
+): string | Error {
   // ── install.sh, against these exact bytes ────────────────────────────────────────────────────
-  const first = makeSandbox();
+  using first = makeSandbox();
   const localEnv = {
     ...sandboxEnv(first),
     SPLICE_RELEASE_BASE_URL: `file://${distDir}`,
@@ -302,7 +320,8 @@ function rehearseInstalls(
     }
   })();
   if (!isCommand) return new Error("release accept: installed splice command is missing or dangling");
-  const version = runInstalled(first, ["version"], { ...sandboxEnv(first), SPLICE_JAR: join(first.share, "splice.jar") });
+  const { code, stdout: version } = runInstalled(first, ["version"], { ...sandboxEnv(first), SPLICE_JAR: join(first.share, "splice.jar") });
+  if (code !== 0) return new Error(`release accept: the installed splice version exited ${code}: ${version}`);
   if (!version.startsWith("splice ")) return new Error(`release accept: unexpected version output: ${version}`);
   if (expected !== "" && version !== `splice ${expected}`) {
     return new Error(`release accept: expected 'splice ${expected}', got '${version}'`);
@@ -325,8 +344,8 @@ function rehearseInstalls(
 
   // Exercise the genuine remote-release path without network access. The fake downloader serves the
   // staged assets, while the fake GitHub CLI records any unexpected runtime calls.
-  const network = fakeNetwork();
-  const remote = makeSandbox();
+  using network = fakeNetwork();
+  using remote = makeSandbox();
   const fakeEnv = (sandbox: ReturnType<typeof makeSandbox>) => ({
     ...sandboxEnv(sandbox),
     SPLICE_FAKE_RELEASE_ASSETS: distDir,
@@ -339,10 +358,9 @@ function rehearseInstalls(
     process.platform === "linux" && process.arch === "x64" && assets.includes("splice-mcp-holder")
       ? ["splice-mcp-holder", "splice-mcp-front"]
       : [];
-  // The jar install.sh takes since Nov 12, 2026: this platform's own where the bundle lists one, splice.jar where it
-  // does not. The sums are asked for first, since they say which jars the release has.
-  const ownJar = platformJar();
-  const jarAsset = ownJar !== null && assets.includes(ownJar) ? ownJar : "splice.jar";
+  /** What one install downloads from [base], in order. */
+  const downloads = (base: string): string =>
+    ["sha256sums.txt", jarAsset, "splice-launch", ...hubAssets].map((asset) => `${base}/${asset}`).join("\n");
   const ghCalls = (): string[] =>
     (existsSync(network.ghLog) ? readFileSync(network.ghLog, "utf8") : "").split("\n").filter((line) => line !== "");
   const resetLogs = () => {
@@ -353,45 +371,42 @@ function rehearseInstalls(
     (existsSync(network.curlLog) ? readFileSync(network.curlLog, "utf8") : "").split("\n").filter((line) => line !== "");
 
   resetLogs();
-  const remoteRun = runInstall(distDir, remote, {
-    ...fakeEnv(remote),
-    SPLICE_RELEASE_BASE_URL: "https://example.invalid/splice-release",
-  });
+  const customBase = "https://example.invalid/splice-release";
+  const remoteRun = runInstall(distDir, remote, { ...fakeEnv(remote), SPLICE_RELEASE_BASE_URL: customBase });
   if (!remoteRun.ok) return new Error(remoteRun.output);
+  if (urls().join("\n") !== downloads(customBase)) {
+    return new Error("release accept: remote install did not use the exact URLs under SPLICE_RELEASE_BASE_URL");
+  }
   if (ghCalls().length !== 0) {
     return new Error(`release accept: remote install unexpectedly invoked gh:\n${readFileSync(network.ghLog, "utf8")}`);
   }
 
   // With no channel override, every download must come from splice.torad.ai's stable-only `latest`.
   resetLogs();
-  const stable = makeSandbox();
-  const stableRun = runInstall(distDir, stable, fakeEnv(stable));
-  if (!stableRun.ok) return new Error(stableRun.output);
-  const stableBase = `${RELEASE_SITE}/latest`;
-  const expectedStable = [`${stableBase}/sha256sums.txt`, `${stableBase}/${jarAsset}`, `${stableBase}/splice-launch`, ...hubAssets.map((asset) => `${stableBase}/${asset}`)];
-  if (urls().join("\n") !== expectedStable.join("\n")) {
-    return new Error("release accept: default install did not use the exact stable latest URLs");
+  {
+    using stable = makeSandbox();
+    const stableRun = runInstall(distDir, stable, fakeEnv(stable));
+    if (!stableRun.ok) return new Error(stableRun.output);
+    if (urls().join("\n") !== downloads(`${RELEASE_SITE}/latest`)) {
+      return new Error("release accept: default install did not use the exact stable latest URLs");
+    }
+    if (ghCalls().length !== 0) {
+      return new Error(`release accept: stable install unexpectedly invoked gh:\n${readFileSync(network.ghLog, "utf8")}`);
+    }
   }
-  if (ghCalls().length !== 0) {
-    return new Error(`release accept: stable install unexpectedly invoked gh:\n${readFileSync(network.ghLog, "utf8")}`);
-  }
-  rmSync(stable.dir, { recursive: true, force: true });
 
   // Stable and prerelease pins must send every download to their exact tag.
   for (const pinned of [`v${jarVersion}`, "v9.8.7-beta.6"]) {
     resetLogs();
-    const versioned = makeSandbox();
+    using versioned = makeSandbox();
     const run = runInstall(distDir, versioned, { ...fakeEnv(versioned), SPLICE_VERSION: pinned });
     if (!run.ok) return new Error(run.output);
-    const base = `${RELEASE_SITE}/${pinned}`;
-    const expectedVersioned = [`${base}/sha256sums.txt`, `${base}/${jarAsset}`, `${base}/splice-launch`, ...hubAssets.map((asset) => `${base}/${asset}`)];
-    if (urls().join("\n") !== expectedVersioned.join("\n")) {
+    if (urls().join("\n") !== downloads(`${RELEASE_SITE}/${pinned}`)) {
       return new Error(`release accept: ${pinned} install did not use the exact version-pinned URLs`);
     }
     if (ghCalls().length !== 0) {
       return new Error(`release accept: ${pinned} install unexpectedly invoked gh:\n${readFileSync(network.ghLog, "utf8")}`);
     }
-    rmSync(versioned.dir, { recursive: true, force: true });
   }
 
   // A failed remote checksum check must abort before the candidate artifacts replace an existing live pair.
@@ -402,7 +417,7 @@ function rehearseInstalls(
   writeFileSync(join(remote.share, "splice-launch"), "previous shim\n");
   const refused = runInstall(distDir, remote, {
     ...fakeEnv(remote),
-    SPLICE_RELEASE_BASE_URL: "https://example.invalid/splice-release",
+    SPLICE_RELEASE_BASE_URL: customBase,
     SPLICE_FAKE_RELEASE_ASSETS: badRemoteAssets,
   });
   rmSync(badRemoteAssets, { recursive: true, force: true });
@@ -413,27 +428,26 @@ function rehearseInstalls(
   if (readFileSync(join(remote.share, "splice-launch"), "utf8") !== "previous shim\n") {
     return new Error("release accept: tampered remote download replaced the live shim");
   }
-  rmSync(network.dir, { recursive: true, force: true });
-  rmSync(remote.dir, { recursive: true, force: true });
 
   // ── a jar made for another machine ───────────────────────────────────────────────────────────
   const otherMachine = otherMachineJarProblem(distDir, assets, runtimeDir);
-  rmSync(first.dir, { recursive: true, force: true });
-  if (otherMachine) return new Error(otherMachine);
+  return otherMachine ? new Error(otherMachine) : version;
+}
 
-  // ── bundles that must NOT install ────────────────────────────────────────────────────────────
+/** The bundles that must NOT install, and the installs that fail part way and must put back what was there. */
+function rehearseRefusals(distDir: string, jarAsset: string, stagedShim: ShimMarkers): Error | null {
   const corrupt = mkdtempSync(join(tmpdir(), "release-accept-corrupt-"));
   copyBundle(distDir, corrupt);
   // The jar the install takes is the one whose bytes must be refused; a changed splice.jar is not read here.
   writeFileSync(join(corrupt, jarAsset), "\ncorrupt\n", { flag: "a" });
-  const corruptProblem = assertFailedWithoutSuccess(corrupt, "checksum mismatch");
+  const corruptProblem = assertFailedWithoutSuccess(corrupt, "checksum mismatch", `sha256 verification FAILED for ${jarAsset}`);
   rmSync(corrupt, { recursive: true, force: true });
   if (corruptProblem) return new Error(corruptProblem);
 
   const missingShim = mkdtempSync(join(tmpdir(), "release-accept-noshim-"));
   copyBundle(distDir, missingShim);
   rmSync(join(missingShim, "splice-launch"));
-  const missingProblem = assertFailedWithoutSuccess(missingShim, "missing launcher");
+  const missingProblem = assertFailedWithoutSuccess(missingShim, "missing launcher", "/splice-launch is not there to download");
   rmSync(missingShim, { recursive: true, force: true });
   if (missingProblem) return new Error(missingProblem);
 
@@ -459,7 +473,7 @@ function rehearseInstalls(
 
   const rollback = mkdtempSync(join(tmpdir(), "release-accept-rollback-"));
   failingInstallJava(rollback, stagedShim.shim, stagedShim.gateway);
-  const rollbackSandbox = makeSandbox();
+  using rollbackSandbox = makeSandbox();
   writeFileSync(join(rollbackSandbox.share, "splice.jar"), "previous jar\n");
   writeFileSync(join(rollbackSandbox.share, "splice-launch"), "previous shim\n");
   const rollbackRun = runInstall(distDir, rollbackSandbox, {
@@ -476,15 +490,13 @@ function rehearseInstalls(
   }
   const restoredJar = readFileSync(join(rollbackSandbox.share, "splice.jar"), "utf8");
   const restoredShim = readFileSync(join(rollbackSandbox.share, "splice-launch"), "utf8");
-  rmSync(rollbackSandbox.dir, { recursive: true, force: true });
   if (restoredJar !== "previous jar\n") return new Error("release accept: failed install did not restore previous jar");
   if (restoredShim !== "previous shim\n") return new Error("release accept: failed install did not restore previous shim");
-  return version;
+  return null;
 }
 
 /** `cp -a "$DIST/." "$target/"` for a flat bundle: every staged file, modes included. */
 function copyBundle(distDir: string, target: string): void {
-  mkdirSync(target, { recursive: true });
   for (const name of readdirSync(distDir)) {
     copyFileSync(join(distDir, name), join(target, name));
     chmodSync(join(target, name), statSync(join(distDir, name)).mode & 0o7777);

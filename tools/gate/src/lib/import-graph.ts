@@ -32,14 +32,14 @@ export function importsOf(root: string, file: string): string[] {
   });
 }
 
-/** [entries] and every file they import that exists, directly or through another. */
+/** [entries] and every file they import, directly or through another: those that exist. */
 export function importClosure(root: string, entries: readonly string[]): string[] {
   const seen = new Set<string>();
   const todo = [...entries];
   for (let file = todo.pop(); file !== undefined; file = todo.pop()) {
-    if (seen.has(file)) continue;
+    if (seen.has(file) || !statSync(join(root, file), { throwIfNoEntry: false })?.isFile()) continue;
     seen.add(file);
-    if (/\.tsx?$/.test(file)) todo.push(...importsOf(root, file).filter((path) => statSync(join(root, path), { throwIfNoEntry: false })?.isFile()));
+    if (/\.tsx?$/.test(file)) todo.push(...importsOf(root, file));
   }
   return [...seen].sort();
 }

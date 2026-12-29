@@ -246,12 +246,13 @@ internal class ProviderHolds(private val store: ProviderHoldStore?) {
      *  [figures] is what each of those windows last read (ProviderHold.read). */
     @Synchronized
     fun plans(whole: PlanLimit?, weeks: List<PlanLimit>, figures: Map<String, Double>) {
-        // The same windows with the same figures are already in the file.
-        if (plan == whole && models == weeks && read == figures) return
+        val before = snapshot()
         plan = whole
         models = weeks
         read = figures
-        store?.save(snapshot())
+        val now = snapshot()
+        // The same windows with the same figures are already in the file.
+        if (now != before) store?.save(now)
     }
 
     /** Seeds what a restart [kept] of what was [stored]; a statement that has passed is dropped from

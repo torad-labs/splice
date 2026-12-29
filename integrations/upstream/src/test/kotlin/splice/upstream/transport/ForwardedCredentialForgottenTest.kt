@@ -51,6 +51,8 @@ class ForwardedCredentialForgottenTest {
                     upstream.slowArrived.await()
                     val renewed = List(RENEWALS) { "synthetic-renewed-$it" }
                     renewed.forEach { assertEquals("ok", upstream.answers(client, it)) }
+                    // The latest answer can still be on a client thread's stack, which keeps its token from the collector.
+                    assertEquals("ok", upstream.answers(client, "synthetic-latest"))
 
                     assertEquals(emptyList<String>(), cooldowns.stillKept(renewed), "tokens with nothing left to say")
                     assertEquals(HELD_MS, cooldowns.heldMs(REFUSED), "a refusal that stands is not forgotten")

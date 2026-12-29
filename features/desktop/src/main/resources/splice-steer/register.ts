@@ -22,7 +22,8 @@ type FetchFn = (
 type ReadAuthFn = () => Promise<string>
 type SleepFn = (ms: number) => Promise<unknown>
 type SubmitFn = (opts: { text: string; asUser?: true; wait: false }) => Promise<unknown>
-type HeldItem = { id: string; text: string; asUser: boolean; turnId: string }
+type CardConfirmation = { target: string; card: { id: string; revision: string; kind: string; choice?: number } }
+type HeldItem = { id: string; text: string; asUser: boolean; turnId: string; confirmation?: CardConfirmation }
 type ProjectAction = { token: string; thread?: string }
 
 export const register: Register = on => {
@@ -188,6 +189,7 @@ export const register: Register = on => {
   ) => {
     while (activeTurnId !== null && generation === myGen) {
       while (mainToolDepth > 0 && activeTurnId !== null && generation === myGen && heldQueue.length > 0) {
+        if (heldQueue[0]?.confirmation) break
         await submitNow(fetchFn, readAuth, submitFn, heldQueue.shift()!)
       }
       notifyDrainIdle()
@@ -218,17 +220,21 @@ export const register: Register = on => {
         })
         if (resp.status === 200) {
           backoffMs = 250
-          const payload = JSON.parse(resp.text) as { id?: string; text?: string; asUser?: boolean }
+          const payload = JSON.parse(resp.text) as Partial<HeldItem>
           if (typeof payload.id === 'string' && typeof payload.text === 'string' && payload.text.length > 0) {
             const turnId = activeTurnId
             if (turnId === null || generation !== myGen) {
               await sendReceipt(fetchFn, readAuth, payload.id, 'missed')
               return
             }
-            heldQueue.push({ id: payload.id, text: payload.text, asUser: payload.asUser === true, turnId })
-            if (mainToolDepth > 0) notifyDrain()
+            const confirmation = payload.confirmation
+            heldQueue.push({
+              id: payload.id, text: payload.text, asUser: payload.asUser === true, turnId, confirmation,
+            })
+            // A decision also needs the fresh open-card check in tool.call before draining.
+            if (mainToolDepth > 0 && !confirmation) notifyDrain()
             if (payload.id.startsWith('project:')) {
-              await project(fetchFn, readAuth, sessionId, turnId, { event: 'ready', token: payload.id })
+              await project(fetchFn, readAuth, sessionId, turnId, { event: 'ready', token: payload.id, confirmation })
             }
           }
           continue
@@ -304,7 +310,8 @@ export const register: Register = on => {
         project((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), session, turn, fields)
       const notice = e.text.match(/These threads have ended their turns, were stopped, or wait for the user: (local_[0-9a-f-]{36})/)?.[1]
       const restarted = e.text.includes('The app was quit while you were working. Please continue from where you left off.')
-      const action = await send({ event: 'start', notice, restarted })
+      const token = e.text.match(/Phone inbox: ([0-9a-f-]{36})/)?.[1]
+      const action = await send({ event: 'start', notice, restarted, token })
       if (action && activeTurnId === turn) {
         const { thread, token } = action
         const message = 'Phone inbox: ' + token
@@ -331,6 +338,32 @@ export const register: Register = on => {
 
   on('tool.call', async ($, e, next) => {
     if (e?.agentId) return next(e)
+    const localClose = e.tool === 'mcp__session_info__close_decision' && e.tool_use_id.startsWith('toolu_splice_card_')
+    const item = heldQueue.find(row => row.confirmation && row.turnId === activeTurnId)
+    if (item && sessionId) {
+      const confirmation = item.confirmation!
+      const card = confirmation.card
+      if (localClose && (card.id !== e.message_id || card.choice === undefined || card.choice !== e.chose)) {
+        return { deny: 'The close does not match the signed choice.' }
+      }
+      const check = await project(
+        (url, init) => $.http.fetch(url, init),
+        () => $.fs.read(AUTH_FILE),
+        sessionId, item.turnId, { event: 'confirm', token: item.id, confirmation },
+      )
+      if (check?.token !== item.id || activeTurnId !== item.turnId) {
+        const at = heldQueue.indexOf(item)
+        if (at !== -1) {
+          heldQueue.splice(at, 1)
+          await sendReceipt((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), item.id, 'missed')
+        }
+        if (localClose) return { deny: 'This choice is no longer for an open decision.' }
+      } else {
+        item.confirmation = undefined
+      }
+    } else if (localClose) {
+      return { deny: 'There is no signed choice for this turn.' }
+    }
     // A subsequent main-chat tool call proves earlier resolved submits entered the running turn.
     if (awaitingConfirm.size > 0) {
       const confirmed = [...awaitingConfirm.keys()]

@@ -15,11 +15,14 @@ public data class ProjectMessage(
     val id: String,
     val text: String,
     val signature: String,
+    val card: ProjectCard? = null,
 ) {
     internal fun address() = ProjectAddress(space, target, session)
 
-    internal fun fields(verb: String = action): List<String> =
-        listOf("splice-project/v1", verb, space, target, session, id, text)
+    internal fun fields(verb: String = action): List<String> {
+        val domain = if (card == null) "splice-project/v1" else "splice-project-card/v1"
+        return listOf(domain, verb, space, target, session, id, text) + card?.fields().orEmpty()
+    }
 
     /** Send, hurry and cancel must all identify exactly the same original message. */
     internal fun digest(): String {
@@ -43,4 +46,5 @@ public data class ProjectReceipt(
     val delivery: String,
     val reason: String? = null,
     val retryAt: Long? = null,
+    val card: String? = null,
 ) : ProjectResult()

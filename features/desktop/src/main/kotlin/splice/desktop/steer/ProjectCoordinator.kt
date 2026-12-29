@@ -59,6 +59,7 @@ public class ProjectCoordinator internal constructor(
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
         if (event.event in setOf("clear", "abort", "finish")) clearPermission(poll, event)
+        if (event.event == "confirm") return confirm(poll, event)
         val reply = when (event.event) {
             PERMISSION_EVENT, "ready", "abort" -> {
                 observe(poll, event)
@@ -66,8 +67,36 @@ public class ProjectCoordinator internal constructor(
             }
             else -> hooks.handle(poll, event)
         }
+        if (event.event == "start") bindRecipient(poll, event, reply)
         if (reply != null || event.event in setOf("result", "finish")) changed()
         return reply
+    }
+
+    /** A choice needs its own native wake, not an unrelated poll that happened to be open first. */
+    internal fun admits(message: ProjectMessage, turn: String): Boolean {
+        if (message.card?.choice == null) return true
+        val binding = book.read().singleOrNull { chats.member(it.main, message.address()) != null } ?: return true
+        val bell = binding.bell ?: return false
+        return bell.id == message.id && bell.recipientTurn == turn
+    }
+
+    private fun bindRecipient(poll: ProjectPoll, event: ProjectHook, reply: HelperDispatch?) {
+        if (reply != null) {
+            inbox.notifySession(event.session)
+            return
+        }
+        val token = event.token ?: return
+        val binding = observedBinding(poll, event.session) ?: return
+        val bell = binding.bell ?: return
+        if (!bell.forwarded || bell.destination?.session != event.session) return
+        if (bell.token != token || bell.recipientTurn != null) return
+        if (book.settle(bell, bell.copy(recipientTurn = event.turn))) inbox.notifySession(event.session)
+    }
+
+    private fun confirm(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
+        val ticket = event.token ?: return null
+        if (event.confirmation == null) return null
+        return HelperDispatch(ticket).takeIf { inbox.confirmedBy(ticket, event, poll) }
     }
 
     internal fun needsComputer(cli: String): Boolean = permission.containsKey(cli)
@@ -84,6 +113,22 @@ public class ProjectCoordinator internal constructor(
         val target = bell.destination ?: return false
         val ticket = ready[target.session] ?: return false
         return inbox.ownsTicket(ticket, target, bell.id)
+    }
+
+    /** Close the three-second gate once, including on timeout. A late ready cannot change it on a retry. */
+    internal fun decide(bell: HelperBell, confirmed: Boolean): ProjectCard? {
+        val claimed = book.edit { rows ->
+            val index = rows.indexOfFirst { it.bell?.token == bell.token }
+            if (index < 0) return@edit null
+            val current = requireNotNull(rows[index].bell)
+            if (current.decided) return@edit null
+            rows[index] = rows[index].copy(bell = current.copy(decided = true))
+            current
+        } ?: return null
+        if (!confirmed) return null
+        val session = claimed.destination?.session ?: return null
+        val ticket = ready[session] ?: return null
+        return inbox.openChoice(ticket, claimed)
     }
 
     internal fun describe(receipt: ProjectReceipt, address: ProjectAddress): ProjectReceipt {
@@ -148,7 +193,7 @@ public class ProjectCoordinator internal constructor(
         val cli = event.session
         if (event.event == "ready") {
             val ticket = event.token ?: return
-            if (inbox.confirmedBy(ticket, cli, poll)) {
+            if (inbox.confirmedBy(ticket, event, poll)) {
                 ready[cli] = ticket
                 changed()
             }

@@ -26,19 +26,27 @@ import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
 import splice.core.util.WallClock
 import splice.desktop.record.DesktopKey
+import splice.desktop.steer.CardConfirmation
 import splice.desktop.steer.HelperRequest
 import splice.desktop.steer.ProjectAddress
+import splice.desktop.steer.ProjectCard
 import splice.desktop.steer.ProjectHook
 import splice.desktop.steer.ProjectMessage
 import splice.desktop.steer.ProjectOrigin
 import splice.storage.config.StatePaths
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.Base64
 import java.util.UUID
 
 private const val AFTER_LAUNCH_GRACE = 31_000L
+private const val MAIN_TARGET = "local_00000000-0000-4000-8000-000000000001"
+private const val CARD_REVISION = "98aadc493c7cd638303da37253da7a1355e9c47a3136d1e8e5bc5d7784726fd5"
+private const val DESK_PRESS = "baa6776f-7369-5399-9279-1139fecd49a0"
+private const val CLOSE_TOOL = "mcp__session_info__close_decision"
+private const val LOAD_TOOL = "ToolSearch"
 private const val ROTATIONS = 6
 private const val SHORT_ID = 8
 private const val HELPER_API = "/api/desktop/project-helper"
@@ -53,7 +61,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
     private val xdg get() = tempDir.resolve("xdg")
     private val account get() = xdg.resolve("Claude-3p/local-agent-mode-sessions/test/account")
     private val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-    private val main = address()
+    private val main = address().copy(target = MAIN_TARGET)
     private val helper = address()
     private val target = address()
 
@@ -67,6 +75,35 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
             account.resolve("${chat.target}.json"),
             """{"sessionId":"${chat.target}","cliSessionId":"${chat.session}","spaceId":"project",""" +
                 """"hostLoopMode":true,"stoppedByPerson":$stopped,$type}""",
+        )
+    }
+
+    private fun card(chat: ProjectAddress = main) = ProjectCard(
+        "cmsg_project" + chat.target.removePrefix("local_").replace("-", "") + "79270a67c98d",
+        CARD_REVISION,
+        "choice",
+        1,
+    )
+
+    private fun question(chat: ProjectAddress) {
+        val folder = account.resolve(chat.target.removePrefix("local_").take(SHORT_ID))
+        val dir = Files.createDirectories(folder.resolve(UserHome.CLAUDE_DIR).resolve("projects/session"))
+        val tool = if (chat == main) "ask_decision" else "request_decision"
+        val ask = """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_ask_fixture",""" +
+            """"name":"mcp__session_info__$tool","input":{"question":"Which label?","recommended":0,"options":[""" +
+            """{"label":"Blue","consequence":"Print blue"},{"label":"Green","consequence":"Print green"}]}}]}}"""
+        val result = """{"type":"user","message":{"content":[""" +
+            """{"type":"tool_result","tool_use_id":"toolu_ask_fixture"}]}}"""
+        Files.writeString(dir.resolve("${chat.session}.jsonl"), "$ask\n$result\n")
+    }
+
+    private fun pressAtDesk() {
+        val audit = account.resolve(MAIN_TARGET.removePrefix("local_").take(SHORT_ID)).resolve("audit.jsonl")
+        Files.writeString(
+            audit,
+            """{"type":"user","uuid":"$DESK_PRESS","message":{"content":"Chose Blue"}}""" + "\n",
+            StandardOpenOption.CREATE,
+            StandardOpenOption.APPEND,
         )
     }
 
@@ -90,7 +127,8 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
         suspend fun hook(event: ProjectHook) = post("/hooks/steer/project", Json.encodeToString(event), rig.turnToken)
 
         suspend fun turn(chat: ProjectAddress, text: String): JsonObject {
-            val body = """{"model":"claude-codex--gpt-6.2-sol","max_tokens":200,"tools":[{"name":"ToolSearch"}],""" +
+            val body = """{"model":"claude-codex--gpt-6.2-sol","max_tokens":200,""" +
+                """"tools":[{"name":"ToolSearch"},{"name":"$CLOSE_TOOL"}],""" +
                 """"messages":[{"role":"user","content":"$text"},{"role":"system","content":"environment"}]}"""
             val response = http.post("/door/v1/messages") {
                 header(HttpHeaders.Authorization, "Bearer $key")
@@ -109,6 +147,39 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
             val sig = Base64.getEncoder().encodeToString(signer.sign())
             val packet = ProjectMessage("send", chat.space, chat.target, chat.session, id, PHONE_WORDS, sig)
             assertEquals("queued", post(PHONE_API, Json.encodeToString(packet)).json().str("delivery"))
+        }
+
+        fun answer(chat: ProjectAddress, id: String, action: ProjectCard, text: String = PHONE_WORDS): ProjectMessage {
+            val fields = listOf(
+                "splice-project-card/v1", "send", chat.space, chat.target, chat.session, id, text,
+                action.id, action.revision, action.kind, action.choice?.toString().orEmpty(),
+            )
+            val signer = Signature.getInstance("Ed25519")
+            signer.initSign(keys.private)
+            signer.update(Json.encodeToString(fields).encodeToByteArray())
+            val signature = Base64.getEncoder().encodeToString(signer.sign())
+            return ProjectMessage("send", chat.space, chat.target, chat.session, id, text, signature, action)
+        }
+
+        suspend fun send(packet: ProjectMessage) = post(PHONE_API, Json.encodeToString(packet))
+
+        suspend fun status(id: String) = http.get("$PHONE_API/$id") {
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+        }.json()
+
+        suspend fun wakeChoice(action: ProjectCard): ProjectHook {
+            start()
+            question(main)
+            assertEquals("queued", send(answer(main, "choose", action)).json().str("delivery"))
+            assertEquals(HttpStatusCode.NoContent, poll(main, "another-turn").status)
+            turn(helper, "Tool loaded")
+            val wake = ProjectHook(main.session, "wake", "start", notice = helper.target)
+            assertEquals(helper.target, hook(wake).json().str("thread"))
+            val item = poll(main, wake.turn).json()
+            assertEquals(PHONE_WORDS, item.str("text"))
+            val proof = Json.decodeFromJsonElement(CardConfirmation.serializer(), item.getValue("confirmation"))
+            assertEquals(CardConfirmation(main.target, action), proof)
+            return wake.copy(event = "ready", token = item.str("id"), confirmation = proof)
         }
 
         suspend fun poll(chat: ProjectAddress, turn: String = "t") =
@@ -268,6 +339,110 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 val status = calls.setup("status").json()
                 assertEquals("permission", status.str("status"))
                 assertEquals(helper.target, status.getValue("threads").jsonArray.single().jsonPrimitive.content)
+            }
+        }
+
+    private fun JsonObject.tool() = getValue("content").jsonArray.single().jsonObject
+
+    @Test
+    fun `only one signed open option can become a native close tool and the next request goes upstream`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                val ready = calls.wakeChoice(card())
+                calls.hook(ready)
+                val close = calls.turn(main, NOTICE + helper.target).tool()
+                assertEquals(CLOSE_TOOL, close.str("name"))
+                val args = close.getValue("input").jsonObject
+                assertEquals(setOf("message_id", "chose"), args.keys)
+                assertEquals(card().id, args.str("message_id"))
+                assertEquals("1", args.str("chose"))
+                assertEquals(ready.token, calls.hook(ready.copy(event = "confirm")).json().str("token"))
+                assertEquals(LOAD_TOOL, calls.turn(main, NOTICE + helper.target).tool().str("name"))
+                assertEquals("msg_1", calls.turn(main, "I chose Green").str("id"))
+            }
+        }
+
+    @Test
+    fun `tampered choices and stale revisions cannot obtain a ticket and desk presses win before claim`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                question(main)
+                val original = calls.answer(main, "desk", card())
+                assertEquals(HttpStatusCode.Forbidden, calls.send(original.copy(card = card().copy(choice = 0))).status)
+                val stale = calls.answer(main, "stale", card().copy(revision = "old"))
+                assertEquals("card_changed", calls.send(stale).json().str("card"))
+                val alias = calls.answer(main, "alias", card().copy(id = card().id.replace("project", "other")))
+                assertEquals("not_sent", calls.send(alias).json().str("delivery"))
+                assertEquals("queued", calls.send(original).json().str("delivery"))
+                pressAtDesk()
+                assertEquals(HttpStatusCode.NoContent, calls.poll(main).status)
+                assertEquals("answered_at_desk", calls.status("desk").str("card"))
+                assertEquals("not_sent", calls.send(original).json().str("delivery"))
+            }
+        }
+
+    @Test
+    fun `a desk press between ready and dispatch can neither steer nor close`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                val ready = calls.wakeChoice(card())
+                calls.hook(ready)
+                pressAtDesk()
+                assertEquals(LOAD_TOOL, calls.turn(main, NOTICE + helper.target).tool().str("name"))
+                assertEquals(HttpStatusCode.NoContent, calls.hook(ready.copy(event = "confirm")).status)
+            }
+        }
+
+    @Test
+    fun `an incorrect ready and a late correct one never authorize a close on retry`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                val ready = calls.wakeChoice(card())
+                val wrong = CardConfirmation(main.target, card().copy(choice = 0))
+                calls.hook(ready.copy(confirmation = wrong))
+                calls.hook(ready.copy(turn = "wrong"))
+                calls.hook(ready.copy(token = "wrong"))
+                assertEquals(LOAD_TOOL, calls.turn(main, NOTICE + helper.target).tool().str("name"))
+                calls.hook(ready)
+                assertEquals(LOAD_TOOL, calls.turn(main, NOTICE + helper.target).tool().str("name"))
+                assertEquals(ready.token, calls.hook(ready.copy(event = "confirm")).json().str("token"))
+            }
+        }
+
+    @Test
+    fun `own words and skip need the signed quote and never withdraw a decision`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                question(target)
+                val quote = "> Which label?\n\n"
+                for ((kind, answer) in mapOf("own" to "Other words", "skip" to "Skip this question")) {
+                    val intent = card(target).copy(kind = kind, choice = null)
+                    val invalid = calls.answer(target, "wrong-$kind", intent, answer)
+                    assertEquals("not_sent", calls.send(invalid).json().str("delivery"))
+                    val message = calls.answer(target, kind, intent, quote + answer)
+                    assertEquals("queued", calls.send(message).json().str("delivery"))
+                    val received = calls.poll(target).json()
+                    assertEquals(quote + answer, received.str("text"))
+                    val receipt = """{"id":"${received.str("id")}","status":"entered"}"""
+                    calls.post("/hooks/steer/receipt", receipt, daemon.turnToken)
+                    assertEquals("open", calls.status(kind).str("card"))
+                    assertEquals("entered", calls.send(message).json().str("delivery"))
+                }
             }
         }
 

@@ -146,6 +146,17 @@ class DesktopInboxAckReceiptTest {
         }
     }
 
+    /** The writer's helper is not up, and [during] happens while a receipt waits for it. The chat's is. */
+    private class WriterHelperMissing(private val during: During) : NamedHelpers() {
+        private val asked = AtomicInteger()
+
+        override fun running(name: String): RunningHelper? {
+            if (name != WRITER) return RunningHelper(1L, "/run/x/$name.sock")
+            if (asked.getAndIncrement() == 1) runBlocking { during.happens() }
+            return null
+        }
+    }
+
     /** The mailbox as an ack finds it when [other] gets in just before the ack moves the read cursor. */
     private class Overtaken(private val inner: PeerMail, private val other: During) : PeerMail by inner {
         private val happened = AtomicBoolean()
@@ -158,7 +169,7 @@ class DesktopInboxAckReceiptTest {
 
     /** One run of the daemon over this test's files: what an earlier run held in memory, it does not know. */
     private inner class Daemon(helpers: PeerHelpers, other: During? = null) {
-        private val store = PeerStore(dir.resolve("settings"))
+        val store = PeerStore(dir.resolve("settings"))
         private val mail = PeerMailbox(store, dir.resolve("state"), log)
         private val receiving = PeerParts(
             store,
@@ -544,6 +555,34 @@ class DesktopInboxAckReceiptTest {
 
         assertEquals(listOf("first" to DeliveryStatus.DELIVERED), receipts.toList())
         assertEquals(0L, mail.counts(CHAT).unread)
+    }
+
+    @Test
+    fun `a receipt is still owed to a writer whose helper was missing and that registers again`() {
+        lateinit var first: Daemon
+        testApplication {
+            register()
+            writerSent("first")
+            letter(1L, "first")
+            first = Daemon(WriterHelperMissing { first.store.revoke(WRITER) })
+            first.mount(this)
+            assertEquals(HttpStatusCode.OK, ack(client, 1L))
+            first.delivery.close()
+        }
+        assertEquals(0, receipts.size)
+        assertFalse(mail.acknowledged(CHAT).single().told)
+
+        val next = Daemon(ReadyHelpers())
+        next.delivery.use {
+            runBlocking {
+                next.store.register(PeerRequest(WRITER, dir.toString(), listOf("*")), emptySet())
+                it.startRecovery()
+                receiptsReach(1)
+            }
+        }
+
+        assertEquals(listOf("first" to DeliveryStatus.DELIVERED), receipts.toList())
+        assertEquals(listOf("uds:/run/x/$WRITER.sock"), addresses.toList())
     }
 
     @Test

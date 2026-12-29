@@ -568,7 +568,7 @@ class SseRoundConsumeTest {
             // Attempt 1: events flow, then the stream ends without a terminal — the shape that
             // precedes a G5 reissue. Its outcome is not under test; its EVENTS_IN pollution is.
             val first = consume.read(inputs, fetch("truncated"))
-            assertTrue(drive.perfCounter(PerfKeys.EVENTS_IN) > 0, "attempt 1 must have parsed events")
+            assertTrue(drive.perf.count(PerfKeys.EVENTS_IN) > 0, "attempt 1 must have parsed events")
             // Attempt 2 (the reissue, same inputs per the UpstreamClient contract): an HTML login
             // page with ZERO events. Pre-fix the round-scoped baseline counted attempt 1's events
             // and the zero-event diagnosis was skipped — an undiagnosable generic error instead.

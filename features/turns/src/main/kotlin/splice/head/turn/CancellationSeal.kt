@@ -42,32 +42,26 @@ internal class CancellationSeal(
     private fun restart(cause: Throwable): HeadRestart? =
         generateSequence(cause) { it.cause }.take(CAUSE_DEPTH).filterIsInstance<HeadRestart>().firstOrNull()
 
-    private fun retainCleanup(original: CancellationException, cleanup: Throwable) {
-        if (cleanup !== original) original.addSuppressed(cleanup)
+    /** Runs [cleanup], keeping what it throws on [original]: a failed write, or an IllegalStateException, which a
+     *  cancellation is too. Anything else, an Error included, goes on up. */
+    private inline fun retaining(original: CancellationException, cleanup: () -> Unit) {
+        val failure = try {
+            cleanup()
+            return
+        } catch (io: IOException) {
+            io
+        } catch (state: IllegalStateException) {
+            state
+        }
+        if (failure !== original) original.addSuppressed(failure)
     }
 
     /** Stamp the raw rounds that returned before cancellation, then seal. The seal writes the perf row,
      *  so a stamp after it left that row at zero while the usage store held the rounds' output. Any
      *  cleanup error is retained on [original], while the caller still rethrows that exact cancellation. */
     suspend fun stampAndSeal(drive: TurnDrive, seal: Boolean, original: CancellationException) {
-        try {
-            usageStamp.stampKnown(drive)
-        } catch (cleanup: CancellationException) {
-            retainCleanup(original, cleanup)
-        } catch (cleanup: IOException) {
-            retainCleanup(original, cleanup)
-        } catch (cleanup: IllegalStateException) {
-            retainCleanup(original, cleanup)
-        }
-        try {
-            seal(drive, seal, original)
-        } catch (cleanup: CancellationException) {
-            retainCleanup(original, cleanup)
-        } catch (cleanup: IOException) {
-            retainCleanup(original, cleanup)
-        } catch (cleanup: IllegalStateException) {
-            retainCleanup(original, cleanup)
-        }
+        retaining(original) { usageStamp.stampKnown(drive) }
+        retaining(original) { seal(drive, seal, original) }
     }
 
     /** [seal] selects the stream's terminal write. Collect has no half-open 200 to rescue, so generic

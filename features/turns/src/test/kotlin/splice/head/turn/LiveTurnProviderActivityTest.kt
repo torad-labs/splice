@@ -186,7 +186,7 @@ class LiveTurnProviderActivityTest {
             rig.now += 500L
             body.writeStringUtf8(": provider heartbeat")
             runCurrent()
-            assertTrue(drive.perfCounter(PerfKeys.SSE_BYTES_IN) > 0)
+            assertTrue(drive.perf.count(PerfKeys.SSE_BYTES_IN) > 0)
             assertEquals(0L, rig.turns.list().single().silence.idleMs)
             rig.now += 100L
             body.writeStringUtf8("\n\n")
@@ -195,7 +195,7 @@ class LiveTurnProviderActivityTest {
             rig.now += 300L
             runCurrent()
             assertEquals(300L, rig.turns.list().single().silence.idleMs)
-            assertEquals(0L, drive.perfCounter(PerfKeys.EVENTS_IN), "no parsed event exists to reset the reading")
+            assertEquals(0L, drive.perf.count(PerfKeys.EVENTS_IN), "no parsed event exists to reset the reading")
         } finally {
             body.close()
             received.join()

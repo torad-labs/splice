@@ -133,7 +133,8 @@ internal class HeadOverrideWrite(
         return JsonWire.string(
             buildJsonObject {
                 putJsonObject("applied") { ask.wanted.forEach { (key, value) -> put(key, value) } }
-                putJsonObject("rejected") { ask.rejected.forEach { (key, why) -> put(key, why) } }
+                // A write with a rejected key never lands.
+                putJsonObject("rejected") { }
                 putJsonArray("restart_required") { restart.forEach { add(it) } }
                 // The knobs of this write its provider holds, and every command that reads them from there.
                 putJsonObject("provider") {

@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -92,9 +93,8 @@ function buildCellScenarioScript(params: {
   ];
 
   // Synthetic seatd pin property ONLY when downloading the local rehearsal seatd archive (never for external_seatd_on_path).
-  if (row.systemPolicy !== "external_seatd_on_path") {
-    const pinGuestPath = isBwrap ? "/tmp/.shared-bundle/seatd/seatd-pin.json" : ctx.bundle.seatdPinFile;
-    envExports.push(`export JAVA_TOOL_OPTIONS="-Djdk.console=java.base -Dsplice.seatdPinFile=${pinGuestPath}"`);
+  if (isBwrap && row.systemPolicy !== "external_seatd_on_path") {
+    envExports.push('export JAVA_TOOL_OPTIONS="-Djdk.console=java.base -Dsplice.seatdPinFile=/tmp/.shared-bundle/seatd/seatd-pin.json"');
   }
 
   if (!isBwrap) {
@@ -310,12 +310,31 @@ grep -Fq "Matrix E2E Review" "${ctx.guestOut}/mod-render.json" || {
   exit 1
 }
 
-# Verify SPLICE_MODS_OFF=1 opt-out completes a turn with identical answer while opening no second review.
+# Verify SPLICE_MODS_OFF=1 opt-out completes a turn with identical answer while opening no review of its own.
 SPLICE_MODS_OFF=1 SPLICE_LABEL_REVIEW="Suppressed Review" \\
   "${claudeSpliceCmd}" -p "turn with mods off" >"${ctx.guestOut}/mod-off.out" 2>"${ctx.guestOut}/mod-off.err"
-curl -fsS -X POST -H "Authorization: Bearer $MGMT_KEY" -H "Content-Type: application/json" \\
-  --data '{"surface":"desktop","slot":{"kind":"view","uri":"ui://reviews/board"},"width":720,"theme":"dark"}' \\
-  "http://127.0.0.1:${expected.expectedControlPort}/api/mods/reviews/render" >"${ctx.guestOut}/mod-render-after-off.json"
+grep -Fq "Hello from the matrix mock. END" "${ctx.guestOut}/mod-off.out"
+cmp "${ctx.guestOut}/mod-turn.out" "${ctx.guestOut}/mod-off.out"
+
+# A session after it opens a review again. Once that one is on the board, the suppressed one had its time to land.
+SPLICE_LABEL_REVIEW="Later Review" \\
+  "${claudeSpliceCmd}" -p "turn after mods off" >"${ctx.guestOut}/mod-later.out" 2>"${ctx.guestOut}/mod-later.err"
+for _ in $(seq 1 50); do
+  curl -fsS -X POST -H "Authorization: Bearer $MGMT_KEY" -H "Content-Type: application/json" \\
+    --data '{"surface":"desktop","slot":{"kind":"view","uri":"ui://reviews/board"},"width":720,"theme":"dark"}' \\
+    "http://127.0.0.1:${expected.expectedControlPort}/api/mods/reviews/render" >"${ctx.guestOut}/mod-render-after-off.json"
+  if grep -Fq "Later Review" "${ctx.guestOut}/mod-render-after-off.json"; then
+    break
+  fi
+  sleep 0.1
+done
+for shown in "Later Review" "Matrix E2E Review" "2 open reviews"; do
+  grep -Fq "$shown" "${ctx.guestOut}/mod-render-after-off.json" || {
+    echo "the board after the opted-out session misses '$shown':" >&2
+    cat "${ctx.guestOut}/mod-render-after-off.json" >&2
+    exit 1
+  }
+done
 if grep -Fq "Suppressed Review" "${ctx.guestOut}/mod-render-after-off.json"; then
   echo "SPLICE_MODS_OFF=1 failed to suppress session.start for reviews mod!" >&2
   exit 1
@@ -391,7 +410,7 @@ async function executeConventionCell(row: SpliceConventionRow): Promise<void> {
       const templateToml = writeCellTopologyToml(expected.expectedConfigFileHost, row, {
         controlPort: expected.expectedControlPort,
         headPort: expected.expectedHeadPort,
-        codexPort: useBwrap ? expected.expectedHeadPort + 1 : allocateFreePort(),
+        codexPort: expected.expectedHeadPort + 1,
         chatBaseUrl: "__CHAT_URL__",
         responsesBaseUrl: "__RESP_URL__",
       });
@@ -500,7 +519,7 @@ async function executeConventionCell(row: SpliceConventionRow): Promise<void> {
       {
         controlPort: expected.expectedControlPort,
         headPort: expected.expectedHeadPort,
-        codexPort: useBwrap ? expected.expectedHeadPort + 1 : allocateFreePort(),
+        codexPort: allocateFreePort(),
         chatBaseUrl: "__CHAT_URL__",
         responsesBaseUrl: "__RESP_URL__",
       },
@@ -596,7 +615,9 @@ function assertPostCellInvariants(
   expect(
     readFileSync(join(ctx.hostHome, "shared-company-skills", "compliance-check", "SKILL.md"), "utf8"),
   ).toBe(expected.baseline.externalSkillBefore);
-
+  expect(readlinkSync(join(ctx.hostHome, "work", ".claude", "skills", "compliance-check"))).toBe(
+    join(ctx.guestHome, "shared-company-skills", "compliance-check"),
+  );
 
   if (needsDoctor(row)) {
     const report = join(ctx.hostOut, "doctor-report.json");
@@ -642,7 +663,9 @@ function assertPostCellInvariants(
     const backups = readdirSync(ctx.hostEtcClaudeCode).filter((n) =>
       n.startsWith("managed-settings.json.splice-backup-"),
     );
-    expect(backups.length).toBeGreaterThanOrEqual(1);
+    // One of them is the organization's own policy as it stood before the merge, byte for byte.
+    const seededPolicy = JSON.stringify({ orgPolicyKey: "corp-retain-me", parentSettingsBehavior: "first-wins" }, null, 2) + "\n";
+    expect(backups.map((name) => readFileSync(join(ctx.hostEtcClaudeCode, name), "utf8"))).toContain(seededPolicy);
   }
 
   // 4. Surface-specific receipts.

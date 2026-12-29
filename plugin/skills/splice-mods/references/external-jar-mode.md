@@ -304,6 +304,8 @@ disallowed call with a tool error according to the mode, and filters MCP listing
 
 ```kotlin
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 class ExampleMode : Mode, ModeRawRoutes, ModeLaunchClaims, ModeTurnObserver, ModeToolSurfaceProvider {
     private val attempts = ConcurrentHashMap<String, Int>()
@@ -318,7 +320,11 @@ class ExampleMode : Mode, ModeRawRoutes, ModeLaunchClaims, ModeTurnObserver, Mod
                 stream = ModeStream { sink, disconnect ->
                     val name = request.params["name"] ?: "unknown"
                     val launch = request.host.launch(request.query["owner"].orEmpty())
-                    sink.write("{\"name\":\"$name\",\"alive\":${launch?.alive}}\n".toByteArray())
+                    val line = buildJsonObject {
+                        put("name", name)
+                        put("alive", launch?.alive)
+                    }
+                    sink.write("$line\n".toByteArray())
                     sink.close()
                 },
             )
@@ -407,10 +413,13 @@ const ask = (method, params) => new Promise((resolve, reject) => {
 });
 
 window.addEventListener("message", (event) => {
+  if (event.source !== window.parent) return;
   const msg = event.data;
   if (!msg || msg.jsonrpc !== "2.0") return;
-  if (msg.id !== undefined && pending.has(msg.id)) {
+  // An answer names no method. The host numbers its own requests, so one of them can have the id of yours.
+  if (msg.method === undefined) {
     const req = pending.get(msg.id);
+    if (!req) return;
     pending.delete(msg.id);
     if (msg.error) req.reject(msg.error); else req.resolve(msg.result);
   } else if (msg.method === "ui/notifications/tool-input") {

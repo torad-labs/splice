@@ -64,6 +64,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 private const val PENDING_HEADER = "x-splice-read-pending"
 
+// Shorter than the 10 s a held scan waits for its release, so an answer that never comes is named by the test itself.
+private const val FIRST_ANSWER_MS = 5_000L
+
 class ColdUsageReadRouteTest {
     @Test
     fun `a cold hourly read answers pending before its scan can finish`(@TempDir dir: Path) = runBlocking<Unit> {
@@ -71,7 +74,7 @@ class ColdUsageReadRouteTest {
         fixture.withServer {
             val request = async { fixture.get("/api/economics", pending = true) }
             fixture.entered.await()
-            val first = withTimeoutOrNull(30_000) { request.await() }
+            val first = withTimeoutOrNull(FIRST_ANSWER_MS) { request.await() }
             fixture.release.countDown()
             request.await()
             assertNotNull(first, "the real first response must arrive while the cold scan is still held")
@@ -94,7 +97,7 @@ class ColdUsageReadRouteTest {
                 val path = fixture.requestsPath()
                 val request = async { fixture.get(path, pending = true) }
                 fixture.entered.await()
-                val first = withTimeoutOrNull(30_000) { request.await() }
+                val first = withTimeoutOrNull(FIRST_ANSWER_MS) { request.await() }
                 fixture.release.countDown()
                 request.await()
                 assertNotNull(first, "request-window reads must not wait on the cold source monitor")
@@ -112,7 +115,7 @@ class ColdUsageReadRouteTest {
         runBlocking<Unit> {
             val fixture = Fixture(dir)
             fixture.withServer {
-                val began = withTimeoutOrNull(30_000) {
+                val began = withTimeoutOrNull(FIRST_ANSWER_MS) {
                     fixture.entered.await()
                     true
                 }
@@ -150,7 +153,7 @@ class ColdUsageReadRouteTest {
             val path = fixture.requestsPath()
             val request = async { fixture.get(path, pending = true) }
             fixture.entered.await()
-            val first = withTimeoutOrNull(30_000) { request.await() }
+            val first = withTimeoutOrNull(FIRST_ANSWER_MS) { request.await() }
             fixture.release.countDown()
             request.await()
             assertNotNull(first, "a read during the warm must not wait on the scan")
@@ -238,6 +241,37 @@ class ColdUsageReadRouteTest {
             assertEquals(false, warmup.requestsReady(head, since), "the window is still held")
         } finally {
             fixture.windowGate.countDown()
+            scope.cancel()
+            fixture.closeUnstarted()
+        }
+    }
+
+    @Test
+    fun `a request window that cannot be read leaves the hourly totals readable and is told to the requests`(
+        @TempDir dir: Path,
+    ) = runBlocking<Unit> {
+        val fixture = Fixture(dir)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val broken = PerfRowsSource { throw java.io.IOException("the archive cannot be read") }
+        val managed = fixture.managed().let { it.copy(sources = it.sources.copy(perfRows = broken)) }
+        val head = UsageHeadAdapter.providers(providerBooks(mapOf("synthetic" to managed)))
+        try {
+            fixture.release.countDown()
+            val warmup = UsageReadWarmup(scope, head, Dispatchers.IO)
+            warmup.start()
+            val since = System.currentTimeMillis() - 60_000
+            val told = withTimeout(5_000) {
+                var failure: Throwable? = null
+                while (failure == null) {
+                    // the totals are asked first each time, as a page that opens Usage does
+                    warmup.economicsReady(head.all().single())
+                    failure = runCatching { warmup.requestsReady(head.all().single(), since) }.exceptionOrNull()
+                    kotlinx.coroutines.yield()
+                }
+                failure
+            }
+            assertEquals("the archive cannot be read", told.message)
+        } finally {
             scope.cancel()
             fixture.closeUnstarted()
         }

@@ -37,16 +37,46 @@ utils:
           kind: type_identifier
           regex: '^Json(Element|Object|Array|Primitive)$'
           stopBy: end
+  # A body that owns its parameters and locals: a sibling cannot see them.
+  body-scope:
+    any:
+      - kind: function_declaration
+      - kind: secondary_constructor
+      - kind: anonymous_initializer
+      - kind: getter
+      - kind: setter
+  lexical-scope:
+    any:
+      - matches: body-scope
+      - kind: class_declaration
   json-provenance:
     any:
+      # declared JSON by the nearest body
       - inside:
-          any:
-            - kind: function_declaration
-            - kind: class_declaration
-          stopBy: end
+          matches: body-scope
+          stopBy: {matches: body-scope}
           has:
             matches: json-declaration
-            stopBy: end
+            stopBy: {matches: lexical-scope}
+      # declared JSON by any enclosing body or class, unless the nearest body's own parameter hides that name
+      - all:
+          - inside:
+              matches: lexical-scope
+              stopBy: end
+              has:
+                matches: json-declaration
+                stopBy: {matches: lexical-scope}
+          - not:
+              inside:
+                matches: body-scope
+                stopBy: {matches: body-scope}
+                has:
+                  kind: function_value_parameters
+                  has:
+                    kind: parameter
+                    has:
+                      kind: simple_identifier
+                      pattern: $TREE
       - inside:
           kind: function_declaration
           stopBy: end

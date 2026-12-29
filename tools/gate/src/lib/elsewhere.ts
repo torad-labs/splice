@@ -161,11 +161,6 @@ export function namesRunner(run: Location): boolean {
   return keptOffThisMachine({ ...run, env: { ...run.env, [BUILD_HERE]: undefined } });
 }
 
-/** Whether this command already runs where it was sent. */
-export function isPlaced({ env }: Location): boolean {
-  return env[PLACED] !== undefined;
-}
-
 /** What to put in front of a command to run it in this checkout's checks group: nothing when none is named or it is there. */
 export function checksGroup({ buildRoot, env }: Location): string[] {
   const named = env.CI || env[PLACED] ? undefined : configured(buildRoot, env, CHECKS_GROUP);

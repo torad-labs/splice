@@ -38,8 +38,8 @@ tasks that need a local path or make an artifact the slot cannot return require 
 `bun tools/gate rules` and `bun tools/gate tests` judge only the files the checkout changed against `origin/main`, committed
 or not, and do that here. When a changed file can turn an unchanged one red (a rule, `sgconfig.yml`, the gate itself, the
 pinned packages), they read the whole tree on the runner on their own, and `--all` asks for that. The whole tree is also
-what the pull request's checks read. Told to stay here with `SPLICE_GRADLE_HERE=1`, whole-tree checks take turns, one at a
-time over every worktree. `bun tools/gate run`
+what the pull request's checks read. `SPLICE_GRADLE_HERE=1` in front reads it here.
+`bun tools/gate run`
 sends its Gradle phase, its release rehearsal and, with `--since`, the direct legs that do not read the history. The two that read it, `prTitle`
 and `attribution`, run here, because a runner's copy of the tree has none. A runner that
 is missing or ends without a result is named, with the command that runs it here.

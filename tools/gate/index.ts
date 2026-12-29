@@ -59,7 +59,9 @@ if (!selected) {
 }
 let status: number | undefined;
 if ((verb === "rules" || verb === "tests") && (argv.length === 0 || (argv.length === 1 && argv[0] === "--all"))) {
-  status = await placeTreeCheck(verb, argv[0] === "--all");
+  const placed = await placeTreeCheck(verb, argv[0] === "--all");
+  if (typeof placed === "number") status = placed;
+  else argv.splice(0, argv.length, ...placed);
 } else if (Bun.env[BUILD_HERE] || (TAKES_SECONDS.has(verb) && argv[0] !== "--guard")) {
   status = await inChecksGroup({ buildRoot: layout().repoRoot, env: Bun.env }, [process.execPath, Bun.main, verb, ...argv]);
 }

@@ -2,7 +2,7 @@
 // whole tree is read on the runner and answers here as if it had run here, the changed files and the short checks are read here
 // in the group, and a runner that ran nothing is never a pass.
 import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { commit } from "./scratch-repo.ts";
@@ -35,7 +35,7 @@ function checkout(answer?: string) {
     process.exit(3);
   `);
   if (answer !== "absent") writeFileSync(join(bin, "job-runner"), `#!/bin/sh\ntouch "${dir}/used"\nshift 3\ncd "${remote}" || exit\n${answer ?? 'exec "$@"'}\n`, { mode: 0o755 });
-  writeFileSync(join(bin, "few-cores"), `#!/bin/sh\ntouch "${dir}/grouped"\nshift\necho start >> "${dir}/turns"\n"$@"\nstatus=$?\necho end >> "${dir}/turns"\nexit $status\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "few-cores"), `#!/bin/sh\ntouch "${dir}/grouped"\nshift\nexec "$@"\n`, { mode: 0o755 });
   const marks = ["used", "grouped"].map((name) => join(dir, name));
   const gate = (args: readonly string[], env: Record<string, string> = {}) => {
     for (const mark of marks) rmSync(mark, { force: true });
@@ -55,9 +55,9 @@ function checkout(answer?: string) {
     commit(dir, "chore(test): land");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
   };
-  put(".git/info/exclude", "/bin\n/remote\n/node_modules\n/used\n/grouped\n/turns\n");
+  put(".git/info/exclude", "/bin\n/remote\n/node_modules\n/used\n/grouped\n");
   land();
-  return { dir, bin, gate, git, put, land };
+  return { gate, git, put, land };
 }
 
 describe("a gate command in a checkout that names a runner and a checks group", () => {
@@ -84,7 +84,7 @@ describe("a gate command in a checkout that names a runner and a checks group", 
   }, 30_000);
 
   test("a changed test is judged here with the helpers of files nobody changed, and an unchanged one in the whole tree", () => {
-    const { gate, put, land } = checkout();
+    const { gate, git, put, land } = checkout();
     const at = (name: string) => `core/src/test/kotlin/demo/${name}.kt`;
     const sends = (name: string, body: string) => `package demo\n\nclass ${name} {\n    @Test\n    fun sends() {\n        ${body}\n    }\n}\n`;
     put("quality/rules/test-worth-baseline.tsv", "# older\n");
@@ -98,6 +98,10 @@ describe("a gate command in a checkout that names a runner and a checks group", 
     expect(here).toMatchObject({ status: 1, sent: false });
     expect(here.stderr).toContain(at("NewTest"));
     expect(here.stderr).not.toContain(at("OldTest"));
+    git("config", "--local", "--unset", "splice.checksGroup");
+    const ungrouped = gate(["tests"]);
+    expect(ungrouped).toMatchObject({ status: 1, sent: false, grouped: false });
+    expect(ungrouped.stderr).not.toContain(at("OldTest"));
     expect(gate(["tests"], { CI: "true" }).stderr).toContain(at("OldTest"));
   }, 30_000);
 
@@ -108,17 +112,10 @@ describe("a gate command in a checkout that names a runner and a checks group", 
       const ran = gate([check]);
       expect(ran).toMatchObject({ status: 3, sent: true });
       expect(ran.stderr).toContain(`${file} changed`);
+      expect(ran.stderr).toContain(`SPLICE_GRADLE_HERE=1 bun tools/gate ${check} --all`);
     }
   });
 
-  test("whole-tree checks told to run here take turns", async () => {
-    const { dir, bin } = checkout();
-    const start = () => Bun.spawn([process.execPath, join(dir, "tools/gate/index.ts"), "tests"], {
-      cwd: dir, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, SPLICE_GRADLE_HERE: "1" }, stdout: "ignore", stderr: "ignore",
-    }).exited;
-    await Promise.all([start(), start(), start()]);
-    expect(readFileSync(join(dir, "turns"), "utf8")).toBe("start\nend\n".repeat(3));
-  }, 30_000);
 
   test("a full run keeps the legs that read the history here, where the history is, and sends the rest", () => {
     const { gate, git } = checkout();

@@ -9,6 +9,7 @@ import io.ktor.http.HttpStatusCode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -26,6 +27,7 @@ import splice.topology.TopologyLoader
 import splice.topology.TopologyParse
 import splice.topology.TopologyWriter
 import splice.topology.TopologyWriterSource
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -135,19 +137,20 @@ class CaptureToggleTest {
     }
 
     @Test
-    fun `changing a size still says a restart is needed, and a refused write moves nothing`(@TempDir root: Path) {
+    fun `changing a size still says a restart is needed, and a write that fails moves nothing`(@TempDir root: Path) {
         val f = fixture(root, PROVIDER_TABLE + "trace = \"true\"\n")
+
+        // splice.toml is backed up before it is written, so a file where the backups go stops the write.
+        val backups = Files.writeString(root.resolve("backups"), "")
+        val before = Files.readString(f.file)
+        assertThrows(IOException::class.java) { f.route.write("claude-local", """{"enabled":false}""") }
+        assertEquals(before, Files.readString(f.file), "a write that failed leaves splice.toml as it was")
+        assertTrue(f.provider.on, "a write that failed leaves it recording")
+        assertTrue(f.head.on, "and the head's own switch with it")
+        Files.delete(backups)
 
         val sized = f.route.write("claude-local", """{"enabled":true,"retention_days":3}""")
         assertTrue("\"restart_required\":true" in sized.body, "a size is read when the store is built: ${sized.body}")
-
-        val before = Files.readString(f.file)
-        val refused = f.route.write("claude-local", """{"enabled":false,"retention_days":-5}""")
-        assertEquals(HttpStatusCode.BadRequest, refused.status, refused.body)
-        assertTrue(Knob.TRACE_RETENTION_DAYS.key in refused.body, "it names the setting it refuses: ${refused.body}")
-        assertEquals(before, Files.readString(f.file), "a refused write leaves splice.toml as it was")
-        assertTrue(f.provider.on, "a refused write leaves it recording")
-        assertTrue(f.head.on, "and the head's own switch with it")
     }
 
     @Test

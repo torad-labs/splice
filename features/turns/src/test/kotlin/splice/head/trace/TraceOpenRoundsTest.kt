@@ -23,17 +23,9 @@ class TraceOpenRoundsTest {
     private fun printed(tmp: Path, vararg records: String): String {
         val dir = Files.createDirectories(tmp.resolve("trace"))
         Files.writeString(dir.resolve("claudex-2026-09-18.jsonl"), records.joinToString("") { "$it\n" })
-        val process = ProcessBuilder(
-            ProcessHandle.current().info().command().orElse("java"),
-            "-cp",
-            System.getProperty("java.class.path"),
-            CensusHeapProbe::class.java.name,
-            "verb",
-            dir.toString(),
-        ).redirectError(ProcessBuilder.Redirect.INHERIT).start()
-        val table = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), table)
-        return table.lines().single { OPEN_TURN in it }
+        val (exit, out, err) = runHeapProbe(CensusHeapProbe::class.java, "-Xmx64m", tmp, dir)
+        assertEquals(0, exit, err)
+        return out.single { OPEN_TURN in it }
     }
 
     @Test

@@ -51,7 +51,8 @@ class LoopbackOverrideTest {
             val line = log.single()
             assertFalse(line.contains(secret), "$name leaked its userinfo: $line")
             assertFalse(line.contains("user:"), "$name named userinfo: $line")
-            assertTrue(line.contains("127.0.0.1:145"), "$name names the host and port: $line")
+            val place = fallback.substringAfter('@').substringBefore('/')
+            assertTrue("//$place is used" in line, "$name names the host and port: $line")
             assertFalse(line.contains("/oauth") || line.contains("/api/"), "$name named a path: $line")
         }
     }

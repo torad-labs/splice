@@ -26,23 +26,25 @@
 // Counting test callers would make this wall green over exactly the population it exists to name.
 //
 // DENOMINATOR, FROM THE SOURCE (§24). Every top-level `public` declaration in a library module's
-// src/main/kotlin, parsed off disk; every Kotlin spelling is admitted, `fun interface` and
-// `annotation class` included. THREE GUARDS refuse a vacuous pass: a module law that does not
-// parse, zero library modules, and zero public declarations across all of them — a checker that
-// silently loses its denominator is a checker that passes.
+// src/main/kotlin, read from Konsist's declaration model, so every Kotlin spelling is admitted:
+// `fun interface`, a generic function and an extension included. THREE GUARDS refuse a vacuous pass:
+// a module law that does not parse, zero library modules, and zero public declarations across all of
+// them — a checker that silently loses its denominator is a checker that passes.
 //
 // PARSE. A declaration is JUSTIFIED when another module's consuming text NAMES it by
 // fully-qualified name (`import splice.x.Y` and a bare `splice.x.Y` use are the same token, matched
-// on whole-token boundaries) or star-imports its package. Justification then PROPAGATES through
-// public signatures to a fixpoint: a public member's parameter or return type is part of the
-// contract even when no source file spells it, because the call site binds it by inference and a
-// name-based scan cannot see that. The signature is read from Konsist's declaration model, never
-// from text: the declaration's parents, type parameters and visible constructor parameters, a
-// function's receiver, parameter and return types, a property's type, and the same for its public
-// members. Only TYPES are read, so a default, an initializer or an expression body is never contract
-// (V4-210) and a default lambda's braces cannot end a signature early (the line scan this replaced
-// stopped at the first `{` and hid every parameter after it). Over-justifying costs a missed
-// declaration, under-justifying cost five good ones; the union over overloads is deliberate.
+// on whole-token boundaries, in code: a comment or a string names nothing) or star-imports its
+// package. Justification then PROPAGATES through public signatures to a fixpoint: a public member's
+// parameter or return type is part of the contract even when no source file spells it, because the
+// call site binds it by inference and a name-based scan cannot see that. The signature is read from
+// Konsist's declaration model, never from text: the declaration's parents, type parameters and
+// visible constructor parameters, a function's receiver, parameter and return types, a property's
+// type, and the same for its public members. Each name in it means what it means in the file that
+// writes it: its import, then its own package, then a star import. Only TYPES are read, so a
+// default, an initializer or an expression body is never contract (V4-210) and a default lambda's
+// braces cannot end a signature early (the line scan this replaced stopped at the first `{` and hid
+// every parameter after it). Over-justifying costs a missed declaration, under-justifying cost five
+// good ones; the union over overloads is deliberate.
 //
 // VIOLATIONS. GROWTH — a declaration no other module consumes that the baseline does not record —
 // is RED BY NAME on the commit that adds it. A SHRINK passes: a baseline entry that has stopped
@@ -56,18 +58,22 @@
 // NOT CAUGHT, stated here rather than discovered later. MEMBERS of public types, referenced as
 // `x.trimToLast(...)` with no FQN and no import: no name-based rule can attribute them to their
 // owner without a resolved type graph. A declaration consumed ONLY BY A STRING — reflection, a
-// serializer name, a DI key — reads as unjustified; the remedy is the same as for any false red,
-// make it internal and let the compiler say so. SAME-PACKAGE CROSS-MODULE USE needs no import and
+// serializer name, a DI key, but not a compiler plugin's `FqName("...")` — reads as unjustified; the
+// remedy is the same as for any false red, make it internal and let the compiler say so. SAME-PACKAGE CROSS-MODULE USE needs no import and
 // would be invisible here; measured at the port, no package in this tree is declared by two
 // modules, so the hole is empty today and this paragraph is the marker.
 package splice.quality
 
 import com.lemonappdev.konsist.api.declaration.KoBaseDeclaration
+import com.lemonappdev.konsist.api.declaration.KoClassDeclaration
 import com.lemonappdev.konsist.api.declaration.KoFunctionDeclaration
+import com.lemonappdev.konsist.api.declaration.KoInterfaceDeclaration
+import com.lemonappdev.konsist.api.declaration.KoObjectDeclaration
 import com.lemonappdev.konsist.api.declaration.KoParentDeclaration
 import com.lemonappdev.konsist.api.declaration.KoPropertyDeclaration
 import com.lemonappdev.konsist.api.declaration.KoTypeAliasDeclaration
 import com.lemonappdev.konsist.api.provider.KoDeclarationProvider
+import com.lemonappdev.konsist.api.provider.KoLocationProvider
 import com.lemonappdev.konsist.api.provider.KoNameProvider
 import com.lemonappdev.konsist.api.provider.KoParentProvider
 import com.lemonappdev.konsist.api.provider.KoPrimaryConstructorProvider
@@ -152,7 +158,8 @@ private fun contractOf(declaration: KoBaseDeclaration): List<String> {
 
 /** A supertype as a TYPE: its name and type arguments, without the arguments of a supertype call. */
 private fun parentType(parent: KoParentDeclaration): String =
-    parent.name + parent.typeArguments.orEmpty().joinToString(separator = ",", prefix = "<", postfix = ">") { it.text }
+    parent.text.substringBefore('<').substringBefore('(').substringBefore(" by ") +
+        parent.typeArguments.orEmpty().joinToString(separator = ",", prefix = "<", postfix = ">") { it.text }
 
 /** The parameter types of every constructor a caller or a subclass can reach: primary or secondary. */
 private fun constructorTypes(declaration: KoBaseDeclaration): List<String> {
@@ -168,31 +175,53 @@ internal object PublicSurface {
     const val MAIN = "src/main/kotlin"
     const val TEST_FIXTURES = "src/testFixtures/kotlin"
 
-    /** explicitApi() makes the modifier mandatory, so `public` at column 0 IS the public top-level
-     *  surface. Every Kotlin spelling is admitted — `fun interface` and `annotation class` included. */
-    val DECLARATION = Regex(
-        "^public\\s+(?:(?:sealed|data|abstract|open|value|enum|fun|annotation|suspend|inline|expect|external|" +
-            "const)\\s+)*(class|interface|object|fun|val|var|typealias)\\s+([A-Za-z_][A-Za-z0-9_]*)",
-    )
-
-    private val MODULE_PATH = Regex("\"(:[A-Za-z0-9._-]+)\"")
-    private val NON_LIBRARY = Regex("val nonLibrary = setOf\\(([^)]*)\\)", RegexOption.DOT_MATCHES_ALL)
+    private val NON_LIBRARY = Regex("val nonLibrary = setOf\\(")
     private val PACKAGE = Regex("^package\\s+([A-Za-z0-9_.]+)", RegexOption.MULTILINE)
     private val STAR_IMPORT = Regex("^import\\s+([A-Za-z0-9_.]+)\\.\\*", RegexOption.MULTILINE)
-    private val IDENT = Regex("[A-Za-z_][A-Za-z0-9_]*")
+    private val IMPORT = Regex("^import\\s+([A-Za-z0-9_.]+)(?:\\s+as\\s+([A-Za-z0-9_]+))?\\s*$", RegexOption.MULTILINE)
+    private val COMPILER_LOOKUP = Regex("\\bFqName\\(\"([A-Za-z0-9_.]+)\"\\)")
+    private val TYPE_PATH = Regex("[A-Za-z_][A-Za-z0-9_]*(?:\\s*\\.\\s*[A-Za-z_][A-Za-z0-9_]*)*")
     private val LINE_SPLIT = Regex("\\r\\n|\\r|\\n")
+
+    private fun qualified(pkg: String, name: String): String = if (pkg.isEmpty()) name else "$pkg.$name"
+
+    /** What a name can mean in one file, read off its [code]. */
+    class FileNames(code: String) {
+        val pkg: String = PACKAGE.find(code)?.groupValues?.get(1).orEmpty()
+        private val stars = STAR_IMPORT.findAll(code).map { it.groupValues[1] }.toList()
+
+        /** The name an import binds, its alias when it has one, to what it imports. */
+        private val imports = IMPORT.findAll(code).associate { match ->
+            val (path, alias) = match.destructured
+            alias.ifEmpty { path.substringAfterLast('.') } to path
+        }
+
+        /** The declarations of [known] that the types written in [signature] name. A path through a declaration, as
+         *  `Outer.Inner` is, names the declaration too. */
+        fun resolve(signature: String, known: Set<String>): Set<String> =
+            TYPE_PATH.findAll(signature).flatMapTo(mutableSetOf<String>()) { match ->
+                val path = match.value.filterNot { it.isWhitespace() }
+                val head = path.substringBefore('.')
+                generateSequence(meaning(head, known) + path.removePrefix(head)) { longer ->
+                    longer.substringBeforeLast('.', "").ifEmpty { null }
+                }.filter { it in known }
+            }
+
+        private fun meaning(name: String, known: Set<String>): String =
+            imports[name] ?: (listOf(pkg) + stars).map { qualified(it, name) }.firstOrNull { it in known } ?: name
+    }
 
     /** One public top-level declaration, and where it lives. */
     data class Declaration(
         val module: String,
-        val pkg: String,
+        val names: FileNames,
         val name: String,
         val kind: String,
         val rel: String,
         val line: Int,
         val signature: String,
     ) {
-        val fqn: String get() = if (pkg.isEmpty()) name else "$pkg.$name"
+        val fqn: String get() = qualified(names.pkg, name)
 
         /** Baseline identity: module + FQN. Deliberately NOT the file or the line — those churn on a
          *  move that changes nothing about the surface, and a baseline that goes stale on a rename
@@ -291,7 +320,7 @@ internal object PublicSurface {
 
             /** `kept` is the companion to `offenders`. Absent is legal — a baseline that needs no
              *  reasons has none; present but malformed is not, because a reason nobody can read is
-             *  the absence it was written to remove. The `law` key is the block's own prose header. */
+             *  the absence it was written to remove. */
             private fun keptOf(document: JsonObject, problems: MutableList<String>): Map<String, String> {
                 val raw = document["kept"] ?: return emptyMap()
                 val entries = raw as? JsonObject
@@ -299,8 +328,9 @@ internal object PublicSurface {
                     problems += "$BASELINE_PATH: `kept` must be an object mapping '<module> <fqn>' to a reason string"
                     return emptyMap()
                 }
-                return entries.filterKeys { it != "law" }
-                    .mapValues { (_, value) -> (value as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty() }
+                return entries.mapValues { (_, value) ->
+                    (value as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+                }
             }
         }
     }
@@ -312,66 +342,70 @@ internal object PublicSurface {
                 "$MODULE_LAW: missing — nonLibrary is what tells a producer from a consumer",
             )
         }
-        val match = NON_LIBRARY.find(lawText) ?: return emptySet<String>() to listOf(
-            "$MODULE_LAW: `val nonLibrary = setOf(...)` not found — the producer/consumer split cannot be " +
-                "derived, so no surface from this run can be trusted",
-        )
-        return MODULE_PATH.findAll(match.groupValues[1]).map { it.groupValues[1] }.toSet() to emptyList()
-    }
-
-    /** The module's `.kt` under [sourceSet], in path order — the per-module spelling of
-     *  [KotlinText.kotlinFiles], which this law needs one module at a time because the consumer set
-     *  is per module. The live test asserts the union of the two is that reader's own answer. */
-    fun sources(map: ProjectMap, module: String, sourceSet: String): List<File> {
-        val root = File(map.dir(module), sourceSet)
-        if (!root.isDirectory) return emptyList()
-        return root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.toList()
+        val law = ModuleLawFile.withoutComments(lawText)
+        if (!NON_LIBRARY.containsMatchIn(law)) {
+            return emptySet<String>() to listOf(
+                "$MODULE_LAW: `val nonLibrary = setOf(...)` not found — the producer/consumer split cannot be " +
+                    "derived, so no surface from this run can be trusted",
+            )
+        }
+        return ModuleLawFile.namedSet(law, "nonLibrary") to emptyList()
     }
 
     private fun declarations(map: ProjectMap, module: String): List<Declaration> {
         val root = File(map.dir(module), MAIN)
         if (!root.isDirectory) return emptyList()
         val trees = LawScopes.of(map, root).files.associateBy { File(it.path).canonicalPath }
-        return sources(map, module, MAIN).flatMap { file ->
+        return map.kotlinFiles(module, MAIN).flatMap { file ->
             val tree = checkNotNull(trees[file.canonicalPath]) { "${file.path}: Konsist has no such file" }
             declarationsIn(module, KotlinText.rel(map, file), file.readText(), tree.declarations(false, false))
         }
     }
 
-    /** The declarations are ENUMERATED by their `public` line, as before, and each one's signature is
-     *  read from the model's top-level declarations of that name. A line the model places no public
-     *  declaration on is an error rather than an empty signature, because an empty one justifies
-     *  nothing and reads as green. Overloads share a name and a baseline identity, so they share a
-     *  signature: the union over-justifies, which this wall chooses over missing a type. */
+    /** Every public top-level declaration the model holds. Overloads share a name and a baseline identity, so they
+     *  share a signature: the union over-justifies, which this wall chooses over missing a type. */
     private fun declarationsIn(
         module: String,
         rel: String,
         text: String,
         top: List<KoBaseDeclaration>,
     ): List<Declaration> {
-        val pkg = PACKAGE.find(text)?.groupValues?.get(1).orEmpty()
-        val lines = text.split(LINE_SPLIT)
-        return lines.indices.mapNotNull { index ->
-            DECLARATION.find(lines[index])?.let { match ->
-                val name = match.groupValues[2]
-                val nodes = top.filter { it is KoNameProvider && it.name == name && isPublic(it) }
-                check(nodes.isNotEmpty()) { "$rel:${index + 1}: Konsist has no public top-level `$name` in this file" }
-                Declaration(
-                    module = module,
-                    pkg = pkg,
-                    name = name,
-                    kind = match.groupValues[1],
-                    rel = rel,
-                    line = index + 1,
-                    signature = nodes.joinToString("\n") { signatureOf(it) },
-                )
-            }
+        val code = KotlinSyntax.codeOnly(text)
+        val names = FileNames(code)
+        val lines = code.split(LINE_SPLIT)
+        return top.filter(::isPublic).groupBy { (it as KoNameProvider).name }.flatMap { (name, nodes) ->
+            val signature = nodes.joinToString("\n") { signatureOf(it) }
+            nodes.map { Declaration(module, names, name, kindOf(it), rel, lineOf(it, lines), signature) }
         }
     }
 
+    private fun kindOf(declaration: KoBaseDeclaration): String = when (declaration) {
+        is KoClassDeclaration -> "class"
+        is KoInterfaceDeclaration -> "interface"
+        is KoObjectDeclaration -> "object"
+        is KoFunctionDeclaration -> "fun"
+        is KoPropertyDeclaration -> "property"
+        is KoTypeAliasDeclaration -> "typealias"
+        else -> error("Konsist gave a public top-level declaration of an unknown kind: $declaration")
+    }
+
+    /** The line that says `public`: Konsist's own `path:line:column` starts at the KDoc above it. */
+    private fun lineOf(declaration: KoBaseDeclaration, code: List<String>): Int {
+        val start = (declaration as KoLocationProvider).location.split(':').let { it[it.size - 2].toInt() }
+        return (start..code.size).first { "public" in code[it - 1] }
+    }
+
+    /** The code of [source], and each name it hands the compiler to look up: the compiler plugin names what it checks by
+     *  `FqName("...")`, which breaks with the declaration as an import does. */
+    private fun consumingText(source: String): String {
+        val code = KotlinSyntax.codeOnly(source)
+        val lookups = COMPILER_LOOKUP.findAll(source).filter { code.startsWith("FqName(", it.range.first) }
+        return code + lookups.joinToString("") { "\n" + it.groupValues[1] }
+    }
+
     private fun consumerOf(map: ProjectMap, module: String): Consumer {
-        val texts = (sources(map, module, MAIN) + sources(map, module, TEST_FIXTURES)).map { it.readText() }
-        val blob = texts.joinToString("\n")
+        val files = map.kotlinFiles(module, MAIN) + map.kotlinFiles(module, TEST_FIXTURES)
+        val blob = files.joinToString("\n") { consumingText(it.readText()) }
         return Consumer(blob, STAR_IMPORT.findAll(blob).map { it.groupValues[1] }.toSet())
     }
 
@@ -435,41 +469,22 @@ internal object PublicSurface {
     }
 
     private fun consumes(consumer: Consumer, declaration: Declaration): Boolean =
-        declaration.pkg in consumer.stars || names(consumer.blob, declaration.fqn)
+        declaration.names.pkg in consumer.stars || names(consumer.blob, declaration.fqn)
 
     /** THE CLOSURE OVER PUBLIC SIGNATURES, iterated to a fixpoint rather than one hop: a chain
      *  (consumed type -> parameter type -> field type) is the same argument applied twice, and
-     *  stopping at depth one would just relocate the blind spot. Matched on the SIMPLE name, since a
-     *  signature says `List<EconomicsBucket>` and not the FQN; that width is the point. */
+     *  stopping at depth one would just relocate the blind spot. */
     private fun closeOver(all: List<Declaration>, justified: MutableSet<String>) {
-        val byName = all.groupBy { it.name }
-        val mentions = all.map { declaration ->
-            IDENT.findAll(declaration.signature).mapTo(mutableSetOf()) { match -> match.value }
-        }
+        val known = all.mapTo(mutableSetOf()) { it.fqn }
+        val mentions = all.map { it.names.resolve(it.signature, known) }
         var changed = true
         while (changed) {
-            changed = all.indices.count { index -> reach(all[index], mentions[index], byName, justified) } > 0
+            changed = all.indices.count { all[it].fqn in justified && justified.addAll(mentions[it]) } > 0
         }
     }
 
-    /** One hop: if [declaration] is reachable from a consumer, so is everything its signature names. */
-    private fun reach(
-        declaration: Declaration,
-        mentioned: Set<String>,
-        byName: Map<String, List<Declaration>>,
-        justified: MutableSet<String>,
-    ): Boolean {
-        if (declaration.fqn !in justified) return false
-        var added = false
-        for (target in mentioned.flatMap { byName[it].orEmpty() }) {
-            if (justified.add(target.fqn)) added = true
-        }
-        return added
-    }
-
-    /** Every problem this run has, empty when the ratchet holds. */
-    fun audit(map: ProjectMap, lawText: String?, baselineText: String?): List<String> {
-        val surface = unjustified(map, lawText)
+    /** Every problem [surface] has against the recorded debt, empty when the ratchet holds. */
+    fun audit(surface: Surface, baselineText: String?): List<String> {
         val (parsed, baselineProblems) = Baseline.parse(baselineText)
         val baseline = parsed ?: Baseline(emptySet(), emptyMap(), "")
         val measured = surface.offenders.associateBy { it.id }
@@ -490,7 +505,7 @@ class PublicSurfaceLawTest {
             "the map yielded ${surface.examined} public top-level declaration(s) — the module walk is not pointed " +
                 "at the real source sets, so a green here would be a green over a tree nobody read."
         }
-        val problems = PublicSurface.audit(map, lawText(), baselineText())
+        val problems = PublicSurface.audit(surface, baselineText())
         assertTrue(problems.isEmpty()) {
             problems.joinToString(separator = "\n  - ", prefix = "PUBLIC SURFACE RATCHET (V4-92) violated:\n  - ")
         }
@@ -507,7 +522,8 @@ class PublicSurfaceLawTest {
             for ((rel, body) in files) File(root, rel).apply { parentFile.mkdirs() }.writeText(body)
         }
 
-        fun audit(baseline: String?, law: String? = LAW): List<String> = PublicSurface.audit(synthetic, law, baseline)
+        fun audit(baseline: String?, law: String? = LAW): List<String> =
+            PublicSurface.audit(PublicSurface.unjustified(synthetic, law), baseline)
     }
 
     @Test
@@ -523,6 +539,12 @@ class PublicSurfaceLawTest {
 
             write(LIB_API to LEAK, OTHER_USE to STAR_USE)
             assertEquals(emptyList<String>(), audit(baseline()), "a star import of the package justifies it")
+
+            write(LIB_API to LEAK, OTHER_USE to LOOKUP_USE)
+            assertEquals(emptyList<String>(), audit(baseline()), "a compiler lookup by name consumes it")
+
+            write(LIB_API to LEAK, OTHER_USE to TEMPLATE_USE)
+            assertEquals(emptyList<String>(), audit(baseline()), "an expression inside a string template is code")
 
             write(LIB_API to API, OTHER_USE to USE, LIB_LEAK to LEAK)
             assertEquals(emptyList<String>(), audit(baseline(LEAK_ID)), "a RECORDED offender is not growth")
@@ -577,6 +599,40 @@ class PublicSurfaceLawTest {
             write(LIB_API to API, OTHER_USE to NEAR_MISS_USE)
             assertHit(audit(baseline()), "GROWTH", API_ID) {
                 "a consumer that names `fix.lib.ApiOther` does not justify `fix.lib.Api`"
+            }
+
+            write(LIB_API to LEAK, OTHER_USE to PROSE_USE)
+            assertHit(audit(baseline()), "GROWTH", LEAK_ID) { "a comment and a string that name it consume nothing" }
+
+            write(LIB_API to API, OTHER_USE to USE, LIB_LEAK to FUNCTIONS)
+            assertHit(audit(baseline()), "GROWTH", ":lib fix.lib.same", ":lib fix.lib.trimmed") {
+                "a generic function and an extension are public declarations like any other"
+            }
+
+            write(LIB_API to API, OTHER_USE to USE, LIB_LEAK to LEAK)
+            assertHit(audit(baseline(), law = COMMENTED_LAW), "GROWTH", LEAK_ID) {
+                "an exemption that is commented out exempts nothing"
+            }
+        }
+    }
+
+    @Test
+    fun `a signature justifies the type it means, not one of the same name elsewhere - V4-92`(@TempDir root: File) {
+        with(Tree(root)) {
+            write(LIB_STORE to store("public"), LIB_FAR to FAR_HIDDEN, OTHER_USE to STORE_USE)
+            val hits = audit(baseline())
+            assertHit(hits, "GROWTH", FAR_ID) { "Store returns its own package's Hidden, not fix.far's" }
+            assertFalse(hits.any { HIDDEN_ID in it }) {
+                "Store's own Hidden is its contract, got: ${KotlinText.pyReprList(hits)}"
+            }
+
+            val imported = store("public").replaceFirst("\n\n", "\n\nimport fix.far.Hidden\n\n")
+            val aliased = imported.replace("far.Hidden", "far.Hidden as Far").replace(": Hidden", ": Far")
+            for (source in listOf(imported, aliased)) {
+                write(LIB_STORE to source, LIB_FAR to FAR_HIDDEN, OTHER_USE to STORE_USE)
+                val named = audit(baseline())
+                assertHit(named, "GROWTH", HIDDEN_ID) { "the import makes the name fix.far's in:\n$source" }
+                assertFalse(named.any { FAR_ID in it }) { "the imported type is the contract in:\n$source" }
             }
         }
     }
@@ -643,10 +699,12 @@ class PublicSurfaceLawTest {
         const val APP_ONLY = ":app=gateway/app"
         const val LAW = "val moduleLaw: Map<String, Set<String>> = mapOf(\":lib\" to emptySet())\n" +
             "val nonLibrary = setOf(\":app\")\n"
+        const val COMMENTED_LAW = "// val nonLibrary = setOf(\":lib\")\n" + LAW
         const val NO_NON_LIBRARY = "val moduleLaw: Map<String, Set<String>> = mapOf(\":lib\" to emptySet())\n"
 
         const val LIB_API = "modules/lib/src/main/kotlin/Api.kt"
         const val LIB_LEAK = "modules/lib/src/main/kotlin/Leak.kt"
+        const val LIB_FAR = "modules/lib/src/main/kotlin/Far.kt"
         const val LIB_STORE = "modules/lib/src/main/kotlin/Store.kt"
         const val OTHER_USE = "other/src/main/kotlin/Use.kt"
         const val OTHER_TEST = "other/src/test/kotlin/T.kt"
@@ -656,6 +714,7 @@ class PublicSurfaceLawTest {
         const val API_ID = ":lib fix.lib.Api"
         const val LEAK_ID = ":lib fix.lib.SelftestLeak"
         const val HIDDEN_ID = ":lib fix.lib.Hidden"
+        const val FAR_ID = ":lib fix.far.Hidden"
         const val DELETED_ID = ":lib fix.lib.DeletedLongAgo"
         const val SIZE_ID = ":lib fix.lib.DEFAULT_SIZE"
         const val BYTES_ID = ":lib fix.lib.DEFAULT_BYTES"
@@ -670,6 +729,13 @@ class PublicSurfaceLawTest {
         const val TEST_USE = "package fix.other\nimport fix.lib.SelftestLeak\nclass T { fun t() = SelftestLeak(1) }\n"
         const val FIXTURE_USE = "package fix.other\nimport fix.lib.SelftestLeak\npublic class F(val s: SelftestLeak)\n"
         const val STORE_USE = "package fix.other\nimport fix.lib.Store\ninternal class Use(val s: Store)\n"
+        const val PROSE_USE = "package fix.other\n// fix.lib.SelftestLeak\n/** [fix.lib.SelftestLeak] */\n" +
+            "// FqName(\"fix.lib.SelftestLeak\")\ninternal val note = \"fix.lib.SelftestLeak\"\n"
+        const val LOOKUP_USE = "package fix.other\ninternal val leak = FqName(\"fix.lib.SelftestLeak\")\n"
+        const val TEMPLATE_USE = "package fix.other\ninternal val note = \"\${fix.lib.SelftestLeak(1)}\"\n"
+        const val FUNCTIONS = "package fix.lib\npublic fun <T> same(value: T): T = value\n" +
+            "public fun String.trimmed(): String = trim()\n"
+        const val FAR_HIDDEN = "package fix.far\npublic class Hidden\n"
         const val APP_SOURCE = "package fix.app\nclass M\n"
 
         /** A type named nowhere, reachable only through [Store]'s member — `public` or `internal`. */

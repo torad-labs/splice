@@ -244,10 +244,8 @@ private const val CORE_ESCAPE_RUNTIME_EXEC_SOURCE = "package splice.core\nval r 
 /** V4-91 (audit C row 4): the Gradle module law, PARSED — the one statement of what a module's
  *  MAIN configurations may depend on. It is what fails the build at configuration time, the main plane is
  *  graded against it here, and the test plane is it plus [TEST_ADDITIONS]. */
-private class ModuleLawFile(script: String, table: String) {
-    private val stripped = script
-        .replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
-        .replace(Regex("//[^\n]*"), "")
+internal class ModuleLawFile(script: String, table: String) {
+    private val stripped = withoutComments(script)
 
     /** project path -> allowed MAIN-configuration project dependencies, one `module -> deps` line each. */
     val mainLaw: Map<String, Set<String>> = table.lines()
@@ -266,12 +264,16 @@ private class ModuleLawFile(script: String, table: String) {
      *  means here exactly what it means in the build. */
     val lawChecked: Set<String> = namedStrings(stripped, "lawChecked")
 
-    private companion object {
+    companion object {
         /** Every `:module` path inside a `setOf(...)` body. */
         val MODULE_PATH_IN_SET = Regex(":[A-Za-z0-9._\\-]+")
 
         /** Every bare quoted token inside a `setOf(...)` body (configuration names). */
         val QUOTED_TOKEN = Regex("\"([A-Za-z0-9._\\-]+)\"")
+
+        fun withoutComments(script: String): String = script
+            .replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("//[^\n]*"), "")
 
         fun namedSet(text: String, name: String): Set<String> =
             MODULE_PATH_IN_SET.findAll(namedSetBody(text, name)).map { it.groupValues[0] }.toSet()

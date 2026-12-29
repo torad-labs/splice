@@ -44,10 +44,16 @@ internal object OneMissingExpiryPolicy {
     /** The disposition a provider writes when the policy does not apply to its credential kind. */
     private val EXEMPT = Regex("//\\s*NO-EXPIRY-EXEMPT\\[(\\d{4}-\\d{2}-\\d{2})]:(.*)")
 
+    /** A call on the helper: an import of it, or its name in a comment or a string, computes no expiry. */
+    private val CONSUMES = Regex("\\b$HELPER\\s*\\.\\s*\\w+\\s*\\(")
+
+    /** The number 1000 however it is spelled (`1_000L`), and no longer number that starts with it. */
+    private const val THOUSAND = "1_*0_*0_*0(?:\\.0+)?[uU]?[lLfF]?(?!\\w|\\.\\d)"
+    private const val LIFETIME = "(?:expiresIn\\w*|lifetimeSeconds)\\b"
+
     /** DR-177's defect in its source form, either operand order. */
     private val HAND_ROLLED = Regex(
-        "\\b(expiresIn\\w*|lifetimeSeconds|expiresInS)\\s*\\*\\s*1000" +
-            "|1000\\s*\\*\\s*\\b(expiresIn\\w*|lifetimeSeconds)",
+        "\\b$LIFETIME\\s*\\*\\s*$THOUSAND|(?<![\\w.])$THOUSAND\\s*\\*\\s*(?:\\w+\\??\\.)*$LIFETIME",
     )
 
     /** A second copy of the one TTL. `SYNTHETIC_SIGNATURE` and friends are not this. */
@@ -80,7 +86,7 @@ internal object OneMissingExpiryPolicy {
     }
 
     private fun dispositionProblems(rel: String, raw: String): List<String> {
-        val consumes = KotlinText.stripComments(raw).contains("$HELPER.")
+        val consumes = CONSUMES.containsMatchIn(KotlinSyntax.codeOnly(raw))
         val exempt = EXEMPT.find(raw)
         val reason = exempt?.groupValues?.get(2)?.trim().orEmpty()
         return when {
@@ -164,6 +170,11 @@ class OneMissingExpiryPolicyLawTest {
             OneMissingExpiryPolicy.audit(corpus(NEW to COMMENT_ONLY)),
             "NewAuthProvider.kt",
         ) { "a comment mentioning the helper is prose, not a call — the wall it replaces could not tell them apart" }
+        for (mention in listOf(STRING_ONLY, IMPORT_ONLY)) {
+            assertHit(OneMissingExpiryPolicy.audit(corpus(NEW to mention)), "derives no expiry") {
+                "a string or an import naming the helper computes no expiry: $mention"
+            }
+        }
 
         assertHit(
             OneMissingExpiryPolicy.audit(corpus(OTHER to "private const val SYNTHETIC_EXPIRY_TTL_MS = 900L")),
@@ -175,10 +186,6 @@ class OneMissingExpiryPolicyLawTest {
             "an unrelated SYNTHETIC constant is not a TTL copy",
         )
 
-        assertHit(
-            OneMissingExpiryPolicy.audit(corpus(OTHER to "val at = now + expiresIn * 1000")),
-            OTHER,
-        ) { "the hand-rolled lifetime conversion must be RED" }
         assertEquals(
             emptyList<String>(),
             OneMissingExpiryPolicy.audit(corpus(OTHER to OLD_SPELLING_IN_PROSE)),
@@ -187,17 +194,44 @@ class OneMissingExpiryPolicyLawTest {
     }
 
     @Test
-    fun `the law refuses on an empty sweep and on a missing helper`() {
-        assertHit(OneMissingExpiryPolicy.audit(emptyMap())) {
-            "no provider swept at all must REFUSE, never pass"
+    fun `a lifetime times one thousand is refused however the number is spelled, and no other number is`() {
+        val refused = listOf(
+            "expiresIn * 1000",
+            "expiresInS * 1000L",
+            "expiresIn * 1_000L",
+            "lifetimeSeconds * 1000.toLong()",
+            "1000 * lifetimeSeconds",
+            "1000L * expiresIn",
+            "1_000L * tokens.expiresIn",
+        )
+        for (product in refused) {
+            assertHit(OneMissingExpiryPolicy.audit(corpus(OTHER to "val at = now + $product")), OTHER) {
+                "the hand-rolled lifetime conversion `$product` must be RED"
+            }
         }
-        assertHit(OneMissingExpiryPolicy.audit(mapOf(NEW to "val e = CredentialExpiry.x()"))) {
+        for (product in listOf("expiresIn * 10000", "expiresIn * 10_000L", "21000 * expiresIn")) {
+            assertEquals(
+                emptyList<String>(),
+                OneMissingExpiryPolicy.audit(corpus(OTHER to "val at = now + $product")),
+                "`$product` is not a conversion to milliseconds",
+            )
+        }
+    }
+
+    @Test
+    fun `the law refuses on an empty sweep and on a missing helper`() {
+        assertHit(
+            OneMissingExpiryPolicy.audit(mapOf(OneMissingExpiryPolicy.HELPER_FILE to HELPER_SOURCE)),
+            "no *AuthProvider.kt",
+        ) { "no provider swept at all must REFUSE, never pass" }
+        assertHit(OneMissingExpiryPolicy.audit(mapOf(NEW to "val e = CredentialExpiry.x()")), "is missing") {
             "a covered provider graded against an absent helper must REFUSE"
         }
         assertHit(
             OneMissingExpiryPolicy.audit(
                 mapOf(OneMissingExpiryPolicy.HELPER_FILE to "val ttl = 1L", NEW to "val e = CredentialExpiry.x()"),
             ),
+            "no longer declares",
         ) { "a helper that stopped declaring the shared ceiling must REFUSE" }
     }
 
@@ -219,6 +253,8 @@ class OneMissingExpiryPolicyLawTest {
         const val BOTH_DISPOSITIONS =
             "// NO-EXPIRY-EXEMPT[2026-09-21]: none\nval e = CredentialExpiry.synthesizedExpiryMs(m, n)"
         const val COMMENT_ONLY = "// we use CredentialExpiry.synthesizedExpiryMs here\nval x = 1"
+        const val STRING_ONLY = "val note = \"CredentialExpiry.synthesizedExpiryMs(m, n)\""
+        const val IMPORT_ONLY = "import splice.core.auth.CredentialExpiry.synthesizedExpiryMs\nval x = 1"
         const val UNRELATED_CONSTANT = "private const val SYNTHETIC_SIGNATURE = \"splice-synth-v1\""
         const val OLD_SPELLING_IN_PROSE = "// DR-177: this was nowMs + expiresIn * 1000, which wrapped"
     }

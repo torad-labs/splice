@@ -11,19 +11,12 @@
 //      or comment-only bodies, and disguised no-ops (`val _ = e`, `e.let {}`, `Unit.also { e }`,
 //      `run { e }`, bare discarded `e`/`e.message`/`e.toString()`/`e.hashCode()`/`e.javaClass`,
 //      or an unused local `val x = e`).
-//   3. Zero `Cancellables.discard(...)` calls anywhere in Kotlin sources.
+//   3. Zero uses of `Cancellables.discard(...)` anywhere in Kotlin sources: no call on it, on an alias of
+//      Cancellables or on a runCatching result, and no import of the function itself.
 package splice.quality
 
-import org.jetbrains.kotlin.CoreEnvironmentDeprecation
-import org.jetbrains.kotlin.cli.extensionsStorage
-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-import org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar
-import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
-import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -31,24 +24,30 @@ import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCatchClause
+import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtContainerNode
 import org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody
+import org.jetbrains.kotlin.psi.KtDeclarationWithBody
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtDoubleColonExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtIfExpression
+import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtIsExpression
 import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtPrefixExpression
 import org.jetbrains.kotlin.psi.KtProperty
-import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateEntry
@@ -86,19 +85,6 @@ internal object NoSwallowedExceptions {
     private val NOOP_SCOPE_CALLS = setOf("let", "also")
     private val SOURCE_SETS = listOf("src/main", "src/test", "src/testFixtures", "src/linuxX64Main", "src/linuxX64Test")
 
-    @OptIn(ExperimentalCompilerApi::class, CoreEnvironmentDeprecation::class, CompilerConfiguration.Internals::class)
-    private val psi: KtPsiFactory by lazy {
-        val configuration = CompilerConfiguration().apply {
-            extensionsStorage = CompilerPluginRegistrar.ExtensionStorage()
-        }
-        val environment = KotlinCoreEnvironment.createForProduction(
-            Disposer.newDisposable("no-swallowed-exception-law"),
-            configuration,
-            EnvironmentConfigFiles.JVM_CONFIG_FILES,
-        )
-        KtPsiFactory(environment.project, markGenerated = false)
-    }
-
     /** Every Kotlin source file across all mapped modules (including Kotlin/Native) and build-logic. */
     fun allKotlinFiles(map: ProjectMap): List<File> {
         val roots = mutableListOf<File>()
@@ -123,7 +109,7 @@ internal object NoSwallowedExceptions {
     /** Scan a single Kotlin source string; returns human-readable violation lines naming [rel]:line. */
     fun scanSource(rel: String, source: String): List<String> {
         if (!source.contains("catch") && !source.contains("discard")) return emptyList()
-        val file = psi.createFile(rel, source)
+        val file = KotlinSyntax.parse(rel, source)
         val violations = mutableListOf<String>()
         violations += scanDiscardCalls(rel, source, file)
         for (catchClause in PsiTreeUtil.findChildrenOfType(file, KtCatchClause::class.java)) {
@@ -132,20 +118,26 @@ internal object NoSwallowedExceptions {
         return violations
     }
 
-    private fun scanDiscardCalls(rel: String, source: String, file: KtFile): List<String> =
-        PsiTreeUtil.findChildrenOfType(file, KtCallExpression::class.java)
-            .filter { isForbiddenDiscardCall(it) }
-            .map { call ->
-                val line = KotlinText.lineOf(source, call.textOffset)
-                "$rel:$line: forbidden Cancellables.discard(...) call — use HandledFailures.recordResult(...)"
-            }
+    /** An import of the function itself is refused where it stands: whatever name it binds, only a use of it needs the
+     *  import. */
+    private fun scanDiscardCalls(rel: String, source: String, file: KtFile): List<String> {
+        val holders = setOf("Cancellables") + importsOf(file, ".Cancellables").mapNotNull { it.aliasName }
+        val calls = PsiTreeUtil.findChildrenOfType(file, KtCallExpression::class.java)
+            .filter { isForbiddenDiscardCall(it, holders) }
+        return (importsOf(file, ".Cancellables.discard") + calls).map { use ->
+            val line = KotlinText.lineOf(source, use.textOffset)
+            "$rel:$line: forbidden Cancellables.discard(...) — use HandledFailures.recordResult(...)"
+        }
+    }
 
-    private fun isForbiddenDiscardCall(call: KtCallExpression): Boolean {
+    private fun importsOf(file: KtFile, suffix: String): List<KtImportDirective> =
+        file.importDirectives.filter { it.importedFqName?.let { name -> ".$name".endsWith(suffix) } == true }
+
+    private fun isForbiddenDiscardCall(call: KtCallExpression, holders: Set<String>): Boolean {
         if (call.calleeExpression?.text != "discard") return false
         val dot = call.parent as? KtDotQualifiedExpression ?: return false
-        val receiver = dot.receiverExpression.text.trim()
-        val isCancellables = receiver == "Cancellables" || receiver.endsWith(".Cancellables")
-        return isCancellables || receiver.contains("runCatching")
+        val receiver = dot.receiverExpression.text
+        return receiver.substringAfterLast('.').trim() in holders || receiver.contains("runCatching")
     }
 
     private fun inspectCatch(rel: String, source: String, clause: KtCatchClause): List<String> {
@@ -268,7 +260,8 @@ internal object PsiValuePosition {
         }
     }
 
-    private fun enclosingCall(lambda: KtLambdaExpression): KtCallExpression? = when (val parent = lambda.parent) {
+    /** The call [lambda] is an argument of. */
+    fun enclosingCall(lambda: KtLambdaExpression): KtCallExpression? = when (val parent = lambda.parent) {
         is KtLambdaArgument -> parent.parent as? KtCallExpression
         is KtValueArgument -> parent.parent?.parent as? KtCallExpression
         else -> null
@@ -303,7 +296,7 @@ internal object DisguisedNoOpDetector {
     fun find(body: KtExpression, name: String): List<String> {
         val statements = collectStatements(body)
         return statements
-            .filterNot { isShadowedAt(it, body, name) }
+            .filter { LocalBindings.of(it, body, name) == null }
             .mapNotNull { classifyStatement(it, name) }
     }
 
@@ -334,19 +327,43 @@ internal object DisguisedNoOpDetector {
             "`${stmt.text.trim()}` wraps '$name' in a discarded no-op block"
         else -> null
     }
+}
 
-    internal fun isShadowedAt(node: PsiElement, root: KtExpression, name: String): Boolean {
-        var cursor: PsiElement? = node.parent
-        while (cursor != null && cursor !== root) {
-            if (declaresLocal(cursor, name)) return true
-            cursor = cursor.parent
+/** What a name stands for at one place in a body, as Kotlin's scopes decide it. */
+internal object LocalBindings {
+    /** The nearest declaration of [name] around [node] inside [body], or null when the name still means what it means
+     *  outside [body]: the catch parameter, or the scope lambda's. */
+    fun of(node: PsiElement, body: KtExpression, name: String): KtNamedDeclaration? {
+        var from = node
+        while (from !== body) {
+            val scope = from.parent
+            declaredIn(scope, from).lastOrNull { it.name == name }?.let { return it }
+            from = scope
         }
-        return false
+        return null
     }
 
-    private fun declaresLocal(node: PsiElement, name: String): Boolean =
-        (node is KtFunctionLiteral && node.valueParameters.any { it.name == name }) ||
-            (node is KtCatchClause && node.catchParameter?.name == name)
+    /** What [scope] declares that is visible from its child [from]. A local is visible after its own statement only, so
+     *  the `e` of `val e = e` is still the outer one. */
+    private fun declaredIn(scope: PsiElement, from: PsiElement): List<KtNamedDeclaration> = when (scope) {
+        is KtBlockExpression -> scope.statements.takeWhile { it !== from }.flatMap(::locals)
+        is KtClassBody -> scope.properties.filter { it !== from }
+        is KtForExpression ->
+            if (from is KtContainerNodeForControlStructureBody) names(scope.loopParameter) else emptyList()
+        is KtWhenExpression -> listOfNotNull(scope.subjectVariable).filter { it !== from }
+        is KtCatchClause -> names(scope.catchParameter)
+        is KtDeclarationWithBody -> scope.valueParameters.flatMap(::names)
+        else -> emptyList()
+    }
+
+    private fun locals(statement: KtExpression): List<KtNamedDeclaration> = when (statement) {
+        is KtProperty -> listOf(statement)
+        is KtDestructuringDeclaration -> statement.entries
+        else -> emptyList()
+    }
+
+    private fun names(parameter: KtParameter?): List<KtNamedDeclaration> =
+        parameter?.destructuringDeclaration?.entries ?: listOfNotNull(parameter)
 }
 
 internal object CatchConsumption {
@@ -356,11 +373,14 @@ internal object CatchConsumption {
 
     private enum class StepResult { CONSUMED, NOT_CONSUMED, CONTINUE }
 
-    fun isConsumed(body: KtExpression, name: String): Boolean {
+    /** Whether [body] genuinely uses [name]: as the body was given it, or as the local [binding] declares it. */
+    fun isConsumed(body: KtExpression, name: String, binding: KtProperty? = null): Boolean {
         val refs = PsiTreeUtil.findChildrenOfType(body, KtNameReferenceExpression::class.java)
             .filter { it.getReferencedName() == name }
             .filterNot { isSelectorOfDot(it) }
-            .filterNot { DisguisedNoOpDetector.isShadowedAt(it, body, name) }
+            .filter { LocalBindings.of(it, body, name) === binding }
+            // Only a use after the declaration counts, so a chain of copies moves forward and ends.
+            .filter { binding == null || it.textOffset >= binding.textRange.endOffset }
         return refs.any { isReferenceConsumed(it, body) }
     }
 
@@ -439,7 +459,7 @@ internal object CatchConsumption {
 
     private fun isPropertyBindingConsumed(prop: KtProperty, body: KtExpression): Boolean {
         val local = prop.name
-        return local != null && local != "_" && isConsumed(body, local)
+        return local != null && local != "_" && isConsumed(body, local, prop)
     }
 
     private fun isNoOpArgOwner(arg: KtValueArgument, expr: PsiElement): Boolean {
@@ -550,7 +570,9 @@ internal object DetektExceptionPosture {
             problems += "detekt.yml style.ForbiddenSuppress must be active: true"
         }
         val listed = lines.map { it.trim() }
-            .filter { it.startsWith("-") }
+            .dropWhile { it != "rules:" }
+            .drop(1)
+            .takeWhile { it.startsWith("-") }
             .map { unquote(it.removePrefix("-").trim()) }
             .toSet()
         for (rule in REQUIRED_FORBIDDEN) {

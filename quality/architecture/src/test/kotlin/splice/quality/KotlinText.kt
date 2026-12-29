@@ -33,14 +33,7 @@ internal object KotlinText {
      *  order — the build-derived denominator the checkers' `<home>/src/main` double-star globs were
      *  standing in for. */
     fun kotlinFiles(map: ProjectMap, sourceSet: String = "src/main"): List<File> =
-        map.modules.sorted().flatMap { module ->
-            val root = File(map.dir(module), sourceSet)
-            if (root.isDirectory) {
-                root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.toList()
-            } else {
-                emptyList()
-            }
-        }
+        map.modules.sorted().flatMap { map.kotlinFiles(it, sourceSet) }
 
     /** The path a violation names: relative to the repository root, forward slashes. */
     fun rel(map: ProjectMap, file: File): String = file.relativeTo(map.root).invariantSeparatorsPath

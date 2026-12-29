@@ -9,30 +9,22 @@ private const val IDLE_REASON = "no session called it within the MCP idle limit"
 private const val ORPHANED = "no current plan names it and no live session is bound to it"
 
 private data class SharedView(
-    val bound: List<HubBinding>?,
+    val bound: List<HubBinding>,
     val current: Set<String>,
-    val draining: Set<HubDrainHolder>,
     val lastCalls: Map<String, Long>,
     val idleMs: Long,
     val now: Long,
 ) {
-    fun stopReason(record: HubRecord): String? {
-        val bindings = bound ?: return null
-        if (pinned(record)) return null
-        return idleReason(record) ?: orphanReason(record, bindings)
-    }
-
-    private fun pinned(record: HubRecord): Boolean =
-        record.generation?.let { HubDrainHolder(record.socket, it) in draining } ?: false
+    fun stopReason(record: HubRecord): String? = idleReason(record) ?: orphanReason(record)
 
     private fun idleReason(record: HubRecord): String? =
         lastCalls[record.socket]?.takeIf { now - maxOf(it, record.recordedAt) >= idleMs }?.let { IDLE_REASON }
 
-    private fun orphanReason(record: HubRecord, bindings: List<HubBinding>): String? =
-        ORPHANED.takeIf { unbound(record, bindings) && now - record.recordedAt >= SHARED_GRACE_MS }
+    private fun orphanReason(record: HubRecord): String? =
+        ORPHANED.takeIf { unbound(record) && now - record.recordedAt >= SHARED_GRACE_MS }
 
-    private fun unbound(record: HubRecord, bindings: List<HubBinding>): Boolean =
-        bindings.none { it.socket == record.socket } && record.socket !in current
+    private fun unbound(record: HubRecord): Boolean =
+        bound.none { it.socket == record.socket } && record.socket !in current
 }
 
 internal class HubSweep(
@@ -69,7 +61,7 @@ internal class HubSweep(
 
     private fun sharedView(report: HubReport, now: Long, idleMs: Long): SharedView {
         val bound = report.bindings.filter { it.launch.isEmpty() || places.of(it.launch) != null }
-        return SharedView(bound, currentShared(bound), report.draining, report.lastCalls, idleMs, now)
+        return SharedView(bound, currentShared(bound), report.lastCalls, idleMs, now)
     }
 
     private fun currentShared(bound: List<HubBinding>): Set<String> {

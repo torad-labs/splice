@@ -21,7 +21,8 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
     fun of(sender: String, id: String, record: JsonObject): JsonObject {
         val mail = parts.mail ?: return record
         val target = record["to"] as? JsonObject
-        val peer = JsonScalars.str(target, "name")?.takeIf { it.startsWith("dp-") } ?: return record
+        // A chat on another machine is `dp-…@machine`: its journal is there, so its receipt is all that is known here.
+        val peer = JsonScalars.str(target, "name")?.takeIf { it.startsWith("dp-") && '@' !in it } ?: return record
         val seq = seqOf(mail, peer, id, sender)
         return when (JsonScalars.str(record, STATUS)) {
             PeerSubmission.ACCEPTED.wire, PeerSubmission.QUEUED.wire -> arrived(mail, peer, seq, sender, record)
@@ -49,19 +50,17 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
     private fun untouched(mail: PeerMail, peer: String, seq: Long, id: String, sender: String): Boolean =
         seq > mail.readCursor(peer) && parts.desktopDelivery?.confirmedAt(peer, id, sender) == null
 
-    /** Whether the `delivered` receipt is for a message before this send, which the chat's journal does not hold: its
-     *  own is still on its way there, or the journal has rolled it away. A receipt can come late, so while nothing in
-     *  the journal is newer than the send, the chat's last acknowledgment under the id says whose the receipt is. */
+    /** Whether the `delivered` receipt is for a message before this send, which the chat's journal does not hold. An
+     *  acknowledgment since the send is its own. A receipt can come late, so its time counts only once the journal has
+     *  rolled past the send: until then the send's own message is still on its way there. */
     private fun fromEarlier(mail: PeerMail, peer: String, sender: String, record: JsonObject): Boolean {
         val id = JsonScalars.str(record, "msgId").orEmpty()
+        if (acknowledgedAt(mail.acknowledged(peer), id, null, sender, record) != null) return false
         val sentAt = JsonScalars.long(record, "at") ?: 0L
         val oldest = mail.inbox(peer, 0L, 1, inboxKinds).items.singleOrNull()
         val rolled = (JsonScalars.long(oldest, "at") ?: 0L) > sentAt
-        val receiptAt = JsonScalars.long(record["receipt"] as? JsonObject, "at")
-        val acknowledgedAt = mail.acknowledged(peer).lastOrNull { it.id == id && it.writer == sender }?.at
-        val settledAt =
-            if (rolled) listOfNotNull(acknowledgedAt, receiptAt).maxOrNull() else acknowledgedAt ?: receiptAt
-        return settledAt != null && settledAt < sentAt
+        val receiptAt = JsonScalars.long(record["receipt"] as? JsonObject, "at") ?: 0L
+        return !rolled || receiptAt < sentAt
     }
 
     /** The chat got the message when its command started, or when the chat acknowledged it: the receipt says which. */

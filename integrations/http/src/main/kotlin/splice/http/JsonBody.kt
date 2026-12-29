@@ -18,8 +18,13 @@ public class JsonBody {
 
     // null is this function's contract and the failure is answered by the CALLER: every route turns
     // a null body into its own 4xx (see LaunchRoutes.receiveLaunchRequest's safe-by-default comment).
-    public suspend fun parse(call: ApplicationCall): JsonObject? = try {
-        json.parseToJsonElement(call.receiveText()).jsonObject
+    public suspend fun parse(call: ApplicationCall): JsonObject? = read(call, absent = "")
+
+    /** [parse], for a route whose body may be left out: no body reads as an empty object, never as a malformed one. */
+    public suspend fun parseOptional(call: ApplicationCall): JsonObject? = read(call, absent = "{}")
+
+    private suspend fun read(call: ApplicationCall, absent: String): JsonObject? = try {
+        json.parseToJsonElement(call.receiveText().ifBlank { absent }).jsonObject
     } catch (failure: IOException) {
         HandledFailures.record("http.jsonBody.read", failure)
         null

@@ -75,7 +75,7 @@ class StatuslineDroppedRowsRouteTest {
     fun `a row the log lost marks the session's figure as short`() = testApplication {
         val heads = listOf(headOver("whole", PRICED_ROW), headOver("torn", PRICED_ROW, TORN_ROW))
         val config = ConfigService(StatePaths(baseOverride = tmp.resolve("state")))
-        val route = StatuslineRoute(UsageHeadLookup { heads }, config)
+        val route = StatuslineRoute(UsageHeadLookup { name -> heads.filter { it.key == name } }, config)
         routing { post("/statusline/{head}") { route.statusline(call) } }
 
         val whole = lineOf("whole")

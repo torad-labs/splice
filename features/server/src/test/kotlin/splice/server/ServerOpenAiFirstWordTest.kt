@@ -3,11 +3,10 @@
 package splice.server
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -27,12 +26,13 @@ internal class ServerOpenAiFirstWordTest {
 
     private fun serve(): OpenAiRig = OpenAiRig(state, ChatDialectUpstreams(box)).also { opened = it }
 
-    /** The ledger's rows once it holds [count]; it writes each a moment after its answer ends. */
-    private fun rows(rig: OpenAiRig, count: Int): List<JsonObject> {
+    /** Whether each of the ledger's rows says when the model first spoke, once it holds [count]; it writes each a moment
+     *  after its answer ends, with a null for a model that said nothing. */
+    private fun heard(rig: OpenAiRig, count: Int): List<Boolean> {
         val ledger = state.resolve("server").resolve("ledger.jsonl")
         fun written() = if (Files.exists(ledger)) Files.readAllLines(ledger).filter(String::isNotBlank) else emptyList()
         rig.await("the completions' rows") { written().size == count }
-        return written().map { Json.parseToJsonElement(it).jsonObject }
+        return written().map { Json.parseToJsonElement(it).jsonObject.getValue("ttft_ms") != JsonNull }
     }
 
     @Test
@@ -42,8 +42,7 @@ internal class ServerOpenAiFirstWordTest {
 
         assertEquals(200, rig.chat(rig.keyFor("ola@example.com"), CHAT).statusCode())
 
-        val row = rows(rig, count = 1).single()
-        assertTrue("ttft_ms" in row, row.toString())
+        assertEquals(listOf(true), heard(rig, count = 1))
     }
 
     @Test
@@ -55,7 +54,6 @@ internal class ServerOpenAiFirstWordTest {
             assertEquals(box.events, rig.stream(key, STREAMED_CHAT).map { it.second })
         }
 
-        val heard = rows(rig, count = 5).map { "ttft_ms" in it }
-        assertEquals(listOf(true, true, true, true, false), heard)
+        assertEquals(listOf(true, true, true, true, false), heard(rig, count = 5))
     }
 }

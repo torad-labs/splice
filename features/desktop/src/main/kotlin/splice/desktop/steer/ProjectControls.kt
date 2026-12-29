@@ -73,7 +73,8 @@ internal class ProjectControls(
     private fun stop(row: ProjectControlState, request: ProjectControl, turn: String?): Change {
         val last = row.stop?.report(clock())
         return when {
-            last != null && last.turn == request.turn -> Change(row, last.status)
+            last?.id == request.id && last.turn == request.turn -> Change(row, last.status)
+            last?.turn == request.turn && last?.status == "stopped" -> Change(row, "already_over")
             turn == null -> Change(row, "not_listening")
             turn != request.turn -> Change(row, "already_over")
             else -> Change(row.copy(stop = ProjectStop(request.id, turn, PROJECT_STOPPING, clock())), PROJECT_STOPPING)
@@ -86,8 +87,7 @@ internal class ProjectControls(
         val row = state(session) ?: return null
         val stop = row.stop?.report(clock()) ?: return null
         if (stop.turn != poll.turn || stop.status != PROJECT_STOPPING) return null
-        val file = file(row.chat) ?: return null
-        return stop.takeIf { poll.owns(file, session) }
+        return file(row.chat)?.let { path -> stop.takeIf { poll.owns(path, session) } }
     }
 
     fun hook(poll: ProjectPoll, event: ProjectHook): ProjectPick? {

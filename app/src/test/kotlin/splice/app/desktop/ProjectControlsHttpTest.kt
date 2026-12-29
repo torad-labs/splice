@@ -190,7 +190,8 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
             assertEquals("stopped", control(stop).json().str("status"))
             val next = async { poll("two") }
             rig.steer.awaitWaiting(child.session, next)
-            val stale = signed(stop.copy(id = "late", turn = "old"))
+            val stale = signed(stop.copy(id = "late"))
+            assertEquals("already_over", control(signed(stop.copy(id = "old", turn = "previous"))).json().str("status"))
             assertEquals("already_over", control(stale).json().str("status"))
             assertEquals("stopped", control(stop).json().str("status"))
             assertEquals("two", status(child).str("turn"))

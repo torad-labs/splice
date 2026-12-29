@@ -313,12 +313,8 @@ class ProjectToolCallTest {
         }
     }
 
-    private fun trust(trusted: Boolean, others: List<Path> = emptyList()) {
-        val file = home.resolve(".claude.json")
-        val granted = others.plusElement(project).joinToString(",") { """"$it":{"hasTrustDialogAccepted":$trusted}""" }
-        Files.writeString(file, """{"projects":{$granted}}""")
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
-    }
+    private fun trust(trusted: Boolean, others: List<Path> = emptyList()) =
+        writeTrusts(home, others.plusElement(project), trusted)
 }
 
 private const val PING = "mcp__project_toolkit__ping"

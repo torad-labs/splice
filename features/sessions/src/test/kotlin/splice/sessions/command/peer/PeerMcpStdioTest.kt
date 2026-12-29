@@ -2,9 +2,11 @@ package splice.sessions.command.peer
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -344,6 +346,15 @@ class PeerMcpStdioTest {
         }
     }
 
+    private fun sentOwner(registration: JsonObject): NativeProcess {
+        val owner = registration.getValue("owner").jsonObject
+        return NativeProcess(
+            pid = owner.getValue("pid").jsonPrimitive.long,
+            procStart = owner.getValue("procStart").jsonPrimitive.content,
+            pidDomain = owner.getValue("pidDomain").jsonPrimitive.content,
+        )
+    }
+
     private fun agyAttachPost(
         store: PeerStore,
         owner: NativeProcess,
@@ -354,6 +365,7 @@ class PeerMcpStdioTest {
             assertEquals("mgmt-secret", bearer)
             registeredBodies += body
             val req = Json.parseToJsonElement(body).jsonObject
+            assertEquals(owner, sentOwner(req), "the registration names the process that owns the peer")
             val registered = runBlocking {
                 val peerReq = PeerRequest(
                     name = checkNotNull(JsonScalars.str(req, "name")),

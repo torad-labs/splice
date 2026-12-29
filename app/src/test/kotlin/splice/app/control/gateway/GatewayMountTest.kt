@@ -271,6 +271,14 @@ internal class GatewayMountTest {
         }
 
     @Test
+    fun `a custom choice that names no model serves none of the provider's`() = runBlocking {
+        val saved = patchModels("""{"provider":"codex","mode":"custom","enabled_ids":[" "],"disabled_ids":[]}""")
+
+        assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+        assertEquals(emptyList<String>(), doorModelIds().filter { it.startsWith("claude-oai--") })
+    }
+
+    @Test
     fun `antigravity catalog resolves wire descriptions and factual fallback descriptions without hardcoded models`() {
         val entries = listOf(
             agyEntry("gemini-4-carbon", "Gemini 4 Carbon", "Wire description from agy", listOf("low", "high")),

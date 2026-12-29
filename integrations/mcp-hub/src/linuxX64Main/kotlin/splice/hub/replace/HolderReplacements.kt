@@ -187,8 +187,7 @@ internal class HolderCandidates(
 
     /** Stops new server calls only after the old-generation owner claim and drain are durable together. */
     fun pause(route: Route, holder: Holder?, ownerClaim: String?): String? {
-        val existing = store.drains[route.key()]
-        if (existing != null) return priorReplacement(existing)
+        if (route.key() in store.drains) return null
         val captured = details.capture(route, holder)
         val refusal = captured.second
         if (refusal != null) return refusal
@@ -271,13 +270,6 @@ internal class HolderCandidates(
             ?: return CheckpointOutcome.NOT_COMMITTED
         return checkpointer.commit(nextDrains = store.without(route.key()))
     }
-
-    private fun priorReplacement(drain: HolderDrain): String? =
-        if (drain.phase.pausesAdmission) {
-            null
-        } else {
-            "the previous replacement still needs its old holder retired: ${drain.blocker ?: "no owner result"}"
-        }
 }
 
 internal class HolderAdmissions(private val store: HolderReplacementStore) {
@@ -285,7 +277,7 @@ internal class HolderAdmissions(private val store: HolderReplacementStore) {
         store.drains.values.any { drain -> drain.phase.pausesAdmission && captures(drain, route) }
 
     private fun captures(drain: HolderDrain, route: Route): Boolean {
-        val sameSocket = route.socket == drain.socket || drain.candidate?.socket == route.socket
+        val sameSocket = route.socket?.let { it == drain.socket || it == drain.candidate?.socket } == true
         val sameTarget = drain.server == route.server && drain.launch == route.launch
         return route.key() in drain.moved || sameSocket || sameTarget
     }

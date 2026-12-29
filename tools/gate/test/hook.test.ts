@@ -9,10 +9,10 @@
 // fail-closed branch, so a bare `bun` would not be found and that arm would error out instead of
 // testing what it names.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { layout } from "../src/lib/repo.ts";
+import { expectBlock, hookRoot, runHookAt, writeEventAt } from "./write-hook.ts";
 
 const { repoRoot } = layout();
 const GATE = join(repoRoot, "tools", "gate", "index.ts");
@@ -36,48 +36,13 @@ const L3_RULE = "kt-l3-sole-wire-terminals";
 setDefaultTimeout(30_000);
 
 let root = "";
-const hermetic = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "splice-hook-test-"));
-  cpSync(join(repoRoot, "sgconfig.yml"), join(dir, "sgconfig.yml"));
-  cpSync(join(repoRoot, "quality", "rules"), join(dir, "quality", "rules"), { recursive: true });
-  return dir;
-};
 beforeAll(() => {
-  root = hermetic();
+  root = hookRoot();
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-interface RunResult {
-  decision: Record<string, unknown> | null;
-  stderr: string;
-}
-
-function runHook(lifecycle: string, event: Record<string, unknown>, envExtra: Record<string, string> = {}, atRoot = ""): RunResult {
-  const env = { ...(process.env as Record<string, string>), SPLICE_HOOK_ROOT: atRoot || root, ...envExtra };
-  const proc = Bun.spawnSync([BUN, GATE, "rules", "--stdin", lifecycle], {
-    stdin: Buffer.from(JSON.stringify(event)),
-    env,
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: 60000,
-  });
-  const stdout = proc.stdout.toString();
-  const stderr = proc.stderr.toString();
-  expect(proc.exitCode, `hook ${lifecycle} must exit 0 (stderr: ${stderr})`).toBe(0);
-  return { decision: stdout.trim() ? (JSON.parse(stdout) as Record<string, unknown>) : null, stderr };
-}
-
-function expectBlock(result: RunResult, msg?: string): string {
-  expect(result.decision, msg ?? "expected a block decision").not.toBeNull();
-  expect(result.decision?.decision, msg ?? "expected a block").toBe("block");
-  return String(result.decision?.reason ?? "");
-}
-
-const writeEvent = (rel: string, content: string): Record<string, unknown> => ({
-  tool_name: "Write",
-  tool_input: { file_path: join(root, rel), content },
-  cwd: root,
-});
+const runHook = (lifecycle: string, event: Record<string, unknown>, envExtra: Record<string, string> = {}) => runHookAt(root, lifecycle, event, envExtra);
+const writeEvent = (rel: string, content: string) => writeEventAt(root, rel, content);
 
 describe("gate rules --stdin: the write-time wall", () => {
   test("write violation blocks with rule id and note", () => {

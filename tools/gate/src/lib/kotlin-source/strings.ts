@@ -4,13 +4,14 @@ import { ESCAPES, isDigit, isIdentPart, isLetter } from "./core.ts";
 
 // ─── Closure check: comments, strings, templates and brackets must all close ──────────────────────
 
-/** Whether every comment, string, template and bracket of [text] closes, as the old lexer defined it. */
+/** What closes each opening bracket, by character code: `(`, `[` and `{`. */
+const CLOSERS: ReadonlyMap<number, number> = new Map([[40, 41], [91, 93], [123, 125]]);
+
+/** Whether every comment, string, template and bracket of [text] closes, each bracket by its own kind. */
 export function closed(text: string, java: boolean): boolean {
   const n = text.length;
   let i = text.startsWith("#!") ? (text.indexOf("\n") < 0 ? n : text.indexOf("\n")) : 0;
   let ok = true;
-  let depth = 0;
-  let parens = 0;
   const idStart = (c: number): boolean => isLetter(c) || (java && c === 36);
   const idPart = (c: number): boolean => isIdentPart(c) || (java && c === 36);
 
@@ -132,8 +133,8 @@ export function closed(text: string, java: boolean): boolean {
   };
 
   function code(inTemplate: boolean): void {
-    let braces = 0;
-    let tparens = 0;
+    /** What closes each bracket still open here, innermost last. */
+    const open: number[] = [];
     while (i < n) {
       const c = text.charCodeAt(i);
       if (c === 32 || c === 9 || c === 10 || c === 13 || c === 12) {
@@ -174,41 +175,25 @@ export function closed(text: string, java: boolean): boolean {
         number();
         continue;
       }
-      if (c === 123) {
-        if (inTemplate) braces++;
-        else depth++;
+      const closer = CLOSERS.get(c);
+      if (closer !== undefined) {
+        open.push(closer);
         i++;
         continue;
       }
-      if (c === 125) {
+      if (c === 41 || c === 93 || c === 125) {
         i++;
-        if (inTemplate) {
-          if (braces === 0) return;
-          braces--;
-        } else if (depth === 0) ok = false;
-        else depth--;
-        continue;
-      }
-      if (c === 40 || c === 91) {
-        if (inTemplate) tparens++;
-        else parens++;
-        i++;
-        continue;
-      }
-      if (c === 41 || c === 93) {
-        if (inTemplate) tparens--;
-        else if (parens === 0) ok = false;
-        else parens--;
-        i++;
+        if (inTemplate && c === 125 && open.length === 0) return;
+        if (open.at(-1) === c) open.pop();
+        else ok = false;
         continue;
       }
       i++;
     }
-    if (inTemplate || tparens !== 0) ok = false;
+    if (inTemplate || open.length > 0) ok = false;
   }
 
   code(false);
-  if (depth !== 0 || parens !== 0) ok = false;
   return ok;
 }
 
@@ -288,42 +273,57 @@ export function decodeJavaRaw(segment: string): string {
   return out;
 }
 
-export const isKotlinIdStart = (c: number): boolean => isLetter(c) || c === 95;
-export const isKotlinIdentPart = (c: number): boolean => isIdentPart(c) || c === 95;
+/** Where the comment or character literal that starts at [at] ends; undefined when neither starts there. A quote that
+ *  closes no character is a character of its own. */
+export function commentOrCharEnd(text: string, at: number, java: boolean): number | undefined {
+  const c = text[at];
+  if (c === "'") {
+    let j = at + 1;
+    if (text[j] === "\\") j += text[j + 1] === "u" ? 6 : 2;
+    else j += 1;
+    return text[j] === "'" ? j + 1 : at + 1;
+  }
+  if (c !== "/") return undefined;
+  if (text[at + 1] === "/") {
+    const nl = text.indexOf("\n", at + 2);
+    return nl < 0 ? text.length : nl;
+  }
+  if (text[at + 1] !== "*") return undefined;
+  let nest = 1;
+  let i = at + 2;
+  while (i < text.length && nest > 0) {
+    if (text[i] === "*" && text[i + 1] === "/") {
+      i += 2;
+      nest--;
+    } else if (!java && text[i] === "/" && text[i + 1] === "*") {
+      i += 2;
+      nest++;
+    } else i++;
+  }
+  return i;
+}
+
+/** Where the template that starts at the `$` at [at] ends; undefined when that `$` is plain text. */
+function templateAfter(text: string, at: number): number | undefined {
+  if (text[at + 1] === "{") return templateEnd(text, at + 2);
+  if (!isLetter(text.charCodeAt(at + 1))) return undefined;
+  let i = at + 2;
+  while (i < text.length && isIdentPart(text.charCodeAt(i))) i++;
+  return i;
+}
 
 export function templateEnd(text: string, from: number): number {
   let i = from;
   let depth = 0;
   while (i < text.length) {
     const c = text[i];
-    if (c === "/" && text[i + 1] === "/") {
-      const nl = text.indexOf("\n", i + 2);
-      i = nl < 0 ? text.length : nl;
-      continue;
-    }
-    if (c === "/" && text[i + 1] === "*") {
-      let nest = 1;
-      i += 2;
-      while (i < text.length && nest > 0) {
-        if (text[i] === "*" && text[i + 1] === "/") {
-          i += 2;
-          nest--;
-        } else if (text[i] === "/" && text[i + 1] === "*") {
-          i += 2;
-          nest++;
-        } else i++;
-      }
+    const skipped = commentOrCharEnd(text, i, false);
+    if (skipped !== undefined) {
+      i = skipped;
       continue;
     }
     if (c === '"') {
       i = skipKotlinString(text, i);
-      continue;
-    }
-    if (c === "'") {
-      let j = i + 1;
-      if (text[j] === "\\") j += text[j + 1] === "u" ? 6 : 2;
-      else j += 1;
-      i = text[j] === "'" ? j + 1 : i + 1;
       continue;
     }
     if (c === "`") {
@@ -364,18 +364,10 @@ export function skipKotlinString(text: string, start: number): number {
         i = j;
         continue;
       }
-      if (c === "$") {
-        const next = text[i + 1];
-        if (next === "{") {
-          i = templateEnd(text, i + 2);
-          continue;
-        }
-        if (next !== undefined && isKotlinIdStart(text.charCodeAt(i + 1))) {
-          let j = i + 2;
-          while (j < text.length && isKotlinIdentPart(text.charCodeAt(j))) j++;
-          i = j;
-          continue;
-        }
+      const template = c === "$" ? templateAfter(text, i) : undefined;
+      if (template !== undefined) {
+        i = template;
+        continue;
       }
       i++;
     }
@@ -390,18 +382,10 @@ export function skipKotlinString(text: string, start: number): number {
     }
     if (c === '"') return i + 1;
     if (c === "\n") return i;
-    if (c === "$") {
-      const next = text[i + 1];
-      if (next === "{") {
-        i = templateEnd(text, i + 2);
-        continue;
-      }
-      if (next !== undefined && isKotlinIdStart(text.charCodeAt(i + 1))) {
-        let j = i + 2;
-        while (j < text.length && isKotlinIdentPart(text.charCodeAt(j))) j++;
-        i = j;
-        continue;
-      }
+    const template = c === "$" ? templateAfter(text, i) : undefined;
+    if (template !== undefined) {
+      i = template;
+      continue;
     }
     i++;
   }
@@ -502,9 +486,9 @@ export function parseStringAt(text: string, start: number, java: boolean): Parse
         i = templateClose;
         continue;
       }
-      if (next !== undefined && isKotlinIdStart(text.charCodeAt(i + 1))) {
+      if (isLetter(text.charCodeAt(i + 1))) {
         let j = i + 2;
-        while (j < text.length && isKotlinIdentPart(text.charCodeAt(j))) j++;
+        while (j < text.length && isIdentPart(text.charCodeAt(j))) j++;
         pushSegment(i);
         templated = true;
         spans.push({ start: i, end: j });

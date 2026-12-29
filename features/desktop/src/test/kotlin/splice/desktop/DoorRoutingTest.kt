@@ -16,7 +16,6 @@ import splice.core.model.ModelEntry
 import splice.core.topology.SwitchedOff
 import splice.core.usage.QuotaFull
 import splice.core.usage.QuotaFullWindow
-import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DoorModel
 import splice.desktop.catalog.SelectorAliases
 import splice.head.GatewayTurn
@@ -193,14 +192,6 @@ internal class DoorRoutingTest {
         model = model,
         session = session,
     )
-
-    private fun lineupOf(vararg providers: Pair<DoorProvider, List<DoorModel>>): DesktopLineup =
-        DesktopLineup(
-            providers.map { it.first },
-            providers.flatMap { it.second },
-            emptyList(),
-            SelectorAliases(providers.map { it.first.key }),
-        )
 
     private fun doorModel(provider: String, id: String, full: QuotaFull? = null): DoorModel =
         DoorModel("$provider--$id", id, provider, id, full = full)

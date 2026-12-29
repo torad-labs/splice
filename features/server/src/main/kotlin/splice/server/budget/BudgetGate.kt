@@ -47,7 +47,8 @@ internal class BudgetGate(
         return listOfNotNull(own, team)
     }
 
-    private fun reading(setting: BudgetSetting): BudgetReading {
+    /** [setting] as it stands now. */
+    fun reading(setting: BudgetSetting): BudgetReading {
         val scope = SpendScope.entries.first { it.wire == setting.scope }
         return BudgetReading(setting, spend.today(scope, setting.name), spend.month(scope, setting.name))
     }
@@ -58,7 +59,8 @@ internal class BudgetGate(
         val (period, limit, spent) = if (daily != null) {
             Triple("daily", daily, reading.spentToday)
         } else {
-            Triple("monthly", setting.monthlyUsd ?: 0.0, reading.spentMonth)
+            val monthly = checkNotNull(setting.monthlyUsd) { "a budget that blocks has reached one of its limits" }
+            Triple("monthly", monthly, reading.spentMonth)
         }
         val whose = if (setting.scope == SpendScope.TEAM.wire) "team ${setting.name}" else setting.name
         val used = "${UsageTables.amount(spent)} of ${UsageTables.amount(limit)} USD"

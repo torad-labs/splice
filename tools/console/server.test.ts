@@ -220,6 +220,8 @@ test("server.html says when a revoke or an offboarding is refused, and never dra
     await expect(page.locator(".srv-stat", { hasText: "7d spend" }).locator("b")).toHaveText("—");
     await page.getByRole("button", { name: "Revoke" }).click();
     await expect(page.locator(".srv-note.is-err", { hasText: "spk_abcd1234 was not revoked: the key file is read-only" })).toBeVisible();
+    // Offboarding ends every key a person has, so the first press asks and the second does it.
+    await page.getByRole("button", { name: "Offboard" }).click();
     await page.getByRole("button", { name: "Offboard" }).click();
     await expect(page.locator(".srv-note.is-err", { hasText: "ada@team.example was not offboarded: the key file is locked" })).toBeVisible();
 

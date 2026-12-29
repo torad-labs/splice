@@ -61,6 +61,11 @@ class NativeClaudeAuthTest {
     fun `only native authorization URLs survive huge unrelated child output and multiple URLs`() = runBlocking {
         val good = "https://claude.ai/oauth/authorize?fixture=allowed"
         val text = "x".repeat(40_000) + " https://evil.invalid/oauth/authorize?private=discarded " + good
+        assertEquals(listOf(good), announcedBy(text))
+    }
+
+    /** The links announced from a sign-in child that printed [text] and finished. */
+    private suspend fun announcedBy(text: String): List<String> {
         val process = NativeLoginTestProcess(text)
         process.finish(0)
         val announced = CopyOnWriteArrayList<String>()
@@ -73,7 +78,7 @@ class NativeClaudeAuthTest {
         (auth.begin(home.resolve("pending")) as NativeSignIn.Running).run.use { child ->
             assertTrue(child.await { announced += it.url })
         }
-        assertEquals(listOf(good), announced.toList())
+        return announced.toList()
     }
 
     /** Claude Code 2.1.289 announces its sign-in at claude.com under /cai (a scratch `claude auth login --claudeai`
@@ -86,19 +91,7 @@ class NativeClaudeAuthTest {
             val text = "Opening browser to sign in…\nIf the browser didn't open, visit: $good\n" +
                 "https://evil.claude.com.invalid/cai/oauth/authorize?x=1 https://claude.com/cai/oauth/other?x=1\n" +
                 "Paste code here if prompted > "
-            val process = NativeLoginTestProcess(text)
-            process.finish(0)
-            val announced = CopyOnWriteArrayList<String>()
-            val auth = NativeClaudeAuth(
-                WrapStateRead { ClaudeToRun.Wrapped("unused-fixture") },
-                emptyMap(),
-                ProcessDispatchers().io(),
-                NativeAuthStart { process },
-            )
-            (auth.begin(home.resolve("pending")) as NativeSignIn.Running).run.use { child ->
-                assertTrue(child.await { announced += it.url })
-            }
-            assertEquals(listOf(good), announced.toList())
+            assertEquals(listOf(good), announcedBy(text))
         }
 
     /** Nov 17, 2026: a Claude sign-in asked for a code only sometimes. Claude Code opens a link that returns to its own

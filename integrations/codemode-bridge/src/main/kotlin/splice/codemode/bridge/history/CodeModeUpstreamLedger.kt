@@ -8,6 +8,7 @@ import splice.codemode.bridge.history.durable.CodeModeHistoryDeltas
 import splice.codemode.bridge.history.durable.CodeModeHistoryPrepared
 import splice.codemode.bridge.history.durable.CodeModeHistoryState
 import splice.codemode.bridge.history.durable.CodeModeHistoryStorage
+import splice.codemode.bridge.history.durable.CodeModeHistoryWritten
 import splice.codemode.bridge.history.notification.CodeModeNotificationInputs
 
 /** Exact model input and the client prefix it acknowledged. Echoes are delivery receipts, never model authority. */
@@ -130,18 +131,19 @@ internal class CodeModeUpstreamLedger(
     }
 
     private fun state(key: String): CodeModeHistoryState? = synchronized(this) { entries[key] }
-        ?: storage?.read(key)?.also(::cache)
+        ?: storage?.read(key)?.also { cache(it, storage.durableEnabled) }
 
     /** The storage keeps [prepared] and may hand back the conversation's newest posts once its journal was rewritten;
      *  the post [prepared] made or changed stays among them. */
     private fun publish(state: CodeModeHistoryState, prepared: CodeModeHistoryPrepared, inheritedBytes: Long) {
         val next = state.copy(memoryBytes = inheritedBytes + CodeModeHistoryDeltas.weight(prepared.delta))
-        cache(storage?.write(prepared, next) ?: next, prepared.entry.id)
+        val written = storage?.write(prepared, next) ?: CodeModeHistoryWritten(next, durable = false)
+        cache(written.state, written.durable, prepared.entry.id)
     }
 
+    /** [durable] is what the write of the post [written] did, not what the setting says since. */
     @Synchronized
-    private fun cache(state: CodeModeHistoryState, written: Long? = null) {
-        val durable = storage != null && storage.durableEnabled
+    private fun cache(state: CodeModeHistoryState, durable: Boolean, written: Long? = null) {
         entries[state.key] = if (durable || written == null) state else bounded(state, written)
         val journalBehind = storage != null && !durable
         if (journalBehind && written != null) memoryOnly.add(state.key)

@@ -89,7 +89,6 @@ public class TailnetStandIns(
     private val rate = PeerSendRate(clock)
     private val peerName = Regex(PEER_NAME_PATTERN)
     private val sessions = SessionNames()
-    private val callerId = Regex(CALLER_ID_PATTERN)
     private val random = SecureRandom()
     private val losses = TailnetLosses(parts.log, tailnet, waiter)
 
@@ -301,7 +300,8 @@ public class TailnetStandIns(
             origin.id?.let { put("fromSession", it) }
             put("to", peer.target)
             put("text", frame.text)
-            frame.msgId?.takeIf(callerId::matches)?.let { put("id", it) }
+            // a msg_id the send routes would refuse as a caller's id is not passed on as one
+            frame.msgId?.takeIf(callerIdShape::matches)?.let { put("id", it) }
         }
         return when (val reply = tailnet.send(peer.machine, body)) {
             is TailnetPeerReply.Answered -> PeerReplies.string(reply.body, "error")
@@ -369,13 +369,8 @@ private const val SESSION_ONLY = "session-only"
 // Code sessions, then named peers' helpers, then anything else.
 private val TRANSPORT_ORDER = listOf("native", "native-pipe", "helper", "codex")
 
-// why: as peer-host's anchors: SIGHUP ignored, which exec keeps, then `cat` until the daemon's pipe closes.
-
 // why: the size of a helper's peerToken; the key file holds it 0600 and only this user's processes read it.
 private const val TOKEN_BYTES = 32
-
-// why: a caller's id as the send routes take one; a msg_id of another shape is not passed on as one.
-private const val CALLER_ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
 
 // why: the rate key of a sender the registry names nothing for.
 private const val UNNAMED_SENDER = "unnamed"

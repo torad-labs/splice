@@ -46,6 +46,9 @@ class MoveScreenQuestionTest {
 
     private val rig by lazy { TeamRig(tmp) }
     private val terminal = FakeTerminal()
+
+    /** One terminal for both presses, as the daemon has: the menu is drawn once, not again for each press. */
+    private val drawing = MenuAfterFirstLook(terminal)
     private val panes = FakePanes()
 
     private val handover = object : SessionHandover {
@@ -71,7 +74,7 @@ class MoveScreenQuestionTest {
     @Test
     fun `a question drawn after the first look gets no exit typed into it`() = testApplication {
         val moves = SessionContinue(
-            drive = SessionDrive(TerminalSource { SessionDriver(MenuAfterFirstLook(terminal), panes) }),
+            drive = SessionDrive(TerminalSource { SessionDriver(drawing, panes) }),
             commands = StartCommands { head -> StartCommand.Ready(listOf("claude-$head")) },
             handover = handover,
             registry = rig.registry,

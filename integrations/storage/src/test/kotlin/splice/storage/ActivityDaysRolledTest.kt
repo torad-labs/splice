@@ -29,6 +29,15 @@ class ActivityDaysRolledTest {
         Files.writeString(dir.resolve("kimi-2026-09-18.jsonl"), "{\"n\":3}\n")
 
         assertEquals(listOf("{\"n\":1}", "{\"n\":2}", "{\"n\":3}"), days.lines().toList())
+
+        // A cut that emptied `.2` leaves a gap: what rolled after it is still the day's, and the next roll goes past it.
+        Files.move(dir.resolve("kimi-2026-09-18.jsonl.2"), dir.resolve("kimi-2026-09-18.jsonl.10"))
+        Files.writeString(dir.resolve("kimi-2026-09-18.jsonl.3"), "{\"n\":0}\n")
+        assertEquals((0..3).map { "{\"n\":$it}" }, days.lines().toList())
+        DayGenerations.keep.beforeReplace(dir.resolve("kimi-2026-09-18.jsonl.1"))
+        assertEquals("{\"n\":2}\n", Files.readString(dir.resolve("kimi-2026-09-18.jsonl.11")))
+        assertTrue(DayFiles(dir, "kimi").purge() is DayPurge.Listed)
+        assertEquals(emptyList<Path>(), DirectoryEntries.of(dir).filter { ".jsonl" in it.fileName.toString() })
     }
 
     @Test

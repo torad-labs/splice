@@ -7,8 +7,6 @@ package splice.control.mcp.compact
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import splice.control.mcp.GlobalMcpServers
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.McpEntryNames
@@ -24,6 +22,8 @@ import splice.core.wire.HttpStatus
 
 // why: JSON-RPC 2.0 invalid request code for malformed POST bodies.
 private const val COMPACT_RPC_INVALID = -32600
+
+private const val CALL_SHAPE = """call_tool requires {"tool":"<name>"} and, when given, "arguments" as an object"""
 
 /** Serves `/mcp/compact/{name}` for both hosted stdio servers and configured/registered HTTP MCP servers. */
 public class McpCompactHost internal constructor(
@@ -75,7 +75,7 @@ public class McpCompactHost internal constructor(
         }
         return when (codec.method(msg)) {
             "initialize" -> handleInitialize(call, body, msg)
-            "tools/list" -> handleToolsList(call, body, msg)
+            "tools/list" -> handleToolsList(call, msg)
             CALL_METHOD -> handleToolsCall(call, body, msg)
             else -> dispatchRaw(call, body, msg)
         }
@@ -105,10 +105,8 @@ public class McpCompactHost internal constructor(
             is CompactBackend.Http -> httpUpstream.initialize(backend.target, msg)
         }
 
-    private suspend fun handleToolsList(call: CompactCall, body: String, msg: JsonObject): McpReply {
-        val rawReply = dispatchRaw(call, body, msg)
-        return projections.listing(call, msg.getValue("id"), rawReply)
-    }
+    private suspend fun handleToolsList(call: CompactCall, msg: JsonObject): McpReply =
+        projections.listing(call, msg) { asked, page -> dispatchRaw(asked, codec.encode(page), page) }
 
     private suspend fun handleToolsCall(call: CompactCall, body: String, msg: JsonObject): McpReply {
         val id = msg.getValue("id")
@@ -148,7 +146,7 @@ public class McpCompactHost internal constructor(
             )
             !projected.folded && tool in projected.catalog -> dispatchRaw(call, body, msg)
             tool == COMPACT_DESCRIBE_TOOL -> answerDescribe(call, id, params, projected)
-            else -> dispatchFoldedCall(call, id, params, projected)
+            else -> dispatchFoldedCall(call, msg, params, projected)
         }
     }
 
@@ -165,31 +163,27 @@ public class McpCompactHost internal constructor(
 
     private suspend fun dispatchFoldedCall(
         call: CompactCall,
-        id: JsonElement,
+        msg: JsonObject,
         params: JsonObject,
         projected: ProjectedTools,
     ): McpReply {
+        val id = msg.getValue("id")
         val unwrapped = projector.unwrapCallTool(params)
-            ?: return bad(HttpStatus.OK, id, RPC_INVALID_PARAMS, "call_tool requires {\"tool\":\"<name>\"}")
+            ?: return bad(HttpStatus.OK, id, RPC_INVALID_PARAMS, CALL_SHAPE)
         if (unwrapped.toolName !in projected.catalog) {
             val errResult = projector.unknownToolResult(call.name, unwrapped.toolName, projected.catalog)
             return McpReply(HttpStatus.OK, codec.encode(codec.result(id, errResult)), call.sessionId)
         }
-        val forwarded = codec.request(
-            id,
-            CALL_METHOD,
-            buildJsonObject {
-                put("name", unwrapped.toolName)
-                put("arguments", unwrapped.arguments)
-            },
-        )
+        // Only the wrapper is taken off: `_meta` carries the client's progress token and the id its call is known by.
+        val named = mapOf("name" to JsonPrimitive(unwrapped.toolName), "arguments" to unwrapped.arguments)
+        val forwarded = JsonObject(msg + ("params" to JsonObject(params + named)))
         return dispatchRaw(call, codec.encode(forwarded), forwarded)
     }
 
     private suspend fun ensureProjection(call: CompactCall): ProjectedTools? {
         projections[call]?.let { return it }
         val listReq = codec.request(JsonPrimitive("compact-list"), "tools/list", JsonObject(emptyMap()))
-        val reply = handleToolsList(call, codec.encode(listReq), listReq)
+        val reply = handleToolsList(call, listReq)
         return if (reply.status == HttpStatus.OK) projections[call] else null
     }
 

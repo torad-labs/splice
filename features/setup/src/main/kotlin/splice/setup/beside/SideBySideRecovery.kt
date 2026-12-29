@@ -3,6 +3,7 @@ package splice.setup.beside
 
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.setup.SpliceSelf
 import splice.sessions.command.hook.StreamDevice
 import splice.sessions.command.hook.StreamTerminal
 import splice.setup.DaemonUp
@@ -81,8 +82,7 @@ internal object DefaultSideBySideUi {
             recovery = recovery,
             managedPolicy = SetupManagedPolicy(env, out, recovery),
             terminalFallback = TerminalClaudeFallback {
-                out.line("Run: splice launch claude")
-                0
+                ProcessRunner().interactive(SpliceSelf().command() + listOf("launch", "claude")).start().waitFor()
             },
         )
     }

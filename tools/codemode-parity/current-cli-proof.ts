@@ -11,7 +11,7 @@ import { nativeCompletion } from "./current-cli/native-events";
 import type { CliRun } from "./current-cli/types";
 import type { CurrentReference } from "./current-readiness";
 import type { ExecutedVerifier } from "./current-coverage";
-import { artifact, sha256, type Artifact, type Identity } from "./qualification";
+import { artifact, checkedArtifact as checked, sha256, type Artifact, type Identity } from "./qualification";
 import { capturedCommand } from "./current-command";
 import { resolveCurrentSource } from "./current-source";
 import { verifyLinuxSigstore } from "./current-native-proof";
@@ -22,9 +22,6 @@ export type CliControlCase = {
   source: Artifact; sourceFiles: Artifact[]; candidate: Artifact; candidateFiles: Artifact[];
 };
 const repository = resolve(import.meta.dir, "../..");
-async function checked(proof: Artifact): Promise<Buffer> {
-  const bytes = await readFile(proof.path); assert.equal(bytes.length, proof.bytes); assert.equal(sha256(bytes), proof.sha256); return bytes;
-}
 async function catalogBytes(lock: CurrentReference): Promise<Buffer> {
   const source = await resolveCurrentSource(lock, lock.sourceRepositoryDefault ?? undefined);
   const command = await capturedCommand(["git", "-C", source, "show", `${lock.sourceRevision}:codex-rs/models-manager/models.json`], import.meta.dir);

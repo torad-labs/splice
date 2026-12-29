@@ -43,16 +43,11 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
-import splice.app.control.HeadSources
-import splice.app.control.ManagedHead
-import splice.app.control.UsageWarning
-import splice.app.control.UsageWarningSource
+import splice.app.control.StandInHead
+import splice.app.control.awaitPort
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
+import splice.app.control.managedStandIn
 import splice.core.model.ModelEntry
 import splice.core.testing.TestPorts
 import splice.core.topology.AuthConfig
@@ -60,21 +55,16 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
-import splice.diagnostics.logs.HeadLogSource
 import splice.diagnostics.playground.PlaygroundProbe
 import splice.diagnostics.testing.PlaygroundFixture
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
+import splice.topology.TopologyLoader
 import splice.topology.TopologyParse
 import splice.topology.TopologyWriter
 import splice.usage.alerts.AlertStore
 import splice.usage.budgets.BudgetStore
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import java.nio.file.Files
 import java.nio.file.Path
 import io.ktor.server.routing.post as serverPost
@@ -82,6 +72,25 @@ import io.ktor.server.routing.post as serverPost
 private const val TIMEOUT_MS = 10_000L
 private const val POLL_MS = 25L
 private const val HEAD_KEY = "claude"
+private const val TRACED_HEAD = "local"
+private val TRACED_TOML = """
+    [providers.local]
+    dialect = "openai-chat"
+    base_url = "http://127.0.0.1:3105/v1"
+    auth = { kind = "api-key", env = "LOCAL_API_KEY" }
+    [[providers.local.models]]
+    id = "m"
+    label = "M"
+    context_window = 200000
+    [providers.local.overrides]
+    trace = "true"
+
+    [heads.local]
+    provider = "local"
+    port = 3102
+    discovery_prefix = "claude-local--"
+    pinned_model = "m"
+""".trimIndent() + "\n"
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ConsoleV4133RoutesTest {
@@ -101,7 +110,7 @@ class ConsoleV4133RoutesTest {
         key = mgmt.get()
         control = controlServerFor(
             port = 0,
-            heads = mapOf(HEAD_KEY to managedHead()),
+            heads = mapOf(HEAD_KEY to managedStandIn(StandInHead(HEAD_KEY))),
             config = ConfigService(paths),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
@@ -118,7 +127,7 @@ class ConsoleV4133RoutesTest {
 
     @Test
     fun `an unwired budget store answers a named 503, never an empty list`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.budgets = null
         val response = req { get("$url/api/budgets") { auth() } }
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
@@ -129,7 +138,7 @@ class ConsoleV4133RoutesTest {
     fun `a PUT with no action fills the Knob default, and GET reports what was saved`(
         @TempDir tempDir: Path,
     ) = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.budgets = BudgetStore(tempDir.resolve("budgets.json"))
         val put = req {
             put("$url/api/budgets") {
@@ -149,7 +158,7 @@ class ConsoleV4133RoutesTest {
 
     @Test
     fun `a refused budget write is a 400 naming why, and unauthorized is 401`(@TempDir tempDir: Path) = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.budgets = BudgetStore(tempDir.resolve("budgets.json"))
         val bad = req {
             put("$url/api/budgets") {
@@ -167,7 +176,7 @@ class ConsoleV4133RoutesTest {
 
     @Test
     fun `an unwired alert store answers a named 503`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.alerts = null
         val response = req { get("$url/api/alerts") { auth() } }
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
@@ -176,7 +185,7 @@ class ConsoleV4133RoutesTest {
 
     @Test
     fun `alerts round-trip, and a bad webhook_url is refused with the reason`(@TempDir tempDir: Path) = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.alerts = AlertStore(tempDir.resolve("alerts.json"))
         val put = req {
             put("$url/api/alerts") {
@@ -205,7 +214,7 @@ class ConsoleV4133RoutesTest {
     fun `test send with no saved webhook is a 409, and a real send reaches a real socket`(
         @TempDir tempDir: Path,
     ) = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val store = AlertStore(tempDir.resolve("alerts.json"))
         control.fixture.alerts = store
 
@@ -246,7 +255,7 @@ class ConsoleV4133RoutesTest {
     @Test
     fun `capture GET reports the effective trace defaults for a known head, and 400s an unknown one`() =
         runBlocking {
-            awaitPort()
+            control.awaitPort()
             val known = req { get("$url/api/heads/$HEAD_KEY/capture") { auth() } }
             assertEquals(HttpStatusCode.OK, known.status, known.bodyAsText())
             val body = json.parseToJsonElement(known.bodyAsText()).jsonObject
@@ -260,7 +269,7 @@ class ConsoleV4133RoutesTest {
 
     @Test
     fun `capture PUT is a named 503 when no topology writer is wired`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.topology = null
         val response = req {
             put("$url/api/heads/$HEAD_KEY/capture") {
@@ -285,7 +294,7 @@ class ConsoleV4133RoutesTest {
         @TempDir tmp: Path,
     ) =
         runBlocking {
-            awaitPort()
+            control.awaitPort()
             val captureFile = "[providers.p]\ndialect = \"anthropic-passthrough\"\n" +
                 "base_url = \"https://api.example.com\"\nauth = { kind = \"api-key\", env = \"P_KEY\" }\n" +
                 "overrides = { trace = \"true\" }\n\n[heads.$HEAD_KEY]\nprovider = \"p\"\nport = 9001\n"
@@ -323,11 +332,48 @@ class ConsoleV4133RoutesTest {
             assertEquals(captureFile, Files.readString(file), "an idempotent edit leaves the file byte-identical")
         }
 
+    /** The switch as the console moves it, on a splice.toml the real loader reads: what it answers, what the file holds
+     *  for the next boot, and what a later read says all change together. It runs on a server of its own, whose
+     *  configuration the shared server's tests never see. */
+    @Test
+    fun `turning capture off is written to the provider and read back as off`(@TempDir tmp: Path) = runBlocking {
+        val file = tmp.resolve("splice.toml").also { Files.writeString(it, TRACED_TOML) }
+        val paths = StatePaths(baseOverride = tmp.resolve("state"))
+        val mgmt = MgmtKey(paths)
+        val switched = controlServerFor(
+            port = 0,
+            heads = mapOf(TRACED_HEAD to managedStandIn(StandInHead(TRACED_HEAD))),
+            config = ConfigService(paths),
+            auth = ControlAuth(mgmtKey = mgmt, log = { }),
+        )
+        switched.fixture.topology = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))
+        switched.start()
+        try {
+            switched.awaitPort()
+            val capture = "http://127.0.0.1:${switched.listeningPort}/api/heads/$TRACED_HEAD/capture"
+            val put = req {
+                put(capture) {
+                    header("Authorization", "Bearer ${mgmt.get()}")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"enabled":false}""")
+                }
+            }
+            assertEquals(HttpStatusCode.OK, put.status, put.bodyAsText())
+            assertFalse(json.parseToJsonElement(put.bodyAsText()).jsonObject["enabled"]!!.jsonPrimitive.boolean)
+            val saved = TopologyLoader.parse(Files.readString(file)).providers.getValue(TRACED_HEAD)
+            assertEquals("false", saved.overrides["trace"], "the next boot reads it off")
+            val get = req { get(capture) { header("Authorization", "Bearer ${mgmt.get()}") } }
+            assertFalse(json.parseToJsonElement(get.bodyAsText()).jsonObject["enabled"]!!.jsonPrimitive.boolean)
+        } finally {
+            switched.stop()
+        }
+    }
+
     // ---- playground ----------------------------------------------------------------------------
 
     @Test
     fun `playground is a named 503 when no probe is wired`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.playground = null
         val unwired = req { post("$url/api/playground") { playgroundBody(HEAD_KEY, "hi") } }
         assertEquals(HttpStatusCode.ServiceUnavailable, unwired.status)
@@ -335,7 +381,7 @@ class ConsoleV4133RoutesTest {
 
     @Test
     fun `playground is 400 on an unknown head, and on a blank prompt before the probe ever runs`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.playground = echoProbe()
         val unknownHead = req { post("$url/api/playground") { playgroundBody("no-such-head", "hi") } }
         assertEquals(HttpStatusCode.BadRequest, unknownHead.status)
@@ -345,7 +391,7 @@ class ConsoleV4133RoutesTest {
 
     @Test
     fun `playground maps a successful probe result to 200, and a probe failure to 502`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.playground = echoProbe()
         val ok = req { post("$url/api/playground") { playgroundBody(HEAD_KEY, "hello") } }
         assertEquals(HttpStatusCode.OK, ok.status, ok.bodyAsText())
@@ -401,40 +447,5 @@ class ConsoleV4133RoutesTest {
 
     private fun HttpRequestBuilder.auth() {
         header("Authorization", "Bearer $key")
-    }
-
-    private fun managedHead(): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = HEAD_KEY
-            override val label: String = key
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = object : AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = AuthDescription(false, "test", emptyMap())
-        },
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-    )
-
-    private suspend fun awaitPort() {
-        val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (TestPorts.listening(port)) return
-            delay(POLL_MS)
-        }
-        error("the control server never bound :$port")
     }
 }

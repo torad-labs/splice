@@ -57,7 +57,7 @@ public class DoorLiveTurn(
         val words = (reply?.get("content") as? JsonArray).orEmpty()
             .mapNotNull { block -> JsonScalars.str(block as? JsonObject, "text") }
             .joinToString(" ")
-        return if (words.contains(ANSWER, ignoreCase = true)) {
+        return if (words.trim { !it.isLetterOrDigit() }.equals(ANSWER, ignoreCase = true)) {
             AddLiveResult(true, "the gateway answered a turn on $model")
         } else {
             AddLiveResult(false, "the gateway answered on $model without the requested word")

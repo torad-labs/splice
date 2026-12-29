@@ -106,6 +106,13 @@ class ServerControlRoutesTest {
             )
             assertEquals(HttpStatusCode.BadRequest, halfTls.status)
 
+            val notAName = rig.post(
+                "/api/server/configure",
+                """{"listen":"127.0.0.1:3443","commands":[true],"start":true}""",
+            )
+            assertEquals(HttpStatusCode.BadRequest, notAName.status)
+            assertTrue("each a string" in notAName.text, notAName.text)
+
             val badListen = rig.post(
                 "/api/server/configure",
                 """{"listen":"not-an-address","commands":["claude-team"],"start":true}""",
@@ -146,6 +153,13 @@ class ServerControlRoutesTest {
         assertEquals("127.0.0.1:3443", runningStatus["listen"]?.jsonPrimitive?.content)
         assertEquals(90, runningStatus["drain_seconds"]?.jsonPrimitive?.int)
         assertEquals("up", runningStatus["state"]?.jsonObject?.get("state")?.jsonPrimitive?.content)
+
+        Files.writeString(rig.configPath, "[server\n")
+        val unreadable = rig.get("/api/server/status").json()
+        assertTrue(unreadable["running"]?.jsonPrimitive?.boolean == true, "the listener still runs")
+        val why = unreadable["config_error"]?.jsonPrimitive?.content.orEmpty()
+        assertTrue("does not parse" in why, "and the file's own fault is said: $why")
+        Files.writeString(rig.configPath, saved)
 
         val stopped = rig.post("/api/server/stop", "{}")
         assertEquals(HttpStatusCode.OK, stopped.status)

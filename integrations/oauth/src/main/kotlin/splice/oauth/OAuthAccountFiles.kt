@@ -20,6 +20,7 @@ internal const val PRIMARY = "primary"
 internal const val AUTO = "auto"
 internal const val JSON_SUFFIX = ".json"
 internal const val MAX_LABEL_CHARS = 48
+private const val QUOTA_SUFFIX = "-quota.json"
 
 // The sign-in page signs in whichever account its browser holds, so this is what an add most often comes back as.
 private const val SIGN_IN_AS_ANOTHER = "To add another account, finish the sign-in page as that other account"
@@ -315,7 +316,10 @@ public class OAuthAccountFiles(private val json: Json = SpliceJson.ignoreUnknown
             // Occupied credentials and quota keep their ordinal even when discovery excludes a link.
             paths.map { it.fileName.toString() }
                 .filter { it.endsWith(JSON_SUFFIX) }
-                .forEach { labels += it.removeSuffix("-quota.json").removeSuffix(JSON_SUFFIX) }
+                .forEach { name ->
+                    // One suffix only: a label may itself end in .json.
+                    labels += name.removeSuffix(if (name.endsWith(QUOTA_SUFFIX)) QUOTA_SUFFIX else JSON_SUFFIX)
+                }
         }
         return labels
     }

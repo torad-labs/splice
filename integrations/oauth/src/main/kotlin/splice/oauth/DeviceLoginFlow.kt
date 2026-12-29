@@ -32,7 +32,7 @@ internal const val MS_PER_S = 1000L
 // does not fit in milliseconds wrapped `now + expiresInS * MS_PER_S` negative — EXPIRED before the
 // first poll — and `intervalS * MS_PER_S` negative. The deadline degrades the way DR-177's
 // CredentialExpiry does (unrepresentable → the synthetic 4h ceiling, never an instant expiry) and
-// the interval is capped in seconds before it is multiplied; both are no-ops for RFC 8628 values.
+// the interval is capped in seconds before anything is added to it or multiplied; both are no-ops for RFC 8628 values.
 private const val MAX_POLL_INTERVAL_S = 3600L
 
 /** A class, not an `object` (LAYOUT-01): every line the flow speaks goes to [output], so each caller
@@ -177,10 +177,13 @@ public class DeviceLoginFlow(
         waiter: Waiter,
         loginIo: LoginIo,
     ): Outcome {
-        var intervalS = auth.intervalS
+        var intervalS = auth.intervalS.coerceIn(0L, MAX_POLL_INTERVAL_S)
         val deadline = CredentialExpiry.expiryFromNowMs(System.currentTimeMillis(), auth.expiresInS)
-        while (System.currentTimeMillis() < deadline) {
-            waiter.wait(intervalS.coerceIn(0L, MAX_POLL_INTERVAL_S) * MS_PER_S)
+        while (true) {
+            val leftMs = deadline - System.currentTimeMillis()
+            waiter.wait(minOf(intervalS * MS_PER_S, leftMs.coerceAtLeast(0L)))
+            // Asked after the wait: a code that ran out while the poller slept is never sent.
+            if (System.currentTimeMillis() >= deadline) return Outcome.EXPIRED
             // The body is read inside the guard too: a connection cut mid-body is as transient as one cut before it.
             val resp = Cancellables.runCatchingBestEffort {
                 postToken(client, spec, auth.deviceCode, loginIo).let { it.status.value to it.bodyAsText() }
@@ -193,7 +196,6 @@ public class DeviceLoginFlow(
                 is PollStep.Wait -> intervalS = step.intervalS
             }
         }
-        return Outcome.EXPIRED
     }
 
     // authorization_pending keeps the interval; slow_down bumps it permanently; the rest are terminal.
@@ -224,7 +226,7 @@ public class DeviceLoginFlow(
     private fun classifyPollError(status: Int, body: String, intervalS: Long, account: OAuthLoginAccount?): PollStep =
         when (loginIo.errorCode(body)) {
             "authorization_pending" -> PollStep.Wait(intervalS)
-            "slow_down" -> PollStep.Wait(intervalS + SLOW_DOWN_INCREMENT_S)
+            "slow_down" -> slower(intervalS)
             "expired_token" -> PollStep.Stop(Outcome.EXPIRED)
             "access_denied" -> {
                 loginIo.failed(account, "login was declined.")
@@ -232,7 +234,7 @@ public class DeviceLoginFlow(
             }
             // A 429 that names no RFC 8628 code is a plain rate limit: slow down as slow_down would.
             else -> if (status == HttpStatus.TOO_MANY_REQUESTS) {
-                PollStep.Wait(intervalS + SLOW_DOWN_INCREMENT_S)
+                slower(intervalS)
             } else {
                 loginIo.failed(
                     account,
@@ -242,6 +244,9 @@ public class DeviceLoginFlow(
                 PollStep.Stop(Outcome.ABORT)
             }
         }
+
+    private fun slower(intervalS: Long): PollStep =
+        PollStep.Wait(minOf(intervalS + SLOW_DOWN_INCREMENT_S, MAX_POLL_INTERVAL_S))
 
     // One dispatch: a failed finalizer prints and leaves the just-written credential in place.
     private suspend fun runAfterPersist(spec: DeviceLoginSpec) {

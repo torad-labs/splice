@@ -37,6 +37,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
+import { freePorts } from "../../../lib/testing/ports.ts";
 import { daemonEnv } from "../daemon-env.ts";
 import { DaemonStartError, waitForDaemonHealth } from "../lib/private-daemon.ts";
 
@@ -446,13 +447,6 @@ class FakeUpstream {
     await new Promise<void>((ok) => this.server.listen(0, "127.0.0.1", ok));
     return (this.server.address() as net.AddressInfo).port;
   }
-}
-
-async function freePorts(n: number): Promise<number[]> {
-  const servers = Array.from({ length: n }, () => net.createServer());
-  const ports = await Promise.all(servers.map((s) => new Promise<number>((ok) => s.listen(0, "127.0.0.1", () => ok((s.address() as net.AddressInfo).port)))));
-  await Promise.all(servers.map((s) => new Promise((ok) => s.close(ok))));
-  return ports;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -2,7 +2,7 @@ import { test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
 import { join } from "node:path";
 import { launch } from "../../console/deck-stub.ts";
-import { freePort } from "../../console-own/splice.ts";
+import { freePort } from "../../lib/testing/ports.ts";
 import { consoleKey } from "../src/lib/console-key.ts";
 import { connectReviews, showBoard } from "../src/lib/reviews-client.ts";
 import { journey, unavailable } from "../src/matrix/journey-results.ts";

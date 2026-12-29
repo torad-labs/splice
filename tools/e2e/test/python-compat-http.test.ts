@@ -9,8 +9,9 @@ import {
   BadStatusLine, IncompleteRead, RemoteDisconnected, TimeoutError,
 } from "../src/compat/python-values.ts";
 import {
-  ephemeralPorts, Headers, httpRequest, threadingHTTPServer, type Methods,
+  Headers, httpRequest, threadingHTTPServer, type Methods,
 } from "../src/compat/python-http.ts";
+import { freePort } from "../../lib/testing/ports.ts";
 
 interface HttpGolden {
   getResponse: string;
@@ -226,8 +227,7 @@ describe("python-http golden parity", () => {
       await silent.close();
     }
 
-    const [freePort] = await ephemeralPorts(1);
-    const refused = await failure(httpRequest("127.0.0.1", freePort as number, "GET", "/", null, [], 5));
+    const refused = await failure(httpRequest("127.0.0.1", await freePort(), "GET", "/", null, [], 5));
     expect(refused.name).toBe("ConnectionRefusedError");
     expect(refused.message).toBe("[Errno 111] Connection refused");
   });
@@ -277,17 +277,26 @@ describe("python-http golden parity", () => {
     }
   });
 
-  test("Headers are case-insensitive on get, preserve wire order on items, ephemeral ports differ", async () => {
-    const headers = new Headers([["X-A", "1"], ["x-a", "2"], ["B", "3"]]);
+  test("Headers are case-insensitive on get, preserve wire order on items", async () => {
+    let headers = new Headers([]);
+    const received: Methods = {
+      GET: (h) => {
+        headers = new Headers(h.headers.items());
+        h.sendResponse(200);
+        h.endHeaders();
+      },
+    };
+    const server = await threadingHTTPServer("127.0.0.1", 0, received, "HTTP/1.0");
+    try {
+      await rawExchange(server.serverPort, "GET / HTTP/1.0\r\nX-A: 1\r\nx-a: 2\r\nB: 3\r\n\r\n");
+    } finally {
+      await server.serverClose();
+    }
     expect(headers.get("x-a")).toBe("1");
     expect(headers.get("X-A")).toBe("1");
     expect(headers.get("missing", "d")).toBe("d");
     expect(headers.get("missing")).toBeNull();
     expect(headers.items()).toEqual([["X-A", "1"], ["x-a", "2"], ["B", "3"]]);
-    const ports = await ephemeralPorts(3);
-    expect(ports.length).toBe(3);
-    expect(new Set(ports).size).toBe(3);
-    for (const port of ports) expect(port).toBeGreaterThan(0);
   });
 });
 

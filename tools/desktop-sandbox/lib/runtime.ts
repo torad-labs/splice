@@ -13,10 +13,10 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { waitForDaemonHealth } from "../../e2e/src/lib/private-daemon.ts";
+import { freePort } from "../../lib/testing/ports.ts";
 import { assertSafeSandboxRoot } from "./paths.ts";
 
 export const DESKTOP_BIN = "/usr/lib/claude-desktop/claude-desktop";
@@ -48,20 +48,6 @@ export function readState(root: string): SandboxState {
 
 export function writeState(state: SandboxState): void {
   writeFileSync(stateFile(state.root), JSON.stringify(state, null, 2) + "\n", "utf8");
-}
-
-/** Find an unused TCP loopback port. */
-export function freePort(): Promise<number> {
-  return new Promise((res, rej) => {
-    const srv = createServer();
-    srv.unref();
-    srv.on("error", rej);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      const port = typeof addr === "object" && addr ? addr.port : 0;
-      srv.close(() => res(port));
-    });
-  });
 }
 
 /** The jar :app:shadowJar writes (`archiveFileName` in app/build.gradle.kts). */

@@ -5,7 +5,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isErrno } from "../../gate/src/lib/handled-error.ts";
-import { desktopOn, freePort, startDaemon, type SandboxState } from "../lib/runtime.ts";
+import { freePort } from "../../lib/testing/ports.ts";
+import { desktopOn, startDaemon, type SandboxState } from "../lib/runtime.ts";
 
 // A stand-in `java` that binds the configured control port and answers /health as some other process.
 const STRANGER = String.raw`

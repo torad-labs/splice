@@ -18,8 +18,9 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { connect, createServer } from "node:net";
+import { connect } from "node:net";
 import { join, resolve } from "node:path";
+import { freePort } from "../lib/testing/ports";
 
 const BUILT = resolve(import.meta.dir, "../../integrations/mcp-hub/build/bin/linuxX64");
 const FRONT = join(BUILT, "frontReleaseExecutable/splice-mcp-front.kexe");
@@ -93,15 +94,6 @@ function lines(child: ChildProcess, each: (line: string) => void): void {
     partial = parts.pop() ?? "";
     parts.forEach(each);
   });
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
-  const address = probe.address();
-  await new Promise<void>((done) => probe.close(() => done()));
-  if (address === null || typeof address === "string") throw new Error("no loopback port was free");
-  return address.port;
 }
 
 test(

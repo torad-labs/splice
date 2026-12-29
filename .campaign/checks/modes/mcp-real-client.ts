@@ -24,8 +24,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
 import { makeHome } from "../../../tools/console-own/home.ts";
-import { Daemon, freePort, providers, standIn, toml } from "../../../tools/console-own/splice.ts";
+import { Daemon, providers, standIn, toml } from "../../../tools/console-own/splice.ts";
 import { launch } from "../../../tools/console-own/traffic.ts";
+import { freePort } from "../../../tools/lib/testing/ports.ts";
 import { layout } from "../../../tools/gate/src/lib/repo.ts";
 
 const ROOT = layout().repoRoot;

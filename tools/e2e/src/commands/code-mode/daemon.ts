@@ -1,7 +1,8 @@
 import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dumps, obj } from "../../compat/python-json.ts";
-import { ephemeralPorts, type PyServer } from "../../compat/python-http.ts";
+import { freePorts } from "../../../../lib/testing/ports.ts";
+import { type PyServer } from "../../compat/python-http.ts";
 import {
   get, isOSError, isValueError, osError, popen, pyEq, SubprocessError, TimeoutExpired, truthy, ValueError,
   type Proc,
@@ -12,7 +13,7 @@ import { bootFailure, DAEMON_READY_SECONDS, readBootLog } from "../../daemon-sta
 import { int } from "./protocol.ts";
 import { requestJson } from "./probe.ts";
 
-export const availablePorts = (): Promise<number[]> => ephemeralPorts(3);
+export const availablePorts = (): Promise<number[]> => freePorts(3);
 
 /** datetime.now(timezone.utc).isoformat(): microseconds (omitted when zero) and a +00:00 offset. */
 function isoNowUtc(): string {
@@ -169,7 +170,7 @@ export async function compareConfigure(root: string, authFile: string, proxyPort
     throw osError(e, authFile);
   }
   writeFileSync(auth, source);
-  const [control, baseline, codeMode] = (await ephemeralPorts(3)) as [number, number, number];
+  const [control, baseline, codeMode] = (await freePorts(3)) as [number, number, number];
   const lines = ["[daemon]", `control_port = ${control}`, 'effort = "high"'];
   for (const [variant, port, enabled] of [["baseline", baseline, promptGuidance ? "true" : "false"], ["code_mode", codeMode, "true"]] as const) {
     lines.push(

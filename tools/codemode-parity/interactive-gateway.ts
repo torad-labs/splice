@@ -14,6 +14,7 @@ import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatc
 import { assertNativeSequential } from "./interactive-sequential";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 import { waitForDaemonHealth } from "../e2e/src/lib/private-daemon.ts";
+import { freePort } from "../lib/testing/ports.ts";
 
 // why: Claude Code 2.1.355 where its installer keeps it, in the home of whoever runs the qualification. The installer keeps
 // only its last few versions, so a later qualification has to move this to one that is installed.
@@ -93,10 +94,6 @@ async function sha(path: string): Promise<string> {
   const h = createHash("sha256");
   for await (const chunk of createReadStream(path)) h.update(chunk);
   return h.digest("hex");
-}
-async function freePort(): Promise<number> {
-  const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("reserved") });
-  const port = s.port!; await s.stop(true); return port;
 }
 function parseEvents(line: string): Obj | undefined {
   const s = line.startsWith("data:") ? line.slice(5).trim() : line;

@@ -203,6 +203,7 @@ class BootCanaryTest {
         assertFalse(Files.exists(scratchRoot!!), "the scratch directory outlived the check")
         assertEquals(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE), perms)
         assertTrue(scratchPort != liveControl && scratchPort != liveHead, "scratch picked a live listener port")
+        assertTrue(scratchPort < 32_768, "the kernel can give $scratchPort to another program first")
         val text = Files.readString(captured)
         for (secret in listOf(PROBE_HEADER_VALUE, PROBE_PROMPT_VALUE)) {
             assertFalse(text.contains(secret), "$secret crossed into the scratch config")

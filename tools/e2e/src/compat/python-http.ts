@@ -624,17 +624,3 @@ export function httpsConnection(host: string, timeoutS: number): UpstreamConnect
   };
 }
 
-
-/** Bind `n` loopback sockets on port 0 at once, read their ports, close them all: the free-port
- *  idiom of `socket.socket().bind(("127.0.0.1", 0))`, with all n held open together so the ports
- *  are distinct. */
-export async function ephemeralPorts(n: number): Promise<number[]> {
-  const servers = await Promise.all(Array.from({ length: n }, () => new Promise<Server>((res, rej) => {
-    const s = netCreateServer();
-    s.once("error", (e) => rej(osError(e)));
-    s.listen(0, "127.0.0.1", () => res(s));
-  })));
-  const ports = servers.map((s) => (s.address() as { port: number }).port);
-  await Promise.all(servers.map((s) => new Promise<void>((res) => s.close(() => res()))));
-  return ports;
-}

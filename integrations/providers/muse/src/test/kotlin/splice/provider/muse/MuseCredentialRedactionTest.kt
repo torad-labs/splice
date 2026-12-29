@@ -20,12 +20,11 @@ class MuseCredentialRedactionTest {
     fun `the stored snapshot never prints its secrets or retained body`() {
         val rendered = MuseCredentialSnapshot(
             accessToken = SECRET,
-            apiKey = KEY_SECRET,
+            apiKey = SECRET,
             fields = fields,
             identity = null,
         ).toString()
         assertFalse(rendered.contains(SECRET), rendered)
-        assertFalse(rendered.contains(KEY_SECRET), rendered)
     }
 
     @Test
@@ -51,6 +50,5 @@ class MuseCredentialRedactionTest {
 
     private companion object {
         const val SECRET = "sk-live-REDACTION-CANARY-8f3a91c6"
-        const val KEY_SECRET = "muse-key-REDACTION-CANARY-27d0b5e4"
     }
 }

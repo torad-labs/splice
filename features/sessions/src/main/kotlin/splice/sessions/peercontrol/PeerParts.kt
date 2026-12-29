@@ -123,13 +123,15 @@ public data class PeerParts(
         val box = outbox ?: return null
         val supervisor = helpers ?: return null
         return DesktopPeerReceipt { status, detail ->
-            val to = if (rebound(peer, id, sender)) receiptHelper(supervisor, sender)?.address else address
-            val outcome = if (to?.startsWith(ADDRESS_SCHEME) == true) {
-                val source = receiptHelper(supervisor, peer)
-                val sent = source != null && box.receipt(to, id, status, detail, source)
-                if (sent) ReceiptOutcome.SENT else ReceiptOutcome.FAILED
-            } else {
-                ReceiptOutcome.NO_RECIPIENT
+            val to = returnAddress(supervisor, peer, id, sender, address)
+            val outcome = when {
+                to == null -> ReceiptOutcome.FAILED
+                !to.startsWith(ADDRESS_SCHEME) -> ReceiptOutcome.NO_RECIPIENT
+                else -> {
+                    val source = receiptHelper(supervisor, peer)
+                    val sent = source != null && box.receipt(to, id, status, detail, source)
+                    if (sent) ReceiptOutcome.SENT else ReceiptOutcome.FAILED
+                }
             }
             if (outcome != ReceiptOutcome.SENT) {
                 log("[desktop-peer] could not return a receipt for ${LogSafe.str(id)}\n")
@@ -138,11 +140,19 @@ public data class PeerParts(
         }
     }
 
-    /** A frame alone cannot redirect receipts. A native sender may have an unlisted return helper; its receipt goes there
-     *  only if the sender's own outbox links [id] to this Project. */
-    private fun rebound(peer: String, id: String, sender: String): Boolean {
+    /** Where [sender] takes the receipt for [id]. A frame alone cannot redirect receipts. A native sender may have an
+     *  unlisted return helper; its receipt goes there only if the sender's own outbox links [id] to this Project. Null
+     *  when that helper is gone: the sender has an inbox, which can't be reached now. */
+    private suspend fun returnAddress(
+        supervisor: PeerHelpers,
+        peer: String,
+        id: String,
+        sender: String,
+        address: String,
+    ): String? {
         val local = store.get(sender) != null && store.inboxRouting.runsHelper(sender)
-        return local && mail?.prior(sender, id)?.name == peer
+        val rebound = local && mail?.prior(sender, id)?.name == peer
+        return if (rebound) receiptHelper(supervisor, sender)?.address else address
     }
 
     private suspend fun receiptHelper(supervisor: PeerHelpers, name: String): PeerSender? {

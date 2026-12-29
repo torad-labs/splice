@@ -81,7 +81,8 @@ public object UsageWarnPolicy {
     private fun planTierWarn(plan: PlanWindows?, pctThreshold: Int): UsageWarn? {
         val (source, window) = plan?.let(::fullestLiveWindow) ?: return null
         val usedPct = window.usedPct.coerceIn(0, FULL_PCT.toInt())
-        val reset = window.resetsAt?.let { Instant.ofEpochSecond(it).toString() }
+        // A quota file can hold any number; one past the last instant java.time has names no reset.
+        val reset = window.resetsAt?.takeIf { it <= Instant.MAX.epochSecond }?.let(Instant::ofEpochSecond)?.toString()
         return UsageWarn(level(usedPct >= CRITICAL_PCT, usedPct, pctThreshold), usedPct, source, reset)
     }
 

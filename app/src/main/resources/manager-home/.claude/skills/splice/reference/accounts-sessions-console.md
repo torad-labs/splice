@@ -385,7 +385,7 @@ A session already on another active team is refused.
 2. Splice mints a NEW session id, binds the slot to it before the terminal opens, pins the slot's account, and opens a tmux pane in the team's
    repo (the home folder when the team has none, or its folder is gone) running `<command> --session-id <id> --name <slot>`, plus
    `--model <model>` when the slot names one. `<command>` is run by the path of its link in `~/.local/bin`; a command not linked there is
-   refused ("The <command> command is not linked; run splice install <head>."). The first request already finds the role.
+   refused ("The <command> command is not linked; run splice install."). The first request already finds the role.
 3. It waits up to 45 s for Claude Code to register that id. Outcomes: up; asked something first such as the folder-trust question (202; the card
    shows it, splice answers only when the person clicks); "Not started" (504, "Waited N s"); "Terminal closed" (409); "Not answering". A failed
    start puts the binding back and closes the terminal.

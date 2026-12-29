@@ -11,10 +11,8 @@ import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import splice.release.IsolatePlatforms
 import splice.release.PlatformJar
+import splice.release.ReleaseFolder
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
@@ -775,9 +773,6 @@ tasks.register("stageRelease") {
             }
             names.associateWith(files::getValue)
         }
-        val dist = distDir.get()
-        dist.deleteRecursively()
-        dist.mkdirs()
         val archive = peerMod.get().asFile
         ZipFile(archive).use { zip ->
             check(zip.getEntry("desktoppeers/DesktopPeers.class") != null)
@@ -799,30 +794,14 @@ tasks.register("stageRelease") {
             "bom.cdx.json" to bom.get().asFile,
             "dependency-licenses.json" to licenses.get().asFile,
         ) + companions
-        // `install -m 0755` for the four the operator executes, `install -m 0644` for the rest —
-        // set outright rather than inherited from the source or from this process's umask.
+        // The four the operator executes.
         val executable = setOf("splice-launch", "install.sh", "splice-mcp-holder", "splice-mcp-front")
         val stagedAssets = releaseAssets + companions.keys
         check(sources.keys.toList() == stagedAssets) {
             "release stage: the staged sources do not spell the asset list — ${sources.keys} vs $stagedAssets"
         }
-        val sums = stagedAssets.joinToString("") { asset ->
-            val staged = dist.resolve(asset)
-            Files.copy(sources.getValue(asset).toPath(), staged.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            Files.setPosixFilePermissions(
-                staged.toPath(),
-                PosixFilePermissions.fromString(if (asset in executable) "rwxr-xr-x" else "rw-r--r--"),
-            )
-            // read in pieces: the release jars do not belong in the build's heap whole
-            val sha = MessageDigest.getInstance("SHA-256")
-            staged.inputStream().use { input ->
-                val piece = ByteArray(1 shl 20)
-                generateSequence { input.read(piece).takeIf { it >= 0 } }.forEach { sha.update(piece, 0, it) }
-            }
-            val digest = sha.digest().joinToString("") { byte -> "%02x".format(byte) }
-            "$digest  $asset\n"
-        }
-        dist.resolve("sha256sums.txt").writeText(sums)
+        val dist = distDir.get()
+        ReleaseFolder(dist).stage(sources, executable)
         // QUIET, not LIFECYCLE: the rehearsal and the release workflow both run gradle with `-q`,
         // and stage.sh's closing line printed there too.
         logger.quiet("release stage: $dist")

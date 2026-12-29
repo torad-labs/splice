@@ -241,16 +241,18 @@ internal class ReasoningCache(
 
     /** V4-334: [conversationKey] compacted, so its reasoning is done — the client carries on under a
      *  new opening, and codex-rs drops its reasoning items at the same point. Dropped whole, file
-     *  included. The null-key class has no conversation to end. */
+     *  included. The file goes even when this cache holds nothing of the conversation: a retiring daemon may have
+     *  written it since. The null-key class has no conversation to end. */
     fun dropConversation(conversationKey: String?) {
         if (conversationKey == null) return
         restored.value
         synchronized(lock) {
-            val convo = convos[conversationKey] ?: return@synchronized
-            log(
-                "[reasoning-cache] conversation ${conversationKey.take(KEY_LOG_CHARS)}… compacted: " +
-                    "dropped whole (${convo.rounds.size} rounds)",
-            )
+            convos[conversationKey]?.let { convo ->
+                log(
+                    "[reasoning-cache] conversation ${conversationKey.take(KEY_LOG_CHARS)}… compacted: " +
+                        "dropped whole (${convo.rounds.size} rounds)",
+                )
+            }
             holdLocked(conversationKey, null)
             writes.drop(conversationKey)
         }

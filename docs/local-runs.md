@@ -35,12 +35,16 @@ the build and transfer succeed. CI and checkouts that name no runner build in pl
 here in its place. With a runner named,
 tasks that need a local path or make an artifact the slot cannot return require an explicit `SPLICE_GRADLE_HERE=1`.
 
-`bun tools/gate rules` goes through the same runner whoever starts it, with the same output and exit code. `bun tools/gate run`
+`bun tools/gate rules` and `bun tools/gate tests` judge only the files the checkout changed against `origin/main`, committed
+or not, and do that here. When a changed file can turn an unchanged one red (a rule, `sgconfig.yml`, the gate itself, the
+pinned packages), they read the whole tree on the runner on their own, and `--all` asks for that. The whole tree is also
+what the pull request's checks read. `SPLICE_GRADLE_HERE=1` in front reads it here.
+`bun tools/gate run`
 sends its Gradle phase, its release rehearsal and, with `--since`, the direct legs that do not read the history. The two that read it, `prTitle`
 and `attribution`, run here, because a runner's copy of the tree has none. A runner that
 is missing or ends without a result is named, with the command that runs it here.
 
-Checks of seconds stay on this machine: `typecheck`, `tests`, `dead-ends`, `no-python` and the linters a push runs over its
+Checks of seconds stay on this machine: `typecheck`, `dead-ends`, `no-python` and the linters a push runs over its
 changed Kotlin. `git config splice.checksGroup <command>` names a command prefix that keeps them inside a limit you set, such as
 a group of processes that shares a few cores. The gate puts them there itself. `SPLICE_GRADLE_HERE=1` in front of any gate
 command runs all of it here, in that group.

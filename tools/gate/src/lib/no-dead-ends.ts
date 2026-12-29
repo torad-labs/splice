@@ -300,7 +300,8 @@ export function goneHandBacks(hits: readonly DeadEndHit[], allowed: ReadonlyMap<
   return [...allowed].filter(([file, most]) => (files.get(file)?.length ?? 0) < most).map(([file]) => file);
 }
 
-function collectScannedFiles(repoRoot: string): string[] {
+function collectScannedFiles(repoRoot: string, changed?: ReadonlySet<string>): string[] {
+  if (changed !== undefined) return [...changed].filter((file) => SCANNED_EXT.test(file) && existsSync(join(repoRoot, file)));
   const out: string[] = [];
   const visit = (dir: string): void => {
     let entries: string[];
@@ -332,10 +333,10 @@ function collectScannedFiles(repoRoot: string): string[] {
   return out;
 }
 
-/** Whole-tree `bun tools/gate rules` check across all Kotlin and TypeScript/JavaScript sources and tests. */
-export function noDeadEndsProblems(repoRoot: string): string[] {
+/** `bun tools/gate rules` over all Kotlin and TypeScript/JavaScript sources and tests, or those of [changed]. */
+export function noDeadEndsProblems(repoRoot: string, changed?: ReadonlySet<string>): string[] {
   const problems: string[] = [];
-  for (const rel of collectScannedFiles(repoRoot)) {
+  for (const rel of collectScannedFiles(repoRoot, changed)) {
     if (SELF_FILES.has(rel)) continue;
     const content = readFileSync(join(repoRoot, rel), "utf8");
     for (const hit of scanNoDeadEndsInFile(rel, content)) {

@@ -7,6 +7,7 @@ import io.ktor.client.HttpClient
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -14,7 +15,19 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.util.JsonScalars
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
+import splice.share.client.TailnetPeerReply
 import java.nio.file.Path
+
+/** build-box as it runs now: the daemon [runs], or none that can be reached. It takes messages, but when it no longer
+ *  [answers], the machine that sent one hears nothing back. */
+private class BuildBox(var runs: PeerSelfRig?, var answers: Boolean = true) : TailnetPeerSends by RigMachine() {
+    override suspend fun send(machine: String, body: JsonObject): TailnetPeerReply {
+        val daemon = runs ?: return TailnetPeerReply.Unavailable(503, "build-box can't be reached", sent = false)
+        val answer = daemon.fromElsewhere.send("laptop", body)
+        if (!answers) return TailnetPeerReply.Unavailable(503, "build-box gave no answer", sent = true)
+        return TailnetPeerReply.Answered(answer.status, answer.body)
+    }
+}
 
 class RemoteSendPinTest {
     private val cut = SendOutcome.Failed("the socket closed part way")
@@ -23,6 +36,17 @@ class RemoteSendPinTest {
     private suspend fun laptop(dir: Path, session: SessionRecord, inboxes: RigInboxes): PeerSelfRig {
         val there = PeerSelfRig(dir.resolve("build-box"), RigOutside(listOf(session), inboxes))
         val here = PeerSelfRig(dir.resolve("laptop"), RigOutside(machine = RigMachine(there = there)))
+        here.peer("gary")
+        return here
+    }
+
+    /** A daemon started on build-box: it finds the files of the one before it, and nothing that one held in memory. */
+    private fun started(dir: Path, inboxes: RigInboxes, vararg sessions: SessionRecord): PeerSelfRig =
+        PeerSelfRig(dir.resolve("build-box"), RigOutside(sessions.toList(), inboxes))
+
+    /** This machine, with the peer `gary`, sending to [box]. */
+    private suspend fun laptop(dir: Path, box: BuildBox): PeerSelfRig {
+        val here = PeerSelfRig(dir.resolve("laptop"), RigOutside(machine = box))
         here.peer("gary")
         return here
     }
@@ -83,5 +107,81 @@ class RemoteSendPinTest {
         assertEquals(HttpStatusCode.Accepted, again.status, "${again.body}")
         assertEquals("true", JsonScalars.str(repeat.body, "repeat"), "${repeat.body}")
         assertEquals(2, inboxes.shown.size, "the peer's own inbox keeps one copy of the id")
+    }
+    @Test
+    fun `an id that may have reached a Claude Code session there is not shown again after that daemon restarts`(
+        @TempDir dir: Path,
+    ) = testApplication {
+        val inboxes = RigInboxes(cut)
+        val session = RigSessions.live("walk-b")
+        val box = BuildBox(started(dir, inboxes, session))
+        val rig = laptop(dir, box)
+        application { routing { rig.mount(this) } }
+
+        val first = rig.say(client, "once", """"id":"tell-7"""")
+        box.runs = started(dir, inboxes, session)
+        val second = rig.say(client, "once", """"id":"tell-7"""")
+        box.runs = started(dir, inboxes, session)
+        val third = rig.say(client, "once", """"id":"tell-7"""")
+
+        assertEquals(HttpStatusCode.BadGateway, first.status, "${first.body}")
+        for (again in listOf(second, third)) {
+            assertEquals(HttpStatusCode.Conflict, again.status, "${again.body}")
+            assertTrue(again.error.orEmpty().contains("send under a new id"), "${again.body}")
+        }
+        assertEquals(listOf("walk-b: once"), inboxes.shown.toList())
+    }
+
+    @Test
+    fun `an id whose answer was lost is not shown again after that daemon restarts`(@TempDir dir: Path) =
+        testApplication {
+            val inboxes = RigInboxes()
+            val session = RigSessions.live("walk-b")
+            val box = BuildBox(started(dir, inboxes, session), answers = false)
+            val rig = laptop(dir, box)
+            application { routing { rig.mount(this) } }
+
+            rig.say(client, "once", """"id":"tell-7"""")
+            box.runs = started(dir, inboxes, session)
+            box.answers = true
+            val again = rig.say(client, "once", """"id":"tell-7"""")
+
+            assertEquals(HttpStatusCode.Conflict, again.status, "${again.body}")
+            assertEquals(listOf("walk-b: once"), inboxes.shown.toList())
+        }
+
+    @Test
+    fun `an id that may have reached a Splice peer there goes again after that daemon restarts`(@TempDir dir: Path) =
+        testApplication {
+            val inboxes = RigInboxes(cut)
+            val session = RigSessions.live("walk-b", kind = "splice-peer")
+            val box = BuildBox(started(dir, inboxes, session))
+            val rig = laptop(dir, box)
+            application { routing { rig.mount(this) } }
+
+            rig.say(client, "once", """"id":"tell-7"""")
+            box.runs = started(dir, inboxes, session)
+            val again = rig.say(client, "once", """"id":"tell-7"""")
+
+            assertEquals(HttpStatusCode.Accepted, again.status, "${again.body}")
+        }
+
+    @Test
+    fun `an id that reached no session there goes again under the same id`(@TempDir dir: Path) = testApplication {
+        val inboxes = RigInboxes()
+        val box = BuildBox(runs = null)
+        val rig = laptop(dir, box)
+        application { routing { rig.mount(this) } }
+
+        val unreachable = rig.say(client, "once", """"id":"tell-7"""")
+        box.runs = started(dir, inboxes)
+        val nobody = rig.say(client, "once", """"id":"tell-7"""")
+        box.runs = started(dir, inboxes, RigSessions.live("walk-b"))
+        val there = rig.say(client, "once", """"id":"tell-7"""")
+
+        assertEquals(HttpStatusCode.ServiceUnavailable, unreachable.status, "${unreachable.body}")
+        assertEquals(HttpStatusCode.NotFound, nobody.status, "${nobody.body}")
+        assertEquals(HttpStatusCode.Accepted, there.status, "${there.body}")
+        assertEquals(listOf("walk-b: once"), inboxes.shown.toList())
     }
 }

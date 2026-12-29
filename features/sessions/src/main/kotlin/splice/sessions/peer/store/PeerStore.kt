@@ -25,6 +25,11 @@ internal const val WEBHOOK_SECRET = "webhook.secret"
 private const val WEBHOOK_BEARER = "webhook.bearer"
 internal const val FIRST_KEY_ID = "k1"
 
+/** What must not meet a registration: it runs while no peer has the name and none can take it. */
+internal fun interface UnregisteredWork {
+    operator fun invoke()
+}
+
 /**
  * The peers a user registered, under `<settings dir>/peers/<name>/` (spec 2 and 2.1): peer.json, the one copy of each
  * peer key, the webhook secret and bearer, the map from a key's sha256 to its peer that the PEER door admits by, the
@@ -267,6 +272,13 @@ public class PeerStore(
         folder.clearWebhook(name)
         snapshot = snap.withPeer(next, folder.config(next), codexPeers.binding(next), snap.labels[name])
         true
+    }
+
+    /** Runs [work] while no peer is named [name] and none can be registered; false, with nothing run, when one is. */
+    internal suspend fun whileUnregistered(name: String, work: UnregisteredWork): Boolean = mutation.withLock {
+        val free = name !in snapshot.peers
+        if (free) work()
+        free
     }
 }
 

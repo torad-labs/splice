@@ -647,6 +647,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "createNew0600(" to 1,
         "writeAtomic0600(" to 1,
     ),
+    // A purged peer's state folder, moved aside whole before it is deleted, in the disk page's state/peers rows.
+    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerMailbox.kt" to mapOf("Files.move(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt" to mapOf("writeAtomic0600(" to 4),
     // A peer's own send limit (Oct 27, 2026), in the disk page's limit.json row.
     "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerLimits.kt" to mapOf("writeAtomic0600(" to 1),

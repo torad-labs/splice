@@ -118,18 +118,16 @@ export async function startTelemetry(m: Manifest, desk: OwnedDesk, repetition: n
       point.identity = identity; point.as_of_ms = counter(v.as_of_ms);
       if (v.schema_version !== 1 || v.process_id !== desk.pid || v.collection_mode !== m.collection.mode) throw new Error('instrumentation_status_partial');
       if (v.status !== 'ok' && v.status !== 'partial') throw new Error('instrumentation_status_partial');
+      if (expected && JSON.stringify(expected) !== JSON.stringify(point.identity)) throw new Error('instrumentation_identity_changed');
+      if (v.status === 'ok') expected ??= point.identity;
+      if (point.as_of_ms === null || point.as_of_ms < point.sampled_from_ms - 15000 || point.as_of_ms > Date.now() + 1000) throw new Error('instrumentation_status_stale');
       if (v.status === 'partial') {
-        if (expected && JSON.stringify(expected) !== JSON.stringify(point.identity)) throw new Error('instrumentation_identity_changed');
-        if (point.as_of_ms === null || point.as_of_ms < point.sampled_from_ms - 15000 || point.as_of_ms > Date.now() + 1000) throw new Error('instrumentation_status_stale');
         addIssue(point, 'instrumentation_status_partial');
         try { point.sinks = sinks(v.sinks, issue => addIssue(point, issue)); }
         catch (error) { addIssue(point, errorCode(error, 'sink_status_unavailable')); }
         for (const issue of codes(v.issues).slice(0, MAX_POINT_ISSUES - point.issues.length)) addIssue(point, issue);
         throw new Error('instrumentation_status_partial');
       }
-      if (expected && JSON.stringify(expected) !== JSON.stringify(point.identity)) throw new Error('instrumentation_identity_changed');
-      expected ??= point.identity;
-      if (point.as_of_ms === null || point.as_of_ms < point.sampled_from_ms - 15000 || point.as_of_ms > Date.now() + 1000) throw new Error('instrumentation_status_stale');
       point.sinks = sinks(v.sinks, issue => addIssue(point, issue));
       point.memory = { observation_reserved_bytes: counter(v.memory?.observation?.reserved_bytes), observation_limit_bytes: counter(v.memory?.observation?.total_limit_bytes), work_leased_bytes: counter(v.memory?.work?.leased_bytes), work_limit_bytes: counter(v.memory?.work?.limit_bytes), owner_accounted_bytes: Object.fromEntries(owners.map(n => [n, counter(v.memory?.owners?.[n]?.accounted_bytes)])) };
       if (Object.entries(point.memory).some(([key, value]) => key !== 'owner_accounted_bytes' && value === null)) throw new Error('memory_pool_counters_missing');
@@ -166,7 +164,9 @@ export async function startTelemetry(m: Manifest, desk: OwnedDesk, repetition: n
 export function telemetrySummary(points: TelemetryPoint[], boundaries: { before: number; after: number; repetition: number; from_ms: number; until_ms: number }[]) {
   const intervals = boundaries.map(b => {
     const first = points[b.before], last = points[b.after];
-    const bracketed = first && last && first.repetition === b.repetition && last.repetition === b.repetition && first.sampled_until_ms <= b.from_ms && last.sampled_from_ms >= b.until_ms && b.until_ms > b.from_ms;
+    // The counters describe as_of_ms, which can lie well before the fetch that returned them.
+    const bracketed = first && last && first.repetition === b.repetition && last.repetition === b.repetition && first.sampled_until_ms <= b.from_ms && last.sampled_from_ms >= b.until_ms
+      && first.as_of_ms !== null && first.as_of_ms <= b.from_ms && last.as_of_ms !== null && last.as_of_ms >= b.until_ms && b.until_ms > b.from_ms;
     return { ...b, ...(bracketed ? reconcileSinks(first, last) : { status: 'unavailable', value: null, reason: 'sink_interval_not_bracketed', sinks: [] as object[] }) };
   });
   const valid = intervals.length > 0 && intervals.every(v => v.value !== null);

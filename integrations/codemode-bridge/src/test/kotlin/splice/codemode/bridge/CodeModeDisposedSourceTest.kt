@@ -326,16 +326,11 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
     private fun awaitReader(reader: AtomicReference<Thread?>) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DISPOSAL_WAIT_MILLIS)
         while (reader.get() == null && System.nanoTime() < deadline) Thread.onSpinWait()
-        awaitKey(checkNotNull(reader.get()) { "the terminal reader did not resume" })
-    }
-
-    private fun awaitKey(thread: Thread) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DISPOSAL_WAIT_MILLIS)
-        while (thread.isAlive && thread.state != Thread.State.WAITING) {
-            if (System.nanoTime() >= deadline) break
-            Thread.onSpinWait()
-        }
-        assertEquals(Thread.State.WAITING, thread.state, "terminal capture must wait on the held key")
+        CodeModeHeldThread.await(
+            checkNotNull(reader.get()) { "the terminal reader did not resume" },
+            "terminal capture must wait on the held key",
+            DISPOSAL_WAIT_MILLIS,
+        )
     }
 }
 

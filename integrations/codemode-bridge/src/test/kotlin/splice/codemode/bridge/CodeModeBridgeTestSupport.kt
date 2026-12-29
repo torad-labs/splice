@@ -91,6 +91,13 @@ internal object CodeModeWireItems {
 
     fun item(text: String): JsonElement = Json.parseToJsonElement(text)
 
+    /** The items of the request [body] that are the client's own, as the history codec reads them. */
+    fun logical(body: String): List<JsonElement> {
+        val codec = CodexCodeModeHistoryCodec(Json)
+        val input = checkNotNull(codec.root(body)).second
+        return codec.conversation(codec.projection.project(input)).body.logicalItems
+    }
+
     /** The client's Read call [id] and the "result" it answered with. */
     fun callback(id: String): List<JsonElement> = listOf(item(read(id)), item(output(id, "result")))
 
@@ -401,10 +408,11 @@ abstract class CodeModeBridgeTestSupport {
         override fun close() = Unit
     }
 
-    /** A script that asks for one Read, then finishes with "done". */
-    protected fun readThenDone() = ScriptedRuntime(
-        ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done"))),
-    )
+    /** The steps of a script that asks for one Read, then finishes with "done". */
+    protected fun readSteps(): ArrayDeque<CodeModeStep> =
+        ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done")))
+
+    protected fun readThenDone() = ScriptedRuntime(readSteps())
 
     protected class ScriptedCell(private val steps: ArrayDeque<CodeModeStep>) : CodeModeCell {
         var advances = 0

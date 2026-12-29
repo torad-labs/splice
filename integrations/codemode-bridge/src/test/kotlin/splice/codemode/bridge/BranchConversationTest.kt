@@ -18,7 +18,6 @@ import splice.codemode.bridge.CodeModeWireItems.read
 import splice.codemode.bridge.CodeModeWireItems.user
 import splice.core.turn.TurnOutcome
 import splice.upstream.RoundResult
-import splice.upstream.codemode.CodeModeStep
 
 private const val OPENING = """{"role":"developer","content":"s"}"""
 private const val SIDE_NOTE = "the coordinator sent a message while you were working"
@@ -27,7 +26,7 @@ class BranchConversationTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `two requests on one branch still take turns`() = runTest {
-        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(script(), script()))))
+        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(readSteps(), readSteps()))))
         val main = listOf(OPENING, user("start"))
         val held = Held()
         val firstSink = RecordingSink()
@@ -63,7 +62,7 @@ class BranchConversationTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `each branch's script resumes on its own branch's history`() = runTest {
-        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(script(), script()))))
+        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(readSteps(), readSteps()))))
         val main = listOf(OPENING, user("start"))
         val side = main + user(SIDE_NOTE)
         val held = Held()
@@ -120,11 +119,4 @@ class BranchConversationTest : CodeModeBridgeTestSupport() {
             answered.complete(Unit)
         }
     }
-
-    private fun script() = ArrayDeque<CodeModeStep>(
-        listOf(
-            CodeModeStep.Calls(listOf(call("runtime-1", "Read"))),
-            CodeModeStep.Completed("done"),
-        ),
-    )
 }

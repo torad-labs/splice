@@ -3,13 +3,13 @@ package splice.codemode.bridge
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.codemode.bridge.CodeModeWireItems.body
+import splice.codemode.bridge.CodeModeWireItems.logical
 import splice.codemode.bridge.CodeModeWireItems.output
 import splice.codemode.bridge.CodeModeWireItems.read
 import splice.core.turn.TurnOutcome
@@ -83,11 +83,5 @@ internal class CompletedForkHistoryTest : CodeModeBridgeTestSupport() {
         assertTrue(items.none { (it as? JsonObject)?.get("call_id")?.jsonPrimitive?.content == "original-outer" })
         assertTrue(items.any { (it as? JsonObject)?.get("call_id")?.jsonPrimitive?.content == "fork-outer" })
         assertEquals(2, runtime.cells[0].advances, "the original record remains untouched")
-    }
-
-    private fun logical(body: String): List<JsonElement> {
-        val codec = CodexCodeModeHistoryCodec(Json)
-        val input = checkNotNull(codec.root(body)).second
-        return codec.conversation(codec.projection.project(input)).body.logicalItems
     }
 }

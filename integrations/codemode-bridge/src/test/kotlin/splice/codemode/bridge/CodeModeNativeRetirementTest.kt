@@ -171,7 +171,7 @@ internal class CodeModeNativeRetirementTest : CodeModeBridgeTestSupport() {
         val manager = bridge(runtime)
         val sink = RecordingSink()
         manager.interceptor(turn(), null, disableParallel = false)
-            .intercept(baselineWithNativeSearch(), sink) { RoundResult.Outcome(outerOutcome()) }
+            .intercept(CodeModeNativeFixtures.requestWithSearch(), sink) { RoundResult.Outcome(outerOutcome()) }
         val readId = sink.tools.single().id
         var sent = emptyList<JsonElement>()
         manager.interceptor(turn(readId, "A"), null, disableParallel = false)
@@ -205,7 +205,7 @@ internal class CodeModeNativeRetirementTest : CodeModeBridgeTestSupport() {
         Json.parseToJsonElement(requestWithResult(readId, "A")).jsonObject.getValue("input").jsonArray.drop(1)
 
     private fun nativeResult(readId: String): List<JsonElement> =
-        Json.parseToJsonElement(baselineWithNativeSearch()).jsonObject.getValue("input").jsonArray +
+        Json.parseToJsonElement(CodeModeNativeFixtures.requestWithSearch()).jsonObject.getValue("input").jsonArray +
             ownedCallbacks(readId)
 
     private fun nativeRequest(input: List<JsonElement>): String =
@@ -215,16 +215,4 @@ internal class CodeModeNativeRetirementTest : CodeModeBridgeTestSupport() {
                 "prompt_cache_key" to JsonPrimitive("splice-synthetic-native-retirement"),
             ),
         ).toString()
-
-    private fun baselineWithNativeSearch(): String =
-        """
-        {"input":[
-          {"role":"developer","content":"s"},
-          {"role":"user","content":"start"},
-          {"type":"tool_search_call","call_id":"known-search","arguments":{"query":"release"}},
-          {"type":"tool_search_output","call_id":"known-search","tools":[
-            {"type":"function","name":"mcp__release__lookup"}
-          ]}
-        ]}
-        """.trimIndent()
 }

@@ -285,7 +285,7 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
                 completing.complete(Thread.currentThread())
                 registry.complete(existing, "newer")
             }
-            CodeModeHeldThread.await(completing.get(5, TimeUnit.SECONDS))
+            CodeModeHeldThread.await(completing.get(5, TimeUnit.SECONDS), "the completion must wait for the admission")
             assertFalse(completion.isDone, "completion must wait for admission to publish")
             writer.release.countDown()
             assertTrue(admission.get(5, TimeUnit.SECONDS))

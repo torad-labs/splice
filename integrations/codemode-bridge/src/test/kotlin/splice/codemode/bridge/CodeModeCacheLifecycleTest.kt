@@ -111,17 +111,17 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
         block.set(true)
         val failure = AtomicReference<Throwable?>()
         val found = AtomicReference<List<String>>()
-        val save = thread(failure) {
+        val save = CodeModeHeldThread.daemon(failure) {
             registry.changes.save(active) { it.update { copy(origin = origin.copy(source = "changed")) } }
         }
-        val read = thread(failure) {
+        val read = CodeModeHeldThread.daemon(failure) {
             found.set(registry.completed("current", "conversation").map(CodeModeRecord::id))
         }
         save.start()
         try {
             assertTrue(writing.await(10, TimeUnit.SECONDS))
             read.start()
-            CodeModeHeldThread.await(read)
+            CodeModeHeldThread.await(read, "the read must wait for the save that holds the key")
             registry.cache.trim()
         } finally {
             proceed.countDown()
@@ -181,11 +181,11 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
         block.set(true)
         val failure = AtomicReference<Throwable?>()
         val found = AtomicReference<List<String>>()
-        val save = thread(failure) {
+        val save = CodeModeHeldThread.daemon(failure) {
             registry.changes.save(active) { it.update { copy(origin = origin.copy(source = "changed")) } }
         }
-        val trim = thread(failure) { registry.cache.trim() }
-        val read = thread(failure) {
+        val trim = CodeModeHeldThread.daemon(failure) { registry.cache.trim() }
+        val read = CodeModeHeldThread.daemon(failure) {
             found.set(registry.completed("current", "conversation").map(CodeModeRecord::id))
         }
         save.start()
@@ -194,7 +194,7 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
             trim.start()
             assertTrue(writing.getValue("prior").await(10, TimeUnit.SECONDS))
             read.start()
-            CodeModeHeldThread.await(read)
+            CodeModeHeldThread.await(read, "the read must wait for the save that holds the key")
             proceed.getValue("prior").countDown()
             trim.join(10_000)
         } finally {
@@ -241,9 +241,4 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
     }
 
     private fun path(key: String) = CodeModeStateDirectory(stateLocation().dir, json, {}).path(key)
-
-    private fun thread(failure: AtomicReference<Throwable?>, body: Runnable): Thread = Thread(body).apply {
-        isDaemon = true
-        uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, error -> failure.set(error) }
-    }
 }

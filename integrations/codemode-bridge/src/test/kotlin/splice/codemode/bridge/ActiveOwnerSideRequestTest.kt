@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.codemode.bridge.CodeModeWireItems.body
 import splice.codemode.bridge.CodeModeWireItems.item
+import splice.codemode.bridge.CodeModeWireItems.logical
 import splice.codemode.bridge.CodeModeWireItems.output
 import splice.codemode.bridge.CodeModeWireItems.read
 import splice.codemode.bridge.CodeModeWireItems.reasoningEnvelope
@@ -391,12 +392,6 @@ class ActiveOwnerSideRequestTest : CodeModeBridgeTestSupport() {
             .intercept(body(parked.prefix + read(parked.secondId) + output(parked.secondId, "B")), RecordingSink()) {
                 RoundResult.Outcome(completedOutcome())
             }
-    }
-
-    private fun logical(body: String): List<JsonElement> {
-        val codec = CodexCodeModeHistoryCodec(Json)
-        val input = checkNotNull(codec.root(body)).second
-        return codec.conversation(codec.projection.project(input)).body.logicalItems
     }
 }
 

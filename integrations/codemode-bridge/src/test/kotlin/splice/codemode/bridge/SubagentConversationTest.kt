@@ -17,7 +17,6 @@ import splice.codemode.bridge.CodeModeWireItems.user
 import splice.codemode.bridge.state.CodeModeTurnIdentity
 import splice.core.turn.TurnOutcome
 import splice.upstream.RoundResult
-import splice.upstream.codemode.CodeModeStep
 
 private const val OPENING = """{"role":"developer","content":"s"}"""
 
@@ -25,7 +24,7 @@ class SubagentConversationTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `two subagents that open with the same words run their turns at once`() = runTest {
-        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(script(), script()))))
+        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(readSteps(), readSteps()))))
         val opening = body(listOf(OPENING, user("start")))
         val firstPosted = CompletableDeferred<Unit>()
         val firstAnswered = CompletableDeferred<Unit>()
@@ -56,7 +55,7 @@ class SubagentConversationTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `a subagent is never served another subagent's script, and each resumes its own`() = runTest {
-        val runtime = QueuedRuntime(ArrayDeque(listOf(script(), script())))
+        val runtime = QueuedRuntime(ArrayDeque(listOf(readSteps(), readSteps())))
         val manager = bridge(runtime)
         val opening = body(listOf(OPENING, user("start")))
         val firstSink = RecordingSink()
@@ -100,11 +99,4 @@ class SubagentConversationTest : CodeModeBridgeTestSupport() {
     /** [turn] as the head builds it for a request headed with [agentId]. */
     private fun ofAgent(turn: CodexCodeModeBridge.Turn, agentId: String) =
         turn.copy(conversationKey = CodeModeTurnIdentity().conversationKey(turn.conversationKey, agentId))
-
-    private fun script() = ArrayDeque<CodeModeStep>(
-        listOf(
-            CodeModeStep.Calls(listOf(call("runtime-1", "Read"))),
-            CodeModeStep.Completed("done"),
-        ),
-    )
 }

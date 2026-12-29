@@ -14,6 +14,19 @@ internal object CodeModeNativeFixtures {
         """{"type":"tool_search_output","call_id":"synthetic-search","tools":[{"name":"Unused"}]}""",
     ).map(CodeModeWireItems::item)
 
+    /** A request whose history already holds one tool search and what it found. */
+    fun requestWithSearch(): String =
+        """
+        {"input":[
+          {"role":"developer","content":"s"},
+          {"role":"user","content":"start"},
+          {"type":"tool_search_call","call_id":"known-search","arguments":{"query":"release"}},
+          {"type":"tool_search_output","call_id":"known-search","tools":[
+            {"type":"function","name":"mcp__release__lookup"}
+          ]}
+        ]}
+        """.trimIndent()
+
     /** GPT's wait [id] on [cell], naming the cell alone: it says nothing about terminating it. */
     fun waitCall(id: String, cell: String): GatewayCustomCall {
         val arguments = """{"cell_id":"$cell"}"""

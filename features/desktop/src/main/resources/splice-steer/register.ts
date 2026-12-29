@@ -149,6 +149,8 @@ export const register: Register = on => {
     while (activeTurnId !== null && generation === myGen && sessionId) {
       try {
         const auth = await authHeader(readAuth)
+        // Splice keeps one waiter for a session: a request for an ended turn would send the next turn's away.
+        if (activeTurnId === null || generation !== myGen) return
         const url = `${MAILBOX}/next?session=${encodeURIComponent(sessionId)}`
         const resp = await fetchFn(url, {
           method: 'GET',

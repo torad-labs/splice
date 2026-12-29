@@ -19,7 +19,10 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Paths
-import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** What reading a definition found: its text, or why there is none. */
 internal sealed class DefinitionRead {
@@ -55,26 +58,30 @@ internal class DefinitionSource(private val source: String) {
         )
     }
 
-    private fun fetched(uri: URI): DefinitionRead = Cancellables.runCatchingCancellable {
+    /** One deadline over the whole answer: the request's own timeout ends once the headers are in. */
+    private fun fetched(uri: URI): DefinitionRead {
         // HTTP/1.1: a plain-http server that does not answer an h2c upgrade would otherwise hold the read to its timeout
-        HttpClients().jdk(
-            version = HttpClient.Version.HTTP_1_1,
-            connectTimeout = TIMEOUT,
-        ).use { client ->
-            val request = HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build()
-            val reply = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
-            reply.body().use { body ->
-                val status = reply.statusCode()
-                if (status !in OK) DefinitionRead.Refused("$source answered HTTP $status") else capped(body)
+        val client = HttpClients().jdk(version = HttpClient.Version.HTTP_1_1)
+        val reading = CompletableFuture.supplyAsync { answered(client, uri) }
+        return Cancellables.runCatchingCancellable { reading.get(FETCH_TIMEOUT_S, TimeUnit.SECONDS) }
+            .also { client.shutdownNow() }
+            .getOrElse { failure ->
+                val cause = if (failure is ExecutionException) failure.cause ?: failure else failure
+                DefinitionRead.Refused("$source could not be fetched: ${why(cause)}")
             }
+    }
+
+    private fun answered(client: HttpClient, uri: URI): DefinitionRead {
+        val request = HttpRequest.newBuilder(uri).GET().build()
+        val reply = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+        return reply.body().use { body ->
+            val status = reply.statusCode()
+            if (status !in OK) DefinitionRead.Refused("$source answered HTTP $status") else capped(body)
         }
-    }.fold(
-        onSuccess = { it },
-        onFailure = { DefinitionRead.Refused("$source could not be fetched: ${why(it)}") },
-    )
+    }
 
     private fun why(failure: Throwable): String = when (failure) {
-        is java.net.http.HttpTimeoutException -> "it did not answer within 15 seconds"
+        is TimeoutException -> "it did not arrive within $FETCH_TIMEOUT_S seconds"
         is java.net.ConnectException -> "nothing answered there"
         else -> SafeFailureText.render(failure)
     }
@@ -98,7 +105,6 @@ private val OK = HttpStatus.OK..HttpStatus.MAX_SUCCESS
 
 // why: a definition server that takes longer than this is down; the item decided the bound.
 private const val FETCH_TIMEOUT_S = 15L
-private val TIMEOUT: Duration = Duration.ofSeconds(FETCH_TIMEOUT_S)
 
 // why: a definition is a page of TOML, never more; the item decided 1 MiB as the most one may be.
 private const val MAX_DEFINITION_BYTES = 1024 * 1024

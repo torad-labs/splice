@@ -29,15 +29,13 @@ import java.security.MessageDigest
 
 internal class CompactionReplay(
     private val recordings: CompactionRecordings? = null,
-    private val clock: ElapsedClock = ElapsedClock(MonoClock::nowMs),
-    private val ttlMs: Long = RECORDING_TTL_MS,
-    private val capacity: Int = DEFAULT_CAPACITY,
+    clock: ElapsedClock = ElapsedClock(MonoClock::nowMs),
+    ttlMs: Long = RECORDING_TTL_MS,
+    capacity: Int = DEFAULT_CAPACITY,
     private val heap: HeapReservations = JvmHeap.budget,
 ) {
-    private data class Entry(val recording: FrameRecording, val startedAtMs: Long)
-
     private val lock = Any()
-    private val entries = LinkedHashMap<String, Entry>()
+    private val entries = RetryEntries<FrameRecording>(clock, ttlMs, capacity) { it.isComplete }
 
     /** Null without a session: a retry cannot be tied to its first attempt. The hash is the body
      *  BEFORE the compaction tail when the preparation recorded one (TurnMeta.compactionRequestHash):
@@ -74,10 +72,7 @@ internal class CompactionReplay(
 
     /** A compaction's recording, from its first frame: a retry may attach while it is in flight. */
     fun begin(key: String, recording: FrameRecording) {
-        synchronized(lock) {
-            sweep()
-            entries[key] = Entry(recording, clock())
-        }
+        synchronized(lock) { entries.put(key, recording) }
     }
 
     /** The drive ended. [keep] is the caller's verdict — the client was gone AND the terminal
@@ -86,7 +81,7 @@ internal class CompactionReplay(
      *  A kept one is stored under the lock, so a replay consumed meanwhile cannot leave a file behind. */
     fun finish(key: String, recording: FrameRecording, keep: Boolean) {
         synchronized(lock) {
-            val superseded = entries[key]?.recording !== recording
+            val superseded = entries.current(key) !== recording
             if (!superseded && !keep) entries.remove(key)
             if (!superseded && keep) {
                 recordings?.save(key, recording.generation, recording.frames())
@@ -95,11 +90,10 @@ internal class CompactionReplay(
     }
 
     /** The recordings held now, in begin order: the seam for a test that needs the one in flight. */
-    internal fun held(): List<FrameRecording> = synchronized(lock) { entries.values.map { it.recording } }
+    internal fun held(): List<FrameRecording> = synchronized(lock) { entries.values() }
 
     fun lookup(key: String): FrameRecording? = synchronized(lock) {
-        sweep()
-        entries[key]?.recording ?: restored(key)
+        entries.find(key) ?: restored(key)
     }
 
     /** A delivered replay has served its purpose; a second identical request runs upstream. It spends [delivered], not the key:
@@ -107,20 +101,21 @@ internal class CompactionReplay(
      *  its recording (and its stored copy) is not this replay's to remove. */
     fun consumed(key: String, delivered: FrameRecording) {
         synchronized(lock) {
-            if (entries[key]?.recording?.generation == delivered.generation) entries.remove(key)
+            if (entries.current(key)?.generation == delivered.generation) entries.remove(key)
             // The durable copy is spent by the delivered recording's own generation, which no cache needs to remember: a newer answer
             // kept at the key since lives under another generation and stays.
             recordings?.remove(key, delivered.generation)
         }
     }
 
-    /** An answer a previous process kept: complete and whole by construction (only those are saved). */
+    /** An answer a previous process kept: complete and whole by construction (only those are saved). It keeps the age it
+     *  has on disk, so reading it back does not give it its lifetime again. */
     private fun restored(key: String): FrameRecording? {
         val kept = recordings?.load(key) ?: return null
         val recording = FrameRecording(heap, kept.generation)
         kept.frames.forEach(recording::append)
         recording.complete(whole = true)
-        entries[key] = Entry(recording, clock())
+        entries.put(key, recording, kept.ageMs)
         return recording
     }
 
@@ -128,19 +123,6 @@ internal class CompactionReplay(
      *  what a NON-STREAM compaction holds for its byte-identical retry (HeldCollectAnswers.begin).
      *  Kept as a field here — not wired separately — so one retry key names one place to look. */
     val answers = HeldCollectAnswers(clock, ttlMs, capacity)
-
-    // Past capacity, a settled recording goes before one still in flight: begin() inserts at the
-    // START of a compaction, so insertion order alone would evict the oldest-begun entry while its
-    // drive is still running and its retry has not arrived yet (review of PR 137). Only when every
-    // entry is in flight does the oldest go.
-    private fun sweep() {
-        val now = clock()
-        entries.entries.removeIf { now - it.value.startedAtMs > ttlMs }
-        while (entries.size > capacity) {
-            val victim = entries.entries.firstOrNull { it.value.recording.isComplete }?.key ?: entries.keys.first()
-            entries.remove(victim)
-        }
-    }
 
     private fun sha256Hex(text: String): String =
         MessageDigest.getInstance("SHA-256")

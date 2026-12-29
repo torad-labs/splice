@@ -123,7 +123,7 @@ class CompactionReplayTest {
         val files = mutableMapOf<String, KeptAnswer>()
 
         override fun save(key: String, generation: String, frames: List<String>) {
-            files[key] = KeptAnswer(generation, frames)
+            files[key] = KeptAnswer(generation, frames, ageMs = 0L)
         }
 
         override fun load(key: String): KeptAnswer? = files[key]

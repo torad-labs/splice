@@ -43,7 +43,12 @@ public interface CompactionRecordings {
     public fun remove(key: String, generation: String)
 }
 
-public data class KeptAnswer(public val generation: String, public val frames: List<String>)
+/** A kept answer read back: [ageMs] is how long ago it was kept, which counts against the time it may still be replayed. */
+public data class KeptAnswer(
+    public val generation: String,
+    public val frames: List<String>,
+    public val ageMs: Long,
+)
 
 /** Whether a finished answer is parked at all, asked at each save so the console switch acts on the next one. */
 public fun interface KeepingRecordings {
@@ -92,7 +97,7 @@ public class FileCompactionRecordings(
                 HeapText.Reader.read(file, heap).use { staged ->
                     val kept = json.decodeFromString(KeptRecording.serializer(), staged.text)
                     val frames = kept.frames.takeIf { kept.key == key }?.also(staged::retain)
-                    frames?.let { KeptAnswer(generationOf(file), it) }
+                    frames?.let { KeptAnswer(generationOf(file), it, ageMs(file)) }
                 }
             }
         }.getOrElse { failure ->
@@ -137,7 +142,9 @@ public class FileCompactionRecordings(
         }
     }
 
-    private fun expired(file: Path): Boolean = now() - Files.getLastModifiedTime(file).toMillis() > ttlMs
+    private fun expired(file: Path): Boolean = ageMs(file) > ttlMs
+
+    private fun ageMs(file: Path): Long = now() - Files.getLastModifiedTime(file).toMillis()
 
     /** The kept files of [key]: `<hash of key>.<generation>.json`, one per generation (a save leaves only the newest), or the legacy `<hash of key>.json`. */
     private fun keptFor(key: String): List<Path> {

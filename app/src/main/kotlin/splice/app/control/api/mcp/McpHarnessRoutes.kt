@@ -72,6 +72,10 @@ internal class McpHarnessRoutes(
         val sources = ops.parseSources(req.sources)
             ?: return replyError(call, HttpStatusCode.BadRequest, "unknown MCP import source")
         val selectedNames = req.servers.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        // No list means every new server; a list of blanks named none, and is not that.
+        if (req.servers.isNotEmpty() && selectedNames.isEmpty()) {
+            return replyError(call, HttpStatusCode.BadRequest, "servers names no server; leave it out to import all")
+        }
         val outcome = mutation.withLock {
             withContext(io) { runImportReply(sources, selectedNames) }
         }

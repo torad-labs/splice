@@ -6,7 +6,7 @@
 // to 2 restarts); access_denied aborts; a 5xx, a 429 without an RFC code, or a poll that never
 // reached the endpoint keeps polling (audit, Nov 9, 2026: one transient 5xx ended a login the
 // person was approving); the device_authorization expires_in is the overall deadline. Credentials
-// persist through the shared atomic-0600 writeCredentialFile. Its lines go
+// persist through LoginIo, atomically and owner-only. Its lines go
 // out through the caller's TerminalOutput; the bounded runBlocking bridge lives in the CLI.
 package splice.oauth
 
@@ -23,8 +23,6 @@ import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
-
-// DeviceLoginSpec lives in DeviceLoginSpec.kt (concentration, 2026-08-19).
 
 private const val MAX_EXPIRED_RESTARTS = 2
 private const val SLOW_DOWN_INCREMENT_S = 5L

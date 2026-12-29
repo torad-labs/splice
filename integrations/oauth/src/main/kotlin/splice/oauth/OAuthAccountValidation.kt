@@ -17,16 +17,21 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 internal class OAuthAccountValidation(private val json: Json) {
-    /** [path] parsed as a JSON object; null when it cannot be read or is not one. */
-    fun jsonObjectOrNull(path: Path): JsonObject? {
+    /** [path] parsed as a JSON object; null when it cannot be read or is not one, recorded under the caller's own
+     *  operation. */
+    fun jsonObjectOrNull(
+        path: Path,
+        readOp: String = "oauth.account_validation.read_json",
+        parseOp: String = "oauth.account_validation.parse_json",
+    ): JsonObject? {
         if (!Files.exists(path)) return null
         return try {
             json.parseToJsonElement(Files.readString(path)) as? JsonObject
         } catch (failure: IOException) {
-            HandledFailures.record("oauth.account_validation.read_json", failure)
+            HandledFailures.record(readOp, failure)
             null
         } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("oauth.account_validation.parse_json", failure)
+            HandledFailures.record(parseOp, failure)
             null
         }
     }

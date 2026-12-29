@@ -14,9 +14,11 @@ import splice.upstream.RoundBody
 
 internal sealed class RoundDecision {
     data object Pass : RoundDecision()
-    data class Rewrite(val body: JsonObject) : RoundDecision()
+    data class Rewrite(val blocks: List<JsonObject>) : RoundDecision()
     data class Replace(val text: String) : RoundDecision()
-    data class Continue(val text: String) : RoundDecision()
+
+    /** Another round, asked for by [text], after the answer [blocks] the hooks settled on. */
+    data class Continue(val text: String, val blocks: List<JsonObject>) : RoundDecision()
     data class Refuse(val mode: String, val reason: String) : RoundDecision()
 }
 

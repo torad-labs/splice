@@ -10,23 +10,18 @@
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
   const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
 
-  const FAMILY_COLOR = {
-    anthropic: 'var(--p-claude)',
-    openai: 'var(--p-chatgpt)', codex: 'var(--p-chatgpt)',
-    xai: 'var(--p-grok)', grok: 'var(--p-grok)',
-    moonshot: 'var(--p-kimi)', kimi: 'var(--p-kimi)',
-    meta: 'var(--p-muse)', muse: 'var(--p-muse)',
-    deepseek: 'var(--p-deepseek)',
-    openrouter: 'var(--p-openrouter)', router: 'var(--p-openrouter)',
-  };
-
-  let state = { data: null, readOk: null, error: '', readAt: 0 };
+  let state = { data: null, readOk: null, error: '' };
   let search = '', filterMode = 'all', previewOpen = false, copyFeedback = '', refreshing = false;
   // A model save carries its provider's whole filter and every save answers with the whole page, so one runs at a time:
   // its controls are disabled until it answers. saves counts their starts and answers, so a read can tell it is older.
   let saving = false, saves = 0;
+  // Reads can answer out of order; one asked before the newest that has answered is dropped.
+  let asked = 0, answered = 0;
+  // banner.again: Claude Desktop folders still hold the model list from before the save, so the note offers another try
   let banner = { tone: '', text: '' }, drawnDigest = '';
   const expanded = new Map();
+  // a search opens every provider it finds; these he closed since he typed it
+  const closedInSearch = new Set();
 
   function say(el, v) { if (el && el.textContent !== v) el.textContent = v; }
   function fmtCtx(n) {
@@ -34,10 +29,6 @@
     if (n >= 1000000) return `${(n / 1000000).toFixed(n % 1000000 === 0 ? 0 : 1)}M`;
     if (n >= 1000) return `${Math.round(n / 1000)}k`;
     return String(n);
-  }
-  function colorFor(provider) {
-    const fam = String(provider.family || provider.key || '').toLowerCase();
-    return FAMILY_COLOR[fam] || 'var(--p-local)';
   }
   function authLabel(kind, desktopOnly) {
     if (desktopOnly) return 'Desktop only';
@@ -70,22 +61,22 @@
     return { cls: 'is-bad', text: 'Needs sign-in' };
   }
   function isExpanded(provider) {
-    if (search.trim()) return true;
+    if (search.trim()) return !closedInSearch.has(provider.key);
     if (expanded.has(provider.key)) return expanded.get(provider.key);
     const hasOverrides = (provider.enabled_ids || []).length > 0 || (provider.disabled_ids || []).length > 0;
     return hasOverrides || (provider.models || []).length <= AUTO_EXPAND_LIMIT;
   }
 
   async function read() {
-    const before = saves, res = await API.get('/api/gateway');
-    if (saves !== before) return;
-    state.readOk = res.ok;
-    if (res.ok && res.body && typeof res.body === 'object' && 'providers' in res.body) {
+    const before = saves, mine = ++asked, res = await API.get('/api/gateway');
+    if (saves !== before || mine < answered) return;
+    answered = mine;
+    state.readOk = res.ok && Array.isArray(res.body?.providers);
+    if (state.readOk) {
       state.data = res.body;
       state.error = '';
-      state.readAt = Date.now();
-    } else if (!res.ok) {
-      state.error = why(res);
+    } else {
+      state.error = res.ok ? 'splice sent an answer this page could not read' : why(res);
     }
     paintHead();
     drawIfChanged();
@@ -120,13 +111,22 @@
       state.data = res.body;
       state.readOk = true;
       state.error = '';
-      state.readAt = Date.now();
     }
     banner = res.ok ? done(res.body) : { tone: 'is-err', text: why(res) };
     paintHead();
     drawIfChanged();
   }
-  const patchModels = (payload, okText) => save('/api/gateway/models', payload, 'Saving model filter…', () => ({ tone: 'is-ok', text: okText }));
+  const patchModels = (payload, okText) => save('/api/gateway/models', payload, 'Saving model filter…', body => (body.not_published?.length
+    ? { tone: 'is-warn', text: `${okText}. Saved, but Claude Desktop was not updated: ${body.not_published.join('; ')}`, again: true }
+    : { tone: 'is-ok', text: okText }));
+  /** Writes the saved model list into the Claude Desktop folders again. */
+  async function publishAgain() {
+    banner = { tone: '', text: 'Updating Claude Desktop…' };
+    drawIfChanged();
+    const res = await API.post('/api/desktop/publish', {});
+    banner = res.ok ? { tone: 'is-ok', text: 'Claude Desktop has the saved model list' } : { tone: 'is-err', text: `Claude Desktop was not updated: ${why(res)}`, again: true };
+    drawIfChanged();
+  }
   const patchDefaults = (payload, label) => save('/api/gateway/defaults', payload, `Saving ${label}…`, body => ((body.restart_required || []).length
     ? { tone: 'is-warn', text: `${label} saved — takes effect after splice restarts` }
     : { tone: 'is-ok', text: `${label} applied live` }));
@@ -154,7 +154,7 @@
     const digest = JSON.stringify({
       data: state.data, readOk: state.readOk, error: state.error,
       search, filterMode, previewOpen, copyFeedback, banner, saving, refreshing,
-      expanded: [...expanded.entries()],
+      expanded: [...expanded.entries()], closed: [...closedInSearch],
     });
     if (digest === drawnDigest) return;
     drawnDigest = digest;
@@ -265,6 +265,12 @@
     if (banner.text) {
       const note = h('div', 'gw-note ' + banner.tone, banner.text);
       note.setAttribute('role', 'status');
+      if (banner.again) {
+        const again = h('button', 'btn quiet press', 'Update Claude Desktop again');
+        again.type = 'button';
+        again.addEventListener('click', publishAgain);
+        note.append(' ', again);
+      }
       head.append(note);
     }
     panel.append(head);
@@ -279,6 +285,7 @@
     input.value = search;
     input.addEventListener('input', () => {
       search = input.value;
+      closedInSearch.clear();
       const listEl = $('#gwProviders');
       if (listEl && state.data) fillProviders(listEl, state.data);
       else drawIfChanged();
@@ -411,7 +418,7 @@
     const head = h('div', 'gw-provider-head');
     const id = h('div', 'gw-provider-id');
     const dot = h('span', 'gw-dot');
-    dot.style.setProperty('--pc', colorFor(p));
+    dot.style.setProperty('--pc', SPLICE.familyColor(p.family || p.key));
     id.append(dot, h('span', 'gw-provider-name', p.label || p.key), h('span', 'gw-provider-key', p.key));
     const auth = authLabel(p.auth_kind, p.desktop_only);
     if (auth) id.append(h('span', 'gw-pill', auth));
@@ -439,7 +446,12 @@
       const expBtn = h('button', 'btn quiet press gw-expand', open ? 'Collapse' : 'Show models');
       expBtn.type = 'button';
       expBtn.setAttribute('aria-expanded', String(open));
-      expBtn.addEventListener('click', () => { expanded.set(p.key, !open); drawIfChanged(); });
+      expBtn.addEventListener('click', () => {
+        if (!search.trim()) expanded.set(p.key, !open);
+        else if (open) closedInSearch.add(p.key);
+        else closedInSearch.delete(p.key);
+        drawIfChanged();
+      });
       ctrls.append(expBtn);
     }
 

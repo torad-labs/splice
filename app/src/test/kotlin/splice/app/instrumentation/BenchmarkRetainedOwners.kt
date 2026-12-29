@@ -2,7 +2,6 @@ package splice.app.instrumentation
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -411,18 +410,10 @@ internal class BenchmarkRetainedOwners(
     private fun cursorIssueCodes(metadata: JsonObject): List<String>? {
         val values = metadata["read_errors"] as? JsonArray
         val boundedValues = values?.takeIf { it.size <= MAX_RETAINED_CURSOR_ISSUES } ?: return null
-        val codes = boundedValues.map { cursorIssueCode(it) ?: return null }
-        return codes.distinct().takeIf { it.size == boundedValues.size }
-    }
-
-    private fun cursorIssueCode(value: JsonElement): String? {
-        val primitive = value as? JsonPrimitive ?: return null
-        if (!primitive.isString) return null
-        val code = primitive.content
-        return code.takeIf {
-            it.isNotEmpty() && it.length <= MAX_RETAINED_ISSUE_CODE_LENGTH &&
-                it.all { character -> character in 'a'..'z' || character in '0'..'9' || character == '_' }
+        val codes = boundedValues.map { value ->
+            (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
         }
+        return codes.takeIf(::validRetainedIssueCodes)
     }
 
     fun status() = buildJsonObject {

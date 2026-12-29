@@ -17,7 +17,6 @@ import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
 import java.io.IOException
 import java.net.http.WebSocket
-import java.nio.ByteBuffer
 import java.util.concurrent.CompletableFuture
 
 private const val MESSAGE_TOO_BIG = 1009
@@ -48,24 +47,13 @@ class WsSizeRefusalCountTest {
             handshakeHeaders = { emptyMap() },
         )
 
-        private fun socket(listener: WebSocket.Listener): WebSocket = object : WebSocket {
+        private fun socket(listener: WebSocket.Listener): WebSocket = object : InertWebSocket() {
             override fun sendText(data: CharSequence, last: Boolean): CompletableFuture<WebSocket> {
                 sends += 1
                 eventsFirst.forEach { listener.onText(this, it, true) }
                 listener.onClose(this, code, "")
                 return if (failSend) CompletableFuture.failedFuture(IOException("Output closed")) else done()
             }
-
-            override fun sendBinary(data: ByteBuffer, last: Boolean) = done()
-            override fun sendPing(message: ByteBuffer) = done()
-            override fun sendPong(message: ByteBuffer) = done()
-            override fun sendClose(statusCode: Int, reason: String) = done()
-            override fun request(n: Long) = Unit
-            override fun getSubprotocol() = ""
-            override fun isOutputClosed() = false
-            override fun isInputClosed() = false
-            override fun abort() = Unit
-            private fun done() = CompletableFuture.completedFuture<WebSocket>(this)
         }.also { listener.onOpen(it) }
 
         suspend fun attempt(perf: TurnPerf) =

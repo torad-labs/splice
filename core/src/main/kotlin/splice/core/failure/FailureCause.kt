@@ -5,9 +5,8 @@
 //
 // ClientWire reads the leaf for the status, the error type and x-should-retry. Slice 1 kept today's wire and
 // words: each leaf answered what the site that builds it answered before; slice 4 answers by family from the client
-// reaction record instead, which ClientWireRecordTest pins, and
-// [FailureCause.persisted] is the name that site wrote, which PersistedNamesTest pins. Provider words reach a leaf in
-// slice 2, with their filter, so every [FailureCause.Provider.said] is null until then.
+// reaction record instead, which ClientWireRecordTest pins, and [FailureCause.persisted] is the name that site wrote,
+// which PersistedNamesTest pins.
 package splice.core.failure
 
 import java.time.Instant
@@ -22,18 +21,17 @@ public sealed class FailureCause {
      *  own (a stall, a tear, a local guard). Drives the G20 health split between the provider and this machine. */
     public open val providerReported: Boolean get() = false
 
-    /** No retry can change this verdict: identical bytes earn it again. Before content, ClientWire keeps the real
-     *  type of a permanent api_error instead of advertising it as an overload (V4-81). */
+    /** No retry can change this verdict: identical bytes earn it again. Where a broken path or a fault
+     *  inside splice is permanent, ClientWire tells the client to stop. */
     public open val permanent: Boolean get() = false
 
-    /** A verdict splice's own state decided and the same request cannot change. Its client message opens with the
-     *  ending's sentence, and before content it keeps its real type like a [permanent] one. */
+    /** A verdict splice's own state decided and the same request cannot change. */
     public open val deterministic: Boolean get() = false
 
     /** A provider-stated reset the session may resume at, including one too distant for an in-request hold. */
     public open val resumeAt: Instant? get() = null
 
-    /** The provider answered, and the answer was a failure. [said] waits for slice 2's ProviderWordsFilter. */
+    /** The provider answered, and the answer was a failure. [said]: its own words, as ProviderWordsFilter left them. */
     public sealed class Provider : FailureCause() {
         public abstract val said: ProviderWords?
 

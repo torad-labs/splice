@@ -155,14 +155,7 @@ class CodeModeEarlyWriteTest {
     /** The script cut into deltas the way a stream cuts it: anywhere, a character or many at a time. */
     private fun split(script: String, random: Random): List<String> {
         val widest = listOf(1, 3, 17, script.length.coerceAtLeast(1))[random.nextInt(4)]
-        val parts = mutableListOf<String>()
-        var at = 0
-        while (at < script.length) {
-            val end = minOf(script.length, at + random.nextInt(1, widest + 1))
-            parts += script.substring(at, end)
-            at = end
-        }
-        return parts
+        return script.pieces(widest + 1, random)
     }
 }
 

@@ -12,7 +12,9 @@ state="$HOME/.local/state/splice-agy-observer"
 units="$HOME/.config/systemd/user"
 mkdir -p "$base" "$state" "$units"
 ./install-commands.sh
-install -m 600 ../agy-{cache,measures,overview}.ts "$base/"
+# One file with everything the collector imports, so it needs no checkout once installed.
+bun build --target=bun --outfile="$base/agy-cache.js" ../agy-cache.ts
+rm -f "$base"/agy-{cache,measures,overview}.ts
 services=(splice-agy-observer.service)
 if [[ ${1:-} == --prometheus ]]; then
   promtool check config prometheus.yml

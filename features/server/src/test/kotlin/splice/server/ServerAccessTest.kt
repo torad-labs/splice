@@ -83,8 +83,11 @@ internal class ServerAccessTest {
         return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
 
-    /** [response] is the 403 `permission_error` Claude Code prints, naming [command], and nothing reached the head. */
-    private fun assertForbidden(command: String, response: HttpResponse<String>, before: Int) {
+    /** A turn on [command] with [key] is answered the 403 `permission_error` Claude Code prints, naming [command],
+     *  and never reaches the head. */
+    private fun assertForbidden(command: String, key: String) {
+        val before = reached.get()
+        val response = turn(command, key)
         assertEquals(403, response.statusCode())
         val error = Json.parseToJsonElement(response.body()).jsonObject.getValue("error").jsonObject
         assertEquals("permission_error", error.getValue("type").jsonPrimitive.content)
@@ -105,7 +108,7 @@ internal class ServerAccessTest {
         assertInstanceOf(ServerAnswer.Done::class.java, setTeam("core", TEAM))
         val ada = rig.keyFor("ada@team.example")
         assertEquals(200, turn(TEAM, ada).statusCode())
-        assertForbidden(OWN, turn(OWN, ada), reached.get())
+        assertForbidden(OWN, ada)
         assertEquals(200, turn(OWN, rig.keyFor("pat@partner.example")).statusCode())
     }
 
@@ -118,18 +121,18 @@ internal class ServerAccessTest {
         setPerson("cal@team.example", buildJsonObject { put("commands", buildJsonArray { add(OWN) }) })
         val cal = rig.keyFor("cal@team.example")
         assertEquals(200, turn(OWN, cal).statusCode())
-        assertForbidden(TEAM, turn(TEAM, cal), reached.get())
+        assertForbidden(TEAM, cal)
     }
 
     @Test
     fun `a change holds from the person's next turn, with the key they already hold`() {
         setTeam("core", TEAM)
         val dan = rig.keyFor("dan@team.example")
-        assertForbidden(OWN, turn(OWN, dan), reached.get())
+        assertForbidden(OWN, dan)
         setTeam("core", TEAM, OWN)
         assertEquals(200, turn(OWN, dan).statusCode())
         setPerson("dan@team.example", buildJsonObject { put("commands", buildJsonArray { add(TEAM) }) })
-        assertForbidden(OWN, turn(OWN, dan), reached.get())
+        assertForbidden(OWN, dan)
     }
 
     @Test
@@ -153,7 +156,7 @@ internal class ServerAccessTest {
         assertEquals(200, turn(OWN, gus).statusCode())
 
         assertInstanceOf(ServerAnswer.Done::class.java, setPerson("gus@team.example", none))
-        assertForbidden(OWN, turn(OWN, gus), reached.get())
+        assertForbidden(OWN, gus)
 
         val cleared = runBlocking { mode.teamApi.set("core", none) }
         assertEquals(JsonNull, assertInstanceOf(ServerAnswer.Done::class.java, cleared).body.getValue("commands"))

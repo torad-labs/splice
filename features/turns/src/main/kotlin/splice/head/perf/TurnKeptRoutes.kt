@@ -15,15 +15,12 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 import splice.storage.config.StatePaths
-import splice.storage.io.AsyncFileIo
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicReference
 
 private const val TOTALS_SUFFIX = "-session-totals.json"
 
@@ -60,21 +57,8 @@ public class TurnKeptRoutes(
         )
     }
 
-    private fun deleteAfterWrites(source: StatePaths): Int {
-        val ready = CountDownLatch(1)
-        val result = AtomicReference<Result<Int>?>(null)
-        val queued = AsyncFileIo.submit(owner = source.stateDir) {
-            try {
-                result.set(Cancellables.runCatchingCancellable { remove(source) })
-            } finally {
-                ready.countDown()
-            }
-        }
-        if (!queued) throw IOException("the file lane refused the turn-statistics deletion")
-        // The control route bounds each HTTP wait. The original operation follows the lane to completion.
-        ready.await()
-        return checkNotNull(result.get()).getOrThrow()
-    }
+    private fun deleteAfterWrites(source: StatePaths): Int =
+        TurnFileLane(source.stateDir).await("the file lane refused the turn-statistics deletion") { remove(source) }
 
     private fun remove(source: StatePaths): Int {
         val kept = files(source)

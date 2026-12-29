@@ -196,12 +196,16 @@ class KimiAuthProviderTest {
     @Test
     fun `refresh writes the auth file with 0600 permissions`(@TempDir dir: Path) = runTest {
         val file = authFile(dir, expiresAtS = 0L)
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"))
         val auth = KimiAuthProvider(
             authPath = file,
             authCacheMs = 30_000L,
             refreshCall = { RefreshAttempt.Granted(KimiRefreshedTokens("a", "r", 3600)) },
         )
         auth.refresh()
+        val onDisk = Json.parseToJsonElement(Files.readString(file)).jsonObject
+        assertEquals("a", onDisk["access_token"]?.jsonPrimitive?.content)
+        assertEquals("r", onDisk["refresh_token"]?.jsonPrimitive?.content)
         assertEquals(
             "rw-------",
             PosixFilePermissions.toString(Files.getPosixFilePermissions(file)),
@@ -446,7 +450,9 @@ class KimiPersistMergeDiagnosticsTest {
 class KimiTornReadCacheTest {
 
     @Test
-    fun `a same-mtime rewrite is not served from the cache`(@TempDir dir: Path) = runTest {
+    fun `a peer's rewrite is never hidden by the cache, at the same mtime or during an adoption`(
+        @TempDir dir: Path,
+    ) = runTest {
         val file = dir.resolve(".kimi").resolve("credentials").resolve("kimi-code.json")
         Files.createDirectories(file.parent)
         // Explicitly Unit: Files.writeString returns Path, and an inferred lambda type makes
@@ -460,11 +466,15 @@ class KimiTornReadCacheTest {
             )
         }
         write("token-A", "coding")
+        var whileReading: () -> Unit = {}
         val auth = KimiAuthProvider(
             authPath = file,
             // A generous TTL is the POINT: the arm must fail on staleness, never on expiry.
             authCacheMs = 600_000,
-            clock = { 1000L },
+            clock = {
+                whileReading()
+                1000L
+            },
             refreshCall = { RefreshAttempt.Denied("test-denied") },
         )
         assertEquals("token-A", (auth.credentials() as Credentials.ApiKey).key)
@@ -477,6 +487,20 @@ class KimiTornReadCacheTest {
             "token-B",
             (auth.credentials() as Credentials.ApiKey).key,
             "a same-mtime rewrite of a DIFFERENT size must miss the cache, not serve the dead token",
+        )
+
+        // The peer rotates to token-C, and to token-D while that one is being read. A file with no expires_at asks the
+        // clock for its ceiling right after its text is read, which is where the second rotation lands.
+        Files.writeString(file, """{"access_token":"token-C","refresh_token":"kimi-refresh"}""")
+        whileReading = {
+            whileReading = {}
+            write("token-D", "coding")
+        }
+        assertEquals("token-C", (auth.refresh() as Credentials.ApiKey).key)
+        assertEquals(
+            "token-D",
+            (auth.credentials() as Credentials.ApiKey).key,
+            "the pair on file, not the one it replaced",
         )
     }
 }

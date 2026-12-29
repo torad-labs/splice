@@ -1,6 +1,7 @@
 // NEW: source staging and billing commits share the callback and result transition conversation key.
 package splice.codemode.bridge.stream.source
 
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.codemode.bridge.CodeModeContinuity
 import splice.codemode.bridge.CodeModePersistenceException
@@ -16,6 +17,8 @@ import splice.codemode.bridge.stream.CodeModeSourceState
 import splice.codemode.bridge.stream.CodeModeSourceUsage
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.Usage
+import java.util.Collections
+import java.util.IdentityHashMap
 
 internal class CodeModeSourceRecords(
     private val access: CodeModeRegistryAccess,
@@ -126,8 +129,10 @@ internal class CodeModeSourceRecords(
             record.carry.continuity.sumOf(STORED::json) + record.carry.replay.sumOf(STORED::segment) +
             record.carry.nativeAfterExec.orEmpty().sumOf(STORED::json)
         val credit = record.live.sourceClaims.credit(continuity.nativeAfterExec, record.carry.nativeAfterExec)
+        val staying = Collections.newSetFromMap(IdentityHashMap<JsonElement, Boolean>())
+        staying += continuity.nativeAfterExec.orEmpty()
         CodeModeHeap.grow(record, (next - before - credit).coerceAtLeast(0L)) { kept ->
-            replaced(kept, record, continuity, call)
+            replaced(kept, record, continuity, call, staying)
         }
         record.update {
             copy(
@@ -179,12 +184,14 @@ internal class CodeModeSourceRecords(
         usage.value()
     }
 
-    /** What [kept] still holds of the payloads a finished round replaces on [record]. */
+    /** What [kept] still holds of the payloads a finished round replaces on [record]. [staying] is the next native
+     *  tail by identity. */
     private fun replaced(
         kept: CodeModeRecordSnapshot,
         record: CodeModeRecord,
         next: CodeModeContinuity,
         call: GatewayCustomCall,
+        staying: Set<JsonElement>,
     ): Long {
         val logical =
             if (next.logicalItems !== kept.continuity && kept.continuity === record.carry.continuity) {
@@ -195,7 +202,7 @@ internal class CodeModeSourceRecords(
         val replay = record.carry.replay.takeIf { it === kept.continuityReplay && it !== next.replayItems }
             ?.sumOf(STORED::segment) ?: 0L
         val after = record.carry.nativeAfterExec.takeIf { it === kept.nativeAfterExec }
-            ?.filter { old -> next.nativeAfterExec.orEmpty().none { it === old } }?.sumOf(STORED::json) ?: 0L
+            ?.filterNot(staying::contains)?.sumOf(STORED::json) ?: 0L
         return replacedOrigin(kept, record, call) + logical + replay + after
     }
 

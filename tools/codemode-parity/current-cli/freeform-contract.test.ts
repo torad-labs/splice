@@ -50,6 +50,9 @@ describe("builtin freeform effect evidence", () => {
     try {
       const observed = sourceFreeformTranscript(f.source), fields = freeformGatewayFields(observed);
       expect(observed.file).toEqual({ path: freeformFile, bytes: 30, sha256: "81faa44f888c95d5e62d8ffc2b93c08d0f2498e30533c3515a96ed452093ff57", base64: Buffer.from(freeformContents).toString("base64") });
+      const manual = ((f.source.observations[0]!.input[0]!.tools as ObjectValue[])[0]!.tools as ObjectValue[])[0]!;
+      manual.description = description.slice(0, description.indexOf("### `next`"));
+      expect(sourceFreeformTranscript(f.source).description).toBe(observed.description);
       expect(fields.callbacks).toEqual([{ name: "apply_patch", arguments: { input: freeformPatch }, result: {} }]);
       expect((fields.declarations as ObjectValue[])[0]?.type).toBe("custom");
       expect(() => compareFreeformBoundary(observed, candidate(observed, f.directory), f.directory)).not.toThrow();
@@ -68,6 +71,7 @@ describe("builtin freeform effect evidence", () => {
       (f: ReturnType<typeof fixture>) => { writeFileSync(join(f.workspace, freeformFile), "changed\n"); },
       (f: ReturnType<typeof fixture>) => { writeFileSync(join(f.workspace, "unbound.txt"), "extra\n"); },
       (f: ReturnType<typeof fixture>) => { writeFileSync(f.tool.binary.path, "replaced executable"); },
+      (f: ReturnType<typeof fixture>) => { writeFileSync(f.tool.proof.path, readFileSync(f.tool.proof.path, "utf8").replace('"schema":1', '"schema":2')); },
       (f: ReturnType<typeof fixture>) => { ((f.source.observations[1]!.input[1]!.output as ObjectValue[])[1]!).text = '{"tag":"freeform-patch","value":"stdout"}'; },
     ]) {
       const f = fixture();
@@ -108,7 +112,8 @@ describe("builtin freeform effect evidence", () => {
     const f = fixture();
     try {
       const inventory = { sourceRevision: "0000000000000000000000000000000000000000", sourceTree: "tree" } as CurrentInventory;
-      await expect(assertApplyPatchBuild(f.tool, inventory)).rejects.toThrow();
+      await expect(assertApplyPatchBuild(f.tool, inventory)).rejects.toThrow("another source revision");
+      await expect(assertApplyPatchBuild(f.tool, { ...inventory, sourceRevision: revision })).rejects.toThrow();
     } finally { rmSync(f.directory, { recursive: true, force: true }); }
   });
 });

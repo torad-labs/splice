@@ -1,6 +1,4 @@
-// NEW: V4-63 split of UpstreamClientRetryPolicyTest.kt, the ratelimit family. Pure move: every
-// test below is byte-identical to its original, same name, no assertion changes. Helpers shared with
-// the sibling classes live in UpstreamClientRetryFixture.kt.
+// Helpers shared with the sibling classes live in UpstreamClientRetryFixture.kt.
 package splice.upstream.transport
 
 import io.ktor.client.HttpClient
@@ -189,7 +187,7 @@ class UpstreamClientRateLimitTest {
     @Test
     fun `a non-pooled bare 429 with no stated reset ends after bounded retries and arms`() = runTest {
         val calls = AtomicInteger()
-        val capture = Capture()
+        val waiter = RecordingWaiter()
         val engine = MockEngine {
             calls.incrementAndGet()
             respond("slow down", HttpStatusCode.TooManyRequests, headersOf())
@@ -197,11 +195,12 @@ class UpstreamClientRateLimitTest {
         val client = UpstreamClient(
             totalTimeoutMs = 900_000L,
             client = HttpClient(engine),
-            pacing = RetryPacing(waiter = Waiter { ms -> capture.waits.add(ms) }),
+            pacing = RetryPacing(waiter = waiter),
             clock = ElapsedClock { 0L },
         )
         val failure = assertEnds<UpstreamFailed> { postOnce(client) }
-        assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L, 30_000L), capture.waits)
+        assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L, 30_000L), waiter.waits)
+        assertEquals(8, calls.get(), "one send, and one after each wait")
         assertEquals(429, failure.evidence.status)
         assertEquals("slow down", failure.evidence.body)
         assertTrue(client.rateLimitedForMs > 0L, "exhaustion arms the horizon")
@@ -215,15 +214,15 @@ class UpstreamClientRateLimitTest {
         // attempt, with the login's horizon clamped at the NF-01 ceiling.
         var elapsed = 0L
         val calls = AtomicInteger()
-        val capture = Capture()
+        val waiter = RecordingWaiter()
         val engine = MockEngine {
             calls.incrementAndGet()
             respond("busy", HttpStatusCode.ServiceUnavailable, headersOf("Retry-After", "9223372036854775808"))
         }
-        val client = clientOver(engine, capture, clock = { elapsed })
+        val client = clientOver(engine, waiter, clock = { elapsed })
         assertEnds<UpstreamFailed> { postOnce(client) }
         assertEquals(1, calls.get(), "saturated pushback must give up, not retry on a wrapped-negative floor")
-        assertTrue(capture.waits.isEmpty())
+        assertTrue(waiter.waits.isEmpty())
         assertEquals(120_000L, client.rateLimitedForMs)
         elapsed += 121_000L
         assertEquals(0L, client.rateLimitedForMs, "the saturated horizon is bounded and expires")
@@ -245,10 +244,11 @@ class UpstreamClientRateLimitTest {
         }
         val client = clientOver(engine, clock = { now })
         // V4-48: a zero-length pushback is still a pushback, so the turn spends its retry budget on
-        // it — but a past date must still ARM NOTHING, which is NF-04's actual claim and is what the
-        // second turn proves: nothing carried over, so it reaches upstream again.
+        // it, but a past date must still ARM NOTHING, which is NF-04's actual claim. A turn asks the
+        // provider whether or not a horizon is armed, so the horizon itself is read.
         assertEnds<UpstreamFailed> { postOnce(client) }
         assertEquals(3, calls.get(), "a zero-length backoff spends the retry budget, not the exit")
+        assertEquals(0L, client.rateLimitedForMs, "a past date leaves the login unmarked")
         assertEnds<UpstreamFailed> { postOnce(client) }
         assertEquals(6, calls.get(), "a past date clamps to 0 — no cooldown, no 20s fallback")
     }
@@ -338,11 +338,4 @@ class UpstreamClientRateLimitTest {
         assertEnds<UpstreamFailed> { postOnce(client) }
         assertEquals(2, calls.get())
     }
-
-    // HD-19 REWRITE. These three replaced two tests that asserted `minOf(200L shl it, 10_000L)`
-    // equals `minOf(200L shl it, 10_000L)` — the arithmetic was re-derived in the assertion because
-    // the only way to observe the shipped lambda was to sleep through it, so every other test in
-    // this file overrode `backoff` with a no-op and the production curve was covered NOWHERE. With
-    // the Waiter seam the shipped lambda runs and the wait it requested is the assertion; the tests
-    // are exact instead of tautological, and still cost no wall-clock time.
 }

@@ -1,12 +1,30 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Terminal } from "@xterm/headless";
 import type { NativeCompletion } from "./types";
+
+/** The screen that the client runs in, and in which its recorded bytes are drawn again. */
+export const clientScreen = { cols: 120, rows: 40, scrollback: 10000, allowProposedApi: true };
 
 export interface WarningScreenRow { text: string; wrapped: boolean }
 export interface TerminalWarningCapture {
   schema: 1; command: "/warnings"; pid: number; sessionId: string;
   frames: Array<{ index: number; count: number; rows: WarningScreenRow[] }>;
   kept: true;
+}
+
+export function visibleRows(terminal: Terminal): WarningScreenRow[] {
+  const buffer = terminal.buffer.active;
+  return Array.from({ length: clientScreen.rows }, (_, index) => {
+    const line = buffer.getLine(buffer.baseY + index); return { text: line?.translateToString(true) ?? "", wrapped: line?.isWrapped ?? false };
+  });
+}
+
+/** The page that the viewer shows, or page 0 of 0 when it says that there is no warning. */
+export function warningPage(rows: WarningScreenRow[]): { index: number; count: number } | undefined {
+  const text = rows.map(row => row.text).join("\n"), header = [...text.matchAll(/Warnings · (\d+) of (\d+) ·/g)].at(-1);
+  if (header) return { index: Number(header[1]), count: Number(header[2]) };
+  return /\bWarnings\b/.test(text) && text.includes("No warnings") ? { index: 0, count: 0 } : undefined;
 }
 
 /** The immutable TUI retains warning details in /warnings; its normal transcript may show only a footer notice. */
@@ -23,11 +41,9 @@ export async function captureTerminalWarnings(options: {
   const wait = async (previous?: number) => {
     const deadline = Date.now() + 4000;
     while (options.alive() && Date.now() < deadline) {
-      await options.flush(); const rows = options.rows(), text = rows.map(row => row.text).join("\n");
-      const matches = [...text.matchAll(/Warnings · (\d+) of (\d+) ·/g)], header = matches.at(-1);
-      if (header && Number(header[1]) !== previous) return { index: Number(header[1]), count: Number(header[2]), rows };
-      if (previous === undefined && /\bWarnings\b/.test(text) && text.includes("No warnings")) return { index: 0, count: 0, rows };
-      if (previous !== undefined && !/\bWarnings\b/.test(text)) return undefined;
+      await options.flush(); const rows = options.rows(), page = warningPage(rows);
+      if (page && page.index !== previous) return { ...page, rows };
+      if (previous !== undefined && !rows.some(row => /\bWarnings\b/.test(row.text))) return undefined;
       await Bun.sleep(25);
     }
     throw Error("Actual TUI did not open or advance its warning viewer");
@@ -40,7 +56,8 @@ export async function captureTerminalWarnings(options: {
     if (frame.count !== count || frame.index !== (count ? frames.length + 1 : 0)) throw Error("Actual TUI warning list changed during capture");
     frames.push(frame); send("keep_availability_warning_and_advance", "k");
     if (!count || frame.index === count) {
-      await wait(frame.index); break;
+      if (await wait(frame.index)) throw Error("Actual TUI warning list changed after its last page");
+      break;
     }
     frame = await wait(frame.index);
     if (!frame) throw Error("Actual TUI closed before every retained warning was captured");

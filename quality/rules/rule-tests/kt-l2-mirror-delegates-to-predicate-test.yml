@@ -20,6 +20,16 @@ valid:
     }
   # A call site is not a definition.
   - 'val emitted = mirror.mirrorInto(sink, thinking, meta.showReasoning, meta.compact)'
+  # the positive spelling: all the work sits inside the gate
+  - |
+    suspend fun mirrorInto(sink: WireSink, text: String?): Boolean {
+        val t = text.orEmpty()
+        if (willMirror(t)) {
+            sink.addTextBlock(t)
+            return true
+        }
+        return false
+    }
 invalid:
   # The regression this exists to prevent: the cascade inlined back into mirrorInto, agreeing with
   # willMirror today and free to drift from it tomorrow.
@@ -41,3 +51,9 @@ invalid:
     suspend fun mirrorInto(sink: WireSink, thinkingText: String?) {
         sink.addTextBlock(mirrorWireText(thinkingText.orEmpty()))
     }
+  # asked, and the answer dropped or read too late
+  - 'fun mirrorInto() { willMirror(); emit() }'
+  - 'fun mirrorInto() { val ok = willMirror(); emit() }'
+  - 'fun mirrorInto() { emit(); if (!willMirror()) return }'
+  - 'fun mirrorInto() { if (willMirror()) note(); emit() }'
+  - 'fun mirrorInto() { if (!willMirror()) note(); emit() }'

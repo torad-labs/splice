@@ -281,12 +281,11 @@ class HeadServerClientAuthTest {
         assertEquals(HttpStatusCode.OK, status)
         assertEquals(before + 1, upstream.requests.size, "one turn must produce one upstream request")
         val sent = upstream.requests[before]
+        // the caller's alone: splice holds no credential on this head, so nothing of its own is written
         assertEquals(listOf("Bearer caller-own-token"), sent["authorization"].orEmpty())
         assertEquals(listOf("oauth-2025-04-20"), sent["anthropic-beta"].orEmpty())
         // exactly one, and it is the caller's — not the provider's configured 2023-06-01
         assertEquals(listOf("2099-01-01"), sent["anthropic-version"].orEmpty())
-        // splice holds no credential on this head, so nothing of its own is written
-        assertFalse(sent["authorization"].orEmpty().any { it.contains("splice-held-secret") })
     }
 
     @Test

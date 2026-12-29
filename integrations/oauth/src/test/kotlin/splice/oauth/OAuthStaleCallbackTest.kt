@@ -5,14 +5,12 @@
 // drive-by on the loopback port and stays silent, and the real callback still completes the flow.
 package splice.oauth
 
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -23,48 +21,27 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicReference
 
 private const val STALE_TIMEOUT_MS = 10_000L
-private const val STALE_POLL_MS = 20L
 
 class OAuthStaleCallbackTest {
-
-    private class Announced : LoginObserver {
-        val detail = AtomicReference<LoginAnnouncement?>(null)
-        override fun announced(detail: LoginAnnouncement) {
-            this.detail.set(detail)
-        }
-    }
-
-    private fun servingToken(): HttpServer {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/token") { ex ->
-            val bytes = """{"access_token":"tok_stale_probe"}""".toByteArray()
-            ex.sendResponseHeaders(200, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
-        }
-        server.start()
-        return server
-    }
 
     @Test
     fun `a callback from an earlier attempt is named in the pane and on its page, and the real one still completes`(
         @TempDir tmp: Path,
     ) {
         val redirectPort = TestPorts.reserve()
-        val tokenServer = servingToken()
+        val tokenServer = TokenServer("""{"access_token":"tok_stale_probe"}""")
         val lines = CopyOnWriteArrayList<String>()
-        val observer = Announced()
+        val observer = RecordingObserver()
         val spec = LoginSpec(
             head = "probe",
             authorizeUrl = "http://127.0.0.1/unused?state=current",
             callback = LoopbackCallback(port = redirectPort, path = "/cb", expectedState = "current"),
             exchange = TokenExchange(
-                url = "http://127.0.0.1:${tokenServer.address.port}/token",
+                url = tokenServer.url,
                 form = { code -> "code=$code" },
                 toAuthJson = { body -> AuthJsonResult.Credential(Json.parseToJsonElement(body).jsonObject) },
             ),
@@ -77,9 +54,7 @@ class OAuthStaleCallbackTest {
         val (stalePage, ok) = try {
             runBlocking {
                 val running = async(Dispatchers.IO) { flow.run(spec, observer) }
-                withTimeout(STALE_TIMEOUT_MS) {
-                    while (observer.detail.get() == null) delay(STALE_POLL_MS)
-                }
+                val _ = withTimeout(STALE_TIMEOUT_MS) { observer.awaitAnnouncement() }
                 val page = withTimeout(STALE_TIMEOUT_MS) {
                     client.get("$base?code=old-code&state=earlier").bodyAsText()
                 }
@@ -89,7 +64,7 @@ class OAuthStaleCallbackTest {
             }
         } finally {
             client.close()
-            tokenServer.stop(0)
+            tokenServer.close()
         }
 
         val named = lines.filter { "earlier attempt" in it }

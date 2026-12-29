@@ -149,38 +149,11 @@ internal class CodexAuthJson(
         )
     }
 
-    private fun adopt(freshAccess: String, tokens: JsonObject): RefreshOutcome.Refreshed? {
-        val accountId = JsonScalars.str(tokens, FIELD_ACCOUNT_ID)
-        // Two unguarded stats in the contended window: a peer (another splice, the official codex
-        // CLI) can replace the file between the read that produced [tokens] and these calls. Both
-        // now degrade to "no peer rotation, do the real refresh" rather than escaping as a crash.
-        //
-        // DR-145: the stats happen BEFORE the Snapshot because the mtime is an INPUT to it. This
-        // used to take the JWT `exp` alone, so an adopted OPAQUE token — the exact shape SH-01
-        // exists for — cached a NULL expiry and was then served as never-expiring: no proactive
-        // refresh, no stale floor, and the injected synthesis (which is also what logs "carries no
-        // decodable exp") never ran. readSnapshot has always applied that fallback; this second
-        // writer of the same cache skipped it. The kimi twin never had the bug because it
-        // synthesizes inside parseSnapshot.
-        return Cancellables.runCatchingCancellable {
-            val mtime = Files.getLastModifiedTime(authPath).toMillis()
-            val size = Files.size(authPath)
-            // DR-177: the adopted token gets the same total conversion as the read path.
-            val expiresAtMs = JsonScalars.long(oauth.decodeJwtClaims(freshAccess), FIELD_EXP)
-                ?.let(CredentialExpiry::epochSecondsToMs)
-                ?: synthesizeExpiry(mtime)
-            Cache(Snapshot(freshAccess, accountId, expiresAtMs), mtime, clock(), size)
-        }
-            .onFailure {
-                log(
-                    "[codex-auth] stat of $authPath failed: ${SafeFailureText.render(it)}; " +
-                        "skipping peer rotation, refreshing instead",
-                )
-            }
-            .getOrNull()
-            ?.let { fresh ->
-                cache = fresh
-                RefreshOutcome.Refreshed(Credentials.Bearer(freshAccess, accountId))
-            }
+    /** Serves a peer's token as the pair was read and caches nothing. A peer can replace the file again between that read
+     *  and a stat, and the older token under the newer file's stamp would then be served for the whole cache window. The
+     *  next lookup reads the file, its expiry by the one policy [readSnapshot] applies. */
+    private fun adopt(freshAccess: String, tokens: JsonObject): RefreshOutcome.Refreshed {
+        clearCache()
+        return RefreshOutcome.Refreshed(Credentials.Bearer(freshAccess, JsonScalars.str(tokens, FIELD_ACCOUNT_ID)))
     }
 }

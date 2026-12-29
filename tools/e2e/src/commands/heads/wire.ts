@@ -153,6 +153,7 @@ export async function tier1(ctx: Context, head: Head): Promise<void> {
       // present a credential — the SAME one the probe itself will send, never unconditionally $MGMT.
       // Without it the head correctly answers authentication_error and discovery died on a KeyError.
       const catalog = await authed(bearer, `http://127.0.0.1:${port}/v1/models`, 5000);
+      if (catalog.status !== 200) throw new FatalError(`/v1/models answered HTTP ${catalog.status}: ${catalog.body.slice(0, 120)}`);
       picked = pickModel(catalog.body, process.env.E2E_CHEAP_MODEL_RE || DEFAULT_CHEAP_MODEL_RE);
     } catch (err) {
       recordHandledError("e2e.heads.model-discovery", err);
@@ -199,6 +200,7 @@ export async function tier1(ctx: Context, head: Head): Promise<void> {
   // arrived rc=0. Same set -e family as DR-110/DR-49a; in-process that is a rejected promise, and
   // it is caught HERE rather than at the top.
   let ct: string;
+  let status = 0;
   try {
     const res = await authed(bearer, `http://127.0.0.1:${port}/v1/messages/count_tokens`, 10_000, {
       method: "POST",
@@ -206,17 +208,19 @@ export async function tier1(ctx: Context, head: Head): Promise<void> {
       body: JSON.stringify({ model, messages: [{ role: "user", content: "hello" }] }),
     });
     ct = res.body;
+    status = res.status;
   } catch (e) {
     ct = `TRANSPORT FAILURE: count_tokens ${(e as Error).message}`;
   }
   let counted = false;
   try {
-    counted = Number.isInteger((JSON.parse(ct) as { input_tokens: unknown }).input_tokens);
+    const tokens = (JSON.parse(ct) as { input_tokens: number }).input_tokens;
+    counted = status === 200 && Number.isInteger(tokens) && tokens >= 0;
   } catch (err) {
     if (!(err instanceof SyntaxError)) throw err;
     recordHandledError("e2e.heads.count-tokens-json", err);
     counted = false;
   }
   if (counted) ctx.report.ok(`${key}/count_tokens`);
-  else ctx.report.bad(`${key}/count_tokens`, `bad payload: ${ct.slice(0, 120)}`);
+  else ctx.report.bad(`${key}/count_tokens`, `bad payload (HTTP ${status}): ${ct.slice(0, 120)}`);
 }

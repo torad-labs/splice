@@ -16,3 +16,8 @@ invalid:
             Cancellables.runCatchingCancellable { item.publish() }.onFailure { log(it) }
         }
     }
+  # imported bare
+  - |
+    while (ticker.awaitTick(1000L)) {
+        runCatchingCancellable { check() }.onFailure { log(it) }
+    }

@@ -43,9 +43,7 @@ class DoctorClaudeHeadCheckTest {
     fun `a lost wrapped claude gives the command to choose its program`(@TempDir home: Path) {
         val bin = home.resolve("bin").also { Files.createDirectories(it) }
         val share = home.resolve("share").also { Files.createDirectories(it) }
-        bin.resolve("claude").also { Files.createSymbolicLink(it, home.resolve("real").also { r -> r.writeText("x") }) }
         val shim = share.resolve("splice-launch").also { it.writeText("shim") }
-        Files.delete(bin.resolve("claude"))
         Files.createSymbolicLink(bin.resolve("claude"), shim)
         val check = probes(home, bin, share).claudeHeadModeCheck()
         assertEquals(CheckStatus.WARN, check.status)

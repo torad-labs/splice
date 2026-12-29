@@ -5,7 +5,6 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.OutputStream
@@ -25,6 +24,12 @@ internal const val UTF8_SUPPLEMENTARY_WIDTH = 4
 
 // why: one SSE frame or a small object fits in 256 characters; a longer text grows the scratch toward one chunk.
 private const val STRING_WIRE_FIRST = 256
+
+// why: two slots an enclosing container, so elements five containers deep, SSE frames among them, never grow the stack.
+private const val WIRE_STACK_FIRST = 8
+
+// Every walk starts here: an element with no container inside it needs no stack at all.
+private val EMPTY_WIRE_STACK = arrayOfNulls<Any>(0)
 
 // The pinned library owns escaping. Borrow its exact ASCII escape spellings, never a second escape algorithm.
 private val WIRE_ESCAPES = Array(UTF8_ASCII_CEILING) { code ->
@@ -121,14 +126,14 @@ public object JsonWire {
 
     public fun string(element: JsonElement): String {
         val wire = StringWire()
-        WireTree(wire).tree(element)
+        wire.tree(element)
         return wire.finish()
     }
 
     /** Writes with fixed scratch and leaves the caller's stream open. */
     public fun write(element: JsonElement, output: OutputStream) {
         val wire = StreamWire(output)
-        WireTree(wire).tree(element)
+        wire.tree(element)
         wire.drain()
     }
 
@@ -138,10 +143,9 @@ public object JsonWire {
     /** Sequential values share scratch, never pending bytes. This encoder does not close the caller's stream. */
     public class Encoder internal constructor(output: OutputStream) {
         private val wire = StreamWire(output)
-        private val tree = WireTree(wire)
 
         public fun write(element: JsonElement) {
-            tree.tree(element)
+            wire.tree(element)
             wire.drain()
         }
     }
@@ -179,7 +183,7 @@ public object JsonWire {
     /** Counts the same escaped spans as the writer, without encoding them into UTF-8 scratch. */
     public fun byteSize(element: JsonElement): Long {
         val counter = SizeWire()
-        WireTree(counter).tree(element)
+        counter.tree(element)
         return counter.bytes
     }
 
@@ -208,7 +212,7 @@ public object JsonWire {
         return bytes
     }
 
-    private class SizeWire : WireText {
+    private class SizeWire : WireText() {
         var bytes = 0L
             private set
 
@@ -225,12 +229,18 @@ public object JsonWire {
         }
     }
 
-    private interface WireText {
-        fun raw(text: String, start: Int = 0, end: Int = text.length)
-        fun ascii(character: Char)
+    /** Every output walks the original nodes and retains raw scalar spellings.
+     *  why: provider JSON nests without a limit (SpliceJson, WireJson), so the walk keeps its own stack: a descent by
+     *  recursion ended in StackOverflowError on a few thousand levels. */
+    private abstract class WireText {
+        // Each container around the one being written, then its half-read iterator. An encoder reuses it.
+        private var enclosing = EMPTY_WIRE_STACK
+
+        abstract fun raw(text: String, start: Int = 0, end: Int = text.length)
+        abstract fun ascii(character: Char)
 
         /** One JSON string: each escaped character's spelling in its place, the spans between written raw. */
-        fun quoted(text: String) {
+        open fun quoted(text: String) {
             ascii('"')
             var start = 0
             for (index in text.indices) {
@@ -244,41 +254,69 @@ public object JsonWire {
             raw(text, start, text.length)
             ascii('"')
         }
-    }
 
-    /** Both outputs walk the original nodes and retain raw scalar spellings. */
-    private class WireTree(private val output: WireText) {
         fun tree(element: JsonElement) {
-            when (element) {
-                JsonNull -> output.raw("null")
-                is JsonObject -> {
-                    output.ascii('{')
-                    element.entries.forEachIndexed { index, (key, value) ->
-                        if (index > 0) output.ascii(',')
-                        output.quoted(key)
-                        output.ascii(':')
-                        tree(value)
-                    }
-                    output.ascii('}')
+            if (element is JsonPrimitive) return scalar(element)
+            var container = element
+            var items: Iterator<*>? = opened(element)
+            var first = true
+            var depth = 0
+            while (items != null) {
+                val child = next(items, first)
+                first = false
+                if (child is JsonPrimitive) {
+                    scalar(child)
+                } else if (child != null) {
+                    enclose(depth, container, items)
+                    depth += 2
+                    container = child
+                    items = opened(child)
+                    first = true
+                } else {
+                    ascii(if (container is JsonObject) '}' else ']')
+                    if (depth == 0) return
+                    depth -= 2
+                    container = enclosing[depth] as JsonElement
+                    items = enclosing[depth + 1] as? Iterator<*>
                 }
-                is JsonArray -> {
-                    output.ascii('[')
-                    element.forEachIndexed { index, value ->
-                        if (index > 0) output.ascii(',')
-                        tree(value)
-                    }
-                    output.ascii(']')
-                }
-                is JsonPrimitive ->
-                    if (element.isString) output.quoted(element.content) else output.raw(element.content)
             }
+        }
+
+        private fun scalar(value: JsonPrimitive) {
+            if (value.isString) quoted(value.content) else raw(value.content)
+        }
+
+        private fun opened(container: JsonElement): Iterator<*> {
+            if (container is JsonObject) {
+                ascii('{')
+                return container.entries.iterator()
+            }
+            ascii('[')
+            return (container as JsonArray).iterator()
+        }
+
+        /** The next child, once its comma and its key are written, or null when the container has no more. */
+        private fun next(items: Iterator<*>, first: Boolean): JsonElement? {
+            if (!items.hasNext()) return null
+            if (!first) ascii(',')
+            val item = items.next()
+            if (item !is Map.Entry<*, *>) return item as JsonElement
+            quoted(item.key as String)
+            ascii(':')
+            return item.value as JsonElement
+        }
+
+        private fun enclose(depth: Int, container: JsonElement, items: Iterator<*>) {
+            if (depth == enclosing.size) enclosing = enclosing.copyOf(maxOf(WIRE_STACK_FIRST, 2 * depth))
+            enclosing[depth] = container
+            enclosing[depth + 1] = items
         }
     }
 
     /** Borrow large spans; the JDK join allocates the final string with its exact size and character width. */
-    private class StringWire : WireText {
-        private val parts = StringJoiner("")
-        private var joined = false
+    private class StringWire : WireText() {
+        // Only a text longer than the scratch is joined, so a frame allocates no joiner.
+        private var parts: StringJoiner? = null
 
         // Batches punctuation and small scalar spans up to the streaming scratch bound. It starts small and grows: most
         // calls are one SSE frame of a few hundred bytes, and a full-size start cost every frame 8 KiB (68 of 638 MB/s
@@ -289,8 +327,7 @@ public object JsonWire {
             val length = end - start
             if (length >= WIRE_BUFFER_BYTES) {
                 flush()
-                parts.add(text.substring(start, end))
-                joined = true
+                join(text.substring(start, end))
             } else {
                 if (chunk.length + length > WIRE_BUFFER_BYTES) flush()
                 chunk.append(text, start, end)
@@ -304,21 +341,25 @@ public object JsonWire {
 
         /** A text that never filled the scratch is the scratch itself, with no join. */
         fun finish(): String {
-            if (!joined) return chunk.toString()
+            val joined = parts ?: return chunk.toString()
             flush()
-            return parts.toString()
+            return joined.toString()
+        }
+
+        private fun join(span: String) {
+            val joined = parts ?: StringJoiner("").also { parts = it }
+            joined.add(span)
         }
 
         private fun flush() {
             if (chunk.isNotEmpty()) {
-                parts.add(chunk.toString())
-                joined = true
+                join(chunk.toString())
                 chunk.setLength(0)
             }
         }
     }
 
-    private class StreamWire(output: OutputStream) : WireText {
+    private class StreamWire(output: OutputStream) : WireText() {
         private val utf8 = Utf8Wire(output)
 
         override fun raw(text: String, start: Int, end: Int) {

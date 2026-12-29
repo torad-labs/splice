@@ -4,13 +4,12 @@
 // on PATH or when `gh attestation verify` would fail/time out on a corporate network, while refusing
 // any missing or mismatched SHA-256 checksum.
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { layout } from "../../gate/src/lib/repo.ts";
+import { exe, releaseFarm } from "./install-fixture.ts";
 
-const { repoRoot } = layout();
 const workspaces: string[] = [];
 afterAll(() => {
   for (const dir of workspaces) rmSync(dir, { recursive: true, force: true });
@@ -19,33 +18,12 @@ afterAll(() => {
 // install.sh takes its own directory as a checkout when settings.gradle.kts sits next to it, and
 // then builds from source. Release mode is the mode under test, so it runs from a copy outside
 // the repo, the way `curl … | bash` runs it.
-const scriptDir = mkdtempSync(join(tmpdir(), "install-provenance-script-"));
-workspaces.push(scriptDir);
-const INSTALLER = join(scriptDir, "install.sh");
-writeFileSync(INSTALLER, readFileSync(join(repoRoot, "install.sh")));
-
-// The real tools install.sh calls in release mode. A missing one fails the setup loudly.
-const TOOLS = [
-  "bash", "env", "sh", "uname", "curl", "sha256sum", "awk", "grep", "sed", "mktemp", "cp", "mv", "rm",
-  "ln", "readlink", "install", "chmod", "mkdir", "dirname", "cat", "head", "tr", "printf", "perl", "mkfifo", "cmp",
-];
-
-const TOOL_FARM = mkdtempSync(join(tmpdir(), "install-provenance-tools-"));
-workspaces.push(TOOL_FARM);
-for (const tool of TOOLS) {
-  const real = Bun.which(tool);
-  if (!real) throw new Error(`the installer test needs ${tool} on PATH`);
-  symlinkSync(real, join(TOOL_FARM, tool));
-}
+const { installer: INSTALLER, tools: TOOL_FARM, made } = releaseFarm("install-provenance");
+workspaces.push(...made);
 
 const JAR = "synthetic splice jar bytes\n";
 const SHIM = '#!/bin/sh\n# synthetic splice-launch\nSPLICE_SHIM_VERSION="shim-test"\nSPLICE_GATEWAY_VERSION="9.9.9"\n';
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-
-function exe(path: string, body: string) {
-  writeFileSync(path, body);
-  chmodSync(path, 0o755);
-}
 
 type Gh = "absent" | "signed-out" | "signed-in";
 
@@ -153,6 +131,7 @@ describe("install.sh SHA-256 verification without runtime gh calls", () => {
     const r = await install("signed-in", { sums: `${sha(JAR)}  splice.jar\n` });
     expect(r.code).not.toBe(0);
     expect(r.ghCalls).toBe("");
-    expect(existsSync(r.jar)).toBe(false);
+    expect(r.out).toContain("no splice-launch entry in sha256sums.txt");
+    expect([r.jar, r.shim].filter((file) => existsSync(file))).toEqual([]);
   });
 });

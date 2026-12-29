@@ -40,7 +40,7 @@ class JdkLocalHttpTest {
 
     /** Writes [answer] to every connection as it is accepted and holds it open until closed. */
     private class OneAnswer(private val answer: String) : AutoCloseable {
-        private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val connections = CopyOnWriteArrayList<Socket>()
         val url = "http://127.0.0.1:${server.localPort}/v1/models"
 

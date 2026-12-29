@@ -17,11 +17,9 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
@@ -38,7 +36,6 @@ import splice.head.TestResponsesProvider
 import splice.head.headDeps
 import splice.head.headStores
 import splice.head.perf.PerfStats
-import splice.storage.io.AsyncFileIo
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -52,10 +49,11 @@ private const val FIRST_PRINT = "3f9a1b2c"
 private const val ROTATED_PRINT = "88d4e701"
 
 /** A key auth as the providers' own describes itself: the variable it reads and a short digest of the key's value,
- *  never the value. [print] is what the head would publish after a `splice key set` replaced the key. */
+ *  never the value. [print] names the key the variable holds now, null once it holds none: a `splice key set` changes
+ *  the key that is sent and the digest that is published together. */
 private class KeyAuth(@Volatile var print: String?) : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.ApiKey("secret-value")
-    override suspend fun refresh(): Credentials = credentials()
+    override suspend fun credentials(): Credentials? = print?.let { Credentials.ApiKey("key-$it") }
+    override suspend fun refresh(): Credentials? = credentials()
     override suspend fun describe(): AuthDescription = AuthDescription(
         present = print != null,
         kind = "api-key",
@@ -114,14 +112,15 @@ private class KeyHead(tmp: Path, val auth: KeyAuth) {
         )
     }.bodyAsText()
 
-    /** The account each row of the perf file names, oldest first. */
-    fun accounts(): List<String?> {
-        assertTrue(AsyncFileIo.drain())
-        return Files.readString(perfFile).lineSequence().filter { it.isNotBlank() }
-            .map { Json.parseToJsonElement(it).jsonObject }
-            .map { row: JsonObject -> row["account"]?.jsonPrimitive?.content }
-            .toList()
-    }
+    /** The Authorization header of each request the upstream received, oldest first. */
+    fun sentKeys(): List<String?> = mock.upstreamAuths.map { it.second }
+
+    /** The account each of the perf file's [expectedRows] rows names, oldest first. */
+    suspend fun accounts(expectedRows: Int): List<String?> = awaitAccounts(perfFile, expectedRows)
+
+    /** How each row of the perf file says its turn ended, once [accounts] has seen them written. */
+    fun outcomes(): List<String?> = Files.readAllLines(perfFile)
+        .map { Json.parseToJsonElement(it).jsonObject["outcome"]?.jsonPrimitive?.content }
 }
 
 class KeyAccountTurnTest {
@@ -136,11 +135,12 @@ class KeyAccountTurnTest {
             head.turn()
             auth.print = ROTATED_PRINT // `splice key set OPENROUTER_API_KEY` landed between the two turns
             head.turn()
-            head.accounts()
+            head.accounts(expectedRows = 2)
         } finally {
             head.close()
         }
 
+        assertEquals(listOf("Bearer key-$FIRST_PRINT", "Bearer key-$ROTATED_PRINT"), head.sentKeys())
         assertEquals(
             listOf("$KEY_VARIABLE:$FIRST_PRINT", "$KEY_VARIABLE:$ROTATED_PRINT"),
             accounts,
@@ -158,11 +158,13 @@ class KeyAccountTurnTest {
         head.start()
         val accounts = try {
             head.turn()
-            head.accounts()
+            head.accounts(expectedRows = 1)
         } finally {
             head.close()
         }
 
         assertEquals(listOf(null), accounts, "no key to name is no account: a row never invents one")
+        assertEquals(emptyList<String?>(), head.sentKeys(), "nothing is sent without a key")
+        assertEquals(listOf("error:auth-missing"), head.outcomes(), "and the turn ends naming the missing key")
     }
 }

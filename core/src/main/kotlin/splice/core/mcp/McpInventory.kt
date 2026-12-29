@@ -61,13 +61,7 @@ public class McpInventory(
             McpWhy("project"),
         )
         McpSourceKind.REPO -> McpDispositioned(reg, McpDisposition.PENDING, McpDispositionReasons.REPO, McpWhy("repo"))
-        McpSourceKind.PLUGIN_MCP_JSON -> McpDispositioned(
-            reg,
-            McpDisposition.EXCLUDED,
-            McpDispositionReasons.PLUGIN,
-            McpWhy("plugin"),
-        )
-        McpSourceKind.PLUGIN_INLINE -> McpDispositioned(
+        McpSourceKind.PLUGIN_MCP_JSON, McpSourceKind.PLUGIN_INLINE -> McpDispositioned(
             reg,
             McpDisposition.EXCLUDED,
             McpDispositionReasons.PLUGIN,

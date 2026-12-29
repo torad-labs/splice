@@ -19,6 +19,12 @@ valid:
         val gate = InflightGate(maxInflight = { config.getConfig(key).maxInflight })
         return gate
     }
+  # a key that is a plain literal names no head
+  - |
+    fun retention(): Int {
+        val key = 42
+        return config.getConfig().retentionDays + key
+    }
 invalid:
   # head key as a PARAMETER, unkeyed read
   - |
@@ -33,3 +39,13 @@ invalid:
         val gate = InflightGate(maxInflight = { config.getConfig().maxInflight })
         return gate
     }
+  # the head's key under its longer names, and any spacing or default
+  - 'fun head(headKey: String) = build(config.getConfig())'
+  - 'fun head(key : String = "codex") = build(config.getConfig())'
+  - |
+    fun head(ctx: Ctx) {
+        val headKey = ctx.key
+        build(config.getConfig())
+    }
+  # the per-head build context itself
+  - 'fun assemble(ctx: ProviderBuild) = build(config.getConfig())'

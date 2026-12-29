@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { sourceCostDelta, type SourceCosts } from './costs';
+import { fixtureHistogramProfiles } from './history';
 import { initial } from './observe';
 import { finalSchedule, materialize, materializeHistory } from './schedule';
 import { summarize, type Extras } from './summary';
@@ -7,9 +9,21 @@ const artifact = { path: '/tmp/splice-instrumentation-history/candidate.jar', so
 const seed = { directory: '/tmp/splice-instrumentation-history/seed', receipt_sha256: 'c'.repeat(64), source_commit: artifact.source_commit };
 const points = finalSchedule().points.filter(point => point.cohort === 'candidate-history-study');
 const seedCohort = { boot_id: 'benchmark-retained-fixture', build: `source:${artifact.source_commit}`, boot_config_revision: 'fixture-config-v1', schema_version: 1 };
+const bounds = [0, 1, 2, 5, 10, 20, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000];
+/** The producer's three metrics, holding [total] observations between them. */
+function profiles(total: number) {
+  const histogram = { count: total / 3, sum: total, min: 3, max: 3, bounds_ms: bounds, buckets: bounds.map((_, i) => i === 3 ? total / 3 : 0).concat(0) };
+  return fixtureHistogramProfiles({ series: [{ metrics: { arrival_to_terminal_ms: histogram, arrival_to_first_meaningful_content_ms: histogram, queue_wait_ms: histogram } }] });
+}
+function workCost(process_id: number) {
+  const cost = { activeQueries: 0, queries: 1, cacheMisses: 1, rowsScanned: 30, bytesScanned: 400, queryMs: 10, busy: 0, warmProjections: 0, coldProjections: 1, historyBytes: 5000, retainedBytes: 6000 };
+  const before: SourceCosts = { process_id, as_of_ms: 100, identity: { bootId: 'b', build: 'c', version: '1', configRevision: 'd', schemaVersion: 1 }, sources: { aggregate: cost, evidence: cost }, retained_bytes_scope: 'process_shared_work_pool' };
+  return sourceCostDelta(before, { ...before, as_of_ms: 101 });
+}
 function fixture(point = points[0]!) {
   const m = materializeHistory(point, artifact, seed), selection = m.retained_history!;
   const window = selection.query_window_ms, evidence = selection.query_source === 'evidence', expected = (evidence ? 1 : 48) * window / 60000;
+  m.provenance = { process_identities: Array.from({ length: m.repetitions }, (_, repetition) => ({ pid: 100 + repetition, start_ticks: `${1000 + repetition}` })) };
   const until = 20 * 86400000, history: Record<string, any>[] = [];
   const extras: Extras = { repetitions: [], fixture: {}, polling: { count: 0, failed: 0, bytes: 0, elapsed_ms: 0 }, partial_reason: null, history };
   const samples = Array.from({ length: m.repetitions }, (_, repetition) => {
@@ -20,7 +34,7 @@ function fixture(point = points[0]!) {
       population: evidence ? 'request_arrivals' : 'aggregate_histogram_observations', population_complete: true, observed_count_matches_fixture: true, count_matches_fixture: true,
       histogram_count: evidence ? null : expected, expected_histogram_count: evidence ? null : expected, observed_arrivals: evidence ? expected : null, expected_arrivals: evidence ? expected : null,
       coverage: { complete: true, observed_ms: window }, as_of_ms: until + 1, evidence_as_of_ms: until + 1, settled_until_ms: until,
-      coverage_basis: 'committed_observations_as_of', event_time_final: false, work_cost: { status: 'observed' },
+      coverage_basis: 'committed_observations_as_of', event_time_final: false, work_cost: workCost(100 + repetition), histogram_profiles: evidence ? null : profiles(expected),
       identity_cohorts: [seedCohort], identity_cohort_count: 1, identity_cohorts_valid: true, identity_cohorts_truncated: false,
       binding: { process_id: 100 + repetition, start_ticks: `${1000 + repetition}`, artifact_sha256: artifact.sha256 } });
     return { ...initial(repetition, repetition, 'steady', 0), started_at_ms: 0, first_content_at_ms: 1, terminal_at_ms: 2, accepted: true, outcome: 'completed' as const, terminal_correct: true, generator_delay_ms: 0 };

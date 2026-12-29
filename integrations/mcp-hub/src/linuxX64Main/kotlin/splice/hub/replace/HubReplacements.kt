@@ -106,7 +106,7 @@ internal class HubReplacements(
 
     private fun replayRetirement(route: Route, drain: HolderDrain, candidate: ReplacementCandidate) {
         val holder = holders.remember(drain.socket)
-        val quiet = relay.inFlight(drain.socket) == 0 && holder.link?.hasPendingOutput() != true
+        val quiet = relay.inFlight(drain.socket) == 0 && holder.link?.pendingOutput != true
         if (!quiet || !fenceForRetirement(route, drain)) {
             timers.at(clock.now() + RETIRE_RETRY) { retryRetirement(route) }
             return
@@ -235,7 +235,10 @@ private class ReplacementRecovery(
     private fun recover(drain: HolderDrain) {
         val route = context.routes.byKey(drain.key()) ?: return
         reconcileOld(drain)
-        val candidate = drain.candidate ?: return
+        drain.candidate?.let { recoverCandidate(route, drain, it) }
+    }
+
+    private fun recoverCandidate(route: Route, drain: HolderDrain, candidate: ReplacementCandidate) {
         when (drain.phase) {
             ReplacementPhase.ROLLING_BACK -> {
                 context.holders.replacements.retirements.rollbackUnknown(
@@ -245,10 +248,10 @@ private class ReplacementRecovery(
                 confirmCandidateExit(candidate)
             }
             ReplacementPhase.ROLLBACK_UNKNOWN -> confirmCandidateExit(candidate)
-            ReplacementPhase.RETIRING,
-            ReplacementPhase.RETIRE_BLOCKED,
-            ReplacementPhase.RETIRE_UNKNOWN,
-            -> replayRetirement(route, drain, candidate)
+            ReplacementPhase.RETIRING -> replayRetirement(route, drain, candidate)
+            ReplacementPhase.RETIRE_BLOCKED -> reclaimRetirement(route, candidate)
+            // finish() claims an unknown retirement again, and replays it.
+            ReplacementPhase.RETIRE_UNKNOWN -> Unit
             ReplacementPhase.PAUSED,
             ReplacementPhase.CANDIDATE_STARTING,
             ReplacementPhase.CANDIDATE_READY,
@@ -260,6 +263,11 @@ private class ReplacementRecovery(
             ReplacementPhase.UNPINNING,
             -> recoverPinned(route, drain, candidate)
         }
+    }
+
+    /** Only a claimed retirement can complete, so a blocked one is claimed again before its replay. */
+    private fun reclaimRetirement(route: Route, candidate: ReplacementCandidate) {
+        context.holders.replacements.retirements.retry(route)?.let { replayRetirement(route, it, candidate) }
     }
 
     private fun confirmCandidateExit(candidate: ReplacementCandidate) {
@@ -274,8 +282,9 @@ private class ReplacementRecovery(
             drain.socket,
             drain.generation,
             {
-                context.holders.links.reconnect(holder, drain.generation)
-                true
+                val draining = context.holders.replacements.links.old(holder, drain.generation) != null
+                if (draining) context.holders.links.reconnect(holder, drain.generation)
+                draining
             },
         ) {
             context.relay.exited(holder, drain.generation)
@@ -286,31 +295,7 @@ private class ReplacementRecovery(
     private fun recoverPinned(route: Route, drain: HolderDrain, candidate: ReplacementCandidate) {
         if (!pinned(drain)) return
         if (drain.phase.reconnectsOnRecovery && !connected(candidate, drain.phase)) return
-        dispatch(route, drain, candidate)
-    }
-
-    private fun dispatch(route: Route, drain: HolderDrain, candidate: ReplacementCandidate) {
-        when (drain.phase) {
-            ReplacementPhase.COMMITTING -> replay.commit(route, drain, candidate)
-            ReplacementPhase.RETIRING,
-            ReplacementPhase.RETIRE_BLOCKED,
-            -> replayRetirement(route, drain, candidate)
-            ReplacementPhase.ROLLING_BACK -> context.holders.replacements.retirements.rollbackUnknown(
-                route,
-                "the replacement rollback outcome needs its candidate's exact exit",
-            )
-            ReplacementPhase.PAUSED,
-            ReplacementPhase.CANDIDATE_STARTING,
-            ReplacementPhase.CANDIDATE_READY,
-            ReplacementPhase.CANDIDATE_BLOCKED,
-            ReplacementPhase.ROUTED,
-            ReplacementPhase.ROLLBACK_PENDING,
-            ReplacementPhase.RETIRE_UNKNOWN,
-            ReplacementPhase.ROLLBACK_UNKNOWN,
-            ReplacementPhase.OLD_HOLDER_LOST,
-            ReplacementPhase.UNPINNING,
-            -> Unit
-        }
+        if (drain.phase == ReplacementPhase.COMMITTING) replay.commit(route, drain, candidate)
     }
 
     private fun connected(candidate: ReplacementCandidate, phase: ReplacementPhase): Boolean {

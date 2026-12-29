@@ -93,7 +93,7 @@ export interface Corpus {
 
 /** A string that is exactly `@id` is replaced by carriers[id], anywhere in the request or the checks. */
 function resolveCarriers(value: Json, carriers: Record<string, string>): Json {
-  if (typeof value === "string") return value.startsWith("@") && value.slice(1) in carriers ? carriers[value.slice(1)]! : value;
+  if (typeof value === "string") return value.startsWith("@") && Object.hasOwn(carriers, value.slice(1)) ? carriers[value.slice(1)]! : value;
   if (Array.isArray(value)) return value.map((v) => resolveCarriers(v, carriers));
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolveCarriers(v, carriers)]));
@@ -115,11 +115,18 @@ export function loadCorpus(dir: string = CONFORMANCE_DIR): Corpus {
 }
 
 // ── the census: denominators from the source ────────────────────────────────────────────────────────────────────────
-/** The wire names an `enum class <name>` declares with @SerialName, read from the Kotlin source. */
+/** The wire names an `enum class <name>` declares with @SerialName, read from the Kotlin source. Every entry must have
+ *  one: an entry without it would otherwise leave the census with no word that it exists. */
 export function sourceEnumWires(source: string, name: string): string[] {
   const body = new RegExp(`enum class ${name}\\b[^{]*\\{([\\s\\S]*?)\\n\\}`).exec(source)?.[1];
   if (body === undefined) throw new HarnessError(`enum class ${name} not found in the source the census reads`);
-  return [...body.matchAll(/@SerialName\("([^"]+)"\)/g)].map((m) => m[1]!);
+  const entries = body.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").split(";")[0]!;
+  const wires = [...entries.matchAll(/@SerialName\("([^"]+)"\)/g)].map((m) => m[1]!);
+  const names = [...entries.matchAll(/^\s*([A-Z][A-Z0-9_]*)\b/gm)].map((m) => m[1]!);
+  if (names.length === 0 || names.length !== wires.length) {
+    throw new HarnessError(`enum class ${name} declares ${names.length} entries (${names.join(", ")}) and ${wires.length} wire names (${wires.join(", ")})`);
+  }
+  return wires;
 }
 
 export function sourceDialects(root: string = layout().repoRoot): string[] {
@@ -136,7 +143,8 @@ export function census(corpus: Corpus, dialects: string[], modes: string[], harn
   for (const d of dialects) if (!harnessDialects.includes(d)) problems.push(`dialect ${d} has no harness row (no provider, stream or head builder)`);
   for (const m of modes) {
     if (!corpus.manifest.headPrompts[m]) problems.push(`mode ${m} has no head prompt in the manifest`);
-    if (!corpus.manifest.systemSeam[m]) problems.push(`mode ${m} has no system seam expectation in the manifest`);
+    const seam = corpus.manifest.systemSeam[m];
+    if (!seam || seam.present.length + seam.absent.length === 0) problems.push(`mode ${m} has no system seam expectation in the manifest`);
   }
   for (const c of corpus.manifest.classes) {
     const fx = corpus.fixtures[c];
@@ -254,11 +262,13 @@ export function gradeCheck(dialect: string, body: Json, check: Check): string | 
     }
     case "reasoning": {
       // A self-served chat runtime gets an earlier turn's reasoning back as that turn's `reasoning_content`, which its
-      // chat template renders in the turn's think block: whole, on the one turn that carried it.
+      // chat template renders in the turn's think block: whole, on the one turn that carried it, and nowhere else.
       const hits = items.filter((i) => i["role"] === check.role && i["reasoning_content"] === check.text);
-      if (hits.length === 1) return null;
-      const asText = items.some((i) => itemText(i).includes(check.text.slice(0, 40)));
-      const where = asText ? "; the reasoning arrived as visible text instead" : "";
+      const start = check.text.slice(0, 40);
+      const asText = items.some((i) => itemText(i).includes(start));
+      const onOthers = items.filter((i) => i["role"] !== check.role && String(i["reasoning_content"]).includes(start)).map((i) => i["role"]);
+      if (hits.length === 1 && !asText && onOthers.length === 0) return null;
+      const where = (asText ? "; the reasoning arrived as visible text" : "") + (onOthers.length > 0 ? `; the reasoning arrived on role ${onOthers.join(",")}` : "");
       return `expected exactly one ${check.role} item whose reasoning_content is the whole text ${JSON.stringify(check.text.slice(0, 60))}, found ${hits.length}${where}`;
     }
     case "absent":
@@ -481,6 +491,7 @@ function postTurn(port: number, body: Json, bearer: string): Promise<{ status: n
       (r) => {
         let t = "";
         r.on("data", (c) => (t += c));
+        r.on("error", (err) => bad(new HarnessError(`the answer from :${port} broke off after ${t.length} characters: ${err.message}`)));
         r.on("end", () => ok({ status: r.statusCode ?? 0, text: t }));
       },
     );
@@ -497,16 +508,25 @@ export interface CellResult {
   problems: string[];
 }
 
+/** The types of the events in an SSE answer, in order. */
+function eventTypes(text: string): string[] {
+  return text.split("\n").filter((line) => line.startsWith("data:")).map((line) => (JSON.parse(line.slice("data:".length)) as { type: string }).type);
+}
+
 /** One turn into one head: the request the class built, the client's answer and the single upstream request it caused. */
 async function drive(fake: FakeUpstream, port: number, bearer: string, dialect: string, body: Obj): Promise<{ upstream: Json | null; problems: string[] }> {
   fake.turns.length = 0;
   const reply = await postTurn(port, body, bearer);
   const problems: string[] = [];
   if (reply.status !== 200) problems.push(`the head answered ${reply.status}: ${reply.text.slice(0, 160)}`);
-  else if (!reply.text.includes("message_stop")) problems.push("the client stream never reached message_stop");
-  const turns = fake.turns.filter((t) => t.dialect === dialect);
-  if (turns.length !== 1) problems.push(`expected exactly one upstream turn on the ${dialect} wire, saw ${turns.length}`);
-  return { upstream: turns.length === 1 ? turns[0]!.body : null, problems };
+  else {
+    const events = eventTypes(reply.text);
+    if (events.at(-1) !== "message_stop" || events.includes("error")) problems.push(`the client stream did not end cleanly in message_stop: ${events.join(", ")}`);
+  }
+  const [turn, ...more] = fake.turns;
+  if (turn?.dialect === dialect && more.length === 0) return { upstream: turn.body, problems };
+  problems.push(`expected exactly one upstream turn, on the ${dialect} wire, saw ${fake.turns.map((t) => t.dialect).join(", ") || "none"}`);
+  return { upstream: null, problems };
 }
 
 function clientBody(model: string, manifest: Manifest, request: Obj): Obj {
@@ -527,9 +547,11 @@ export async function runCells(
     for (const mode of modes) {
       const key = headKey(dialect, mode);
       const model = RIGS[dialect]!.pinned;
-      const seam = await drive(fake, ports[key]!, bearer, dialect, clientBody(model, corpus.manifest, { messages: [{ role: "user", content: "CONF-SEAM hello" }] }));
-      const seamProblems = seam.upstream === null ? seam.problems : [...seam.problems, ...gradeSeam(dialect, seam.upstream, corpus.manifest.systemSeam[mode]!)];
-      if (!only) results.push({ cell: `system-seam x ${dialect} x ${mode}`, pass: seamProblems.length === 0, problems: seamProblems });
+      if (!only) {
+        const seam = await drive(fake, ports[key]!, bearer, dialect, clientBody(model, corpus.manifest, { messages: [{ role: "user", content: "CONF-SEAM hello" }] }));
+        const problems = seam.upstream === null ? seam.problems : [...seam.problems, ...gradeSeam(dialect, seam.upstream, corpus.manifest.systemSeam[mode]!)];
+        results.push({ cell: `system-seam x ${dialect} x ${mode}`, pass: problems.length === 0, problems });
+      }
       for (const cls of corpus.manifest.classes) {
         if (only && cls !== only) continue;
         const fx = corpus.fixtures[cls]!;
@@ -593,6 +615,7 @@ async function run({ jar, only, keep, jsonOut }: Options): Promise<number> {
   const tmp = mkdtempSync(join(tmpdir(), "splice-conformance-"));
   const fake = new FakeUpstream();
   let daemon: ChildProcess | undefined;
+  let stopped: Promise<void> | undefined;
   const kill = () => {
     try {
       daemon?.kill("SIGKILL");
@@ -623,12 +646,17 @@ async function run({ jar, only, keep, jsonOut }: Options): Promise<number> {
     });
     const child = spawn("java", ["-Xmx1024m", "-jar", jar, "daemon"], { env, stdio: ["ignore", "pipe", "pipe"] });
     daemon = child;
+    // "close" also ends a child that never started, which has no "exit".
+    stopped = new Promise((ok) => child.once("close", () => ok()));
     process.on("exit", kill);
     for (const sig of signals) process.on(sig, onSignal);
     let dlog = "";
     child.stdout.on("data", (c) => (dlog += c));
     child.stderr.on("data", (c) => (dlog += c));
-    const dead = new Promise<never>((_, bad) => child.once("exit", (code) => bad(new HarnessError(`daemon exited (${code}) before it answered\n${dlog.slice(-1500)}`))));
+    const dead = new Promise<never>((_, bad) => {
+      child.once("exit", (code) => bad(new HarnessError(`daemon exited (${code}) before it answered\n${dlog.slice(-1500)}`)));
+      child.once("error", (err) => bad(new HarnessError(`could not start java: ${err.message}`)));
+    });
     dead.catch((err) => {
       recordHandledError("e2e.conformance.daemon-dead-race", err);
     });
@@ -652,8 +680,7 @@ async function run({ jar, only, keep, jsonOut }: Options): Promise<number> {
   } finally {
     kill();
     // The state directory goes only after the daemon has stopped writing to it.
-    const running = daemon;
-    if (running && running.exitCode === null && running.signalCode === null) await new Promise((ok) => running.once("exit", ok));
+    await stopped;
     process.off("exit", kill);
     for (const sig of signals) process.off(sig, onSignal);
     fake.server.close();
@@ -666,7 +693,9 @@ async function run({ jar, only, keep, jsonOut }: Options): Promise<number> {
     for (const p of r.problems) console.log(`        ${p}`);
   }
   const failed = results.filter((r) => !r.pass);
-  console.log(`\nconformance: ${results.length - failed.length}/${results.length} cells pass (${corpus.manifest.classes.length} classes x ${dialects.length} dialects x ${modes.length} modes, plus the system seam of each dialect x mode)`);
+  const cells = `${dialects.length} dialects x ${modes.length} modes`;
+  const graded = only ? `class ${only} x ${cells}` : `${corpus.manifest.classes.length} classes x ${cells}, plus the system seam of each dialect x mode`;
+  console.log(`\nconformance: ${results.length - failed.length}/${results.length} cells pass (${graded})`);
   if (jsonOut) writeFileSync(jsonOut, JSON.stringify(results, null, 2));
   return failed.length === 0 ? 0 : DIVERGENCE_EXIT;
 }

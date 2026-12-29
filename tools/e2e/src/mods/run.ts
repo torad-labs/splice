@@ -153,12 +153,13 @@ export class ModRun {
   async health(previous?: number): Promise<Health> {
     return until("healthy scratch daemon ready on both heads", async () => {
       try {
-        const res = await fetch(this.daemon.url + "/health", { keepalive: false });
+        const res = await fetch(this.daemon.url + "/health", { keepalive: false, signal: AbortSignal.timeout(2_000) });
         if (!res.ok) return;
         const current = await res.json() as Health;
         if (current.ok && current.readyHeads === this.ports.length && current.pid && current.pid !== previous) return current;
       } catch (e) {
-        if (!(e instanceof TypeError)) throw e;
+        const late = e instanceof DOMException && e.name === "TimeoutError";
+        if (!late && !(e instanceof TypeError)) throw e;
       }
     });
   }

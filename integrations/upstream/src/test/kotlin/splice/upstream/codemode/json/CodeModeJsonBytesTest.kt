@@ -34,6 +34,11 @@ class CodeModeJsonBytesTest {
                 assertThrows(CodeModeJsonException::class.java) { CodeModeJson.parse(HexFormat.of().parseHex(hex)) }
             assertEquals(expected, error.diagnostic, hex)
         }
+        // serde's visitor of an empty tuple takes no element, so the first one it meets is refused.
+        val empty = assertThrows(CodeModeJsonException::class.java) {
+            CodeModeJson.read("[1]") { reader -> reader.sequence(0) { reader.ignoreValue() } }
+        }
+        assertEquals("trailing characters at line 1 column 2", empty.diagnostic)
     }
 
     @Test

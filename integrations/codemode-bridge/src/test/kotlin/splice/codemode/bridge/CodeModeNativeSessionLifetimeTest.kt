@@ -4,17 +4,13 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import splice.core.turn.GatewayCustomCall
-import splice.core.turn.RoundHandoffs
 import splice.core.turn.TurnOutcome
-import splice.core.turn.Usage
 import splice.core.util.JsonScalars
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCell
@@ -32,20 +28,11 @@ class CodeModeNativeSessionLifetimeTest : CodeModeBridgeTestSupport() {
         val host = StatefulHost()
         val policy = if (cache) CodeModeRetention(bytes = 1) else CodeModeRetention(perConversation = 1)
         val bridge = bridge(host, retention = policy)
-        val first = ArrayDeque(listOf(outcome(outer("store", STORE_SOURCE)), completedOutcome()))
+        val first = ArrayDeque(listOf(outerOutcome(outer("store", STORE_SOURCE)), completedOutcome()))
         bridge.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
             RoundResult.Outcome(first.removeFirst())
         }.turn()
-        var input = JsonArray(emptyList())
-        val second = ArrayDeque(listOf(outcome(outer("load", LOAD_SOURCE)), completedOutcome()))
-        val next = bridge.interceptor(
-            turn(model = "gpt-6-sol"),
-            disableParallel = false,
-        ).intercept(nextRequest(), RecordingSink()) { body ->
-            input = Json.parseToJsonElement(body).jsonObject.getValue("input").jsonArray
-            RoundResult.Outcome(second.removeFirst())
-        }.turn()
-        assertTrue(next is TurnOutcome.Success)
+        val input = nextTurn(bridge, outerOutcome(outer("load", LOAD_SOURCE)), completedOutcome())
         val output = output(input, "load")
         assertTrue(output.toString().contains("kept"), "record eviction reset the native session store")
         bridge.onHeadStop()
@@ -57,29 +44,38 @@ class CodeModeNativeSessionLifetimeTest : CodeModeBridgeTestSupport() {
         val host = StatefulHost()
         val policy = if (cache) CodeModeRetention(bytes = 1) else CodeModeRetention(perConversation = 1)
         val bridge = bridge(host, retention = policy)
-        val first = ArrayDeque(listOf(outcome(outer("first", YIELD_SOURCE)), completedOutcome()))
+        val first = ArrayDeque(listOf(outerOutcome(outer("first", YIELD_SOURCE)), completedOutcome()))
         bridge.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
             RoundResult.Outcome(first.removeFirst())
         }.turn()
-        var input = JsonArray(emptyList())
-        val second = ArrayDeque(
-            listOf(
-                outcome(outer("second", OTHER_SOURCE)),
-                outcome(waitCall()),
-                completedOutcome(),
-            ),
+        val input = nextTurn(
+            bridge,
+            outerOutcome(outer("second", OTHER_SOURCE)),
+            outerOutcome(CodeModeNativeFixtures.waitCall("wait-first", "first-cell")),
+            completedOutcome(),
         )
+        assertTrue(output(input, "wait-first").toString().contains("suffix"))
+        assertTrue(host.held.closed, "the wait that finished the cell did not close its engine")
+
+        nextTurn(bridge, outerOutcome(outer("parked", PARKED_SOURCE)), completedOutcome())
+        assertFalse(host.parked.closed, "the cell must still be yielded when the head stops")
+        bridge.onHeadStop()
+        assertTrue(host.parked.closed, "head stop did not close the yielded native engine")
+    }
+
+    /** The conversation's next request, on another model, answered by [replies]: the input of its last post. */
+    private suspend fun nextTurn(bridge: CodexCodeModeBridge, vararg replies: TurnOutcome.Success): JsonArray {
+        val pending = ArrayDeque(replies.toList())
+        var input = JsonArray(emptyList())
         val next = bridge.interceptor(
             turn(model = "gpt-6-sol"),
             disableParallel = false,
         ).intercept(nextRequest(), RecordingSink()) { body ->
             input = Json.parseToJsonElement(body).jsonObject.getValue("input").jsonArray
-            RoundResult.Outcome(second.removeFirst())
+            RoundResult.Outcome(pending.removeFirst())
         }.turn()
-        assertTrue(next is TurnOutcome.Success)
-        assertTrue(output(input, "wait-first").toString().contains("suffix"))
-        bridge.onHeadStop()
-        assertTrue(host.held.closed, "head stop did not close the yielded native engine")
+        assertTrue(next is TurnOutcome.Success, next.toString())
+        return input
     }
 
     private fun nextRequest(): String = """{"input":[{"role":"developer","content":"s"},""" +
@@ -92,28 +88,7 @@ class CodeModeNativeSessionLifetimeTest : CodeModeBridgeTestSupport() {
         ) == id && JsonScalars.str(it, "type") in OUTPUT_TYPES
     }
 
-    private fun waitCall(): GatewayCustomCall {
-        val arguments = """{"cell_id":"first-cell"}"""
-        return GatewayCustomCall(
-            "wait-first",
-            "wait",
-            arguments,
-            buildJsonObject {
-                put(
-                    "type",
-                    "function_call",
-                ); put("call_id", "wait-first"); put("name", "wait"); put("arguments", arguments)
-            },
-        )
-    }
-
-    private fun outcome(call: GatewayCustomCall): TurnOutcome.Success = TurnOutcome.Success(
-        false,
-        false,
-        Usage(),
-        handoffs = RoundHandoffs(customCalls = listOf(call)),
-    )
-
+    /** It never closes a cell itself, so a closed cell is one the bridge closed. */
     private class StatefulHost : NativeCodeModeLifecycle {
         private val values = mutableMapOf<String, String>()
         val held =
@@ -121,6 +96,8 @@ class CodeModeNativeSessionLifetimeTest : CodeModeBridgeTestSupport() {
                 "first-cell",
                 ArrayDeque(listOf(CodeModeStep.Yielded("first-cell", "prefix"), CodeModeStep.Completed("suffix"))),
             )
+        val parked = Cell("parked-cell", ArrayDeque(listOf(CodeModeStep.Yielded("parked-cell", "parked"))))
+
         override suspend fun start(
             source: String,
             tools: Set<String>,
@@ -144,12 +121,13 @@ class CodeModeNativeSessionLifetimeTest : CodeModeBridgeTestSupport() {
                 ArrayDeque(listOf(CodeModeStep.Completed(values[sessionKey] ?: "missing"))),
             )
             YIELD_SOURCE -> held
+            PARKED_SOURCE -> parked
             OTHER_SOURCE -> Cell("other-cell", ArrayDeque(listOf(CodeModeStep.Completed("other"))))
             else -> error("Unexpected source")
         }
 
-        override fun closeSession(sessionKey: String) { values.remove(sessionKey); held.close() }
-        override fun close() { values.clear(); held.close() }
+        override fun closeSession(sessionKey: String) { values.remove(sessionKey) }
+        override fun close() { values.clear() }
     }
 
     private class Cell(override val cellId: String, private val steps: ArrayDeque<CodeModeStep>) : NativeCodeModeCell {
@@ -171,5 +149,6 @@ private const val STORE_SOURCE = "store('x','kept')"
 private const val LOAD_SOURCE = "text(load('x'))"
 private const val YIELD_SOURCE = "text('prefix'); await yield_control(); text('suffix')"
 private const val OTHER_SOURCE = "text('other')"
+private const val PARKED_SOURCE = "text('parked'); await yield_control()"
 
 private val OUTPUT_TYPES = setOf("custom_tool_call_output", "function_call_output")

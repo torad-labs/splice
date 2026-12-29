@@ -1,9 +1,8 @@
 package splice.client
 
 // PORT-OF: server/test/launcher.test.mjs prepareClaudexConfig pins @ pre-public-port-baseline — refuses outside
-// .claude*, settings is a REAL merged file (never a symlink), availableModels + enforce +
-// preserved-allowed-model + statusline, shared items symlinked, a real operator DIRECTORY never
-// deleted, .claude.json gets modelOptionsCache + MCP inherit + PORT_KEYS + onboarding, isolate
+// .claude*, settings is a REAL merged file (never a symlink) with the statusline and no model list, shared items
+// symlinked, a real operator DIRECTORY never deleted, .claude.json gets MCP inherit + PORT_KEYS + onboarding, isolate
 // overrides share.
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -47,7 +46,7 @@ class ClaudeConfigMaterializerTest {
         configDir.resolve(".claude.json").writeText(corrupt)
 
         assertThrows(IOException::class.java) {
-            materializer(home).materialize(configDir, allPolicy)
+            ClaudeConfigMaterializer(home).materialize(configDir, allPolicy)
         }
         assertEquals(
             corrupt,
@@ -64,7 +63,7 @@ class ClaudeConfigMaterializerTest {
         seedGlobal(home)
         val configDir = home.resolve(".claude-head")
 
-        materializer(home).materialize(configDir, allPolicy)
+        ClaudeConfigMaterializer(home).materialize(configDir, allPolicy)
 
         val perms = { p: Path -> PosixFilePermissions.toString(Files.getPosixFilePermissions(p)) }
         assertEquals("rw-------", perms(configDir.resolve("settings.json")))
@@ -77,18 +76,16 @@ class ClaudeConfigMaterializerTest {
         val configDir = home.resolve(".claude-head")
         val before = HandledFailures.totalCount()
 
-        materializer(home).materialize(configDir, allPolicy)
+        ClaudeConfigMaterializer(home).materialize(configDir, allPolicy)
 
         assertEquals(before, HandledFailures.totalCount())
     }
 
-    private val allPolicy = ClaudePolicy(
-        share = setOf("settings", "mcps", "agents", "commands", "skills", "hooks", "plugins", "CLAUDE.md"),
-        isolate = emptySet(),
-    )
-    private val statusline = "\"/usr/bin/curl\" -s :3096/statusline"
+    private val seed = MaterializerSeed()
+    private val allPolicy = seed.policy
+    private val statusline = seed.statusline
 
-    private fun materializer(home: Path) = ClaudeConfigMaterializer(home)
+    private fun seedGlobal(home: Path) = seed.global(home)
 
     // DR-39: linkShared's best-effort legs were best-effort AND silent — a head could launch
     // without the operator's agents/skills/hooks layer and nothing said so. Deterministic
@@ -128,21 +125,10 @@ class ClaudeConfigMaterializerTest {
         MaterializeSpec(configDir, policy, statusline),
     )
 
-    private fun seedGlobal(home: Path) {
-        val g = home.resolve(".claude")
-        Files.createDirectories(g.resolve("agents"))
-        Files.createDirectories(g.resolve("commands"))
-        g.resolve("settings.json").writeText("""{"theme":"dark","permissions":{"allow":["Bash"]}}""")
-        g.resolve("CLAUDE.md").writeText("global rules")
-        home.resolve(".claude.json").writeText(
-            """{"mcpServers":{"fs":{"command":"x"}},"verbose":true,"theme":"dark","extra":"keepme"}""",
-        )
-    }
-
     @Test
     fun `refuses to materialize outside a claude dir`(@TempDir tmp: Path) {
         assertThrows(IllegalArgumentException::class.java) {
-            materializer(tmp).materialize(
+            ClaudeConfigMaterializer(tmp).materialize(
                 tmp.resolve("other"),
                 allPolicy,
             )
@@ -154,7 +140,7 @@ class ClaudeConfigMaterializerTest {
         seedGlobal(tmp)
         val dir = tmp.resolve(".claude-codex")
         Files.createDirectories(dir.resolve("agents")) // a REAL dir the operator made
-        materializer(tmp).materialize(dir, allPolicy)
+        ClaudeConfigMaterializer(tmp).materialize(dir, allPolicy)
         assertTrue(dir.resolve("commands").isSymbolicLink()) // fresh link
         assertFalse(dir.resolve("agents").isSymbolicLink()) // real dir preserved, not replaced
         assertTrue(Files.isDirectory(dir.resolve("agents")))
@@ -164,7 +150,7 @@ class ClaudeConfigMaterializerTest {
     fun `claude json gets mcp inherit, port keys, onboarding`(@TempDir tmp: Path) {
         seedGlobal(tmp)
         val dir = tmp.resolve(".claude-codex")
-        val result = materializer(tmp).materialize(dir, allPolicy)
+        val result = ClaudeConfigMaterializer(tmp).materialize(dir, allPolicy)
         assertEquals(1, result.mcpServers)
         val obj = Json.parseToJsonElement(dir.resolve(".claude.json").readText()).jsonObject
         // head-catalog (Nov 19, 2026): no additionalModelOptionsCache written
@@ -185,7 +171,7 @@ class ClaudeConfigMaterializerTest {
         headSessions.resolve("12345.json").writeText("""{"pid":12345}""")
         headSessions.resolve("12345.abc.key").writeText("k")
         val policy = ClaudePolicy(share = allPolicy.share + "sessions", isolate = emptySet())
-        materializer(tmp).materialize(dir, policy)
+        ClaudeConfigMaterializer(tmp).materialize(dir, policy)
         assertTrue(headSessions.isSymbolicLink())
         assertEquals(globalSessions, Files.readSymbolicLink(headSessions))
         // registrations moved with the dir swap: a live session keeps writing through the link
@@ -200,7 +186,7 @@ class ClaudeConfigMaterializerTest {
         Files.createDirectories(globalSessions)
         val dir = tmp.resolve(".claude-codex")
         val policy = ClaudePolicy(share = allPolicy.share + "sessions", isolate = emptySet())
-        repeat(2) { materializer(tmp).materialize(dir, policy) }
+        repeat(2) { ClaudeConfigMaterializer(tmp).materialize(dir, policy) }
         assertTrue(dir.resolve("sessions").isSymbolicLink())
         assertEquals(globalSessions, Files.readSymbolicLink(dir.resolve("sessions")))
     }
@@ -220,7 +206,7 @@ class ClaudeConfigMaterializerTest {
         val headSessions = dir.resolve("sessions")
         Files.createDirectories(headSessions)
         val policy = ClaudePolicy(share = allPolicy.share + "sessions", isolate = emptySet())
-        materializer(tmp).materialize(dir, policy)
+        ClaudeConfigMaterializer(tmp).materialize(dir, policy)
         assertTrue(Files.isDirectory(tmp.resolve(".claude/sessions")), "the registry must be created")
         assertTrue(headSessions.isSymbolicLink(), "a sharing head must end up linked, not left private")
         assertEquals(tmp.resolve(".claude/sessions"), Files.readSymbolicLink(headSessions))
@@ -234,7 +220,7 @@ class ClaudeConfigMaterializerTest {
         val headSessions = dir.resolve("sessions")
         Files.createDirectories(headSessions)
         val policy = ClaudePolicy(share = allPolicy.share + "sessions", isolate = setOf("sessions"))
-        materializer(tmp).materialize(dir, policy)
+        ClaudeConfigMaterializer(tmp).materialize(dir, policy)
         assertFalse(headSessions.isSymbolicLink())
         assertTrue(Files.isDirectory(headSessions, NOFOLLOW_LINKS))
     }
@@ -247,7 +233,7 @@ class ClaudeConfigMaterializerTest {
         val headSessions = dir.resolve("sessions")
         Files.createDirectories(headSessions.resolve("weird-subdir"))
         val policy = ClaudePolicy(share = allPolicy.share + "sessions", isolate = emptySet())
-        materializer(tmp).materialize(dir, policy)
+        ClaudeConfigMaterializer(tmp).materialize(dir, policy)
         assertFalse(headSessions.isSymbolicLink())
         assertTrue(Files.isDirectory(headSessions.resolve("weird-subdir")))
     }
@@ -261,7 +247,7 @@ class ClaudeConfigMaterializerTest {
             share = setOf("settings", "mcps", "skills", "hooks", "agents", "commands", "plugins", "claude_md"),
             isolate = emptySet(),
         )
-        val result = materializer(tmp).materialize(dir, policy)
+        val result = ClaudeConfigMaterializer(tmp).materialize(dir, policy)
         // CLAUDE.md shares despite the "claude_md" alias (the bug this pins) — and agents/commands too
         assertTrue(dir.resolve("CLAUDE.md").isSymbolicLink())
         assertTrue(dir.resolve("agents").isSymbolicLink())
@@ -278,7 +264,7 @@ class ClaudeConfigMaterializerTest {
         seedGlobal(tmp)
         val dir = tmp.resolve(".claude-codex")
         val policy = ClaudePolicy(share = setOf("claude_md", "mcps"), isolate = setOf("claude_md"))
-        val result = materializer(tmp).materialize(dir, policy)
+        val result = ClaudeConfigMaterializer(tmp).materialize(dir, policy)
         assertFalse(Files.exists(dir.resolve("CLAUDE.md"), NOFOLLOW_LINKS)) // isolated
         assertEquals(1, result.mcpServers) // mcps still shared
     }
@@ -288,7 +274,7 @@ class ClaudeConfigMaterializerTest {
         seedGlobal(tmp)
         tmp.resolve(".claude/commands/foo.md").writeText("a global command") // to assert it survives
         val dir = tmp.resolve(".claude-codex")
-        materializer(tmp).materialize(
+        ClaudeConfigMaterializer(tmp).materialize(
             MaterializeSpec(
                 configDir = dir,
                 policy = allPolicy,
@@ -317,7 +303,7 @@ class ClaudeConfigMaterializerTest {
     fun `no login interception when loginCommand is blank`(@TempDir tmp: Path) {
         seedGlobal(tmp)
         val dir = tmp.resolve(".claude-codex")
-        materializer(tmp).materialize(dir, allPolicy) // shim: loginCommand=""
+        ClaudeConfigMaterializer(tmp).materialize(dir, allPolicy) // shim: loginCommand=""
         assertFalse(Files.exists(dir.resolve("splice-login-hook.sh")))
         assertTrue(dir.resolve("commands").isSymbolicLink()) // stays a plain shared symlink
     }
@@ -331,7 +317,7 @@ class ClaudeConfigMaterializerTest {
     fun `no capture hook is installed when tokenCapture is absent`(@TempDir tmp: Path) {
         seedGlobal(tmp)
         val dir = tmp.resolve(".claude-openrouter-configured")
-        materializer(tmp).materialize(
+        ClaudeConfigMaterializer(tmp).materialize(
             MaterializeSpec(
                 configDir = dir,
                 policy = allPolicy,
@@ -353,7 +339,7 @@ class ClaudeConfigMaterializerTest {
     fun `api-key head WITHOUT capture still gets login, opening splice's accounts page`(@TempDir tmp: Path) {
         seedGlobal(tmp)
         val dir = tmp.resolve(".claude-fireworks")
-        materializer(tmp).materialize(
+        ClaudeConfigMaterializer(tmp).materialize(
             MaterializeSpec(
                 configDir = dir,
                 policy = allPolicy,
@@ -374,7 +360,7 @@ class ClaudeConfigMaterializerTest {
     fun `api-key head with capture opens the accounts page on login and spawns nothing`(@TempDir tmp: Path) {
         seedGlobal(tmp)
         val dir = tmp.resolve(".claude-openrouter")
-        materializer(tmp).materialize(
+        ClaudeConfigMaterializer(tmp).materialize(
             MaterializeSpec(
                 configDir = dir,
                 policy = allPolicy,
@@ -394,12 +380,11 @@ class ClaudeConfigMaterializerTest {
             loginHook.contains("nohup"),
             "nothing may be spawned: a detached api-key login has no TTY and cannot prompt",
         )
-        // capture hook: env name, quote-anchored pattern, store via splice key set --stdin, blocked
+        // capture hook: env name, token pattern, store via splice key set --stdin (run in KeyCaptureNoRestartTest)
         val capture = dir.resolve("splice-key-capture-hook.sh").readText()
         assertTrue(capture.contains("OPENROUTER_API_KEY"))
         assertTrue(capture.contains("sk-or-[A-Za-z0-9_-]{20,}"))
         assertTrue(capture.contains("splice key set OPENROUTER_API_KEY --stdin"))
-        assertTrue(capture.contains("\\\"prompt\\\""))
         // settings.json wires BOTH UserPromptSubmit hooks
         val settings = Json.parseToJsonElement(dir.resolve("settings.json").readText()).jsonObject
         val ups = settings["hooks"]!!.jsonObject["UserPromptSubmit"]!!.jsonArray.toString()
@@ -413,7 +398,7 @@ class ClaudeConfigMaterializerTest {
     fun `advertiseKeySetup installs the SessionStart advertiser`(@TempDir tmp: Path) {
         seedGlobal(tmp)
         val dir = tmp.resolve(".claude-openrouter")
-        materializer(tmp).materialize(
+        ClaudeConfigMaterializer(tmp).materialize(
             MaterializeSpec(
                 configDir = dir,
                 policy = allPolicy,

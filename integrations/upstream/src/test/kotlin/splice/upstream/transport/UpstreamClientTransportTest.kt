@@ -8,7 +8,7 @@
 // answers which failures may be RE-ISSUED as a stream, and it was never meant to gate the
 // connect-phase attempt budget. The pins below cover both directions: the unnamed IOException
 // spends the budget as a possible duplicate, the named types keep their exact phase, and
-// cancellation still aborts on attempt one. What reaches the seam at all is catchCancellable's
+// cancellation still aborts on attempt one. What reaches the seam at all is runCatchingCancellable's
 // catch list — IOException, SerializationException, IllegalArgumentException — so a truncated
 // body now retries (the row's best consequence) and a bad base_url spends the whole ~1.5s budget
 // before failing (its trade). An IllegalState, an NPE, any other RuntimeException is never
@@ -35,9 +35,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.upstream.ClientFrameEmitted
@@ -56,12 +53,6 @@ import kotlin.coroutines.cancellation.CancellationException
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
 class UpstreamClientTransportTest {
-    private val fakeAuth = object : RefreshableAuthProvider {
-        override suspend fun credentials(): Credentials? = Credentials.ApiKey("k", "x-api-key", "")
-        override suspend fun refresh(): Credentials? = null
-        override suspend fun describe(): AuthDescription = AuthDescription(true, "fake", emptyMap())
-    }
-
     private fun ctx(
         onRetry: RetryNotice = RetryNotice {},
         clientFrameEmitted: ClientFrameEmitted = ClientFrameEmitted { true },
@@ -86,8 +77,9 @@ class UpstreamClientTransportTest {
     )
 
     @Test
-    fun `a name that does not resolve waits the unreachable schedule`() = runTest {
-        for (failure in listOf(UnresolvedAddressException(), UnknownHostException("dns blip"))) {
+    fun `a name that does not resolve and a refused connection wait the same unreachable schedule`() = runTest {
+        val failures = listOf(UnresolvedAddressException(), UnknownHostException("blip"), ConnectException("refused"))
+        for (failure in failures) {
             val calls = AtomicInteger()
             val engine = MockEngine {
                 if (calls.incrementAndGet() <= 2) throw failure
@@ -98,7 +90,7 @@ class UpstreamClientTransportTest {
                 ctx(),
                 "{}",
             ) { "reached-block" }
-            assertEquals("reached-block", out)
+            assertEquals("reached-block", out, "${failure::class.simpleName}")
             assertEquals(listOf(1_000L, 2_000L), waits, "${failure::class.simpleName}")
         }
     }
@@ -271,7 +263,7 @@ class UpstreamClientTransportTest {
 class UnclassifiedTransportFailureTest {
     @Test
     fun `the transport seam rethrows cancellation with a full budget`() {
-        // The transport path cannot deliver a cancellation here: catchCancellable captures
+        // The transport path cannot deliver a cancellation here: runCatchingCancellable captures
         // IOException, SerializationException and IllegalArgumentException, and a
         // CancellationException is none of them, so it propagates before this seam. The guard
         // V4-66 added is therefore proven where it lives rather than assumed from the call site.
@@ -310,12 +302,6 @@ class UnclassifiedTransportFailureTest {
  *  UTF-8 length of the JSON it sends, with request compression off and on, never the compressed length. In its
  *  own class for the reason the one above gives: UpstreamClientTransportTest sits close to LargeClass. */
 class UpstreamRequestBytesStampTest {
-    private val fakeAuth = object : RefreshableAuthProvider {
-        override suspend fun credentials(): Credentials? = Credentials.ApiKey("k", "x-api-key", "")
-        override suspend fun refresh(): Credentials? = null
-        override suspend fun describe(): AuthDescription = AuthDescription(true, "fake", emptyMap())
-    }
-
     /** Characters of every UTF-8 width, so the JSON's byte length is not its character count. */
     private val bodyJson = """{"model":"x","content":"héllo — 世界 🐉"}"""
 

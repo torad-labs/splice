@@ -66,9 +66,9 @@ internal class CodeModeStreams(
 ) {
     private val scope = LifecycleScope(ProcessDispatchers().io())
     private val rounds = ConcurrentHashMap<String, CodeModeLiveRound>()
-    private val reading: MutableSet<CodeModeLiveRound> = ConcurrentHashMap.newKeySet()
 
-    /** #525: the conversation each reading round was begun for, so a retiring head can stop one conversation's. */
+    /** The rounds whose readers run, each with the conversation it was begun for, so a retiring head can stop one
+     *  conversation's (#525). */
     private val readingKeys = ConcurrentHashMap<CodeModeLiveRound, String>()
 
     fun begin(
@@ -86,13 +86,9 @@ internal class CodeModeStreams(
         recovery = context.recovery,
     ).also { round ->
         if (CODE_MODE_EARLY_WRITE_TOOL in context.turn.tools) round.switching.streamEarlyWrites()
-        reading += round
         readingKeys[round] = context.key
         context.postedSources += round
-        round.start(scope, post, body) {
-            reading.remove(round)
-            readingKeys.remove(round)
-        }
+        round.start(scope, post, body) { readingKeys.remove(round) }
     }
 
     fun keep(record: CodeModeRecord, round: CodeModeLiveRound, predecessor: CodeModeRecord? = null) {
@@ -213,13 +209,14 @@ internal class CodeModeStreams(
      *  go of a conversation while the others it still answers read on). */
     fun stop(key: String? = null) {
         if (key == null) {
-            reading.forEach(CodeModeLiveRound::stop)
+            readingKeys.keys.forEach(CodeModeLiveRound::stop)
             scope.coroutineContext.cancelChildren()
             rounds.clear()
             return
         }
-        val owned = reading.filter { readingKeys[it] == key || it.key == key } + rounds.values.filter { it.key == key }
-        owned.distinct().forEach(CodeModeLiveRound::stop)
+        val owned = readingKeys.filter { (round, begun) -> begun == key || round.key == key }.keys +
+            rounds.values.filter { it.key == key }
+        owned.forEach(CodeModeLiveRound::stop)
         rounds.entries.removeIf { (_, round) -> round.key == key }
     }
 }

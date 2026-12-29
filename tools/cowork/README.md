@@ -78,7 +78,9 @@ and any unsent draft before using a new ID.
 The helper pastes long messages in pieces because Desktop can turn a longer paste
 into an attachment. While words are in the box unsent, `<receipt>.typing`
 stands beside the receipts. On GNOME the clipboard comes back in every format
-unless you copied something meanwhile. X11 puts back plain text only: save rich
+unless you copied something meanwhile, which ends the paste and stays. A copy
+with a format that can't be read is left alone, and nothing is pasted, unless you
+use `--replace-clipboard`. X11 puts back plain text only: save rich
 content first or use `--replace-clipboard` to discard it. Clipboard managers
 can retain a copy.
 
@@ -111,7 +113,8 @@ running Desktop is frozen, that second start ends it after 20 seconds, with ever
 chat in it. `link.sh LOCK GATE COMMAND...` carries links without that risk: one at
 a time, none while another waits untaken, and it ends a carrier that isn't
 answered in 10 seconds. The link stays queued and Desktop takes it once it
-answers. Anything that hands Desktop a link should run this script (feature
+answers. A link that got no turn within that time is not sent: the script ends
+with 75, and `splice-cowork` keeps the request and asks again. Anything that hands Desktop a link should run this script (feature
 `link`) with the same gate, `eli-desktop-link-<uid>` in the temporary folder.
 
 ## GNOME Wayland: the Keyboard lender

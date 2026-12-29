@@ -15,10 +15,13 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.time.format.ResolverStyle
 
 // why: one rotate is rare (64 MB of turns) and per-second is unique enough that two rotates of the
-// same file in one process cannot collide on the archived name.
-private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+// same file in one process cannot collide on the archived name. Strict, so a date no calendar has
+// (Feb 30) is a stray file's name and not an archive moved to another day.
+private val STAMP: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss'Z'").withResolverStyle(ResolverStyle.STRICT)
 
 // why: the stamp is floored to the second, so a row written in the same second as the rotation can
 // carry a timestamp up to 999 ms past it.

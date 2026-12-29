@@ -41,6 +41,16 @@ test("a request without the standing prompt is red: the shipped default no longe
 test("a leading developer item with other text is red, never sanctioned", () => {
   const edited = { role: "developer", content: `${shippedPrompt}\n\nOne more rule.` };
   expect(grade(leading(edited)).some((p) => p.includes("upstream[0].input[0]") && p.includes("sanctioned"))).toBe(true);
+  // The other sanctions are as exact: the pinned value counts only in the field that names it, and a list is no object.
+  const pinned = { reasoning_summary_delivery: "sequential_cutoff" };
+  const differences = (expected: unknown, observed: unknown): string[] => {
+    const problems: string[] = [];
+    gradeUpstream([expected] as never, [observed], sanctionedFields(ledger), problems);
+    return problems;
+  };
+  expect(differences({}, { stream_options: pinned })).toEqual([]);
+  expect(differences({ nested: {} }, { nested: { stream_options: pinned } })).toHaveLength(1);
+  expect(differences({ metadata: {} }, { metadata: [] })).toHaveLength(1);
 });
 
 test("the shipped item anywhere but first is red", () => {

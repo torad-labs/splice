@@ -4,17 +4,13 @@ package splice.dialect.responses.stream
 
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.turn.TurnOutcome
-
-private fun ev(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
+import splice.upstream.sse.StopSequenceCut
 
 private fun delta(text: String) = ev("""{"type":"response.output_text.delta","output_index":0,"delta":"$text"}""")
 
@@ -24,10 +20,6 @@ private val messageAdded = ev("""{"type":"response.output_item.added","output_in
 private fun messageDone(text: String) = ev(
     """{"type":"response.output_item.done","output_index":0,"item":{"type":"message",
        "content":[{"type":"output_text","text":"$text"}]}}""",
-)
-
-private val completed = ev(
-    """{"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":100,"output_tokens":7}}}""",
 )
 
 /** A completed response whose snapshot holds the message [text]: the backend's final word on the answer. */
@@ -92,6 +84,28 @@ class ResponsesStopSequenceTest {
         assertTrue(sink.calls.none { "</bl" in it || "extra" in it }, "nothing from the stop on reaches the client")
         assertEquals("</block>", outcome.stopSequence)
         assertEquals("ok", outcome.text.bodyText)
+
+        val split = RecordingSink()
+        val cut = StopSequenceCut(split, listOf("END"))
+        cut.addTextBlock("aE")
+        cut.addTextBlock("NDz")
+        assertEquals(listOf("addText:a"), split.calls, "a stop split between two whole blocks is found too")
+        assertEquals("END", cut.matched)
+
+        val unmatched = RecordingSink()
+        with(StopSequenceCut(unmatched, listOf("END"))) {
+            addTextBlock("aE")
+            closeAll()
+        }
+        assertEquals(listOf("addText:a", "closeAll", "addText:E"), unmatched.calls, "no stop followed the held text")
+
+        val rounds = StopSequenceCut(RecordingSink(), listOf("END"))
+        rounds.addTextBlock("old ")
+        rounds.roundBegins()
+        rounds.addTextBlock("newE")
+        rounds.discard()
+        rounds.addTextBlock("END")
+        assertEquals("old ", rounds.shownText, "a dropped round leaves what was settled before it")
     }
 
     @Test
@@ -101,7 +115,7 @@ class ResponsesStopSequenceTest {
             listOf(messageAdded, delta("a</b"), messageDone("a</b"), completedWith("a</b")).asFlow(),
             sink,
         ) as TurnOutcome.Success
-        assertTrue(sink.calls.any { "</b" in it }, "the held text reaches the client")
+        assertEquals("a</b", shownText(sink), "the held text reaches the client, once")
         assertNull(outcome.stopSequence)
     }
 
@@ -123,7 +137,8 @@ class ResponsesStopSequenceTest {
         assertEquals(listOf("text#0:<block>no</bl"), sink.calls.filter { it.startsWith("text#") })
     }
 
-    /** Every text delta the client was sent, joined. */
+    /** All the text the client was sent, streamed or added after the stream, in order. */
     private fun shownText(sink: RecordingSink): String =
-        sink.calls.filter { it.startsWith("text#") }.joinToString("") { it.substringAfter(':') }
+        sink.calls.filter { it.startsWith("text#") || it.startsWith("addText:") }
+            .joinToString("") { it.substringAfter(':') }
 }

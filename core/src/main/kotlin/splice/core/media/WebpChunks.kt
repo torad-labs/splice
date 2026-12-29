@@ -41,9 +41,7 @@ internal class WebpChunks(private val at: ImageBytes, private val magics: ImageM
         while (found == null && cursor + CHUNK_HEADER < end) {
             val start = cursor.toInt()
             val size = at.leU32(b, start + TAG_LEN)
-            // Before parsing, not after: a chunk that declares it owns nothing owns nothing, and a
-            // zero size also cannot advance the cursor, so a file full of them would spin here.
-            if (size <= 0) break
+            // An empty chunk owns no dimensions, and the walk still moves past its header.
             found = chunk(b, at.ascii(b, start, TAG_LEN), start + CHUNK_HEADER, size, end)
             cursor += CHUNK_HEADER + size + (size and 1L)
         }

@@ -105,10 +105,15 @@ class HooksReadTest {
             worker = { kind = "carrier-pigeon" }
             [hooks.session_start]
             worker = { kind = "http", url = "http://127.0.0.1:9/hook", server = "docs" }
+            [hooks.response]
+            worker = { kind = "mcp" }
             """.trimIndent(),
         )
 
         assertTrue(faults.any { "kind is neither http nor mcp" in it }, faults.joinToString("\n"))
+        assertTrue(faults.none { "carrier-pigeon" in it }, "a finding names the key, never its value: $faults")
+        val absent = faults.filter { "hooks.response.worker" in it }
+        assertEquals(2, absent.size, "every missing key is named at once: $faults")
         assertTrue(faults.any { "worker.server is not a key this worker kind takes" in it }, faults.joinToString("\n"))
     }
 

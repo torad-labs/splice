@@ -21,7 +21,7 @@ import java.nio.file.Path
 // why: proof (f) ran on this version by hand, so it holds before splice's own check has recorded it. It is the
 // one version that shortcut covers, and it stays here when the Claude Code version splice is tested on moves on:
 // a newer one holds only once the check has recorded it.
-public const val PLUGIN_FLAG_PROVEN_VERSION: String = "2.1.296"
+internal const val PLUGIN_FLAG_PROVEN_VERSION: String = "2.1.296"
 private const val VERSIONS_KEY = "versions"
 private const val HOLDS_KEY = "holds"
 private const val CHECKED_AT_KEY = "checked_at"
@@ -36,23 +36,27 @@ public class PluginFlagVerdicts(stateDir: Path, public val versionsDir: Path) {
     private val file = dir.resolve("plugin-flag.json")
     private val json = Json { prettyPrint = true }
 
-    /** True when the launch may pass `--plugin-dir-no-mcp` to this version. Unreadable reads as no verdict. */
-    public fun holds(version: String): Boolean = version == PLUGIN_FLAG_PROVEN_VERSION || all()[version]?.holds == true
+    /** True when the launch may pass `--plugin-dir-no-mcp` to this version: what the check recorded, and the proof by
+     *  hand where it recorded nothing. Unreadable reads as no verdict. */
+    public fun holds(version: String): Boolean = all()[version]?.holds ?: (version == PLUGIN_FLAG_PROVEN_VERSION)
 
     /** Every recorded verdict by version; an absent or unreadable file is none. */
-    public fun all(): Map<String, PluginFlagVerdict> {
-        val versions = read()[VERSIONS_KEY] as? JsonObject ?: return emptyMap()
-        return versions.mapNotNull { (version, entry) -> verdict(entry as? JsonObject)?.let { version to it } }.toMap()
+    public fun all(): Map<String, PluginFlagVerdict> = try {
+        recorded()
+    } catch (failure: IOException) {
+        HandledFailures.record("plugin_flag_verdicts.read_io", failure)
+        emptyMap()
     }
 
     /** The failed verdicts of versions still installed: the ones doctor names. */
     public fun installedFailures(): Map<String, PluginFlagVerdict> =
         all().filter { (version, verdict) -> !verdict.holds && Files.isRegularFile(versionsDir.resolve(version)) }
 
-    /** Records [verdict] for [version], keeping every other entry. */
+    /** Records [verdict] for [version], keeping every other entry: a file that cannot be read is left as it is, and
+     *  the disk's IOException thrown. */
     @Synchronized
     public fun record(version: String, verdict: PluginFlagVerdict) {
-        val kept = all() + (version to verdict)
+        val kept = recorded() + (version to verdict)
         val body = buildJsonObject {
             put(VERSIONS_KEY, JsonObject(kept.mapValues { (_, it) -> entry(it) }))
         }
@@ -73,13 +77,18 @@ public class PluginFlagVerdicts(stateDir: Path, public val versionsDir: Path) {
         return PluginFlagVerdict(holds, at, (entry[WHY_KEY] as? JsonPrimitive)?.contentOrNull)
     }
 
-    private fun read(): JsonObject = try {
-        if (Files.isRegularFile(file)) Json.parseToJsonElement(Files.readString(file)) as? JsonObject else null
-    } catch (failure: IOException) {
-        HandledFailures.record("plugin_flag_verdicts.read_io", failure)
-        null
-    } catch (failure: IllegalArgumentException) {
-        HandledFailures.record("plugin_flag_verdicts.read_parse", failure)
-        null
-    } ?: JsonObject(emptyMap())
+    /** What the file holds; none when there is no file or it is not JSON. Throws the disk's IOException. */
+    private fun recorded(): Map<String, PluginFlagVerdict> {
+        if (Files.notExists(file)) return emptyMap()
+        val text = Files.readString(file)
+        val versions = try {
+            (Json.parseToJsonElement(text) as? JsonObject)?.get(VERSIONS_KEY) as? JsonObject
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("plugin_flag_verdicts.read_parse", failure)
+            null
+        }
+        return versions.orEmpty()
+            .mapNotNull { (version, entry) -> verdict(entry as? JsonObject)?.let { version to it } }
+            .toMap()
+    }
 }

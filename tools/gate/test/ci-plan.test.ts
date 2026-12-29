@@ -4,10 +4,11 @@ import { expect, test } from 'bun:test';
 import { generateSpliceConventionMatrix } from '../../e2e/src/matrix/pict-generator.ts';
 import { readRegistryKinds } from '../../e2e/src/lib/signin-registry.ts';
 import { layout } from '../src/lib/repo.ts';
-import { partitionGraph, verifyReceipts, type TaskNode, type Receipt } from '../src/ci/plan.ts';
+import { JVM_SHARDS, jvmLanes, partitionGraph, verifyReceipts, type TaskNode, type Receipt } from '../src/ci/plan.ts';
+import measured from "../config/ci-task-durations.json";
 const t=(path:string,deps:string[]=[],kind='task'):TaskNode=>({path,deps,kind,actions:true});
 const graph=[t(':core:compileKotlin'),t(':core:compileTestKotlin',[':core:compileKotlin']),t(':core:test',[':core:compileTestKotlin'],'test'),t(':app:compileKotlin',[':core:compileKotlin']),t(':app:test',[':app:compileKotlin'],'test'),t(':app:shadowJar',[':app:compileKotlin']),t(':oracleReplay',[':app:shadowJar'],'ladder'),t(':consoleTests',[],'ladder'),t(':quality-architecture:test',[':core:compileTestKotlin'],'test'),t(':core:detekt',[],'verification'),t(':gateOfRecord',[':core:test',':app:test',':oracleReplay',':consoleTests',':quality-architecture:test',':core:detekt'],'aggregate')];
-test('every selected task is executed or supplied as a dependency by independent owners',()=>{
+test('every selected task is executed or supplied as a dependency by independent owners, however many workers its tests fill',()=>{
  const plan=partitionGraph(graph,[],4);
  expect(plan.workers.find(w=>w.id==='architecture')?.tasks).toContain(':quality-architecture:test');
  expect(plan.workers.find(w=>w.id==='browser')?.tasks).toEqual([':consoleTests']);
@@ -15,6 +16,26 @@ test('every selected task is executed or supplied as a dependency by independent
  const owners=plan.workers.flatMap(w=>w.tasks);
  for(const task of [':core:test',':app:test',':core:detekt',':oracleReplay',':consoleTests',':quality-architecture:test'])expect(owners).toContain(task);
  expect(plan.workers.filter(w=>w.id.startsWith('jvm-')).length).toBe(4);
+  // A pull request gets as many JVM workers as its tests fill, and every test still has an owner.
+  const everything = Object.keys(measured).map((path) => t(path, [], "test"));
+  expect(jvmLanes(everything)).toBe(JVM_SHARDS);
+  expect(jvmLanes([])).toBe(1);
+  // Work of other workers fills no JVM worker, and neither does a test task with nothing to do.
+  expect(jvmLanes([t(":quality-architecture:test", [], "test"), t(":consoleTests", [], "ladder"), { ...t(":app:test", [], "test"), actions: false }])).toBe(1);
+  // A console asset runs a few classes of :app:test, not the suite.
+  expect(jvmLanes([t(":app:test", [], "test")], new Set([":app:test"]))).toBe(1);
+  let before = 1;
+  for (let size = 1; size <= everything.length; size++) {
+    const selected = everything.slice(0, size), lanes = jvmLanes(selected);
+    expect(lanes).toBeGreaterThanOrEqual(before);
+    before = lanes;
+    const plan = partitionGraph(selected, [], lanes);
+    const owners = plan.workers.filter((worker) => worker.id.startsWith("jvm-"));
+    expect(owners).toHaveLength(lanes);
+    for (const { path } of selected) {
+      expect(owners.filter((worker) => worker.tasks.includes(path)), path).toHaveLength(plan.sharded.includes(path) ? lanes : 1);
+    }
+  }
 });
 test('bad dependency graphs refuse instead of dropping unknown obligations',()=>{
  expect(()=>partitionGraph([t(':a',[':missing'])],[],4)).toThrow();

@@ -4,7 +4,7 @@ package splice.core.model
 private const val CALIBRATION_RESOURCE = "/compaction-reserve.tsv"
 private const val CALIBRATION_HEADER = "model\tgrowth_and_prompt_p95\tgeneration_p99"
 
-// why: each calibration row has its model id and two independent p99 measurements.
+// why: each calibration row has its model id, its p95 context growth and its p99 generated output.
 private const val CALIBRATION_COLUMNS = 3
 
 // why: Claude Code subtracts at most this much output budget from its effective context.

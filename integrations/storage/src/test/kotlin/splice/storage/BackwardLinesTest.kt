@@ -6,10 +6,12 @@ package splice.storage
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -87,6 +89,14 @@ class BackwardLinesTest {
         )
 
         assertEquals(listOf("last".toByteArray(), middle, "first".toByteArray()).map { it.toList() }, whole)
+        BackwardLines().read(file) { line ->
+            val bytes = line.bytes()
+            assertThrows(IndexOutOfBoundsException::class.java) { bytes.read(ByteArray(1), 0, 2) }
+            val _ = bytes.readAllBytes()
+            assertEquals(0, bytes.read(ByteArray(1), 0, 0), "nothing asked for, at the line's end")
+            assertEquals(-1, bytes.read(ByteArray(1), 0, 1))
+            true
+        }
         assertEquals(listOf('l'.code, 0xE2, 'f'.code), firsts, "a byte past 0x7F reads as 0-255, as InputStream.read")
     }
 
@@ -103,6 +113,14 @@ class BackwardLinesTest {
         assertFalse(finished)
         assertEquals(listOf("4", "3"), seen)
         assertTrue(BackwardLines().read(dir.resolve("absent")) { error("a missing file has no line: $it") })
+
+        // A day replaced by a link after the store was listed is refused, not read through to what it names.
+        val day = Files.writeString(dir.resolve("probe-2026-09-18.jsonl"), "1\n")
+        DayLineCursor(DayFiles(dir, "probe")).use { cursor ->
+            Files.delete(day)
+            Files.createSymbolicLink(day, file)
+            assertThrows(IOException::class.java) { cursor.next() }
+        }
     }
 
     /** [text]'s lines as the forward read splits them. */

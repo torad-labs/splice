@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 
+private const val COMMENTED = "[[providers.box.models]] # the small one\nid = 'boreal-2-27b'"
+
 class PooledSuffixRowsConfigFindingsTest {
     @TempDir lateinit var directory: Path
 
@@ -52,6 +54,12 @@ class PooledSuffixRowsConfigFindingsTest {
         assertEquals(listOf("providers.box.models[boreal-2-27b]"), rows.map { it.path }, rows.toString())
         assertEquals(6, rows.single().line, "the first [[providers.box.models]] header")
         assertFalse("boreal" in rows.single().message, rows.single().message)
+
+        val example = "system_prompt = '''\n[[providers.box.models]]\nid = \"boreal-2-27b\"\n'''\n\n"
+        val told = file("boreal-2-27b[1m]")
+            .replaceFirst("[[providers.box.models]]", "$example[[providers.box.models]] # the small one")
+            .replaceFirst("[[providers.box.models]] # the small one\nid = \"boreal-2-27b\"", COMMENTED)
+        assertEquals(11, warnings(told).single().line, "a row in a prompt is text, and a comment hides no header")
     }
 
     @Test

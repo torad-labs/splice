@@ -2,20 +2,13 @@ package splice.upstream.codemode.json
 
 internal enum class CodeModeStringUse { VALUE, IGNORED }
 
-internal object CodeModeJsonString {
-    fun read(
-        source: String,
-        start: Int,
-        use: CodeModeStringUse,
-    ): Pair<String, Int> = JsonStringReader(source, start, use).read()
-}
-
 /** String decoding keeps IgnoredAny's syntax checks without allocating or joining surrogate escapes. */
-private class JsonStringReader(private val source: String, start: Int, private val use: CodeModeStringUse) {
+internal class CodeModeJsonString(private val source: String, start: Int, private val use: CodeModeStringUse) {
     private val result = StringBuilder()
     private var cursor = start + 1
     private var firstInvalid: Int? = null
 
+    /** The decoded string, empty where it is [CodeModeStringUse.IGNORED], and the offset past its closing quote. */
     fun read(): Pair<String, Int> {
         while (cursor < source.length) {
             val character = source[cursor++]

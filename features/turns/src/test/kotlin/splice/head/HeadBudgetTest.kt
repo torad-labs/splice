@@ -185,6 +185,7 @@ class HeadBudgetTest(@param:TempDir private val root: Path) {
             assertEquals(1L, row.getValue(PerfKeys.COMPARE).jsonPrimitive.long)
             assertEquals(100L, row.getValue(PerfKeys.IN_TOKENS).jsonPrimitive.long)
             assertEquals(7L, row.getValue(PerfKeys.OUT_TOKENS).jsonPrimitive.long)
+            assertEquals(120L, row.getValue(PerfKeys.TOTAL).jsonPrimitive.long, "the send's own duration")
             val (atMs, model, counters) = rig.budget.spends.single()
             assertEquals(row.getValue("ts").jsonPrimitive.long, atMs)
             assertEquals("compare-model", model)
@@ -242,16 +243,13 @@ private class BudgetRig(root: Path, val budget: RecordingBudget) {
 
     /** The perf rows the head wrote, once [count] have landed (the append is asynchronous). */
     suspend fun perfRows(count: Int): List<JsonObject> = withTimeout(BUDGET_WAIT_MS) {
-        var lines = rowLines()
+        var lines = wholeRows(perfFile)
         while (lines.size < count) {
             delay(BUDGET_POLL_MS)
-            lines = rowLines()
+            lines = wholeRows(perfFile)
         }
         lines.map { Json.parseToJsonElement(it).jsonObject }
     }
-
-    private fun rowLines(): List<String> =
-        if (Files.exists(perfFile)) Files.readAllLines(perfFile).filter { it.isNotBlank() } else emptyList()
 
     suspend fun close() {
         head.stop()

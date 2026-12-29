@@ -26,6 +26,7 @@ export function declarationsOnly(rule: unknown): unknown {
 }
 
 interface Hit {
+  readonly rule: string;
   readonly file: string;
   readonly line: number;
   readonly text: string;
@@ -36,22 +37,24 @@ export type MirrorDefinitionHit = Hit;
 export const MIRROR_DEFINITION_RULE = "kt-l2-single-mirror-definition";
 export const CANONICAL_MIRROR_FILE = "features/turns/src/main/kotlin/splice/head/Mirror.kt";
 
-function declarationsOf(repoRoot: string, ruleDoc: Node, utilDoc: Node): Hit[] {
+/** Every match of [rules] in [targets] under [cwd], from one scan. [purpose] names the scan when ast-grep does not judge. */
+function scanRules(repoRoot: string, rules: readonly Node[], cwd: string, targets: readonly string[], purpose: string): Hit[] {
   const dir = mkdtempSync(join(tmpdir(), "gate-single-source-"));
   try {
-    const file = join(dir, "declarations.yml");
-    const variant = { ...ruleDoc, rule: declarationsOnly(ruleDoc.rule), utils: { [UTIL]: utilDoc.rule } };
-    writeFileSync(file, Bun.YAML.stringify(variant, null, 2));
-    const proc = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--rule", file, "--json=compact", "."], {
-      cwd: repoRoot,
+    const file = join(dir, "rule.yml");
+    writeFileSync(file, rules.map((rule) => Bun.YAML.stringify(rule, null, 2)).join("\n---\n"));
+    const proc = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--rule", file, "--json=compact", ...targets], {
+      cwd,
       stdout: "pipe",
       stderr: "pipe",
     });
-    if (proc.exitCode !== 0 && proc.exitCode !== 1) {
-      throw new Error(`gate: ast-grep could not rerun ${String(ruleDoc.id)} (exit ${proc.exitCode}): ${proc.stderr.toString().trim()}`);
-    }
-    const hits = JSON.parse(proc.stdout.toString() || "[]") as { file: string; range: { start: { line: number } }; text: string }[];
-    return hits.map((h) => ({ file: h.file, line: h.range.start.line + 1, text: h.text }));
+    const unjudged = () => new Error(`gate: ast-grep could not ${purpose} (exit ${proc.exitCode}): ${proc.stderr.toString().trim()}`);
+    // It prints its match list even when nothing matched, and exits 1 only for a match.
+    const out = proc.stdout.toString().trim();
+    if ((proc.exitCode !== 0 && proc.exitCode !== 1) || out === "") throw unjudged();
+    const hits = JSON.parse(out) as { ruleId: string; file: string; range: { start: { line: number } }; text: string }[];
+    if (proc.exitCode === 1 && hits.length === 0) throw unjudged();
+    return hits.map((h) => ({ rule: h.ruleId, file: h.file, line: h.range.start.line + 1, text: h.text }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -96,49 +99,24 @@ function scanMirrorDefinitions(
       inside: body.not.inside,
     },
   };
-  const dir = mkdtempSync(join(tmpdir(), "gate-mirror-definitions-"));
-  try {
-    const file = join(dir, "definitions.yml");
-    writeFileSync(file, Bun.YAML.stringify(declarationRule, null, 2));
-    const proc = Bun.spawnSync(
-      [astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--rule", file, "--json=compact", ...targets],
-      { cwd, stdout: "pipe", stderr: "pipe" },
-    );
-    if (proc.exitCode !== 0 && proc.exitCode !== 1) {
-      throw new Error(`gate: ast-grep could not verify ${MIRROR_DEFINITION_RULE} (exit ${proc.exitCode}): ${proc.stderr.toString().trim()}`);
-    }
-    const hits = JSON.parse(proc.stdout.toString() || "[]") as {
-      file: string;
-      range: { start: { line: number } };
-      text: string;
-    }[];
-    return hits.map((hit) => ({
-      file: hit.file.replace(/^\.\//, "").replaceAll("\\", "/"),
-      line: hit.range.start.line + 1,
-      text: hit.text,
-    }));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  return scanRules(repoRoot, [declarationRule], cwd, targets, `verify ${MIRROR_DEFINITION_RULE}`).map((hit) => ({
+    ...hit,
+    file: hit.file.replace(/^\.\//, "").replaceAll("\\", "/"),
+  }));
 }
 
 /** One finding per guarded literal that more than one declaration spells, naming each declaration. */
 export function singleSourceProblems(repoRoot: string, sgconfigPath: string): string[] {
   const config = readSgConfig(sgconfigPath);
   const util = Bun.YAML.parse(readFileSync(join(repoRoot, "quality/rules/utils", `${UTIL}.yml`), "utf8")) as Node;
-  const problems: string[] = [];
-  for (const rule of readRules(config.ruleDirs)) {
-    const doc = Bun.YAML.parse(readFileSync(rule.path, "utf8")) as Node;
-    if (!JSON.stringify(doc.rule).includes(`"${UTIL}"`)) continue;
-    const byLiteral = new Map<string, Hit[]>();
-    for (const hit of declarationsOf(repoRoot, doc, util)) {
-      byLiteral.set(hit.text, [...(byLiteral.get(hit.text) ?? []), hit]);
-    }
-    for (const [literal, hits] of byLiteral) {
-      if (hits.length < 2) continue;
-      const where = hits.map((h) => `${h.file}:${h.line}`).sort().join(", ");
-      problems.push(`${rule.id}: ${literal} is declared ${hits.length} times (${where}); a single-source literal has one declaration`);
-    }
-  }
-  return problems;
+  const guards = readRules(config.ruleDirs)
+    .map((rule) => Bun.YAML.parse(readFileSync(rule.path, "utf8")) as Node)
+    .filter((doc) => JSON.stringify(doc.rule).includes(`"${UTIL}"`));
+  if (guards.length === 0) return [];
+  const variants = guards.map((doc) => ({ ...doc, rule: declarationsOnly(doc.rule), utils: { [UTIL]: util.rule } }));
+  const declarations = scanRules(repoRoot, variants, repoRoot, ["."], "count the declarations of the guarded literals");
+  return [...Map.groupBy(declarations, ({ rule, text }) => `${rule}: ${text}`)].filter(([, hits]) => hits.length > 1).map(([literal, hits]) => {
+    const where = hits.map((h) => `${h.file}:${h.line}`).sort().join(", ");
+    return `${literal} is declared ${hits.length} times (${where}); a single-source literal has one declaration`;
+  });
 }

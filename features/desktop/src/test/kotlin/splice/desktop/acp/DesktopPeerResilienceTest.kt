@@ -4,14 +4,14 @@
 // 3. Explicit malformed auth lines (non-string / missing token) are denied instead of treated as unauthenticated.
 package splice.desktop.acp
 
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -29,11 +29,6 @@ import splice.core.util.WallClock
 import splice.provider.antigravity.DesktopAcp
 import splice.provider.antigravity.peer.DesktopPeerWiring
 import splice.sessions.note.PeerNoteSocket
-import splice.sessions.note.PeerWire
-import splice.sessions.peer.helper.HelperIdentity
-import splice.sessions.peer.helper.PeerRegistryFiles
-import splice.sessions.peer.helper.PeerSockets
-import splice.sessions.peer.helper.SocketBind
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.PeerOwnerProcesses
@@ -52,8 +47,6 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionStatus
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.net.StandardProtocolFamily
@@ -61,10 +54,12 @@ import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
-import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 class DesktopPeerResilienceTest {
     @TempDir
@@ -82,7 +77,7 @@ class DesktopPeerResilienceTest {
         Files.createDirectories(home.resolve(".claude/projects").resolve(projectSlug).resolve("s-fail-1.jsonl"))
         val agent = project.resolve("agent.sh")
         Files.writeString(agent, openedScript("s-fail-1"))
-        val sender = bindSocket(runtime, sessionsDir, 999101L, "peer-fail-sender-token")
+        val sender = PeerSocketFixture.bind(runtime, sessionsDir, 999101L, "peer-fail-sender-token")
         try {
             val broken = BrokenEnv(agent, project, env, runtime, sessionsDir)
             val receipt = sendDuringBrokenTranscript(broken, sender)
@@ -159,11 +154,44 @@ class DesktopPeerResilienceTest {
     }
 
     @Test
+    fun `a connection accepted as the session ends is closed, not left open to its sender`() {
+        val runtime = Files.createDirectories(tmp.resolve("runtime-race"))
+        val home = Files.createDirectories(tmp.resolve("home-race"))
+        val turns = LinkedBlockingQueue<Runnable>()
+        val stepped = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = turns.put(block)
+        }
+        fun step() = checkNotNull(turns.poll(10, TimeUnit.SECONDS)) { "nothing to run" }.run()
+        val factory = DesktopPeerSocketFactory(
+            env = envOf(home, runtime),
+            io = Dispatchers.IO,
+            log = LogSink {},
+            config = DesktopPeerSocketConfig(runtimeOverride = runtime),
+        )
+        val pid = ProcessHandle.current().pid()
+        val inbox = checkNotNull(factory.open(home.resolve(".claude"), pid, "s-race-1", CoroutineScope(stepped)))
+        step()
+        SocketChannel.open(StandardProtocolFamily.UNIX).use { client ->
+            client.connect(UnixDomainSocketAddress.of(checkNotNull(inbox.socketPath)))
+            // The inbox takes the connection and hands it to a coroutine that has not run when the session ends.
+            step()
+            inbox.close()
+            Thread { while (true) turns.take().run() }.apply { isDaemon = true }.start()
+            client.configureBlocking(false)
+            Selector.open().use { selector ->
+                client.register(selector, SelectionKey.OP_READ)
+                assertTrue(selector.select(10_000L) > 0, "the sender is told the connection ended")
+            }
+            assertEquals(-1, client.read(ByteBuffer.allocate(1)))
+        }
+    }
+
+    @Test
     fun `explicit malformed auth line is denied instead of treated as unauthenticated`() {
         val runtime = Files.createDirectories(tmp.resolve("runtime-auth"))
         val sessionsDir = Files.createDirectories(tmp.resolve("home-auth/.claude/sessions"))
-        val sender = bindSocket(runtime, sessionsDir, 999102L, null)
-        val inbox = bindSocket(runtime, sessionsDir, 999103L, null)
+        val sender = PeerSocketFixture.bind(runtime, sessionsDir, 999102L, null)
+        val inbox = PeerSocketFixture.bind(runtime, sessionsDir, 999103L, null)
         try {
             for (badAuth in listOf("""{"type":"auth","token":12}""", """{"type":"auth"}""")) {
                 val queue = DesktopPeerQueue(Dispatchers.IO, LogSink {})
@@ -190,7 +218,7 @@ class DesktopPeerResilienceTest {
         val toSession = PipedOutputStream()
         val stdin = PipedInputStream(toSession, 1 shl 16)
         val received = Channel<JsonObject>(Channel.UNLIMITED)
-        val stdout = lineSink(received)
+        val stdout = PeerSocketFixture.lineSink(received)
         val clock = WallClock { 1_795_300_000_000L }
         val factory = DesktopPeerSocketFactory(
             broken.env,
@@ -205,8 +233,7 @@ class DesktopPeerResilienceTest {
             "--model=claude-antigravity--gem-4-neon",
             "--stands-in-for=/home/me/.config/Claude/claude-code/2.1.328/10f24c9cfcbf/claude",
         )
-        val receipt = CompletableDeferred<InboundFrame.Receipt>()
-        runBlocking {
+        return runBlocking {
             withTimeout(15_000L) {
                 val run = async(Dispatchers.IO) {
                     val agy = listOf("sh", broken.agent.toString())
@@ -220,7 +247,7 @@ class DesktopPeerResilienceTest {
                 }
                 val discovered = SessionRegistry(broken.sessionsDir, RouteOfPid { SessionRoute.Direct }, clock = clock)
                     .read().single { it.sessionId == "s-fail-1" }
-                val receiptJob = async(Dispatchers.IO) { readEnd(sender.channel) }
+                val receiptJob = async(Dispatchers.IO) { readEnd(sender) }
                 val outbox = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(broken.sessionsDir))
                 val sent = outbox.send(
                     discovered,
@@ -229,12 +256,12 @@ class DesktopPeerResilienceTest {
                     msgId = "msg-tx-fail",
                 )
                 assertEquals(SendOutcome.Submitted("msg-tx-fail"), sent)
-                receipt.complete(receiptJob.await())
+                val receipt = receiptJob.await()
                 toSession.close()
                 assertEquals(0, run.await())
+                receipt
             }
         }
-        return runBlocking { receipt.await() }
     }
 
     private fun runMalformedAuth(
@@ -244,7 +271,7 @@ class DesktopPeerResilienceTest {
         ctx: AcpPeerContext,
     ): InboundFrame.Receipt = runBlocking {
         withTimeout(5_000L) {
-            val receiptJob = async(Dispatchers.IO) { readReceipt(sender.channel) }
+            val receiptJob = async(Dispatchers.IO) { sender.readReceipt() }
             val serverJob = async(Dispatchers.IO) {
                 inbox.channel.accept().use { channel -> DesktopPeerConnection(channel, ctx).serve() }
             }
@@ -289,58 +316,9 @@ class DesktopPeerResilienceTest {
         }
     }
 
-    private fun lineSink(received: Channel<JsonObject>): OutputStream = object : OutputStream() {
-        private val line = ByteArrayOutputStream()
-
-        override fun write(b: Int) {
-            if (b != '\n'.code) {
-                line.write(b)
-                return
-            }
-            received.trySend(Json.parseToJsonElement(line.toString(Charsets.UTF_8)).jsonObject)
-            line.reset()
-        }
-    }
-
-    private fun bindSocket(runtime: Path, sessionsDir: Path, pid: Long, token: String?): BoundSocket {
-        val uid = (Files.getAttribute(runtime, "unix:uid") as? Int)?.toLong()
-        val sockets = PeerSockets(runtime, uid = uid, user = System.getProperty("user.name"))
-        val path = sockets.pathFor(pid)
-        val bound = when (val attempt = sockets.bind(path)) {
-            is SocketBind.Bound -> attempt
-            is SocketBind.Refused -> error("bind failed: ${attempt.reason}")
-        }
-        if (token != null) {
-            PeerRegistryFiles(listOf(sessionsDir))
-                .writeKey(sessionsDir, HelperIdentity(pid, null, null, 0L), path, token)
-        }
-        return BoundSocket(bound.channel, path)
-    }
-
     /** The receipt that says how the message ended, past a `held` one that a slow machine may bring first. */
-    private fun readEnd(server: ServerSocketChannel): InboundFrame.Receipt =
-        generateSequence { readReceipt(server) }.first { it.status != DeliveryStatus.HELD }
-
-    private fun readReceipt(server: ServerSocketChannel): InboundFrame.Receipt {
-        server.configureBlocking(false)
-        Selector.open().use { selector ->
-            server.register(selector, SelectionKey.OP_ACCEPT)
-            check(selector.select(5_000L) > 0) { "no receipt arrived" }
-        }
-        server.configureBlocking(true)
-        server.accept().use { channel ->
-            val buf = ByteBuffer.allocate(8192)
-            val out = ByteArrayOutputStream()
-            while (true) {
-                buf.clear()
-                val n = channel.read(buf)
-                if (n <= 0) break
-                out.write(buf.array(), 0, n)
-            }
-            return out.toString(Charsets.UTF_8).lines().filter(String::isNotBlank)
-                .mapNotNull(PeerWire::decode).filterIsInstance<InboundFrame.Receipt>().single()
-        }
-    }
+    private fun readEnd(sender: BoundSocket): InboundFrame.Receipt =
+        generateSequence { sender.readReceipt() }.first { it.status != DeliveryStatus.HELD }
 
     private fun openedScript(sessionId: String): String {
         val sessionJson = """{"sessionId":"$sessionId","modes":{"currentModeId":"default"},"configOptions":[""" +
@@ -361,13 +339,6 @@ class DesktopPeerResilienceTest {
         val runtime: Path,
         val sessionsDir: Path,
     )
-
-    private class BoundSocket(val channel: ServerSocketChannel, val socket: Path) {
-        fun close() {
-            channel.close()
-            Files.deleteIfExists(socket)
-        }
-    }
 
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content

@@ -8,6 +8,10 @@ type Obj = Record<string, any>;
 export const SYNTHETIC_CLIENT_KEY = "SYNTHETIC_PROBE_CLIENT_ONLY";
 const TERM_GRACE_MS = 250;
 const KILL_REAP_MS = 1000;
+/** The terminal queries the TUI waits on, and what an xterm answers. */
+const REPLIES = new Map([["\x1b[6n", "\x1b[1;1R"], ["\x1b[c", "\x1b[?1;2c"],
+  ["\x1b]11;?", "\x1b]11;rgb:0000/0000/0000\x1b\\"], ["\x1b]10;?", "\x1b]10;rgb:ffff/ffff/ffff\x1b\\"]]);
+const QUERY = /\x1b(?:\[6n|\[c|\]1[01];\?)/g;
 
 async function exitedWithin(proc: Bun.Subprocess, timeoutMs: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -54,7 +58,7 @@ export async function interactiveClient(options: {
   if (options.env.ANTHROPIC_API_KEY !== SYNTHETIC_CLIENT_KEY) {
     throw new Error("interactive fixture accepts only its isolated synthetic API key");
   }
-  let tail = "", terminalBytes = 0, fixtureKeyAccepted = false;
+  let tail = "", unanswered = "", terminalBytes = 0, fixtureKeyAccepted = false;
   let thinkingAt: number | null = null, finalAt: number | null = null;
   let requestedExit = false, confirmedExit = false;
   const proc = Bun.spawn(options.command, {
@@ -67,10 +71,11 @@ export async function interactiveClient(options: {
         tail = (tail + text).slice(-1_000_000);
         if (tail.includes(options.expectedThinking)) thinkingAt ??= Date.now();
         if (tail.includes(options.finalText)) finalAt ??= Date.now();
-        if (text.includes("\x1b[6n")) terminal.write("\x1b[1;1R");
-        if (text.includes("\x1b[c")) terminal.write("\x1b[?1;2c");
-        if (text.includes("\x1b]11;?")) terminal.write("\x1b]11;rgb:0000/0000/0000\x1b\\");
-        if (text.includes("\x1b]10;?")) terminal.write("\x1b]10;rgb:ffff/ffff/ffff\x1b\\");
+        // A query can arrive in two chunks: the start of one waits here for its rest.
+        unanswered += text;
+        for (const [query] of unanswered.matchAll(QUERY)) terminal.write(REPLIES.get(query)!);
+        const last = unanswered.slice(Math.max(0, unanswered.lastIndexOf("\x1b")));
+        unanswered = [...REPLIES.keys()].some(query => query !== last && query.startsWith(last)) ? last : "";
         const plain = tail.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\s/g, "");
         if (!fixtureKeyAccepted && plain.includes("DoyouwanttousethisAPIkey?")) {
           fixtureKeyAccepted = true;

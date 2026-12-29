@@ -70,7 +70,7 @@ public data class HubLaunchFor(
 /** What a launch adds to its argv, and one line for the person when the hub could not carry it. */
 public data class HubLaunchArgs(val args: List<String>, val warning: String? = null)
 
-/** Whether `--plugin-dir-no-mcp` holds on one Claude Code version, as the daemon's own per-version check recorded. */
+/** Whether `--plugin-dir-no-mcp` holds on one Claude Code version ([PluginFlagVerdicts.holds]). */
 public fun interface PluginFlagHolds {
     public fun holds(version: String): Boolean
 }
@@ -90,17 +90,13 @@ public data class McpHubFront(
     val hub: McpHubLive = McpHubLive { true },
 )
 
-/** The Claude Code version proof (f) ran on, where the flag holds with no recorded check, and the recorded checks. It is
- *  not the version splice is tested on: that one moves with every release, and this one only with a new proof. */
-public data class PluginFlagGate(val proven: String, val checked: PluginFlagHolds = PluginFlagHolds { false })
-
 public class McpHubLaunch(
     private val planner: McpLaunchPlanner,
     private val sharing: McpSharing,
     private val bearer: McpBearer,
     private val front: McpHubFront,
     private val log: LogSink,
-    private val flag: PluginFlagGate,
+    private val flag: PluginFlagHolds,
     /** The V4-445 file a wrapped launch carries when the hub carries nothing. */
     private val overlay: HostedMcpOverlay? = null,
 ) {
@@ -112,8 +108,8 @@ public class McpHubLaunch(
     public fun args(launch: HubLaunchFor): HubLaunchArgs {
         val folder = launch.folder ?: return HubLaunchArgs(
             (
-                launch.overlayHead?.let { overlay?.args(it) }
-                    ?: overlay?.managedArgs(launch.configDir.fileName.toString())
+                launch.overlayHead?.let { overlay?.args(it, launch.launch) }
+                    ?: overlay?.managedArgs(launch.configDir.fileName.toString(), launch.launch)
                 ).orEmpty(),
         )
         val installations = planner.services.read()
@@ -186,7 +182,7 @@ public class McpHubLaunch(
             HandledFailures.record("mcp_hub_launch.claude_real_path", failure)
             null
         } ?: return false
-        return version == flag.proven || flag.checked.holds(version)
+        return flag.holds(version)
     }
 
     private fun isPid(text: String): Boolean = text.isNotEmpty() && text.all(Char::isDigit)

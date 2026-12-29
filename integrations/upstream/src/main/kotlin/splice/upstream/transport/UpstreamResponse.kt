@@ -10,6 +10,7 @@ import splice.core.auth.CredentialKey
 import splice.core.usage.QuotaHeaderRead
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.upstream.failure.SentKey
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
@@ -18,6 +19,8 @@ public class UpstreamResponse(
     /** How [bodyTextLimited] opens the body channel — the real response in production, a torn-peer
      *  double in the DR-21 production-path test. Default references the ctor's [resp]. */
     private val bodyChannelSource: BodyChannelSource = BodyChannelSource { resp.bodyAsChannel() },
+    /** The credential this attempt sent, for masking it out of a failure its stream reports. */
+    public val sent: SentKey = SentKey { _, _ -> true },
 ) {
     private var opened: ByteReadChannel? = null
 
@@ -44,8 +47,16 @@ public class UpstreamResponse(
      *  just [LimitedBodyReader] — is pinned against re-inlining an uncaught walk: a body that breaks
      *  before its end must degrade to the truncated diagnostic, never replace the classified
      *  upstream status the caller holds with an unclassified IOException (DR-21). */
-    internal suspend fun bodyTextLimited(maxBytes: Int): String =
-        LimitedBodyReader().read(bodyChannel(), maxBytes)
+    internal suspend fun bodyTextLimited(maxBytes: Int): String {
+        val channel = try {
+            bodyChannel()
+        } catch (failure: IOException) {
+            // A body that broke before it could be opened is the same torn body, with nothing of it read.
+            HandledFailures.record("upstream.response.error_body_unopened", failure)
+            return REST_OMITTED
+        }
+        return LimitedBodyReader().read(channel, maxBytes)
+    }
 
     /**
      * Reads what a stream left behind its last word, so the connection goes back to the pool. A reader that stops
@@ -144,8 +155,11 @@ internal class LimitedBodyReader {
     private fun limitedText(output: ByteArrayOutputStream, truncated: Boolean): String =
         buildString {
             append(output.toString(Charsets.UTF_8))
-            if (truncated) append("\n[… omitted …]")
+            if (truncated) append(REST_OMITTED)
         }
 }
 
 private const val ERROR_READ_BUFFER_BYTES = 8 * 1024
+
+/** What stands for the part of an error body that never came, or was past the cap. */
+private const val REST_OMITTED = "\n[… omitted …]"

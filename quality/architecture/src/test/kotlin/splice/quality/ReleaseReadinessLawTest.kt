@@ -25,6 +25,9 @@
 //
 // PARSE. Substring and regex over whole files, case-insensitive where the shell used `grep -i`.
 // Nothing is tokenized: these were the ladder's greps and they stay greps, with the file named.
+// Two of them read a safe shape and not the behavior behind it, which has its own tests: ControlServerTest launches
+// with and without the permissions flag, and tools/release (install-provenance.test.ts, `release accept`) feeds the
+// installer wrong bytes and requires a failed install that replaced nothing.
 // ONE RULE IS NOT A GREP. `|| true` is a swallowed failure on every line of install.sh but the two
 // this repo has decided to allow, and those two are matched by their EXACT text. The shell's bare
 // `grep -qE '\|\| true'` could not tell the best-effort `previous` link — whose result is read back
@@ -49,6 +52,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 private const val WORKFLOWS = ".github/workflows"
+private val WORKFLOW_EXTENSIONS = setOf("yml", "yaml")
 private const val INSTALL = "install.sh"
 private const val README = "README.md"
 private const val CHANGELOG = "CHANGELOG.md"
@@ -76,6 +80,9 @@ private const val GATE_LADDER = "build-logic/src/main/kotlin/splice.gate-ladder.
 private const val INCLUDED_BUILD_TEST = "gradle.includedBuild(\"build-logic\").task(\":test\")"
 private const val BUILD_LOGIC_TESTS = "build-logic/src/test/kotlin/"
 private const val OR_TRUE = "|| true"
+
+/** `|| true` as the shell reads it: any blanks between the two words, a continued line included. */
+private val SWALLOWED = Regex("""\|\|(?:[ \t]|\\\n)*true""")
 
 // The two swallowed failures install.sh is allowed, by their exact trimmed text (install.sh:370-383):
 // each is the best-effort `previous` link, and each result is READ BACK on the next line, so the
@@ -143,12 +150,14 @@ internal class ReleaseRepo(val root: File, val tracked: List<String>, val kotlin
         return if (text.contains(needle, ignoreCase)) "$rel still contains '$needle'" else null
     }
 
-    /** Lines of [rel] carrying [needle] whose exact trimmed text is not one of [allowed]. */
-    fun onlyOn(rel: String, needle: String, allowed: List<String>, what: String): String? {
+    /** Lines of [rel] where [pattern] starts whose exact trimmed text is not one of [allowed]. */
+    fun onlyOn(rel: String, pattern: Regex, allowed: List<String>, what: String): String? {
         val text = text(rel) ?: return missing(rel)
-        val offenders = text.lines().mapIndexedNotNull { index, line ->
-            if (needle in line && line.trim() !in allowed) "line ${index + 1}: ${line.trim()}" else null
-        }
+        val lines = text.lines()
+        val offenders = pattern.findAll(text).map { KotlinText.lineOf(text, it.range.first) }.distinct()
+            .filter { lines[it - 1].trim() !in allowed }
+            .map { "line $it: ${lines[it - 1].trim()}" }
+            .toList()
         if (offenders.isEmpty()) return null
         return "$rel carries $what outside the ${allowed.size} line(s) this repo has decided to allow " +
             "[${allowed.joinToString("; ")}] — ${offenders.joinToString("; ")}. Rewording an allowed line is " +
@@ -183,10 +192,16 @@ internal class ReleaseRepo(val root: File, val tracked: List<String>, val kotlin
 
     /** The first workflow [check] rejects; an EMPTY listing is a violation of its own. */
     fun eachWorkflow(check: (String, String) -> String?): String? {
-        val files = File(root, WORKFLOWS).listFiles { file -> file.isFile && file.extension == "yml" }
+        val files = File(root, WORKFLOWS).listFiles { file -> file.isFile && file.extension in WORKFLOW_EXTENSIONS }
             ?.sortedBy { it.name }.orEmpty()
         if (files.isEmpty()) return "no workflows under $WORKFLOWS — the denominator is empty"
         return files.firstNotNullOfOrNull { file -> check(rel(file), file.readText()) }
+    }
+
+    /** What [check] finds wrong with [rel], or that it is missing. */
+    fun judged(rel: String, check: (String) -> String?): String? {
+        val text = text(rel) ?: return missing(rel)
+        return check(text)?.let { "$rel $it" }
     }
 
     /** The first Kotlin file [check] rejects; an EMPTY module map is a violation of its own. */
@@ -201,7 +216,22 @@ internal object ReleaseReadiness {
 
     private const val GIT_SECONDS = 30L
     private val ENV_IGNORED = Regex("""^\.env""", RegexOption.MULTILINE)
-    private val UNPINNED_ACTION = Regex("""uses: .*@v[0-9]+(?:[.][0-9]+)*[ \t]*$""", RegexOption.MULTILINE)
+
+    // What every `uses:` key of a workflow names, block or flow style, quoted or not. A comment uses nothing.
+    private val USES = Regex(
+        """^[ \t]*(?:-[ \t]+)*(?:\{(?:[^#\n]*[ ,])?)?["']?uses["']?[ \t]*:[ \t]*["']?([^\s"',}]*)""",
+        RegexOption.MULTILINE,
+    )
+    private val PINNED_ACTION = Regex("""[^@]+@[0-9a-f]{40}""")
+    private val INSTALL_REFUSES = Regex(
+        """^[ \t]*echo [^\n]*sha256 verification FAILED[^\n]*\n[ \t]*exit [1-9]""",
+        RegexOption.MULTILINE,
+    )
+    private val WRAPPER_CHECKSUM =
+        Regex("""^[ \t]*distributionSha256Sum[ \t]*=[ \t]*[0-9a-f]{64}[ \t]*$""", RegexOption.MULTILINE)
+    private const val SKIP_FLAG = "\"--dangerously-skip-permissions\""
+    private val SKIP_FLAG_NAME = Regex("const val (\\w+)(?:: String)? = $SKIP_FLAG")
+    private val SKIPS_BY_DEFAULT = Regex("""dangerouslySkipPermissions\s*:\s*Boolean\s*=\s*true""")
 
     // A 39xxx literal where a port is given: after `=`, `(` or `,`, with Kotlin's optional `_` between
     // the groups (V4-297: only `= 39xxx` was read). A trailing L, `.` or digit is a duration, not a port.
@@ -249,7 +279,7 @@ internal object ReleaseReadiness {
                 ?: repo.contains(GITIGNORE, ".env.example")
         },
         Rule("history-rewrite-runbook") { repo -> repo.present(RUNBOOK) },
-        Rule("launch-safe-by-default") { repo -> repo.contains(LAUNCH_SERVICE, "dangerously-skip-permissions") },
+        Rule("launch-safe-by-default") { repo -> repo.judged(LAUNCH_SERVICE, ::launchesUnsafely) },
         Rule("health-files") { repo -> HEALTH_FILES.firstNotNullOfOrNull { repo.present(it) } },
         Rule("issue-templates") { repo -> repo.nonEmptyDir(".github/ISSUE_TEMPLATE", Regex("."), "issue template") },
         Rule("provenance") { repo ->
@@ -277,7 +307,8 @@ internal object ReleaseReadiness {
         },
         Rule("workflow-pinned-actions") { repo ->
             repo.eachWorkflow { rel, text ->
-                UNPINNED_ACTION.find(text)?.let { "$rel uses an action by tag, not by SHA: ${it.value.trim()}" }
+                USES.findAll(text).map { it.groupValues[1] }.firstOrNull { !pinned(it) }
+                    ?.let { "$rel uses an action without a full commit SHA: $it" }
             }
         },
         Rule("release-prod-environment") { repo ->
@@ -289,14 +320,34 @@ internal object ReleaseReadiness {
         Rule("release-ships-licenses") { repo -> repo.contains(STAGE_BUILD, "THIRD_PARTY_LICENSES.txt") },
     )
 
+    /** An action of this repository is as pinned as the workflow itself; any other names a full commit SHA. */
+    private fun pinned(action: String): Boolean = action.startsWith("./") || PINNED_ACTION.matches(action)
+
+    /** How LaunchService could skip permissions without being asked: the flag has to be a constant that reaches the
+     *  arguments only through `takeIf { dangerouslySkipPermissions }`, and that parameter may not default to true. */
+    private fun launchesUnsafely(source: String): String? {
+        val code = KotlinText.stripComments(source)
+        val declared = SKIP_FLAG_NAME.find(code) ?: return "declares no constant for $SKIP_FLAG"
+        val flag = declared.groupValues[1]
+        val optIn = Regex("\\b$flag\\.takeIf \\{ dangerouslySkipPermissions \\}")
+        val rest = optIn.replace(code.replace(declared.value, ""), "")
+        return when {
+            !optIn.containsMatchIn(code) -> "never adds $SKIP_FLAG on dangerouslySkipPermissions"
+            SKIP_FLAG in rest || Regex("\\b$flag\\b").containsMatchIn(rest) ->
+                "adds $SKIP_FLAG without asking dangerouslySkipPermissions"
+            SKIPS_BY_DEFAULT.containsMatchIn(rest) -> "skips permissions by default"
+            else -> null
+        }
+    }
+
     private fun installerRules(): List<Rule> = listOf(
         Rule("install-no-fork-url") { repo -> repo.lacks(INSTALL, "marcospaulo/splice") },
         Rule("install-downloads-from-release-site") { repo -> repo.contains(INSTALL, RELEASE_SITE) },
         Rule("install-no-or-true") { repo ->
-            repo.onlyOn(INSTALL, OR_TRUE, ALLOWED_OR_TRUE, "a swallowed failure (`|| true`)")
+            repo.onlyOn(INSTALL, SWALLOWED, ALLOWED_OR_TRUE, "a swallowed failure (`|| true`)")
         },
         Rule("install-refuses-bad-bytes") { repo ->
-            repo.contains(INSTALL, "sha256 verification FAILED")
+            repo.matches(INSTALL, INSTALL_REFUSES, "a failing exit right after 'sha256 verification FAILED'")
         },
         Rule("install-no-runtime-gh-attestation") { repo ->
             repo.lacks(INSTALL, "gh attestation verify")
@@ -335,7 +386,9 @@ internal object ReleaseReadiness {
     )
 
     private fun packagingRules(): List<Rule> = listOf(
-        Rule("wrapper-checksum") { repo -> repo.contains(WRAPPER_PROPERTIES, "distributionSha256Sum") },
+        Rule("wrapper-checksum") { repo ->
+            repo.matches(WRAPPER_PROPERTIES, WRAPPER_CHECKSUM, "a SHA-256 distributionSha256Sum")
+        },
         Rule("third-party-notices") { repo -> repo.contains(NOTICES, "gradle wrapper", ignoreCase = true) },
         Rule("dependabot") { repo -> repo.present(DEPENDABOT) },
         Rule("package-engines") { repo -> repo.contains(PACKAGE_JSON, "\"engines\"") },
@@ -369,9 +422,15 @@ private const val STAGE_BUILD = "app/build.gradle.kts"
 // Where releases are downloaded from (Cloudflare serves the download, not GitHub).
 private const val RELEASE_SITE = "https://splice.torad.ai/download"
 private const val INSTALL_RELEASE = "RELEASE_SITE=\"$RELEASE_SITE\"\n"
-private const val INSTALL_REFUSALS = "echo 'sha256 verification FAILED'\n"
+private const val INSTALL_REFUSALS = "  echo 'sha256 verification FAILED'\n  exit 1\n"
 private const val INSTALL_JAR = "verify_sum \"\$JAR_TMP\" \"\$SUMS_TMP\" \"\$JAR_ASSET\"\n"
 private const val INSTALL_SHIM = "verify_sum \"\$SHIM_TMP\" \"\$SUMS_TMP\" splice-launch\n"
+private const val SHA256_CHARS = 64
+private const val PINNED_CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+private const val LAUNCH_ADDS = "val skip = SKIP.takeIf { dangerouslySkipPermissions }\n"
+private const val LAUNCH_OPT_IN =
+    "fun launch(dangerouslySkipPermissions: Boolean) {\n    $LAUNCH_ADDS}\n" +
+        "private const val SKIP = \"--dangerously-skip-permissions\"\n"
 private const val INSTALL_PREVIOUS = "  $ALLOWED_LINK\n  $ALLOWED_PREVIOUS\n"
 private const val INSTALL_RUN_JAR =
     "SPLICE_BIN_DIR=\"\$BIN_DIR\" SPLICE_SHARE_DIR=\"\$SHARE_DIR\" \"\$JAVA_BIN\" -Duser.home=\"\$HOME\" -jar \"\$@\""
@@ -410,8 +469,11 @@ private class Tree(val root: File) {
     fun compliant() {
         file(GITIGNORE, ".env\n.env.example\n")
         file(RUNBOOK, "# runbook\n")
-        file(LAUNCH_SERVICE, "// dangerously-skip-permissions is opt-in\n")
-        file(CI_WORKFLOW, "permissions: {}\nsteps:\n  - uses: actions/checkout@3d3c42e5aac5 # v7.0.1\n")
+        file(LAUNCH_SERVICE, LAUNCH_OPT_IN)
+        file(
+            CI_WORKFLOW,
+            "permissions: {}\nsteps:\n  - uses: $PINNED_CHECKOUT # v7.0.1\n  - uses: ./.github/actions/setup\n",
+        )
         file(RELEASE_WORKFLOW, "permissions: {}\n  environment: prod\n")
         file(STAGE_BUILD, "val staged = listOf(\"LICENSE\", \"THIRD_PARTY_LICENSES.txt\")\n")
         // The compliant installer CARRIES both allowed swallows: an allowlist never exercised on the
@@ -435,7 +497,7 @@ private class Tree(val root: File) {
         file(DEPENDABOT, "version: 2\n")
         file(PACKAGE_JSON, "{\"engines\":{\"node\":\">=24\"}}\n")
         file(JDK_RESOLVER, "export const jdk = 21;\n")
-        file(WRAPPER_PROPERTIES, "distributionSha256Sum=0\n")
+        file(WRAPPER_PROPERTIES, "distributionSha256Sum=${"0".repeat(SHA256_CHARS)}\n")
         file(METADATA, "<verify-metadata>true</verify-metadata>\n<sha256 value=\"0\"/>\n")
         file(SETTINGS, "{\"hooks\":\"bun tools/gate rules --stdin pretooluse\"}\n")
         file(HOOK, "export {};\n")
@@ -455,6 +517,18 @@ private fun repositoryMutations(): List<Mutation> = listOf(
     Mutation("no history-rewrite runbook", "history-rewrite-runbook", "history-rewrite-runbook.md") { delete(RUNBOOK) },
     Mutation("LaunchService without the opt-in flag", "launch-safe-by-default", "LaunchService.kt") {
         file(LAUNCH_SERVICE, "// nothing to see\n")
+    },
+    Mutation("LaunchService naming the flag only in a comment", "launch-safe-by-default", "LaunchService.kt") {
+        file(LAUNCH_SERVICE, "// dangerously-skip-permissions is opt-in\n")
+    },
+    Mutation("LaunchService always adding the flag", "launch-safe-by-default", "without asking") {
+        append(LAUNCH_SERVICE, "fun args() = listOf(\"--dangerously-skip-permissions\")\n")
+    },
+    Mutation("LaunchService dropping the opt-in", "launch-safe-by-default", "never adds") {
+        file(LAUNCH_SERVICE, LAUNCH_OPT_IN.replace(LAUNCH_ADDS, "val skip = SKIP\n"))
+    },
+    Mutation("LaunchService skipping permissions by default", "launch-safe-by-default", "by default") {
+        file(LAUNCH_SERVICE, LAUNCH_OPT_IN.replace(": Boolean", ": Boolean = true"))
     },
     Mutation("a missing health file", "health-files", SECURITY_MD) { delete(SECURITY_MD) },
     Mutation("no issue templates", "issue-templates", ".github/ISSUE_TEMPLATE") { delete(BUG_TEMPLATE) },
@@ -496,6 +570,24 @@ private fun workflowMutations(): List<Mutation> = listOf(
     Mutation("a dotted tag is a tag too", "workflow-pinned-actions", "checkout@v4.2.1") {
         file(CI_WORKFLOW, "permissions: {}\nsteps:\n  - uses: actions/checkout@v4.2.1  \n")
     },
+    Mutation("an action by branch", "workflow-pinned-actions", "checkout@main") {
+        file(CI_WORKFLOW, "permissions: {}\nsteps:\n  - uses: actions/checkout@main\n")
+    },
+    Mutation("a tag with a comment after it", "workflow-pinned-actions", "checkout@v4") {
+        file(CI_WORKFLOW, "permissions: {}\nsteps:\n  - uses: actions/checkout@v4 # note\n")
+    },
+    Mutation("a quoted tag", "workflow-pinned-actions", "checkout@v4") {
+        file(CI_WORKFLOW, "permissions: {}\nsteps:\n  - name: x\n    uses: \"actions/checkout@v4\"\n")
+    },
+    Mutation("a tag in a flow-style step", "workflow-pinned-actions", "checkout@v4") {
+        file(CI_WORKFLOW, "permissions: {}\nsteps:\n  - { name: x, uses: actions/checkout@v4 }\n")
+    },
+    Mutation("a shortened SHA", "workflow-pinned-actions", "checkout@3d3c42e5aac5") {
+        file(CI_WORKFLOW, "permissions: {}\nsteps:\n  - uses: actions/checkout@3d3c42e5aac5\n")
+    },
+    Mutation("a tag in a .yaml workflow", "workflow-pinned-actions", "bad.yaml") {
+        file(".github/workflows/bad.yaml", "permissions: {}\nsteps:\n  - uses: actions/checkout@v4\n")
+    },
     Mutation("release.yml without prod environment", "release-prod-environment", "environment: prod") {
         file(RELEASE_WORKFLOW, "permissions: {}\n")
     },
@@ -529,6 +621,18 @@ private fun installerMutations(): List<Mutation> = listOf(
     },
     Mutation("install.sh swallowing on a continuation line", "install-no-or-true", OR_TRUE) {
         append(INSTALL, "  verify_sum \"\$JAR_TMP\" \"\$SUMS_TMP\" \"\$JAR_ASSET\" \\\n    || true\n")
+    },
+    Mutation("install.sh swallowing with other blanks", "install-no-or-true", "mv a b") {
+        append(INSTALL, "  mv a b ||  true\n")
+    },
+    Mutation("install.sh swallowing with a tab", "install-no-or-true", "mv a b") {
+        append(INSTALL, "  mv a b ||\ttrue\n")
+    },
+    Mutation("install.sh swallowing across a continued line", "install-no-or-true", "mv a b") {
+        append(INSTALL, "  mv a b || \\\n    true\n")
+    },
+    Mutation("install.sh naming bad bytes and going on", "install-refuses-bad-bytes", "a failing exit") {
+        file(INSTALL, File(root, INSTALL).readText().replace("  exit 1\n", ""))
     },
     Mutation("install.sh not refusing bad bytes", "install-refuses-bad-bytes", "verification FAILED") {
         file(INSTALL, INSTALL_RELEASE + INSTALL_JAR + INSTALL_SHIM)
@@ -591,6 +695,12 @@ private fun readmeMutations(): List<Mutation> = listOf(
 private fun packagingMutations(): List<Mutation> = listOf(
     Mutation("a wrapper without a checksum", "wrapper-checksum", "gradle-wrapper.properties") {
         file(WRAPPER_PROPERTIES, "distributionUrl=x\n")
+    },
+    Mutation("a wrapper checksum too short to be one", "wrapper-checksum", "gradle-wrapper.properties") {
+        file(WRAPPER_PROPERTIES, "distributionSha256Sum=0\n")
+    },
+    Mutation("a commented wrapper checksum", "wrapper-checksum", "gradle-wrapper.properties") {
+        file(WRAPPER_PROPERTIES, "#" + File(root, WRAPPER_PROPERTIES).readText())
     },
     Mutation("notices without the wrapper", "third-party-notices", "gradle wrapper") {
         file(NOTICES, "Third-party notices\n")

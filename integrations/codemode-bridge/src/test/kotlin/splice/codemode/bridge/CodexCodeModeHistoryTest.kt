@@ -158,7 +158,7 @@ class CodexCodeModeHistoryTest : CodeModeBridgeTestSupport() {
         val manager = bridge(runtime)
         val readSink = RecordingSink()
         manager.interceptor(turn(), null, disableParallel = false)
-            .intercept(baselineWithNativeSearch(), readSink) { RoundResult.Outcome(outerOutcome()) }
+            .intercept(CodeModeNativeFixtures.requestWithSearch(), readSink) { RoundResult.Outcome(outerOutcome()) }
         val readId = readSink.tools.single().id
         var upstreamCalls = 0
         var posted = ""
@@ -179,18 +179,6 @@ class CodexCodeModeHistoryTest : CodeModeBridgeTestSupport() {
         assertEquals(2, Regex("outer-call").findAll(posted).count(), "the exec call and its output: $posted")
         assertTrue(logLines.none { "abandoned record" in it }, logLines.joinToString("\n"))
     }
-
-    private fun baselineWithNativeSearch(): String =
-        """
-        {"input":[
-          {"role":"developer","content":"s"},
-          {"role":"user","content":"start"},
-          {"type":"tool_search_call","call_id":"known-search","arguments":{"query":"release"}},
-          {"type":"tool_search_output","call_id":"known-search","tools":[
-            {"type":"function","name":"mcp__release__lookup"}
-          ]}
-        ]}
-        """.trimIndent()
 
     private fun callbackWithUnexpectedSearch(readId: String): String =
         """

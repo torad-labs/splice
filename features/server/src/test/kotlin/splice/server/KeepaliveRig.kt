@@ -9,13 +9,17 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.fail
+import splice.core.topology.ServerConfig
 import splice.upstream.Waiter
 import java.io.IOException
 import java.io.InputStream
 import java.net.http.HttpResponse
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -71,7 +75,8 @@ internal class Hearing(response: HttpResponse<InputStream>, readers: Executor) {
     val status: Int = response.statusCode()
     val type: String = response.headers().firstValue("content-type").orElse("").substringBefore(';')
 
-    // Each read of the body, and an empty one once it has ended: no read of a body is empty.
+    // Each read of the body as text, and an empty one once it has ended: no read of a body is empty. One reader
+    // decodes the whole body, so a character whose bytes came in two reads is still that character.
     private val reads = LinkedBlockingQueue<String>()
     private val unread = StringBuilder()
     private var ended = false
@@ -79,8 +84,8 @@ internal class Hearing(response: HttpResponse<InputStream>, readers: Executor) {
     init {
         readers.execute {
             try {
-                response.body().use { body ->
-                    val buffer = ByteArray(READ_BYTES)
+                response.body().reader().use { body ->
+                    val buffer = CharArray(READ_CHARS)
                     generateSequence { body.read(buffer).takeIf { it >= 0 } }.forEach { reads += String(buffer, 0, it) }
                 }
             } catch (cut: IOException) {
@@ -118,6 +123,27 @@ internal class Hearing(response: HttpResponse<InputStream>, readers: Executor) {
     }
 }
 
+/** One test's scripted server and server mode in front of it ([BoxFixture]) for a test that sits through no silence:
+ *  the relay's waits are the test's to end ([clock]) unless it serves on another waiter, and a client's answer is read
+ *  as it comes on [workers]. */
+internal class SteppedBoxFixture {
+    val clock = SteppedClock()
+    val workers: ExecutorService = Executors.newCachedThreadPool()
+    private val served = BoxFixture()
+    val box: ScriptedBox = served.box
+
+    fun serve(
+        state: Path,
+        waiter: Waiter = clock,
+        configured: (ServerConfig) -> ServerConfig,
+    ): Pair<OpenAiRig, String> = served.serve(state, waiter, configured)
+
+    fun stop() {
+        served.stop()
+        workers.shutdownNow()
+    }
+}
+
 /** What the client hears of [sent] from its headers on, which have come by now; its body is read on [readers]. */
 internal fun hearing(sent: CompletableFuture<HttpResponse<InputStream>>, readers: Executor): Hearing = try {
     Hearing(sent.get(HEARD_WITHIN_MS, TimeUnit.MILLISECONDS), readers)
@@ -143,4 +169,4 @@ private const val PARKED_POLL_MS = 5L
 // The blank line that ends an SSE event or comment.
 private const val BLOCK_END = "\n\n"
 
-private const val READ_BYTES = 8 * 1024
+private const val READ_CHARS = 8 * 1024

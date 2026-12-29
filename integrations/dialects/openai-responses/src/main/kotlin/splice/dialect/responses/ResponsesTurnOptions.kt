@@ -1,6 +1,4 @@
-// NEW: per-turn BuildOptions + lite-header construction. Split from
-// ResponsesProvider.kt so the composer is not billed for the BuildOptions
-// clot (concentration, 2026-08-19).
+// NEW: per-turn BuildOptions + lite-header construction.
 package splice.dialect.responses
 
 import splice.core.client.AgentConversationKey

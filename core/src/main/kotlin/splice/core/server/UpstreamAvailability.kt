@@ -107,6 +107,6 @@ public class UpstreamStatePolicy(private val config: ServerState) {
     private fun retryAfter(until: Instant?, now: Instant): Long {
         if (until == null || !until.isAfter(now)) return config.retryAfterStarting.toLong()
         val remaining = Duration.between(now, until)
-        return (remaining.seconds + if (remaining.nano == 0) 0 else 1).coerceAtLeast(1)
+        return remaining.seconds + if (remaining.nano == 0) 0 else 1
     }
 }

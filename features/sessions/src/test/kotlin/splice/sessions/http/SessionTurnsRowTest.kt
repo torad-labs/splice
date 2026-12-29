@@ -8,11 +8,8 @@
 // carries neither rather than a zero, and that the count is the session's own.
 package splice.sessions.http
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -34,10 +31,7 @@ class SessionTurnsRowTest {
             TestTranscripts(),
             facts = SessionRowFacts(turnsOf = SessionTurnsOf { id -> counted[id] }),
         )
-        return Json.parseToJsonElement(routes.sessionsJson()).jsonObject
-            .getValue("sessions").jsonArray
-            .map { it.jsonObject }
-            .associateBy { it.getValue("session_id").jsonPrimitive.content }
+        return SessionRows.of(routes)
     }
 
     /** THE KEY A MENU DRAWS FROM. The comparison is made here because it needs both values in the same
@@ -96,8 +90,7 @@ class SessionTurnsRowTest {
     fun `a control plane with no accumulator wired leaves every row without turns`() {
         val rig = TeamRig(root)
         val routes = SessionsRoutes(rig.registry, TestTranscripts())
-        val listed = Json.parseToJsonElement(routes.sessionsJson()).jsonObject
-            .getValue("sessions").jsonArray.map { it.jsonObject }
+        val listed = SessionRows.of(routes).values
 
         assertTrue(listed.isNotEmpty(), "the fixture has sessions to list")
         assertTrue(listed.none { it.containsKey("turns") }, "no accumulator, no claim about anyone's turns")

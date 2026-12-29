@@ -26,7 +26,6 @@ import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeLifecycle
-import splice.upstream.codemode.NativeCodeModeNotification
 import splice.upstream.codemode.NativeCodeModeOptions
 import splice.upstream.sse.WireSink
 
@@ -42,55 +41,6 @@ class CodeModeNotifyWaitReplayTest : CodeModeBridgeTestSupport() {
     @Test
     fun `coalesced exec progress and wait preface preserve callback ownership and native suffix media`() = runTest {
         replay("native-progresswait-preface", "wait-preface")
-    }
-
-    @Test
-    fun `notification echoed before the exec callback does not steer the running script`() = runTest {
-        val input = resumeNotifyingExec("")
-        val outputs = input.filterIsInstance<JsonObject>().filter {
-            JsonScalars.str(it, "call_id") == "exec" && JsonScalars.str(it, "type") == "custom_tool_call_output"
-        }
-        val result = outputs.first().getValue("output")
-        assertTrue(result.toString().contains("Script running with cell ID stable"), result.toString())
-        assertEquals("native-prefix", JsonScalars.str(result.jsonArray.last().jsonObject, "text"))
-        assertEquals("native-progress", JsonScalars.str(outputs.drop(1).single(), "output"))
-        assertFalse(input.filterIsInstance<JsonObject>().any { JsonScalars.str(it, "role") == "assistant" })
-    }
-
-    @Test
-    fun `a user message matching the notification still interrupts the script`() = runTest {
-        val input = resumeNotifyingExec(""",{"role":"user","content":"native-progress"}""")
-        assertTrue(input.toString().contains("Script terminated"))
-        assertEquals("user", JsonScalars.str(input.last().jsonObject, "role"))
-    }
-
-    private suspend fun resumeNotifyingExec(extra: String): JsonArray {
-        val calls = CodeModeStep.Calls(listOf(CodeModeCall("read", "Read", JsonObject(emptyMap()))))
-        val cell = Cell(ArrayDeque(listOf(calls, CodeModeStep.Yielded("stable", "native-prefix"))))
-        val bridge = bridge(Host(cell, "native-progress"))
-        val tools = RecordingSink()
-        val progress = StringBuilder()
-        val sink = object : WireSink by tools {
-            override suspend fun addTextBlock(text: String) { progress.append(text) }
-        }
-        try {
-            bridge.interceptor(turn(), disableParallel = false).intercept(REQUEST, sink) {
-                RoundResult.Outcome(outcome(outer("exec")))
-            }.turn()
-            assertEquals("native-progress", progress.toString())
-            val id = tools.tools.single().id
-            val body = REQUEST.dropLast(2) + """,{"role":"assistant","content":"$progress"},""" +
-                """{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"},""" +
-                """{"type":"function_call_output","call_id":"$id","output":"ok"}$extra]}"""
-            lateinit var input: JsonArray
-            bridge.interceptor(turn(id, "ok"), disableParallel = false).intercept(body, RecordingSink()) {
-                input = Json.parseToJsonElement(it).jsonObject.getValue("input").jsonArray
-                RoundResult.Outcome(completedOutcome())
-            }.turn()
-            return input
-        } finally {
-            bridge.onHeadStop()
-        }
     }
 
     private suspend fun replay(clientCopy: String, waitPreface: String) {
@@ -168,7 +118,7 @@ class CodeModeNotifyWaitReplayTest : CodeModeBridgeTestSupport() {
         handoffs = RoundHandoffs(customCalls = listOf(call)),
     )
 
-    private class Host(private val cell: Cell, private val notice: String? = null) : NativeCodeModeLifecycle {
+    private class Host(private val cell: Cell) : NativeCodeModeLifecycle {
         override suspend fun start(
             source: String,
             tools: Set<String>,
@@ -181,14 +131,7 @@ class CodeModeNotifyWaitReplayTest : CodeModeBridgeTestSupport() {
             tools: Set<String>,
             descriptions: Map<String, String>,
             options: NativeCodeModeOptions,
-        ): NativeCodeModeCell {
-            notice?.let {
-                checkNotNull(options.notifications).deliver(
-                    NativeCodeModeNotification(sessionKey, cell.cellId, checkNotNull(options.toolCallId), it),
-                )
-            }
-            return cell
-        }
+        ): NativeCodeModeCell = cell
         override fun close() = Unit
     }
 

@@ -410,28 +410,25 @@ const INSTEAD: Readonly<Record<Fault, string>> = {
   "no-entrance": "Start the product as its user does and drive it from outside; testApplication, a real socket and the packaged launcher all count.",
 };
 
-/** What the baseline does not cover: a new test with a fault, or a file (of [changed], when given) that has fewer than it says. */
-export function testWorthProblems(findings: readonly TestFinding[], baseline: string, changed?: ReadonlySet<string>): string[] {
+/** The tests with a fault that neither the baseline nor the commit the change starts from has: [before] is what that commit's
+ *  tests have, and [existed] the files it holds. */
+export function testWorthProblems(findings: readonly TestFinding[], baseline: string, before: readonly TestFinding[], existed: ReadonlySet<string>): string[] {
   const allowed = new Map(
     baseline.split("\n").filter((row) => row !== "" && !row.startsWith("#")).map((row): [string, number] => {
       const [fault, file, count] = row.split("\t");
       return [`${fault}\t${file}`, Number(count)];
     }),
   );
-  const counts = countsOf(findings);
+  const counts = countsOf(findings), started = countsOf(before);
   const problems: string[] = [];
   for (const [key, count] of counts) {
-    const most = allowed.get(key) ?? 0;
+    const stored = allowed.get(key) ?? 0;
+    const most = existed.has(key.slice(key.indexOf("\t") + 1)) ? Math.min(stored, started.get(key) ?? 0) : stored;
     if (count <= most) continue;
     const here = findings.filter((finding) => keyOf(finding) === key);
     const first = here[0]!;
     const named = most === 0 ? here.map(({ line, name }) => `\n        ${first.file}:${line} "${name}"`).join("") : "";
     problems.push(`${first.fault}: ${first.file} has ${count}, and ${most} allowed: ${first.why}. ${INSTEAD[first.fault]}${named}`);
-  }
-  for (const [key, most] of allowed) {
-    if (changed?.has(key.split("\t")[1]!) === false) continue;
-    const count = counts.get(key) ?? 0;
-    if (count < most) problems.push(`${key.replaceAll("\t", ": ")} is down from ${most} to ${count}: run \`bun tools/gate tests --shrink\` to keep it there`);
   }
   return problems;
 }

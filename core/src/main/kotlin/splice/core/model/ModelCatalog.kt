@@ -39,10 +39,8 @@ public data class ModelEntry(
      *  ([DiscoveredModel]). Never read from TOML: provenance is a fact about where the row came
      *  from, not a setting. It decides one thing — [ModelCatalog.tierModelIds]. */
     @Transient val discovered: Boolean = false,
-    /** V4-232: the Claude model the CLIENT resolves this row as, its capabilities and its window, through
-     *  the head's settings.json `modelOverrides` (ClaudeConfigMaterializer). The wire id stays [id]. For a
-     *  row whose id Claude Code does not know, which it otherwise names on every -p run with a
-     *  `[claude-code:unrecognized_model]` line. Null = the client sees [id] as it is. */
+    /** V4-232: a Claude model this row was once presented to the client as. The client holds the row's own name since
+     *  head-catalog (Nov 19, 2026), so on this machine it changes nothing; it is read so an older splice.toml loads. */
     @SerialName("client_model") val clientModel: String? = null,
     /** Override the audited headroom for this picker row; absent uses the provider's calibration. */
     @SerialName("compaction_reserve_tokens") val compactionReserveTokens: Long? = null,
@@ -257,9 +255,10 @@ public data class ModelCatalog(
 
     /** True when Claude Code sizes [id]'s window from the launch env — the ids whose window a
      *  session's status-line post reveals (ClientWindows). False for a "[1m]" id (always 1e6) and
-     *  a "claude-" id (Claude Code's own table): their posts say nothing about the env. */
+     *  a "claude-" id (Claude Code's own table): their posts say nothing about the env. A row's `client_model`
+     *  changes nothing here: the client holds the row's own name since head-catalog (Nov 19, 2026). */
     public fun envGoverned(id: String): Boolean = !client.open &&
-        !ModelTierSuffix.isOneMillion(unwrap(id)) && !id.startsWith(CLIENT_OWN_ID_PREFIX) && !presented.covers(id)
+        !ModelTierSuffix.isOneMillion(unwrap(id)) && !id.startsWith(CLIENT_OWN_ID_PREFIX)
 
     /** The immutable catalog snapshot in force now: live windows and refreshed discovery (V4-440).
      *  Field readers resolve this once per operation; roster and window methods already delegate. */
@@ -416,23 +415,13 @@ public class PresentedRows internal constructor(private val catalog: ModelCatalo
     /** settings.json `modelOverrides`: each presented Claude model -> the row id the client then sends. */
     public val overrides: Map<String, String> = models.mapNotNull { e -> e.clientModel?.let { it to e.id } }.toMap()
 
-    private val byId: Map<String, ModelEntry> =
-        models.associateBy { upstream(it.id) } + models.associateBy { catalog.unwrap(it.id) }
-
     init {
         val why = ClientModelRows(models).refusal()
         require(why == null) { "$why: ${models.mapNotNull { it.clientModel }}" }
     }
 
-    /** Whether the client resolves [id] as the Claude model its row names. */
-    public fun covers(id: String): Boolean = modelFor(id) != null
-
-    private fun modelFor(id: String): String? = (byId[catalog.unwrap(id)] ?: byId[upstream(id)])?.clientModel
-
     /** Selector-owned `[1m]` rows cannot teach a session's otherwise unknown process divisor. */
     public fun selectorSized(id: String): Boolean = ModelTierSuffix.isOneMillion(catalog.unwrap(id))
-
-    private fun upstream(id: String): String = ModelTierSuffix.strip(catalog.unwrap(id))
 }
 
 /** The one rule [PresentedRows] holds a catalog's rows to, asked as a value so a check of splice.toml (TopologyChecks)

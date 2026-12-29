@@ -16,14 +16,7 @@ import java.util.function.Predicate
  *  exhausted and the turn is refused before admission. The exhaustion is a VALUE on the return type,
  *  never a thrown exception (kt-no-exception-as-outcome): the compiler then checks the caller's
  *  `when`, so a new selection answer cannot slip past an unexhaustive caller the way a thrown
- *  refusal slipped past every `catch (e: AllAccountsExhausted)` in the tree.
- *
- *  IT LIVES HERE, with its producer, rather than in AccountSelection.kt where V4-99 first declared
- *  it. That file had reached 11 declared types and a concentration ratio of 3.11 — band HIGH, a god
- *  file by the campaign's own census — and the split the ratchet points at is by CONCEPT, not by
- *  line count. The answer to `select` belongs beside `select`; the file named for the account
- *  selection then keeps the selection ITSELF. Same package, so this is a relocation: no call site
- *  changes, no import changes, no behaviour changes. */
+ *  refusal slipped past every `catch (e: AllAccountsExhausted)` in the tree. */
 public sealed class Selection {
     /** An account was chosen; [account] is the immutable per-turn choice. */
     public class Chosen(public val account: AccountSelection) : Selection()
@@ -193,6 +186,8 @@ public class AccountPool(
                 val current = runInterruptible(loads.ioDispatcher) { refreshAndReapPins() }
                 current.accounts.forEach { it.refreshCredentialEvidence(loads) }
                 val caller = runInterruptible(loads.ioDispatcher) {
+                    // Read again after the evidence: a pin lets go at a limit this very turn is the first to read.
+                    pins.letGo(current.byLabel, now())
                     CallerLogin(callerCredentialKey, sessionId, current.accounts, model, neverIn(current.accounts))
                 }
                 currentCoroutineContext().ensureActive()
@@ -208,6 +203,7 @@ public class AccountPool(
             while (true) {
                 val current = refreshAndReapPins()
                 current.accounts.forEach { it.refreshCredentialEvidence() }
+                pins.letGo(current.byLabel, now())
                 val login = caller(current.accounts)
                 selectionCommit.select(login.session, excluded, current, login)?.let { return it }
             }
@@ -420,13 +416,14 @@ public class AccountPool(
         val current = refreshedMembership()
         current.accounts.forEach { it.refreshCredentialEvidence() }
         return views.nextTargetLabel(
-            PoolNextTargetRequest(
+            PoolViewRequest(
                 sessionId,
                 model,
                 current.accounts,
                 current.byLabel,
                 stickiness.load(sessionId),
                 pins.forSession(sessionId),
+                lastSwitch = null,
             ),
         ) { previousLabel, pin, chosenModel ->
             admission.candidates(previousLabel, current, pin, chosenModel)

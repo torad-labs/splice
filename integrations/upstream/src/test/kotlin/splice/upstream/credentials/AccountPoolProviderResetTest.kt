@@ -27,7 +27,8 @@ class AccountPoolProviderResetTest {
         elapsed += 1L
         assertEquals(refusal.resetEpochSeconds, pool.view(null).blockedUntilEpochSecondsByLabel["primary"])
         cooldown.markUnavailable(NINETY_SECONDS_MS)
-        assertEquals(1_090L, pool.view(null).blockedUntilEpochSecondsByLabel["primary"])
+        // Held until 1,090.999 s, so the login is not said to be back at 1,090.
+        assertEquals(1_091L, pool.view(null).blockedUntilEpochSecondsByLabel["primary"])
     }
 
     @Test
@@ -40,5 +41,9 @@ class AccountPoolProviderResetTest {
         backup.cooldown.markUnavailable(THIRTY_SECONDS_MS)
 
         assertEquals(THIRTY_SECONDS_MS, pool.providerResetForMs)
+
+        // With the same elapsed time, a deadline at 1,030.022 s is reported at 1,031 s.
+        fixture.now.set(1_000_022L)
+        assertEquals(30_978L, pool.providerResetForMs)
     }
 }

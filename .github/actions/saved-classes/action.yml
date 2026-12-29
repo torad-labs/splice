@@ -1,0 +1,29 @@
+name: Saved classes
+description: The compiled classes one run saves for the next, under one key for every workflow
+inputs:
+  do:
+    description: restore, look-up (say whether these sources are saved, and fetch nothing) or save
+    required: true
+outputs:
+  exact:
+    description: "'true' when classes of exactly these sources are saved"
+    value: ${{ steps.last.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    # The key's first part covers what every module compiles with; save-classes.yml starts for the same files. A set from
+    # before such a change saves nothing, and GitHub offers a pull request its own old set before main's: on Dec 29, 2026
+    # four pull requests took theirs and compiled everything.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.do != 'save'
+      id: last
+      with:
+        path: .ci/plugins
+        key: classes-${{ hashFiles('build-logic/src/main/**', 'build-logic/*.kts', 'build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/**') }}-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts') }}
+        restore-keys: classes-${{ hashFiles('build-logic/src/main/**', 'build-logic/*.kts', 'build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/**') }}-
+        lookup-only: ${{ inputs.do == 'look-up' }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.do == 'save'
+      with:
+        path: .ci/plugins
+        key: classes-${{ hashFiles('build-logic/src/main/**', 'build-logic/*.kts', 'build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/**') }}-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts') }}

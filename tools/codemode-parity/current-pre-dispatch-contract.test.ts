@@ -9,7 +9,7 @@ import { assertPreDispatchFacts, preDispatchControl, preDispatchInputSha256, pre
 function observedFacts(): PreDispatchFacts {
   const nonce = "a".repeat(32), cell = "native-generation:2", call = `pre-ready-exec-1-${nonce}`, session = `pre-ready-session-${nonce}`, conversation = `pre-ready-conversation-${nonce}`;
   return { runId: nonce, inputSha256: preDispatchInputSha256, sourcePid: 4312, profilePid: 4312, sourceStartTicks: "34567",
-    sourceCliSha256: preDispatchControl.sourceCliSha256, candidateJarSha256: "b".repeat(64), expectedCandidateJarSha256: "b".repeat(64),
+    sourceCliSha256: "c".repeat(64), expectedSourceCliSha256: "c".repeat(64), candidateJarSha256: "b".repeat(64), expectedCandidateJarSha256: "b".repeat(64),
     probeRunnerSha256: "d".repeat(64), expectedProbeRunnerSha256: "d".repeat(64),
     sourceUnit: { id: preDispatchControl.sourceUnit.id, sha256: preDispatchControl.sourceUnit.sha256 }, sourceCount: 1,
     sourceEvents: [

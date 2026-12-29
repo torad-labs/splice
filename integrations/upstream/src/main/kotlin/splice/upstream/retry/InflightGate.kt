@@ -45,10 +45,14 @@ public class InflightGate(
     private val capacity = InflightCapacity(maxInflight, maxQueued)
     private var inflight = 0
     private val queue = ArrayDeque<Waiter>()
-    private val sources = ConcurrentHashMap<String, Slot>()
 
-    /** A matching session may prepare one continuation on its already-held source permit. */
-    public fun resumeSource(session: String?): Slot? = session?.let { sources[it]?.resume() }
+    /** The admitted permits each session still reads a source on, the one retained last at the end. A permit is listed
+     *  under a session exactly while it holds a lease of that session ([InflightSlotState.readers]). */
+    private val sources = ConcurrentHashMap<String, List<Slot>>()
+
+    /** A matching session may prepare one continuation on each source permit it already holds, the newest first. */
+    public fun resumeSource(session: String?): Slot? =
+        session?.let { asked -> sources[asked]?.asReversed()?.firstNotNullOfOrNull { it.resume(asked) } }
 
     // Traffic is read and changed only under [lock], alongside the permit transition it observes.
     private val traffic = InflightTraffic()
@@ -197,10 +201,9 @@ public class InflightGate(
                 return@suspendCancellableCoroutine
             }
             cont.invokeOnCancellation {
-                // A queued (un-admitted) waiter just leaves the queue. An ADMITTED waiter's
-                // inflight increment is compensated by the tryResume path in release() — the
-                // admission and the hand-off race is decided there, never here (both sides run
-                // under [lock]/tryResume atomicity, so exactly one compensator fires).
+                // A waiter still queued just leaves the queue. One a drain already took is resumed with
+                // the handler that returns an undelivered permit (GateResumptions), so its permit is
+                // never given back here.
                 synchronized(lock) {
                     if (!waiter.resumed && queue.remove(waiter)) traffic.cancelQueued()
                     observations.record()
@@ -253,12 +256,6 @@ public class InflightGate(
         if (borrowed != null) borrowed.release() else returnPermit {}
     }
 
-    /** Returning a client handle may free a source loan without freeing the reader's counted permit. */
-    private fun sourceAvailable() {
-        val toResume = synchronized(lock) { drainAdmissibleLocked().also { observations.record() } }
-        GateResumptions.resume(toResume, this)
-    }
-
     private inline fun returnPermit(locked: () -> Unit) {
         val toResume = synchronized(lock) {
             locked()
@@ -288,12 +285,6 @@ public class InflightGate(
             if (borrowed == null && !capacity.admits(inflight, limit)) continue
             iterator.remove()
             next.borrowed = borrowed
-            // DR-149: the `if (!next.resumed)` guard here was tautological — `resumed` is only ever
-            // set on the admittedNow path, which never queues, or by a prior drain, which already
-            // removed the waiter, so a QUEUED waiter always has it false. Worse, had it ever been
-            // true the else silently dropped the waiter from the queue without resuming it, and
-            // that request would hang forever. The flag itself stays: the cancellation hook reads
-            // it to decide whether a waiter still owns a queue slot.
             next.resumed = true
             if (borrowed == null) inflight += 1
             admitted.add(next)
@@ -361,15 +352,16 @@ public class InflightGate(
             check(!released.get()) { "admission owner already released" }
             state.owners++
             if (session != null) {
-                state.readers++
-                gate.sources[session] = original ?: this
+                val root = original ?: this
+                state.readers.merge(session, 1, Int::plus)
+                gate.sources.compute(session) { _, held -> held.orEmpty() - root + root }
             }
             Lease(this, session)
         }
 
-        internal fun resume(): Slot? = synchronized(state.ownership) {
+        internal fun resume(session: String): Slot? = synchronized(state.ownership) {
             val root = original ?: this
-            val available = state.readers > 0 && !state.continuation && !state.finalized
+            val available = session in state.readers && !state.continuation && !state.finalized
             if (!root.released.get() || !available) {
                 null
             } else {
@@ -414,7 +406,9 @@ public class InflightGate(
         private fun releaseOwner(session: String? = null, continuation: Boolean = false) {
             val root = original ?: this
             val yielded = synchronized(root.state.ownership) {
-                if (session != null && --root.state.readers == 0) gate.sources.remove(session, root)
+                if (session != null && root.state.endReader(session)) {
+                    gate.sources.computeIfPresent(session) { _, held -> (held - root).ifEmpty { null } }
+                }
                 if (continuation) root.state.continuation = false
                 root.state.owners--
                 if (root.state.owners == 0) root.state.finalizePermit() else null
@@ -423,7 +417,8 @@ public class InflightGate(
                 gate.release(root, yielded = yielded)
                 root.state.drainOnRelease()
             } else {
-                gate.sourceAvailable()
+                // A returned client handle may free a source loan while its reader keeps the counted permit.
+                gate.sampleObservations()
             }
         }
 

@@ -138,6 +138,11 @@ class CredentialWriteMergesLawTest {
             corpus(NEW to renewed("TokenRenewal", "persist", "mergedAuthJson(raw, tokens)")) to 0,
             corpus(NEW to renewed("TokenRenewal", "persist", "newAuthJson(tokens)")) to 1,
             corpus(NEW to renewed("RetainedCredentialWrite", "write", "newAuthJson(tokens)")) to 1,
+            corpus(NEW to retained("mergedAuthJson(raw, tokens).toString(), over")) to 0,
+            corpus(NEW to retained("newAuthJson(tokens).toString(), identity(mergedAuthJson(a, b))")) to 1,
+            corpus(NEW to retained("over = prior, document = mergedAuthJson(raw, tokens).toString()")) to 0,
+            corpus(NEW to "SecureFile.writeAtomic0600(content = mergedAuthJson(a, b), path = file)") to 0,
+            corpus(NEW to "SecureFile.writeAtomic0600(content = newAuthJson(tokens), path = file)") to 1,
             corpus(OUTSIDE to renewed("TokenRenewal", "persist", "newAuthJson(tokens)")) to 1,
             corpus(WRAPPER to wrapper("document")) to 0,
             corpus(WRAPPER to wrapper("\"{}\"")) to 1,
@@ -176,6 +181,9 @@ class CredentialWriteMergesLawTest {
 
     private fun renewed(type: String, method: String, document: String): String =
         "internal class NewAuth(private val kept: $type) {\n    fun keep() { kept.$method($document.toString()) }\n}\n"
+
+    private fun retained(arguments: String): String =
+        "class Writer(private val kept: RetainedCredentialWrite) { fun keep() { kept.write($arguments) } }"
 
     private fun wrapper(written: String): String =
         "class RetainedCredentialWrite(private val path: Path) {\n" +

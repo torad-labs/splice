@@ -289,15 +289,9 @@ export function deadEndsAllowed(repoRoot: string): Map<string, number> {
   }));
 }
 
-/** The messages of files that have more of them than the baseline allows. */
+/** The messages of files that have more of them than [allowed]. */
 export function newHandBacks(hits: readonly DeadEndHit[], allowed: ReadonlyMap<string, number>): DeadEndHit[] {
   return [...byFile(hits)].flatMap(([file, here]) => (here.length > (allowed.get(file) ?? 0) ? here : []));
-}
-
-/** Files that have fewer than the baseline says. */
-export function goneHandBacks(hits: readonly DeadEndHit[], allowed: ReadonlyMap<string, number>): string[] {
-  const files = byFile(hits);
-  return [...allowed].filter(([file, most]) => (files.get(file)?.length ?? 0) < most).map(([file]) => file);
 }
 
 function collectScannedFiles(repoRoot: string, changed?: ReadonlySet<string>): string[] {

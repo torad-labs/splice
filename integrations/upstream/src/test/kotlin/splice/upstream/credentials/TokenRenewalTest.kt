@@ -31,27 +31,8 @@ class TokenRenewalTest {
         runTest {
             val authPath = folder.resolve("auth.json")
             Files.writeString(authPath, "access-old")
-            val spent = mutableListOf<String>()
-            // A rotating vendor: the file holds the access token; a rotation grants the next one, and the endpoint
-            // remembers which refresh tokens it was asked to spend.
-            val renewal = TokenRenewal(
-                authPath,
-                "test",
-                WallClock { NOW_MS },
-                LogSink { },
-                null,
-                RenewalStage { prior ->
-                    val onFile = Files.readString(authPath)
-                    if (prior != null && onFile != prior) {
-                        RefreshOutcome.Refreshed(Credentials.Bearer(onFile))
-                    } else {
-                        spent += "refresh-of-$onFile"
-                        val granted = "access-${spent.size}"
-                        Files.writeString(authPath, granted)
-                        RefreshOutcome.Refreshed(Credentials.Bearer(granted))
-                    }
-                },
-            )
+            val endpoint = Endpoint(authPath)
+            val renewal = endpoint.renewal()
             val windows = RenewalWindows(proactiveMs = 5 * MINUTE_MS, floorMs = 5 * MINUTE_MS)
             val readBeforeRenewal = HeldToken(Credentials.Bearer("access-old"), NOW_MS + MINUTE_MS)
 
@@ -61,7 +42,7 @@ class TokenRenewalTest {
 
             assertEquals(LoginAnswer.Granted(Credentials.Bearer("access-1")), first)
             assertEquals(first, late, "both turns send the one renewed token")
-            assertEquals(listOf("refresh-of-access-old"), spent, "only the old refresh token was ever spent")
+            assertEquals(listOf("refresh-of-access-old"), endpoint.spent, "only the old refresh token was ever spent")
         }
 
     // Nov 10, 2026: the 401 path asked about the token this process served last, which the first 401's renewal had

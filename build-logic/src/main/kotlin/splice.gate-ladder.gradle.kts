@@ -12,8 +12,9 @@
 // argv inside gateOfRecord's dependency closure, so a row the plugin dropped or a dependsOn somebody
 // removed is a red leg, not a silently narrower gate.
 //
-// A LEG IS UP-TO-DATE WHEN WHAT ITS ROW NAMES IS UNCHANGED. Every row except a `fresh` one must name `inputs`
-// globs: the files its verdict reads, expanded by git. A leg whose task depends on `:app:shadowJar` also reads
+// A LEG IS UP-TO-DATE WHEN WHAT IT READS IS UNCHANGED. The TypeScript its command imports is found from the command by
+// tools/gate/src/leg-inputs.ts, the same answer the push and CI selection use. Every row except a `fresh` one also names
+// `inputs` globs: the other files its verdict reads, expanded by git. A leg whose task depends on `:app:shadowJar` also reads
 // the fat jar, so a rebuilt jar re-runs it. A stamp records each run, so the leg has an output for gradle to
 // judge. A `fresh: true` row (a verdict that is not a function of the files, such as commit history or a live
 // advisory feed) opts out and runs every time. The gate of record still recomputes every verdict: `bun tools/gate
@@ -76,6 +77,13 @@ val legTasks = legs.map { leg ->
             inputs.files(
                 matched.map { files -> files.map { root.resolve(it) } },
             ).withPropertyName("ladderInputs")
+            val imported = providers.exec {
+                workingDir(root)
+                commandLine("bun", "tools/gate/src/leg-inputs.ts", name)
+            }.standardOutput.asText
+            inputs.files(
+                imported.map { paths -> paths.lines().filter(String::isNotEmpty).map { root.resolve(it) } },
+            ).withPropertyName("ladderImports")
             outputs.file(stamp)
             doLast { stamp.get().asFile.apply { parentFile.mkdirs() }.writeText("$name\n") }
         }

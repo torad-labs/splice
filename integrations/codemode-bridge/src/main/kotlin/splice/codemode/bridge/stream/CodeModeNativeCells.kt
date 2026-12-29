@@ -40,12 +40,19 @@ internal class CodeModeNativeCells : AutoCloseable {
         return splice.codemode.bridge.CodeModeInterruptOutcome.Interrupted(cells)
     }
 
-    fun retain(key: String, cell: NativeCodeModeCell, notificationCallId: String) {
-        val held = CodeModeHeldNativeCell(cell, notificationCallId)
-        val previous = cells.putIfAbsent(key to cell.cellId, held)
+    /** Keeps a yielded cell for a later wait. False when an interrupt or its session's close ended it since it yielded:
+     *  nothing is left to keep, and its caller closes it. */
+    fun retain(key: String, cell: NativeCodeModeCell, notificationCallId: String): Boolean = synchronized(ownership) {
+        val id = key to cell.cellId
+        if (!interrupts.holds(key, cell)) {
+            if (id in completed) owned += id
+            return@synchronized false
+        }
+        val previous = cells.putIfAbsent(id, CodeModeHeldNativeCell(cell, notificationCallId))
         check(previous == null || previous.cell === cell) { "Native cell identity is already owned" }
-        completed.remove(key to cell.cellId)
-        owned += key to cell.cellId
+        completed.remove(id)
+        owned += id
+        true
     }
 
     /** Whether this process ever held [id]'s engine; a durable running id it never held was lost with its process. */
@@ -174,8 +181,7 @@ internal class CodeModeNativeObservation(
     }
 
     fun handOff() {
-        retained.retain(key, cell, notificationCallId)
-        handedOff = true
+        handedOff = retained.retain(key, cell, notificationCallId)
     }
 
     /** Foreground preemption closes its observation, while this retained owner keeps the same native cell. */

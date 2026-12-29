@@ -42,16 +42,11 @@ internal class ReanchorRunner(
     private val rounds = RoundSplice()
     private val continuation = ReanchorContinuation(toolSearch, signals, rounds, steps)
 
-    // [reanchor] is nullable — a turn may reach this runner with search-only continuation (no
-    // ReanchorPolicy at all): driveOneTurn routes here whenever EITHER exists, so the seam is
-    // total rather than resting on an undocumented cross-object invariant.
-    suspend fun run(initialBody: JsonObject, reanchor: ReanchorPolicy?): UpstreamEnding? =
-        run(initialBody, reanchor, null)
-
     /** Null when the turn finished; the ending of a round that had no outcome, which the turn's boundary writes. That
      *  ending is the turn's one failure for head health, so the absorbed ones are not reported beside it; RoundStrategy
-     *  bills the rounds before it. */
-    suspend fun run(initialBody: JsonObject, reanchor: ReanchorPolicy?, perf: TurnPerf?): UpstreamEnding? {
+     *  bills the rounds before it. [reanchor] is nullable because a turn may reach this runner with search-only
+     *  continuation (no ReanchorPolicy at all): RoundStrategy routes here whenever EITHER exists. */
+    suspend fun run(initialBody: JsonObject, reanchor: ReanchorPolicy?, perf: TurnPerf? = null): UpstreamEnding? {
         var body = initialBody
         var attempt = 0
         var searchIndex = 0
@@ -67,8 +62,8 @@ internal class ReanchorRunner(
             if (cont == null) {
                 // A search round is inserted HERE — after the failure-continuation is computed and
                 // found null, so it never competes with re-anchor for a retryable failure, and
-                // only ever fires on a Success (searchContinuation's own type guard).
-                val search = searchRound(outcome, body, searchIndex)
+                // only ever fires on a Success (searchRound's own type guard).
+                val search = continuation.searchRound(outcome, body, searchIndex)
                 if (search != null) {
                     val (searched, searchNext) = search
                     salvaged.add(rounds.searchPartial(searched, buffered = false))
@@ -129,17 +124,6 @@ internal class ReanchorRunner(
         val why = "$type mid-stream ($said)"
         log("[$key] re-anchor ${attempt + 1}: $why; $restarted\n")
         signals.recovering(WaitLine(failure.cause, if (fromScratch) Recovery.AskAgain else Recovery.Resume))
-    }
-
-    /** The next request of a search round this Success asks for, with the Success it answers; null when none. */
-    private fun searchRound(
-        outcome: TurnOutcome,
-        body: JsonObject,
-        searchIndex: Int,
-    ): Pair<TurnOutcome.Success, JsonObject>? {
-        val next = continuation.searchContinuation(outcome, body, searchIndex) ?: return null
-        val searched = outcome as? TurnOutcome.Success ?: return null
-        return searched to next
     }
 
     /** The turn's last step once no round follows: a tool-cut salvage ends it clean, any other outcome is finished

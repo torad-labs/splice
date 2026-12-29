@@ -4,6 +4,7 @@
 package splice.app.control
 
 import splice.accounts.pool.HeadAccountPoolSource
+import splice.storage.model.ClientWindows
 import splice.usage.sources.PerfStatsSource
 
 /** The stores the turns booked under [key] are written into, and the logins those turns run on. [provider] is the
@@ -14,6 +15,7 @@ internal data class LiveBook(
     val sources: HeadSources,
     val authKind: String?,
     val accounts: HeadAccountPoolSource?,
+    val windows: ClientWindows?,
 ) {
     val perf: PerfStatsSource? get() = sources.perf as? PerfStatsSource
 }
@@ -26,11 +28,18 @@ internal class LiveBooks(private val heads: Map<String, ManagedHead>, ports: Obs
 
     fun all(): Map<String, LiveBook> {
         val providers = served().associate {
-            it.key to LiveBook(it.key, it.provider, it.sources, it.billing.authKind, it.accounts)
+            it.key to LiveBook(it.key, it.provider, it.sources, it.billing.authKind, it.accounts, it.clientWindows)
         }
         return providers + heads.mapValues { (key, head) ->
             val auth = head.authSurface
-            LiveBook(key, providers[key]?.provider, head.sources, auth.authKind, auth.accountPool)
+            LiveBook(
+                key,
+                providers[key]?.provider,
+                head.sources,
+                auth.authKind,
+                auth.accountPool,
+                head.statusline.clientWindows,
+            )
         }
     }
 

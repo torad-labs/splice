@@ -4,11 +4,10 @@
 // through the gateway on its provider's runtime and is booked under the provider's books key (GatewayBooks), and heads
 // are not supported any more, so a row per head read zero on a machine that ran gateway sessions all day, and a provider
 // with no head had no row at all. One row per provider the gateway serves, keyed by its books key. The status line is
-// still a head's: a head's launch names its own key in its status-line command.
+// still named by head (StatuslineHeads).
 package splice.app.control
 
 import splice.accounts.claude.ClaudeLoginPlacesSource
-import splice.app.control.api.HeadResolver
 import splice.core.auth.CLIENT_AUTH_KIND
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
@@ -77,11 +76,6 @@ internal object UsageHeadAdapter {
         }
     }
 
-    /** The status line's lookup: a head's launch names its own key (or command) in its status-line command, and the
-     *  line it draws is that head's. Key first, then every wrapper-command match. */
-    fun statuslineLookup(resolver: HeadResolver): UsageHeadLookup =
-        UsageHeadLookup { name -> resolver.headByName(name).map(::adapt) }
-
     /** One provider's books as a usage row: keyed by the key they are kept under, labelled and marked with the provider.
      *  A provider that forwards its callers' Claude logins reads its windows from Accounts' native places, as a head on
      *  it did, never from the provider-wide tracker. */
@@ -106,25 +100,4 @@ internal object UsageHeadAdapter {
             anthropicUpstream = client,
         )
     }
-
-    private fun adapt(head: ManagedHead): UsageHead = UsageHead(
-        key = head.head.key,
-        label = head.head.label,
-        usage = head.sources.usage,
-        warn = head.usageWarning.read().let { UsageHeadWarn(it.warnPct, it.warnTokens5h) },
-        sinks = UsageHeadSinks(
-            perf = head.sources.perf,
-            perfRows = head.sources.perfRows?.let {
-                if (head.authSurface.authKind == CLIENT_AUTH_KIND) NativeAccountRows(it) else it
-            },
-            economics = head.sources.economics,
-            accountPool = head.authSurface.accountPool,
-        ),
-        statusline = UsageHeadStatusline(
-            catalog = head.statusline.catalog,
-            clientWindows = head.statusline.clientWindows,
-            held = head.head.heldSayings,
-        ),
-        anthropicUpstream = head.authSurface.authKind == CLIENT_AUTH_KIND,
-    )
 }

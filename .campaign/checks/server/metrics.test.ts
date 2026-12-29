@@ -4,6 +4,7 @@
 // OTLP collector. After a restart every person with a live key starts at zero, so a dashboard shows everyone.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { freePort, until } from "./lib/harness.ts";
+import { sumPoints } from "./lib/otlp.ts";
 import { COMMAND, Server } from "./lib/server.ts";
 
 let srv: Server;
@@ -131,16 +132,26 @@ test("in flight against the cap, live", async () => {
 }, 60_000);
 
 test("the same series reach the operator's OTLP collector, with the person on them", async () => {
+  const person = "otto@example.com";
+  expect((await srv.turn(srv.mint(person).key)).status).toBe(200);
   await until(
-    "an OTLP metrics push naming ann",
-    () => pushed.some((p) => p.path.endsWith("/v1/metrics") && p.body.includes("splice_server_requests_total") && p.body.includes("ann@example.com")),
+    "a protobuf push whose request count for otto is 1",
+    () =>
+      pushed.some(
+        (p) =>
+          p.path.endsWith("/v1/metrics") &&
+          p.type.includes("application/x-protobuf") &&
+          sumPoints(p.body, "splice_server_requests_total").some((x) => x.labels.person === person && x.labels.status_class === "2xx" && x.value === 1),
+      ),
     150_000,
   );
-  expect(pushed.find((p) => p.path.endsWith("/v1/metrics"))!.type).toContain("application/x-protobuf");
 }, 180_000);
 
 test("after a restart everyone with a live key reads zero, and a person with none is gone", async () => {
   srv.mint("dora@example.com");
+  const active = { person: "ann@example.com", status_class: "2xx" };
+  expect((await srv.turn(srv.mint(active.person).key)).status).toBe(200);
+  await until("ann's requests counted", async () => (samples(await scrape(), "splice_server_requests_total", active)[0] ?? 0) > 0, 20_000);
   srv.mint("ex@example.com");
   expect(srv.cli(["server", "key", "revoke-person", "ex@example.com"]).code).toBe(0);
   await srv.s.restart();
@@ -149,6 +160,7 @@ test("after a restart everyone with a live key reads zero, and a person with non
   expect(dora.length).toBeGreaterThanOrEqual(1);
   expect(dora.every((v) => v === 0)).toBe(true);
   expect(one(t, "splice_server_inflight", { person: "dora@example.com" })).toBe(0);
-  expect(samples(t, "splice_server_requests_total", { person: "ann@example.com" }).every((v) => v === 0)).toBe(true);
+  expect(one(t, "splice_server_requests_total", active)).toBe(0);
+  expect(samples(t, "splice_server_requests_total", { person: active.person }).every((v) => v === 0)).toBe(true);
   expect(t).not.toContain("ex@example.com");
 }, 300_000);

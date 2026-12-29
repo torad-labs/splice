@@ -1,0 +1,21 @@
+# The required checks that judge a pull request by its own change alone: the security analysis and what it brings in from
+# outside. A pull request enters the merge queue only after its own runs of them have passed, and the pull requests ahead of
+# it cannot change that answer. The queue waits for every required name, so these report it. Main's push is analysed after
+# the merge. `gate` is not here: ci.yml runs it for the queue.
+name: merge-queue
+
+on:
+  merge_group:
+
+permissions: {}
+
+jobs:
+  passed-on-the-pull-request:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        check: [codeql-java-kotlin, codeql-javascript-typescript, dependency-review]
+    steps:
+      - run: echo "Passed on the pull request itself, which is required to enter the queue."

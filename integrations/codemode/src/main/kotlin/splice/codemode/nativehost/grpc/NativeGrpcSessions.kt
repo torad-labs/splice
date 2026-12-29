@@ -130,8 +130,16 @@ internal class NativeGrpcSessions(
         throw requireNotNull(lastFailure)
     }
 
-    fun get(localId: String): NativeGrpcSession? = bindings[localId]
-        ?.takeIf { !it.closing.get() && !it.closed.get() }?.session
+    fun get(localId: String): NativeGrpcSession? = held(localId)?.takeIf { !it.withdrawn.get() }?.session
+
+    fun holds(session: NativeGrpcSession): Boolean = held(session.localId)?.session === session
+
+    fun withdraw(session: NativeGrpcSession) {
+        held(session.localId)?.takeIf { it.session === session }?.withdrawn?.set(true)
+    }
+
+    private fun held(localId: String): NativeGrpcSessionBinding? =
+        bindings[localId]?.takeIf { !it.closing.get() && !it.closed.get() }
 
     fun invalidate(localId: String, error: Throwable) {
         val binding = bindings[localId] ?: return

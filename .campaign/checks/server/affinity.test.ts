@@ -4,7 +4,8 @@
 // moved when the old one comes back.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { until, type Turn } from "./lib/harness.ts";
-import { COMMAND, MODEL, Server } from "./lib/server.ts";
+import { bootPool } from "./lib/pool.ts";
+import { MODEL, type Server } from "./lib/server.ts";
 import { Upstream } from "./lib/upstream.ts";
 
 const HEALTH_S = 1;
@@ -14,37 +15,7 @@ let key = "";
 
 beforeAll(async () => {
   b = new Upstream("b", MODEL).start();
-  srv = await Server.boot({
-    upstream: { prefillMs: 1500 },
-    head: (aUrl, port) => `
-[providers.mock]
-dialect = "openai-chat"
-auth = { kind = "api-key", env = "MOCK_UPSTREAM_KEY" }
-health_seconds = ${HEALTH_S}
-
-[[providers.mock.upstreams]]
-name = "a"
-url = "${aUrl}"
-
-[[providers.mock.upstreams]]
-name = "b"
-url = "${b.url}"
-
-[[providers.mock.models]]
-id = "${MODEL}"
-label = "${MODEL}"
-context_window = 131072
-
-[heads.mock]
-provider = "mock"
-port = ${port}
-discovery_prefix = "claude-mock--"
-pinned_model = "${MODEL}"
-[heads.mock.claude]
-command = "${COMMAND}"
-`,
-  });
-  b.behaviour.prefillMs = 1500;
+  srv = await bootPool(b, HEALTH_S);
   key = srv.mint("ann@example.com").key;
 }, 900_000);
 afterAll(async () => {

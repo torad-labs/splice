@@ -55,7 +55,9 @@ test("list shows each key's prefix, person and dates, and never a secret", () =>
   expect(row.revoked_at).toBeNull();
   expect(raw).not.toContain(k.key);
   expect(raw).not.toContain(k.key.split("_")[2]!);
-  expect(list(["--person", "lena@example.com"]).rows.every((r) => r.person === "lena@example.com")).toBe(true);
+  const hers = list(["--person", "lena@example.com"]).rows;
+  expect(hers.map((r) => r.prefix)).toContain(k.prefix);
+  expect(hers.every((r) => r.person === "lena@example.com")).toBe(true);
 });
 
 test("only a hash is kept: no file in the server's home holds a key or its secret, before or after it is used", async () => {

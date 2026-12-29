@@ -6,13 +6,16 @@
 package splice.head.usage
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 class RateLimitReadDuringFlushTest {
 
@@ -31,7 +34,7 @@ class RateLimitReadDuringFlushTest {
             store.persistRateLimit { name -> mapOf("x-ratelimit-limit-tokens" to "$limit")[name] }
             val done = AtomicBoolean(false)
             val reading = CountDownLatch(1)
-            val reader = Thread {
+            val reader = FutureTask<Unit> {
                 while (!done.get()) {
                     val read = store.readRateLimit()
                     if (read?.limitTokens != limit) {
@@ -40,11 +43,14 @@ class RateLimitReadDuringFlushTest {
                     reading.countDown()
                 }
             }
-            reader.start()
-            reading.await(5, TimeUnit.SECONDS)
-            store.flushNow()
-            done.set(true)
-            reader.join()
+            thread(block = reader::run)
+            val wasReading = try {
+                reading.await(5, TimeUnit.SECONDS).also { store.flushNow() }
+            } finally {
+                done.set(true)
+                reader.get() // waits for the reader, and a read that threw fails the test here
+            }
+            assertTrue(wasReading, "round $round flushed before any read came back")
             val after = store.readRateLimit()
             if (after?.limitTokens != limit) {
                 misses += "round $round read ${after?.limitTokens ?: "nothing"} after its flush, not $limit"

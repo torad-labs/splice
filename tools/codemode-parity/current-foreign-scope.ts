@@ -1,6 +1,7 @@
 import { dirname, relative } from "node:path";
 import { sha256 } from "./qualification";
 import { generatedProtoSymbols } from "./current-proto-scope";
+import { cargoCrateName } from "./current-project-references";
 import type { CompilerScope, CompilerScopeQuery, CompilerScopeResolution } from "./current-compiler-scope";
 
 export type AstMatch = { ruleId: string; file: string; text: string; range: { byteOffset: { start: number; end: number }; start: { line: number } } };
@@ -49,7 +50,7 @@ export function rustUseImports(text: string, prefix = ""): Array<{ path: string;
 export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporary: string, crates: string[], manifests: Array<{ path: string; source: string }>, explicitRoots?: string[], progress?: (event: Record<string,number|string>)=>void, compiler?: CompilerScope): { selections: Map<string, ForeignScope>; unresolved: ForeignScopeIssue[]; generated: GeneratedScopeResolution[]; representations: Map<string, RepresentationScope>; compiler: CompilerScopeTrace[]; compilerFallbacks: CompilerScopeFallback[] } {
   const ast = raw.map(item => ({ ruleId: item.ruleId, file: relative(temporary, item.file), range: item.range, get text() { return item.text; } })).filter(item => item.file.endsWith(".rs"))
     .sort((a,b)=>a.file.localeCompare(b.file)||a.range.byteOffset.start-b.range.byteOffset.start||a.range.byteOffset.end-b.range.byteOffset.end||a.ruleId.localeCompare(b.ruleId));
-  const crateRoots = manifests.map(file => ({ root: dirname(file.path), name: file.source.match(/\bname\s*=\s*"([^"]+)"/)?.[1]?.replaceAll("-", "_") })).filter(item => item.name);
+  const crateRoots = manifests.map(file => ({ root: dirname(file.path), name: cargoCrateName(file.source) })).filter(item => item.name);
   const externalCrates = new Set(["std", "core", "alloc"]);
   for (const manifest of manifests) {
     let dependencies = false;

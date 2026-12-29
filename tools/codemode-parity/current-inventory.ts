@@ -5,7 +5,7 @@ import { sha256 } from "./qualification";
 import { currentRecordPath, writeCurrentRecord } from "./current-records";
 import { resolveCurrentSource } from "./current-source";
 import { foreignMemberScope, type ForeignScope, type ForeignScopeIssue, type GeneratedScopeResolution, type RepresentationScope, type CompilerScopeTrace, type CompilerScopeFallback } from "./current-foreign-scope";
-import { projectReferenceTargets } from "./current-project-references";
+import { cargoCrateName, projectReferenceTargets, rustTestPath as testPath } from "./current-project-references";
 import { compilerScope, loadCompilerScopeIndex, unstagedCompilerFiles, type CompilerScope, type CompilerScopeIdentity } from "./current-compiler-scope";
 
 export type SourceUnit = {
@@ -29,7 +29,6 @@ export type CurrentInventory = {
   ownershipPolicy?: OwnershipPolicy;
 };
 const marker = /code[_-]mode|CodeMode|codeMode/;
-const testPath = /(?:^|\/)(?:tests?|benches|examples)(?:\/|\.)|(?:_tests|_test|_test_support|test_support)\.rs$/;
 const kinds = ["function_item", "function_signature_item", "struct_item", "enum_item", "enum_variant", "field_declaration",
   "ordered_field_declaration_list", "type_item", "const_item", "static_item", "trait_item", "mod_item", "macro_definition", "impl_item"];
 const jsKinds = ["function_declaration", "function_expression", "method_definition", "arrow_function", "class_declaration", "variable_declarator"];
@@ -82,7 +81,7 @@ async function extractMatches(repo: string, sources: Map<string, Buffer>): Promi
 }
 /** Imported source helpers can carry CodeMode behavior without mentioning CodeMode in their own names. */
 function dependencyClosure(blobs: GitFile[], primary: GitFile[]): Map<string, { names: Set<string>; owners: Set<"native-host" | "ported">; roots: Set<string> }> {
-  const manifests = blobs.filter(file => /\/Cargo\.toml$/.test(file.path)).map(file => ({ root: dirname(file.path), name: file.source.match(/\bname\s*=\s*"([^"]+)"/)?.[1]?.replaceAll("-", "_") }));
+  const manifests = blobs.filter(file => /\/Cargo\.toml$/.test(file.path)).map(file => ({ root: dirname(file.path), name: cargoCrateName(file.source) }));
   const owner = (path: string) => manifests.filter(crate => path.startsWith(crate.root + "/")).sort((left, right) => right.root.length - left.root.length)[0];
   const index = new Map<string, Array<{ file: GitFile; kind: string; name: string }>>();
   for (const file of blobs.filter(file => file.path.endsWith(".rs") && !testPath.test(file.path))) {

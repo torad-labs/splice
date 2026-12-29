@@ -83,7 +83,7 @@ class RememberedPanesWriteTest {
                 post("/api/teams/{id}/slots/{slot}/start") {
                     val reply = try {
                         starts.start(call.parameters["id"].orEmpty(), call.parameters["slot"].orEmpty())
-                    } catch (failure: IllegalArgumentException) {
+                    } catch (failure: IOException) {
                         JsonReply(HttpStatusCode.InternalServerError, failure.message.orEmpty())
                     }
                     reply.send(call)

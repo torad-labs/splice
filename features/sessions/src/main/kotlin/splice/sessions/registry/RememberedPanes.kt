@@ -32,6 +32,7 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -91,7 +92,9 @@ public class RememberedPanes(stateDir: Path) : SessionPanes {
      *  so the same call made again writes it. A document that did not parse is never overwritten: every session it still
      *  names could be driven. */
     private fun publish(next: Map<String, String>) {
-        require(parsed) { "$SESSION_PANES_FILE does not parse, so the panes it holds are not replaced" }
+        if (!parsed) {
+            throw FileSystemException("$file", null, "it does not parse, so the panes it holds are not replaced")
+        }
         SecureFile.writeAtomic0600(file, json.encodeToString(next))
         panes = next
         readAt = PathProbe.modified(file)?.toMillis()

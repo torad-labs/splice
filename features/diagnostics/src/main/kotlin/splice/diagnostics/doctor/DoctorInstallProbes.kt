@@ -77,10 +77,15 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
         // the real error" is right for the spawn consumer — but rendering OK for a jar this
         // command cannot even stat inverts doctor's own present-behind-denied-access contract.
         val failure = Cancellables.runCatchingCancellable { Files.getLastModifiedTime(jar) }.exceptionOrNull()
-        return if (failure == null) {
-            DoctorCheck("jar", CheckStatus.OK, "$version ($jar)")
-        } else {
-            DoctorCheck(
+        return when (failure) {
+            null -> DoctorCheck("jar", CheckStatus.OK, "$version ($jar)")
+            is java.nio.file.NoSuchFileException -> DoctorCheck(
+                "jar",
+                CheckStatus.FAIL,
+                "jar at $jar is missing. $REINSTALL_SHIM_DETAIL",
+                "reinstall splice",
+            )
+            else -> DoctorCheck(
                 "jar",
                 CheckStatus.FAIL,
                 "jar at $jar is unreadable (${SafeFailureText.render(failure)}), not missing",

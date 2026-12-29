@@ -8,7 +8,6 @@ import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.oauth.OAuthAccountRefused
-import splice.storage.config.StatePaths
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.DirectoryListing
 import splice.storage.io.DropSink
@@ -69,7 +68,7 @@ internal class DaemonBoundary(listing: DirectoryListing = FilesListing) {
         // v0.4.0: owner-only, and re-asserted each start (SecureFile.ownerOnlyDirectory). daemon.log is held 0600 too
         // (DaemonLogFile), so neither has to stand for the other. A dir left
         // open, or never made, is said in the log itself once the sink below exists.
-        val logsProblem = logsDirProblem(logsDir)
+        val logsProblem = protection.logsDirProblem(logsDir)
         val file = logsDir.resolve("daemon.log")
         val rolled = logsDir.resolve("daemon.log.1")
         val log = DaemonLogFile(file, rolled, maxBytes)
@@ -96,20 +95,8 @@ internal class DaemonBoundary(listing: DirectoryListing = FilesListing) {
         return sink
     }
 
-    private val protection = BootProtection(listing)
-
-    internal fun beginAheadOfLock(stateDir: Path) = BootWarmup().beginAheadOfLock(stateDir)
-
-    internal fun logsDirProblem(logsDir: Path): String? = protection.logsDirProblem(logsDir)
-
-    internal fun secureStateDirs(statePaths: StatePaths): List<String> = protection.secureStateDirs(statePaths)
-
-    internal fun clearMovesInFlight(statePaths: StatePaths): List<String> = protection.clearMovesInFlight(statePaths)
-
-    internal fun secureConfig(configPath: Path): List<String> = protection.secureConfig(configPath)
-
-    internal fun bootFailureHandler(statePaths: StatePaths): Thread.UncaughtExceptionHandler =
-        BootFailureReport().bootFailureHandler(statePaths)
+    /** What the start holds owner-only, read through the one [DirectoryListing] this boundary was given. */
+    internal val protection = BootProtection(listing)
 }
 
 // A log line has to date itself. daemon.log rotates by SIZE, never by day, so one file spans

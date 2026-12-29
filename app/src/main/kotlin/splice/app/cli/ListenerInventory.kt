@@ -17,7 +17,7 @@ import splice.core.util.EnvReader
 import splice.daemonclient.DaemonSettings
 import splice.http.listen.DescriptorAdoption
 
-/** Every address splice listens on is loopback; a socket manager binds exactly this and nothing wider. */
+/** The control port and every head listen on loopback; a socket manager binds exactly this for them, nothing wider. */
 private const val LISTEN_BIND = "127.0.0.1"
 
 // why: version 1 of the hand-off contract a socket manager reads, bumped only when the contract itself changes.

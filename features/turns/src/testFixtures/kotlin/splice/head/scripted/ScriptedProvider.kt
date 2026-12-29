@@ -35,6 +35,7 @@ import io.netty.channel.Channel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
@@ -150,10 +151,11 @@ private class NettyLink(call: ApplicationCall) {
 
 /** A websocket the provider answers: the connection under it, and the [job] of the call that serves it. */
 private class ServedSocket(private val link: NettyLink, private val job: Job) {
-    /** Drops the connection and returns once Ktor has finished with it. */
+    /** Drops the connection and returns once Ktor has finished with it. The call is cancelled because a reply that was
+     *  flushing a frame as its connection dropped waits in Ktor's flush forever. */
     suspend fun hangUp() {
         link.drop()
-        job.join()
+        job.cancelAndJoin()
     }
 }
 
@@ -391,8 +393,7 @@ public class ScriptedProvider(private val time: VirtualTime) {
     }
 
     /** Hangs up every websocket, then stops listening. Ktor finishes a websocket on Netty's event loop, so a loop that
-     *  ended first would leave it an exception that the next test is blamed for. A reply still in a delay ends only
-     *  when its clock closes, so close the clock before this. */
+     *  ended first would leave it an exception that the next test is blamed for. */
     public suspend fun stop(): Unit = lifecycle.withLock {
         sockets.forEach { it.hangUp() }
         sockets.clear()

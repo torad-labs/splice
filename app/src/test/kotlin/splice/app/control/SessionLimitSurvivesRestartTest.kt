@@ -39,6 +39,7 @@ import splice.sessions.registry.SessionRoute
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
+import splice.storage.model.ClientWindows
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import splice.usage.sources.PerfStatsSource
@@ -58,6 +59,8 @@ private const val POLL_MS = 20L
 class SessionLimitSurvivesRestartTest {
     @TempDir
     lateinit var tmp: Path
+
+    private val windows = ClientWindows()
 
     private fun row(
         session: String,
@@ -173,17 +176,18 @@ class SessionLimitSurvivesRestartTest {
     }
 
     @Test
-    fun `a door session says its login, turns and served model with no head configured`() {
+    fun `a door session says its login, turns, served model and window with no head configured`() {
         val now = System.currentTimeMillis()
         val totals = SessionTotals(tmp.resolve("claudex-session-totals.json"), TurnPrice(null))
         val spent = mapOf(PerfKeys.IN_TOKENS to 100L, PerfKeys.OUT_TOKENS to 10L)
         repeat(2) { totals.add(LIMITED.take(8), "gpt-5.6-sol", spent, now - 60_000) }
+        windows.record(LIMITED, 272_000)
         try {
             val listed = listing(listOf(row(LIMITED, "ok", now - 60_000)), onDoor = true, totals = totals)
 
-            val read = listOf("head", "account", "account_provider", "turns", "served_model")
+            val read = listOf("head", "account", "account_provider", "turns", "served_model", "client_context_window")
                 .map { listed.getValue(LIMITED).getValue(it).jsonPrimitive.content }
-            assertEquals(listOf("door", "primary", "claudex", "2", "gpt-5.6-sol"), read)
+            assertEquals(listOf("door", "primary", "claudex", "2", "gpt-5.6-sol", "272000"), read)
             assertNull(listed.getValue(WENT_THROUGH)["account_provider"], "the gateway served it nothing")
         } finally {
             totals.flushNow()
@@ -227,5 +231,6 @@ class SessionLimitSurvivesRestartTest {
         ),
         usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
         authSurface = HeadAuthSurface(authKind = "chatgpt-oauth"),
+        statusline = StatuslineContext(clientWindows = windows),
     )
 }

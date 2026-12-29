@@ -1,6 +1,7 @@
 // person-limits: each person has a cap on turns in flight and on turns per minute; past either the server answers
 // 429 with Retry-After, other people are unaffected, and a turn's slot is freed when it ends or its client leaves.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { until } from "./lib/harness.ts";
 import { Server } from "./lib/server.ts";
 
 let srv: Server;
@@ -33,11 +34,13 @@ test("a person past their in-flight cap is answered 429 with Retry-After, while 
 
 test("a turn whose client leaves frees its slot at once", async () => {
   const kim = srv.mint("kim@example.com").key;
+  const before = srv.up.completions().length;
   const aborts = [new AbortController(), new AbortController()];
   const gone = aborts.map((a) => srv.turn(kim, { signal: a.signal }).catch(() => null));
-  await Bun.sleep(800);
+  await until("both turns at the upstream", () => srv.up.completions().length === before + 2);
+  refusedRight(await srv.turn(kim));
   for (const a of aborts) a.abort();
-  await Promise.all(gone);
+  expect(await Promise.all(gone)).toEqual([null, null]);
   await Bun.sleep(1000);
   const again = await Promise.all([srv.turn(kim), srv.turn(kim)]);
   for (const t of again) expect(t.status).toBe(200);

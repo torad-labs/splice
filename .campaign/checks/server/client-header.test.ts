@@ -4,6 +4,7 @@
 // (server-client-version); this is the laptop's half.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Splice, freePort, mockHead } from "./lib/harness.ts";
+import { recipe } from "./lib/launch.ts";
 import { COMMAND, MODEL, Server } from "./lib/server.ts";
 
 let srv: Server;
@@ -26,13 +27,6 @@ afterAll(async () => {
   await srv?.dispose();
 }, 90_000);
 
-async function envOf(command: string): Promise<Record<string, string>> {
-  const body = new URLSearchParams({ dangerouslySkipPermissions: "0", cwd: laptop.home, launch: "1" });
-  const r = await laptop.api(`/launch/${command}`, { method: "POST", body: body.toString(), headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" } });
-  expect(r.status).toBe(200);
-  return ((await r.json()) as { env: Record<string, string> }).env;
-}
-
 const headerLines = (env: Record<string, string>) =>
   (env.ANTHROPIC_CUSTOM_HEADERS ?? "")
     .split("\n")
@@ -40,14 +34,14 @@ const headerLines = (env: Record<string, string>) =>
     .filter(Boolean);
 
 test("a linked command's launch names the laptop's splice in x-splice-client", async () => {
-  const lines = headerLines(await envOf(COMMAND));
+  const lines = headerLines((await recipe(laptop, COMMAND)).env);
   const mine = lines.filter((l) => l.toLowerCase().startsWith("x-splice-client:"));
   expect(mine).toHaveLength(1);
   expect(mine[0]!.slice("x-splice-client:".length).trim()).toBe(version);
 }, 120_000);
 
 test("the laptop's own commands send no x-splice-client", async () => {
-  expect(headerLines(await envOf("claude-local")).some((l) => l.toLowerCase().startsWith("x-splice-client:"))).toBe(false);
+  expect(headerLines((await recipe(laptop, "claude-local")).env).some((l) => l.toLowerCase().startsWith("x-splice-client:"))).toBe(false);
 }, 120_000);
 
 test("the profile names the server's minimum client", async () => {

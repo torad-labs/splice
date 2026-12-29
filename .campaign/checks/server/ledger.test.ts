@@ -159,7 +159,11 @@ test("an OpenAI-style stream that ends without [DONE] is cut off", async () => {
 }, 60_000);
 
 test("rows survive a restart", async () => {
-  const before = rowsOf("alice@example.com").length;
+  const k = srv.mint("jan@example.com");
+  expect((await srv.turn(k.key)).status).toBe(200);
+  await lastOf("jan@example.com", 1);
+  const before = rowsOf("jan@example.com");
+  expect(before.map((r) => [r.device, r.status, r.prompt_tokens])).toEqual([[k.prefix, 200, 1200]]);
   await srv.s.restart();
-  expect(rowsOf("alice@example.com").length).toBe(before);
+  expect(rowsOf("jan@example.com")).toEqual(before);
 }, 300_000);

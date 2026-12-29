@@ -5,6 +5,7 @@ package splice.client.resume
 
 import splice.client.Keys
 import splice.client.transcript.TranscriptMetadata
+import splice.core.client.ClaudeProjectFolder
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
@@ -28,7 +29,7 @@ public class NamedSessions(
      *  goes on with among them. A name is the last title the session was given, compared without regard to case. */
     public fun all(configDir: Path, cwd: String, name: String): List<NamedSession> {
         val wanted = TranscriptMetadata.title(name) ?: return emptyList()
-        val folder = configDir.resolve(Keys.PROJECTS).resolve(ProjectFolder.nameOf(cwd))
+        val folder = configDir.resolve(Keys.PROJECTS).resolve(ClaudeProjectFolder.of(cwd))
         return transcripts(folder).filter { titleOf(it).equals(wanted, ignoreCase = true) }
             .map { NamedSession(it.fileName.toString().removeSuffix(TRANSCRIPT_SUFFIX), it) }
     }

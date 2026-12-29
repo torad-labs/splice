@@ -38,8 +38,8 @@
 // could not be copied is Refused. Neither is an exception: the refusal rides the return type of the
 // call that decided it (kt-no-exception-as-outcome).
 //
-// SAME ENCODED CWD FIRST. The launch carries its cwd, and Claude Code names a project directory by that path with
-// every character outside letters and digits turned into a dash, so a copy found under the launch cwd's directory
+// SAME ENCODED CWD FIRST. The launch carries its cwd, and Claude Code names a project directory by that path
+// (ClaudeProjectFolder), so a copy found under the launch cwd's directory
 // wins. A shim too old to send a cwd falls back to the one signal left: an encoded-cwd directory this head already
 // holds a transcript tree for is the session's likely home, and a head whose tree is freshly empty has no signal at
 // all — which is exactly when falling through to any head is right.
@@ -51,6 +51,7 @@
 package splice.client.resume
 
 import splice.client.Keys
+import splice.core.client.ClaudeProjectFolder
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
@@ -73,13 +74,6 @@ private val SESSION_ID_SHAPE = Regex("[A-Za-z0-9_-]{1,128}")
 /** One copy-in at a time: two launches resuming one session would share its stage ([StagedCopy]). */
 private object CopyIn {
     val mutex = ReentrantLock()
-}
-
-/** Claude Code's name for a project directory: the path with every character outside letters and digits a dash. */
-internal object ProjectFolder {
-    private val notAlphanumeric = Regex("[^A-Za-z0-9]")
-
-    fun nameOf(cwd: String): String = cwd.replace(notAlphanumeric, "-")
 }
 
 /** One primary transcript is eligible for -r only when its own regular file has conversation bytes.
@@ -270,7 +264,7 @@ public class ResumeAcrossHeads(
     /** Same encoded cwd first, then a directory this head already holds, then any. [found] is non-empty by every
      *  caller's check. */
     private fun preferSameCwd(callingConfigDir: Path, found: List<Located>, cwd: String?, log: LogSink): Located {
-        val launch = cwd?.takeIf { it.isNotBlank() }?.let(ProjectFolder::nameOf)
+        val launch = cwd?.takeIf { it.isNotBlank() }?.let(ClaudeProjectFolder::of)
         val known = directoryEntries(callingConfigDir.resolve(Keys.PROJECTS), log)
             .map { it.fileName.toString() }
             .toSet()

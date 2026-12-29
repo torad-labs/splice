@@ -36,7 +36,7 @@
 package splice.client.transcript
 
 import splice.client.Keys
-import splice.client.resume.ProjectFolder
+import splice.core.client.ClaudeProjectFolder
 import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.Path
@@ -102,7 +102,7 @@ internal class TranscriptLocator(private val files: TranscriptFiles = DiskTransc
     /** The first candidate in root order (the header says how it is found and when the walk runs). */
     fun locate(roots: List<Path>, sessionId: String, cwd: String? = null): Path? {
         val key = Key(roots, sessionId)
-        val own = cwd?.let(ProjectFolder::nameOf)
+        val own = cwd?.let(ClaudeProjectFolder::of)
         val known = found[key]
         if (known != null && trusted(known, own)) return known.path
         if (known != null) found.remove(key)

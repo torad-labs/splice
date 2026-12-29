@@ -344,6 +344,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "writeAtomic0600(" to 1,
     ),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeCredentialProfiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/auth/src/main/kotlin/splice/auth/claude/UnconfirmedSpends.kt" to mapOf("writeAtomic0600(" to 1),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeRemovedOwnLogins.kt" to mapOf("writeAtomic0600(" to 1),
     // A console Claude sign-in's BROWSER script, and the links it appends, in the splice-claude-signin disk page row.
     "features/auth/src/main/kotlin/splice/auth/claude/NativeClaudeAuth.kt" to

@@ -14,6 +14,7 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 
@@ -30,7 +31,11 @@ class SessionOwnershipTest {
         override fun withZone(zone: java.time.ZoneId): Clock = this
     }
 
-    private fun ownership(configDir: Path) = SessionOwnership(configDir, TickingClock(1_000), log = { log.append(it) })
+    /** Shared by every instance, as the hook route shares its own. */
+    private val locks = ConcurrentHashMap<Path, Any>()
+
+    private fun ownership(configDir: Path) =
+        SessionOwnership(configDir, TickingClock(1_000), log = { log.append(it) }, locks = locks)
 
     private fun transcript(home: Path, id: String): Path {
         val file = home.resolve("projects/-work/$id.jsonl")

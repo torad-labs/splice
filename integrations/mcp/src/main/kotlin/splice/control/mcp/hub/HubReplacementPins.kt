@@ -14,8 +14,7 @@ internal class HubReplacementPins(
     ): McpResult<Unit> {
         val claim = values.claim?.takeIf { it.isNotEmpty() }
             ?: return McpResult.Refused("the replacement names no exact front owner claim")
-        val old = values.old
-        val request = HubDrainPinRequest(old.server, old.launch, old.oldSocket, old.oldGeneration)
+        val request = values.old.pin()
         if (!pins.hasClaim(request, claim)) {
             return McpResult.Refused("the replacement no longer owns the exact front drain claim")
         }
@@ -38,14 +37,7 @@ internal class HubReplacementPins(
 
     /** Released ownership can replay an exact terminal receipt, but cannot start or continue a process action. */
     private fun replay(values: ReplacementValues, completed: HubRetirementState): McpResult<Unit> {
-        val replacement = HubReplacement(
-            values.old.oldSocket,
-            values.old.oldGeneration,
-            values.candidateSocket,
-            values.candidateTuple,
-            values.candidateGeneration,
-        )
-        return if (outcomes.state(replacement) == completed) {
+        return if (outcomes.state(values.replacement()) == completed) {
             McpResult.Served(Unit)
         } else {
             McpResult.Refused("the inactive owner claim has no matching completed replacement outcome")

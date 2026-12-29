@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 // why: a login attempt is a short-lived, operator-driven event — one per click in the console.
 // 256 is far above any plausible burst of concurrent logins across every head, and the map is
-// access-ordered so the cap only ever evicts attempts nobody has polled in a long time.
+// access-ordered so the cap only ever forgets finished attempts nobody has polled in a long time.
 private const val MAX_TRACKED_LOGINS = 256
 
 // why: the page reads a sign-in every second, so one that is open reads "restarting" well inside this. A page that
@@ -64,14 +64,8 @@ public class LoginSessions(
     private val flow: LoginFlow,
 ) {
     private val lock = Any()
-    private val sessions = object : LinkedHashMap<String, Session>(
-        LruSizing.INITIAL_CAPACITY,
-        LruSizing.LOAD_FACTOR,
-        true,
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Session>?) =
-            size > MAX_TRACKED_LOGINS
-    }
+    private val sessions =
+        LinkedHashMap<String, Session>(LruSizing.INITIAL_CAPACITY, LruSizing.LOAD_FACTOR, true)
 
     /** One sign-in: the place it signs in to, the status the console polls, and the job a cancel stops. */
     private class Session(val place: String, val cell: AtomicReference<LoginStatus>) {
@@ -119,7 +113,7 @@ public class LoginSessions(
             // it, and the first, already ended, was no longer counted: the third started while the first still held
             // the callback port or the label, and failed on the very conflict a replacement is there to prevent.
             val earlier = sessions.values.filter { it.place == place }.onEach { it.end(replaced) }
-            sessions[id] = session
+            remember(id, session)
             scope.launch(start = CoroutineStart.LAZY) {
                 earlier.forEach { it.released() }
                 runAndLand(attempt, observer, restart, session)
@@ -129,6 +123,14 @@ public class LoginSessions(
         log(session.line("started"))
         job.start()
         return session.cell.get()
+    }
+
+    /** Holds [session], and forgets the finished ones past the cap, the longest unread first. One whose job still runs
+     *  is never forgotten: it holds its label or callback port, so a cancel or a newer sign-in must find it. */
+    private fun remember(id: String, session: Session) {
+        sessions[id] = session
+        val finished = sessions.filterValues { it.job?.isCompleted == true }.keys
+        finished.take((sessions.size - MAX_TRACKED_LOGINS).coerceAtLeast(0)).forEach(sessions::remove)
     }
 
     internal fun poll(id: String): LoginStatus? = synchronized(lock) { sessions[id] }?.cell?.get()
@@ -186,7 +188,7 @@ public class LoginSessions(
             flow.run(attempt, observer)
         }.getOrElse { e -> SignInResult.Failed(thrown(e), SafeFailureText.render(e)) }
         when (result) {
-            is SignInResult.Failed -> update(cell) {
+            is SignInResult.Failed -> cell.getAndUpdate {
                 it.closed(result.kind, result.reason ?: "login did not complete").copy(prompt = LoginPrompt())
             }
             is SignInResult.SignedIn -> LoginLanding(restart, cell, session.restartRead).landed(result.label)
@@ -205,8 +207,8 @@ public class LoginSessions(
     }
 
     private fun announce(cell: AtomicReference<LoginStatus>, detail: LoginAnnouncement) {
-        update(cell) {
-            if (!it.open) return@update it
+        cell.getAndUpdate {
+            if (!it.open) return@getAndUpdate it
             it.copy(
                 state = LoginState.WAITING,
                 prompt = LoginPrompt(
@@ -216,10 +218,6 @@ public class LoginSessions(
                 ),
             )
         }
-    }
-
-    private fun update(cell: AtomicReference<LoginStatus>, transform: LoginStatusUpdate) {
-        cell.getAndUpdate { transform(it) }
     }
 }
 
@@ -270,14 +268,6 @@ private class LoginLanding(
             }
         }
     }
-}
-
-/** The role [LoginSessions.update]'s transform plays (kt-no-lambda-seam): a pure edit of one
- *  session's [LoginStatus]. Named for what it does, not its shape — [AtomicReference.getAndUpdate]
- *  itself wants `java.util.function.UnaryOperator`, foreign and untouched, so [update] still wraps
- *  this in a lambda literal at that one call. */
-private fun interface LoginStatusUpdate {
-    operator fun invoke(status: LoginStatus): LoginStatus
 }
 
 /** V4-220 item 3: the add's sign-in over this file's flows, for a head that is not in splice.toml yet.

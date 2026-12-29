@@ -25,6 +25,16 @@ import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.readSymbolicLink
 
 class SideBySideAftercareTest {
+    /** What an upgrade runs last on Linux, whose lines go to [said]. */
+    private fun aftercare(env: EnvReader, said: MutableList<String> = mutableListOf()) {
+        CapabilityAftercare(
+            env,
+            AftercareStep { emptyList() },
+            seatd = SeatdRehearsal(env).installer(),
+            osName = "Linux",
+        ).aftercare(TerminalOutput { said += it }).run(auto = false)
+    }
+
     @Test
     fun `upgrade aftercare links claude-splice without touching default claude or user claude dir`(
         @TempDir home: Path,
@@ -35,12 +45,7 @@ class SideBySideAftercareTest {
             val shim = Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
             val lines = mutableListOf<String>()
 
-            CapabilityAftercare(
-                env,
-                AftercareStep { emptyList() },
-                seatd = SeatdRehearsal(env).installer(),
-                osName = "Linux",
-            ).aftercare(TerminalOutput { lines += it }).run(auto = false)
+            aftercare(env, lines)
 
             val link = home.resolve(".local/bin/claude-splice")
             assertTrue(link.isSymbolicLink(), "claude-splice should be linked by aftercare: $lines")
@@ -64,12 +69,7 @@ class SideBySideAftercareTest {
             val bin = Files.createDirectories(home.resolve(".local/bin"))
             val foreign = Files.writeString(bin.resolve("claude-splice"), "#!/bin/sh\necho mine\n")
 
-            CapabilityAftercare(
-                env,
-                AftercareStep { emptyList() },
-                seatd = SeatdRehearsal(env).installer(),
-                osName = "Linux",
-            ).aftercare(TerminalOutput { }).run(auto = false)
+            aftercare(env)
 
             assertFalse(foreign.isSymbolicLink())
             assertEquals("#!/bin/sh\necho mine\n", Files.readString(foreign))
@@ -106,12 +106,7 @@ class SideBySideAftercareTest {
                 CommandRetirement("claude-splice", "claude-splice", null, backup = "backup-1"),
             )
 
-            CapabilityAftercare(
-                env,
-                AftercareStep { emptyList() },
-                seatd = SeatdRehearsal(env).installer(),
-                osName = "Linux",
-            ).aftercare(TerminalOutput { }).run(auto = false)
+            aftercare(env)
 
             assertFalse(Files.exists(home.resolve(".local/bin/claude-splice"), NOFOLLOW_LINKS))
         }
@@ -125,12 +120,7 @@ class SideBySideAftercareTest {
             val env = EnvReader { null }
             val lines = mutableListOf<String>()
 
-            CapabilityAftercare(
-                env,
-                AftercareStep { emptyList() },
-                seatd = SeatdRehearsal(env).installer(),
-                osName = "Linux",
-            ).aftercare(TerminalOutput { lines += it }).run(auto = false)
+            aftercare(env, lines)
 
             assertTrue(
                 lines.any { "could not link claude-splice" in it && "splice launch claude" in it },

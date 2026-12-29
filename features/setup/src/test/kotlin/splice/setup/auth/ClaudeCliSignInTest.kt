@@ -64,15 +64,7 @@ class ClaudeCliSignInTest {
                 start = NativeAuthStart { child },
                 profileCall = ClaudeProfileCall { null },
             )
-            val cli = ClaudeCliSignIn(
-                output = TerminalOutput { lines += it },
-                browser = noBrowser,
-                stdin = BufferedReader(StringReader("")),
-                ticker = immediateTicker,
-                client = offlineClient(),
-                localSignIn = local,
-                installation = installation(home, state),
-            )
+            val cli = offlineCli(local, lines, installation(home, state))
 
             val ok = cli.login("claude", Topology())
 
@@ -92,30 +84,12 @@ class ClaudeCliSignInTest {
             val local = LocalClaudeSignIn(
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
-                    val dir = Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR"))
-                    Files.createDirectories(dir)
-                    Files.writeString(
-                        dir.resolve(".credentials.json"),
-                        """{"claudeAiOauth":{"accessToken":"tok-local","refreshToken":"ref",""" +
-                            """"expiresAt":$TEST_TOKEN_EXPIRES_AT}}""",
-                    )
-                    Files.writeString(
-                        dir.resolve(".claude.json"),
-                        """{"oauthAccount":{"accountUuid":"acct-uuid-1","emailAddress":"a@example.invalid"}}""",
-                    )
+                    writeLogin(builder)
                     child
                 },
                 profileCall = ClaudeProfileCall { ClaudeAccountIdentity("acct-uuid-1", "a@example.invalid") },
             )
-            val cli = ClaudeCliSignIn(
-                output = TerminalOutput { lines += it },
-                browser = noBrowser,
-                stdin = BufferedReader(StringReader("")),
-                ticker = immediateTicker,
-                client = offlineClient(),
-                localSignIn = local,
-                installation = installation(home, state),
-            )
+            val cli = offlineCli(local, lines, installation(home, state))
 
             val ok = cli.login("claude", Topology())
 
@@ -138,17 +112,7 @@ class ClaudeCliSignInTest {
             val local = LocalClaudeSignIn(
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
-                    val dir = Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR"))
-                    Files.createDirectories(dir)
-                    Files.writeString(
-                        dir.resolve(".credentials.json"),
-                        """{"claudeAiOauth":{"accessToken":"tok-local","refreshToken":"ref",""" +
-                            """"expiresAt":$TEST_TOKEN_EXPIRES_AT}}""",
-                    )
-                    Files.writeString(
-                        dir.resolve(".claude.json"),
-                        """{"oauthAccount":{"accountUuid":"acct-uuid-1","emailAddress":"a@example.invalid"}}""",
-                    )
+                    writeLogin(builder)
                     NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
                 },
                 profileCall = ClaudeProfileCall { token ->
@@ -156,15 +120,7 @@ class ClaudeCliSignInTest {
                     ClaudeAccountIdentity(id, "a@example.invalid")
                 },
             )
-            val cli = ClaudeCliSignIn(
-                output = TerminalOutput { lines += it },
-                browser = noBrowser,
-                stdin = BufferedReader(StringReader("")),
-                ticker = immediateTicker,
-                client = offlineClient(),
-                localSignIn = local,
-                installation = installation(home, state),
-            )
+            val cli = offlineCli(local, lines, installation(home, state))
 
             val provider = ProviderConfig(
                 Dialect.ANTHROPIC_PASSTHROUGH,
@@ -213,15 +169,7 @@ class ClaudeCliSignInTest {
             },
             profileCall = ClaudeProfileCall { null },
         )
-        val cli = ClaudeCliSignIn(
-            output = TerminalOutput { lines += it },
-            browser = noBrowser,
-            stdin = BufferedReader(StringReader("")),
-            ticker = immediateTicker,
-            client = offlineClient(),
-            localSignIn = local,
-            installation = installation(home, state),
-        )
+        val cli = offlineCli(local, lines, installation(home, state))
 
         val ok = cli.login("claude", Topology())
 
@@ -361,6 +309,34 @@ class ClaudeCliSignInTest {
             stdin = BufferedReader(StringReader("")),
             ticker = immediateTicker,
             client = daemon,
+        )
+    }
+
+    /** `splice login claude` with no daemon to sign in through, so [local] does it. */
+    private fun offlineCli(
+        local: LocalClaudeSignIn,
+        lines: MutableList<String>,
+        installation: TopologyStatePaths,
+    ) = ClaudeCliSignIn(
+        output = TerminalOutput { lines += it },
+        browser = noBrowser,
+        stdin = BufferedReader(StringReader("")),
+        ticker = immediateTicker,
+        client = offlineClient(),
+        localSignIn = local,
+        installation = installation,
+    )
+
+    /** What Claude Code's own sign-in leaves in the folder [builder] gives it. */
+    private fun writeLogin(builder: ProcessBuilder) {
+        val dir = Files.createDirectories(Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR")))
+        Files.writeString(
+            dir.resolve(".credentials.json"),
+            """{"claudeAiOauth":{"accessToken":"tok-local","refreshToken":"ref","expiresAt":$TEST_TOKEN_EXPIRES_AT}}""",
+        )
+        Files.writeString(
+            dir.resolve(".claude.json"),
+            """{"oauthAccount":{"accountUuid":"acct-uuid-1","emailAddress":"a@example.invalid"}}""",
         )
     }
 

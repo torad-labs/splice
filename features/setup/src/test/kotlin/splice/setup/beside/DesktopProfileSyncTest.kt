@@ -15,14 +15,15 @@ import splice.desktop.setup.DesktopMcpWanted
 import splice.desktop.setup.DesktopProfileSync
 import splice.desktop.setup.DesktopPrograms
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
 class DesktopProfileSyncTest {
-    // Changed Nov 30, 2026: `claude_desktop_config.json` keeps Claude Desktop connectors (migrating missing 1P Desktop
-    // entries without overwriting 3P ones) and Desktop-only modes, without injecting `~/.claude.json` general MCP
-    // servers that already translate to Claude Code, Codex, and agy.
+    // `claude_desktop_config.json` keeps Claude Desktop connectors (migrating missing 1P Desktop entries without
+    // overwriting 3P ones) and Desktop-only modes. A server of `~/.claude.json` comes in as splice's bridge, which is
+    // given its name alone: its address and headers stay out of Desktop's file.
     @Test
-    fun `syncInto migrates 1P Desktop connectors and settings without injecting claude json MCP servers`(
+    fun `syncInto migrates 1P Desktop connectors and bridges claude json MCP servers without their credentials`(
         @TempDir tmp: Path,
     ) {
         val configRoot = tmp.resolve("config")
@@ -95,7 +96,7 @@ class DesktopProfileSyncTest {
         val existingExt = Files.createDirectories(targetAppData.resolve("Claude Extensions/already.installed"))
         Files.writeString(existingExt.resolve("manifest.json"), """{"name":"keep-3p"}""")
 
-        val sync = DesktopProfileSync(env = testEnv(tmp, configRoot), osName = "Linux", home = tmp, mcp = { none() })
+        val sync = withoutServers(tmp, configRoot)
         assertTrue(sync.syncInto(targetAppData))
 
         val copied = targetAppData.resolve("Claude Extensions/ext.desktop.commander")
@@ -103,8 +104,10 @@ class DesktopProfileSyncTest {
         assertTrue(Files.isExecutable(copied.resolve("server/bin/run.sh")), "a bundled program keeps its +x")
         assertTrue(Files.isSymbolicLink(copied.resolve("server/current")), "a link inside the extension is kept")
         assertEquals("bin", Files.readSymbolicLink(copied.resolve("server/current")).toString())
-        assertFalse(Files.exists(copied.resolve("escape.link")), "an absolute link out of the extension is dropped")
-        assertFalse(Files.exists(copied.resolve("climb.link")), "a relative link that climbs out is dropped")
+        // Looked at without following it: a copied link would lead nowhere, which also reads as absent.
+        for (link in listOf("escape.link", "climb.link")) {
+            assertFalse(Files.exists(copied.resolve(link), NOFOLLOW_LINKS), "$link leads out of the extension")
+        }
         val left = Files.list(targetAppData.resolve("Claude Extensions")).use { it.toList() }
         assertFalse(left.any { it.fileName.toString().startsWith(".") }, "no staging folder is left behind")
         assertEquals(
@@ -144,7 +147,7 @@ class DesktopProfileSyncTest {
         Files.writeString(plugin.resolve("manifest.json"), """{"skills":[{"name":"docx","creatorType":"anthropic"}]}""")
         skill(plugin.resolve("skills"), "code-skill-unlisted", "already a folder here")
 
-        val sync = DesktopProfileSync(env = testEnv(tmp, configRoot), osName = "Linux", home = tmp, mcp = { none() })
+        val sync = withoutServers(tmp, configRoot)
         assertTrue(sync.syncInto(targetAppData))
 
         val listed = Json.parseToJsonElement(Files.readString(plugin.resolve("manifest.json"))).jsonObject
@@ -172,7 +175,8 @@ class DesktopProfileSyncTest {
     private fun command(servers: JsonObject, name: String): String =
         servers.getValue(name).jsonObject.getValue("command").jsonPrimitive.content
 
-    private fun none(): DesktopMcpWanted = DesktopMcpWanted()
+    private fun withoutServers(home: Path, configRoot: Path) =
+        DesktopProfileSync(testEnv(home, configRoot), "Linux", home, mcp = { DesktopMcpWanted() })
 
     private fun testEnv(home: Path, configRoot: Path): EnvReader = EnvReader { key ->
         when (key) {

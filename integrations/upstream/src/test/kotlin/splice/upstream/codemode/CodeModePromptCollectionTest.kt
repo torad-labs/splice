@@ -20,8 +20,9 @@ class CodeModePromptCollectionTest {
         val supplied = listOf(first, alpha, duplicate)
         assertEquals(listOf(alpha, first), CodeModeToolDefinitions.prompt(supplied))
         val direct = CodeModeManual.description(supplied, false)
-        assertTrue(direct.indexOf("First zeta") < direct.indexOf("Alpha"))
-        assertTrue(direct.indexOf("Alpha") < direct.indexOf("Second zeta"))
+        val shown = listOf("First zeta", "Alpha", "Second zeta").map { direct.indexOf(it) }
+        assertTrue(shown.first() >= 0, direct)
+        assertEquals(shown.sorted().distinct(), shown, "each is shown, in the order supplied")
     }
 
     @Test

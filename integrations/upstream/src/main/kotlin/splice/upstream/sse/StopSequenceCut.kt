@@ -10,9 +10,10 @@
 // The upstream keeps generating until it ends on its own; only what reaches the client is cut. Text that could be the
 // start of a stop string is held until the next delta settles it, so a stop split across two deltas is never half
 // shown. A block that closes while holding such text keeps it for the text that comes next, since a block's close does
-// not end the answer: a Responses message item can close before the final snapshot brings the rest of its text. Text a
-// backend sent only in its final snapshot is cut the same way: read on from what is held ([finish]), or, when nothing
-// was streamed, cut where the answer is taken from the buffer ([answer]).
+// not end the answer: a Responses message item can close before the final snapshot brings the rest of its text. A block
+// written whole holds its end the same way, until [finish] or closeAll says no text follows. Text a backend sent only
+// in its final snapshot is cut the same way: read on from what is held ([finish]), or, when nothing was streamed, cut
+// where the answer is taken from the buffer ([answer]).
 package splice.upstream.sse
 
 import kotlinx.serialization.json.JsonArray
@@ -39,6 +40,12 @@ public class StopSequenceCut(private val sink: WireSink, stops: List<String>) : 
 
     /** What a block was holding as the start of a stop string when it closed: the next text reads on from it. */
     private var closedTail = ""
+
+    /** True once [finish] said the answer's text is over: a block written after it is the last and holds nothing. */
+    private var finished = false
+
+    /** The cut as it stood when the round began, which [discard] goes back to. */
+    private var settled = Checkpoint(emptyMap(), "", "", null, finished = false)
 
     /** The stop string the text was cut at, or null while none has appeared. */
     public var matched: String? = null
@@ -69,11 +76,17 @@ public class StopSequenceCut(private val sink: WireSink, stops: List<String>) : 
         if (matched != null) return
         val whole = takeClosedTail() + text
         val hit = firstStop(whole)
-        val kept = hit?.let { whole.substring(0, it.at) } ?: whole
+        val end = when {
+            hit != null -> hit.at
+            finished -> whole.length
+            else -> whole.length - heldTail(whole)
+        }
+        if (hit == null) closedTail = whole.substring(end)
+        matched = hit?.stop
+        val kept = whole.substring(0, end)
         shown.append(kept)
         // a block the stop cut to nothing is not sent: an empty text block is no answer
-        if (hit == null || kept.isNotEmpty()) sink.addTextBlock(kept)
-        hit?.let { matched = it.stop }
+        if (kept.isNotEmpty()) sink.addTextBlock(kept)
     }
 
     override suspend fun closeBlock(index: WireBlockIndex) {
@@ -92,12 +105,20 @@ public class StopSequenceCut(private val sink: WireSink, stops: List<String>) : 
         }
     }
 
-    /** A round whose output is dropped takes its cut with it: the next round starts uncut. */
+    override fun roundBegins() {
+        settled = Checkpoint(held.mapValues { it.value.toString() }, closedTail, shown.toString(), matched, finished)
+        sink.roundBegins()
+    }
+
+    /** A round whose output is dropped takes its cut with it: the next one reads on from where the round began. */
     override fun discard() {
         held.clear()
-        closedTail = ""
+        settled.held.forEach { (index, text) -> held[index] = StringBuilder(text) }
+        closedTail = settled.closedTail
         shown.setLength(0)
-        matched = null
+        shown.append(settled.shown)
+        matched = settled.matched
+        finished = settled.finished
         sink.discard()
     }
 
@@ -115,6 +136,7 @@ public class StopSequenceCut(private val sink: WireSink, stops: List<String>) : 
             (takeClosedTail() + suffix.orEmpty()).takeIf { it.isNotEmpty() || suffix != null }
         }
         releaseAll()
+        finished = true
         return rest
     }
 
@@ -165,6 +187,14 @@ public class StopSequenceCut(private val sink: WireSink, stops: List<String>) : 
     }
 
     private data class Hit(val at: Int, val stop: String)
+
+    private data class Checkpoint(
+        val held: Map<WireBlockIndex, String>,
+        val closedTail: String,
+        val shown: String,
+        val matched: String?,
+        val finished: Boolean,
+    )
 }
 
 private const val STOP_SEQUENCES = "stop_sequences"

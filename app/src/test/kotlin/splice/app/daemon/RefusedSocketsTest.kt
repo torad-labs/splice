@@ -46,7 +46,7 @@ class RefusedSocketsTest {
     }
 
     /** The daemon the launcher starts beside a running one, handed one socket that no name says the use of. */
-    private fun successor(tmp: Path, paths: StatePaths, controlPort: Int): Pair<Int, String> {
+    private fun successor(tmp: Path, paths: StatePaths, controlPort: Int): ChildRun {
         val config = Files.writeString(tmp.resolve("splice.toml"), "[daemon]\ncontrol_port = $controlPort\n")
         val child = ProcessBuilder(
             "sh",
@@ -58,7 +58,7 @@ class RefusedSocketsTest {
             System.getProperty("java.class.path"),
             "splice.app.MainKt",
             "daemon",
-        ).redirectErrorStream(true)
+        )
         child.environment().apply {
             put("HOME", tmp.toString())
             put("SPLICE_CONFIG", config.toString())
@@ -67,8 +67,6 @@ class RefusedSocketsTest {
             put("LISTEN_FDS", "1")
             remove("LISTEN_FDNAMES")
         }
-        val process = child.start()
-        val said = process.inputStream.bufferedReader().use { it.readText() }
-        return process.waitFor() to said
+        return runToEnd(child)
     }
 }

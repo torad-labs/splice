@@ -140,12 +140,12 @@ class TeamStartTest {
     private var command: StartCommand = StartCommand.Ready(listOf("claudex"))
 
     private fun start(
-        on: TeamRig = rig,
         wired: Boolean = true,
         arrival: SessionArrival = SessionArrival { _, _ -> arrives },
+        opens: SessionTerminal = terminal,
     ) = TeamStart(
-        teams = TeamSource { on.store },
-        drive = SessionDrive(TerminalSource { SessionDriver(terminal, panes).takeIf { wired } }),
+        teams = TeamSource { rig.store },
+        drive = SessionDrive(TerminalSource { SessionDriver(opens, panes).takeIf { wired } }),
         commands = StartCommands { command },
         pins = AccountPins { head, label, session ->
             pinned += Triple(head, label, session)
@@ -179,7 +179,19 @@ class TeamStartTest {
     fun `a start opens the member's command in the team's folder under a session splice named, bound to the slot`() =
         runBlocking {
             val id = team().id
-            val reply = start().start(id, "b1")
+            val boundAtOpen = mutableListOf<String?>()
+            val watched = object : SessionTerminal by terminal {
+                override fun open(
+                    sessionId: String,
+                    command: List<String>,
+                    directory: String,
+                    beside: SessionPane?,
+                ): SessionPane {
+                    boundAtOpen += slot("b1").session
+                    return terminal.open(sessionId, command, directory, beside)
+                }
+            }
+            val reply = start(opens = watched).start(id, "b1")
             assertEquals(HttpStatusCode.OK, reply.status, reply.body)
             val session = checkNotNull(slot("b1").session)
             val opened = terminal.opened.single()
@@ -189,7 +201,7 @@ class TeamStartTest {
                 opened.command,
             )
             assertEquals(rig.repo.toString(), opened.directory)
-            assertEquals(session, slot("b1").session, "bound before the terminal opened")
+            assertEquals(listOf<String?>(opened.session), boundAtOpen, "bound before the terminal opened")
             assertEquals(listOf(Triple("codex", "Primary", session)), pinned)
             assertEquals(SessionPane("%$session"), panes.paneFor(session))
         }

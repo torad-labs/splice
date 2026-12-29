@@ -25,7 +25,7 @@ class SideBySideCliLinkTest {
         Files.writeString(cfg.resolve("splice.toml"), "[daemon]\ncontrol_port = 3096\n")
         val share = Files.createDirectories(home.resolve(".local/share/splice"))
         val shim = share.resolve("splice-launch")
-        Files.writeString(shim, "#!/usr/bin/env bash\n")
+        Files.writeString(shim, "#!/usr/bin/env bash\n").toFile().setExecutable(true)
         return shim
     }
 
@@ -112,7 +112,7 @@ class SideBySideCliLinkTest {
                 """.trimIndent(),
             )
             val share = Files.createDirectories(home.resolve(".local/share/splice"))
-            Files.writeString(share.resolve("splice-launch"), "#!/usr/bin/env bash\n")
+            Files.writeString(share.resolve("splice-launch"), "#!/usr/bin/env bash\n").toFile().setExecutable(true)
             val stateDir = StatePaths(envReader = noEnv).stateDir
             CommandRetirements(stateDir).retire(
                 CommandRetirement("claude-splice", "claude-splice", "claude-splice--m", backup = "backup-1"),
@@ -175,7 +175,7 @@ class SideBySideCliLinkTest {
                 """.trimIndent(),
             )
             val share = Files.createDirectories(home.resolve(".local/share/splice"))
-            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n").toFile().setExecutable(true)
             val bin = Files.createDirectories(home.resolve(".local/bin"))
             val foreignTarget = Files.writeString(home.resolve("custom-claude-splice"), "#!/bin/sh\n")
             val foreignLink = Files.createSymbolicLink(bin.resolve("claude-splice"), foreignTarget)
@@ -235,7 +235,7 @@ class SideBySideCliLinkTest {
                 """.trimIndent(),
             )
             val share = Files.createDirectories(home.resolve(".local/share/splice"))
-            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n").toFile().setExecutable(true)
             val otherCheckout = Files.createDirectories(home.resolve("other-checkout/share"))
             val otherShim = Files.writeString(otherCheckout.resolve("splice-launch"), "#!/bin/sh\n")
             val bin = Files.createDirectories(home.resolve(".local/bin"))
@@ -343,13 +343,15 @@ class SideBySideCliLinkTest {
             // lexical normalize() would falsely equal launchShim.
             val decoyRoot = Files.createDirectories(home.resolve("decoy-root/sub"))
             val decoyShare = Files.createDirectories(home.resolve("decoy-root/share/splice"))
-            Files.writeString(decoyShare.resolve("splice-launch"), "#!/bin/sh\n")
-            Files.createSymbolicLink(home.resolve(".local/symlink-dir"), decoyRoot.resolve("sub"))
+            val decoyShim = Files.writeString(decoyShare.resolve("splice-launch"), "#!/bin/sh\n")
+            val inner = Files.createDirectories(decoyRoot.resolve("inner"))
+            Files.createSymbolicLink(home.resolve(".local/symlink-dir"), inner)
             val trickyLink = Files.createSymbolicLink(
                 bin.resolve("claude-splice"),
                 Path.of("../symlink-dir/../../share/splice/splice-launch"),
             )
 
+            assertTrue(Files.isSameFile(trickyLink, decoyShim), "the decoy must be a link that resolves")
             assertFalse(
                 splice.storage.config.LauncherLinks().owns(trickyLink, shim),
                 "symlinked-directory dot-dot pointing to a different file must not be classified as owned",

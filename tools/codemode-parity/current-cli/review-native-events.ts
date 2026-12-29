@@ -15,7 +15,7 @@ function completed(conversation: Conversation): ObjectValue | undefined {
   if (events.some(event => ["turn_aborted", "error"].includes(String(event?.type)))) return;
   const starts = events.filter(event => event?.type === "task_started");
   const ends = events.filter(event => event?.type === "task_complete");
-  if (starts.length !== 1 || ends.length !== 1 || events.indexOf(starts[0]) >= events.indexOf(ends[0])) return;
+  if (starts.length !== 1 || ends.length !== 1 || events.indexOf(starts[0]) >= events.indexOf(ends[0]) || starts[0]!.turn_id !== ends[0]!.turn_id) return;
   return ends[0];
 }
 

@@ -192,12 +192,11 @@ export async function startLoopbackR2(scratchRoot: string): Promise<LoopbackR2> 
     ...seatdSumLines,
   ].join("\n") + "\n";
 
-  const legacyJar = "synthetic 0.6.4 jar placeholder\n";
-  const legacyShim = '#!/bin/sh\nSPLICE_GATEWAY_VERSION="0.6.4"\nSPLICE_SHIM_VERSION="shim-26"\n';
-  const legacySums = `${sha256Bytes(legacyJar)}  splice.jar\n${sha256Bytes(legacyShim)}  splice-launch\n`;
-
   const versionPrefix = `/v${markers.gateway}`;
   const previousVersion = markers.gateway === "0.6.4" ? "0.6.3" : "0.6.4";
+  const legacyJar = `synthetic ${previousVersion} jar placeholder\n`;
+  const legacyShim = `#!/bin/sh\nSPLICE_GATEWAY_VERSION="${previousVersion}"\nSPLICE_SHIM_VERSION="shim-26"\n`;
+  const legacySums = `${sha256Bytes(legacyJar)}  splice.jar\n${sha256Bytes(legacyShim)}  splice-launch\n`;
   const previousPrefix = `/v${previousVersion}`;
   const requests: string[] = [];
   const gets: string[] = [];
@@ -462,7 +461,8 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
       'if (wasRo && mdir && existsSync(mdir)) chmodSync(mdir, 0o755);',
       'try {',
       '  const proc = Bun.spawnSync(args, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });',
-      '  process.exit(proc.exitCode ?? 1);',
+      // Not process.exit: it would end the stub before `finally` restores the directory.
+      '  process.exitCode = proc.exitCode ?? 1;',
       '} finally {',
       '  if (wasRo && mdir && existsSync(mdir)) chmodSync(mdir, 0o555);',
       '}',
@@ -564,10 +564,10 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
     chmodSync(join(relDir, "splice-launch"), 0o755);
     const currentLink = join(box.share, "releases", "current");
     rmSync(currentLink, { force: true });
-    Bun.spawnSync(["ln", "-sfn", ver, currentLink]);
+    symlinkSync(ver, currentLink);
     const spliceLink = join(box.bin, "splice");
     rmSync(spliceLink, { force: true });
-    Bun.spawnSync(["ln", "-sfn", join(box.share, "splice-launch"), spliceLink]);
+    symlinkSync(join(box.share, "splice-launch"), spliceLink);
   };
 
   const seedMultiHead064Topology = (extra = ""): string => {
@@ -741,6 +741,8 @@ export async function runPty(
   const steps = options.steps ?? [];
   const trailing = options.trailingReplies ?? [];
   const timeoutMs = options.timeoutMs ?? 45_000;
+  // One decoder for the whole run: a character can arrive split over two reads.
+  const decoder = new TextDecoder();
   let raw = "";
   let stripped = "";
   let cursor = 0;
@@ -774,7 +776,8 @@ export async function runPty(
       let bestReply = "";
       for (const rule of trailing) {
         const end = findMatchEnd(tail, rule.match);
-        if (end >= 0 && (bestEnd < 0 || end < bestEnd)) {
+        // A zero-width match moves nothing on, so it would be answered for ever.
+        if (end > 0 && (bestEnd < 0 || end < bestEnd)) {
           bestEnd = end;
           bestReply = rule.reply;
         }
@@ -792,7 +795,7 @@ export async function runPty(
       cols: 120,
       rows: 36,
       data(terminal, bytes) {
-        raw += Buffer.from(bytes).toString("utf8");
+        raw += decoder.decode(bytes, { stream: true });
         stripped = stripAnsi(raw);
         tryAdvance(terminal);
       },
@@ -812,6 +815,8 @@ export async function runPty(
   try {
     const code = await proc.exited;
     clearTimeout(timer);
+    raw += decoder.decode();
+    stripped = stripAnsi(raw);
     if (timedOut) {
       const waitingOn = steps[stepIndex]?.match ?? "<exit>";
       throw new Error(

@@ -363,11 +363,17 @@ internal class PeerFolder(val root: Path, private val keys: PeerKeys) {
         Files.deleteIfExists(dir(name).resolve(WEBHOOK_BEARER))
     }
 
+    /** [name]'s peer.json, or null when there is none or this splice cannot use it, which is recorded with why. One of
+     *  another version is left alone even where its fields read as today's: writing it back would lose what it adds. */
     fun read(name: String): PeerFile? {
         val path = dir(name).resolve(PEER_JSON)
         if (!Files.isRegularFile(path)) return null
         return Cancellables.runCatchingBestEffort {
-            json.decodeFromString(PeerFile.serializer(), Files.readString(path))
+            val file = json.decodeFromString(PeerFile.serializer(), Files.readString(path))
+            check(file.v == PEER_FILE_VERSION) {
+                "peer '$name' has a peer.json of version ${file.v}, and this splice reads version $PEER_FILE_VERSION"
+            }
+            file
         }.onFailure { HandledFailures.record("peer_store.read", it) }.getOrNull()?.takeIf { it.name == name }
     }
 

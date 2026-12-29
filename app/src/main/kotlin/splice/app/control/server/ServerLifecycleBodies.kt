@@ -19,13 +19,17 @@ import splice.core.topology.TopologyFinding
 import splice.http.JsonReply
 import splice.topology.ServerCommandCatalog
 
+/** splice.toml as the status read it: where it is, and why it could not be read. The settings beside an error are the
+ *  ones the daemon started with, not the file's. */
+internal data class ConfigFile(val path: String?, val error: String?)
+
 internal object ServerLifecycleBodies {
     fun status(
         topology: Topology,
         running: Boolean,
         reason: String?,
         reading: UpstreamStateReading?,
-        configPath: String?,
+        config: ConfigFile,
     ): JsonReply {
         val server = topology.server
         val (eligible, ineligible) = ServerCommandCatalog(topology).candidates().partition { it.reason == null }
@@ -50,7 +54,8 @@ internal object ServerLifecycleBodies {
             putJsonArray("dynamic_upstreams") {
                 server.upstreams.keys.sorted().forEach { add(JsonPrimitive(it)) }
             }
-            put("config_path", configPath)
+            put("config_path", config.path)
+            put("config_error", config.error)
         }
         return JsonReply(HttpStatusCode.OK, body.toString())
     }

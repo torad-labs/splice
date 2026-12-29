@@ -16,10 +16,12 @@ internal interface McpToolLookup {
     fun claudeName(rawName: String): String?
 }
 
-/** Result of reconciling a `mcp_set_servers` request against what agy already started. */
+/** Result of reconciling a `mcp_set_servers` request against what agy already started: the servers it adds, and the
+ *  names of those it leaves out and of those it asks for with other settings than agy started them with. */
 internal data class McpSetDiff(
     val added: List<AgyMcpSpec>,
     val dropped: List<String>,
+    val changed: List<String>,
     val nextAll: List<AgyMcpSpec>,
 )
 
@@ -48,10 +50,11 @@ internal class McpState : McpToolLookup {
         val wantedByName = requested.associateBy { it.name }
         val added = requested.filter { it.name !in servers }
         val dropped = servers.keys.filter { it !in wantedByName }
+        val changed = requested.filter { it.name in servers && it != servers[it.name] }.map(AgyMcpSpec::name)
         val nextAll = ArrayList<AgyMcpSpec>(servers.values.size + added.size)
         nextAll.addAll(servers.values)
         nextAll.addAll(added)
-        return McpSetDiff(added, dropped, nextAll)
+        return McpSetDiff(added, dropped, changed, nextAll)
     }
 
     fun commitAdded(added: List<AgyMcpSpec>) {
@@ -75,18 +78,21 @@ internal class McpState : McpToolLookup {
         put("mcpServers", initServers())
     }
 
-    fun setServersResponse(added: List<String>, dropped: List<String>, addError: String?): JsonObject =
-        buildJsonObject {
+    fun setServersResponse(diff: McpSetDiff, addError: String?): JsonObject {
+        val added = diff.added.map(AgyMcpSpec::name)
+        return buildJsonObject {
             put("added", JsonArray(if (addError == null) added.map(::JsonPrimitive) else emptyList()))
             put("removed", JsonArray(emptyList()))
             put(
                 "errors",
                 buildJsonObject {
                     if (addError != null) added.forEach { put(it, addError) }
-                    dropped.forEach { put(it, CANNOT_DROP_MESSAGE) }
+                    diff.dropped.forEach { put(it, CANNOT_DROP_MESSAGE) }
+                    diff.changed.forEach { put(it, STILL_AS_STARTED_MESSAGE) }
                 },
             )
         }
+    }
 
     override fun claudeName(rawName: String): String? {
         if (!rawName.startsWith(ACP_MCP_PREFIX)) return null
@@ -109,3 +115,5 @@ internal class McpState : McpToolLookup {
 
 private const val ACP_MCP_PREFIX = "mcp_"
 private const val CANNOT_DROP_MESSAGE = "agy cannot remove an MCP server after the session started"
+private const val STILL_AS_STARTED_MESSAGE =
+    "agy keeps running this MCP server as the session started it; a new session uses the changed settings"

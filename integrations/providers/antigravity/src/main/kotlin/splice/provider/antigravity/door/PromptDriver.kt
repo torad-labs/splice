@@ -272,7 +272,7 @@ internal class PromptDriver(
         when (incoming) {
             is AcpIncoming.Update -> handleSessionUpdate(incoming.update)
             is AcpIncoming.Permission -> answerPermission(incoming.id, incoming.params)
-            is AcpIncoming.Refused -> agy.answer(incoming.id, null)
+            is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
             is AcpIncoming.Answer, AcpIncoming.Ignore -> Unit
         }
     }

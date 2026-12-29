@@ -11,7 +11,7 @@
 //     path still names that vnode and remembered by vnode, and a later look at a vnode whose path was replaced answers
 //     from what was remembered. A held file never seen before its path was replaced has no known bytes there ("").
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, createReadStream, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
@@ -28,10 +28,11 @@ export const procEvidence = process.platform === "linux" || process.platform ===
 /** A process that lives for milliseconds can be caught in the act: /proc answers at once, lsof takes longer than the run. */
 export const watchable = process.platform === "linux";
 
-export function sha256Stream(path: string): Promise<string> {
+/** The digest of a file: the one `path` names now, or the one the open descriptor `fd` holds, which the stream then closes. */
+export function sha256Stream(path: string, fd?: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
-    createReadStream(path).on("data", (chunk) => hash.update(chunk)).on("error", reject).on("end", () => resolve(hash.digest("hex")));
+    createReadStream(path, fd === undefined ? {} : { fd }).on("data", (chunk) => hash.update(chunk)).on("error", reject).on("end", () => resolve(hash.digest("hex")));
   });
 }
 
@@ -195,18 +196,25 @@ async function lsofVnodes(pid: number): Promise<Vnode[]> {
   return files;
 }
 
-/** The bytes of a held vnode: hashed from its path while the path still names it, else what was remembered of it. */
+/**
+ * The bytes of a held vnode: hashed from its path while the path still names it, else what was remembered of it.
+ * The path is opened once, and the inode checked and the bytes hashed are those of that one descriptor: a file put at
+ * the path after the look cannot be hashed under the held vnode.
+ */
 async function vnodeBytes(file: Vnode): Promise<{ sha256: string; target: string }> {
-  let named = false;
+  let fd: number | undefined;
   try {
-    named = file.name !== "" && String(statSync(file.name).ino) === file.inode;
+    if (file.name !== "") fd = openSync(file.name, "r");
   } catch (err) {
     if (!isErrno(err, "ENOENT", "ENOTDIR")) throw err;
   }
-  if (named) {
-    const sha256 = await sha256Stream(file.name);
-    remembered.set(file.key, { sha256, name: file.name });
-    return { sha256, target: file.name };
+  if (fd !== undefined) {
+    if (String(fstatSync(fd).ino) === file.inode) {
+      const sha256 = await sha256Stream(file.name, fd);
+      remembered.set(file.key, { sha256, name: file.name });
+      return { sha256, target: file.name };
+    }
+    closeSync(fd);
   }
   const known = remembered.get(file.key);
   return { sha256: known?.sha256 ?? "", target: `${file.name || known?.name || ""} (deleted)` };
@@ -269,12 +277,15 @@ export async function servingDaemon(port: number, stateDir: string): Promise<Ser
     identity?: { build?: unknown; bootId?: unknown };
   };
   if (typeof health.pid !== "number") throw new Error(`/health on :${port} names no pid`);
+  if (typeof health.version !== "string" || health.version === "") throw new Error(`/health on :${port} names no version`);
   if (status.process_id !== health.pid) throw new Error(`/health pid ${health.pid} is not the instrumented process ${String(status.process_id)}`);
   const build = status.identity?.build;
   if (typeof build !== "string" || !build.startsWith(BUILD_PREFIX) || !/^[0-9a-f]{64}$/.test(build.slice(BUILD_PREFIX.length))) {
     throw new Error(`identity.build is not a compiled-artifact fingerprint: ${String(build)}`);
   }
-  return { pid: health.pid, version: String(health.version), fingerprint: build.slice(BUILD_PREFIX.length), bootId: String(status.identity?.bootId) };
+  const bootId = status.identity?.bootId;
+  if (typeof bootId !== "string" || bootId === "") throw new Error(`identity on :${port} names no boot`);
+  return { pid: health.pid, version: health.version, fingerprint: build.slice(BUILD_PREFIX.length), bootId };
 }
 
 /** Wait for a daemon on `port` to answer and agree with itself; the last refusal is the failure. */
@@ -308,23 +319,27 @@ export interface Launched {
 export async function launchServing(program: string, env: Record<string, string>, ready: string, holds: (target: string) => boolean = () => true): Promise<Launched> {
   rmSync(ready, { force: true });
   const proc = Bun.spawn([program], { env: { ...Bun.env, ...env, SEATD_FIXTURE_READY: ready }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-  const deadline = Date.now() + 10_000;
-  while (!existsSync(ready) || readFileSync(ready, "utf8") === "") {
-    if (Date.now() > deadline || proc.exitCode !== null) {
-      proc.kill("SIGKILL");
-      throw new Error(`${program} did not start serving`);
+  try {
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(ready) || readFileSync(ready, "utf8") === "") {
+      if (Date.now() > deadline || proc.exitCode !== null) throw new Error(`${program} did not start serving`);
+      await Bun.sleep(20);
     }
-    await Bun.sleep(20);
+    const evidence = await observeProcess(proc.pid, holds);
+    return {
+      pid: proc.pid,
+      evidence,
+      async stop() {
+        proc.kill("SIGTERM");
+        await proc.exited;
+      },
+    };
+  } catch (err) {
+    // Until the caller holds `stop`, the child is ours to end.
+    proc.kill("SIGKILL");
+    await proc.exited;
+    throw err;
   }
-  const evidence = await observeProcess(proc.pid, holds);
-  return {
-    pid: proc.pid,
-    evidence,
-    async stop() {
-      proc.kill("SIGTERM");
-      await proc.exited;
-    },
-  };
 }
 
 /**

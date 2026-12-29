@@ -21,9 +21,11 @@ private const val BACKLOG = 50
 /** How much one read moves from one side of a relayed connection to the other. */
 private const val CHUNK_BYTES = 8_192
 
-/** Relays every connection made to [port] to the provider on [targetPort], byte for byte, until either side ends. */
+/** Relays every connection made to [port] to the provider on [targetPort], byte for byte, until either side ends. A
+ *  connection the provider refuses is closed, and the relay goes on answering. */
 public class PathRelay(private val targetPort: Int) : AutoCloseable {
-    private val loopback = InetAddress.getLoopbackAddress()
+    // The provider's own address: the JVM's preferred loopback may be ::1, where neither the provider nor a head is.
+    private val loopback = InetAddress.getByName(LOOPBACK)
 
     @Volatile private var listener = ServerSocket(0, BACKLOG, loopback)
     private val sockets = CopyOnWriteArrayList<Socket>()
@@ -62,11 +64,16 @@ public class PathRelay(private val targetPort: Int) : AutoCloseable {
     private fun accept(listener: ServerSocket) {
         while (!listener.isClosed) {
             val inbound = acceptOne(listener) ?: return
-            val outbound = Socket(loopback, targetPort)
             sockets += inbound
-            sockets += outbound
-            pump(inbound, outbound)
-            pump(outbound, inbound)
+            try {
+                val outbound = Socket(loopback, targetPort)
+                sockets += outbound
+                pump(inbound, outbound)
+                pump(outbound, inbound)
+            } catch (refused: IOException) {
+                HandledFailures.record("path_relay.connect", refused, LogSink {})
+                inbound.close()
+            }
         }
     }
 

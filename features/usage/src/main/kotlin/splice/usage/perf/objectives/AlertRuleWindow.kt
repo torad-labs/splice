@@ -29,18 +29,21 @@ internal class AlertRuleWindows(private val query: PerfQueryService) {
         return window(horizon, rule.windowMs, COMPLETED_REQUEST_WINDOW).copy(
             horizon = horizon,
             maxLagMs = maxLag,
-            reason = problem(horizon, rule, previous, now),
+            reason = problem(horizon, maxLag, rule, previous, now),
         )
     }
 
-    private fun problem(horizon: Long?, rule: AlertRule, previous: AlertState, now: Long): String? = when {
+    private fun problem(
+        horizon: Long?,
+        maxLag: Long,
+        rule: AlertRule,
+        previous: AlertState,
+        now: Long,
+    ): String? = when {
         horizon == null -> "completed_window_unavailable"
         horizon > now -> "completed_window_in_future"
         horizon < rule.windowMs -> "window_before_epoch"
-        now - horizon > maxOf(
-            MIN_COMPLETED_LAG_MS,
-            minOf(rule.windowMs, MAX_COMPLETED_LAG_MS),
-        ) -> "completed_window_stale"
+        now - horizon > maxLag -> "completed_window_stale"
         previous.lastWindowEnd?.let { horizon < it } == true -> "completed_window_regressed"
         previous.lastWindowEnd == horizon -> COMPLETED_UNCHANGED
         else -> null

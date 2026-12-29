@@ -355,6 +355,23 @@
   --phone-comp-clear: calc(var(--edge) + var(--comp-stack-h) + var(--gap) + var(--bar-h) + var(--gap));
   --phone-switch-w: 10rem;
 
+  /* deterministic project/repo accent palette, derived strictly from the kit's pigments (never --vermilion):
+     deck-common.js projectAccent picks one, and Sessions and Teams draw it */
+  --proj-0: var(--prussian);
+  --proj-1: var(--verdigris);
+  --proj-2: var(--p-claude);
+  --proj-3: var(--p-grok);
+  --proj-4: var(--p-muse);
+  --proj-5: var(--p-chatgpt);
+  --proj-6: var(--p-deepseek);
+  --proj-7: var(--ormolu);
+  --proj-text-mix: 86%;
+  --proj-bg-mix: 14%;
+  --proj-border-mix: 34%;
+  --proj-rail-mix: 65%;
+  --proj-bar-w: 0.22rem;
+  --proj-dot-s: 0.5rem;
+
   --z-field: 0;
   --z-edge: 4;
   --z-rail: 10;
@@ -442,6 +459,10 @@
   --pt-rim: rgb(64 46 20 / 0.07);
   --pt-rim-on: rgb(64 46 20 / 0.14);
   --pt-shadow: 0 1.4rem 2.6rem -1.4rem rgb(84 60 24 / 0.26), 0 0.2rem 0.6rem rgb(84 60 24 / 0.08);
+  --proj-text-mix: 48%;
+  --proj-bg-mix: 12%;
+  --proj-border-mix: 38%;
+  --proj-rail-mix: 72%;
 }
 @property --mat { syntax: "<number>"; inherits: false; initial-value: 1; }
 html { font-size: var(--root-size); background: var(--ground); color: var(--ink); color-scheme: dark; }

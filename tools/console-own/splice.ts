@@ -2,7 +2,7 @@
 // model each, made-up prices, a made-up key), the daemon built from this checkout, and calls to its control plane with
 // its own management key.
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, openSync, readFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDaemon as launchDaemon } from "../lib/daemon.ts";
 import { readMgmtKey } from "../lib/state.ts";
@@ -58,8 +58,11 @@ command = "${p.command}"
 export async function standIn(h: Home): Promise<string> {
   const out = join(h.root, "standin.out");
   const fd = openSync(out, "w");
-  const p = spawn("bun", [join(import.meta.dir, "..", "e2e", "docker", "mock_chat.ts"), "0"], { cwd: h.root, env: homeEnv(h), stdio: ["ignore", fd, fd], detached: true });
-  p.unref();
+  try {
+    spawn("bun", [join(import.meta.dir, "..", "e2e", "docker", "mock_chat.ts"), "0"], { cwd: h.root, env: homeEnv(h), stdio: ["ignore", fd, fd], detached: true }).unref();
+  } finally {
+    closeSync(fd);
+  }
   // a minute for the stand-in to say its port: the Mac it runs on carries other campaigns' checks at once
   for (let i = 0; i < 600; i++) {
     const m = /"port":\s*(\d+)/.exec(existsSync(out) ? readFileSync(out, "utf8") : "");

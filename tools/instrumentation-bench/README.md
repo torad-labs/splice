@@ -166,7 +166,7 @@ Use the complete `fixtures/steady.json` manifest as the starting point. The
 fixture body is padded to exactly `input_bytes` and reused byte-for-byte for all
 requests; its SHA256 is recorded. The proxy's own upstream serialization may
 change the body. The passthrough fixture requires the exact client body. Responses checks the real
-converted request shape and records HTTP/WS request counts; it does not compare
+converted request shape, with the whole message history and the declared tools, and records HTTP/WS request counts; it does not compare
 converted bytes with the Anthropic client input. A proxy transformation
 must not be misrepresented as a harness rewrite or as proof of byte identity.
 
@@ -178,8 +178,8 @@ must not be misrepresented as a harness rewrite or as proof of byte identity.
 | `large-history` | At least 100 `history_messages`, and `input_bytes` large enough to contain them. This exercises large request history. The retained on-disk history adapter below is a separate experiment. |
 | `slow-client` | Set `slow_read_ms > 0`; pauses between body reads. Buffer coalescing is observable and is not claimed to establish socket-level backpressure by itself. |
 | `tool-heavy` | Declares a synthetic tool and emits tool-only JSON argument deltas with a terminal tool stop. It exercises wire attribution, not execution of an MCP/native tool. |
-| `retry` | Mock refuses every third upstream attempt with 429 and Retry-After: 0. The production proxy decides its existing retry policy. Direct runs report refusals. |
-| `refusal` | Every request returns 429; accepted=false, refused rate rises and completion/goodput remain zero. |
+| `retry` | Mock refuses every third upstream attempt with 429 and Retry-After: 0. The production proxy decides its existing retry policy. Direct runs report refusals. HTTP only: a WebSocket cohort is rejected. |
+| `refusal` | Every request returns 429; accepted=false, refused rate rises and completion/goodput remain zero. HTTP only, as for `retry`. |
 | `cancel` | Set first wait greater than cancel_after_ms. The client aborts on schedule; it never fabricates a clean terminal. |
 
 `cache_state=warm|cold` controls scripted upstream usage. Cold recreates the proxy

@@ -12,6 +12,8 @@ import splice.core.harness.HarnessCatalog
 import splice.core.topology.ShareConfig
 import splice.sessions.peer.helper.HelperLog
 import splice.sessions.peer.helper.PeerSockets
+import splice.sessions.peer.journal.AcknowledgedMessage
+import splice.sessions.peer.journal.AcknowledgedRange
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
 import java.nio.file.Path
@@ -77,8 +79,15 @@ public interface PeerMail {
 
     public fun counts(name: String): InboxCounts
 
-    /** Moves the read cursor to [through]; the cursor as it then stands. */
-    public fun ack(name: String, through: Long): Long
+    /** Moves the read cursor to [through]; the part of the journal this call moved it past, which no other call
+     *  answers. */
+    public fun ack(name: String, through: Long): AcknowledgedRange
+
+    /** The messages a Desktop chat acknowledged with [ack], in seq order: never one that was read another way. */
+    public fun acknowledged(name: String): List<AcknowledgedMessage> = emptyList()
+
+    /** Keeps that the writer of [name]'s acknowledged message [seq] needs no more word of it. */
+    public fun told(name: String, seq: Long) {}
 
     /** The last seq acknowledged for [name], or 0. */
     public fun readCursor(name: String): Long = 0L

@@ -192,10 +192,10 @@ class SingleLoginPlanBlockDaemonTest {
             log = { logged.add(it) },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
         )
-        daemon.start()
-        runCatching { awaitListening(controlPort) }
-            .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
         try {
+            daemon.start()
+            runCatching { awaitListening(controlPort) }
+                .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
             return checks()
         } finally {
             daemon.stop()

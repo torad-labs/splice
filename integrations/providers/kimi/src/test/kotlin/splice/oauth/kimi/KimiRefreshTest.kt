@@ -52,7 +52,9 @@ class KimiRefreshTest {
             throw IOException("connection reset")
         }
         val thrown = runCatching { kimiRefresh.refresh(TOKEN_URL, "refresh", identityHeaders, clientOver(engine)) }
-        assertNotNull(thrown.exceptionOrNull(), "the throw is the caller's to read: $thrown")
+        val reset = generateSequence(thrown.exceptionOrNull()) { it.cause }
+            .find { it is IOException && it.message == "connection reset" }
+        assertNotNull(reset, "the throw is the caller's to read: $thrown")
         assertEquals(1, heard.get())
     }
 }

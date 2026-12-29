@@ -15,6 +15,9 @@ private const val BOTH = "3f2a9c1e-0000-4000-8000-000000000001"
 private const val HISTORY_ONLY = "3f2a9c1e-0000-4000-8000-000000000002"
 private const val TRANSCRIPT_ONLY = "3f2a9c1e-0000-4000-8000-000000000003"
 
+/** One character, held as two halves. */
+private const val SMILE = "\uD83D\uDE00"
+
 class TranscriptHistoryIndexTest {
     @TempDir lateinit var home: Path
 
@@ -34,6 +37,20 @@ class TranscriptHistoryIndexTest {
         val sessions = TranscriptHistoryIndex().scan(listOf(SessionHistoryRoot(null, plain))).sessions
         assertEquals("api_key=[redacted]", sessions.single { it.sessionId == HISTORY_ONLY }.name)
         assertEquals("Bearer [redacted]", sessions.single { it.sessionId == BOTH }.name)
+        assertLongTextIsCutBetweenSecretsAndCharacters()
+    }
+
+    /** A message shows 65,536 characters. A token that crosses that place is masked whole, and neither a message nor a
+     *  title ends in half of a character that takes two. */
+    private fun assertLongTextIsCutBetweenSecretsAndCharacters() {
+        fun shown(text: String): String = WrittenTranscript(home, BOTH)
+            .read("""{"type":"user","message":{"role":"user","content":"$text"}}""").single().text
+        val almost = "a".repeat(65_518)
+        assertEquals("$almost[redacted jwt]", shown(almost + "eyJabcde.abcdefghij.abcdefghij"))
+        val full = "a".repeat(65_535)
+        assertEquals("$full\n… [cut: 2 more characters]", shown(full + SMILE))
+        val title = "b".repeat(119)
+        assertEquals(title, TranscriptMetadata.title(title + SMILE))
     }
 
     @Test
@@ -82,7 +99,7 @@ class TranscriptHistoryIndexTest {
     }
 
     @Test
-    fun `a title near the beginning remains searchable after a large later transcript`() {
+    fun `a title near the beginning or on the tail's first byte remains searchable in a large transcript`() {
         val plain = home.resolve(".claude")
         val project = Files.createDirectories(plain.resolve("projects/-work-atlas"))
         Files.writeString(
@@ -90,8 +107,13 @@ class TranscriptHistoryIndexTest {
             """{"type":"custom-title","customTitle":"Atlas parser"}""" + "\n" +
                 """{"type":"attachment","content":"${"x".repeat(70_000)}"}""" + "\n",
         )
-        val entry = TranscriptHistoryIndex().scan(listOf(SessionHistoryRoot(null, plain))).sessions.single()
-        assertEquals("Atlas parser", entry.name)
+        val title = """{"type":"custom-title","customTitle":"Atlas tail"}""" + "\n"
+        fun attachment(chars: Int) = """{"type":"attachment","content":"${"x".repeat(chars)}"}""" + "\n"
+        val rest = attachment((64 shl 10) - title.length - attachment(0).length)
+        Files.writeString(project.resolve("$TRANSCRIPT_ONLY.jsonl"), attachment(140_000) + title + rest)
+        val sessions = TranscriptHistoryIndex().scan(listOf(SessionHistoryRoot(null, plain))).sessions
+        val names = sessions.associate { it.sessionId to it.name }
+        assertEquals(mapOf(BOTH to "Atlas parser", TRANSCRIPT_ONLY to "Atlas tail"), names)
     }
 
     @Test

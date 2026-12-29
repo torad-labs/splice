@@ -52,6 +52,10 @@ class ToolsListCacheTest {
         assertEquals("old", listed(cache, child), "the in-flight answer is the old child's, and it is returned")
 
         assertEquals("new", listed(cache, child), "but it was not kept: the next session asks again")
+        child.tools = "newest"
+        assertEquals("new", listed(cache, child), "and that answer was kept")
         assertEquals(2, child.asked)
+        cache.drop()
+        assertEquals("newest", listed(cache, child), "until the child says its tools changed")
     }
 }

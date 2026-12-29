@@ -27,10 +27,6 @@ class ClaudeNativeLoginResumeTest {
 
     private val fixture by lazy { ClaudeNativePoolFixture(home) }
 
-    private fun seed(place: String, expiresAt: Long = NATIVE_ACCESS_EXPIRY) = fixture.seed(place, expiresAt)
-
-    private suspend fun rig(upstreamUrl: String): ClaudeNativePoolFixture.Rig = fixture.rig(upstreamUrl = upstreamUrl)
-
     private suspend fun nativeTurn(
         client: HttpClient,
         rig: ClaudeNativePoolFixture.Rig,
@@ -50,12 +46,12 @@ class ClaudeNativeLoginResumeTest {
 
     @Test
     fun `in client login resumes the same session on its new credential without the old plan hold`() = runBlocking {
-        seed("native")
+        fixture.seed("native")
         val sent = java.util.concurrent.CopyOnWriteArrayList<String?>()
         val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
         val upstream = fixture.nativeUpstream(sent, bodies).start()
         val port = upstream.engine.resolvedConnectors().single().port
-        val rig = rig(upstreamUrl = "http://127.0.0.1:$port")
+        val rig = fixture.rig(upstreamUrl = "http://127.0.0.1:$port")
         try {
             HttpClient(Java).use { client ->
                 assertEquals(HttpStatusCode.TooManyRequests, nativeTurn(client, rig, "resumed-session").status)

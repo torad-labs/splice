@@ -21,9 +21,6 @@
 # it gets an honest failure the caller already handles (an error frame, a named exception, a
 # `Result.failure`); if absence is impossible, it gets a shape that cannot be null.
 #
-# PROMOTED 2026-08-16 (HD-18) from the dormant .rules/kotlin/ast-grep pack, which sgconfig.yml
-# references from nowhere and so had never run. Red-proven against a synthetic violation before the
-# census was trusted: 5 hits in gateway/*/src/main, all five restructured in the same commit.
 # Test sources keep `!!` — the glob below exempts them, and a test asserting a value IS non-null is
 # making the claim on purpose, with a stack trace that points at the assertion.
 id: kt-no-unsafe-bang-bang

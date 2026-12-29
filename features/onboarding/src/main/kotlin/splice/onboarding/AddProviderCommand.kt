@@ -5,8 +5,8 @@
 // with it merged in, and the definition's own. Every finding is listed at once and nothing is written; `--check`
 // stops there either way. Otherwise the merged topology is written with TopologyWriter (comments and order kept), and a
 // running daemon is restarted the way `splice add` restarts it. Installing a provider already installed replaces it:
-// its tables, its heads (a head of the same key keeps its port and prefix) and its door commands; another provider's
-// are never touched.
+// its tables, its heads (a head of the same key keeps its port and prefix) and its door commands. A head or a door
+// command another provider holds changes hands only on the person's word: their yes, or `--take-over`.
 package splice.onboarding
 
 import splice.core.terminal.CYAN
@@ -27,7 +27,6 @@ import splice.topology.TopologyLoader
 import splice.topology.TopologyParse
 import splice.topology.TopologyStatePaths
 import splice.topology.TopologyWriter
-import java.nio.file.Files
 import java.nio.file.Path
 
 internal class AddProviderCommand(
@@ -40,29 +39,36 @@ internal class AddProviderCommand(
 
     /** [args] are the words after `provider`. True when the definition is good (and, without --check, installed). */
     suspend fun add(args: List<String>, env: EnvReader): Boolean {
-        val source = args.filterNot { it == CHECK_FLAG }.singleOrNull() ?: return usage()
+        val source = args.filterNot { it in FLAGS }.singleOrNull() ?: return usage()
         return when (val read = DefinitionSource(source).read()) {
             is DefinitionRead.Refused -> refused(source, listOf(TopologyFinding(SOURCE, read.why)))
-            is DefinitionRead.Text -> definition(source, read.text, check = CHECK_FLAG in args, env)
+            is DefinitionRead.Text -> definition(source, read.text, args.toSet(), env)
         }
     }
 
-    /** The definition [text] read from [source]: checked against splice.toml, and installed unless [check]. */
-    private suspend fun definition(source: String, text: String, check: Boolean, env: EnvReader): Boolean {
+    /** The definition [text] read from [source]: checked against splice.toml, and installed unless [flags] say only to
+     *  check it. */
+    private suspend fun definition(source: String, text: String, flags: Set<String>, env: EnvReader): Boolean {
         val path = TopologyLoader.configPath(env)
-        val existing = if (Files.exists(path)) Files.readString(path) else ""
-        val current = TopologyLoader.parse(existing)
+        val current = TopologyLoader.readIfPresent(path) ?: TopologyLoader.starter()
         val definition = ProviderDefinition(text)
         val key = definition.providerKey ?: return refused(source, definition.findings())
         val checked = checked(definition, key, current, path, TopologyStatePaths(env).of(current).stateDir)
         val merged = checked.merged
+        val taken = taken(current, checked.decoded, key)
         return when {
             checked.findings.isNotEmpty() || merged == null -> refused(source, checked.findings)
-            check -> true.also {
-                output.line("$GREEN✓$RESET $source is a good provider definition (${summary(key, checked.decoded)})")
-            }
+            CHECK_FLAG in flags -> good(source, summary(key, checked.decoded), taken)
+            !agreed(source, key, taken, told = TAKE_OVER_FLAG in flags) -> false
             else -> install(path, current, Installed(merged, key, checked.decoded), env)
         }
+    }
+
+    /** What `--check` says of a definition with no findings. */
+    private fun good(source: String, summary: String, taken: List<String>): Boolean {
+        output.line("$GREEN✓$RESET $source is a good provider definition ($summary)")
+        taken.forEach { output.line("  an install takes over: $it") }
+        return true
     }
 
     /** What an install writes: splice.toml with the definition merged in, its provider, and the definition itself. */
@@ -107,10 +113,11 @@ internal class AddProviderCommand(
         installed: Map<String, HeadConfig>,
     ): Map<String, Int> {
         val choice = AddPortChoice(bindable, LAST_HEAD_PORT)
+        val named = definition.ports()
         var taken = current
         return definition.portless().mapNotNull { head ->
             val port = installed[head]?.port
-                ?: choice.choose(taken, null, choice.floor(taken))
+                ?: choice.choose(taken, named, choice.floor(taken))
                 ?: return@mapNotNull null
             val holder = HeadConfig(provider = key, port = port, discoveryPrefix = "")
             taken = taken.copy(heads = taken.heads + ("$key.$head" to holder))
@@ -131,10 +138,40 @@ internal class AddProviderCommand(
         )
     }
 
+    /** What installing [definition] takes from the other providers in [current], a line for each head and door command. */
+    private fun taken(current: Topology, definition: Topology, key: String): List<String> {
+        val heads = definition.heads.keys.mapNotNull { head ->
+            val holder = current.heads[head]?.provider?.takeIf { it != key } ?: return@mapNotNull null
+            val lost = current.door.commands.filterValues { it.head == head }.keys - definition.door.commands.keys
+            val removed = if (lost.isEmpty()) "" else "; its door commands are removed: ${lost.joinToString(", ")}"
+            "head $head moves from provider $holder to $key$removed"
+        }
+        val commands = definition.door.commands.mapNotNull { (name, command) ->
+            val holder = current.door.commands[name]?.providerKey(current.heads)?.takeIf { it != key }
+            holder?.let { "door command $name moves from provider $it to $key, on head ${command.head}" }
+        }
+        return heads + commands
+    }
+
+    /** Whether the person lets [key] take what [taken] lists; true when it takes nothing or they [told] it to. */
+    private fun agreed(source: String, key: String, taken: List<String>, told: Boolean): Boolean {
+        if (told || taken.isEmpty()) return true
+        output.line("splice add provider: installing $key takes over what other providers hold:")
+        taken.forEach { output.line("  - $it") }
+        val yes = ports.prompt("Install $key and take these over? [y/N]", "n").lowercase().startsWith("y")
+        if (!yes) {
+            val again = "${CYAN}splice add provider $source $TAKE_OVER_FLAG$RESET"
+            output.line("nothing was written. To install it anyway: $again. To keep both, rename them in $source.")
+        }
+        return yes
+    }
+
     private suspend fun install(path: Path, current: Topology, change: Installed, env: EnvReader): Boolean {
         val backups = TopologyStatePaths(env).of(current).configBackupsDir
         val writer = TopologyWriter(path, backups, TopologyParse(TopologyLoader::parse))
         val (merged, key, decoded) = change
+        // A machine with no splice.toml gets the starter first, as `splice add <profile>` gives it.
+        val _ = TopologyLoader.loadOrMaterialize(path)
         return when (val written = writer.write(merged, writer.tree(current))) {
             is TopologyWriteResult.Refused -> refused(path.toString(), written.findings)
             is TopologyWriteResult.Written -> {
@@ -185,11 +222,13 @@ internal class AddProviderCommand(
     }
 
     private fun usage(): Boolean {
-        output.line("usage: splice add provider <file|https-url> [--check]")
+        output.line("usage: splice add provider <file|https-url> [--check] [--take-over]")
         return false
     }
 }
 
 private const val CHECK_FLAG = "--check"
+private const val TAKE_OVER_FLAG = "--take-over"
+private val FLAGS = setOf(CHECK_FLAG, TAKE_OVER_FLAG)
 private const val SOURCE = "definition"
 private const val DAEMON_RESTARTED = "  daemon     restarted; the next session's /model lists the provider"

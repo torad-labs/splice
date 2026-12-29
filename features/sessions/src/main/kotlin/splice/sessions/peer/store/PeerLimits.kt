@@ -49,9 +49,9 @@ public class PeerLimits(private val store: PeerStore) {
     /** [name]'s limit: its own, or the default when it has none or its file cannot be read. */
     public fun of(name: String): PeerLimit = held.computeIfAbsent(name) { read(it) ?: PeerLimit() }
 
-    /** Gives [name] [limit] as its own, or the default again when [limit] is null. False when there is no such peer. */
-    public fun set(name: String, limit: PeerLimit?): Boolean {
-        if (store.get(name) == null) return false
+    /** Gives [name] [limit] as its own, or the default again when [limit] is null. False when there is no such peer.
+     *  One change at a time, with the store's own: what is held is what the file says, and a revoked peer gets none. */
+    public suspend fun set(name: String, limit: PeerLimit?): Boolean = store.changing(name) {
         val file = store.dir(name).resolve(LIMIT_FILE)
         if (limit == null) {
             Files.deleteIfExists(file)
@@ -59,7 +59,6 @@ public class PeerLimits(private val store: PeerStore) {
             SecureFile.writeAtomic0600(file, json.encodeToString(PeerLimit.serializer(), limit) + "\n")
         }
         held[name] = limit ?: PeerLimit()
-        return true
     }
 
     /** Forgets what was read of [name], on revoke. */

@@ -11,10 +11,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
 import splice.core.auth.CredentialKey
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.FailureCause
 import splice.core.failure.Lift
 import splice.core.failure.LiftSource
@@ -37,16 +34,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
 private const val MS = 1_000L
-private const val SIX_DAYS_S = 6L * 24 * 3_600
 
 /** V4-412 through the transport: the daemon is stopped and started over the same state file. */
 class UpstreamClientProviderHoldRestartTest {
-    private val bodyReader = object : RefreshableAuthProvider {
-        override suspend fun credentials(): Credentials? = Credentials.ApiKey("k", "x-api-key", "")
-        override suspend fun refresh(): Credentials? = null
-        override suspend fun describe(): AuthDescription = AuthDescription(true, "body-reader", emptyMap())
-    }
-
     /** A provider whose 429 body names its spent plan window, as the ChatGPT backend's does (CodexReplies); its reader
      *  reads it where the reply arrives, since failure-handling slice 3 (the login provider did until then), and reads
      *  the reply as the limit of that window, lifting at the reset it named, as CodexReplies.usageLimit does. */
@@ -74,7 +64,7 @@ class UpstreamClientProviderHoldRestartTest {
 
     private fun ctx(notices: MutableList<String>) = PostContext(
         url = "https://api.example.test/v1/responses",
-        auth = bodyReader,
+        auth = bodyReaderAuth,
         extraHeaders = { emptyMap() },
         replies = bodyPlan,
         observers = PostObservers(onRetry = { notices.add(it) }),

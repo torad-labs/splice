@@ -1,9 +1,7 @@
 // NEW: Oct 10, 2026 — step 3: a session held back by how its newest request ended says so on its row, and only its own.
 package splice.sessions.http
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -23,10 +21,7 @@ class SessionEndingRowTest {
             TestTranscripts(),
             facts = SessionRowFacts(endingOf = SessionEndingOf { id -> held[id] }),
         )
-        return Json.parseToJsonElement(routes.sessionsJson()).jsonObject
-            .getValue("sessions").jsonArray
-            .map { it.jsonObject }
-            .associateBy { it.getValue("session_id").jsonPrimitive.content }
+        return SessionRows.of(routes)
     }
 
     @Test

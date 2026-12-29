@@ -163,6 +163,57 @@ class BootCanaryTest {
     }
 
     @Test
+    fun `an archive that can't be put in place leaves a healthy candidate's verdict alone`(@TempDir root: Path) {
+        val config = writeConfig(root, sampleConfig(TestPorts.reserve(), TestPorts.reserve()))
+        val kept = root.resolve("splice.jsa")
+        // What the archive is written beside is taken by a folder with something in it: no copy lands on it, and no
+        // cleanup removes it.
+        val beside = Files.createDirectories(root.resolve("splice.jsa.${ProcessHandle.current().pid()}"))
+        Files.writeString(beside.resolve("held"), "")
+        val child = CanaryChild { scratch ->
+            Files.writeString(scratch.archive, "recorded")
+            SelfCanaryChild().command(scratch)
+        }
+
+        val ran = run(envOf(config, mapOf(SPLICE_BOOT_ARCHIVE to kept.toString())), child)
+
+        assertEquals(0, ran.code, ran.said)
+        assertFalse(Files.exists(kept))
+    }
+
+    @Test
+    fun `a secret on a line longer than the tail that is read is not printed`(@TempDir root: Path) {
+        val config = writeConfig(root, sampleConfig(TestPorts.reserve(), TestPorts.reserve()))
+        val script = "printf token=; head -c 9000 /dev/zero | tr '\\0' x; exit 7"
+
+        val ran = run(envOf(config), CanaryChild { listOf("/bin/sh", "-c", script) })
+
+        assertEquals(1, ran.code, ran.said)
+        assertFalse("xxxx" in ran.said, ran.said)
+        assertTrue("not shown" in ran.said, "the line that was left out is said: ${ran.said}")
+    }
+
+    @Test
+    fun `a lineup of 256 heads gets a port for each head and the control plane`(@TempDir root: Path) {
+        val one = sampleConfig(TestPorts.reserve(), 0)
+        val head = one.substring(one.indexOf("[heads.demo]"))
+        val heads = (0 until 256).joinToString("\n") { n ->
+            head.replace("heads.demo", "heads.demo$n").replace("port = 0", "port = ${10_000 + n}")
+                .replace("claude-demo--", "claude-demo$n--")
+        }
+        val config = writeConfig(root, one.substringBefore("[heads.demo]") + heads)
+        var headPorts = 0
+        val child = CanaryChild { scratch ->
+            headPorts = TopologyLoader.parse(Files.readString(scratch.config)).heads.values.map { it.port }.toSet().size
+            listOf("/bin/sh", "-c", "exit 7")
+        }
+
+        val ran = run(envOf(config), child)
+
+        assertEquals(256, headPorts, ran.said)
+    }
+
+    @Test
     fun `a topology that refuses boot exits 3 with its findings and never starts the child`(@TempDir root: Path) {
         val live = TestPorts.reserve()
         val broken = sampleConfig(live, TestPorts.reserve()).replace("control_port = $live", "control_port = true")

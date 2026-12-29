@@ -2,13 +2,10 @@
 // COMPILE ERROR (MustConsumeDiscardChecker), wired into every other module via -Xplugin in the
 // root build.gradle.kts.
 //
-// It applies `org.jetbrains.kotlin.jvm` DIRECTLY, not `splice.kotlin-common`. The root build no longer needs that to
-// keep this module from consuming its own not-yet-built jar (it exempts the module by path, in the -Xplugin wiring), so
-// self-application is not the reason now. The convention also makes every warning an error and the unused-return-value
-// checker an error, and this module has not been built under either: adopting it wants a build to show the module
-// compiles. Until then the module carries its own detekt (maxIssues:0 like everywhere else) and ktlint, and
-// `splice.module-law` (its emptySet()/nonLibrary entries are config-time-checked). Test configs are exempt from the
-// module law, so testImplementation(:core) is legal.
+// It applies `org.jetbrains.kotlin.jvm` DIRECTLY, not `splice.kotlin-common`: the convention makes every warning and
+// every unused return value an error, and this module has not been built under either. So it carries its own detekt
+// (maxIssues:0 like everywhere else), ktlint and `splice.module-law` (its emptySet()/nonLibrary entries are
+// config-time-checked). Test configs are exempt from the module law, so testImplementation(:core) is legal.
 plugins {
     alias(libs.plugins.kotlin.jvm)
     // BY ID, NO VERSION: the root project applies `splice.gate-ladder` from build-logic, which puts

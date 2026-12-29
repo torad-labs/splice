@@ -129,7 +129,7 @@ export interface Last {
 }
 
 export type Origin = "peer" | "rig" | "ci" | "subagent" | "sdk" | "explicit" | "unknown";
-export type Read = { output?: number; fresh: number; cached?: number; origin: Origin };
+export type Read = { at: number; output?: number; fresh: number; cached?: number; origin: Origin };
 export interface Generation extends Last {
   origin?: Origin;
   events?: ("task" | "checkpoint" | "restart")[];
@@ -143,7 +143,8 @@ export interface Generation extends Last {
   instructions?: boolean;
 }
 
-export type Owners = Map<string, { owner: string; transport: "cli" | "acp" }>;
+/** By response fingerprint. Undefined where several logs claim the response. */
+export type Owners = Map<string, { owner: string; transport: "cli" | "acp" } | undefined>;
 type BlobRow = { data: Uint8Array };
 type GenRow = BlobRow & { idx: number };
 
@@ -163,9 +164,11 @@ function observation(db: Database, row: GenRow, previous: Last | undefined, owne
   const at = new Fields(metadata.first(1)).num(1);
   const saved = new Fields(metadata.first(9));
   if (!at || saved.num(2) !== fresh || usage.num(5) !== saved.num(5)) return;
-  const transcript = reads.get(step);
+  // After a rewind the transcript can still hold the step's earlier call, with as many fresh tokens.
+  const read = reads.get(step);
+  const transcript = read?.fresh === fresh && read.at === at ? read : undefined;
   // A protobuf default may be absent. Count zero only when explicitly observed in the transcript.
-  const cached = usage.num(5) ?? (transcript?.fresh === fresh ? transcript.cached : undefined);
+  const cached = usage.num(5) ?? transcript?.cached;
   const id = usage.first(7);
   const owner = id && owners.get(fingerprint(id));
   const execution = record.first(4);
@@ -193,30 +196,37 @@ function observation(db: Database, row: GenRow, previous: Last | undefined, owne
   const adjacent = previous && previous.index + 1 === row.idx && previous.step < step;
   return {
     index: row.idx, step, at, fresh, cached, input: fresh + (cached ?? 0), model, trigger, events: [...flags], resultBytes,
-    output: transcript?.fresh === fresh ? transcript.output : undefined,
-    origin: transcript?.fresh === fresh ? transcript.origin : "unknown",
+    output: transcript?.output,
+    origin: transcript?.origin ?? "unknown",
     transport: owner?.transport ?? "unknown", owner: owner?.owner,
     execution: execution && fingerprint(execution),
     ...capture(g, step, adjacent && previous?.snapshot?.inputOnly ? previous.snapshot : undefined),
   };
 }
 
-/** Fetch only newly committed rows, in bounded batches. An inactive chat costs no recurring queries. */
+const SEEK_ROWS = 64;
+
+/**
+ * Fetch only newly committed rows, in bounded batches. An inactive chat costs no recurring queries. A batch that ran out
+ * before it found where to start has no rows and says in `seek` where the next one goes on looking.
+ */
 export function inspect(path: string, previous: Last | undefined, owners: Owners,
-  reads: () => Map<number, Read>, since = 0, retained = new Map<number, Generation>()) {
+  reads: () => Map<number, Read>, since = 0, retained = new Map<number, Generation>(),
+  seek?: number): { rows: (Generation | { index: number })[]; more: boolean; reset?: boolean; seek?: number } {
   const db = new Database(path, { readonly: true });
   try {
     db.exec("PRAGMA query_only=ON; PRAGMA busy_timeout=40; BEGIN");
     const tail = db.query<{ idx: number }, []>("SELECT max(idx) AS idx FROM gen_metadata").get()?.idx;
     if (tail == null || previous?.index === tail) return { rows: [], more: false };
-    const reset = previous && tail < previous.index;
+    const reset = previous !== undefined && tail < previous.index;
     // A first discovery can be an old chat resumed much later. Find the nearest pre-start
     // generation for comparison, without replaying its history into live counters.
     let start = reset ? -1 : previous?.index ?? -1;
     if (since && (!previous || reset)) {
-      start = tail;
+      start = seek ?? tail;
       const lookup = db.query<GenRow, [number]>("SELECT idx,data FROM gen_metadata WHERE idx<=? ORDER BY idx DESC LIMIT 1");
-      while (start >= 0) {
+      for (let looked = 0; start >= 0; looked++) {
+        if (looked === SEEK_ROWS) return { rows: [], more: true, reset, seek: start };
         const row = lookup.get(start);
         if (!row) break;
         start = row.idx - 1;

@@ -10,7 +10,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -70,7 +69,8 @@ class CodeModeDurableValueRoundTripTest {
     fun `copy and native normalization preserve every formerly mutable snapshot field`() {
         val original = fullSnapshot()
         val copied = original.copy(output = "changed output")
-        assertEquals(original.withOutput("changed output"), copied)
+        assertEquals("changed output", copied.output)
+        assertEquals("done", original.output)
         for (field in durableNames()) {
             if (field == "output") continue
             assertEquals(
@@ -150,7 +150,7 @@ class CodeModeDurableValueRoundTripTest {
         }
         val expected = child.snapshot().copy(
             revision = child.state.revision + 1,
-            nativeSegments = CodeModeNativeChain.replay(child),
+            nativeSegments = listOf(CodeModeNativeSegment(0, listOf(JsonPrimitive("p0"), JsonPrimitive("c0")))),
             nativeBaseId = null,
         )
         val promoted = CodeModeNativeChain.snapshot(child, retained = emptySet())
@@ -190,11 +190,10 @@ class CodeModeDurableValueRoundTripTest {
         assertNull(saved.retainedBytes)
         assertNull(saved.heapLease)
         saved.live.retainedBytes = 128
+        assertEquals(128L, saved.retainedBytes)
+        assertNull(after.retainedBytes, "a copy's charge is its own")
         assertEquals(before, after)
-        assertNotNull(after.live)
     }
-
-    private fun CodeModeRecordSnapshot.withOutput(value: String): CodeModeRecordSnapshot = copy(output = value)
 
     private fun durableNames(): List<String> =
         codec.encodeToJsonElement(CodeModeRecords.of("alpha", 1).snapshot()).jsonObject.keys.toList()

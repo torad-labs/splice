@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { title } from "../src/commands/title.ts";
 import { TYPES, conventionalType } from "../src/lib/conventional.ts";
+import { git } from "./git.ts";
 
 const [first, second] = TYPES.split("|") as [string, string];
 const quiet = { log: console.log, error: console.error };
@@ -20,14 +21,10 @@ afterEach(() => {
 
 function repo(...subjects: string[]): string {
   const dir = mkdtempSync(join(tmpdir(), "gate-title-"));
-  const git = (...args: string[]) => {
-    const proc = Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "pipe" });
-    if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
-  };
-  git("init", "-q");
-  git("config", "user.email", "t@t");
-  git("config", "user.name", "t");
-  for (const subject of subjects) git("commit", "-q", "--allow-empty", "-m", subject);
+  git(dir, "init", "-q");
+  git(dir, "config", "user.email", "t@t");
+  git(dir, "config", "user.name", "t");
+  for (const subject of subjects) git(dir, "commit", "-q", "--allow-empty", "-m", subject);
   return dir;
 }
 
@@ -52,6 +49,7 @@ describe("gate title", () => {
     const env = { GITHUB_ACTIONS: "true" };
     expect(await title([`${first}(scope): subject`], { env })).toBe(0);
     expect(await title(["harden(walls): subject"], { env })).toBe(1);
+    expect(await title([""], { env })).toBe(1); // a commit pushed with no message has a title, and it is empty
   });
 
   test("with no argument in Actions it defers to the org gate", async () => {
@@ -64,6 +62,7 @@ describe("gate title", () => {
     try {
       expect(await title([], { env: {}, cwd: good })).toBe(0);
       expect(await title([], { env: {}, cwd: bad })).toBe(1);
+      expect(await title([""], { env: {}, cwd: good })).toBe(1); // an empty title is not HEAD's
     } finally {
       rmSync(good, { recursive: true, force: true });
       rmSync(bad, { recursive: true, force: true });
@@ -72,14 +71,13 @@ describe("gate title", () => {
 
   test("a local merge tip is skipped — nothing authored to judge", async () => {
     const dir = repo(`${first}: base`);
-    const git = (...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "pipe" });
     try {
-      git("checkout", "-q", "-b", "side");
-      git("commit", "-q", "--allow-empty", "-m", "not conventional at all");
-      git("checkout", "-q", "-");
-      git("commit", "-q", "--allow-empty", "-m", `${second}: main moves on`);
-      git("merge", "-q", "--no-ff", "-m", "Merge branch side", "side");
-      expect(git("rev-list", "--parents", "-n1", "HEAD").stdout.toString().trim().split(/\s+/).length).toBe(3);
+      git(dir, "checkout", "-q", "-b", "side");
+      git(dir, "commit", "-q", "--allow-empty", "-m", "not conventional at all");
+      git(dir, "checkout", "-q", "-");
+      git(dir, "commit", "-q", "--allow-empty", "-m", `${second}: main moves on`);
+      git(dir, "merge", "-q", "--no-ff", "-m", "Merge branch side", "side");
+      expect(git(dir, "rev-list", "--parents", "-n1", "HEAD").split(/\s+/).length).toBe(3);
       expect(await title([], { env: {}, cwd: dir })).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });

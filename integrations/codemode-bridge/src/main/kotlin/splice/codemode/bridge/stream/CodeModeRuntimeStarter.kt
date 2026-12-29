@@ -23,7 +23,6 @@ import splice.core.turn.noRequestUsage
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.upstream.codemode.CodeModeCell
-import splice.upstream.codemode.CodeModePerfContext
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.upstream.codemode.availability.CodeModeAvailabilityPlan
@@ -41,12 +40,7 @@ internal class CodeModeRuntimeStarter(
     private val native = CodeModeNativeStartup(registry)
 
     suspend fun start(record: CodeModeRecord, context: CodeModeRunContext, stream: CodeModeLiveRound?): CodeModeCell =
-        withContext(
-            CodeModePerfContext(
-                context.link.post.perf?.observations,
-                context.link.post.perf?.upstream?.observations?.links,
-            ),
-        ) {
+        withContext(context.perfContext()) {
             try {
                 record.live.runtimeDispatching = true
                 if (stream == null) {
@@ -81,6 +75,7 @@ internal class CodeModeRuntimeStarter(
                 // yields before the script is refused. A pool holding only executing or borrowed cells and this
                 // path's yielded engines refuses, and so does one whose choice of victim keeps moving to another key
                 // past the registry's bounded rechecks.
+                // SAFE-RENDER-EXEMPT[2026-12-29]: the text is splice's own account of its worker slots.
                 if (!registry.freeSlot(error.message.orEmpty())) {
                     registry.retainedCells.logRefusal()
                     throw error

@@ -4,7 +4,6 @@ package splice.codemode.bridge.state.diagnostics
 import splice.codemode.bridge.CodeModeOmission
 import splice.codemode.bridge.CodeModeRewrite
 import splice.core.util.LogSink
-import java.util.concurrent.ConcurrentHashMap
 
 internal fun interface CodeModeNativeRetirement {
     operator fun invoke(omissions: List<CodeModeOmission>)
@@ -15,10 +14,9 @@ internal class CodeModeHistoryOmissions(
     private val log: LogSink,
     private val retireNative: CodeModeNativeRetirement,
 ) {
-    private val announced: MutableSet<String> = ConcurrentHashMap.newKeySet()
-
+    /** Each skipped record is logged once for as long as it lives in memory; its retirement sees every omission. */
     fun observe(rewrite: CodeModeRewrite) {
-        rewrite.omitted.filter { announced.add(it.record.id) }.forEach { omission ->
+        rewrite.omitted.filter { it.record.live.omissionLogged.compareAndSet(false, true) }.forEach { omission ->
             log(
                 "[code-mode] history rewrite skipped record ${omission.record.id.take(CODE_MODE_RECORD_LOG_CHARS)} " +
                     "(outer ${omission.record.origin.outerCallId}): ${omission.reason}; its client calls stay in " +

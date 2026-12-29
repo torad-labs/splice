@@ -2,8 +2,9 @@
 //
 // A TEAM IS SLOTS, NEVER PIDS. A slot is a role on a head (free-text role, a lead flag independent of
 // the role's name, optional model and account, standing instructions); a session BINDS to a slot and
-// the team survives every terminal restart because nothing here names a process. Composition is never
-// enforced: a session may be bound in several teams, and a slot may be open.
+// the team survives every terminal restart because nothing here names a process. A slot may be open. A
+// session belongs to one active team: a write that binds it to a second is refused (TeamRules.refuseTaken).
+// An archived team frees its sessions, and older data that binds one twice stays readable and editable.
 //
 // NEVER DELETED. There is no delete: archive sets a flag and every read stays available (chat, edges,
 // activity, tracking). A slot removed by an upsert is the operator editing the composition, which is
@@ -12,8 +13,8 @@
 // THE FILE. One JSON document, written whole through SecureFile's temp-then-atomic-move (0600: role
 // instructions are the operator's own prompts), so a crash mid-write leaves the previous version. The
 // version being replaced is copied to `teams.json.bak` first, so one bad edit is one copy away. The
-// daemon is the only writer; reads are served from memory and re-read when the file's modification
-// time moves, so an operator's hand edit is seen without a restart. A file that does not parse is NOT
+// daemon is the only writer; reads are served from memory and re-read when the file is another one or its
+// size or modification time moved, so an operator's hand edit is seen without a restart. One that does not parse is NOT
 // replaced by an empty list on the next write: every write refuses until the file parses again, and
 // the refusal names the file, because overwriting it would be the delete this store promises never
 // to do.
@@ -48,9 +49,9 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
-import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.security.MessageDigest
@@ -165,10 +166,10 @@ public class TeamStore(
         encodeDefaults = true
     }
     private var cached: List<Team> = emptyList()
-    private var cachedStamp: Long? = null
+    private var cachedStamp: Map<String, Any>? = null
 
-    /** The modification time of the unparseable file last said, so one typo is one log line and not one per read. */
-    private var saidStamp: Long? = null
+    /** The stamp of the unparseable file last said, so one typo is one log line and not one per read. */
+    private var saidStamp: Map<String, Any>? = null
     private val rules = TeamRules()
 
     /** Every team, archived included, in the order they were created. A file that does not parse reads as no teams
@@ -313,7 +314,11 @@ public class TeamStore(
 
     private fun load(): Result<List<Team>> {
         val now = stamp
-        if (now == null) return Result.success(emptyList())
+        if (now == null) {
+            cached = emptyList()
+            cachedStamp = null
+            return Result.success(cached)
+        }
         if (now == cachedStamp) return Result.success(cached)
         return Cancellables.runCatchingCancellable {
             json.decodeFromString(TeamsDocument.serializer(), Files.readString(file)).teams
@@ -331,6 +336,15 @@ public class TeamStore(
         }
     }
 
-    /** The file's modification time now. No file yet is the empty store, not a failure. */
-    private val stamp: Long? get() = PathProbe.modified(file)?.toMillis()
+    /** Which file teams.json is and what it looks like now: another file moved into its place, or the same one written
+     *  again, has another stamp. No file yet is the empty store, not a failure. */
+    private val stamp: Map<String, Any>? get() {
+        if (!Files.exists(file)) return null
+        return try {
+            Files.readAttributes(file, "fileKey,size,lastModifiedTime")
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("team_store.stamp", failure)
+            null
+        }
+    }
 }

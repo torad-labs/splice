@@ -8,13 +8,7 @@
 # uses for its upstream builders; or, if the work really must run eagerly and once, return the
 # value and keep the modifier (`suspend fun x(): T`).
 #
-# PROMOTED 2026-08-16 (HD-17) from the dormant .rules/kotlin/ast-grep pack, which was wired to
-# nothing and so had never run. Android/Compose framing dropped: the source header argued a blanket
-# "Flow over suspend even for fire-and-forget" tenet for consistency with a repository/UI stack this
-# repo does not have. That tenet is NOT adopted here — a `suspend fun` returning a plain value is
-# correct and common in this gateway. Only the narrow, always-true case is walled: suspend + Flow
-# RETURN.
-#
+# A `suspend fun` returning a plain value is correct and common here; only suspend + Flow RETURN is walled.
 # RETURN TYPE ONLY — the `follows: function_value_parameters` constraint is load-bearing, not
 # decoration. This repo's provider SPI is `suspend fun driveTurn(upstream: Flow<JsonObject>, sink:
 # WireSink): TurnOutcome` (upstream/Provider.kt:20 plus the three dialect implementations), and

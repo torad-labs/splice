@@ -4,9 +4,7 @@ package splice.dialect.responses.websocket
 
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
@@ -15,6 +13,7 @@ import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
+import splice.dialect.responses.reasoning.ProbeAuth
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -29,7 +28,7 @@ private class ProbeProvider(quirks: ResponsesQuirks, private val supports: Boole
             defaultContextWindow = 400_000,
         ),
         pinnedModel = "gpt-5.6-sol",
-        auth = StubAuth,
+        auth = ProbeAuth,
         locations = ProviderLocations(baseUrl = "https://chatgpt.com/backend-api/codex"),
         watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
     ),
@@ -40,12 +39,6 @@ private class ProbeProvider(quirks: ResponsesQuirks, private val supports: Boole
     override val supportsWebSocket: Boolean get() = supports
 
     override fun extraHeaders(creds: Credentials): Map<String, String> = emptyMap()
-}
-
-private object StubAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok", "acct")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "stub")
 }
 
 class WsQuirkWiringTest {

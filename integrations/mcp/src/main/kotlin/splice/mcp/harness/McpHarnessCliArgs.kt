@@ -23,12 +23,6 @@ public data class McpSyncArgs(
 /** Parses CLI flags for `splice mcp import` and `splice mcp sync`. */
 public class McpHarnessCliArgs {
     private val names = McpRegistryNames()
-    private val allSources = listOf(
-        McpImportSource.CLAUDE_CODE,
-        McpImportSource.CLAUDE_DESKTOP,
-        McpImportSource.AGY,
-        McpImportSource.CODEX,
-    )
 
     public fun parseImport(args: List<String>): McpImportArgs? {
         val sources = mutableListOf<McpImportSource>()
@@ -38,7 +32,7 @@ public class McpHarnessCliArgs {
             val step = stepImportArg(args, i, sources, servers) ?: return null
             i += step
         }
-        val effective = if (sources.isEmpty()) allSources else sources.distinct()
+        val effective = if (sources.isEmpty()) importSources else sources.distinct()
         return McpImportArgs(effective, servers)
     }
 
@@ -86,35 +80,25 @@ public class McpHarnessCliArgs {
         return if (!valid) null else McpSyncArgs(harnesses, importFirst, adoptUnmanaged)
     }
 
-    private fun parseSourceList(raw: String): List<McpImportSource>? {
-        val tokens = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        val out = mutableListOf<McpImportSource>()
-        var valid = tokens.isNotEmpty()
-        for (token in tokens) {
-            if (!valid) break
-            if (token.equals(ALL_TOKEN, ignoreCase = true)) {
-                out.addAll(allSources)
+    private fun parseSourceList(raw: String): List<McpImportSource>? = whole(
+        tokens(raw).map { token ->
+            if (isAll(token)) {
+                importSources
             } else {
-                val parsed = names.source(token)?.takeIf { it != McpImportSource.MANUAL }
-                if (parsed == null) valid = false else out.add(parsed)
+                names.source(token)?.takeIf { it in importSources }?.let { listOf(it) }
             }
-        }
-        return if (valid) out else null
-    }
+        },
+    )
 
-    private fun parseHarnessList(raw: String): List<McpHarness>? {
-        val tokens = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        val out = mutableListOf<McpHarness>()
-        var valid = tokens.isNotEmpty()
-        for (token in tokens) {
-            if (!valid) break
-            if (token.equals(ALL_TOKEN, ignoreCase = true)) {
-                out.addAll(McpHarness.entries)
-            } else {
-                val parsed = names.harness(token)
-                if (parsed == null) valid = false else out.add(parsed)
-            }
-        }
-        return if (valid) out else null
-    }
+    private fun parseHarnessList(raw: String): List<McpHarness>? = whole(
+        tokens(raw).map { token -> if (isAll(token)) McpHarness.entries else names.harness(token)?.let { listOf(it) } },
+    )
+
+    private fun tokens(raw: String): List<String> = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    private fun isAll(token: String): Boolean = token.equals(ALL_TOKEN, ignoreCase = true)
+
+    /** What every token named, in order, or null when one named nothing or there was none. */
+    private fun <T> whole(named: List<List<T>?>): List<T>? =
+        named.filterNotNull().takeIf { it.isNotEmpty() && it.size == named.size }?.flatten()
 }

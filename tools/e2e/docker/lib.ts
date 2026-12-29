@@ -12,10 +12,29 @@ import { dirname, join } from "node:path";
 
 type Json = Record<string, unknown>;
 
-class CheckFailed extends Error {}
+export class CheckFailed extends Error {}
 
-function check(condition: unknown, message: string): asserts condition {
+export function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new CheckFailed(message);
+}
+
+export type Verbs = Record<string, (argv: readonly string[]) => void | Promise<void>>;
+
+/** The one entry of the Docker verb scripts: run the verb named on argv. A failed check prints why and exits 1,
+ *  a name that is not one of the script's own verbs exits 2. */
+export async function runVerb(script: string, verbs: Verbs): Promise<void> {
+  const [verb = "", ...rest] = process.argv.slice(2);
+  const run = Object.hasOwn(verbs, verb) ? verbs[verb] : undefined;
+  if (run === undefined) {
+    console.log(`${script}: unknown verb '${verb}' (${Object.keys(verbs).join(", ")})`);
+    process.exit(2);
+  }
+  try {
+    await run(rest);
+  } catch (e) {
+    console.log(e instanceof CheckFailed ? e.message : `${script} ${verb}: ${String(e)}`);
+    process.exit(1);
+  }
 }
 
 function arg(argv: readonly string[], index: number, name: string): string {
@@ -36,7 +55,6 @@ function bearerIn(path: string): string {
 
 /** What an apiKeyHelper command prints, run the way Claude Code runs it: through a shell. */
 function helperPrints(command: string): string {
-  if (command === "") return "";
   return Bun.spawnSync(["sh", "-c", command], { stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
 }
 
@@ -64,7 +82,7 @@ function splitWords(command: string): string[] {
   return words;
 }
 
-const verbs: Record<string, (argv: readonly string[]) => void> = {
+const verbs: Verbs = {
   /** record <steps-file> <name> <verdict> <seconds> <detail> — one receipt step as a JSON line. */
   record(argv) {
     const step = {
@@ -102,10 +120,12 @@ const verbs: Record<string, (argv: readonly string[]) => void> = {
     console.log(String(value));
   },
 
-  /** health-ready < /health — exit 0 only when ok and every head is ready. */
-  "health-ready"() {
+  /** health-ready <heads> < /health — exit 0 only when ok and exactly the scenario's heads are ready. */
+  "health-ready"(argv) {
     const h = readJson("-");
-    check(h["ok"] === true && h["readyHeads"] === h["heads"] && h["failedHeads"] === 0, "not every head is ready");
+    const heads = Number(arg(argv, 0, "heads"));
+    check(h["ok"] === true && h["heads"] === heads && h["readyHeads"] === heads && h["failedHeads"] === 0,
+      `not ${heads} ready head(s): ${JSON.stringify({ ok: h["ok"], heads: h["heads"], readyHeads: h["readyHeads"], failedHeads: h["failedHeads"] })}`);
   },
 
   /** api-heads [keys-csv] < /api/heads — exactly the scenario's heads, each running. The default is
@@ -132,7 +152,8 @@ const verbs: Record<string, (argv: readonly string[]) => void> = {
    *  and the head's own window (its pinned row's, the one its turns name to the gateway) is planted; the
    *  session holds the terminal's key,
    *  never the management key. The launch still packages the head (status line, /login command, its
-   *  hook), and the status line reads the turn-key header file. */
+   *  hook), and the status line reads the turn-key header file. What this prints lands in a receipt that CI
+   *  uploads, so every line and every failure goes through clean(). */
   "head-contract"(argv) {
     const head = arg(argv, 0, "head");
     const model = arg(argv, 1, "model");
@@ -144,7 +165,15 @@ const verbs: Record<string, (argv: readonly string[]) => void> = {
     const mgmtFile = arg(argv, 7, "mgmt-key-file");
     const mgmtKey = readFileSync(mgmtFile, "utf8").trim();
     const terminalKey = readFileSync(join(dirname(mgmtFile), "terminal-key"), "utf8").trim();
-    const cfg = str(env["CLAUDE_CONFIG_DIR"]) || join(home, `.claude-${head}`);
+    const headerFile = join(dirname(mgmtFile), "turn-auth-header");
+    const turnKey = bearerIn(headerFile);
+    check(turnKey !== "" && turnKey !== mgmtKey && turnKey !== terminalKey,
+      "the header file must carry the turn key, not the management key or the terminal's");
+    const clean = (text: string): string => [mgmtKey, terminalKey, turnKey]
+      .reduce((t, key) => t.replaceAll(key, "[redacted]"), text)
+      .replace(/Bearer\s+[^\s'"\\]+/g, "Bearer [redacted]");
+    const cfg = join(home, `.claude-${head}`);
+    check(env["CLAUDE_CONFIG_DIR"] === cfg, clean(`CLAUDE_CONFIG_DIR is ${String(env["CLAUDE_CONFIG_DIR"])}, not ${cfg}`));
     const settings = readJson(join(cfg, "settings.json"));
     const cache = (obj(readJson(join(cfg, ".claude.json")))["additionalModelOptionsCache"] ?? []) as unknown[];
     const statusline = str(obj(settings["statusLine"])["command"]);
@@ -152,41 +181,36 @@ const verbs: Record<string, (argv: readonly string[]) => void> = {
     const hookCmds = hooks.flatMap((entry) => ((obj(entry)["hooks"] ?? []) as unknown[]).map((h) => str(obj(h)["command"])));
     const loginMd = join(cfg, "commands", "login.md");
     const pick = (keys: string[]) => Object.fromEntries(keys.map((k) => [k, env[k]]));
-    console.log("recipe:", JSON.stringify(pick(["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "CLAUDE_CONFIG_DIR"])));
-    console.log("picker:", JSON.stringify({ model: settings["model"], availableModels: settings["availableModels"],
-      enforceAvailableModels: settings["enforceAvailableModels"], rows: cache.length }));
-    console.log("packaging:", JSON.stringify({ statusLine: statusline.replaceAll(mgmtKey, "[redacted]"),
-      "login.md": existsSync(loginMd), UserPromptSubmit: hookCmds }));
+    console.log("recipe:", clean(JSON.stringify(pick(["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "CLAUDE_CONFIG_DIR"]))));
+    console.log("picker:", clean(JSON.stringify({ model: settings["model"], availableModels: settings["availableModels"],
+      enforceAvailableModels: settings["enforceAvailableModels"], rows: cache.length })));
+    console.log("packaging:", clean(JSON.stringify({ statusLine: statusline,
+      "login.md": existsSync(loginMd), UserPromptSubmit: hookCmds })));
     check(env["ANTHROPIC_BASE_URL"] === `http://127.0.0.1:${control}/door`,
-      `ANTHROPIC_BASE_URL is ${String(env["ANTHROPIC_BASE_URL"])}`);
+      clean(`ANTHROPIC_BASE_URL is ${String(env["ANTHROPIC_BASE_URL"])}`));
     check(env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] === "1", "model discovery is not on");
-    check(env["ANTHROPIC_MODEL"] === model, `ANTHROPIC_MODEL is ${String(env["ANTHROPIC_MODEL"])}`);
-    check(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] === String(window), `CLAUDE_CODE_MAX_CONTEXT_TOKENS is ${String(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"])}`);
+    check(env["ANTHROPIC_MODEL"] === model, clean(`ANTHROPIC_MODEL is ${String(env["ANTHROPIC_MODEL"])}`));
+    check(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] === String(window), clean(`CLAUDE_CODE_MAX_CONTEXT_TOKENS is ${String(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"])}`));
     check(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] === undefined, "the launch plants a compaction window of a head's own");
     check(env["ANTHROPIC_AUTH_TOKEN"] === terminalKey, "the session does not hold the terminal's key");
     check(terminalKey !== mgmtKey && !JSON.stringify(env).includes(mgmtKey), "the session env holds the management key");
     check(strings(recipe["unset"]).includes("ANTHROPIC_API_KEY"), "an outer ANTHROPIC_API_KEY is not scrubbed");
     check(settings["model"] === undefined && settings["availableModels"] === undefined &&
-      settings["enforceAvailableModels"] === undefined, `a model list is in settings.json: ${JSON.stringify(settings["availableModels"])}`);
+      settings["enforceAvailableModels"] === undefined, clean(`a model list is in settings.json: ${JSON.stringify(settings["availableModels"])}`));
     check(cache.length === 0, `a picker cache is in .claude.json: ${cache.length} row(s)`);
     const slots = Object.keys(env).sort().filter((k) => /^ANTHROPIC_DEFAULT_(OPUS|SONNET|HAIKU|FABLE)_MODEL$/.test(k));
     check(slots.length === 0, `the launch plants tier slots: ${JSON.stringify(slots)}`);
-    check(!statusline.includes(mgmtKey), "no key inline in the status line command");
+    check(clean(statusline) === statusline, "a key is inline in the status line command");
     const words = splitWords(statusline);
-    const headerArg = words[3] ?? "";
-    check(JSON.stringify(words.slice(0, 3)) === JSON.stringify(["curl", "-sS", "-H"]) && headerArg.startsWith("@") &&
-      JSON.stringify(words.slice(4)) === JSON.stringify(["--data-binary", "@-", `http://127.0.0.1:${control}/statusline/${head}`]),
-      `status line must post to this head with the turn-key header file: ${JSON.stringify(words)}`);
-    const headerFile = headerArg.slice(1);
-    const turnKey = bearerIn(headerFile);
-    check(turnKey !== "" && turnKey !== mgmtKey, "the header file must carry the turn key, not the management key");
-    check(!statusline.includes(turnKey), "no key inline in the status line command");
+    check(JSON.stringify(words) === JSON.stringify(["curl", "-sS", "-H", `@${headerFile}`, "--data-binary", "@-",
+      `http://127.0.0.1:${control}/statusline/${head}`]),
+      `status line must post to this head with ${headerFile}: ${JSON.stringify(words)}`);
     check(mode(headerFile) === 0o600, "header file is owner-only");
     check(!JSON.stringify(settings).includes(turnKey) && !JSON.stringify(settings).includes(mgmtKey), "a key is written into settings.json");
     const helper = str(settings["apiKeyHelper"]);
-    if (helper !== "") check(helperPrints(helper) === turnKey, `the key helper must print the turn key from ${headerFile}: ${helper}`);
+    if (helper !== "") check(helperPrints(helper) === turnKey, clean(`the key helper must print the turn key from ${headerFile}: ${helper}`));
     check(existsSync(loginMd), "no in-session /login command materialized");
-    check(hookCmds.some((c) => c.includes("splice-login-hook")), `no /login hook on UserPromptSubmit: ${JSON.stringify(hookCmds)}`);
+    check(hookCmds.some((c) => c.includes("splice-login-hook")), clean(`no /login hook on UserPromptSubmit: ${JSON.stringify(hookCmds)}`));
   },
 
   /** recipe-plants-mgmt <recipe> <mgmt-key-file> — the old release plants the management key. */
@@ -251,24 +275,24 @@ const verbs: Record<string, (argv: readonly string[]) => void> = {
     check(mode(header) === 0o600, "turn-auth-header is not 0600");
   },
 
-  /** subs-seen <log> <skip-lines> <path> <field> <value> — the vendor mock (mock_subs.ts) served a
-   *  request for <path> whose credential label was <value>, in the lines written AFTER <skip-lines>.
+  /** subs-seen <log> <skip-lines> <path> <field=value>... — the vendor mock (mock_subs.ts) answered one
+   *  request for <path> with 200 that carried every named label, in the lines written AFTER <skip-lines>.
    *  The skip is what makes a post-upgrade claim a post-upgrade claim: the same line from the 0.3.2
    *  phase is already in the file, so the step records the count before the upgrade and passes it here. */
   "subs-seen"(argv) {
     const lines = readFileSync(arg(argv, 0, "log"), "utf8").split("\n").filter((l) => l.trim() !== "");
     const skip = Number(arg(argv, 1, "skip-lines"));
     const path = arg(argv, 2, "path");
-    const field = arg(argv, 3, "field");
-    const value = arg(argv, 4, "value");
+    arg(argv, 3, "field=value");
+    const labels = argv.slice(3).map((label) => label.split("=", 2) as [string, string]);
     const after = lines.slice(skip).map((l) => JSON.parse(l) as Json);
     const forPath = after.filter((r) => str(r["path"]) === path);
     console.log(`${after.length} request(s) after the upgrade, ${forPath.length} to ${path}:`);
     forPath.forEach((r) => console.log(" ", JSON.stringify(r)));
     check(forPath.length > 0, `the vendor mock served no ${path} after the upgrade`);
     check(
-      forPath.some((r) => String(r[field]) === value),
-      `no ${path} after the upgrade carried ${field}=${value}`,
+      forPath.some((r) => r["status"] === 200 && labels.every(([field, value]) => String(r[field]) === value)),
+      `no ${path} answered 200 after the upgrade carried ${argv.slice(3).join(" ")}`,
     );
   },
 
@@ -322,6 +346,22 @@ const verbs: Record<string, (argv: readonly string[]) => void> = {
     check(lines.length >= min, `${path} holds ${lines.length} rows, wanted ${min}`);
   },
 
+  /** perf-served < /api/perf/summary <head> record:<file>|floor:<file> — how many turns the daemon serves for <head>:
+   *  kept in <file>, or at least the number kept there. */
+  "perf-served"(argv) {
+    const head = arg(argv, 0, "head");
+    const heads = readJson("-")["heads"];
+    const row = (Array.isArray(heads) ? heads : []).map(obj).find((h) => h["key"] === head);
+    check(row !== undefined, `/api/perf/summary does not list ${head}`);
+    const count = Number(row["count"]);
+    console.log(`the daemon serves ${count} ${head} turn(s)`);
+    check(count > 0, `the daemon serves no ${head} turn`);
+    const [mode, file] = arg(argv, 1, "record:|floor:").split(/:(.*)/s) as [string, string];
+    if (mode === "record") return writeFileSync(file, String(count));
+    const floor = Number(readFileSync(file, "utf8"));
+    check(count >= floor, `the daemon serves ${count} ${head} turn(s), fewer than the ${floor} served before`);
+  },
+
   /** code-mode-carried <legacy-file> <dir> <key> — the single file every pre-V4-340 daemon kept the
    *  whole head in is gone, and <key>'s records are in their own file in <dir>. */
   "code-mode-carried"(argv) {
@@ -348,17 +388,4 @@ const verbs: Record<string, (argv: readonly string[]) => void> = {
   },
 };
 
-if (import.meta.main) {
-  const [verb = "", ...rest] = process.argv.slice(2);
-  const run = verbs[verb];
-  if (run === undefined) {
-    console.log(`lib.ts: unknown verb '${verb}' (${Object.keys(verbs).join(", ")})`);
-    process.exit(2);
-  }
-  try {
-    run(rest);
-  } catch (e) {
-    console.log(e instanceof CheckFailed ? e.message : `lib.ts ${verb}: ${String(e)}`);
-    process.exit(1);
-  }
-}
+if (import.meta.main) await runVerb("lib.ts", verbs);

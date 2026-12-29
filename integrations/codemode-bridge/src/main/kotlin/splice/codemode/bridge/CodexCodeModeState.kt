@@ -17,6 +17,7 @@ import splice.core.memory.HeapLease
 import splice.core.memory.HeapReservations
 import splice.upstream.codemode.CodeModeResult
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 /** The detail an abandoned record carries (V4-342: [CodeModeRecord.abandoned] reads it back). */
 internal const val CODE_MODE_ABANDONED: String = "code-mode history no longer places the running script"
 internal const val CODE_MODE_CLIENT_ID_PREFIX: String = "toolu_splice_"
@@ -51,6 +52,12 @@ internal class CodeModeLiveHandle {
     var nativeParent: CodeModeRecord? = null
     var nativeBatchOwner: CodeModeRecord? = null
     var nativeBatchMembers: List<CodeModeRecord> = emptyList()
+
+    /** Whether a rewrite that skipped this record was logged; a view or copy of the record shares it. */
+    var omissionLogged: AtomicBoolean = AtomicBoolean()
+
+    /** The script was already handed one oversized batch back; the next one ends it (CodeModeOversizedCalls). */
+    @Volatile var oversizedRefused: Boolean = false
 
     /** Store-measured encoded size of the live record. */
     @Volatile var retainedBytes: Long? = null

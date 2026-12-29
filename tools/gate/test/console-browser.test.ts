@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../src/lib/repo.ts";
+import { commandsOf } from "./workflow-commands.ts";
 
 type Step = { name?: string; run?: string; uses?: string; if?: string; with?: Record<string, string> };
 type Job = { uses?: string; steps?: Step[] };
@@ -16,7 +17,7 @@ const workflows = join(repoRoot, ".github/workflows");
 // the whole gate, not npm run gate:rules or gate:audit, which run one leg and launch no browser (round 2's suggestion)
 const runsGate = (step: Step) => /(?:^|\s)(?:npm run gate|bun tools\/gate run)(?=\s|$)/m.test(step.run ?? "");
 const runsReleaseAccept = (step: Step) => /\bbun tools\/release accept\b/.test(step.run ?? "");
-const installsChromium = (step: Step) => /\bplaywright install(?!-)\b.*\bchromium\b/.test(step.run ?? "");
+const installsChromium = (step: Step) => commandsOf(step.run).some((command) => /^(?:bunx |bun x |npx )?playwright install(?!-)\b.*\bchromium\b/.test(command));
 
 const jobs = readdirSync(workflows)
   .filter((file) => /\.ya?ml$/.test(file))
@@ -51,6 +52,10 @@ describe("every workflow job that runs browser-backed console or release checks 
   });
 
   test("each installs Playwright's Chromium before its first browser-backed step", () => {
+    for (const run of ["bunx playwright install --with-deps chromium", "cd tools && npx playwright install chromium"]) expect(installsChromium({ run }), run).toBe(true);
+    for (const run of ["# bunx playwright install chromium", "echo 'bunx playwright install chromium'", "bunx playwright install-deps chromium"]) {
+      expect(installsChromium({ run }), run).toBe(false);
+    }
     for (const job of browserJobs) {
       const firstNeeded = job.steps.findIndex((step) => runsGate(step) || runsReleaseAccept(step));
       const browser = job.steps.findIndex(installsChromium);

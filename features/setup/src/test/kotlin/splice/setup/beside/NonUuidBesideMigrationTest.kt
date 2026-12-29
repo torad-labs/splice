@@ -25,26 +25,34 @@ import splice.setup.TestHost
 import java.nio.file.Files
 import java.nio.file.Path
 
+/** A macOS home whose Claude (Splice) applies a configuration named `realinfer` that points at splice's door. */
+private class RealinferDesktop(tmp: Path, val home: Path) {
+    val stateDir: Path = Files.createDirectories(tmp.resolve("state"))
+    val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+    val door = "http://127.0.0.1:3096/door"
+    val realinferJson = """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}"""
+    val besideLib: Path = Files.createDirectories(
+        home.resolve("Library/Application Support/claude-splice/Claude-3p/configLibrary"),
+    ).also {
+        Files.writeString(it.resolve("realinfer.json"), realinferJson)
+        Files.writeString(
+            it.resolve("_meta.json"),
+            """{"appliedId":"realinfer","entries":[{"id":"realinfer","name":"realinfer"}]}""",
+        )
+    }
+}
+
 class NonUuidBesideMigrationTest {
+    private fun realinferOnTheDoor(tmp: Path, test: RealinferDesktop.() -> Unit) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        UserHome.within(home) { RealinferDesktop(tmp, home).test() }
+    }
+
     @Test
     fun `prepareProfile migrates arbitrary non-UUID appliedId pointing at door while preserving its json file`(
         @TempDir tmp: Path,
     ) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
-        UserHome.within(home) {
-            val door = "http://127.0.0.1:3096/door"
-            val besideLib = Files.createDirectories(
-                home.resolve("Library/Application Support/claude-splice/Claude-3p/configLibrary"),
-            )
-            val realinferJson = """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}"""
-            Files.writeString(besideLib.resolve("realinfer.json"), realinferJson)
-            Files.writeString(
-                besideLib.resolve("_meta.json"),
-                """{"appliedId":"realinfer","entries":[{"id":"realinfer","name":"realinfer"}]}""",
-            )
-
+        realinferOnTheDoor(tmp) {
             SideBySideDesktop(
                 env = env,
                 out = TerminalOutput {},
@@ -65,20 +73,7 @@ class NonUuidBesideMigrationTest {
     fun `repairAll migrates non-UUID appliedId on door and leaves unrelated non-UUID profiles untouched`(
         @TempDir tmp: Path,
     ) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
-        UserHome.within(home) {
-            val door = "http://127.0.0.1:3096/door"
-            val besideLib = Files.createDirectories(
-                home.resolve("Library/Application Support/claude-splice/Claude-3p/configLibrary"),
-            )
-            val realinferJson = """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}"""
-            Files.writeString(besideLib.resolve("realinfer.json"), realinferJson)
-            Files.writeString(
-                besideLib.resolve("_meta.json"),
-                """{"appliedId":"realinfer","entries":[{"id":"realinfer","name":"realinfer"}]}""",
-            )
+        realinferOnTheDoor(tmp) {
             val besideConfig = DesktopAppConfig(env = env, osName = "Mac OS X", baseDir = besideLib.parent.parent)
 
             val otherLib = Files.createDirectories(

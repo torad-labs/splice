@@ -32,7 +32,7 @@ function retainedReadSummary(run: RetainedRun) {
   const historicalCompleteness = new Set<string>();
   for (const point of local) {
     const read = point.fixture?.read_diagnostics;
-    if (!read) continue;
+    if (!validReadDiagnostics(read)) continue;
     if (read.cursor_status !== null) statusCounts[read.cursor_status] = (statusCounts[read.cursor_status] ?? 0) + 1;
     if (read.cursor_coverage_status !== null) coverageStatusCounts[read.cursor_coverage_status] = (coverageStatusCounts[read.cursor_coverage_status] ?? 0) + 1;
     for (const issue of read.cursor_issue_codes) issueCodes.add(issue);
@@ -103,6 +103,8 @@ export function compareRetained(run: RetainedRun) {
     for (let index = 1; index < local.length; index++) {
       const previous = local[index - 1]!, current = local[index]!;
       if (current.fixture.cursor_count !== previous.fixture.cursor_count + 1) reasons.push('retained_cursor_count_progression_invalid');
+      // Each step's reads are two history series and one cursor page.
+      if (current.fixture.query_count !== previous.fixture.query_count + 2) reasons.push('retained_query_count_progression_invalid');
       const diagnostics = current.fixture.read_diagnostics;
       const outcome = validReadDiagnostics(diagnostics) ? cursorOutcome(diagnostics) : 'refused';
       const expectedDelta = current.fixture.expected_retention_incomplete - previous.fixture.expected_retention_incomplete;

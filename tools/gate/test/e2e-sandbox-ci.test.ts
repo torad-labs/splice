@@ -1,7 +1,7 @@
 // Verifies that the zero-override E2E convention & systemd supervisor matrix (`e2eFullMatrix`)
 // is routed to the `packaged` CI worker, that `ci-setup` installs `bubblewrap` and
-// `dbus-user-session` before `packaged` / `rehearsal` runs, that `ci.yml`'s disposable `macos`
-// job runs the zero-override host convention suite, and that `e2e-docker.yml` runs `drift-matrix`.
+// `dbus-user-session` before `packaged` / `rehearsal` runs, and that `ci.yml`'s disposable `macos`
+// job runs the zero-override host convention suite.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -14,13 +14,13 @@ type Job = { steps?: Step[] };
 type Workflow = { jobs?: Record<string, Job> };
 
 const { repoRoot } = layout();
+const { legs } = JSON.parse(readFileSync(join(repoRoot, "tools/gate/config/ladder.json"), "utf8")) as {
+  legs: Array<{ task: string; dependsOn?: string[]; command: string[]; inputs?: string[] }>;
+};
+const leg = legs.find((row) => row.task === "e2eFullMatrix");
 
 describe("e2eFullMatrix CI routing and zero-override sandbox prerequisites", () => {
   test("e2eFullMatrix is registered in ladder.json depending on :app:shadowJar and routed to packaged worker", () => {
-    const ladder = JSON.parse(readFileSync(join(repoRoot, "tools/gate/config/ladder.json"), "utf8")) as {
-      legs: Array<{ task: string; dependsOn?: string[]; command: string[]; inputs?: string[] }>;
-    };
-    const leg = ladder.legs.find((l) => l.task === "e2eFullMatrix");
     expect(leg).toBeDefined();
     expect(leg!.dependsOn).toEqual([":app:shadowJar"]);
     expect(leg!.command).toContain("tools/e2e/test/convention-matrix.test.ts");
@@ -67,9 +67,7 @@ describe("e2eFullMatrix CI routing and zero-override sandbox prerequisites", () 
     const mac = partitionGraph([{ path: ":e2eFullMatrix", kind: "ladder", deps: [], actions: true }], [], 1)
       .workers.find(worker => worker.id === "macos");
     expect(mac?.direct).toContain("e2eFullMatrix");
-    const ladder = JSON.parse(readFileSync(join(repoRoot, "tools/gate/config/ladder.json"), "utf8"));
-    const matrix = ladder.legs.find((leg: { task: string }) => leg.task === "e2eFullMatrix");
-    expect(matrix.command).toContain("tools/e2e/test/macos-host-conventions.test.ts");
+    expect(leg!.command).toContain("tools/e2e/test/macos-host-conventions.test.ts");
     expect(macDisposable).toBeDefined();
     expect(macDisposable!.env?.SPLICE_E2E_DISPOSABLE_MACOS).toBe("1");
   });

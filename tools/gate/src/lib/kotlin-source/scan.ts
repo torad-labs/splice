@@ -12,13 +12,13 @@ import {
   SAFE_CLASS_ANNOTATIONS,
   STRING_TEXT_KINDS,
   javaParser,
-  kotlinParser,
+  parseKotlin,
   stripBackticks,
   type ScanState,
   type SourceScan,
   type TsNode,
 } from "./core.ts";
-import { closed, parseStringAt, type LexicalString, type LexicalStrings } from "./strings.ts";
+import { closed, commentOrCharEnd, parseStringAt, type LexicalString, type LexicalStrings } from "./strings.ts";
 import {
   addIdentifier,
   annotationInfo,
@@ -87,30 +87,9 @@ function lexSourceStrings(text: string, java: boolean): LexicalStrings {
   let i = text.startsWith("#!") ? (text.indexOf("\n") < 0 ? n : text.indexOf("\n")) : 0;
   while (i < n) {
     const c = text[i];
-    if (c === "/" && text[i + 1] === "/") {
-      const nl = text.indexOf("\n", i + 2);
-      i = nl < 0 ? n : nl;
-      continue;
-    }
-    if (c === "/" && text[i + 1] === "*") {
-      let nest = 1;
-      i += 2;
-      while (i < n && nest > 0) {
-        if (text[i] === "*" && text[i + 1] === "/") {
-          i += 2;
-          nest--;
-        } else if (!java && text[i] === "/" && text[i + 1] === "*") {
-          i += 2;
-          nest++;
-        } else i++;
-      }
-      continue;
-    }
-    if (c === "'") {
-      let j = i + 1;
-      if (text[j] === "\\") j += text[j + 1] === "u" ? 6 : 2;
-      else j += 1;
-      i = text[j] === "'" ? j + 1 : i + 1;
+    const skipped = commentOrCharEnd(text, i, java);
+    if (skipped !== undefined) {
+      i = skipped;
       continue;
     }
     if (c === "`" && !java) {
@@ -162,7 +141,7 @@ export function scanSource(text: string, path: string): SourceScan {
   const declared = new Set<string>();
   const types = new Set<string>();
   const values = new Set<string>();
-  const deferredCharsetCalls: { quotedCharset: boolean }[] = [];
+  let defersCharsetCall = false;
 
   const lexical = lexSourceStrings(text, java);
   for (const piece of lexical.strings) state.strings.push(piece);
@@ -187,8 +166,7 @@ export function scanSource(text: string, path: string): SourceScan {
     const rec = found >= 0 ? lexical.records[found] : undefined;
     return rec !== undefined && start >= rec.start && end <= rec.end;
   };
-  const parser = java ? javaParser : kotlinParser;
-  const tree = parser.parse(text);
+  const tree = java ? javaParser.parse(text) : parseKotlin(text);
   if (!tree) {
     // An empty or unparsable text still has its lexical facts (and closure verdict).
     if (!ok) {
@@ -277,7 +255,6 @@ export function scanSource(text: string, path: string): SourceScan {
         const leafText = nodeText ?? text.slice(start, end);
         if (!/^[0-9]/.test(leafText)) for (const word of leafText.match(IDENTIFIER) ?? []) state.code.add(word);
       }
-      if (type === "simple_identifier" || type === "type_identifier") return;
       if ((!java && type === "call_expression") || (java && type === "method_invocation")) {
         const call = callNameAndPath(node, java);
         if (call && (call.name === "forName" || call.name === "loadClass")) {
@@ -299,7 +276,7 @@ export function scanSource(text: string, path: string): SourceScan {
               call.path[0] === "Charset" && call.path[1] === "forName" &&
               call.pathQuoted.every((q) => !q);
             if (!qualifiedCharset) {
-              if (unqualifiedCharset) deferredCharsetCalls.push({ quotedCharset: true });
+              if (unqualifiedCharset) defersCharsetCall = true;
               else {
                 state.loadsByName = true;
                 state.unknownLoader = true;
@@ -362,10 +339,9 @@ export function scanSource(text: string, path: string): SourceScan {
       return tok !== undefined && tok.d === 0 && tok.p === 0;
     });
     topNodes.sort((x, y) => x.startIndex - y.startIndex || x.endIndex - y.endIndex);
-    for (const raw of rawTokens) if (raw.k === "id" && raw.t === "constructor") state.code.add("constructor");
 
     // Classify deferred forName calls after the whole file's Charset mentions are known.
-    if (deferredCharsetCalls.length > 0) {
+    if (defersCharsetCall) {
       const allowed = charsetAllowed(state);
       if (!allowed) {
         state.loadsByName = true;
@@ -437,8 +413,6 @@ export function scanSource(text: string, path: string): SourceScan {
       addClassEntry(name, keyword, node, own.mods, anns, node.startIndex + offset);
     };
 
-    topNodes.sort((x, y) => x.startIndex - y.startIndex || x.endIndex - y.endIndex);
-
     for (const node of topNodes) {
       const type = node.type;
       if (type === "package_header" || type === "package_declaration" || type === "import_header" || type === "import_declaration") {
@@ -466,13 +440,11 @@ export function scanSource(text: string, path: string): SourceScan {
       }
       if (!java && type === "type_alias") {
         const own = declarationModifiers(node, false);
-        const anns = [...pendingAnns, ...own.anns];
         const name = declarationName(node, false);
         if (name !== undefined && !own.mods.has("private")) {
           declared.add(name);
           types.add(name);
         }
-        void anns;
         pendingAnns = [];
         continue;
       }
@@ -612,7 +584,7 @@ export function scanSource(text: string, path: string): SourceScan {
         }
         const startPos = recoveryStart(i);
         const slice = text.slice(startPos, endPos);
-        const recTree = kotlinParser.parse(slice);
+        const recTree = parseKotlin(slice);
         if (!recTree) continue;
         try {
           let decl: TsNode | undefined;

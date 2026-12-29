@@ -69,6 +69,7 @@ internal class UpgradeSlotsTest : UpgradeRig() {
         @TempDir home: Path,
     ) {
         install(home, previous = "1.0.0", content = "ancient-jar")
+        servingVersion = { if (link(it, "current") == INSTALLED) INSTALLED else reportedVersion }
         offlineVersion = reportedVersion
 
         val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9", "--now")) }

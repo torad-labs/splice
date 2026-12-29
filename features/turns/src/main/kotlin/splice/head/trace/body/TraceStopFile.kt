@@ -15,23 +15,27 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.io.SecureFile
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** One head's [TraceStop] between restarts: a small owner-only file beside the head's day files, holding a time and
- *  the store's own fixed reason. Best effort, as every trace write is: a file that will not read says nothing, and
- *  one that cannot be written leaves the time in memory until the restart. */
+ *  the store's own fixed reason. Best effort, as every trace write is: a file that will not read is logged, and one
+ *  that cannot be written leaves the time in memory until the restart. */
 public class TraceStopFile(private val path: Path, private val log: LogSink = LogSink(DaemonLog::write)) {
 
-    public fun load(): TraceStop? {
-        if (!Files.exists(path)) return null
-        return Cancellables.runCatchingCancellable {
-            val root = Json.parseToJsonElement(Files.readString(path)).jsonObject
-            val at = JsonScalars.long(root, STOPPED_AT)
-            JsonScalars.str(root, STOP_REASON)?.let { reason -> at?.let { TraceStop(it, reason) } }
-        }.onFailure {
+    /** The stop kept before this start, or null: with nothing said when none was kept, and logged when one was but
+     *  does not read. */
+    public fun load(): TraceStop? = Cancellables.runCatchingCancellable {
+        val root = Json.parseToJsonElement(Files.readString(path)).jsonObject
+        TraceStop(
+            requireNotNull(JsonScalars.long(root, STOPPED_AT)) { "it holds no time" },
+            requireNotNull(JsonScalars.str(root, STOP_REASON)) { "it holds no reason" },
+        )
+    }.onFailure {
+        if (it !is NoSuchFileException) {
             log("[trace] when saving stopped did not read (${SafeFailureText.render(it)}); the next refusal sets it\n")
-        }.getOrNull()
-    }
+        }
+    }.getOrNull()
 
     /** Keeps [stop], or removes the file once a request saved whole again. */
     public fun save(stop: TraceStop?) {

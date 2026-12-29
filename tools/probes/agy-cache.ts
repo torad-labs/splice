@@ -1,16 +1,18 @@
 // Optional local observer. No prompts, environment variables, tool arguments, or log lines are retained.
 import { closeSync, existsSync, mkdirSync, openSync, readSync, readdirSync, statSync, watch } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { fingerprint, inspect, type Generation, type Origin, type Owners, type Read } from "./agy-generation";
 import { page } from "./agy-overview";
 import { Measures } from "./agy-measures";
+import { liveStateDir } from "../lib/state";
 
 const home = homedir();
 const root = join(home, ".gemini/antigravity-cli");
 const state = join(home, ".local/state/splice-agy-observer");
-const daemon = join(home, ".claude-codex/logs");
-const traces = join(home, ".claude-codex/state");
+const traces = liveStateDir();
+// StatePaths.kt: the daemon's logs folder is beside its state folder.
+const daemon = join(dirname(traces), "logs");
 const logs = join(root, "log");
 const conversations = join(root, "conversations");
 const filePattern = /^([a-f\d-]{36})\.db(?:-wal)?$/;
@@ -65,7 +67,7 @@ function readsOf(chat: string) {
         const cached = Number.isSafeInteger(row.cache_read_tokens) && row.cache_read_tokens >= 0
           ? row.cache_read_tokens : undefined;
         const output = Number.isSafeInteger(row.output_tokens) && row.output_tokens >= 0 ? row.output_tokens : undefined;
-        reads.set(row.step_index, { fresh: row.input_tokens, cached, output, origin });
+        reads.set(row.step_index, { at: Math.floor(Date.parse(row.created_at) / 1000), fresh: row.input_tokens, cached, output, origin });
       }
     } catch (error) {
       // The bounded tail may cut off a line at either end.
@@ -79,8 +81,8 @@ function append(path: string, visit: (line: string) => void, baseline = false) {
   const file = statSync(path, { throwIfNoEntry: false });
   if (!file?.isFile()) return;
   const prior = offsets.get(path);
-  const start = prior?.inode === file.ino && prior.end <= file.size ? prior.end : 0;
-  if (start === file.size && prior) return;
+  if (prior?.inode === file.ino && prior.end === file.size) return;
+  const start = prior?.inode === file.ino && prior.end < file.size ? prior.end : 0;
   let end = file.size;
   if (!baseline && end > start) {
     const length = Math.min(end - start, MiB);
@@ -105,9 +107,9 @@ function logFile(name: string, store: Measures, baseline = false) {
     const id = /ResponseID: (\S+)/.exec(line)?.[1];
     if (!id) return;
     const key = fingerprint(id);
-    const old = owners.get(key);
-    if (old && old.owner !== owner) owners.delete(key);
-    else owners.set(key, { owner, transport });
+    // Two logs with one response: no owner, and a third record must not bring one back.
+    const conflict = owners.has(key) && owners.get(key)?.owner !== owner;
+    owners.set(key, conflict ? undefined : { owner, transport });
     if (owners.size > 8192) owners.delete(owners.keys().next().value!);
   });
 }
@@ -137,7 +139,7 @@ function run() {
   process.umask(0o077);
   mkdirSync(state, { recursive: true, mode: 0o700 });
   const store = new Measures(join(state, "measures.sqlite"));
-  const pending = new Map<string, { retries: number; retained: Map<number, Generation> }>();
+  const pending = new Map<string, { retries: number; retained: Map<number, Generation>; seek?: number }>();
   const files = new Set<string>();
   const touched = new Set<string>();
   const since = Math.floor(Date.now() / 1000);
@@ -200,7 +202,11 @@ function run() {
         try {
           const chat = fingerprint(id);
           const previous = store.previous(chat);
-          const result = inspect(path, previous, owners, () => readsOf(id), since, work.retained);
+          const result = inspect(path, previous, owners, () => readsOf(id), since, work.retained, work.seek);
+          if (result.seek !== undefined) {
+            pending.set(id, { ...work, seek: result.seek });
+            continue;
+          }
           if (!result.rows.length) continue;
           const incomplete = result.rows.some(r => !("at" in r) || r.cached === undefined || !r.owner);
           if (incomplete && work.retries < 2) {

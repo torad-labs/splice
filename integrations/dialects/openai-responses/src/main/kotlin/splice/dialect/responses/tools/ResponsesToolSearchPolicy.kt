@@ -13,8 +13,6 @@
 //     further search is pointless; capability at the cap is exactly today's full surface;
 //   - PER-TURN ONLY: this object holds the turn's deferred inventory and nothing else. There is no
 //     cache, no TTL, no keyed store — a restart cannot lose anything that exists.
-// Ranking lives in ToolSearchIndex.kt; the output shape lives in ToolSearchOutput.kt
-// (concentration, 2026-08-19).
 package splice.dialect.responses.tools
 
 import kotlinx.serialization.json.JsonObject
@@ -58,7 +56,8 @@ internal class ResponsesToolSearchPolicy(
             if (round.outcome.text.emittedText && round.outcome.text.bodyText.isNotEmpty()) {
                 add(assistantText(round.outcome.text.bodyText))
             }
-            answeredOnce(round.outcome.handoffs.toolSearches).forEach { call ->
+            // A round can (in principle) carry the same call_id twice: the first wins.
+            round.outcome.handoffs.toolSearches.distinctBy { it.callId.v }.forEach { call ->
                 add(call.raw) // verbatim — the backend's own shape, never a re-authored guess
                 add(
                     output.toolSearchOutputItem(
@@ -87,12 +86,6 @@ internal class ResponsesToolSearchPolicy(
         round.outcome.hasToolUse -> true // a real tool_use already committed to the client's wire
         round.outcome.handoffs.toolSearches.isEmpty() -> true // nothing to answer
         else -> round.roundIndex >= policy.searchRounds // hard stop (unreachable in practice)
-    }
-
-    /** Dedup by call_id, first wins — a round can (in principle) carry the same id twice. */
-    private fun answeredOnce(calls: List<ToolSearchCall>): List<ToolSearchCall> {
-        val seen = HashSet<String>(calls.size)
-        return calls.filter { seen.add(it.callId.v) }
     }
 
     // The final permitted round hands over the ENTIRE deferred set (the loop-can't-wedge law);

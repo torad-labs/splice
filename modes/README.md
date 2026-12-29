@@ -194,7 +194,8 @@ worker = { kind = "http", url = "http://127.0.0.1:9100/hook", auth_env = "HOOK_K
 - **Who answers.** Without a `worker`, the mode's handler answers in-process and must implement `ModeHooks`
   (`hook(call)`, answer `Pass` by default). `worker.kind = "http"` posts the call as JSON and reads one JSON line
   back; `worker.kind = "mcp"` calls a tool the MCP hub serves. Both receive `moment`, `session` and `body`, and answer
-  `{"answer":"pass"}`, `context`/`model`/`refuse` (with `text`, `model`, `reason`), or `rewrite` (with `body`).
+  `{"answer":"pass"}`, `context`/`model`/`refuse` (with `text`, `model`, `reason`), `rewrite` (with `body`), or
+  `replace`/`continue` (with `text`). An answer that lacks its field counts as a hook that errs.
 - **Time and failure.** Each hook has its own time limit. One that errs or runs out of time lets the turn go on and
   says so in splice's log, unless its manifest says `on_failure = "closed"`, which refuses the turn.
 - **Order.** Every mode's hooks of one moment run in the order their manifests' `order` decides, ties by mode name.

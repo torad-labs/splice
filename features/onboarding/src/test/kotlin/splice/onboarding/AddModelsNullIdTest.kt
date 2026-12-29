@@ -16,8 +16,6 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.topology.TopologyLoader
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -27,30 +25,16 @@ class AddModelsNullIdTest {
 
     private val env = EnvReader { name -> if (name == "FW_API_KEY") "k" else null }
 
-    private fun <T> withHome(home: Path, block: () -> T): T {
-        return UserHome.within(home) {
-            block()
-        }
-    }
-
-    private fun capture(block: () -> Unit): String {
-        val buffer = ByteArrayOutputStream()
-        val original = System.out
-        System.setOut(PrintStream(buffer, true))
-        try {
-            block()
-        } finally {
-            System.setOut(original)
-        }
-        return buffer.toString()
-    }
+    /** Every line the add and its checks printed. */
+    private val said = mutableListOf<String>()
+    private val terminal = TerminalOutput { said += it }
 
     private fun command(routes: Map<String, String>): AddCommand {
         val http = AddHttp { method, url, _, _ -> routes["$method $url"]?.let { AddHttpReply(HTTP_OK, it) } }
         return AddCommand(
-            output = TerminalOutput(::println),
-            errors = TerminalOutput(System.err::println),
-            checks = AddChecks(TerminalOutput(::println), http),
+            output = terminal,
+            errors = terminal,
+            checks = AddChecks(terminal, http),
             ports = AddPorts(
                 login = { _, _, _ -> true },
                 restart = { true },
@@ -63,7 +47,7 @@ class AddModelsNullIdTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a models row whose id is JSON null is absent, not a model called null`(@TempDir home: Path) =
-        withHome(home) {
+        UserHome.within(home) {
             val config = TopologyLoader.configPath(env)
             TopologyLoader.loadOrMaterialize(config)
             val before = Files.readString(config)
@@ -81,12 +65,11 @@ class AddModelsNullIdTest {
                 "m:1000",
                 "--yes",
             )
-            val printed = capture {
-                assertFalse(
-                    runBlocking { command(routes).add(args, env) },
-                    "the requested model is not listed, so nothing is written",
-                )
-            }
+            assertFalse(
+                runBlocking { command(routes).add(args, env) },
+                "the requested model is not listed, so nothing is written",
+            )
+            val printed = said.joinToString("\n")
             // The endpoint's list is echoed on the refusal. Before JsonScalars it read `[null, other]`.
             assertTrue(printed.contains("it lists [other]"), printed)
             assertFalse(printed.contains("it lists [null"), printed)

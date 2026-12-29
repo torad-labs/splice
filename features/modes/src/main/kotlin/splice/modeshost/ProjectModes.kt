@@ -24,8 +24,8 @@ public class ProjectModes(
 
     /** The modes [root] serves now for one of its sessions, read again when its archives changed. */
     public fun catalog(root: Path): List<FoundMode> {
+        projects.admitted(root)?.let { return read(it) }
         val target = projects.projectRoot(root)
-        if (projects.serve(root)) return read(target)
         if (target != root && projects.served(target)) return emptyList()
         return drop(target)
     }

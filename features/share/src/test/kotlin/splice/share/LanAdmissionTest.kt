@@ -207,9 +207,7 @@ internal class LanAdmissionTest {
                 "$label-devbox",
                 "[zz:${label.take(2)}]",
             ).random(random)
-            if (host.substringBefore(':').trimEnd('.').lowercase() != "devbox") {
-                assertFalse(house.admitsHost(host), host)
-            }
+            assertFalse(house.admitsHost(host), host)
         }
 
     @Test

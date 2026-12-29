@@ -136,13 +136,17 @@ internal class HelperLoops(
         }
     }
 
-    /** The webhook pusher on the current config, started again on every reload; its cursor is on disk. */
+    /** The webhook pusher on the current config, started again on every reload until the peer is gone. Its cursor is on
+     *  disk. */
     private suspend fun pushes() {
         var pusher = pusher(helper.config)
         while (true) {
             reloads.receive()
             pusher?.cancelAndJoin()
-            if (helper.look() == PeerFileState.GONE) stop.complete(Unit)
+            if (helper.look() == PeerFileState.GONE) {
+                stop.complete(Unit)
+                return
+            }
             pusher = pusher(helper.config)
         }
     }

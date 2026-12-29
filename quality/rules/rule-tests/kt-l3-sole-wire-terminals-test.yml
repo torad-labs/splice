@@ -7,6 +7,10 @@ valid:
   - '// comment naming message_stop is fine (PORT-OF headers cite invariants)'
   - 'val msg = "the message " + received'
   - 'val msg = "stop" + "watch"'
+  # morphemes that do not spell a token
+  - 'val msg = "stop" + "delta"'
+  - 'val msg = "message" + "message"'
+  - 'val msg = "message" + "stop"'
 invalid:
   # a literal that is not a const declaration is the drift this wall exists for
   - 'val MESSAGE_STOP = "message_stop"'
@@ -14,3 +18,5 @@ invalid:
   - 'val kind = "message_delta"'
   - 'val kind = "message_" + "stop"'
   - 'val kind = "message_" + "delta"'
+  - 'val kind = "message" + "_stop"'
+  - 'val kind = "message" + "_delta"'

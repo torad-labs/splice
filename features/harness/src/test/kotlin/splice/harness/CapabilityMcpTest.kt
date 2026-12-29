@@ -6,8 +6,10 @@ package splice.harness
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -177,6 +179,58 @@ class CapabilityMcpTest(@param:TempDir private val tmp: Path) {
         assertEquals(listOf("Add a flag", FOUND), firstUserTexts(rig.provider.single()))
     }
 
+    @Test
+    fun `a server that does not open the conversation is never sent the call`() = runBlocking {
+        val openings = mapOf(
+            "" to "its answer holds no result",
+            ""","result":{"protocolVersion":"1999-01-01","capabilities":{}}""" to
+                "splice does not speak its MCP version (1999-01-01)",
+        )
+        openings.forEach { (opens, why) ->
+            val server = HttpMcp(opens = opens).also(https::add)
+
+            val stream = refused(server.entry())
+
+            assertTrue(why in stream, stream)
+            val methods = server.posts.map { (_, body) -> body["method"]?.jsonPrimitive?.content }
+            assertEquals(listOf<String?>("initialize"), methods)
+        }
+    }
+
+    @Test
+    fun `an entry whose url no request can be sent to fails as any other`() = runBlocking {
+        listOf("/worker", "ftp://127.0.0.1/worker", "http:worker").forEach { url ->
+            val entry = buildJsonObject {
+                put("type", "http")
+                put("url", url)
+            }
+
+            val stream = refused(entry)
+
+            assertTrue("its url is not an http or https address" in stream, "$url: $stream")
+        }
+    }
+
+    @Test
+    fun `an answer too large to hold is refused, and says so`() = runBlocking {
+        val server = HttpMcp(text = "x".repeat(PAST_AN_ANSWER), onSession = true).also(https::add)
+        while (server.heard.count > 0) server.heard.countDown()
+
+        val stream = refused(server.entry())
+
+        assertTrue("its answer is larger than 8 MiB" in stream, stream)
+    }
+
+    /** What the client is told when the one capability, which fails closed, calls the server [entry] declares. */
+    private suspend fun refused(entry: JsonObject): String {
+        val head = rig.head(
+            listOf(capability(CapabilityFailure.CLOSED)),
+            folder = work,
+            workers = RigWorkers(mcpServers = loading(entry)),
+        )
+        return rig.send(head, Turn("s1", opening("Add a flag")))
+    }
+
     /** One way a call fails, the server that made it (none when there is none to call), the entry the session loads,
      *  and the folder the session works in. */
     private data class Failing(val what: String, val server: StdioMcp?, val entry: JsonObject?, val folder: Path?)
@@ -199,3 +253,6 @@ private const val PROMPT_MS = 20_000L
 
 /** More characters than a pipe holds (64 KiB on Linux) while nothing reads it. */
 private const val PAST_A_PIPE = 200_000
+
+/** More characters than splice holds of one answer. */
+private const val PAST_AN_ANSWER = 9 * 1024 * 1024

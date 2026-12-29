@@ -30,8 +30,10 @@
 //
 // PARSE. The class head is matched at a line start, its primary constructor is walked
 // comment- and string-aware ([KotlinText.balancedSpan]), and the body is split on TOP-LEVEL commas
-// with angle brackets tracked SEPARATELY from brackets — counting `<`/`>` as depth makes `->` and a
-// `>` comparison decrement it, and every parameter after a lambda default falls out of the list.
+// ([ConstructorWidth.splitParams]) with angle brackets tracked SEPARATELY from brackets — counting
+// `<`/`>` as depth makes `->` and a `>` comparison decrement it, and every parameter after a lambda
+// default falls out of the list. The Knob enum is read by [KnobKeysDocumented.parseKnobs], so both
+// knob laws grade the same entries.
 //
 // VIOLATIONS.
 //   A SCHEMA KEY is consumed when its property is READ — not merely declared, not merely written
@@ -43,12 +45,14 @@
 //   name-only rule finds `statePaths.stateDir` in seven files and reports the dead key as green.
 //   The receiver spellings are DERIVED from the schema (the decapitalised class name, the class
 //   name, and every schema property whose declared type mentions the class, singularised for a
-//   Map/List), never hand-listed.
+//   Map/List), never hand-listed. `Foo(prop = x)` writes the property, wherever it stands.
 //
 //   A KNOB KEY is consumed when `Knob.<CONST>` is read outside its declaration AND outside the
 //   ACCESSOR FACADE, or — one hop — when the facade accessor that reads it is itself read
 //   elsewhere. The hop is what makes this plane non-vacuous: every knob is read by SpliceConfig.kt,
 //   so counting the facade as a consumer would make the whole plane green with no wiring anywhere.
+//   An accessor whose name another class also declares (`port`) counts only when it is read off a
+//   value or a call the tree declares to be a SpliceConfig: `head.port` says nothing about the knob.
 //
 // TWO SURFACES ARE NOT CONSUMPTION ([SchemaKeysConsumed.NON_CONSUMPTION]), each dated, each checked
 // for staleness: THE ECHO SURFACE (a doctor file that puts the value back out under its own key
@@ -126,18 +130,21 @@ internal object SchemaKeysConsumed {
 
     /** JS `(?<![\w$])`: a read must not be the tail of a longer identifier. */
     private const val NOT_IDENTIFIER = "(?<![\\w\\\$])"
-    private const val ANGLE_LEAD = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_>"
+
+    /** A bare `prop =` is a named-argument WRITE: putting the value into a call is not acting on it. */
+    private const val NOT_WRITTEN = "(?!\\s*=(?!=))"
+
+    /** The accessor facade over the knob map, by the type its holders declare. */
+    private const val FACADE_CLASS = "SpliceConfig"
 
     private val DATED_REASON = Regex("^\\d{4}-\\d{2}-\\d{2}: \\S")
     private val SERIAL_NAME = Regex("@SerialName\\(\\s*\"([^\"]+)\"\\s*\\)")
     private val PARAM = Regex("\\b(?:val|var)\\s+(\\w+)\\s*:\\s*([^=]+?)(?:\\s*=\\s*[\\s\\S]*)?$")
     private val PROPERTY_DECL = Regex("\\b(?:val|var)\\s+(\\w+)\\s*:")
-    private val ENUM_CONSTANT = Regex("^ {4}([A-Z][A-Z0-9_]*)\\s*\\(", RegexOption.MULTILINE)
-
-    /** The key string is the enum constant's first argument, on its line or the next. */
-    private val ENUM_KEY = Regex("^\\s*\"([A-Za-z0-9_.]+)\"", RegexOption.MULTILINE)
     private val FACADE_MEMBER =
         Regex("^ {4}(?:public |private |internal )?(?:val|fun)\\s+(\\w+)", RegexOption.MULTILINE)
+    private val TYPED_VALUE = Regex("\\b(\\w+)\\s*:\\s*(?:\\w+\\.)*(\\w+)")
+    private val TYPED_CALL = Regex("\\bfun\\s+(\\w+)\\s*\\([^)]*\\)\\s*:\\s*(?:\\w+\\.)*(\\w+)")
     private val KNOB_CONSTANT_READ = Regex("Knob\\.([A-Z][A-Z0-9_]*)")
 
     private fun classDecl(name: String) = Regex(
@@ -167,98 +174,6 @@ internal object SchemaKeysConsumed {
             if (match != null) return Located(rel, match)
         }
         return null
-    }
-
-    /** Split a constructor body on TOP-LEVEL commas, dropping comments and respecting strings.
-     *
-     *  Angle brackets are tracked SEPARATELY from brackets and only open when immediately preceded
-     *  by an identifier: counting `<`/`>` as depth makes `->` and a `>` comparison decrement it,
-     *  and every parameter after a lambda default falls out of the list. */
-    fun splitParams(body: String): List<String> {
-        val split = ParamSplit(body)
-        split.run()
-        return split.parts.map { it.trim() }.filter { it.isNotEmpty() }
-    }
-
-    /** The one state machine [splitParams] runs, as a walk with its own cursor. */
-    private class ParamSplit(private val body: String) {
-        val parts = mutableListOf<String>()
-        private val buf = StringBuilder()
-        private var depth = 0
-        private var angle = 0
-        private var at = 0
-
-        fun run() {
-            while (at < body.length) step()
-            if (buf.isNotEmpty()) parts += buf.toString()
-        }
-
-        private fun step() {
-            val ch = body[at]
-            when {
-                ch == '"' || ch == '\'' -> literal(ch)
-                body.startsWith("//", at) -> at = endOfLine()
-                body.startsWith("/*", at) -> at = endOfBlockComment()
-                else -> code(ch)
-            }
-        }
-
-        private fun endOfLine(): Int {
-            val newline = body.indexOf('\n', at)
-            return if (newline < 0) body.length else newline
-        }
-
-        private fun endOfBlockComment(): Int {
-            val close = body.indexOf("*/", at + 2)
-            return if (close < 0) body.length else close + 2
-        }
-
-        private fun literal(quote: Char) {
-            buf.append(quote)
-            at += 1
-            var escape = false
-            while (at < body.length) {
-                val ch = body[at]
-                buf.append(ch)
-                at += 1
-                if (escape) {
-                    escape = false
-                } else if (ch == '\\') {
-                    escape = true
-                } else if (ch == quote) {
-                    break
-                }
-            }
-        }
-
-        private fun code(ch: Char) {
-            when {
-                ch in "({[" -> depth += 1
-                ch in ")}]" -> depth -= 1
-                opensAngle(ch) -> angle += 1
-                closesAngle(ch) -> angle -= 1
-                separates(ch) -> {
-                    parts += buf.toString()
-                    buf.setLength(0)
-                    at += 1
-                    return
-                }
-            }
-            buf.append(ch)
-            at += 1
-        }
-
-        private fun separates(ch: Char): Boolean = ch == ',' && depth == 0 && angle == 0
-
-        private fun opensAngle(ch: Char): Boolean {
-            if (ch != '<' || at == 0) return false
-            return body[at - 1] in ANGLE_LEAD && body.getOrNull(at + 1) != '='
-        }
-
-        private fun closesAngle(ch: Char): Boolean {
-            if (ch != '>' || angle == 0) return false
-            return body.getOrNull(at - 1) != '-' && body.getOrNull(at + 1) != '='
-        }
     }
 
     /** (keys, class -> its parameter shapes, problems). */
@@ -301,7 +216,7 @@ internal object SchemaKeysConsumed {
     private fun collectParams(site: ClassSite, scan: SchemaScan): Int {
         val shape = mutableListOf<Shape>()
         var attributed = 0
-        for (raw in splitParams(site.body)) {
+        for (raw in ConstructorWidth.splitParams(site.body)) {
             val param = PARAM.find(raw) ?: continue
             val serial = SERIAL_NAME.find(raw)
             if (serial != null) attributed += 1
@@ -342,31 +257,18 @@ internal object SchemaKeysConsumed {
     }
 
     private fun knobConstants(found: Located, text: String): Knobs {
-        val headEnd = found.match.range.last + 1
-        val body = text.substring(headEnd)
-        val constants = ENUM_CONSTANT.findAll(body).toList()
-        val keys = mutableListOf<Key>()
-        for ((index, constant) in constants.withIndex()) {
-            val start = constant.range.first
-            val end = if (index + 1 < constants.size) constants[index + 1].range.first else body.length
-            val name = constant.groupValues[1]
-            val keyMatch = ENUM_KEY.find(body.substring(start + constant.value.length, end))
-                ?: return Knobs(keys, found.rel, listOf(unreadableKnobKey(found.rel, name)))
-            val line = KotlinText.lineOf(text, headEnd + start)
-            keys += Key("knob", KNOB_CLASS, name, keyMatch.groupValues[1], found.rel, line)
+        val (parsed, problems) = KnobKeysDocumented.parseKnobs(text, found.rel)
+        if (parsed.isEmpty()) {
+            val vacuous = "${found.rel}: parsed 0 $KNOB_CLASS constants — refusing to pass vacuously"
+            return Knobs(emptyList(), found.rel, problems + vacuous)
         }
-        if (keys.isEmpty()) {
-            return Knobs(
-                emptyList(),
-                found.rel,
-                listOf("${found.rel}: parsed 0 $KNOB_CLASS constants — refusing to pass vacuously"),
-            )
+        val code = KotlinText.blankCommentsAndStrings(text)
+        val keys = parsed.map { knob ->
+            val entry = Regex("\\b${knob.entry}\\s*\\(").findAll(code, found.match.range.last).first()
+            Key("knob", KNOB_CLASS, knob.entry, knob.key, found.rel, KotlinText.lineOf(text, entry.range.first))
         }
-        return Knobs(keys, found.rel, emptyList())
+        return Knobs(keys, found.rel, problems)
     }
-
-    private fun unreadableKnobKey(rel: String, name: String) =
-        "$rel: $name declares no readable key string — the knob denominator cannot be trusted"
 
     /** Every spelling a receiver of [name] can have, DERIVED from the schema shapes: the
      *  decapitalised class name, the class name itself, and the name of every schema property whose
@@ -386,12 +288,12 @@ internal object SchemaKeysConsumed {
     }
 
     /** The pattern a read in ANOTHER file must match. Receiver-qualified when the property name is
-     *  ambiguous, bare when only one class in the tree owns it. */
+     *  ambiguous, bare when only one class in the tree owns it; a named-argument write is neither. */
     fun readPattern(owner: String, prop: String, shapes: Map<String, List<Shape>>, ambiguous: Boolean): Regex {
-        if (!ambiguous) return Regex("$NOT_IDENTIFIER${Regex.escape(prop)}\\b")
+        if (!ambiguous) return Regex("$NOT_IDENTIFIER${Regex.escape(prop)}\\b$NOT_WRITTEN")
         val spellings = receiversFor(owner, shapes).sortedByDescending { it.length }
         val alternation = spellings.joinToString("|") { Regex.escape(it) }
-        return Regex("(?:$alternation)\\s*\\??\\s*\\.\\s*${Regex.escape(prop)}\\b")
+        return Regex("$NOT_IDENTIFIER(?:$alternation)\\s*\\??\\s*\\.\\s*${Regex.escape(prop)}\\b$NOT_WRITTEN")
     }
 
     /** The file with [prop]'s own `val prop:` / `var prop:` declaration lines blanked. Line-based
@@ -425,6 +327,13 @@ internal object SchemaKeysConsumed {
         val facade: String = policy.nonConsumption.map { it.first }
             .firstOrNull { it.endsWith("SpliceConfig.kt") && files.containsKey(it) } ?: ""
         val accessors: Map<String, Set<String>> = knobAccessors(codeFiles[facade] ?: "")
+
+        /** The names the tree gives a facade, by the kind of declaration that gives them. */
+        private val holders: Map<Regex, Set<String>> = listOf(TYPED_VALUE, TYPED_CALL).associateWith { declaration ->
+            codeFiles.values.flatMap { text ->
+                typesOf(declaration, text).filterValues { FACADE_CLASS in it }.keys
+            }.toSet()
+        }
         val red = mutableListOf<Pair<Key, String>>()
         val consumed = mutableSetOf<String>()
 
@@ -438,10 +347,39 @@ internal object SchemaKeysConsumed {
 
         /** Some production file OTHER than the knob enum, the facade and the excluded surfaces
          *  matches [pattern]. */
-        fun readsOutside(knobFile: String, pattern: Regex): Boolean {
-            val skipped = excluded + knobFile + facade
-            return codeFiles.any { (rel, text) -> rel !in skipped && pattern.containsMatchIn(text) }
+        fun readsOutside(knobFile: String, pattern: Regex): Boolean =
+            outside(knobFile).any { pattern.containsMatchIn(it) }
+
+        /** Some production file outside the same surfaces reads the facade's [accessor]. */
+        fun readsAccessor(knobFile: String, accessor: String): Boolean {
+            val read = Regex("\\.${Regex.escape(accessor)}\\b")
+            val ambiguous = declaredBy[accessor].orEmpty().any { it != facade }
+            return outside(knobFile).any { text ->
+                read.containsMatchIn(text) && (!ambiguous || readsOffFacade(text, accessor))
+            }
         }
+
+        private fun outside(knobFile: String): Collection<String> =
+            codeFiles.filterKeys { it !in excluded && it != knobFile && it != facade }.values
+
+        /** [text] reads [accessor] off a value, or a call's answer, that is a [FACADE_CLASS]. */
+        private fun readsOffFacade(text: String, accessor: String): Boolean {
+            val receivers = facadeNames(TYPED_VALUE, text).map { Regex.escape(it) } +
+                facadeNames(TYPED_CALL, text).map { "${Regex.escape(it)}\\([^()]*\\)" }
+            return receivers.any { receiver ->
+                Regex("$NOT_IDENTIFIER$receiver\\s*\\??\\s*\\.\\s*${Regex.escape(accessor)}\\b").containsMatchIn(text)
+            }
+        }
+
+        /** The names [declaration] gives the facade's type anywhere in the tree, less those [text] itself declares
+         *  only with other types. */
+        private fun facadeNames(declaration: Regex, text: String): List<String> {
+            val here = typesOf(declaration, text)
+            return holders.getValue(declaration).filter { here[it]?.contains(FACADE_CLASS) ?: true }
+        }
+
+        private fun typesOf(declaration: Regex, text: String): Map<String, List<String>> =
+            declaration.findAll(text).groupBy({ it.groupValues[1] }, { it.groupValues[2] })
     }
 
     /** Which files declare a property of each name: the AMBIGUITY index, from the source. */
@@ -455,10 +393,8 @@ internal object SchemaKeysConsumed {
 
     /** Null when the key is acted on; otherwise the sentence saying how it is dead. */
     private fun schemaUnconsumed(key: Key, shapes: Map<String, List<Shape>>, grader: Grader): String? {
-        // (A) IN ITS OWN FILE, by something other than its own declaration. A bare `prop =` (a
-        // named-argument WRITE) is not a read: putting the value back into a constructor call is
-        // not acting on it.
-        val read = Regex("$NOT_IDENTIFIER${Regex.escape(key.prop)}\\b(?!\\s*=(?!=))")
+        // (A) IN ITS OWN FILE, by something other than its own declaration.
+        val read = Regex("$NOT_IDENTIFIER${Regex.escape(key.prop)}\\b$NOT_WRITTEN")
         if (read.containsMatchIn(removeDeclaration(grader.codeFiles.getValue(key.declaredIn), key.prop))) return null
         // (B) IN ANOTHER production main file, receiver-qualified when the name is ambiguous.
         val ambiguous = grader.declaredBy[key.prop].orEmpty().any { it != key.declaredIn }
@@ -485,7 +421,7 @@ internal object SchemaKeysConsumed {
         if (grader.readsOutside(knobFile, Regex("Knob\\.${Regex.escape(key.prop)}\\b"))) return null
         val names = grader.accessors[key.prop].orEmpty().sorted()
         for (name in names) {
-            if (grader.readsOutside(knobFile, Regex("\\.${Regex.escape(name)}\\b"))) return null
+            if (grader.readsAccessor(knobFile, name)) return null
         }
         return deadKnobKey(key, names)
     }
@@ -560,9 +496,11 @@ internal object SchemaKeysConsumed {
     /** Everything the bare run would print as a failure: the untrusted-parse problems first, then
      *  one `<file>:<line>: <why>` line per dead key. */
     fun violations(files: Map<String, String>, policy: Policy = LIVE): List<String> {
-        val audit = unconsumed(files, policy)
-        return audit.problems + audit.red.map { (key, why) -> "${key.locus()}: $why" }
+        return rendered(unconsumed(files, policy))
     }
+
+    fun rendered(audit: Audit): List<String> =
+        audit.problems + audit.red.map { (key, why) -> "${key.locus()}: $why" }
 
     /** The tree this law grades: relative path -> source text, in path order. */
     fun sources(map: ProjectMap): Map<String, String> {
@@ -588,7 +526,7 @@ class SchemaKeysConsumedLawTest {
         assertTrue(audit.examined >= 50) {
             "the tree yielded ${audit.examined} config key(s) — this law is not pointed at the real schema."
         }
-        val problems = SchemaKeysConsumed.violations(files)
+        val problems = SchemaKeysConsumed.rendered(audit)
         assertTrue(problems.isEmpty()) {
             problems.joinToString(separator = "\n  - ", prefix = "SCHEMA KEYS CONSUMED (V4-91) violated:\n  - ")
         }
@@ -656,6 +594,47 @@ class SchemaKeysConsumedLawTest {
             put("Schema.kt", source)
             assertHit(violations(), "TOML key `legacy_wire`") { "the serialized key must be graded" }
             assertEquals(emptyList<String>(), violations(allow("legacy_wire" to "2026-11-29: loads old files")))
+
+            val typed = source.replace(") {\n    init {", ") /* old files */ : Marker {\n    init {")
+            assertTrue(typed != source, "MUTATION NOT APPLIED: the fixture class has no body to give a supertype")
+            put("Schema.kt", typed)
+            assertHit(violations(), "TOML key `legacy_wire`") { "a comment or supertype must not hide the body" }
+        }
+    }
+
+    private fun `a class without a body does not take the next one's fields`() {
+        val source = "class First(val id: Int)\n" +
+            "class Next(val id: Int) { @SerialName(\"next_only\") val next: String = \"\" }\n"
+        val first = checkNotNull(KotlinText.balancedSpan(source, 0, '(', ')'))
+        assertEquals(emptyList<SerializedBodyFields.Field>(), SerializedBodyFields.after(source, first))
+        val next = checkNotNull(KotlinText.balancedSpan(source, first.closerAt + 1, '(', ')'))
+        assertEquals(listOf("next_only"), SerializedBodyFields.after(source, next).map { it.key })
+    }
+
+    private fun `a write or another receiver in a foreign file is no read - V4-91`(root: File) {
+        with(Tree(root)) {
+            write(deadKey = true)
+            put("Other.kt", "package splice.zzfix\n\nfun dir(otherdaemon: LocalPaths) = otherdaemon.zzDeadDir\n")
+            assertHit(violations(), "zz_dead_dir") { "otherdaemon.zzDeadDir is not a read of daemon.zzDeadDir" }
+
+            put("Other.kt", "package splice.zzfix\n\nfun dir(t: Topology) = t.daemon?.zzDeadDir\n")
+            assertEquals(emptyList<String>(), violations(), "a safe-qualified read is one")
+
+            File(root, "$PKG/Paths.kt").delete()
+            put("Other.kt", "package splice.zzfix\n\nfun write(path: String) = Foo(zzDeadDir = path)\n")
+            assertHit(violations(), "zz_dead_dir") { "a named-argument write in another file must stay RED" }
+        }
+    }
+
+    private fun `a knob is graded at any indent, and only the facade's own accessor consumes it - V4-91`(root: File) {
+        with(Tree(root)) {
+            write(deadKnob = true)
+            put("Knob.kt", files().getValue("$PKG/Knob.kt").replace("    ZZ_DEAD_KNOB", "  ZZ_DEAD_KNOB"))
+            assertHit(violations(), "zzDeadKnob") { "a constant indented differently is still a knob" }
+
+            write()
+            put("KnobWiring.kt", KNOB_WIRING.replace("    fun bind(): Int = cfg.port\n", ""))
+            assertHit(violations(), "Knob.PORT") { "head.port must not stand in for the facade's port" }
         }
     }
 
@@ -673,6 +652,9 @@ class SchemaKeysConsumedLawTest {
                 "a knob whose only reader is a facade accessor nobody calls must be RED BY NAME"
             }
         }
+        `a class without a body does not take the next one's fields`()
+        `a write or another receiver in a foreign file is no read - V4-91`(File(root, "write-or"))
+        `a knob is graded at any indent, and only the facade's own accessor consumes it - V4-91`(File(root, "knob-is"))
     }
 
     @Test
@@ -747,7 +729,7 @@ class SchemaKeysConsumedLawTest {
             // daemon.zzDeadDir is mentioned here, but not read.
             private val note = "daemon.zzDeadDir"
         """
-        const val DEAD_KNOB_LINE = "    ZZ_DEAD_KNOB(\"zzDeadKnob\", false),\n"
+        const val DEAD_KNOB_LINE = "    ZZ_DEAD_KNOB(\"zzDeadKnob\", listOf(), KnobDefault.Flag(false)),\n"
         const val DEAD_ACCESSOR_LINE =
             "    public val zzDeadKnob: Boolean get() = m[Knob.ZZ_DEAD_KNOB.key] == true\n"
 
@@ -852,11 +834,12 @@ internal class PathUser(private val paths: LocalPaths) {
 
 public enum class Knob(
     public val key: String,
-    public val default: Any?,
+    public val envNames: List<String>,
+    private val typedDefault: KnobDefault,
 ) {
-    PORT("port", 3099L),
-    WIRED_DIRECT("wiredDirect", "x"),
-    WIRED_VIA_ACCESSOR("wiredViaAccessor", true),
+    PORT("port", listOf(), KnobDefault.Count(3099L)),
+    WIRED_DIRECT("wiredDirect", listOf(), KnobDefault.Text("x")),
+    WIRED_VIA_ACCESSOR("wiredViaAccessor", listOf(), KnobDefault.Flag(true)),
 %dead%}
 """
 

@@ -31,7 +31,8 @@ test("CLI DTO observations bind exact present raw fields and keep the two respon
   expect(mapped.has(id("enum_variant", 49146))).toBe(false); // stripped output IDs never grant a whole item.
   expect(values.every(value => value.id.startsWith("codex-rs/protocol/src/models.rs#"))).toBe(true);
   expect(values.some(value => inventory.units.find(unit => unit.id === value.id)?.label === "success")).toBe(false);
-  expect(mapped.has(id("field_declaration", 44000))).toBe(false); // no same-name or nearest-span guessing.
+  const unrelated = inventory.units.find(unit => unit.kind === "field_declaration" && unit.file === "codex-rs/protocol/src/models.rs" && !reviewedCliResponseMember(unit, inventory))!;
+  expect(mapped.has(unrelated.id)).toBe(false); // no same-name or nearest-span guessing.
 });
 
 test("normalized wall time cannot certify a raw output field or its handwritten payload projection", () => {
@@ -74,6 +75,10 @@ test("a raw typed member cannot inherit a sibling call or an unrelated frontend 
   expect(() => cliResponseMemberValues(source, candidate, inventory)).toThrow("call ownership changed");
   rows[0]!.call_id = "exec-1"; rows[0]!.type = "function_call";
   expect(() => cliResponseMemberValues(source, candidate, inventory)).toThrow();
+  const incomplete = paired([{ type: "function_call", name: "wait", arguments: "{}" }]);
+  expect(() => cliResponseMemberValues(incomplete.source, incomplete.candidate, inventory)).toThrow("lacks its required call_id");
+  const anonymous = paired([{ type: "function_call_output", output: "no call named" }]);
+  expect(() => cliResponseMemberValues(anonymous.source, anonymous.candidate, inventory)).not.toThrow();
 });
 
 test("gateway value plans cannot waive unrelated fields, functions or changed source bindings", () => {

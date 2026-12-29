@@ -27,7 +27,7 @@ internal val sharedLinkItems: List<String> = listOf(
 internal val portKeys: List<String> = listOf(
     "verbose", "showSpinnerTree", "tipsHistory", "effortCalloutV2Dismissed",
     "unpinOpus47LaunchEffort", "unpinOpus48LaunchEffort", "unpinFable5LaunchEffort",
-    "opusProMigrationComplete", "sonnet1m45MigrationComplete", Keys.ONBOARDING,
+    "opusProMigrationComplete", "sonnet1m45MigrationComplete",
     "lastOnboardingVersion", "autoUpdates", "theme",
 )
 

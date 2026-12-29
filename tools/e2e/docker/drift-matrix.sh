@@ -54,9 +54,8 @@ step "dual-root adoption keeps legacy mgmt-key and mints none in empty ~/.splice
 
 # ── 4. Real @anthropic-ai/claude-code turn through `claude-splice` door + TypeScript Mod UI (#1021) ─
 real_claude_mod_ui_turn() {
-  local mod_copy="$HOME/reviews-mod" out render
+  local mod_copy="$HOME/mods-workspace/example" out render
   cp -R "$REPO/mods" "$HOME/mods-workspace"
-  mod_copy="$HOME/mods-workspace/example"
   splice mod install "$mod_copy" </dev/null || return 1
 
   for _ in $(seq 1 60); do
@@ -129,6 +128,7 @@ custom_xdg_and_tilde_state() {
     printf '%s\n' "$out"; return 1;
   }
   printf '%s\n' "$out"
+  grep -Eq 'ok after auth|END' <<<"$out" || { echo "unexpected claude-splice reply"; return 1; }
   [ -f "$HOME/tilde-state/mgmt-key" ] || { echo "daemon did not expand ~/tilde-state/mgmt-key!"; return 1; }
 
   # Stop custom daemon and restart default so finish() collects default daemon.log cleanly.

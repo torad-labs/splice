@@ -47,12 +47,14 @@ describe("rule routing", () => {
       expect(routing().some((p) => p.includes("holds 0 ast-grep rule files"))).toBe(true);
     } finally {
       rmSync(join(tmp, "quality", "rules", "zz-empty"), { recursive: true });
+      restoreConfig();
     }
   });
 
   test("4. inverse: a routed ruleDir that does not exist", () => {
+    writeFileSync(join(tmp, "sgconfig.yml"), "ruleDirs:\n  - quality/rules/kotlin\n  - quality/rules/zz-missing\n");
     try {
-      expect(routing().some((p) => p.includes("which does not exist"))).toBe(true);
+      expect(routing().some((p) => p.includes("lists 'quality/rules/zz-missing', which does not exist"))).toBe(true);
     } finally {
       restoreConfig();
     }
@@ -66,6 +68,8 @@ describe("rule routing", () => {
     writeFileSync(join(dormant(), "r.yml"), "id: [unclosed\n  rule: {\n");
     try {
       expect(ruleFiles(dormant(), 1)).toHaveLength(1);
+      // A directory it cannot list is no answer either, never one with no rules.
+      expect(() => ruleFiles(join(dormant(), "zz-unlisted"), 1)).toThrow("zz-unlisted");
       expect(routing().some((p) => p.includes("but nothing references it"))).toBe(true);
     } finally {
       rmSync(dormant(), { recursive: true });

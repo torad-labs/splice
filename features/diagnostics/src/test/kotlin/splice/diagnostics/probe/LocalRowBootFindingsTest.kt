@@ -7,13 +7,15 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.TopologyFinding
 import splice.core.util.EnvReader
-import splice.topology.TopologyLoader
+import splice.topology.ConfigFindings
+import splice.topology.ConfigRead
 import java.net.InetSocketAddress
 import java.nio.file.Path
 
@@ -55,10 +57,12 @@ class LocalRowBootFindingsTest {
         models = [{ id = "qwen3:4b", context_window = $window }, { id = "ghost:1b", context_window = 4096 }]
     """.trimIndent()
 
-    /** As boot reads them: a row both a head and the gateway serve is one finding (ConfigFindings). */
+    /** What boot says of the rows: one both a head and the gateway serve is one finding (ConfigFindings). A head's value
+     *  that could move to its provider is another finding's business (GatewayMoveChecks). */
     private fun findings(toml: String): List<TopologyFinding> {
         val env = EnvReader { name -> tmp.toString().takeIf { name == "XDG_CONFIG_HOME" } }
-        return LocalRowBootFindings(env).of(TopologyLoader.parse(toml)).distinct()
+        val read = ConfigFindings.read(toml, stateBase = tmp, runtimes = LocalRowBootFindings(env))
+        return assertInstanceOf(ConfigRead.Ready::class.java, read).warnings.filter { it.move == null }
     }
 
     @Test

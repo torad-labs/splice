@@ -13,13 +13,12 @@
 //     transcripts are shared session state, not head configuration. A head whose policy ISOLATES
 //     projects keeps a real tree and reaches foreign sessions by explicit COPY (ResumeAcrossHeads);
 //   - settings.json is ALWAYS a real merged file (never a symlink through which we'd clobber the
-//     operator's global): global settings, under the keys the head's own file sets itself (OwnSettings)
-//     + availableModels allowlist + enforceAvailableModels +
-//     preserved model choice (when still allowed) + the statusline command. A pre-existing symlink
-//     there is NOT pre-deleted (DR-11 redo): the saved model is read only from a REAL file, and the
-//     atomic temp + ATOMIC_MOVE write replaces the symlink NAME without following it — one step, no
-//     missing-file window, the operator's global untouched;
-//   - .claude.json: additionalModelOptionsCache = the catalog, MCP inherit from ~/.claude.json,
+//     operator's global): global settings, under the keys the head's own file sets itself (OwnSettings), less every
+//     model choice and model list (ClaudeModelSettings), + the statusline command. A pre-existing symlink there is NOT
+//     pre-deleted (DR-11 redo): the head's own keys are read only from a REAL file, and the atomic temp + ATOMIC_MOVE
+//     write replaces the symlink NAME without following it — one step, no missing-file window, the operator's global
+//     untouched;
+//   - .claude.json: an earlier launch's picker cache removed, MCP inherit from ~/.claude.json,
 //     portKeys inherit (only when absent locally), hasCompletedOnboarding = true.
 // isolate list overrides share per item (an isolated item gets a seeded copy, not a link).
 // head-catalog: what this lays in a head folder is named once in HeadFolderLayout (its files, hook scripts, links and
@@ -191,14 +190,10 @@ public class ClaudeConfigMaterializer(
     // must not resolve to ~/.claude itself. `contains("claude")` let ~/.claude (and
     // ~/notes/claude, /tmp/claude) through — this closes both.
     private fun requireIsolatedDir(configDir: Path) {
-        val target = configDir.toAbsolutePath().normalize()
-        // DR-102: normalize() is textual and never resolves symlinks — a config_dir SYMLINK
-        // (~/.claude-x -> ~/.claude) passed this guard and every mutation materialize performs
-        // next landed in the operator's REAL global dir. Identity is judged on real paths; the
-        // .claude* NAME is still judged on the spelling the operator chose.
-        val isolated = target.fileName.toString().startsWith(Keys.VANILLA_DIR) &&
-            files.realOf(target) != files.realOf(globalDir().toAbsolutePath().normalize())
-        require(isolated) {
+        // DR-102: the .claude* NAME is judged on the spelling the operator chose; which folder it is, on the disk
+        // (HeadFolderIdentity), as everything below writes through [configDir] exactly as it is spelled.
+        val name = configDir.toAbsolutePath().normalize().fileName.toString()
+        require(name.startsWith(Keys.VANILLA_DIR) && !HeadFolderIdentity(home).isGlobal(configDir)) {
             "refuse to materialize into '$configDir': it must be an isolated .claude* dir, not the global ~/.claude"
         }
     }
@@ -265,7 +260,7 @@ public class ClaudeConfigMaterializer(
         // steady state (login.md lives inside it; LoginInterception re-links shared entries
         // item-by-item — see this file's header).
         val dst = configDir.resolve(item)
-        if (Files.isDirectory(dst, NOFOLLOW_LINKS) && !dst.isSymbolicLink()) {
+        if (Files.isDirectory(dst, NOFOLLOW_LINKS)) {
             if (item != Keys.COMMANDS && item != Keys.SKILLS) {
                 log(
                     "[materialize] shared '$item' kept as this head's own real directory at $dst; " +
@@ -392,9 +387,6 @@ public class ClaudeConfigMaterializer(
                 put(Keys.MCP_SERVERS, mcpRewrite?.invoke(globalMcp, mcpHead.orEmpty()) ?: globalMcp)
             }
             for (k in portKeys) {
-                // Read once into a local: the map is looked up twice in the old shape and the
-                // second read had to be asserted non-null because the compiler cannot know a
-                // JsonObject returns the same value twice. One read, no assertion, same result.
                 val inherited = global[k]
                 if (inherited != null && local[k] == null) put(k, inherited)
             }

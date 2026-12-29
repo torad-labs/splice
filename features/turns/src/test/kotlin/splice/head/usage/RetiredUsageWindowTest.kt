@@ -21,9 +21,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
@@ -32,6 +29,7 @@ import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
+import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.awaitListening
 import splice.head.headDeps
@@ -53,12 +51,6 @@ private const val STEP_BOUND_MS = 10_000L
 
 // why 700: unlike the one output token the held turn bills, so the window says whose count the file holds.
 private const val NEXT_DAEMON_TOKENS = 700L
-
-private class RetiredUsageAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-usage", "acct-usage")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 /** Wall time that, once [hold] is called, stops the next reader where it stands until [release]. */
 private class HeldClock : WallClock {
@@ -171,7 +163,7 @@ class RetiredUsageWindowTest {
                 defaultContextWindow = 272_000,
             ),
             pinnedModel = "gpt-5.6-sol",
-            auth = RetiredUsageAuth(),
+            auth = SignedInAuth(),
             locations = ProviderLocations(baseUrl = baseUrl),
             watchdog = WatchdogBudget(600.seconds, 600.seconds, 900.seconds),
             loginCommand = "claudex login",

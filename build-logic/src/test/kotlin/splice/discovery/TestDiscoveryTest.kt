@@ -64,20 +64,20 @@ class SampleTest {
 """.trimIndent()
 
 private const val XML_OK = """<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="SampleTest" tests="2" skipped="0" failures="0" errors="0">
+<testsuite name="head.SampleTest" tests="2" skipped="0" failures="0" errors="0">
   <testcase name="a discovered test()" classname="head.SampleTest"/>
   <testcase name="a second discovered test()" classname="head.SampleTest"/>
 </testsuite>
 """
 
 private const val XML_SHORT = """<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="SampleTest" tests="1" skipped="0" failures="0" errors="0">
+<testsuite name="head.SampleTest" tests="1" skipped="0" failures="0" errors="0">
   <testcase name="a discovered test()" classname="head.SampleTest"/>
 </testsuite>
 """
 
 private const val XML_HIGHER = """<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="SampleTest" tests="4" skipped="0" failures="0" errors="0">
+<testsuite name="head.SampleTest" tests="4" skipped="0" failures="0" errors="0">
   <testcase name="a discovered test()" classname="head.SampleTest"/>
   <testcase name="a second discovered test()" classname="head.SampleTest"/>
   <testcase name="a second discovered test()[1]" classname="head.SampleTest"/>
@@ -106,7 +106,7 @@ class FactoryTest {
 """.trimIndent()
 
 private const val XML_FACTORY_HIGHER = """<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="FactoryTest" tests="7" skipped="0" failures="0" errors="0">
+<testsuite name="head.FactoryTest" tests="7" skipped="0" failures="0" errors="0">
   <testcase name="a plain test()" classname="head.FactoryTest"/>
   <testcase name="one child per mutation()[1]" classname="head.FactoryTest"/>
   <testcase name="one child per mutation()[2]" classname="head.FactoryTest"/>
@@ -120,7 +120,7 @@ private const val XML_FACTORY_HIGHER = """<?xml version="1.0" encoding="UTF-8"?>
 // The factory method itself never ran: one plain test, and nothing the factory was supposed to
 // expand into. This is the hazard the wall exists for, and no annotation exempts it.
 private const val XML_FACTORY_SHORT = """<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="FactoryTest" tests="1" skipped="0" failures="0" errors="0">
+<testsuite name="head.FactoryTest" tests="1" skipped="0" failures="0" errors="0">
   <testcase name="a plain test()" classname="head.FactoryTest"/>
 </testsuite>
 """
@@ -178,7 +178,7 @@ class TestDiscoveryTest {
             }
         """.trimIndent()
         val xml = """<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="InjectedTest" tests="3" skipped="0" failures="0" errors="0">
+<testsuite name="head.InjectedTest" tests="3" skipped="0" failures="0" errors="0">
   <testcase name="writes into a temp dir(Path)" classname="head.InjectedTest"/>
   <testcase name="reads the test info(TestInfo, Path)" classname="head.InjectedTest"/>
   <testcase name="an argument-free name (with parentheses)()" classname="head.InjectedTest"/>
@@ -200,7 +200,7 @@ class TestDiscoveryTest {
     }
 
     @Test
-    fun `annotation names and unrelated qualified annotations cannot invent tests`() {
+    fun `annotation names, unrelated qualified annotations and nested comments cannot invent tests`() {
         for (annotation in listOf(
             "@TestExtra",
             "@ParameterizedTestExtra",
@@ -216,6 +216,19 @@ class TestDiscoveryTest {
             """.trimIndent()
             assertTrue(classes(source).isEmpty(), annotation)
         }
+        val commentedOut = """
+            class RealTest {
+                @Test
+                fun `a real test`() {}
+            }
+            /* outer /* inner */
+            class Ghost {
+                @Test
+                fun fake() {}
+            }
+            */
+        """.trimIndent()
+        assertEquals(listOf("RealTest"), classes(commentedOut).map { it.name })
     }
 
     // ── one test per --selftest arm of the original checker ──
@@ -307,6 +320,10 @@ class TestDiscoveryTest {
     fun `no XML anywhere refuses to pass even with a real denominator`() {
         val problems = audit(classes(SOURCE_OK), emptyMap())
         assertTrue(problems.any { "no JUnit XML found" in it }, "expected a no-XML-anywhere problem, got: $problems")
+
+        // Every report directory is there and holds nothing.
+        val empty = audit(classes(SOURCE_OK), mapOf(MODULE to emptyMap(), ":other" to emptyMap()))
+        assertTrue(empty.single().contains("no JUnit XML found"), empty.toString())
     }
 
     // ── new in this port: the XML reader's die-loudly contract ──
@@ -362,12 +379,18 @@ class TestDiscoveryTest {
                     fun `inner test`() {
                         assertTrue(true)
                     }
+
+                    inner class Accounts {
+                        @Test
+                        fun `deep test`() {}
+                    }
                 }
             }
         """.trimIndent()
         val found = classesIn(source, MODULE, PATH).associateBy { it.name }
-        assertEquals(listOf("outer test"), found.getValue("SetupCommandTest").methods)
-        assertEquals(listOf("inner test"), found.getValue("SetupCommandTest\$Heads").methods)
+        assertEquals(listOf("outer test"), found.getValue("app.SetupCommandTest").methods)
+        assertEquals(listOf("inner test"), found.getValue("app.SetupCommandTest\$Heads").methods)
+        assertEquals(listOf("deep test"), found.getValue("app.SetupCommandTest\$Heads\$Accounts").methods)
     }
 
     @Test
@@ -398,8 +421,18 @@ class TestDiscoveryTest {
             }
         """.trimIndent().replace("QQQQ", "\"\"\"\"")
         val found = classesIn(source, MODULE, PATH).associateBy { it.name }
-        assertEquals(setOf("NativeUsageTruthTest", "NativeUsageTruthTest\$SessionAccounts"), found.keys)
-        assertEquals(listOf("inner test"), found.getValue("NativeUsageTruthTest\$SessionAccounts").methods)
+        assertEquals(setOf("app.NativeUsageTruthTest", "app.NativeUsageTruthTest\$SessionAccounts"), found.keys)
+        assertEquals(listOf("inner test"), found.getValue("app.NativeUsageTruthTest\$SessionAccounts").methods)
+
+        val interpolated = """
+            class InterpolatedRawTest {
+                private val body = "${'$'}{RAW{"a":"bRAW"}"
+
+                @Test
+                fun `a test after it`() {}
+            }
+        """.trimIndent().replace("RAW", "\"\"\"")
+        assertEquals(listOf("a test after it"), classes(interpolated).flatMap { it.methods })
     }
 
     @Test
@@ -438,8 +471,17 @@ class TestDiscoveryTest {
         """.trimIndent()
         val found = classesIn(source, MODULE, PATH)
         assertEquals(1, found.size, "the body-less data class must not be read as holding SampleTest's tests")
-        assertEquals("SampleTest", found.single().name)
+        assertEquals("app.SampleTest", found.single().name)
         assertEquals(listOf("a discovered test"), found.single().methods)
+
+        // The braces of a constructor default are not the class body.
+        val defaultLambda = """
+            class DefaultLambdaTest(private val make: () -> Unit = {}) {
+                @Test
+                fun `a test`() {}
+            }
+        """.trimIndent()
+        assertEquals(listOf("a test"), classes(defaultLambda).single().methods)
     }
 
     // ── the boring case: the File-based wrappers, through @TempDir ──
@@ -477,6 +519,14 @@ class TestDiscoveryTest {
         var problems = audit(discoveredClasses, mapOf(":boring" to scanModuleXml(listOf(xmlDir))))
         assertTrue(problems.isEmpty(), "one declared, one observed must be green, got: $problems")
 
+        // A class of the same name in another package never ran, and the row above is not its own.
+        File(sourceDir, "other").mkdirs()
+        File(sourceDir, "other/OneMethodTest.kt")
+            .writeText(File(sourceDir, "OneMethodTest.kt").readText().replace("package boring", "package other"))
+        val withNamesake = scanModuleSources(sourceDir, ":boring")
+        problems = audit(withNamesake, mapOf(":boring" to scanModuleXml(listOf(xmlDir))))
+        assertTrue(problems.single().contains("other.OneMethodTest"), problems.toString())
+
         xmlFile.writeText(
             """<?xml version="1.0" encoding="UTF-8"?>
             <testsuite name="boring.OneMethodTest" tests="0" skipped="0" failures="0" errors="0">
@@ -501,13 +551,17 @@ class TestDiscoveryTest {
         val packagedRerun = File(temp, "codeModePackagedTest").apply { mkdirs() }
         File(packagedRerun, "TEST-head.SampleTest.xml").writeText(
             """<?xml version="1.0"?>
-            <testsuite name="SampleTest" tests="1"><testcase name="a discovered test()"/></testsuite>
+            <testsuite name="head.SampleTest" tests="1"><testcase name="a discovered test()"/></testsuite>
             """.trimIndent(),
         )
 
         val merged = scanModuleXml(listOf(fullRun, packagedRerun))
-        val sampleRow = merged.getValue("SampleTest")
+        val sampleRow = merged.getValue("head.SampleTest")
         assertEquals(1, sampleRow.count, "the lower of the two producers' counts must win")
         assertEquals(setOf("a discovered test", "a second discovered test"), sampleRow.names)
+
+        // The rerun lost a test, so the class is red though the full run named them all.
+        val problems = audit(classes(SOURCE_OK), mapOf(MODULE to merged))
+        assertTrue(problems.single().contains("one task ran fewer"), problems.toString())
     }
 }

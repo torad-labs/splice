@@ -36,43 +36,11 @@ class CodeModeLateContentTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `a script whose every callback returned finishes when a system message follows its results`() =
-        runTest {
-            val runtime = runtime(CodeModeStep.Completed("both done"))
-            val manager = bridge(runtime)
-            val (read, edit) = start(manager)
-            val body = appended(requestWithTwoResults(read, edit), message("system", LATE))
-
-            val (outcome, upstream) = resume(manager, body, CodeModeResult(read, "A"), CodeModeResult(edit, "B"))
-
-            assertTrue(outcome is TurnOutcome.Success, outcome.toString())
-            assertEquals(2, runtime.cell.advances, "the script got its results")
-            assertEquals(listOf("A", "B"), runtime.cell.results.last().map { it.output })
-            val input = inputOf(upstream)
-            val output = input.indexOfFirst { typeOf(it) == "custom_tool_call_output" }
-            assertEquals(
-                "Script completed\nWall time 0.0 seconds\nOutput:\nboth done",
-                input[output].jsonObject.getValue("output").jsonPrimitive.content,
-            )
-            assertEquals(message("system", LATE), input.drop(output + 1).single(), "the new content follows the output")
-        }
+        runTest { finishesBefore(message("system", LATE)) }
 
     @Test
     fun `the lite context message a system message becomes also lets the finished script complete`() =
-        runTest {
-            val runtime = runtime(CodeModeStep.Completed("both done"))
-            val manager = bridge(runtime)
-            val (read, edit) = start(manager)
-            val late = ResponsesContextMessage.item(LATE)
-            val body = appended(requestWithTwoResults(read, edit), late)
-
-            val (outcome, upstream) = resume(manager, body, CodeModeResult(read, "A"), CodeModeResult(edit, "B"))
-
-            assertTrue(outcome is TurnOutcome.Success, outcome.toString())
-            assertEquals(2, runtime.cell.advances, "a context message is not the operator steering the script")
-            val input = inputOf(upstream)
-            val output = input.indexOfFirst { typeOf(it) == "custom_tool_call_output" }
-            assertEquals(late, input.drop(output + 1).single(), "the context message follows the output")
-        }
+        runTest { finishesBefore(ResponsesContextMessage.item(LATE)) }
 
     @Test
     fun `text the operator typed after every result still stops the script`() = runTest {
@@ -142,6 +110,28 @@ class CodeModeLateContentTest : CodeModeBridgeTestSupport() {
 
         assertTrue(outcome is TurnOutcome.Success, outcome.toString())
         assertEquals(1, runtime.cell.advances, "a moved baseline abandons the script before its results are read")
+    }
+
+    /** [late] arrives behind both results: the script still gets them and finishes, and the model reads its output and
+     *  then [late]. */
+    private suspend fun finishesBefore(late: JsonElement) {
+        val runtime = runtime(CodeModeStep.Completed("both done"))
+        val manager = bridge(runtime)
+        val (read, edit) = start(manager)
+        val body = appended(requestWithTwoResults(read, edit), late)
+
+        val (outcome, upstream) = resume(manager, body, CodeModeResult(read, "A"), CodeModeResult(edit, "B"))
+
+        assertTrue(outcome is TurnOutcome.Success, outcome.toString())
+        assertEquals(2, runtime.cell.advances, "the script got its results: nobody steered it")
+        assertEquals(listOf("A", "B"), runtime.cell.results.last().map { it.output })
+        val input = inputOf(upstream)
+        val output = input.indexOfFirst { typeOf(it) == "custom_tool_call_output" }
+        assertEquals(
+            "Script completed\nWall time 0.0 seconds\nOutput:\nboth done",
+            input[output].jsonObject.getValue("output").jsonPrimitive.content,
+        )
+        assertEquals(late, input.drop(output + 1).single(), "the new content follows the output")
     }
 
     /** A script that asks for a Read and an Edit at once, then takes [after]. */

@@ -139,6 +139,9 @@ class NativeCodeModeNotificationsTest {
     fun `closing one native session cancels its pending notification delivery and keeps another session usable`() =
         nativeProcessTest {
             NativeCodeModeRuntime().use { runtime ->
+                val question = "text(await tools.Read({key:'other'}));"
+                val bystander = runtime.startSession("still-owned", question, setOf("Read"))
+                val waiting = (bystander.advance() as CodeModeStep.Calls).calls.single()
                 val entered = CompletableDeferred<String>()
                 val released = CompletableDeferred<String>()
                 val cell = runtime.startNativeSession(
@@ -160,8 +163,8 @@ class NativeCodeModeNotificationsTest {
                 assertEquals(cell.cellId, withTimeout(NOTIFICATION_WAIT_MS) { entered.await() })
                 runtime.closeSession("closing-owner")
                 assertEquals(cell.cellId, withTimeout(NOTIFICATION_WAIT_MS) { released.await() })
-                val sibling = runtime.startSession("still-owned", "text('other session');", emptySet()).advance()
-                assertEquals("other session", (sibling as CodeModeStep.Completed).output)
+                val other = bystander.advance(listOf(CodeModeResult(waiting.id, "still connected")))
+                assertEquals("still connected", (other as CodeModeStep.Completed).output)
             }
         }
 

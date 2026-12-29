@@ -11,24 +11,23 @@ import org.junit.jupiter.api.Test
 
 class AuthKindDefaultsTest {
 
-    private val nativeAppFiles = listOf(
-        "~/.codex/auth.json",
-        "~/.grok/auth.json",
-        "~/.kimi/credentials/kimi-code.json",
-        "~/.config/muse/auth.json",
+    /** Each kind's own app and the file it signs in to, by the wire name splice.toml spells. */
+    private val nativeAppFiles = mapOf(
+        "chatgpt-oauth" to "~/.codex/auth.json",
+        "grok-oauth" to "~/.grok/auth.json",
+        "kimi-oauth" to "~/.kimi/credentials/kimi-code.json",
+        "muse-oauth" to "~/.config/muse/auth.json",
     )
 
     @Test
     fun `every OAuth kind defaults to a splice-owned credential file, never the native app's`() {
         val oauth = AuthKindRegistry.knownKinds().filterIsInstance<AuthKind.OAuth>()
-        assertEquals(4, oauth.size, "the registry's OAuth kinds")
+        // The registry knows the app's file only so doctor can name a config that still shares it.
+        assertEquals(nativeAppFiles, oauth.associate { it.wire to it.nativeAppFile })
         oauth.forEach { kind ->
             assertTrue(kind.authFile.startsWith("~/.config/splice/auth/"), "${kind.wire}: ${kind.authFile}")
-            assertFalse(kind.authFile in nativeAppFiles, "${kind.wire} must not share the native app's file")
+            assertFalse(kind.authFile in nativeAppFiles.values, "${kind.wire} must not share the native app's file")
             assertEquals(kind.authFile, AuthKindRegistry.defaultAuthFileFor(kind.wire))
-            // The registry knows the app's file only so doctor can name a config that still shares it.
-            assertTrue(kind.nativeAppFile in nativeAppFiles, "${kind.wire}: ${kind.nativeAppFile}")
-            assertFalse(kind.nativeAppFile == kind.authFile)
         }
         assertEquals(oauth.size, oauth.map { it.authFile }.toSet().size, "one file per kind")
     }

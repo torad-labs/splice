@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,8 @@ import { perfGate } from "./perf.ts";
 import { plantOverlongMcp, mcpSurfaceGate } from "./mcp.ts";
 
 // ── tier 2: tmux TUI drive ───────────────────────────────────────────────────
-const TMUX_SOCK = "splice-e2e";
+/** One tmux server per run, so two runs that drive the same head never touch each other's session. */
+const TMUX_SOCK = `splice-e2e-${randomUUID().slice(0, 8)}`;
 
 export function tmux(args: string[]): { status: number; stdout: string } {
   const child = Bun.spawnSync(["tmux", "-L", TMUX_SOCK, ...args], { stdio: ["ignore", "pipe", "pipe"] });
@@ -63,13 +65,15 @@ async function sendPrompt(sess: string, text: string): Promise<void> {
   tmux(["send-keys", "-t", sess, "Enter"]);
 }
 
-function tier2Cleanup(key: string, sess: string, scratch: string, keep = false): void {
-  if (process.env.E2E_KEEP_TMUX || keep) {
+function tier2Cleanup(key: string, sess: string, scratch: string): void {
+  if (process.env.E2E_KEEP_TMUX) {
     note(`    (kept tmux session '${sess}' on socket -L ${TMUX_SOCK} and ${scratch})`);
     return;
   }
   try {
-    writeFileSync(join(tmpdir(), `splice-e2e-${key}-pane.txt`), pane(sess));
+    const capture = join(tmpdir(), `${TMUX_SOCK}-${key}-pane.txt`);
+    writeFileSync(capture, pane(sess));
+    note(`    pane: ${capture}`);
   } catch (err) {
     recordHandledError("e2e.heads.tier2-pane-capture", err);
   }
@@ -100,7 +104,6 @@ export async function tier2(ctx: Context, head: Head): Promise<void> {
   // seen only one of its own two turns.
   const startMs = Date.now();
   note(`[${key}] tier2 tmux drive: launching '${label}' in ${scratch}`);
-  tmux(["kill-session", "-t", sess]);
   // keep the pane alive after exit so a crash is post-mortem-able
   tmux(["new-session", "-d", "-s", sess, "-x", "200", "-y", "50", "-c", scratch,
     `sh -c '${label}; echo E2E_WRAPPER_EXITED=$?; sleep 600'`]);
@@ -112,7 +115,7 @@ export async function tier2(ctx: Context, head: Head): Promise<void> {
   const ready = await waitPane(sess, 90, /bypass permissions|for shortcuts/);
   if (ready === "auth") {
     ctx.report.skipped(`${key}/tui`, "head not logged in");
-    tier2Cleanup(key, sess, scratch, true);
+    tier2Cleanup(key, sess, scratch);
     return;
   }
   if (ready !== "ready") {

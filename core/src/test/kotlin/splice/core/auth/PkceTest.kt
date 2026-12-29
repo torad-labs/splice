@@ -2,7 +2,6 @@
 package splice.core.auth
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -30,7 +29,6 @@ class PkceTest {
         val first = PkceGenerator.randomToken(32)
         val second = PkceGenerator.randomToken(32)
         assertEquals(43, first.length)
-        assertFalse(first.contains('='))
         assertTrue(first.matches(Regex("[A-Za-z0-9_-]+")))
         assertNotEquals(first, second)
     }

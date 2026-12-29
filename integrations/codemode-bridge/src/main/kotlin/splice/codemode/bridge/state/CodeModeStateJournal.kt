@@ -4,7 +4,6 @@ package splice.codemode.bridge.state
 
 import kotlinx.serialization.json.Json
 import splice.codemode.bridge.CodeModePersistedState
-import splice.codemode.bridge.CodeModeRecordSnapshot
 import splice.codemode.bridge.state.save.CodeModeCheckpointEncoding
 import splice.codemode.bridge.state.save.CodeModeSaveHeap
 import splice.core.memory.HeapReservations
@@ -45,8 +44,6 @@ internal object CodeModeStateJournal {
         encodeDefaults = true
         ignoreUnknownKeys = true
     }
-    fun same(left: CodeModeRecordSnapshot?, right: CodeModeRecordSnapshot?): Boolean =
-        CodeModeJournalEncoding.same(left, right)
 
     /** Called under the conversation lock. First write creates a 0600 checkpoint; appends are forced. */
     fun write(

@@ -50,10 +50,14 @@ class SelectorShapedIdsTest {
     @Test
     fun `the name a client is given for a selector-shaped id leads back to that id`() {
         val catalog = remoteDoor()
-        ids.forEach { id ->
-            assertEquals(ModelTierSuffix.strip(id), catalog.stripSuffixes(catalog.names.nameOf(id)), id)
-            assertEquals(ModelTierSuffix.strip(id), catalog.stripSuffixes(catalog.wrap(id)), id)
-        }
+        val upstream = listOf(
+            "claude-opus-5-5",
+            "claude-oai--6.2-sol",
+            "claude-xai--4.7",
+            "claude-muse--muse-spark-1.3",
+        )
+        assertEquals(upstream, ids.map { catalog.stripSuffixes(catalog.names.nameOf(it)) })
+        assertEquals(upstream, ids.map { catalog.stripSuffixes(catalog.wrap(it)) })
     }
 
     @Test

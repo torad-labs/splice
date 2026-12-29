@@ -151,7 +151,12 @@ internal class ServerDelegatedRoutesTest {
         rig.close()
         assertTrue(box.asked.isEmpty())
         assertTrue(door.said.isEmpty())
-        assertTrue(ledger().all { it.promptTokens == 0L && it.completionTokens == 0L && it.costUsd == null })
+        // Only the turn its owner's commands refused was a turn at all, and it left its row, charged nothing.
+        val denied = ledger().single()
+        assertEquals(TARGET, denied.person)
+        assertEquals(NATIVE, denied.command)
+        assertEquals(HttpStatus.FORBIDDEN, denied.status)
+        assertTrue(denied.promptTokens == 0L && denied.completionTokens == 0L && denied.costUsd == null)
         assertTrue(delegations().isEmpty())
     }
 

@@ -104,7 +104,7 @@ internal class TurnFinish(
         if (usage.origin.codeModeDiverged) drive.perf.setCount(PerfKeys.CODE_MODE_DIVERGENCE, 1)
         if (outcome !is TurnOutcome.Success || !usage.origin.localStep) return
         // A turn that began upstream and then emitted a code-mode tool call remains a turn.
-        if (drive.perfCounter(PerfKeys.ATTEMPTS) == 0L && drive.perfCounter(PerfKeys.UPSTREAM_REQ_BYTES) == 0L) {
+        if (drive.perf.count(PerfKeys.ATTEMPTS) == 0L && drive.perf.count(PerfKeys.UPSTREAM_REQ_BYTES) == 0L) {
             drive.perf.setCount(PerfKeys.LOCAL_STEP, 1)
             markLocalObservation(drive)
         }

@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { utf8Env } from "../../lib/locale.ts";
-import { legsElsewhere } from "../../lib/elsewhere.ts";
+import { BUILD_HERE, legsElsewhere } from "../../lib/elsewhere.ts";
 import { type Leg } from "../../lib/prepush-scope.ts";
 
-const LADDER = "tools/gate/config/ladder.json";
+export const LADDER = "tools/gate/config/ladder.json";
 const LINES_SHOWN_ON_FAILURE = 60;
 
 /** A child gate process's environment. A hook's GIT_* variables stay out of it: GIT_INDEX_FILE names the commit's
@@ -26,7 +26,12 @@ function tailOf(output: string): string {
 /** The ladder's rows, read from the checkout. A missing or malformed ladder throws: pre-push refuses rather than judge a
  *  scope it cannot name. */
 export function readLadder(root: string): Leg[] {
-  const parsed = JSON.parse(readFileSync(join(root, LADDER), "utf8")) as { legs?: unknown };
+  return parseLadder(readFileSync(join(root, LADDER), "utf8"));
+}
+
+/** The rows of the ladder [text]. */
+export function parseLadder(text: string): Leg[] {
+  const parsed = JSON.parse(text) as { legs?: unknown };
   if (!Array.isArray(parsed.legs)) throw new Error(`${LADDER} has no legs array`);
   const legs = parsed.legs as Leg[];
   const malformed = legs.filter((leg) => typeof leg?.task !== "string" || !Array.isArray(leg.command));
@@ -46,16 +51,16 @@ function legArgv(command: readonly string[]): string[] {
 }
 
 /** Runs each direct leg from the repository root, all at once. A leg that exits nonzero, or cannot start, fails; its
- *  diagnostics are shown only then. [onRed] hears each failing leg the moment it ends, while the others still run. Returns
- *  the failed legs. */
-export async function runDirectLegs(root: string, legs: readonly Leg[], onRed?: (leg: Leg) => void): Promise<Leg[]> {
+ *  diagnostics are shown only then. [onRed] hears each failing leg the moment it ends, while the others still run. [cancel]
+ *  ends the legs that still run. Returns the failed legs. */
+export async function runDirectLegs(root: string, legs: readonly Leg[], onRed?: (leg: Leg) => void, cancel?: AbortSignal): Promise<Leg[]> {
   const runs = await Promise.all(
     legs.map(async (leg) => {
       const started = performance.now();
       let status: number;
       let output: string;
       try {
-        const proc = Bun.spawn(legArgv(leg.command), { cwd: root, env: spawnEnv({}), stdout: "pipe", stderr: "pipe" });
+        const proc = Bun.spawn(legArgv(leg.command), { cwd: root, env: spawnEnv({}), stdout: "pipe", stderr: "pipe", signal: cancel });
         const [stdout, stderr, code] = await Promise.all([
           new Response(proc.stdout).text(),
           new Response(proc.stderr).text(),
@@ -95,14 +100,15 @@ export interface ElsewhereVerdict {
 
 /** Runs [legs] through the runner this checkout names (elsewhere.ts), in one job, and prints each leg as runDirectLegs
  *  does. A leg that fails there fails here. A runner that ends before the legs report is named as the failure, never as a
- *  leg's red and never as a pass: the push has no verdict on those legs. With no runner named, they run here. */
-export async function runLegsElsewhere(root: string, legs: readonly Leg[]): Promise<ElsewhereVerdict> {
+ *  leg's red and never as a pass: the push has no verdict on those legs. With no runner named, they run here. [cancel] ends
+ *  them wherever they run. */
+export async function runLegsElsewhere(root: string, legs: readonly Leg[], native = false, cancel?: AbortSignal): Promise<ElsewhereVerdict> {
   if (legs.length === 0) return { failed: [] };
   const names = legs.map((leg) => leg.task).join(", ");
-  const where = await legsElsewhere({ buildRoot: root, env: spawnEnv({}) }, legs.map((leg) => legArgv(leg.command)));
-  if (where.kind === "here") return { failed: await runDirectLegs(root, legs) };
+  const where = await legsElsewhere({ buildRoot: root, env: spawnEnv({}) }, legs.map((leg) => legArgv(leg.command)), native, cancel);
+  if (where.kind === "here") return { failed: await runDirectLegs(root, legs, undefined, cancel) };
   if (where.kind === "broken") {
-    console.error(`  ✗ ${names} could not run off this machine: ${where.why}`);
+    console.error(`  ✗ ${names} could not run off this machine: ${where.why}. To run them on this machine, set ${BUILD_HERE}=1.`);
     if (where.output !== "") console.error(tailOf(where.output));
     return { failed: [], broken: `${names} could not run off this machine` };
   }

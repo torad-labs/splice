@@ -1,5 +1,3 @@
-// NEW: the single source of every perf field name. Split from TurnPerf.kt
-// so the recorder is not billed for the key catalogue (concentration, 2026-08-19).
 package splice.core.perf
 
 /** Only event kinds, never provider content, may identify the end of an upstream silence. */

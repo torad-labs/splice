@@ -74,7 +74,7 @@ public data class QuotaSnapshot(
         // ended, and carrying it reports spent capacity on a week that starts at zero. A row the provider
         // gave no reset for has only the account's week to go on, which is the comparison above.
         val observed = observedAtEpochSeconds
-        val running = earlier.models.filter { it.resetsAt == null || observed == null || it.resetsAt > observed }
+        val running = earlier.models.filter { observed == null || it.runsAt(observed) }
         return copy(models = running)
     }
 
@@ -92,7 +92,7 @@ public data class QuotaSnapshot(
         val full = listOfNotNull(
             current.fiveHour?.let { QuotaFullWindow.FIVE_HOUR to it },
             current.sevenDay?.let { QuotaFullWindow.SEVEN_DAY to it },
-        ).filter { (_, window) -> window.usedPercent >= FULLY_USED_PERCENT }
+        ).filter { (_, window) -> window.usedUp }
         val reset = full.map { (name, window) -> QuotaFull(name, window.resetsAt ?: return null) }
         return reset.maxByOrNull { it.resetsAtEpochSeconds }
     }

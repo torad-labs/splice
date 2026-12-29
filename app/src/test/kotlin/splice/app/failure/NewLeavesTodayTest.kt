@@ -1,8 +1,8 @@
 // NEW: failure-handling slice 1. Pins the wire at each site slice 1 gives a cause of its own (final-design.md
 // section 14, slice 1's new leaves): the status, the error type and x-should-retry, so the refactor that makes each
 // site build its cause and answer through one table cannot change what the client is told. A characterization: every
-// expected value is read from today's code at the site named beside it, never copied from a run, and like slice 0's
-// TodayWireCharacterizationTest it reads no words.
+// expected value is read from today's code at the site named beside it, never copied from a run. Only the refusals made
+// before any provider request read words: the line that names what splice cannot carry.
 package splice.app.failure
 
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.failure.ClientLines.assertLine
 import splice.core.topology.SHARE_NODE_TOKEN
 import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ReasoningSettings
@@ -98,6 +99,7 @@ class NewLeavesTodayTest {
             val answer = head.client.send(ClientRequest(extra = format))
 
             assertRefusedHere(answer)
+            assertLine(answer, "cannot carry the output format this request asks for")
             assertTrue(provider.requests.isEmpty(), "nothing reached the provider: ${provider.requests}")
         }
     }
@@ -121,6 +123,27 @@ class NewLeavesTodayTest {
             val answer = head.client.send(ClientRequest(extra = choice))
 
             assertRefusedHere(answer)
+            assertTrue(provider.requests.isEmpty(), "nothing reached the provider: ${provider.requests}")
+        }
+    }
+
+    @Test
+    fun `a codex tool choice naming no declared tool is refused before any provider request`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            val head = codex()
+            val choice = buildJsonObject {
+                putJsonObject("tool_choice") {
+                    put("type", "tool")
+                    put("name", "a_tool_this_request_never_declared")
+                }
+            }
+
+            val answer = head.client.send(ClientRequest(extra = choice))
+
+            assertRefusedHere(answer)
+            assertLine(answer, "cannot guarantee the tool choice this request asks for")
             assertTrue(provider.requests.isEmpty(), "nothing reached the provider: ${provider.requests}")
         }
     }

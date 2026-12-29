@@ -13,14 +13,7 @@ import splice.dialect.responses.request.BuildOptions
 /** The one lite seam: how input/instructions/tools ride on the wire for this turn. */
 internal data class WireShape(val input: JsonArray, val instructions: String?, val tools: JsonArray?)
 
-/**
- * The lite gate + the lite input reshaping, bound to ONE provider's quirks.
- *
- * [isLite] and [wireShape] were file-level functions (the gate an extension on [ResponsesQuirks]);
- * Kotlin main sources carry no top-level functions, so the seam became a type. The quirks ride the
- * CONSTRUCTOR rather than a leading parameter deliberately: every member keeps its old argument
- * list exactly, so no call site can silently reorder arguments.
- */
+/** The lite gate + the lite input reshaping, bound to ONE provider's quirks. */
 internal class ResponsesLiteShape(private val quirks: ResponsesQuirks) {
     private val namespace = ResponsesFunctionNamespace()
 

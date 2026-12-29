@@ -2,16 +2,15 @@
 // FULL tool list — measured 64-87 function tools per request, median upstream body 399KB, p90 1.1MB —
 // while OpenAI's own client serves these models a collapsed surface (models.json gives gpt-5.6-sol
 // supports_search_tool:true, and core/src/client.rs:838-921 wraps ToolSpec::ToolSearch into the same
-// additional_tools developer item splice already emits). This file owns the PARTITION and the wire
-// tool objects; the answering side lives in ResponsesToolSearchPolicy.kt, and shape-400 recovery lives
-// in ToolSurfaceRecovery.kt (split 2026-07-24: this file hit the SAME TooManyFunctions ceiling
-// ResponsesLite.kt was originally split from ResponsesRequestBuilder to avoid).
+// additional_tools developer item splice already emits). This file owns the PARTITION; the answering
+// side lives in ResponsesToolSearchPolicy.kt, and shape-400 recovery lives in ToolSurfaceRecovery.kt.
 // Invariants:
-//   - PURE and ORDER-STABLE: the partition is a function of (body.tools, policy) ONLY — no
-//     transcript signal participates, so an identical client request produces identical bytes and
-//     the additional_tools payload (position 0 of the lite input array, ResponsesLite.kt liteInput)
+//   - PURE and ORDER-STABLE: the partition is a function of body.tools, the policy, the chosen tool,
+//     the model and the surface latch. No transcript signal participates, so an identical client
+//     request produces identical bytes and the additional_tools payload (position 0 of the lite input
+//     array, ResponsesLite.kt liteInput)
 //     never moves mid-conversation. This used to be false: a prior cut promoted any tool NAMED BY a
-//     ToolUseBlock to always-eager ("the R2 wall", via warmToolNames) as the stateless replacement
+//     ToolUseBlock to always-eager ("the R2 wall") as the stateless replacement
 //     for codex's session-held loaded-tool set. Removed 2026-07-25: the client's tool list is
 //     otherwise stable across a conversation, so that promotion flipped the tools[] set — and
 //     therefore additional_tools' bytes — the FIRST time the model actually used a previously
@@ -22,9 +21,8 @@
 //     core/tests/suite/search_tool.rs:782-814 ("follow-up request should rely on
 //     tool_search_output history, not tool injection" / "...not namespace injection"). The model
 //     is meant to learn a deferred tool's schema FROM HISTORY (tool_search_output), never from a
-//     moving tools array. [ToolPartitioner.warmToolNames] is KEPT — it now feeds
-//     ResponsesRequestBuilder.kt's declaration-replay instead: a deferred tool a ToolUseBlock
-//     already named gets its full schema re-declared IN HISTORY, immediately before that
+//     moving tools array. A deferred tool a ToolUseBlock already named gets its full schema
+//     re-declared IN HISTORY (ResponsesToolPlan.declarationCandidates), immediately before that
 //     function_call, which closes the same "replayed history references an undeclared tool" failure
 //     mode without ever touching additional_tools;
 //   - OFF (quirks.tools.toolSurface == null), client non-lite, latch-closed, or below the minDeferred
@@ -37,7 +35,6 @@ package splice.dialect.responses.tools
 import splice.core.client.desktopAppTools
 import splice.core.wire.AnthropicRequest
 import splice.core.wire.ToolDefinition
-import splice.core.wire.ToolUseBlock
 import splice.dialect.responses.ResponsesLiteShape
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.request.BuildOptions
@@ -110,20 +107,12 @@ internal class ToolSurfaceLatch {
     fun close(): Boolean = openFlag.compareAndSet(true, false)
 }
 
-/**
- * The partition gate and its rules, bound to ONE provider's quirks.
- *
- * [partitionTools] and [warmToolNames] were file-level functions (the gate an extension on
- * [ResponsesQuirks]); Kotlin main sources carry no top-level functions, so they became members. The
- * quirks ride the CONSTRUCTOR rather than a leading parameter deliberately: every member keeps its
- * old argument list exactly, so no call site can silently reorder arguments.
- */
+/** The partition gate and its rules, bound to ONE provider's quirks. */
 internal class ToolPartitioner(private val quirks: ResponsesQuirks) {
 
     private val liteShape = ResponsesLiteShape(quirks)
 
-    /** The partition gate: SEQUENTIAL early returns via a `when` ladder, never a compound boolean —
-     *  the decision has five clauses and ComplexCondition fails at 3 operands. */
+    /** The partition gate. The order matters: off, then latch closed, then a client search off lite. */
     fun partitionTools(body: AnthropicRequest, opts: BuildOptions): ToolPartition {
         val allEager = ToolPartition(body.tools, emptyList())
         val policy = quirks.tools.toolSurface
@@ -165,23 +154,8 @@ internal class ToolPartitioner(private val quirks: ResponsesQuirks) {
 
     private fun deferrable(t: ToolDefinition, policy: ToolDeferralPolicy): Boolean =
         t.name in policy.defer || policy.deferPrefixes.any { t.name.startsWith(it) }
-
-    /** Any tool named by a ToolUseBlock anywhere in this transcript — a pure scan of the request
-     *  Claude Code already resends every turn, so it is restart-proof and needs no cache, no TTL, no
-     *  keys. Used to no longer promote these tools to eager (removed 2026-07-25, see this file's
-     *  header): the intersection of this set with [ToolPartition.deferred] is now the input to
-     *  ResponsesRequestBuilder.kt's declaration-replay — every deferred tool a ToolUseBlock already
-     *  named gets its full schema re-declared in history, immediately before that tool's
-     *  function_call, instead of forcing the tool eager (which moved additional_tools and busted the
-     *  cached prefix). */
-    fun warmToolNames(body: AnthropicRequest): Set<String> =
-        body.messages.asSequence()
-            .flatMap { it.content.asSequence() }
-            .filterIsInstance<ToolUseBlock>()
-            .mapTo(HashSet()) { it.name }
 }
 
-// ToolWireObjects lives in ToolWireObjects.kt (concentration, 2026-08-19).
 private const val MCP_PREFIX = "mcp__"
 internal const val DEFAULT_MIN_DEFERRED = 8
 internal const val DEFAULT_SEARCH_LIMIT = 8

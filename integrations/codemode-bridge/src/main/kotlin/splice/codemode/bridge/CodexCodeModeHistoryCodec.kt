@@ -37,8 +37,8 @@ internal class CodexCodeModeHistoryCodec(private val json: Json) {
         return CodeModeInputBoundary(
             fullCount = rawBody.size,
             logicalCount = body.logicalItems.size,
-            logicalDigest = digest(JsonArray(body.logicalItems)),
-            fullDigest = digest(JsonArray(rawBody)),
+            logicalDigest = InputDigest.hex(JsonArray(body.logicalItems)),
+            fullDigest = InputDigest.hex(JsonArray(rawBody)),
             nativeSegments = body.nativeSegments.map {
                 CodeModeNativeSegment(it.logicalOffset, it.items)
             },
@@ -75,14 +75,15 @@ internal class CodexCodeModeHistoryCodec(private val json: Json) {
         }
         val baseline = record.origin.baseline
         if (items.size < baseline.logicalCount) return false
-        return digest(JsonArray(items.take(baseline.logicalCount))) == baseline.logicalDigest
+        return InputDigest.hex(JsonArray(items.take(baseline.logicalCount))) == baseline.logicalDigest
     }
 
     fun validFullPrefix(input: JsonArray, record: CodeModeRecord): Boolean {
         if (record.origin.baseline.metadataVersion == CODE_MODE_METADATA_VERSION) return false
         val rawBody = input.dropWhile(::isPreamble)
-        if (rawBody.size < record.origin.baseline.inputCount) return false
-        return digest(JsonArray(rawBody.take(record.origin.baseline.inputCount))) == record.origin.baseline.inputDigest
+        val baseline = record.origin.baseline
+        if (rawBody.size < baseline.inputCount) return false
+        return InputDigest.hex(JsonArray(rawBody.take(baseline.inputCount))) == baseline.inputDigest
     }
 
     /**
@@ -125,14 +126,14 @@ internal class CodexCodeModeHistoryCodec(private val json: Json) {
     fun root(bodyJson: String): Pair<JsonObject, JsonArray>? = CodeModeBody(RoundBody.Text(bodyJson), json).request
 
     fun customOutput(record: CodeModeRecord): JsonObject = buildJsonObject {
-        val waiting = string(record.origin.outer, FIELD_TYPE) == "function_call"
-        put(FIELD_TYPE, if (waiting) "function_call_output" else TYPE_CUSTOM_OUTPUT)
-        put(FIELD_CALL_ID, record.origin.outerCallId)
+        val waiting = string(record.origin.outer, CODE_MODE_FIELD_TYPE) == "function_call"
+        put(CODE_MODE_FIELD_TYPE, if (waiting) "function_call_output" else TYPE_CUSTOM_OUTPUT)
+        put(CODE_MODE_FIELD_CALL_ID, record.origin.outerCallId)
         put(FIELD_OUTPUT, record.progress.nativeOutput ?: JsonPrimitive(record.progress.output.orEmpty()))
     }
 
     fun callId(element: JsonElement): String? =
-        (element as? JsonObject)?.let { JsonScalars.str(it, FIELD_CALL_ID) }
+        (element as? JsonObject)?.let { JsonScalars.str(it, CODE_MODE_FIELD_CALL_ID) }
 
     fun string(item: JsonObject?, key: String): String = JsonScalars.str(item, key).orEmpty()
 
@@ -140,14 +141,13 @@ internal class CodexCodeModeHistoryCodec(private val json: Json) {
     fun isPreamble(element: JsonElement): Boolean {
         val item = element as? JsonObject ?: return false
         // V4-390: a mid-conversation context message is developer-role too, but typed; it is history.
-        return string(item, CODE_MODE_FIELD_ROLE) == ROLE_DEVELOPER && string(item, FIELD_CALL_ID).isEmpty() &&
+        return string(item, CODE_MODE_FIELD_ROLE) == ROLE_DEVELOPER &&
+            string(item, CODE_MODE_FIELD_CALL_ID).isEmpty() &&
             !ResponsesContextMessage.isContext(item)
     }
 
     private fun phaseless(element: JsonElement): JsonElement =
         (element as? JsonObject)?.let { JsonObject(it - FIELD_PHASE) } ?: element
-
-    private fun digest(value: JsonElement): String = InputDigest.hex(value)
 }
 
 /** A streamed call's admitted prefix lives in source until its response terminal certifies the raw item. */
@@ -231,6 +231,4 @@ internal const val CODE_MODE_TYPE_REASONING = "reasoning"
 internal const val FIELD_OUTPUT = "output"
 private const val ROLE_DEVELOPER = "developer"
 private const val FIELD_PHASE = "phase"
-private const val FIELD_CALL_ID = CODE_MODE_FIELD_CALL_ID
-private const val FIELD_TYPE = CODE_MODE_FIELD_TYPE
 internal const val TYPE_CUSTOM_OUTPUT = "custom_tool_call_output"

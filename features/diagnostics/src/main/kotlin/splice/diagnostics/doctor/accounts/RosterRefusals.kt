@@ -29,15 +29,18 @@ internal class RosterRefusals {
         }.filterValues { it.isNotEmpty() }
 
     /** A null per-head label is the unkeyed login; pooled and native selectors retain their own verdict. */
-    private fun refusalLabel(head: String, row: JsonObject): String? {
+    private fun refusalLabel(head: String, row: JsonObject): String? =
+        label(head, row)?.takeIf(AccountLabelPolicy::isSelector)
+
+    /** The label [head] knows the login of [row] by, as the row gives it; null for the unkeyed login. */
+    fun label(head: String, row: JsonObject): String? {
         val gatewayLabels = row["gateway_labels"] as? JsonObject
         val labels = row["account_labels"] as? JsonObject
-        val raw = when {
+        return when {
             gatewayLabels?.containsKey(head) == true -> JsonScalars.str(gatewayLabels, head)
             labels?.containsKey(head) == true -> JsonScalars.str(labels, head)
             else -> JsonScalars.str(row, "selector_key") ?: JsonScalars.str(row, ACCOUNT_LABEL_FIELD)
         }
-        return raw?.takeIf(AccountLabelPolicy::isSelector)
     }
 
     private fun unkeyedRefusal(head: String, row: JsonObject): Boolean {

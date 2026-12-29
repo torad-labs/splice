@@ -6,12 +6,10 @@ package splice.head.compact
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicTurnBody
@@ -20,6 +18,7 @@ import splice.core.turn.WatchdogBudget
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.AnthropicBodyParse
+import splice.head.SignedInAuth
 import splice.head.headDeps
 import splice.head.turn.ProviderTurnBuild
 import splice.upstream.BuiltTurn
@@ -29,12 +28,6 @@ import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
-
-private class RoutingTestAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("token", "account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-}
 
 class ReplayHashRoutingTest {
 
@@ -82,12 +75,14 @@ class ReplayHashRoutingTest {
         assertEquals(first.requestBody.getValue("id_slot"), rebuilt.requestBody.getValue("id_slot"))
     }
 
-    private fun hashesOfTwoTries(tmp: Path, provider: Provider): List<String?> {
+    private fun hashesOfTwoTries(tmp: Path, provider: Provider): List<String> {
         val build = ProviderTurnBuild(provider, headDeps(tmp), CompactionReplay())
         val parsed = AnthropicBodyParse().parse(REQUEST).getOrThrow()
         return List(2) {
             val turn = build.Turn(parsed, compact = true, sessionId = "session-v4166", TurnPerf(), client = null)
-            turn.initial(build.admit(parsed).build).meta.compaction.requestHash
+            val hash = turn.initial(build.admit(parsed).build).meta.compaction.requestHash
+            assertFalse(hash.isNullOrBlank(), "a compaction always has a key to be retried under")
+            checkNotNull(hash)
         }
     }
 
@@ -100,7 +95,7 @@ class ReplayHashRoutingTest {
                 defaultContextWindow = 200_000,
             ),
             pinnedModel = MODEL,
-            auth = RoutingTestAuth(),
+            auth = SignedInAuth(),
             locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
             watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
         ),

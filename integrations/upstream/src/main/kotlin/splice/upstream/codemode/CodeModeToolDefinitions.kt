@@ -13,7 +13,7 @@ public object CodeModeToolDefinitions {
     public val emptyInputSchema: JsonObject = buildJsonObject { put("type", "object") }
 
     public fun collect(specs: List<JsonElement>): List<CodeModeManual.NestedTool> = prompt(
-        specs.flatMap { collect(it as? JsonObject) },
+        specs.filterIsInstance<JsonObject>().flatMap { collect(it) },
     )
 
     /** Raw exec-prompt collection normalizes membership before the description renderer receives it. */
@@ -22,10 +22,10 @@ public object CodeModeToolDefinitions {
         .sortedWith(compareBy(CodeModeText.order) { it.codeModeName })
         .distinctBy { it.codeModeName }
 
-    private fun collect(spec: JsonObject?): List<CodeModeManual.NestedTool> = when (JsonScalars.str(spec, "type")) {
-        "function", "custom" -> listOfNotNull(spec?.let { definition(it, CodeModeManual.Metadata()) })
-        "namespace" -> namespace(checkNotNull(spec))
-        "tool_search" -> listOf(CodeModeToolSearch.definition(spec?.get("parameters")?.let(::parameters)))
+    private fun collect(spec: JsonObject): List<CodeModeManual.NestedTool> = when (JsonScalars.str(spec, "type")) {
+        "function", "custom" -> listOfNotNull(definition(spec, CodeModeManual.Metadata()))
+        "namespace" -> namespace(spec)
+        "tool_search" -> listOf(CodeModeToolSearch.definition(spec["parameters"]?.let(::parameters)))
         else -> emptyList()
     }
 

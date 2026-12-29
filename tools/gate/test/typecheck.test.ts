@@ -4,12 +4,12 @@
 // really there), then grades it with the real native compiler this repository pins. An arm that
 // grades a mutation it did not make is the failure this wall family exists to catch.
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type TypecheckConfig, WallError, loadConfig, trackedSources, wall } from "../src/lib/typecheck.ts";
 import { layout } from "../src/lib/repo.ts";
+import { git } from "./git.ts";
 
 const COMPILER = loadConfig(layout().repoRoot).compiler;
 const TSCONFIG = JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [], lib: ["ESNext"] }, include: ["src/**/*.ts"] });
@@ -23,14 +23,14 @@ function write(root: string, path: string, text: string) {
 
 function fixture(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "typecheck-"));
-  spawnSync("git", ["-C", root, "init", "-q"]);
+  git(root, "init", "-q");
   // The wall runs the compiler by its command (bunx --no-install tsc), which resolves from the tree's node_modules: the
   // fixture borrows this repository's, so it grades with the compiler the repository pins, and git ignores the link.
   symlinkSync(join(layout().repoRoot, "node_modules"), join(root, "node_modules"));
   write(root, ".gitignore", "node_modules\n");
   write(root, "tsconfig.json", TSCONFIG);
   for (const [p, t] of Object.entries(files)) write(root, p, t);
-  spawnSync("git", ["-C", root, "add", "-A"]);
+  git(root, "add", "-A");
   return root;
 }
 
@@ -109,6 +109,30 @@ describe("typecheck wall", () => {
       const problems = wall(root, config({ compiler: "elsewhere-tsc" })).problems.join("\n");
       expect(problems).not.toContain("src/a.ts");
       expect(problems).toContain("uncovered other/b.ts");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an error that machine reports under its own copy of the tree is this tree's error, counted once", () => {
+    const root = fixture({ "src/a.ts": CLEAN });
+    try {
+      rmSync(join(root, "node_modules"));
+      const elsewhere = "node_modules/.bin/elsewhere-tsc";
+      // Two programs load the file, each compiled in a copy of its own; an installed library's error is nobody's here.
+      write(root, elsewhere, `#!/bin/sh
+for last; do :; done
+copy="/Users/someone/remote-builds/$last"
+echo "$copy/src/a.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'."
+echo "$copy/node_modules/x/src/a.ts(1,1): error TS1005: ';' expected."
+echo "$copy/src/a.ts"
+exit 2
+`);
+      chmodSync(join(root, elsewhere), 0o755);
+      const { problems } = wall(root, config({ compiler: "elsewhere-tsc", programs: ["one", "two"] }));
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain("new type errors in src/a.ts: 1 (baseline 0)");
+      expect(problems[0]).toContain("TS2322");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

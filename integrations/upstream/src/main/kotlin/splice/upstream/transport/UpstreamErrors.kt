@@ -4,7 +4,7 @@
 //
 // Four of these were exceptions: thrown by the retry loop, the SSE reader and the translators, and caught at the
 // turn's boundary. They are returned now. [UpstreamEnding] is what [UpstreamPost.Ended] and
-// [splice.upstream.StreamRead.Ended] carry, and [splice.upstream.RoundResult.Ended] carries it up the round ports to
+// [splice.upstream.StreamRead.Oversized] carry, and [splice.upstream.RoundResult.Ended] carries it up the round ports to
 // the turn, where one end handler per variant writes the terminal. A caller that forgets one fails to compile.
 // Same package, so every `import splice.upstream.transport.UpstreamFailed` resolves unchanged.
 package splice.upstream.transport

@@ -33,8 +33,12 @@ files:
   - "**/src/main/**/*.kts"
 rule:
   pattern: TurnOutcome.Failure($$$ARGS)
+  # the constructor's OWN arguments: a `cause =` inside a nested call names some other call's argument
   not:
     has:
-      stopBy: end
-      kind: value_argument
-      regex: ^cause\s*=
+      kind: call_suffix
+      has:
+        kind: value_arguments
+        has:
+          kind: value_argument
+          regex: ^cause\s*=

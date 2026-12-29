@@ -1,7 +1,6 @@
 // NEW: shared tool-argument JSON validator/parser for dialects (replaces duplicate parsers in Chat and Responses).
 package splice.upstream.sse
 
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import splice.core.util.HandledFailures
@@ -22,9 +21,6 @@ public object ToolInputJson {
         if (text.isBlank()) return ToolInputParse.Invalid(EMPTY_REASON)
         return try {
             ToolInputParse.Valid(Json.parseToJsonElement(text))
-        } catch (failure: SerializationException) {
-            HandledFailures.record(operation, failure)
-            ToolInputParse.Invalid(MALFORMED_REASON)
         } catch (failure: IllegalArgumentException) {
             HandledFailures.record(operation, failure)
             ToolInputParse.Invalid(MALFORMED_REASON)

@@ -1,6 +1,4 @@
-// NEW: the WS wire frame and the atomic frame+epoch pair. Split from
-// ResponsesWsSession.kt so the chaining state is not billed for the DTOs
-// (concentration, 2026-08-19).
+// NEW: the WS wire frame and the atomic frame+epoch pair.
 package splice.dialect.responses.websocket
 
 import kotlinx.serialization.json.JsonObject

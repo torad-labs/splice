@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test
 
 class ReadableIdsTest {
 
-    private fun catalog(prefix: String, readable: ReadableIds, vararg ids: String) = ModelCatalog(
+    private fun catalog(prefix: String, readable: ReadableIds?, vararg ids: String) = ModelCatalog(
         discoveryPrefix = prefix,
         models = ids.map { ModelEntry(id = it, contextWindow = 500_000) },
         defaultContextWindow = 500_000,
@@ -48,11 +48,7 @@ class ReadableIdsTest {
         assertEquals("GLM-5.3-Flash-Uncensored-IQ3_XXS", glm.unwrap("claude-zai--5.3-Flash-Uncensored-IQ3_XXS"))
     }
 
-    private fun plain(prefix: String, vararg ids: String) = ModelCatalog(
-        discoveryPrefix = prefix,
-        models = ids.map { ModelEntry(id = it, contextWindow = 500_000) },
-        defaultContextWindow = 500_000,
-    )
+    private fun plain(prefix: String, vararg ids: String) = catalog(prefix, null, *ids)
 
     @Test
     fun `with nothing set a head whose selectors name another lab has readable names both ways`() {
@@ -87,6 +83,21 @@ class ReadableIdsTest {
         assertEquals("claude-moon--k3", kimi.names.nameOf("k3"))
         assertEquals("claude-moon--moon-k3", kimi.names.nameOf("kimi-k3"))
         assertEquals("kimi-k3", kimi.unwrap("claude-moon--moon-k3"))
+
+        // Only the prefix's own lab is left out: another lab's model says whose it is.
+        val both = plain("claude-grok--", "grok-4", "gpt-4")
+        assertEquals("claude-xai--4", both.names.nameOf("grok-4"))
+        assertEquals("claude-xai--oai-4", both.names.nameOf("gpt-4"))
+        assertEquals("grok-4", both.unwrap("claude-xai--4"))
+        assertEquals("gpt-4", both.unwrap("claude-xai--oai-4"))
+        val saved = both.names.overridesFor(setOf("grok-4", "gpt-4"))
+        assertEquals(mapOf("gpt-4" to "claude-xai--oai-4"), saved, "a publication says the name it cannot imply")
+
+        // A publication from before that rule named the model without its lab, and it keeps that name.
+        val resumed = plain("claude-grok--", "grok-4", "gpt-4").apply { resumeSelectors(listOf("gpt-4"), emptyMap()) }
+        assertEquals("claude-xai--4", resumed.names.nameOf("gpt-4"))
+        assertEquals("gpt-4", resumed.unwrap("claude-xai--4"))
+        assertEquals("claude-xai--xai-4", resumed.names.nameOf("grok-4"))
     }
 
     @Test
@@ -100,5 +111,7 @@ class ReadableIdsTest {
         }
         assertTrue(ClientModelNames.kept("claude-openrouter--anthropic/claude-haiku-4.5"))
         assertFalse(ClientModelNames.kept("claude-grok--grok-4.7"))
+        // Lowercasing İ makes it two characters, so a place found in the lowercased text is not one in this.
+        assertEquals("İoai-é", ClientModelNames.prefixOf("İgpt-é"))
     }
 }

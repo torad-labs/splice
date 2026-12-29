@@ -3,6 +3,8 @@ package splice.app.server
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -16,42 +18,35 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.Daemon
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServerProbe
 import splice.core.topology.UpstreamConfig
-import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.dialect.chat.ChatReadinessProbe
-import splice.head.awaitListening
-import splice.server.command.ServerCommand
 import splice.server.pool.PoolReadiness
 import splice.server.pool.UpstreamPools
 import splice.storage.config.FileHeldKey
 import splice.storage.config.MgmtKey
-import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
-import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -69,9 +64,10 @@ class ServerDynamicUpstreamsTest {
         runBlocking {
             val oldStarted = CountDownLatch(1)
             val releaseOld = CountDownLatch(1)
+            val oldGaveUp = AtomicBoolean(false)
             val oldBox = ChatBoxServer("old-box", onChat = {
                 oldStarted.countDown()
-                releaseOld.await(10, TimeUnit.SECONDS)
+                if (!releaseOld.await(10, TimeUnit.SECONDS)) oldGaveUp.set(true)
             })
             val restoredList = RestoredModelList()
             val newBox = ChatBoxServer("new-box", onModels = restoredList::respond)
@@ -109,6 +105,8 @@ class ServerDynamicUpstreamsTest {
                     assertTrue("new-box" in openAi.body(), openAi.body())
 
                     // Release old-box: the in-flight turn finishes cleanly on the old address!
+                    assertFalse(oldGaveUp.get(), "old-box held turn one until here")
+                    assertFalse(inflight.isDone, "turn one is still in flight after the swap")
                     releaseOld.countDown()
                     val first = inflight.get(10, TimeUnit.SECONDS)
                     assertEquals(200, first.statusCode(), first.body())
@@ -159,7 +157,10 @@ class ServerDynamicUpstreamsTest {
                     assertTrue(pending.probe.checked)
                     assertNull(pending.models)
 
+                    val watches = backgroundScope.coroutineContext.job.children.toList()
                     pools.update("box", emptyList())
+                    val retired = watches.filter { it.isCancelled }
+                    assertTrue(retired.isNotEmpty(), "removing the member ends its checks")
                     assertTrue(checkNotNull(pools.modelSnapshot("box")).members.isEmpty())
                     pools.update("box", listOf(member))
                     val current = awaitModel(pools, "current")
@@ -167,6 +168,8 @@ class ServerDynamicUpstreamsTest {
 
                     release.countDown()
                     assertTrue(exited.await(10, TimeUnit.SECONDS))
+                    // The held list has left the box; once the watch that asked for it ends, nothing can publish it.
+                    withTimeout(10_000) { retired.joinAll() }
                     assertEquals(current, pools.modelSnapshot("box"))
                 }
             } finally {
@@ -202,7 +205,9 @@ class ServerDynamicUpstreamsTest {
     ) {
         val prior = server.readinessMembers(admin).getValue("gpu-1")
         // Malformed file preserves last-known-good server and keeps serving.
+        val refusedBefore = server.refusedReads()
         server.writeUpstreams("{not valid json")
+        server.awaitRefusedRead(refusedBefore)
         val duringBad = server.turn("/claude-dyn/v1/messages", sessionId = "sess-1", prompt = "turn three")
         assertEquals(200, duringBad.statusCode(), duringBad.body())
         assertTrue("new-box" in duringBad.body(), duringBad.body())
@@ -311,7 +316,7 @@ internal class ChatBoxServer(
 }
 
 internal class DynamicUpstreamsServer(
-    private val dir: Path,
+    dir: Path,
     private val headless: Boolean = false,
     private val maxAtMember: Int = 0,
     private val disableDiscovery: Boolean = false,
@@ -320,11 +325,9 @@ internal class DynamicUpstreamsServer(
     private val control = TestPorts.reserve()
     private val listen = TestPorts.reserve()
     private val upstreamsFile = dir.resolve("upstreams.json")
-    private val stateDir = dir.resolve("state")
-    private val paths = StatePaths(baseOverride = stateDir)
     private val http = HttpClient.newHttpClient()
-    private val config = dir.resolve("splice.toml")
-    private val daemon: Daemon
+    private val daemon: ServerModeDaemon
+    private val logged = CopyOnWriteArrayList<String>()
     private lateinit var key: String
 
     init {
@@ -357,8 +360,7 @@ internal class DynamicUpstreamsServer(
             id = "team-model"
             context_window = 131072
         """.trimIndent() + alternateConfig(providerKey) + if (headless) "" else "\n" + headConfig()
-        Files.writeString(config, toml)
-        daemon = Daemon(TopologyLoader.parse(toml), statePaths = paths, log = {}, topologyPath = config)
+        daemon = ServerModeDaemon(dir, toml, control, listen, log = LogSink { logged += it })
     }
 
     private fun alternateConfig(key: Path): String {
@@ -386,14 +388,13 @@ internal class DynamicUpstreamsServer(
 
     suspend fun start() {
         daemon.start()
-        awaitListening(control, listen)
         key = mint("ola@example.com")
     }
 
-    fun mint(person: String): String = serverCommand(listOf("key", "create", "--person", person))
+    fun mint(person: String): String = daemon.command("key", "create", "--person", person)
 
     fun keyAllowedOn(person: String, command: String): String = mint(person).also {
-        serverCommand(listOf("person", "set", person, "--commands", command))
+        daemon.command("person", "set", person, "--commands", command)
     }
 
     fun teamDoorTurn(model: String, teamKey: String): HttpResponse<String> {
@@ -401,24 +402,10 @@ internal class DynamicUpstreamsServer(
         return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
 
-    private fun serverCommand(args: List<String>): String {
-        val env = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$stateDir", "HOME" to "$dir")
-        val printed = StringBuilder()
-        val command = ServerCommand(
-            TerminalOutput { printed.appendLine(it) },
-            TerminalOutput { },
-            EnvReader { env[it] },
-        )
-        assertEquals(0, command.run(args), printed.toString())
-        return printed.lines().first()
-    }
-
     fun doorTurn(model: String): HttpResponse<String> {
-        val key = FileHeldKey(paths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get()
+        val key = FileHeldKey(daemon.paths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get()
         val body = """{"model":"claude-box--$model","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}"""
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$control/door/v1/messages"))
-            .timeout(Duration.ofSeconds(10))
-            .header("Authorization", "Bearer $key")
+        val request = ServerModeHttp.request(control, "/door/v1/messages", key)
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
@@ -426,9 +413,7 @@ internal class DynamicUpstreamsServer(
     }
 
     fun readiness(admin: String): HttpResponse<String> {
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen/server/readiness"))
-            .timeout(Duration.ofSeconds(10))
-            .header("Authorization", "Bearer $admin")
+        val request = ServerModeHttp.request(listen, "/server/readiness", admin)
             .build()
         return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
@@ -458,6 +443,14 @@ internal class DynamicUpstreamsServer(
         Files.writeString(upstreamsFile, json)
     }
 
+    /** How many times the daemon said it could not use what the upstreams file held. */
+    fun refusedReads(): Int = logged.count { "[box] upstream source failed" in it }
+
+    /** Waits for the daemon to read the file and refuse it, past the [before] refusals it had already said. */
+    suspend fun awaitRefusedRead(before: Int) = withTimeout(10_000) {
+        while (refusedReads() <= before) delay(API_CHECK_INTERVAL_MS)
+    }
+
     private suspend fun <T : Any> awaitObservation(read: () -> T?): T = withTimeout(10_000) {
         var observed = read()
         while (observed == null) {
@@ -475,9 +468,7 @@ internal class DynamicUpstreamsServer(
 
     fun openAiModels(id: String? = null): HttpResponse<String> {
         val suffix = id?.let { "/$it" }.orEmpty()
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen/v1/models$suffix"))
-            .timeout(Duration.ofSeconds(10))
-            .header("Authorization", "Bearer $key")
+        val request = ServerModeHttp.request(listen, "/v1/models$suffix", key)
             .build()
         return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
@@ -513,9 +504,7 @@ internal class DynamicUpstreamsServer(
         teamKey: String = key,
     ): HttpRequest {
         val body = """{"model":"$model","max_tokens":32,"messages":[{"role":"user","content":"$prompt"}]}"""
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen$path"))
-            .timeout(Duration.ofSeconds(10))
-            .header("Authorization", "Bearer $teamKey")
+        return ServerModeHttp.request(listen, path, teamKey)
             .header("Content-Type", "application/json")
             .apply { sessionId?.let { header("X-Claude-Code-Session-Id", it) } }
             .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -523,9 +512,7 @@ internal class DynamicUpstreamsServer(
     }
 
     private fun upstreams(): JsonObject {
-        val ask = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$control/api/server/upstreams"))
-            .timeout(Duration.ofSeconds(10))
-            .header("Authorization", "Bearer ${MgmtKey(paths).get()}")
+        val ask = ServerModeHttp.request(control, "/api/server/upstreams", MgmtKey(daemon.paths).get())
             .GET()
             .build()
         val reply = http.send(ask, HttpResponse.BodyHandlers.ofString())

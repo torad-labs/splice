@@ -222,7 +222,7 @@ public class DayBodyBudget(
     }
 
     private fun fits(dir: Path, stored: Long, growth: Long): Boolean =
-        growth <= maxBytes && stored <= maxBytes - growth && !floor.below(dir, growth)
+        stored <= maxBytes - growth && !floor.below(dir, growth)
 
     private fun evict(body: BodyDay) {
         // Both forces precede unlink: a crash cannot erase the omission's reason while keeping its deletion.
@@ -267,11 +267,10 @@ public class DayBodyBudget(
     private data class BodyDay(val day: Path, val date: LocalDate, val pack: Path, val bytes: Long)
 
     /** What a listing found in [dir], whose names last changed at [changed]: the [packs] and [index] bytes of the days
-     *  before [open], and the [growing] files of the days from it on, which each hold measures for itself. */
+     *  that are over, and the [growing] files of the others, which each hold measures for itself. */
     private data class DayListing(
         val dir: Path,
         val changed: FileTime,
-        val open: LocalDate,
         val packs: List<BodyDay>,
         val index: Map<LocalDate, Long>,
         val growing: List<Path>,
@@ -286,9 +285,9 @@ public class DayBodyBudget(
         private var listed = false
 
         /** Whether [other] is the directory this listing reads, by the same text or as the same directory on disk. Not
-         *  by the text its lock reads (DayMutationLock): through a symlink and back up, that text names another one.
-         *  The lock also takes a [dir] that no directory answers to, through a name that is not there, a regular file
-         *  or a link to nothing and back up. The comparison then fails, and nothing is that directory on disk. */
+         *  by the text alone: through a symlink and back up, that text names another one. The lock also takes a [dir]
+         *  that no directory answers to, through a name that is not there, a regular file or a link to nothing and
+         *  back up. The comparison then fails, and nothing is that directory on disk. */
         fun lists(other: Path): Boolean = other == dir || sameDirectory(other)
 
         private fun sameDirectory(other: Path): Boolean = try {
@@ -331,10 +330,16 @@ public class DayBodyBudget(
             grew(date)
         }
 
-        /** A day the kept listing counts as over is written to after all, so the next hold lists again. */
+        /** A day that kept listings count as over is written to after all. No name in [dir] changes with it, so its
+         *  time is moved: every writer's next hold, in this process or another, lists again. */
         private fun grew(date: LocalDate) {
-            if (kept?.open?.isAfter(date) == true) kept = null
+            if (date.isBefore(open())) Files.setLastModifiedTime(dir, FileTime.fromMillis(clock()))
         }
+
+        /** The first day a writer may still add to: yesterday, as a record taken just before midnight is written
+         *  after it. */
+        private fun open(): LocalDate =
+            Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate().minusDays(1)
 
         /** A file this listing counts is about to be deleted. The kept listing goes too, whatever time the directory
          *  shows afterwards: a deleted day that still counted would be deleted again without end. */
@@ -358,16 +363,16 @@ public class DayBodyBudget(
         }
 
         /** Counts every file of the days that are over, keeps that for the holds after this one, and returns the files
-         *  of the others: today's and yesterday's, as a record taken just before midnight is written after it. */
+         *  of the others: today's and yesterday's. */
         private fun whole(changed: FileTime?): List<Path> {
-            val open = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate().minusDays(1)
+            val open = open()
             val (over, growing) = DirectoryEntries.of(dir).partition { file ->
                 val name = file.fileName.toString()
                 (bodyDay(file, name, 0L)?.date ?: dateOf(name))?.isBefore(open) ?: true
             }
             for (file in over) count(file, file.fileName.toString())
             val settled = changed != null && clock() - changed.toMillis() >= SETTLED_AFTER_MS
-            kept = if (settled) DayListing(dir, changed, open, packs.toList(), index.toMap(), growing) else null
+            kept = if (settled) DayListing(dir, changed, packs.toList(), index.toMap(), growing) else null
             return growing
         }
 

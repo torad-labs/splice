@@ -19,7 +19,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -325,15 +324,11 @@ class NativeUsageTruthTest {
         val places = listOf(location(ClaudeLoginPlaceId.NATIVE, "one-subscription"))
         observed(ClaudeLoginPlaceId.NATIVE, 12.0)
         serve(native(places)) { read ->
-            val accounts = read("/api/accounts", false).getValue("accounts").jsonArray.map { it.jsonObject }
+            val account = read("/api/accounts", false).getValue("accounts").jsonArray.single().jsonObject
             val before = usage(read("/api/usage", false))
             val five = before.getValue("quota").jsonObject.getValue("five_hour").jsonObject
-            accounts.forEach {
-                assertEquals(
-                    it.getValue("five_hour_used_percent").jsonPrimitive.content.toDouble(),
-                    five.getValue("used_pct").jsonPrimitive.content.toDouble(),
-                )
-            }
+            assertEquals(12.0, account.getValue("five_hour_used_percent").jsonPrimitive.content.toDouble())
+            assertEquals(12.0, five.getValue("used_pct").jsonPrimitive.content.toDouble())
             assertEquals(reset.toString(), five.getValue("resets_at").jsonPrimitive.content)
             assertEquals("7", before.getValue("output_tokens_5h").jsonPrimitive.content)
             assertEquals("3", before.getValue("entries").jsonPrimitive.content)
@@ -358,11 +353,9 @@ class NativeUsageTruthTest {
             assertEquals("none", value.getValue("warn").jsonObject.getValue("source").jsonPrimitive.content)
             assertEquals((now / 1000L - 3600).toString(), five.getValue("observed_at").jsonPrimitive.content)
             assertEquals(value, usage(read("/api/usage/probe", true)))
-            val accounts = read("/api/accounts", false).getValue("accounts").jsonArray
-            accounts.forEach {
-                assertEquals("12.0", it.jsonObject.getValue("five_hour_used_percent").jsonPrimitive.content)
-                assertEquals("false", it.jsonObject.getValue("five_hour_current").jsonPrimitive.content)
-            }
+            val account = read("/api/accounts", false).getValue("accounts").jsonArray.single().jsonObject
+            assertEquals("12.0", account.getValue("five_hour_used_percent").jsonPrimitive.content)
+            assertEquals("false", account.getValue("five_hour_current").jsonPrimitive.content)
         }
     }
 
@@ -378,7 +371,8 @@ class NativeUsageTruthTest {
             val filtered = read("/api/perf/turns?head=$HEAD&since=0&local=0&unattributed=account", false)
                 .getValue("heads").jsonArray.single().jsonObject
             assertEquals("2", filtered.getValue("count").jsonPrimitive.content)
-            assertTrue(filtered.getValue("rows").jsonArray.all { it.jsonObject["account"] == JsonNull })
+            val accounts = filtered.getValue("rows").jsonArray.map { it.jsonObject["account"] }
+            assertEquals(listOf(JsonNull, JsonNull), accounts)
         }
     }
 

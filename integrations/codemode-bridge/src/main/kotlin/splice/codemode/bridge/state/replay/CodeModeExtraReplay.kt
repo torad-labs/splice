@@ -1,5 +1,6 @@
 package splice.codemode.bridge.state.replay
 
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.codemode.bridge.CODE_MODE_FIELD_TYPE
 import splice.codemode.bridge.CodeModeIssuedStep
@@ -21,7 +22,7 @@ internal class CodeModeExtraReplay(
         digests: InputItemDigests,
     ): Set<ResponsesCodeModeReplay> {
         val boundary = codec.baselineBoundary(projected.logicalItems, record, digests) ?: return emptySet()
-        return delivered(projected, record, boundary)
+        return delivered(projected, record, Issued(projected.logicalItems, record, boundary))
     }
 
     fun unexpected(
@@ -33,8 +34,10 @@ internal class CodeModeExtraReplay(
         val evidence = CodeModeReplayEvidence(record, boundary)
         val natives = CodeModeCallbackReplay.native(projected, owned)
         val current = evidence.current(natives)
-        val witnessed = delivered(projected, record, boundary) + delivered(natives, record, boundary) +
-            delivered(current, record, boundary) + streamedContinuity(projected, record, boundary) +
+        // The three projections differ in their replay items alone.
+        val issued = Issued(projected.logicalItems, record, boundary)
+        val witnessed = delivered(projected, record, issued) + delivered(natives, record, issued) +
+            delivered(current, record, issued) + streamedContinuity(projected, record, boundary) +
             streamedContinuity(natives, record, boundary) + streamedContinuity(current, record, boundary)
         return projected.replayItems.any { replay ->
             val expected = evidence.owns(replay, witnessed) ||
@@ -43,23 +46,30 @@ internal class CodeModeExtraReplay(
         }
     }
 
+    /** Where [items] hold the script's delivered prose and the first call of each id. */
+    private inner class Issued(items: List<JsonElement>, record: CodeModeRecord, val boundary: Int) {
+        val prose: Set<Int> = echoes.indexes(items, boundary, record)
+        val calls: Map<String, Int> = buildMap {
+            items.forEachIndexed { at, item ->
+                if (codec.string(item as? JsonObject, CODE_MODE_FIELD_TYPE) == "function_call") {
+                    codec.callId(item)?.let { putIfAbsent(it, at) }
+                }
+            }
+        }
+    }
+
     /** An acknowledged client boundary can differ from the model's. */
     private fun delivered(
         projected: ResponsesCodeModeInput,
         record: CodeModeRecord,
-        boundary: Int,
+        issued: Issued,
     ): Set<ResponsesCodeModeReplay> {
-        var lower = boundary
+        var lower = issued.boundary
         val matched = linkedSetOf<ResponsesCodeModeReplay>()
-        val prose = echoes.indexes(projected.logicalItems, lower, record)
         for (step in record.issued) {
-            val callback = step.calls.firstOrNull()?.clientId?.let { id ->
-                projected.logicalItems.indexOfFirst {
-                    codec.callId(it) == id && codec.string(it as? JsonObject, CODE_MODE_FIELD_TYPE) == "function_call"
-                }
-            } ?: -1
+            val callback = step.calls.firstOrNull()?.clientId?.let(issued.calls::get) ?: -1
             if (callback < lower) continue
-            matched += deliveredCandidates(projected, record, step, lower..callback, prose)
+            matched += deliveredCandidates(projected, record, step, lower..callback, issued.prose)
             lower = callback + 1
         }
         return matched

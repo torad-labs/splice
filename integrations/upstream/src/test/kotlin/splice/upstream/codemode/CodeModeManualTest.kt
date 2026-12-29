@@ -1,7 +1,6 @@
 package splice.upstream.codemode
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -26,7 +25,7 @@ class CodeModeManualTest {
                 NestedTool(
                     "hidden-dynamic-tool",
                     "Test tool",
-                    json(
+                    Json.parseToJsonElement(
                         """{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],
                         "additionalProperties":false}""",
                     ),
@@ -53,7 +52,7 @@ class CodeModeManualTest {
     @Test
     fun `property descriptions become comments as codex renders them`() {
         val rendered = CodeModeSchemaTypes.render(
-            json(
+            Json.parseToJsonElement(
                 """{"type":"object","properties":{"weather":{"type":"array",
                 "description":"look up weather for a given list of locations",
                 "items":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"]}}},
@@ -83,7 +82,7 @@ SOURCE: /[\s\S]+/
     @Test
     fun `recursive local refs with escaped pointer segments expand once then stop`() {
         val rendered = CodeModeSchemaTypes.render(
-            json(
+            Json.parseToJsonElement(
                 """{"type":"object","properties":{"clauses":{"type":"array",
                 "items":{"${'$'}ref":"#/${'$'}defs/Boolean~1Clause~0v1"}}},
                 "${'$'}defs":{"Boolean/Clause~v1":{"type":"object","properties":{"query":{"${'$'}ref":"#/${'$'}defs/Query"}}},
@@ -105,6 +104,17 @@ SOURCE: /[\s\S]+/
             "string",
             render("""{"${'$'}ref":"#/${'$'}defs/Foo%20Bar","${'$'}defs":{"Foo Bar":{"type":"string"}}}"""),
         )
+        // An array member is named by RFC 6901's ASCII digits alone; Rust's usize refuses a sign and other digits too.
+        listOf("0" to "string", "-0" to "unknown", "\u0660" to "unknown").forEach { (index, type) ->
+            assertEquals(
+                "{ x?: $type; }",
+                render(
+                    """{"type":"object","properties":{"x":{"${'$'}ref":"#/${'$'}defs/list/$index"}},
+                    "${'$'}defs":{"list":[{"type":"string"}]}}""",
+                ),
+                index,
+            )
+        }
         assertEquals(
             "(string | number) & { value?: string; }",
             render(
@@ -173,7 +183,11 @@ SOURCE: /[\s\S]+/
 
     @Test
     fun `augmented is the manual's sample under the tool's code-mode name, as augment_tool_definition writes it`() {
-        val tool = NestedTool("mcp__ast-grep__find_code", "Find code.", json("""{"type":"object"}"""))
+        val tool = NestedTool(
+            "mcp__ast-grep__find_code",
+            "Find code.",
+            Json.parseToJsonElement("""{"type":"object"}"""),
+        )
         assertEquals(
             "Find code.\n\nexec tool declaration:\n```ts\n" +
                 "declare const tools: { mcp__ast_grep__find_code(args: { [key: string]: unknown; }): " +
@@ -190,9 +204,7 @@ SOURCE: /[\s\S]+/
         assertEquals("{ x?: string; }", render(schema))
     }
 
-    private fun render(schema: String): String = CodeModeSchemaTypes.render(json(schema))
-
-    private fun json(value: String): JsonElement = Json.parseToJsonElement(value)
+    private fun render(schema: String): String = CodeModeSchemaTypes.render(Json.parseToJsonElement(schema))
 
     private companion object {
         const val MAX_EXPANSIONS = 32

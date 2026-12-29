@@ -12,7 +12,9 @@ package splice.diagnostics.doctor
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -20,12 +22,16 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.upstream.transport.LocalHttp
+import splice.upstream.transport.LocalHttpReply
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
 
 private const val OLDEST_DAYS = 9L
 private const val OUTSIDE_BYTES = 5_000
@@ -34,9 +40,27 @@ class DoctorBodyTest {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** What the console is served: the report over what the daemon answered itself, on an install under
+     *  [tmp] running [toml], whose local runtimes answer through [local]. */
+    private fun consoleReport(tmp: Path, toml: String, local: LocalHttp): JsonObject {
+        val shell = Files.writeString(tmp.resolve("shell"), "#!/bin/sh\nexec /bin/sh -c \"$2\"\n")
+        assertTrue(shell.toFile().setExecutable(true))
+        val env = DoctorInstall(tmp, toml).env(mapOf("HOME" to tmp.toString(), "SHELL" to shell.toString()))
+        val answers = DaemonAnswers(
+            health = """{"version":"seeded-build","heads":0,"readyHeads":0,"failedHeads":0}""",
+            heads = """{"heads":[]}""",
+            auth = "{}",
+            trace = emptyMap(),
+            unmappedTiers = emptyMap(),
+        )
+        val doctor = DoctorTestPorts.doctor(local = DoctorTestPorts.local(local))
+        val body = UserHome.within(tmp) { doctor.reportJson(EnvReader { env[it] }, answers) }
+        return json.parseToJsonElement(body).jsonObject
+    }
+
     @Test
-    fun `the console body serves the CLI own report, not a stub`() {
-        val report = json.parseToJsonElement(DoctorTestPorts.doctor().reportJson(EnvReader(System::getenv))).jsonObject
+    fun `the console body serves the CLI own report, not a stub`(@TempDir tmp: Path) {
+        val report = consoleReport(tmp, "[daemon]\n", LocalHttp { _, _, _ -> null })
 
         // The sections DoctorJsonReport.build always writes. A caller that got `{}`, a partial object, or
         // any second assembly would miss at least one of these by name.
@@ -45,9 +69,10 @@ class DoctorBodyTest {
             report.keys.containsAll(expected),
             "the body must serve the doctor report's own sections; missing ${expected - report.keys}: ${report.keys}",
         )
-        // The report identifies ITSELF, so the console can tell a report from a fresh daemon off the
-        // same route later — and so this test cannot pass on an error payload that happens to be JSON.
-        assertTrue(report["schema_version"]!!.toString().isNotEmpty(), "a report carries its schema version")
+        assertEquals(1, report.getValue("schema_version").jsonPrimitive.int)
+        val daemon = report.getValue("checks").jsonArray.map { it.jsonObject }
+            .single { it.getValue("id").jsonPrimitive.content == "daemon/daemon" }
+        assertTrue("running seeded-build" in daemon.getValue("detail").jsonPrimitive.content, "$daemon")
     }
 
     /** V4-127 review: DoctorReportShape.stateDirUsage existed and nothing called it, so the report the
@@ -100,11 +125,29 @@ class DoctorBodyTest {
     }
 
     @Test
-    fun `the body asks for no live probes and no logs`() {
+    fun `the body asks for no live probes and no logs`(@TempDir tmp: Path) {
         // The console's two choices, pinned as FACTS rather than as comments: --live SENDS a request to
         // every local runtime and --with-logs puts log lines on the wire, and a console poll must never
         // do either behind the operator's back. `logs` is present only under --with-logs.
-        val report = json.parseToJsonElement(DoctorTestPorts.doctor().reportJson(EnvReader(System::getenv))).jsonObject
+        val toml = """
+            [providers.ollama]
+            dialect = "openai-chat"
+            base_url = "http://localhost:11434/v1"
+            auth = { kind = "api-key", env = "NONE" }
+            models = [{ id = "qwen3:4b", context_window = 8192 }]
+        """.trimIndent()
+        val asked = CopyOnWriteArrayList<String>()
+        val runtime = LocalHttp { _, url, _ ->
+            asked += url
+            when {
+                url.endsWith("/api/version") -> LocalHttpReply(200, """{"version":"0.30.5"}""")
+                url.endsWith("/v1/models") -> LocalHttpReply(200, """{"data":[{"id":"qwen3:4b"}]}""")
+                else -> null
+            }
+        }
+        val report = consoleReport(tmp, toml, runtime)
+        assertTrue(asked.any { it.endsWith("/v1/models") }, "the runtime was never read: $asked")
+        assertTrue(asked.none { it.endsWith("/chat/completions") }, "a console poll sent a live request: $asked")
         assertTrue("logs" !in report, "a console poll must not ship log lines: ${report.keys}")
     }
 }

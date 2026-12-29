@@ -17,20 +17,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.model.ModelRates
 import splice.core.perf.PerfTurnIds
 import splice.core.util.WallClock
-import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
-import splice.usage.UsageHeadSinks
-import splice.usage.UsageHeadStatusline
-import splice.usage.UsageHeadWarn
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.UsageView
 
 private const val TRACED = "3f2a9c01d4e5"
+private const val OWNED = "7b1e55aa0c93"
 
 class PerfRowTurnWireTest {
     private val rows = listOf(
@@ -50,30 +42,18 @@ class PerfRowTurnWireTest {
             cause = "CONTENT_FILTERED",
         ),
         PerfRow(ts = 2_000, outcome = "ok", fields = mapOf("total" to 7L), facts = PerfTurnFacts(model = "m")),
-    )
-
-    private val head = UsageHead(
-        key = "kimi",
-        label = "claude-kimi",
-        usage = HeadUsageSource { UsageView(0, 0, null) },
-        warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-        sinks = UsageHeadSinks(perfRows = PerfRowsSource { PerfRowsWindow(rows) }),
-        statusline = UsageHeadStatusline(
-            // why: 1,000 input and 100 output cost (1,000 + 400) / 1,000,000 USD.
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-kimi--",
-                models = listOf(
-                    ModelEntry(
-                        "m",
-                        "M",
-                        contextWindow = 256_000,
-                        rates = ModelRates(input = 1.0, cacheRead = 0.1, output = 4.0),
-                    ),
-                ),
-                defaultContextWindow = 256_000,
-            ),
+        // Sent and owned, but no capture was kept: the request has an id and no trace turn to open.
+        PerfRow(
+            ts = 2_500,
+            outcome = "ok",
+            fields = mapOf("total" to 9L),
+            facts = PerfTurnFacts(model = "m"),
+            turns = PerfTurnIds(trace = null, request = OWNED),
         ),
     )
+
+    // why: on the shared card 1,000 input and 100 output cost (1,000 + 400) / 1,000,000 USD.
+    private val head = PerfFixtures.kimiHead(rows)
 
     private val heads = UsageHeadLookup { name -> if (name == "kimi") listOf(head) else emptyList() }
 
@@ -95,6 +75,8 @@ class PerfRowTurnWireTest {
         assertEquals(JsonPrimitive(TRACED), served[0]["turn_id"], "captured ownership names the same local request")
         assertEquals(JsonNull, served[1]["turn"], "no trace, a null")
         assertEquals(JsonNull, served[1]["turn_id"], "legacy absence remains unknown")
+        assertEquals(JsonNull, served[2]["turn"], "an untraced request has no trace turn")
+        assertEquals(JsonPrimitive(OWNED), served[2]["turn_id"], "and still names the request it owns")
         assertEquals(JsonPrimitive("sess-v4345"), served[0]["session_id"])
         assertEquals(JsonNull, served[1]["session_id"])
         assertEquals(JsonPrimitive(0.0014), served[0]["cost_usd"], "the daemon prices this turn's counters")

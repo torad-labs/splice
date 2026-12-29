@@ -117,9 +117,9 @@ object PendingDeliveryPrototype {
                     trace.event("both_owned_boundaries_observed", buildJsonObject {
                         put("session", session); put("conversation", conversation); put("nativeSession", pending.sessionKey)
                         put("cellId", pending.cellId); put("callId", pending.callId)
-                        put("noticeAlreadyDelivered", sink.text.any { notice in it })
+                        put("noticeAlreadyDelivered", notice in sink.delivered)
                     })
-                    check(sink.text.none { notice in it })
+                    check(notice !in sink.delivered)
                     request.cancelAndJoin()
                     check(request.isCancelled)
                     trace.event("ordinary_request_cancelled", buildJsonObject { put("pendingDeliveryJobActive", barrier.deliveryJob?.isActive == true) })
@@ -144,7 +144,7 @@ object PendingDeliveryPrototype {
                     trace.event("late_permit_released", buildJsonObject { put("forwarded", barrier.forwarded.get()); put("cancelled", barrier.deliveryJob?.isCancelled == true) })
                     check(barrier.forwarded.get() == 0)
                     check(sequence.get() == 4)
-                    check(sink.text.none { notice in it || forbidden in it })
+                    check(notice !in sink.delivered && forbidden !in sink.delivered)
                     val finalInput = posted.last()
                     val output = finalInput.filterIsInstance<JsonObject>().single {
                         JsonScalars.str(it, "call_id") == ids[2] && JsonScalars.str(it, "type") == "custom_tool_call_output"
@@ -239,6 +239,9 @@ private class PendingRuntime(private val actual: NativeCodeModeLifecycle, privat
 
 private class CapturedSink(private val trace: Trace) : WireSink {
     val text = CopyOnWriteArrayList<String>()
+
+    /** What the client reads: a text can arrive split over several deltas. */
+    val delivered: String get() = text.joinToString("")
     override suspend fun openText() = WireBlockIndex(0)
     override suspend fun openThinking() = WireBlockIndex(0)
     override suspend fun openTool(id: String, name: String): WireBlockIndex = error("No client tools declared")
@@ -265,12 +268,14 @@ private class CapturedProcess(private val child: Process, directory: Path, priva
     private val incoming = Files.newOutputStream(directory.resolve("native-host-to-client.raw"))
     private val outgoing = Files.newOutputStream(directory.resolve("native-client-to-host.raw"))
     private val input = object : FilterInputStream(child.inputStream) {
-        override fun read(): Int = `in`.read().also { if (it >= 0) incoming.write(it) }
-        override fun read(bytes: ByteArray, offset: Int, length: Int): Int = `in`.read(bytes, offset, length).also { if (it > 0) { incoming.write(bytes, offset, it); incoming.flush() } }
+        // The process can be gone while its last bytes are still unread, so the end of the stream closes the capture.
+        override fun read(): Int = `in`.read().also { if (it >= 0) incoming.write(it) else incoming.close() }
+        override fun read(bytes: ByteArray, offset: Int, length: Int): Int = `in`.read(bytes, offset, length).also { if (it > 0) { incoming.write(bytes, offset, it); incoming.flush() } else if (it < 0) incoming.close() }
     }
     private val output = object : FilterOutputStream(child.outputStream) {
         override fun write(value: Int) { out.write(value); outgoing.write(value); outgoing.flush() }
         override fun write(bytes: ByteArray, offset: Int, length: Int) { out.write(bytes, offset, length); outgoing.write(bytes, offset, length); outgoing.flush() }
+        override fun close() { super.close(); outgoing.close() }
     }
     override fun getInputStream(): InputStream = input
     override fun getOutputStream(): OutputStream = output
@@ -284,7 +289,6 @@ private class CapturedProcess(private val child: Process, directory: Path, priva
     override fun pid(): Long = child.pid()
     override fun toHandle(): ProcessHandle = child.toHandle()
     override fun onExit(): CompletableFuture<Process> = child.onExit().thenApply {
-        incoming.close(); outgoing.close()
         trace.event("native_process_exit", buildJsonObject { put("pid", child.pid()); put("exitCode", child.exitValue()) })
         this
     }

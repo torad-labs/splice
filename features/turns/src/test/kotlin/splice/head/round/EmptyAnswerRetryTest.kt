@@ -10,7 +10,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
-import splice.core.index.WireBlockIndex
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.reasoning.ReasoningReplay
@@ -20,7 +19,6 @@ import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
 import splice.dialect.responses.responsesTestTranslator
 import splice.upstream.RoundResult
-import splice.upstream.sse.WireSink
 import splice.upstream.transport.StreamTornBeforeClient
 import java.io.IOException
 
@@ -73,7 +71,10 @@ class EmptyAnswerRetryTest {
         val ended = run.finished.single() as TurnOutcome.Success
         assertEquals(empty.text, ended.text)
         assertEquals(2, run.bodies.size)
-        assertEquals(200_000L, ended.usage.absorbed.inputTokens, "both empty requests are billed")
+        val billed = ended.usage
+        assertEquals(1, billed.absorbed.rounds, "the first empty request is metered as a request of its own")
+        assertEquals(200_000L, billed.absorbed.inputTokens, "the first empty request is billed")
+        assertEquals(200_000L, billed.inputTokens, "the empty request the turn ended on is billed too")
         assertEquals(1L, perf.count(PerfKeys.EMPTY_RETRIES))
     }
 
@@ -143,19 +144,6 @@ class EmptyAnswerRetryTest {
 
     private fun success(text: RoundText, shape: ResponseShape = ResponseShape(), usage: Usage = Usage(10, 0, 0)) =
         TurnOutcome.Success(hasToolUse = false, incomplete = false, usage = usage, text = text, shape = shape)
-
-    private class QuietSink : WireSink {
-        override suspend fun openText(): WireBlockIndex = error("unexpected sink write")
-        override suspend fun openThinking(): WireBlockIndex = error("unexpected sink write")
-        override suspend fun openTool(id: String, name: String): WireBlockIndex = error("unexpected sink write")
-        override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-        override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-        override suspend fun closeBlock(index: WireBlockIndex) = Unit
-        override suspend fun closeAll() = Unit
-        override suspend fun addTextBlock(text: String) = Unit
-        override suspend fun addRedactedThinking(data: String) = Unit
-    }
 
     private companion object {
         const val BODY = "{}"

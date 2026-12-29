@@ -4,42 +4,47 @@ package splice.sessions.http
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.session.transcript.SessionTail
 import java.nio.file.Path
 
 class SessionServedRowTest {
     @TempDir lateinit var root: Path
 
     private val rig by lazy { TeamRig(root) }
+    private var reading = false
+
+    /** Every conversation's newest reply came from another model than the one splice served. */
+    private val conversation = object : CardTranscripts() {
+        override fun tail(sessionId: String, roots: List<Path>, cwd: String?) = SessionTail("claude-fable-5-1", null)
+    }
     private val routes by lazy {
         SessionsRoutes(
             rig.registry,
-            TestTranscripts(),
-            settings = TranscriptViewSettings { false },
+            conversation,
+            settings = TranscriptViewSettings { reading },
             facts = SessionRowFacts(servedOf = SessionServedOf { id -> "claude-opus-5-5".takeIf { id == LEAD } }),
         )
     }
 
-    private fun rows(): Map<String, JsonObject> = Json.parseToJsonElement(routes.sessionsJson()).jsonObject
-        .getValue("sessions").jsonArray
-        .map { it.jsonObject }
-        .associateBy { it.getValue("session_id").jsonPrimitive.content }
-
     @Test
     fun `with reading off a session reads no model from its conversation and names the one splice served it`() {
-        val lead = rows().getValue(LEAD)
+        val rows = SessionRows.of(routes)
+        val lead = rows.getValue(LEAD)
 
-        assertEquals(JsonNull, lead["model"] ?: JsonNull, "reading off reads nothing from the conversation")
+        assertEquals(JsonNull, lead.getValue("model"), "reading off reads nothing from the conversation")
         assertEquals("claude-opus-5-5", lead.getValue("served_model").jsonPrimitive.content)
-        assertFalse(rows().getValue(BUILDER).containsKey("served_model"), "a session splice never served names none")
+        assertFalse(rows.getValue(BUILDER).containsKey("served_model"), "a session splice never served names none")
+
+        reading = true
+        val read = SessionRows.of(routes).getValue(LEAD)
+        assertEquals("claude-fable-5-1", read.getValue("model").jsonPrimitive.content, "reading on, it is there")
     }
 
     @Test

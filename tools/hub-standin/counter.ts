@@ -7,6 +7,7 @@ import { appendFileSync } from "node:fs";
 // so continuity cannot pass merely because a replacement server answers calls.
 let count = 0;
 const instance = randomUUID();
+const TOOLS = ["count", "capture", "rpc_error"];
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 function reply(id: unknown, result: unknown, request?: Record<string, unknown>): void {
@@ -74,7 +75,7 @@ input.on("line", (line) => {
       break;
     case "tools/list":
       reply(request.id, {
-        tools: ["count", "capture", "rpc_error"].map((name) => ({ name, description: "Native hub fixture", inputSchema: { type: "object", properties: {} } })),
+        tools: TOOLS.map((name) => ({ name, description: "Native hub fixture", inputSchema: { type: "object", properties: {} } })),
       });
       break;
     case "tools/call":
@@ -83,7 +84,7 @@ input.on("line", (line) => {
         return;
       }
       if (params?.name !== "count") {
-        failure(request.id, -32602, "The stand-in exposes only count");
+        failure(request.id, -32602, `The stand-in exposes only ${TOOLS.join(", ")}`);
         return;
       }
       reply(request.id, { content: [{ type: "text", text: JSON.stringify({ count: ++count, pid: process.pid, instance }) }] });

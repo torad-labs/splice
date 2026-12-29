@@ -52,7 +52,8 @@ import java.util.concurrent.locks.LockSupport
 
 /** A server that speaks OpenAI's chat API the way a test scripts it, and keeps what it was asked. */
 internal class ScriptedBox(private val name: String) {
-    /** One request as the server got it: its path and query, its headers by lowercased name, and its body. */
+    /** One request as the server got it: its path and query, its headers by lowercased name, and its body. A header
+     *  that came more than once is every value it came with, joined by `, `, so none of them goes unread. */
     data class Asked(val path: String, val headers: Map<String, String>, val body: String)
 
     val asked = CopyOnWriteArrayList<Asked>()
@@ -96,8 +97,11 @@ internal class ScriptedBox(private val name: String) {
     /** Headers of the server's own on every answer it gives, a refusal included: a cookie, a request id. */
     @Volatile var replies: Map<String, String> = emptyMap()
 
+    // The threads that answer. The HTTP server does not own a pool it is given, so stop() ends it.
+    private val answering = Executors.newCachedThreadPool()
+
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        executor = Executors.newCachedThreadPool()
+        executor = answering
         createContext("/v1") { exchange -> exchange.use(::answer) }
         start()
     }
@@ -111,11 +115,12 @@ internal class ScriptedBox(private val name: String) {
         afterHeaders?.countDown()
         afterFirst?.countDown()
         server.stop(0)
+        answering.shutdown()
     }
 
     private fun answer(exchange: HttpExchange) {
         val body = exchange.requestBody.use { String(it.readBytes()) }
-        val headers = exchange.requestHeaders.entries.associate { (key, values) -> key.lowercase() to values.first() }
+        val headers = exchange.requestHeaders.mapKeys { it.key.lowercase() }.mapValues { it.value.joinToString() }
         asked += Asked(exchange.requestURI.toString(), headers, body)
         if (exchange.requestURI.path.endsWith("/models")) models(exchange) else completion(exchange, body)
     }
@@ -287,10 +292,15 @@ internal class OpenAiRig(
 
     /** `/claude-team/v1/<path>` as an OpenAI-style client asks it, a POST when it has a [body]: its key, when it has
      *  one, as a bearer, and [extra], the headers of the caller's own. */
-    private fun request(path: String, key: String?, body: String?, extra: ClientHeaders = emptyList()): HttpRequest {
+    private fun request(path: String, key: String?, body: String?, extra: ClientHeaders = emptyList()): HttpRequest =
+        rooted("/claude-team/v1/$path", key, body, extra, if (body == null) "GET" else "POST")
+
+    /** [method] [path], [path] beginning at the listener's root: a JSON request with [key] as a bearer when there is
+     *  one, [body] when one is given, and [extra] after them, in the order the caller gave them. */
+    private fun rooted(path: String, key: String?, body: String?, extra: ClientHeaders, method: String): HttpRequest {
         val publisher = body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/claude-team/v1/$path"))
-            .method(if (body == null) "GET" else "POST", publisher)
+        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
+            .method(method, publisher)
             .header("Content-Type", "application/json")
         key?.let { request.header("Authorization", "Bearer $it") }
         extra.forEach { (name, value) -> request.header(name, value) }
@@ -333,15 +343,7 @@ internal class OpenAiRig(
         body: String? = null,
         extra: ClientHeaders = emptyList(),
         method: String = if (body == null) "GET" else "POST",
-    ): HttpResponse<String> {
-        val publisher = body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
-            .method(method, publisher)
-            .header("Content-Type", "application/json")
-        key?.let { request.header("Authorization", "Bearer $it") }
-        extra.forEach { (name, value) -> request.header(name, value) }
-        return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
-    }
+    ): HttpResponse<String> = http.send(rooted(path, key, body, extra, method), HttpResponse.BodyHandlers.ofString())
 
     /** A turn on the Messages route, as Claude Code sends one. */
     fun turn(key: String): HttpResponse<String> =
@@ -354,6 +356,32 @@ internal class OpenAiRig(
             check(System.nanoTime() < deadline) { "never happened: $what" }
             LockSupport.parkNanos(AWAIT_STEP_MS * NANOS_PER_MS)
         }
+    }
+}
+
+/** One test's scripted server in the provider's place, and server mode over `claude-team` in front of it. A test
+ *  opens the server with [serve] and stops both from its `@AfterEach` with [stop], so they stop when it fails too. */
+internal class BoxFixture {
+    val box = ScriptedBox("box")
+    private var opened: OpenAiRig? = null
+
+    /** Server mode in [state], whose provider speaks openai-chat on [box], with its silences waited out on [waiter]
+     *  and its `[server]` as [configured] sets it, and one person's key. */
+    fun serve(
+        state: Path,
+        waiter: Waiter = ProcessWaiter(),
+        configured: (ServerConfig) -> ServerConfig = { it },
+    ): Pair<OpenAiRig, String> {
+        val upstreams = object : HeadUpstreams {
+            override fun chat(head: String): ChatServer? = BoxServer(box.base).takeIf { head == "team" }
+        }
+        val rig = OpenAiRig(state, upstreams, waiter = waiter, configured = configured).also { opened = it }
+        return rig to rig.keyFor("ola@example.com")
+    }
+
+    fun stop() {
+        opened?.close()
+        box.stop()
     }
 }
 

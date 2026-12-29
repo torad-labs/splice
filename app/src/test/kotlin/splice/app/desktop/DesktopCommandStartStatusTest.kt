@@ -10,7 +10,6 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -143,7 +142,7 @@ class DesktopCommandStartStatusTest {
         val id = "peer-" + Utf8Digest().of("$PROJECT_CHAT\u0000$REUSED").take(32)
         runBlocking {
             val turn = async { steer.takeNext(PROJECT_CHAT) }
-            while (!steer.isListening(PROJECT_CHAT)) yield()
+            steer.awaitWaiting(PROJECT_CHAT, turn)
             steer.submitPeer(PROJECT_CHAT, id, WORDS)
             assertEquals(id, turn.await()?.id)
         }

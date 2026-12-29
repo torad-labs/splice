@@ -13,9 +13,17 @@ gateway:
           - 'integrations/mcp/**'
           - 'features/**'
           - 'daemon/**'
-          - 'app/**'
           - 'quality/architecture/**'
           - 'quality/compiler-plugin/**'
+      # The web console lives in :app but has its own label. All of these globs have to match the same file.
+      - all-globs-to-any-file:
+          - 'app/**'
+          - '!app/src/main/resources/console/**'
+
+webui:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'app/src/main/resources/console/**'
 
 documentation:
   - changed-files:

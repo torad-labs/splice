@@ -166,8 +166,9 @@ the session id rather than the name it typed. Only a receipt whose status is
 `delivered` means the recipient accepted the message. A read the daemon refuses, such as an id this peer never sent,
 prints nothing on stdout and exits non-zero.
 
-A text is at most 32,768 bytes. A peer may send 20 messages at once and 60 a minute after that, enough for a program
-that tells a whole team at once. `splice peer limit <name> <per-minute> <burst>` gives one peer its own limit, from 1
+A text is at most 32,768 bytes, and its message at most 65,536 bytes once written as JSON, where a quote, a backslash
+or a line end takes two: text made mostly of those is refused below the first limit. A peer may send 20 messages at
+once and 60 a minute after that, enough for a program that tells a whole team at once. `splice peer limit <name> <per-minute> <burst>` gives one peer its own limit, from 1
 to 600 a minute and a burst of 1 to 100, and `splice peer limit <name> --default` gives it the default back.
 `splice peer list` shows each peer's limit.
 
@@ -300,7 +301,8 @@ Your message to walk-b was not delivered (dropped: the session ended before it t
 - **It cannot loop.** The line names no sender, so it arrives as from `shell@<machine>` and brings no receipt back. A
   line that is itself lost is only logged.
 - **When it cannot be sent.** A shell has no inbox, so nothing can be sent to it. A writer whose machine is offline at
-  that moment is not told later. Splice remembers the last 4,096 messages it carried this way, and forgets them when
+  that moment is not told later. A line its machine has no room for under its send rate is tried once a second for a
+  minute. Splice remembers the last 4,096 messages it carried this way, and forgets them when
   the daemon restarts. In each case the log of the receiving machine says that the writer could not be told, except
   after a restart, when the recipient's own log says that its receipt could not be sent.
 - **The stand-in stays.** While a session here holds a message, the stand-in of its writer keeps its socket, also when

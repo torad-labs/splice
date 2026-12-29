@@ -58,6 +58,8 @@ public class SessionHistoryRoute(
     private val viewEnabled: SessionTranscriptViewEnabled = SessionTranscriptViewEnabled { true },
     private val repoOf: SessionRepoNameOf = SessionRepoNameOf { null },
 ) {
+    private val join = SessionJoin()
+
     public fun page(query: String?, cursor: String?, limit: Int?): JsonReply {
         if (!viewEnabled()) return SessionTranscriptOff.reply
         return enabledPage(query, cursor, limit)
@@ -72,18 +74,10 @@ public class SessionHistoryRoute(
         return JsonReply(HttpStatusCode.OK, pageJson(scan, slice, listing.error).toString())
     }
 
-    private fun rows(scan: SessionHistoryScan, liveSessions: List<SessionRecord>, query: String): List<HistoryItem> {
-        val records = linkedMapOf<String, JoinedSession>()
-        scan.sessions.forEach { entry -> records[entry.sessionId] = JoinedSession(entry, null) }
-        liveSessions.forEach { live ->
-            val id = live.sessionId ?: return@forEach
-            val previous = records[id]
-            if (previous?.live == null) records[id] = JoinedSession(previous?.entry, live)
-        }
-        return records.mapNotNull { (id, joined) -> joined.item(id) }
+    private fun rows(scan: SessionHistoryScan, live: List<SessionRecord>, query: String): List<HistoryItem> =
+        join.items(scan.sessions, live)
             .filter { item -> item.matches(query) || item.matchesRepo(query, repoOf.root(item.record)) }
             .sortedWith(compareByDescending<HistoryItem> { it.at }.thenByDescending { it.id })
-    }
 
     private fun pageJson(scan: SessionHistoryScan, slice: List<HistoryItem>, registryError: String?): JsonObject =
         buildJsonObject {

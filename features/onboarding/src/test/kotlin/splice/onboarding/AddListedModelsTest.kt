@@ -43,7 +43,7 @@ class AddListedModelsTest {
         val checks = AddChecks(TerminalOutput { }, AddHttp { _, _, _, _ -> AddHttpReply(500, "") })
 
         val listed = checks.listedModels(provider(Dialect.OPENAI_RESPONSES), "resp", env)
-        val verdict = checks.modelsListed(listOf("gpt-a"), listed)
+        val verdict = AddModelChecks.listed(listOf("gpt-a"), listed)
 
         assertTrue(verdict.ok, "an unreadable responses list must not refuse the add: $verdict")
         assertTrue(verdict.detail.startsWith("WARNING: HTTP 500"), verdict.detail)
@@ -55,7 +55,7 @@ class AddListedModelsTest {
         listOf(404, 500).forEach { status ->
             val checks = AddChecks(TerminalOutput { }, AddHttp { _, _, _, _ -> AddHttpReply(status, "") })
 
-            val verdict = checks.modelsListed(
+            val verdict = AddModelChecks.listed(
                 listOf("m"),
                 checks.listedModels(provider(Dialect.OPENAI_CHAT), "chat", env),
             )
@@ -68,7 +68,7 @@ class AddListedModelsTest {
     fun `an openai-chat server that refuses the credential still stops the add`() {
         val checks = AddChecks(TerminalOutput { }, AddHttp { _, _, _, _ -> AddHttpReply(401, "") })
 
-        val verdict = checks.modelsListed(
+        val verdict = AddModelChecks.listed(
             listOf("m"),
             checks.listedModels(provider(Dialect.OPENAI_CHAT), "chat", env),
         )
@@ -82,7 +82,7 @@ class AddListedModelsTest {
         val login = provider(Dialect.ANTHROPIC_PASSTHROUGH).copy(auth = AuthConfig(kind = AuthKind.Client.wire))
 
         val listed = checks.listedModels(login, "pass", env)
-        val verdict = checks.modelsListed(listOf("claude-x"), listed)
+        val verdict = AddModelChecks.listed(listOf("claude-x"), listed)
 
         assertEquals(ListedModels.NoCredential, listed)
         assertTrue(verdict.ok)
@@ -117,17 +117,17 @@ class AddListedModelsTest {
     @Test
     fun `an anthropic list is asked with the key and version Anthropic wants, the provider's own version winning`() {
         val defaults = AddChecks(TerminalOutput { }, anthropicRequiring("2023-06-01"))
-        val asked = defaults.modelsListed(listOf("claude-haiku-4-5"), defaults.listedModels(anthropicKey, "a", env))
+        val asked = AddModelChecks.listed(listOf("claude-haiku-4-5"), defaults.listedModels(anthropicKey, "a", env))
         assertTrue(asked.ok, asked.detail)
         val pinned = anthropicKey.copy(extraHeaders = mapOf("anthropic-version" to "2099-01-01"))
         val own = AddChecks(TerminalOutput { }, anthropicRequiring("2099-01-01"))
-        val pinnedAsked = own.modelsListed(listOf("claude-haiku-4-5"), own.listedModels(pinned, "a", env))
+        val pinnedAsked = AddModelChecks.listed(listOf("claude-haiku-4-5"), own.listedModels(pinned, "a", env))
         assertTrue(pinnedAsked.ok, pinnedAsked.detail)
     }
 
     private fun anthropicVerdict(model: String): AddCheck {
         val checks = AddChecks(TerminalOutput { }, anthropicList)
-        return checks.modelsListed(listOf(model), checks.listedModels(anthropicKey, "anthropic", env))
+        return AddModelChecks.listed(listOf(model), checks.listedModels(anthropicKey, "anthropic", env))
     }
 
     @Test
@@ -141,7 +141,7 @@ class AddListedModelsTest {
     @Test
     fun `an anthropic list counts its rows once, not again under their undated names`() {
         val checks = AddChecks(TerminalOutput { }, anthropicList)
-        val verdict = checks.modelsListed(emptyList(), checks.listedModels(anthropicKey, "anthropic", env))
+        val verdict = AddModelChecks.listed(emptyList(), checks.listedModels(anthropicKey, "anthropic", env))
         assertEquals("discovered 21 model(s) from the endpoint", verdict.detail)
     }
 
@@ -152,7 +152,7 @@ class AddListedModelsTest {
                 {"id":"claude-haiku-4-5","context_window":200000}]}""",
         )
         val listed = checks.listedModels(anthropicKey, "anthropic", env)
-        val verdict = checks.modelWindows(listOf(ModelEntry("claude-haiku-4-5", contextWindow = 200_000)), listed)
+        val verdict = AddModelChecks.windows(listOf(ModelEntry("claude-haiku-4-5", contextWindow = 200_000)), listed)
         assertTrue(verdict.ok, verdict.detail)
     }
 
@@ -170,9 +170,9 @@ class AddListedModelsTest {
         )
         val door = provider(Dialect.ANTHROPIC_PASSTHROUGH, "http://door.test/door")
         val listed = checks.listedModels(door, "door", env)
-        val verdict = checks.modelsListed(listOf("gpt-6-astra"), listed)
+        val verdict = AddModelChecks.listed(listOf("gpt-6-astra"), listed)
         assertTrue(verdict.ok, verdict.detail)
-        val window = checks.modelWindows(listOf(ModelEntry("gpt-6-astra", contextWindow = 1_000_000)), listed)
+        val window = AddModelChecks.windows(listOf(ModelEntry("gpt-6-astra", contextWindow = 1_000_000)), listed)
         assertEquals("gpt-6-astra declares 1000000, provider serves 272000", window.detail)
     }
 
@@ -180,7 +180,7 @@ class AddListedModelsTest {
     fun `a list answered as a bare array is read, as discovery reads it`() {
         val checks = answering("""[{"id":"m1"},{"id":"m2"}]""")
         val listed = checks.listedModels(provider(Dialect.OPENAI_CHAT), "chat", env)
-        assertEquals("all 1 row(s) listed by the endpoint", checks.modelsListed(listOf("m2"), listed).detail)
+        assertEquals("all 1 row(s) listed by the endpoint", AddModelChecks.listed(listOf("m2"), listed).detail)
     }
 
     @Test
@@ -188,7 +188,7 @@ class AddListedModelsTest {
         listOf("""{"object":"error","message":"busy"}""", """{"data":[{"name":"no id"}]}""").forEach { body ->
             val checks = answering(body)
             val listed = checks.listedModels(provider(Dialect.OPENAI_CHAT), "chat", env)
-            val verdict = checks.modelsListed(listOf("m1"), listed)
+            val verdict = AddModelChecks.listed(listOf("m1"), listed)
             assertTrue(verdict.ok, "$body: ${verdict.detail}")
             assertTrue(verdict.detail.startsWith("WARNING: "), verdict.detail)
         }
@@ -201,13 +201,13 @@ class AddListedModelsTest {
             """{"models":[{"slug":"gpt-6-astra","context_window":272000,"max_context_window":872000}]}""",
         )
         val listed = checks.listedModels(provider(Dialect.OPENAI_RESPONSES), "codex", env)
-        val within = checks.modelWindows(listOf(ModelEntry("gpt-6-astra", contextWindow = 872_000)), listed)
+        val within = AddModelChecks.windows(listOf(ModelEntry("gpt-6-astra", contextWindow = 872_000)), listed)
         assertTrue(within.ok, within.detail)
         assertEquals(
             "gpt-6-astra fits: declares 872000, provider serves 272000 and accepts up to 872000",
             within.detail,
         )
-        val over = checks.modelWindows(listOf(ModelEntry("gpt-6-astra", contextWindow = 1_000_000)), listed)
+        val over = AddModelChecks.windows(listOf(ModelEntry("gpt-6-astra", contextWindow = 1_000_000)), listed)
         assertEquals(false, over.ok, over.detail)
         assertEquals("gpt-6-astra declares 1000000, provider serves 272000 and accepts up to 872000", over.detail)
     }

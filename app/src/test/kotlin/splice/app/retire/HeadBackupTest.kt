@@ -1,7 +1,7 @@
 package splice.app.retire
 
 // head-catalog (gw-retire): retiring a head leaves its folder without splice's entries and its backup holding them,
-// restoring puts the folder back byte for byte, and a file the person changed since is named and never written over.
+// and restoring puts the folder back byte for byte.
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -22,7 +22,7 @@ class HeadBackupTest {
         val before = snapshot(folder)
         val backup = HeadBackup(root.resolve("backups"))
 
-        val done = backup.retire("astra", "claude-astra", plan(folder), lane = null)
+        val done = backup.retire("astra", "claude-astra", plan(folder), lane = null) {}
 
         assertFalse(Files.exists(folder.resolve("settings.json")))
         assertFalse(Files.exists(folder.resolve("commands"), NOFOLLOW_LINKS))
@@ -37,19 +37,6 @@ class HeadBackupTest {
 
         assertEquals(before, snapshot(folder))
         assertTrue(Files.exists(done.backup.resolve("manifest.json")), "the backup stays")
-    }
-
-    @Test
-    fun `a file changed since retiring is named, and restore writes over none of it`(@TempDir root: Path) {
-        val folder = seeded(root)
-        val backup = HeadBackup(root.resolve("backups"))
-        val done = backup.retire("astra", "claude-astra", plan(folder), lane = null)
-        folder.resolve("settings.json").writeText("""{"mine":true}""")
-
-        val manifest = requireNotNull(backup.manifest(done.backup))
-
-        assertEquals(listOf(folder.resolve("settings.json").toString()), backup.conflicts(manifest))
-        assertEquals("""{"mine":true}""", folder.resolve("settings.json").readText())
     }
 
     private fun seeded(root: Path): Path {

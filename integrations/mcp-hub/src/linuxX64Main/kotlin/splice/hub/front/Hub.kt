@@ -283,14 +283,16 @@ internal class HubHttp(
         if (answeredImmediately(conn, session.route, msg, id)) return
         if (req.takesStream && Rpc.str(msg, Rpc.METHOD) == Rpc.TOOLS_CALL) conn.answerAsStream(id)
         routes.resolve(session.route) { unresolved ->
-            if (unresolved == null) {
-                callResolved(conn, session, msg, id)
-            } else {
+            if (unresolved != null) {
                 conn.reply(OK, Rpc.error(id, unresolved))
+            } else if (!answeredImmediately(conn, session.route, msg, id)) {
+                callResolved(conn, session, msg, id)
             }
         }
     }
 
+    /** Asked before the route is resolved, and again after: only then is a kept listing known for a route that had
+     *  forgotten where its server runs. */
     private fun answeredImmediately(conn: HttpConn, route: Route, msg: JsonObject, id: JsonElement): Boolean {
         val pinged = Rpc.str(msg, Rpc.METHOD) == "ping"
         val paused = holders.replacements.admissions.paused(route)

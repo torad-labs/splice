@@ -2,7 +2,6 @@
 package splice.onboarding
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -44,13 +43,12 @@ class AddModelWindowChecksTest {
         )
         val candidate = requireNotNull(prepare.candidate(args, env))
         val results = checks.all(candidate, live = false, env)
-        assertFalse(results.all { it.ok }, "a listed but oversized extra row must refuse the add: $results")
         assertTrue(results.any { !it.ok && it.detail.contains("extra") && it.detail.contains("1000") }, "$results")
     }
 
     @Test
     fun `a declared row with no provider window is named unchecked beside the row that fits`() {
-        val result = checks(200).modelWindows(
+        val result = AddModelChecks.windows(
             listOf(
                 ModelEntry("a", contextWindow = 128_000),
                 ModelEntry("b", contextWindow = 1_000_000),
@@ -63,6 +61,4 @@ class AddModelWindowChecksTest {
             result.detail,
         )
     }
-
-    private fun checks(status: Int) = AddChecks(TerminalOutput { }, AddHttp { _, _, _, _ -> AddHttpReply(status, "") })
 }

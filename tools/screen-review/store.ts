@@ -1,8 +1,9 @@
 // NEW: discover local mock folders and atomically retain private verdicts and normalized pins.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { recordHandledError } from "../gate/src/lib/handled-error.ts";
-import type { Feedback, Mutation, Screen, ScreenFeedback } from "./types.ts";
+import { applyMutation, type Feedback, type Mutation, type Screen } from "./types.ts";
 
 const folder = /^\d+-[^/\\]+$/;
 const verdicts = new Set(["pending", "approved", "declined"]);
@@ -10,7 +11,7 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 const fraction = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 const width = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 100_000;
-const plainFile = (path: string) => existsSync(path) && lstatSync(path).isFile() && !lstatSync(path).isSymbolicLink();
+const plainFile = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
 
 export function discover(screensRoot: string): Screen[] {
   if (!existsSync(screensRoot)) return [];
@@ -40,7 +41,8 @@ function validFeedback(value: unknown): value is Feedback {
   return Object.entries(doc.screens).every(([id, review]) =>
     folder.test(id) && review && verdicts.has(review.verdict) && text(review.at) &&
     Array.isArray(review.pins) && review.pins.every((pin) =>
-      pin && pin.screen === id && text(pin.id) && fraction(pin.x) && fraction(pin.y) && width(pin.width) && text(pin.text) && text(pin.at)));
+      pin && pin.screen === id && text(pin.id) && pin.id.length > 0 && fraction(pin.x) && fraction(pin.y) && width(pin.width) && text(pin.text) && text(pin.at)) &&
+    new Set(review.pins.map((pin) => pin.id)).size === review.pins.length);
 }
 
 export function parseMutation(value: unknown): Mutation {
@@ -67,21 +69,17 @@ export class ReviewStore {
   apply(mutation: Mutation): string {
     const next = this.read();
     const at = this.now();
-    const review: ScreenFeedback = next.screens[mutation.screen] ?? { verdict: "pending", at, pins: [] };
-    next.screens[mutation.screen] = review;
-    review.at = at;
-    if (mutation.action === "verdict") review.verdict = mutation.verdict;
-    if (mutation.action === "delete-pin") review.pins = review.pins.filter((pin) => pin.id !== mutation.id);
-    if (mutation.action === "pin") {
-      const pin = { screen: mutation.screen, id: mutation.id, x: mutation.x, y: mutation.y, width: mutation.width, text: mutation.text, at };
-      const index = review.pins.findIndex((p) => p.id === pin.id);
-      if (index === -1) review.pins.push(pin);
-      else review.pins[index] = pin;
-    }
+    applyMutation(next, mutation, at).at = at;
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-    const temporary = `${this.file}.tmp`;
-    writeFileSync(temporary, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
-    renameSync(temporary, this.file);
+    // The mode applies only to a file this write creates, so a leftover one is never written into.
+    const temporary = `${this.file}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, JSON.stringify(next, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+      renameSync(temporary, this.file);
+    } catch (error) {
+      rmSync(temporary, { force: true });
+      throw error;
+    }
     this.feedback = next;
     return at;
   }

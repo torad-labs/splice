@@ -24,6 +24,7 @@ internal data class DoorAgyAsk(
     val latestUserContent: JsonElement?,
     val turnRoot: String = "",
     val besideResults: List<JsonObject> = emptyList(),
+    val turnContext: String? = null,
 ) {
     /** The last raw result may be a repeat. Attach the correction once to a result agy will actually get. */
     fun pendingResults(ids: Set<String>): List<BridgedToolResult> {
@@ -49,7 +50,11 @@ internal object DoorAgyRequestParser {
         upstreamModel: String,
         turn: DoorTurnScope = DoorTurnScope(),
     ): DoorAgyAsk {
-        val messages = (handoff.active(request)["messages"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        // Desktop Projects can put model or environment notes AFTER the user or tool result. They
+        // vary on retries and disappear on follow-ups. Keep them out of the transcript and turn ID.
+        val active = (handoff.active(request)["messages"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        val messages = active.dropLastWhile { JsonScalars.str(it, ASK_ROLE) == "system" }
+        val notes = active.drop(messages.size).mapNotNull { parseSystemPrompt(it[ASK_CONTENT]) }
         val systemPrompt = parseSystemPrompt(request["system"])
         val tools = parseTools(request["tools"] as? JsonArray, turn.localTools)
         val effort = parseEffort(request)
@@ -75,6 +80,7 @@ internal object DoorAgyRequestParser {
             besideResults = if (trailingToolResults.isEmpty()) emptyList() else extractBeside(content),
             latestUserContent = latestUserContent,
             turnRoot = turnRoot(messages, systemPrompt),
+            turnContext = notes.joinToString("\n\n").ifEmpty { null },
         )
     }
 

@@ -275,6 +275,7 @@ internal class DoorAgySession(
         val snap = state.snapshot()
         val existing = if (snap.closed) null else snap.activePrompt
         return if (existing != null && canResumePrompt(existing, ask)) {
+            opener.updateContext(ask.turnContext)
             bridge.deliverResults(existing.mailbox, ask, journal)
             DoorStep.Ready(existing)
         } else {
@@ -338,6 +339,7 @@ private class DoorSessionOpener(
     val pages = DoorLongMessage(initialTools.mapTo(HashSet()) { it.name })
     private var append = false
     private var resumed = false
+    private var lastContext: String? = null
 
     fun offer(tools: List<AnthropicToolDef>) {
         bridge.setTools(tools + pages.tool)
@@ -346,12 +348,31 @@ private class DoorSessionOpener(
     fun canPage(): Boolean = state.snapshot().mcpApplied
 
     fun prepareWire(ask: DoorAgyAsk, fresh: Boolean): DoorAgyAsk {
-        if (!fresh || !append) return ask
-        val system = ask.transcript.systemOnlyPrefix?.substringAfter('\n')?.takeUnless { resumed }
-        val history = historyForHook(ask)
-        bridge.armOpeningContext(system, history)
-        return ask.copy(transcript = ask.transcript.copy(systemOnlyPrefix = null, history = null))
+        if (!fresh) {
+            updateContext(ask.turnContext)
+            return ask
+        }
+        val transcript = ask.transcript
+        if (!append) {
+            val prefix = combined(transcript.systemOnlyPrefix, ask.turnContext)
+            return ask.copy(transcript = transcript.copy(systemOnlyPrefix = prefix))
+        }
+        val system = transcript.systemOnlyPrefix?.substringAfter('\n')?.takeUnless { resumed }
+        bridge.armOpeningContext(combined(system, ask.turnContext), historyForHook(ask))
+        lastContext = ask.turnContext
+        return ask.copy(transcript = transcript.copy(systemOnlyPrefix = null, history = null))
     }
+
+    /** A changed Desktop note goes to agy's next invocation without rebuilding the chat or
+     *  posting another prompt. A missing note does not erase the one already in the conversation. */
+    fun updateContext(context: String?) {
+        if (context == null || context == lastContext) return
+        bridge.armOpeningContext(context)
+        lastContext = context
+    }
+
+    private fun combined(system: String?, context: String?): String? =
+        listOfNotNull(system, context).joinToString("\n\n").ifEmpty { null }
 
     private fun historyForHook(ask: DoorAgyAsk): String? {
         val raw = ask.transcript.history ?: return null

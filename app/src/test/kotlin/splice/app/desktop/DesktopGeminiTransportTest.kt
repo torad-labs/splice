@@ -297,6 +297,74 @@ class DesktopGeminiTransportTest {
     }
 
     @Test
+    fun `project system notes after the user never replace the question or restart the conversation`() =
+        chat { desktop, agy ->
+            val note = "Current environment " + "é".repeat(11_000)
+            val first = buildJsonArray {
+                addJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") {
+                        addJsonObject {
+                            put("type", "text")
+                            put("text", "Take over.")
+                        }
+                    }
+                }
+                addJsonObject {
+                    put("role", "system")
+                    put("content", note)
+                }
+                addJsonObject {
+                    put("role", "system")
+                    putJsonArray("content") {
+                        addJsonObject {
+                            put("type", "text")
+                            put("text", "Model note")
+                        }
+                    }
+                }
+            }
+            val reply = desktop.sendMessages(first, system = "Project rules")
+            assertEquals(listOf("Take over."), agy.given(0))
+            val steps = Json.parseToJsonElement(agy.hook(0)).jsonObject.getValue("injectSteps").jsonArray
+            val instructions = steps.single().jsonObject.getValue("systemMessage").jsonObject
+                .getValue("systemMessage").jsonPrimitive.content.substringAfter('\n')
+            assertEquals("Project rules\n\n$note\n\nModel note", instructions)
+            agy.says(0, 0, "Ready.")
+            agy.ends(0, 1)
+            assertEquals("Ready.", reply.rest())
+
+            val next = buildJsonArray {
+                add(first.first())
+                addJsonObject {
+                    put("role", "assistant")
+                    put("content", "Ready.")
+                }
+                addJsonObject {
+                    put("role", "user")
+                    put("content", "Continue.")
+                }
+                addJsonObject {
+                    put("role", "system")
+                    put("content", "Changed environment")
+                }
+            }
+            val follow = desktop.sendMessages(next, system = "Project rules")
+            assertEquals(listOf("Continue."), agy.given(1))
+            val change = agy.hook(1)
+            assertTrue("Changed environment" in change && "Project rules" !in change && note !in change)
+            agy.says(1, 0, "Done.")
+            agy.ends(1, 1)
+            assertEquals("Done.", follow.rest())
+            val last = desktop.send(listOf("Take over.", "Ready.", "Continue.", "Done.", "Again."), "Project rules")
+            assertEquals(listOf("Again."), agy.given(2))
+            assertEquals("{}", agy.hook(2))
+            agy.says(2, 0, "Yes.")
+            agy.ends(2, 1)
+            assertEquals("Yes.", last.rest())
+        }
+
+    @Test
     fun `oversized text crosses the authenticated reader in order without splitting Unicode`() = chat { desktop, agy ->
         val message = "x".repeat(8_191) + "🌎" + "界".repeat(65_000) + "last word"
         val reply = desktop.send(listOf(message))

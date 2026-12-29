@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
-// NEW: the three structured checks of inside.sh that used to be inline python3 (the no-python wall):
+// NEW: the structured checks of inside.sh that used to be inline python3 (the no-python wall):
 // the count_tokens answer, a launch recipe's contract, and the shipped example topology on a fresh machine.
 // The shell keeps the flow; this reads JSON and TOML and asserts.
 //
 //   topology_checks.ts count-tokens                      (JSON answer on stdin)
 //   topology_checks.ts launch-recipe <head-port>         (launch reply on stdin)
+//   topology_checks.ts doctor-reports <a.json> <b.json>  (two `splice doctor --json` reports of one machine)
 //   MGMT_KEY=<key> topology_checks.ts example-heads <example.toml> <heads.json> <control-port> <home>
 //
 // Contract, as lib.ts: evidence on stdout and exit 0, or why and exit 1. The management key rides in the
@@ -12,14 +13,9 @@
 import { accessSync, constants, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isErrno } from "../../gate/src/lib/handled-error.ts";
+import { check, runVerb } from "./lib.ts";
 
 type Json = Record<string, any>;
-
-class CheckFailed extends Error {}
-
-function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new CheckFailed(message);
-}
 
 const obj = (v: unknown): Json => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
 const stdinJson = (): Json => JSON.parse(readFileSync(0, "utf8")) as Json;
@@ -44,7 +40,7 @@ function launchRecipe(port: string): void {
   const r = stdinJson();
   const env = obj(r["env"]);
   console.log(JSON.stringify(Object.fromEntries(RECIPE_KEYS.map((k) => [k, env[k] ?? null]))), "argv:", JSON.stringify(r["argv"]));
-  check(env["ANTHROPIC_BASE_URL"] === `http://127.0.0.1:${port}/door`, `ANTHROPIC_BASE_URL is ${env["ANTHROPIC_BASE_URL"]}`);
+  check(env["ANTHROPIC_BASE_URL"] === doorUrl(port), `ANTHROPIC_BASE_URL is ${env["ANTHROPIC_BASE_URL"]}`);
   check(env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] === "1", "model discovery is not on");
   const timeout = String(env["API_TIMEOUT_MS"] ?? "") || "0";
   check(/^[0-9]+$/.test(timeout), `API_TIMEOUT_MS must be a plain decimal integer: ${env["API_TIMEOUT_MS"]}`);
@@ -77,6 +73,26 @@ function launchRecipe(port: string): void {
     `the byte idle timeout must stay 300 s: ${env["CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS"]}`,
   );
   check(Array.isArray(r["argv"]) && r["argv"].length > 0, "empty argv");
+}
+
+/** What two doctor reports of one machine taken seconds apart must agree on. `generated_at`, `perf`, `accounts` and
+ *  `state_dir_usage` move with the clock and the daemon's work. */
+function doctorReports(first: string, second: string): void {
+  const facts = (path: string) => {
+    const report = JSON.parse(readFileSync(path, "utf8")) as Json;
+    const checks: Json[] = Array.isArray(report["checks"]) ? report["checks"] : [];
+    check(checks.length > 0, `${path} holds no doctor checks`);
+    return {
+      ...Object.fromEntries(
+        ["schema_version", "splice", "claude_code", "os", "jvm", "topology"].map((k) => [k, report[k] ?? null]),
+      ),
+      checks: checks.map((c) => c["id"]),
+    } as Json;
+  };
+  const [a, b] = [facts(first), facts(second)];
+  const differs = Object.keys(a).filter((k) => !Bun.deepEquals(a[k], b[k]));
+  check(differs.length === 0, `the two doctor reports differ in ${differs.join(", ")}`);
+  console.log(`both reports: splice ${JSON.stringify(a["splice"])}, ${a["checks"].length} checks`);
 }
 
 /** `login` of each auth kind, offline: what its output must contain, and whether ALL words or ANY one. */
@@ -135,6 +151,30 @@ const executable = (path: string) => {
   }
 };
 
+/** One offline sign-in: whether `command` reaches the flow of its auth kind, with the evidence printed under `label`. */
+function loginReaches(label: string, kind: string, command: string[]): boolean {
+  const proc = Bun.spawnSync(["timeout", "10", ...command], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const out = proc.stdout.toString() + proc.stderr.toString();
+  const flow = LOGIN_FLOWS[kind];
+  check(flow, `${label}: no login expectation for auth kind '${kind}'`);
+  const hit = flow.all ? flow.words.every((w) => out.includes(w)) : flow.words.some((w) => out.includes(w));
+  const first = out.split("\n").find((l) => l.trim() !== "") ?? "";
+  console.log(`${label.padEnd(18)} ${kind.padEnd(13)} ${hit ? "OK" : "MISSING"}  ${first.slice(0, 110)}`);
+  if (!hit) console.log(out.slice(-600));
+  return hit;
+}
+
+/** A head's own folder names no model list, in its settings or in its picker cache. */
+function folderPickerFree(head: string, env: Json): boolean {
+  const config = env["CLAUDE_CONFIG_DIR"];
+  check(config, `${head}: the launch recipe names no CLAUDE_CONFIG_DIR`);
+  const settings = JSON.parse(readFileSync(join(config, "settings.json"), "utf8")) as Json;
+  const state = JSON.parse(readFileSync(join(config, ".claude.json"), "utf8")) as Json;
+  return pickerFree(settings) && !("additionalModelOptionsCache" in state);
+}
+
+const doorUrl = (port: string) => `http://127.0.0.1:${port}/door`;
+
 async function launch(port: string, key: string, head: string): Promise<Json> {
   const resp = await fetch(`http://127.0.0.1:${port}/launch/${head}`, {
     method: "POST",
@@ -161,7 +201,7 @@ async function exampleProviders(t: Json, d: Json, port: string, key: string, hom
   const overlay = settingsOverlay(reply["argv"]);
   check(overlay, "claude: the door launch carries no --settings overlay");
   check(pickerFree(overlay), "claude: the door launch --settings overlay carries a model picker list");
-  check(String(env["ANTHROPIC_BASE_URL"]).endsWith("/door"), `claude: ANTHROPIC_BASE_URL=${env["ANTHROPIC_BASE_URL"]}`);
+  check(env["ANTHROPIC_BASE_URL"] === doorUrl(port), `claude: ANTHROPIC_BASE_URL=${env["ANTHROPIC_BASE_URL"]}`);
   check(env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] === "1", "claude: model discovery is not on");
   check(env["CLAUDE_CODE_PROMPT_CACHE_TTL"] === "1h", `claude: CLAUDE_CODE_PROMPT_CACHE_TTL=${env["CLAUDE_CODE_PROMPT_CACHE_TTL"]}`);
   check(!("CLAUDE_CONFIG_DIR" in env), `claude: unexpected CLAUDE_CONFIG_DIR=${env["CLAUDE_CONFIG_DIR"]}`);
@@ -171,21 +211,7 @@ async function exampleProviders(t: Json, d: Json, port: string, key: string, hom
   for (const [provider, p] of Object.entries<Json>(obj(t["providers"]))) {
     const kind: string = String(obj(p["auth"])["kind"] ?? "");
     if (kind === "client") continue;
-    const proc = Bun.spawnSync(["timeout", "10", join(home, ".local", "bin", "splice"), "login", provider], {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const out = proc.stdout.toString() + proc.stderr.toString();
-    const flow = LOGIN_FLOWS[kind];
-    check(flow, `${provider}: no login expectation for auth kind '${kind}'`);
-    const hit = flow.all ? flow.words.every((w) => out.includes(w)) : flow.words.some((w) => out.includes(w));
-    const first = out.split("\n").find((l) => l.trim() !== "") ?? "";
-    console.log(`${provider.padEnd(18)} ${kind.padEnd(13)} ${hit ? "OK" : "MISSING"}  ${first.slice(0, 110)}`);
-    if (!hit) {
-      console.log(out.slice(-600));
-      failed.push(provider);
-    }
+    if (!loginReaches(provider, kind, [join(home, ".local", "bin", "splice"), "login", provider])) failed.push(provider);
   }
   check(failed.length === 0, `login verb did not reach its provider flow for: ${JSON.stringify(failed)}`);
 }
@@ -256,26 +282,18 @@ async function exampleHeads(example: string, headsFile: string, port: string, ho
         check(overlay, `${head}: the launch carries no --settings, where it hands Claude Code the head's settings`);
         pickerOk = pickerFree(overlay);
       } else {
-        const config = env["CLAUDE_CONFIG_DIR"];
-        check(config, `${head}: the launch recipe names no CLAUDE_CONFIG_DIR`);
-        const settings = JSON.parse(readFileSync(join(config, "settings.json"), "utf8")) as Json;
-        const state = JSON.parse(readFileSync(join(config, ".claude.json"), "utf8")) as Json;
-        pickerOk = pickerFree(settings) && !("additionalModelOptionsCache" in state);
+        pickerOk = folderPickerFree(head, env);
       }
     } else {
       // head-catalog: every head that does not forward the caller's login starts Claude Code in gateway mode at
-      // this machine's door, on its own model as the gateway lists it, with no list of its own and the door's one
-      // window.
-      const config = env["CLAUDE_CONFIG_DIR"];
-      check(config, `${head}: the launch recipe names no CLAUDE_CONFIG_DIR`);
-      const settings = JSON.parse(readFileSync(join(config, "settings.json"), "utf8")) as Json;
-      const state = JSON.parse(readFileSync(join(config, ".claude.json"), "utf8")) as Json;
-      pickerOk = pickerFree(settings) && !("additionalModelOptionsCache" in state);
+      // this machine's door, on its own model as the gateway lists it, with no list of its own and the window of
+      // that model.
+      pickerOk = folderPickerFree(head, env);
       tierOk = !Object.keys(env).some((k) => k.startsWith("ANTHROPIC_DEFAULT_"));
       windowOk =
-        /^[0-9]+$/.test(String(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"])) &&
+        env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] === String(want) &&
         env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] === "1" &&
-        String(env["ANTHROPIC_BASE_URL"]).endsWith("/door") &&
+        env["ANTHROPIC_BASE_URL"] === doorUrl(port) &&
         env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] === undefined;
     }
     const wantModel = isClient || pinned === "" ? pinned : `${String(h["discovery_prefix"] ?? "")}${pinned}`;
@@ -302,21 +320,7 @@ async function exampleHeads(example: string, headsFile: string, port: string, ho
     if (head === CLAUDE_HEAD) continue; // `claude login` is Claude Code's own, not a verb splice answers
     const kind: string = t["providers"][h["provider"]]["auth"]["kind"];
     const command: string = obj(h["claude"])["command"] ?? head;
-    const proc = Bun.spawnSync(["timeout", "10", join(home, ".local", "bin", command), "login"], {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const out = proc.stdout.toString() + proc.stderr.toString();
-    const flow = LOGIN_FLOWS[kind];
-    check(flow, `${command}: no login expectation for auth kind '${kind}'`);
-    const hit = flow.all ? flow.words.every((w) => out.includes(w)) : flow.words.some((w) => out.includes(w));
-    const first = out.split("\n").find((l) => l.trim() !== "") ?? "";
-    console.log(`${command.padEnd(18)} ${kind.padEnd(13)} ${hit ? "OK" : "MISSING"}  ${first.slice(0, 110)}`);
-    if (!hit) {
-      console.log(out.slice(-600));
-      failed.push(command);
-    }
+    if (!loginReaches(command, kind, [join(home, ".local", "bin", command), "login"])) failed.push(command);
   }
   check(failed.length === 0, `login verb did not reach its provider flow for: ${JSON.stringify(failed)}`);
 }
@@ -348,18 +352,11 @@ async function restartedGateway(port: string, state: string): Promise<void> {
 }
 
 if (import.meta.main) {
-  const [verb = "", ...a] = process.argv.slice(2);
-  try {
-    if (verb === "count-tokens") countTokens();
-    else if (verb === "restarted-gateway") await restartedGateway(a[0] ?? "", a[1] ?? "");
-    else if (verb === "launch-recipe") launchRecipe(a[0] ?? "");
-    else if (verb === "example-heads") await exampleHeads(a[0] ?? "", a[1] ?? "", a[2] ?? "", a[3] ?? "");
-    else {
-      console.log(`topology_checks.ts: unknown verb '${verb}' (count-tokens, launch-recipe, example-heads, restarted-gateway)`);
-      process.exit(2);
-    }
-  } catch (e) {
-    console.log(e instanceof CheckFailed ? e.message : `topology_checks.ts ${verb}: ${String(e)}`);
-    process.exit(1);
-  }
+  await runVerb("topology_checks.ts", {
+    "count-tokens": countTokens,
+    "launch-recipe": ([port = ""]) => launchRecipe(port),
+    "doctor-reports": ([first = "", second = ""]) => doctorReports(first, second),
+    "example-heads": ([example = "", heads = "", port = "", home = ""]) => exampleHeads(example, heads, port, home),
+    "restarted-gateway": ([port = "", state = ""]) => restartedGateway(port, state),
+  });
 }

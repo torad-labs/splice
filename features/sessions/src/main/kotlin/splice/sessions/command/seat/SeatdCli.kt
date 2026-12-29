@@ -10,7 +10,6 @@ import java.nio.file.Path
 internal enum class SeatStartMode {
     ATTACH,
     DETACHED_JSON,
-    DETACHED_TEXT,
 }
 
 internal data class SeatStartRequest(
@@ -64,7 +63,6 @@ internal class SeatdCli(
             when (request.mode) {
                 SeatStartMode.ATTACH -> add("--attach")
                 SeatStartMode.DETACHED_JSON -> add(SEATD_JSON_FLAG)
-                SeatStartMode.DETACHED_TEXT -> Unit
             }
             if (request.extraArgs.isNotEmpty()) {
                 add("--")
@@ -87,18 +85,7 @@ internal class SeatdCli(
     fun status(name: String): SeatdReply =
         invoke(listOf("status", name, SEATD_JSON_FLAG), inheritIo = false, expectJson = true)
 
-    fun readScreen(name: String, since: String? = null): SeatdReply {
-        val args = buildList {
-            add("read-screen")
-            add(name)
-            since?.let {
-                add("--since")
-                add(it)
-            }
-            add(SEATD_JSON_FLAG)
-        }
-        return invoke(args, inheritIo = false, expectJson = true)
-    }
+    fun readScreen(name: String, since: String? = null): SeatdReply = asked("read-screen", name, "--since", since)
 
     fun capture(name: String): SeatdReply =
         invoke(listOf("capture", name, SEATD_JSON_FLAG), inheritIo = false, expectJson = true)
@@ -106,17 +93,12 @@ internal class SeatdCli(
     fun stop(name: String): SeatdReply =
         invoke(listOf("stop", name, SEATD_JSON_FLAG), inheritIo = false, expectJson = true)
 
-    fun resume(name: String, sessionId: String? = null): SeatdReply {
-        val args = buildList {
-            add("resume")
-            add(name)
-            sessionId?.let {
-                add("--session")
-                add(it)
-            }
-            add(SEATD_JSON_FLAG)
-        }
-        return invoke(args, inheritIo = false, expectJson = true)
+    fun resume(name: String, sessionId: String? = null): SeatdReply = asked("resume", name, "--session", sessionId)
+
+    /** `<verb> <name> [<flag> <value>] --json`, the flag only with a [value]. */
+    private fun asked(verb: String, name: String, flag: String, value: String?): SeatdReply {
+        val option = value?.let { listOf(flag, it) }.orEmpty()
+        return invoke(listOf(verb, name) + option + SEATD_JSON_FLAG, inheritIo = false, expectJson = true)
     }
 
     private fun invoke(args: List<String>, inheritIo: Boolean, expectJson: Boolean): SeatdReply {

@@ -41,7 +41,7 @@ export function sharedGate(root: string): string {
  *  shim passes, since what is inside the fence is install's own. */
 function isShim(text: string): boolean {
   const close = `\n${SHIM_END}\n`;
-  return text.startsWith(`#!/bin/sh\n${SHIM_BEGIN}\n`) && text.indexOf(close) === text.length - close.length;
+  return text.startsWith(`#!/bin/sh\n${SHIM_BEGIN}\n`) && text.endsWith(close) && text.split(close).length === 2;
 }
 
 /** Writes both shims into [hooksDir]. Idempotent. Refuses to replace a hook that holds anything but a splice shim, and leaves every

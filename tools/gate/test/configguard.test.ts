@@ -2,7 +2,7 @@
 // this proves the wall can actually fail. The real checker runs against a mirrored tree — every
 // file it reads — so fixtures never touch the repo's own config.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { configGuardProblems } from "../src/lib/configguard.ts";
@@ -36,6 +36,18 @@ function withFixture(yaml: string, check: (problems: string[]) => void): void {
   }
 }
 
+/** Judges the tree with the file at [path] changed, and puts the file back. */
+const withEdited = (path: string) => (mutate: (text: string) => string, check: (problems: string[]) => void): void => {
+  const file = join(tmp, path);
+  const original = readFileSync(file, "utf8");
+  writeFileSync(file, mutate(original));
+  try {
+    check(guard());
+  } finally {
+    writeFileSync(file, original);
+  }
+};
+
 describe("the config guard", () => {
   // ── the severity wall: 6 dodges that a line grep waved through, 2 shapes that must still pass ─
   test("1. DR-115: a second YAML doc downgraded to warning fails, not hides behind doc one", () => {
@@ -63,16 +75,7 @@ describe("the config guard", () => {
       expect(p).toEqual([]));
   });
   // ── the detekt posture ───────────────────────────────────────────────────────────────────────
-  const detekt = () => join(tmp, "quality", "detekt", "detekt.yml");
-  function withDetekt(mutate: (text: string) => string, check: (problems: string[]) => void): void {
-    const original = readFileSync(detekt(), "utf8");
-    writeFileSync(detekt(), mutate(original));
-    try {
-      check(guard());
-    } finally {
-      writeFileSync(detekt(), original);
-    }
-  }
+  const withDetekt = withEdited("quality/detekt/detekt.yml");
   test("a declared detekt baseline is refused", () => {
     withDetekt((t) => `baseline: detekt-baseline.xml\n${t}`, (p) => expect(names(p, "declares a baseline")).toBe(true));
   });
@@ -80,12 +83,19 @@ describe("the config guard", () => {
     withDetekt((t) => t.replace(/maxIssues:\s*0/, "maxIssues: 5"), (p) => expect(names(p, "maxIssues must be 0")).toBe(true));
     withDetekt((t) => t.replace(/warningsAsErrors:\s*true/, "warningsAsErrors: false"), (p) =>
       expect(names(p, "warningsAsErrors must be true")).toBe(true));
+    // The value detekt reads decides, not the same words in a comment beside it.
+    withDetekt((t) => t.replace(/maxIssues:\s*0/, "maxIssues: 5 # maxIssues: 0"), (p) => expect(names(p, "maxIssues must be 0")).toBe(true));
+    withDetekt((t) => t.replace(/warningsAsErrors:\s*true/, "warningsAsErrors: false # warningsAsErrors: true"), (p) =>
+      expect(names(p, "warningsAsErrors must be true")).toBe(true));
   });
   test("a baseline file anywhere in the tree is refused by name", () => {
     mkdirSync(join(tmp, "app"), { recursive: true });
     writeFileSync(join(tmp, "app", "detekt-baseline.xml"), "<SmellBaseline/>\n");
     try {
       expect(names(guard(), "baseline.xml exists (app/detekt-baseline.xml)")).toBe(true);
+      // Through a link that leads back up the tree, the same file is still one file.
+      symlinkSync("..", join(tmp, "app", "back"));
+      expect(guard().filter((p) => p.includes("baseline.xml exists"))).toHaveLength(1);
     } finally {
       rmSync(join(tmp, "app"), { recursive: true });
     }
@@ -122,16 +132,7 @@ describe("the config guard", () => {
   });
 
   // ── the Dependabot Kotlin scope (checks/config/dependabot-kotlin-scope.ts's arms until PR 6) ──
-  const dependabot = () => join(tmp, ".github", "dependabot.yml");
-  function withDependabot(mutate: (text: string) => string, check: (problems: string[]) => void): void {
-    const original = readFileSync(dependabot(), "utf8");
-    writeFileSync(dependabot(), mutate(original));
-    try {
-      check(guard());
-    } finally {
-      writeFileSync(dependabot(), original);
-    }
-  }
+  const withDependabot = withEdited(".github/dependabot.yml");
   test("an ignore glob that swallows kotlinx is refused by glob and name", () => {
     withDependabot((t) => t.replace('- dependency-name: "org.jetbrains.kotlin:*"', '- dependency-name: "org.jetbrains.kotlin*"'), (p) =>
       expect(names(p, "ignore glob 'org.jetbrains.kotlin*' swallows kotlinx name 'org.jetbrains.kotlinx.kover'")).toBe(true));
@@ -148,12 +149,16 @@ describe("the config guard", () => {
     withDependabot((t) => t.replace('package-ecosystem: "gradle"', 'package-ecosystem: "maven"'), (p) => expect(names(p, "no gradle update found")).toBe(true));
     withDependabot(() => "updates: [\n", (p) => expect(names(p, "not parseable YAML")).toBe(true));
   });
-  test("fnmatchCase is Python's, including the literal ] that opens a class", () => {
+  test("fnmatchCase is Python's, including the literal ] that opens a class and the ^ that negates nothing", () => {
     expect(fnmatchCase("org.jetbrains.kotlinx.kover", "org.jetbrains.kotlin*")).toBe(true);
     expect(fnmatchCase("org.jetbrains.kotlinx.kover", "org.jetbrains.kotlin.*")).toBe(false);
     expect(fnmatchCase("org.jetbrains.kotlin:kotlin-stdlib", "org.jetbrains.kotlin:*")).toBe(true);
     expect(fnmatchCase("]", "[!]a]")).toBe(false);
     expect(fnmatchCase("b", "[!]a]")).toBe(true);
     expect(fnmatchCase("abc", "[!]a]")).toBe(false);
+    for (const [name, matches] of [["a", true], ["^", true], ["b", false]] as const) {
+      expect(fnmatchCase(name, "[^a]")).toBe(matches);
+      expect(fnmatchCase(name, "[!^a]")).toBe(!matches);
+    }
   });
 });

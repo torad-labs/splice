@@ -86,7 +86,7 @@ function scanMirrorDefinitions(
   const config = readSgConfig(sgconfigPath);
   const rule = readRules(config.ruleDirs).find((candidate) => candidate.id === MIRROR_DEFINITION_RULE);
   if (!rule) throw new Error(`gate: missing ${MIRROR_DEFINITION_RULE}`);
-  const doc = Bun.YAML.parse(readFileSync(rule.path, "utf8")) as Node;
+  const { doc } = rule;
   const body = doc.rule;
   if (!isNode(body) || !isNode(body.not) || !isNode(body.not.inside)) {
     throw new Error(`gate: ${MIRROR_DEFINITION_RULE} has no owner exception to verify`);
@@ -110,7 +110,7 @@ export function singleSourceProblems(repoRoot: string, sgconfigPath: string): st
   const config = readSgConfig(sgconfigPath);
   const util = Bun.YAML.parse(readFileSync(join(repoRoot, "quality/rules/utils", `${UTIL}.yml`), "utf8")) as Node;
   const guards = readRules(config.ruleDirs)
-    .map((rule) => Bun.YAML.parse(readFileSync(rule.path, "utf8")) as Node)
+    .map(({ doc }) => doc)
     .filter((doc) => JSON.stringify(doc.rule).includes(`"${UTIL}"`));
   if (guards.length === 0) return [];
   const variants = guards.map((doc) => ({ ...doc, rule: declarationsOnly(doc.rule), utils: { [UTIL]: util.rule } }));

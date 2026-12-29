@@ -6,7 +6,7 @@ import { jarFingerprint } from "../../../e2e/test/recut-rehearsal.ts";
 import { stagedJourneyJar } from "../../../release/src/commands/accept.ts";
 import { SHIM_RELATIVE } from "../../../release/src/lib/shim.ts";
 import { hostJar, verifyArtifacts, verifyCases, type StagedAssets } from "./journeys.ts";
-import { existsSync, mkdirSync, readFileSync, copyFileSync, appendFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, copyFileSync, appendFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { readLadder, runDirectLegs } from "../commands/hook.ts";
 import { ciChanges, ciSelection } from "../lib/ci-selection.ts";
@@ -14,7 +14,7 @@ import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
 import { dropOldest, files, hash, json, safePath, save } from "./files.ts";
-import { JVM_SHARDS, jvmLanes, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
+import { JVM_SHARDS, classShards, jvmLanes, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
 
 interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; consoleJvm: boolean; }
 export interface FileRecord { path: string; hash: string; }
@@ -157,6 +157,19 @@ function journeyContext(plan: CandidatePlan, worker: string, hub: boolean): Jour
   };
 }
 
+/** The worker's own test and ladder tasks have to run: a task Gradle skipped (its onlyIf said no, or it is disabled) proves nothing.
+ *  Up to date, from the cache and no source are Gradle's own verdicts. The other checks may be skipped: ktlint's report tasks
+ *  are, for a source set that holds nothing to report. */
+function requireExecuted(trace: string, tasks: readonly string[], graph: readonly TaskNode[]): void {
+  const rows = readFileSync(trace, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { path: string; skipped: string | null });
+  const outcomes = new Map(rows.map(({ path, skipped }) => [path, skipped]));
+  for (const task of tasks) {
+    const outcome = outcomes.get(task);
+    const mustRun = ["test", "ladder"].includes(graph.find(({ path }) => path === task)?.kind ?? "");
+    if (outcome === undefined || (mustRun && outcome === "SKIPPED")) throw new Error(`Worker did not execute ${task}${outcome ? `: ${outcome}` : ""}`);
+  }
+}
+
 export async function execute(id: string): Promise<number> {
   const plan = planRead();
   if (plan.main && process.env.GITHUB_ACTIONS !== "true") throw new Error("Main CI workers require the fresh checkout of an Actions runner; a local tree holds other builds' output");
@@ -164,6 +177,10 @@ export async function execute(id: string): Promise<number> {
   if (!worker) throw new Error(`Unknown worker ${id}`);
   const output = join(root(), ".ci", "out", id), records: FileRecord[] = [];
   mkdirSync(output, { recursive: true });
+  // Every Test task has one owner, or one for each class of a split suite. A worker answers for the reports of its own tasks,
+  // in the directories Gradle exported, and starts without an earlier build's.
+  const reports = plan.graph.flatMap((task) => task.reports && worker.tasks.includes(task.path) ? [safePath(root(), task.reports)] : []);
+  for (const directory of reports) rmSync(directory, { recursive: true, force: true });
   let ok = false;
   let context: JourneyContext | undefined;
   try {
@@ -208,6 +225,8 @@ export async function execute(id: string): Promise<number> {
         env.SPLICE_CI_SHARDS = shardFile;
       }
       const trace = join(output, "tasks.jsonl"); env.SPLICE_CI_TRACE = trace;
+      // Gradle appends to it, so an earlier attempt's rows would answer for this one.
+      writeFileSync(trace, "");
       if (worker.tasks.length) {
         // Parallel app and test compilations share one Kotlin daemon. The local 1536 MiB
         // default exhausted its heap on a hosted JVM shard before tests could finish.
@@ -217,10 +236,7 @@ export async function execute(id: string): Promise<number> {
         rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...compiler,
           ...worker.tasks.flatMap((task) => plan.consoleJvm && task === ":app:test" ? CONSOLE_JVM : [task]),
           ...excluded.flatMap((task) => ["-x", task])], env);
-        if (rc === 0) {
-          const observed = new Set(readFileSync(trace, "utf8").trim().split("\n").filter(Boolean).map((line) => (JSON.parse(line) as {path:string}).path));
-          for (const task of worker.tasks.filter((task) => !task.startsWith("build-logic:"))) if (!observed.has(task)) throw new Error(`Worker did not execute ${task}`);
-        }
+        if (rc === 0) requireExecuted(trace, worker.tasks.filter((task) => !task.startsWith("build-logic:")), plan.graph);
       }
       const legs = readLadder(root()).filter((leg) => worker.direct.includes(leg.task));
       if (legs.length !== worker.direct.length) throw new Error("Direct-leg inventory changed");
@@ -230,12 +246,7 @@ export async function execute(id: string): Promise<number> {
     ok = rc === 0;
     return rc;
   } finally {
-    const reportFiles = id.startsWith("macos") ? [] : plan.graph.filter((task) => task.kind === "test").flatMap((task) => {
-      // Actual report directories are exported by Gradle, not inferred from module names.
-      const extra = task as TaskNode & { reports?: string };
-      return extra.reports ? files(safePath(root(), extra.reports)).filter((file) => file.endsWith(".xml")) : [];
-    });
-    for (const file of new Set(reportFiles)) {
+    for (const file of reports.flatMap(files).filter((path) => path.endsWith(".xml"))) {
       const path = relative(root(), file), dest = safePath(join(output, "reports"), path);
       mkdirSync(dirname(dest), { recursive: true }); copyFileSync(file, dest); records.push({ path, hash: hash(readFileSync(file)) });
     }
@@ -305,13 +316,8 @@ export async function collect(directory: string): Promise<number> {
     }
   }
   if(plan.main&&PRODUCTS.some(path=>!productPaths.has(path)))throw new Error("Incomplete main product inventory");
-  for (const task of plan.sharded) {
-    const manifests = files(resolve(directory)).filter((file)=>file.endsWith(`/shards/${task.replaceAll(":","_")}.json`)).map((file)=>json(file) as {candidates:string[];selected:string[];index:number;count:number});
-    const count = shardCount(plan);
-    if (manifests.length!==count || new Set(manifests.map(m=>m.index)).size!==count) throw new Error(`Missing class shard ${task}`);
-    const inventory=JSON.stringify(manifests[0]!.candidates),selected=manifests.flatMap(m=>m.selected);
-    if(manifests.some(m=>m.count!==count||JSON.stringify(m.candidates)!==inventory)||new Set(selected).size!==selected.length||JSON.stringify([...selected].sort())!==inventory)throw new Error(`Incomplete class partition ${task}`);
-  }
+  const jvm = Array.from({ length: shardCount(plan) }, (_, index) => dirname(paths[receipts.findIndex(({ worker }) => worker === `jvm-${index}`)]!));
+  for (const task of plan.sharded) classShards(task, jvm);
   if (plan.discovery) {
     // All producers were checked above and their same-candidate XML restored. Run the
     // existing discovery implementation without repeating its producer tasks.

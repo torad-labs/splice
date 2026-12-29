@@ -34,6 +34,15 @@ class LawGraph extends Map<string, readonly string[]> {
   }
 }
 
+/** The module that owns [path]: the one with the longest directory prefix. */
+export function ownerOf<M extends { readonly dir: string }>(modules: readonly M[], path: string): M | undefined {
+  let best: M | undefined;
+  for (const module of modules) {
+    if (path.startsWith(`${module.dir}/`) && (best === undefined || module.dir.length > best.dir.length)) best = module;
+  }
+  return best;
+}
+
 /** Parses gradle/module-law.txt, whose lines are `<module> -> <dep> <dep>`; `#` lines and blanks are skipped. */
 export function parseModuleGraph(text: string): ModuleGraph {
   const graph = new LawGraph();

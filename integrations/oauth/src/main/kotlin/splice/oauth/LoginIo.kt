@@ -1,8 +1,7 @@
-// NEW: the two OS-touching primitives shared by every login flow (browser OAuth + device flow):
-// openBrowser (best-effort, loopback-safe) and writeCredentialFile (atomic 0600 write, no
-// world-readable window). Extracted verbatim from OAuthLoginFlow so DeviceLoginFlow reuses the
-// exact same secure-write pattern instead of re-deriving it. Every operator-facing line goes out
-// through [TerminalOutput] (LAYOUT-01); the terminal-and-install half is app's cli/auth/CliSignIn.kt.
+// NEW: the two OS-touching steps shared by every login flow (browser OAuth + device flow): opening the
+// browser (best-effort, loopback-safe) and writing the signed-in credential (atomic, owner-only). Every
+// operator-facing line goes out through [TerminalOutput] (LAYOUT-01); the terminal-and-install half is
+// app's cli/auth/CliSignIn.kt.
 package splice.oauth
 
 import io.ktor.client.request.HttpRequestBuilder
@@ -58,8 +57,9 @@ public fun interface LoginObserver {
     public fun announced(detail: LoginAnnouncement)
 }
 
-/** One flow's externally-visible progress. [userCode]/[verificationUri] are the device flow's;
- *  [browserUrl] is the OAuth flow's — a flow fills only the pair it has. */
+/** One flow's externally-visible progress. [browserUrl] alone is a link that needs nothing typed: the browser flow's
+ *  sign-in page, or a device flow's link that carries its code. [userCode] with [verificationUri] is a device flow
+ *  whose code the person types on that page. */
 public data class LoginAnnouncement(
     public val userCode: String? = null,
     public val verificationUri: String? = null,
@@ -184,12 +184,6 @@ internal class LoginIo(
     /** Best-effort open of a URL in the operator's default browser; false when unsupported/failed. */
     internal fun openBrowser(url: String): Boolean = browser.open(url)
 
-    // Write credentials atomically at 0600 — routes to the shared primitive. This file held the
-    // canonical copy SecureFile was lifted from; delegating keeps a single source of truth.
-    internal fun writeCredentialFile(path: Path, content: String) {
-        SecureFile.writeAtomic0600(path, content)
-    }
-
     /** DR-172: an HTTP 200 is not a sign-in, and this is the boundary that decides the message.
      *
      *  Both flows treated `isSuccess` as the whole test and wrote whatever the body produced. A
@@ -236,7 +230,7 @@ internal class LoginIo(
     ): Path? =
         Cancellables.runCatchingCancellable {
             if (account == null || account.primary) {
-                underRefreshLock(path) { writeCredentialFile(path, mergedOntoDisk(path, signedIn)) }
+                underRefreshLock(path) { SecureFile.writeAtomic0600(path, mergedOntoDisk(path, signedIn)) }
                 path
             } else {
                 persistLabeled(path, account, signedIn.json)

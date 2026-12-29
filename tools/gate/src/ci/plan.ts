@@ -1,8 +1,12 @@
 import type { ArtifactHashes, JourneyResult } from "../../../e2e/src/matrix/journey-results.ts";
 import { inventory, verifyCases, type JourneyCase, type StagedAssets } from "./journeys.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { json } from "./files.ts";
 import observedDurations from "../../config/ci-task-durations.json";
 
-export interface TaskNode { path: string; deps: string[]; kind: string; actions: boolean; }
+/** One task of the graph Gradle exported. [reports] is where a Test task writes its JUnit XML, as Gradle itself says. */
+export interface TaskNode { path: string; deps: string[]; kind: string; actions: boolean; reports?: string; }
 export interface Worker { id: string; tasks: string[]; direct: string[]; cases?: JourneyCase[]; }
 export interface Plan { workers: Worker[]; obligations: string[]; sharded: string[]; discovery: boolean; staged?: StagedAssets; }
 export interface Receipt { worker: string; candidate: string; plan: string; ok: boolean; tasks: string[]; direct: string[]; results?: JourneyResult[]; artifacts?: ArtifactHashes; buildFingerprint?: string; }
@@ -99,6 +103,26 @@ export function partitionGraph(
   const mac = packaged.tasks.filter(task => task === ":envE2eMatrix" || task === ":e2eFullMatrix");
   workers.push({ id: "macos", tasks: [], direct: mac.map(task => task.slice(1)), cases: inventory(mac, "darwin") });
   return { workers, obligations: obligations.map((task) => task.path), sharded, discovery: byPath.has(":verifyTestDiscovery") };
+}
+
+/** What ci.init.gradle writes beside a JVM worker's receipt: the classes of a split suite it found, and those it ran. */
+interface ClassShard { task: string; candidates: string[]; selected: string[]; index: number; count: number; }
+
+/** The class partition of [task], read from the JVM workers' own receipt folders in worker order: worker jvm-N ran shard N,
+ *  every worker found the same classes, and each class ran on one of them. */
+export function classShards(task: string, receipts: readonly string[]): ClassShard[] {
+  const shards = receipts.map((folder, index) => {
+    const manifest = join(folder, "shards", `${task.replaceAll(":", "_")}.json`);
+    if (!existsSync(manifest)) throw new Error(`Missing class shard ${index} of ${task}`);
+    const shard = json(manifest) as ClassShard;
+    if (shard.task !== task || shard.index !== index || shard.count !== receipts.length) throw new Error(`Wrong class shard ${index} of ${task}`);
+    return shard;
+  });
+  const inventory = JSON.stringify(shards[0]!.candidates);
+  if (shards.some((shard) => JSON.stringify(shard.candidates) !== inventory) || JSON.stringify(shards.flatMap((shard) => shard.selected).sort()) !== inventory) {
+    throw new Error(`Incomplete class partition ${task}`);
+  }
+  return shards;
 }
 
 /** The uploaded receipts, plus the plan's own empty ones for workers that uploaded none. The macOS job runs its worker

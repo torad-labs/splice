@@ -11,7 +11,7 @@
       "task": "gateRules",
       "inputs": ["quality/rules/**","sgconfig.yml","tools/gate/**","quality/detekt/detekt.yml",".github/dependabot.yml","**/*.kt","**/*.kts","**/*.java","**/*.html","**/*.css","**/*.js","**/*.ts","**/*.mts","**/*.cts","**/baseline.xml","**/detekt-baseline.xml"],
       "commit": ["sgconfig.yml","quality/rules/**"],
-      "why": "The ast-grep walls, then RULE ROUTING (the walls prove the routed rules pass and cannot prove they are ALL routed; .rules/kotlin sat unreferenced for a month reporting zero findings), then the CONFIG GUARD (no detekt baseline, maxIssues 0, every rule document severity:error, the dependabot scope, the concentration leg's routing), then the P1 coverage proof.",
+      "why": "The ast-grep walls, then RULE ROUTING (the walls prove the routed rules pass and cannot prove they are ALL routed; .rules/kotlin sat unreferenced for a month reporting zero findings), then the CONFIG GUARD (no detekt baseline, maxIssues 0, every rule document severity:error, the dependabot scope), then the P1 coverage proof.",
       "commitCommand": ["bun", "tools/gate", "rules", "--tests"],
       "command": ["bun", "tools/gate", "rules"]
     },
@@ -59,7 +59,7 @@
     },
     {
       "task": "accountJourneys",
-      "inputs": ["tools/e2e/**", "tools/lib/**", "features/accounts/src/main/**", "integrations/oauth/src/main/**", "integrations/providers/*/src/main/**", "core/src/main/kotlin/splice/core/topology/AuthKind.kt", "core/src/main/kotlin/splice/core/config/**", "features/auth/src/main/**", "features/setup/src/main/kotlin/splice/setup/auth/**", "app/src/main/kotlin/splice/app/control/**", "app/src/main/resources/console/deck-accounts.js", "app/src/main/resources/console/deck-common.js"],
+      "inputs": ["tools/e2e/**", "tools/lib/**", "features/accounts/src/main/**", "integrations/oauth/src/main/**", "integrations/providers/*/src/main/**", "core/src/main/kotlin/splice/core/topology/AuthKind.kt", "core/src/main/kotlin/splice/core/config/**", "features/auth/src/main/**", "features/setup/src/main/kotlin/splice/setup/auth/**", "app/src/main/kotlin/splice/app/control/**", "app/src/main/resources/console/api.js", "app/src/main/resources/console/deck-accounts.js", "app/src/main/resources/console/deck-common.js"],
       "why": "An occupied login survives Add, and removal and sign-in work independently, for each registered synthetic profile on the packaged Console, and after B signs in A's credential still identifies A. The row reads every owner a login passes through: each provider's own sign-in and refresh, the account store and roster the Console lists, and the control mounts that serve them. A registered kind with no case fails by name (the profile list is read from AuthKind.kt, so a new kind owes both cases), and the hermetic isolation arms of the sign-in command (signin-isolation) run in the e2eFullMatrix row.",
       "command": ["bun", "tools/e2e", "signin"],
       "dependsOn": [":app:shadowJar"]

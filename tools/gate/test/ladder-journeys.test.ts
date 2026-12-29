@@ -65,6 +65,7 @@ describe("a change to what a journey judges selects that journey", () => {
       "app/src/main/kotlin/splice/app/control/mount/AccountsMount.kt",
       "app/src/main/kotlin/splice/app/control/RosterAccountNames.kt",
       "app/src/main/kotlin/splice/app/control/gateway/GatewayProviderSnapshots.kt",
+      "app/src/main/resources/console/api.js",
       "app/src/main/resources/console/deck-accounts.js",
     ]) expect(selects(path, ACCOUNTS), `${path} ${ACCOUNTS}`).toBe(true);
     for (const path of [

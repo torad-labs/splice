@@ -1,6 +1,4 @@
-// NEW: V4-63 split of UpstreamClientRetryPolicyTest.kt, the status family. Pure move: every
-// test below is byte-identical to its original, same name, no assertion changes. Helpers shared with
-// the sibling classes live in UpstreamClientRetryFixture.kt.
+// Helpers shared with the sibling classes live in UpstreamClientRetryFixture.kt.
 package splice.upstream.transport
 
 import io.ktor.client.engine.mock.MockEngine
@@ -23,17 +21,9 @@ class UpstreamClientStatusTest {
     @Test
     fun `every failure status no table names retries, so 501 and 409 are not terminal on the first try`() = runTest {
         // V4-62, operator law: "we would retry on any error, no matter what, with different levels of
-        // retry and escalation + backoff." These two statuses were exactly what the previous version
-        // of this test pinned as terminal. They now take the same 200ms curve as a 503, and the
-        // BUDGET is what ends the turn — never the status code.
-        //
-        // The cost argument is in RetryPolicy: the whole default budget on that curve is about 1.5s,
-        // so a genuinely permanent 4xx is cheap to discover and a misclassified transient — a 403
-        // observed as overload, the muse 400 that was OUR bug — is expensive to miss.
-        //
-        // Failure-handling slice 3: a status the head's reader has no row for keeps that budget until slice 4's engine
-        // decides it. A plain 400 has a row: the request rejected as sent, which no re-send can change, so it left
-        // this loop with the classifier that could not name it.
+        // retry and escalation + backoff." A status the head's reader has no row for is sent again, and the
+        // budget ends the turn, never the status code. A plain 400 has a row: the request rejected as sent,
+        // which no re-send can change.
         for (status in listOf(HttpStatusCode.NotImplemented, HttpStatusCode.Conflict)) {
             val calls = AtomicInteger()
             val engine = MockEngine {
@@ -89,6 +79,4 @@ class UpstreamClientStatusTest {
         assertTrue(failure.evidence.body.orEmpty().length < 70_000)
         assertTrue(failure.evidence.body.orEmpty().endsWith("[… omitted …]"))
     }
-
-    // V4-61 REVERSED THIS: it pinned the give-up the operator reported as not retried.
 }

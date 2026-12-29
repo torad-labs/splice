@@ -24,24 +24,19 @@ public object NativeCodeModeOutput {
         supportsOriginal: Boolean = true,
         options: FormatOptions = FormatOptions(),
     ): List<JsonObject> {
-        val items = items(step).map { item -> imageDetail(item, supportsOriginal) }.toMutableList()
+        val observed = observation(step)
+        val items = observed.items.map { item -> imageDetail(item, supportsOriginal) }.toMutableList()
         val failure = (step as? CodeModeStep.Completed)?.takeUnless { it.terminated }?.error
         if (failure != null) items.add(textItem("Script error:\n$failure"))
-        val header = header(step, wallMillis, options)
+        val header = header(observed, wallMillis, options)
         return listOf(textItem(header)) + NativeCodeModeTruncation.content(items, maxOutputTokens)
     }
 
-    private fun header(step: CodeModeStep, wallMillis: Long, options: FormatOptions): String {
-        val timing = when (step) {
-            is CodeModeStep.Completed -> step.timing
-            is CodeModeStep.Yielded -> step.timing
-            is CodeModeStep.Calls, is CodeModeStep.Notified, is CodeModeStep.WaitingForResults -> null
-        }
-        val host = timing?.hostDuration
-        val totalMillis = options.handlerDurationMillis
-        val showOverhead = options.showCellOverhead && totalMillis != null
-        val wall = if (showOverhead && host != null) {
-            val total = checkNotNull(totalMillis).toDouble() / NATIVE_MILLIS_PER_SECOND
+    private fun header(observed: Observation, wallMillis: Long, options: FormatOptions): String {
+        val host = observed.timing?.hostDuration
+        val totalMillis = options.handlerDurationMillis.takeIf { options.showCellOverhead }
+        val wall = if (totalMillis != null && host != null) {
+            val total = totalMillis.toDouble() / NATIVE_MILLIS_PER_SECOND
             val hostSeconds = seconds(host)
             "${decimal(total, OVERHEAD_PLACES)} seconds (code-mode ${decimal(hostSeconds, OVERHEAD_PLACES)} seconds; " +
                 "overhead ${decimal(total - hostSeconds, OVERHEAD_PLACES)} seconds)"
@@ -54,7 +49,7 @@ public object NativeCodeModeOutput {
                 NATIVE_TENTHS
             "${decimal(rounded.toDouble(), 1)} seconds"
         }
-        return "${status(step)}\nWall time $wall\nOutput:\n"
+        return "${observed.status}\nWall time $wall\nOutput:\n"
     }
 
     private fun seconds(duration: Duration): Double =
@@ -70,31 +65,28 @@ public object NativeCodeModeOutput {
         put("text", value)
     }
 
-    private fun items(step: CodeModeStep): List<JsonObject> = when (step) {
-        is CodeModeStep.Completed -> step.content.ifEmpty {
-            step.output.takeIf(String::isNotEmpty)?.let {
-                listOf(textItem(it))
-            }.orEmpty()
-        }
-        is CodeModeStep.Yielded -> step.content.ifEmpty {
-            step.output.takeIf(String::isNotEmpty)?.let {
-                listOf(textItem(it))
-            }.orEmpty()
-        }
-        is CodeModeStep.Calls -> step.content
-        is CodeModeStep.Notified -> listOf(textItem(step.text))
-        is CodeModeStep.WaitingForResults -> step.output?.let { listOf(textItem(it)) }.orEmpty()
-    }
+    /** What a step shows the model: only a yielded or a completed script is a native execution observation. */
+    private data class Observation(
+        val status: String,
+        val timing: NativeCodeModeTiming?,
+        val items: List<JsonObject>,
+    )
 
-    private fun status(step: CodeModeStep): String = when (step) {
-        is CodeModeStep.Yielded -> "Script running with cell ID ${step.cellId}"
-        is CodeModeStep.Completed -> when {
-            step.terminated -> "Script terminated"
-            step.error != null -> "Script failed"
-            else -> "Script completed"
-        }
+    private fun observation(step: CodeModeStep): Observation = when (step) {
+        is CodeModeStep.Yielded ->
+            Observation("Script running with cell ID ${step.cellId}", step.timing, items(step.content, step.output))
+        is CodeModeStep.Completed -> Observation(status(step), step.timing, items(step.content, step.output))
         is CodeModeStep.Calls, is CodeModeStep.WaitingForResults, is CodeModeStep.Notified ->
             error("Only a native execution observation has a script status")
+    }
+
+    private fun items(content: List<JsonObject>, output: String): List<JsonObject> =
+        content.ifEmpty { if (output.isEmpty()) emptyList() else listOf(textItem(output)) }
+
+    private fun status(step: CodeModeStep.Completed): String = when {
+        step.terminated -> "Script terminated"
+        step.error != null -> "Script failed"
+        else -> "Script completed"
     }
 
     private fun imageDetail(item: JsonObject, supportsOriginal: Boolean): JsonObject {

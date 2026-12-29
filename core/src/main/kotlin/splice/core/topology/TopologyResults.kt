@@ -79,17 +79,13 @@ public data class SwitchedOff(
         put("inert", inert)
     }
 
-    /** This part with what [other] says about it too. */
-    public fun and(other: SwitchedOff): SwitchedOff = if (other.reason in reason) {
-        this
-    } else {
-        copy(
-            reason = "$reason; ${other.reason}",
-            line = listOfNotNull(line, other.line).minOrNull(),
-            setting = setting && other.setting,
-            inert = inert && other.inert,
-        )
-    }
+    /** This part with what [other] says about it too. A reason already said whole is not said twice. */
+    public fun and(other: SwitchedOff): SwitchedOff = copy(
+        reason = if ("; ${other.reason}; " in "; $reason; ") reason else "$reason; ${other.reason}",
+        line = listOfNotNull(line, other.line).minOrNull(),
+        setting = setting && other.setting,
+        inert = inert && other.inert,
+    )
 }
 
 /** Where a value goes to when a finding is fixed by moving it: [key] in the table [table] (both spelled as TOML), with

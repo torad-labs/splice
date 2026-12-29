@@ -24,12 +24,12 @@ internal class CodeModeJsonCollections(private val cursor: CodeModeJsonCursor, p
         cursor.take()
         if (cursor.peek() == ']') { cursor.take(); return }
         var index = 0
-        while (true) {
+        while (index != maximumElements) {
             if (cursor.peek() == null) cursor.fail(EOF_LIST)
             element.read(index++)
-            if (index == maximumElements) { finishSequence(); return }
-            if (!nextArray()) return
+            if (index != maximumElements && !nextArray()) return
         }
+        finishSequence()
     }
 
     private fun key(): String {

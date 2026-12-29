@@ -34,6 +34,11 @@ class UserHomeContractTest {
         assertEquals("/etc/splice.toml", UserHome.expand("/etc/splice.toml", env))
         assertEquals("rel/~/x", UserHome.expand("rel/~/x", env))
         assertEquals("~other/x", UserHome.expand("~other/x", env))
+
+        val declared = listOf("~", "~/", "~/work", "~//work", "/work", "rel/~/x").map {
+            UserHome.declared(it, Paths.get("/home/a")).toString()
+        }
+        assertEquals(listOf("/home/a", "/home/a", "/home/a/work", "/home/a/work", "/work", "rel/~/x"), declared)
     }
 
     @Test

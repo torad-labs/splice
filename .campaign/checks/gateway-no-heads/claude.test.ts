@@ -63,9 +63,6 @@ describe("gnh-claude", () => {
     const headed =
       anthropicToml(anthropic.url) +
       `
-[gateway]
-aliases = { "claude--" = "anthropic" }
-
 [heads.claude]
 provider = "anthropic"
 port = ${await freePort()}
@@ -74,11 +71,13 @@ discovery_prefix = "claude--"
 command = "claude"
 `;
     const s = await booted(headed, [["claude", "old", OLD]]);
-    expect(existsSync(join(s.state, "claude-accounts", "anthropic", "old"))).toBe(true);
-    // the head goes; the account stays the provider's
+    // while the head is there its accounts stay in its folder, so a retired command can be restored
+    expect(existsSync(join(s.state, "claude-accounts", "claude", "old"))).toBe(true);
+    // the head goes; the account becomes the provider's
     await s.stop();
-    s.writeConfig(anthropicToml(anthropic.url) + `\n[gateway]\naliases = { "claude--" = "anthropic" }\n`);
+    s.writeConfig(anthropicToml(anthropic.url));
     await s.start();
+    expect(existsSync(join(s.state, "claude-accounts", "anthropic", "old"))).toBe(true);
     toDoor(s);
     const x = await session(s);
     const before = anthropic.turns.length;

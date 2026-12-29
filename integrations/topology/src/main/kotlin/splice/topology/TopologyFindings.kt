@@ -292,7 +292,24 @@ internal class TopologyChecks(
         val provider = topology.providers[head.provider] ?: return@mapNotNull null
         FirstModelSelection(head.servedOn(provider)).refusal(provider, head.provider in topology.server.upstreams)
             ?.let { TopologyFinding("heads.$key", it) }
-    }
+    } + closedRosters()
+
+    /** A roster no discovery can add to is all its route will ever have, so a tier or a row naming no model of it is
+     *  found at a start. Left to the build, the route was skipped while `check-config` and `restart` called the file
+     *  fine. A tier a head lends its provider is judged on the head, so a wrong one leaves the provider on. */
+    private fun closedRosters(): List<TopologyFinding> =
+        HeadFallbacks(topology).routes().mapNotNull { (key, route) ->
+            route.takeIf {
+                topology.providers.getValue(key).modelSlots.isNotEmpty() &&
+                    !it.provider.discovery.enabled(it.provider, it.selection)
+            }?.rosterRefusal()?.let { TopologyFinding("providers.$key.model_slots", it) }
+        } + topology.heads.mapNotNull { (key, head) ->
+            val field = if (head.modelSlots.isEmpty()) "models" else "model_slots"
+            topology.providers[head.provider]
+                ?.takeIf { HeadCatalogStatics.refusal(head) == null && !it.discovery.enabled(it, head) }
+                ?.catalogRefusal(head)
+                ?.let { TopologyFinding("heads.$key.$field", it) }
+        }
 
     private fun rosters(): List<TopologyFinding> =
         HeadFallbacks(topology).routes().mapNotNull { (key, route) ->

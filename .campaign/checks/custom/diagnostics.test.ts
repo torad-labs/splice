@@ -1,8 +1,8 @@
 // cp-diagnostics: a person whose team provider does not work can see why without reading logs. `splice claude` (and
-// its --json `heads`) names each head of the door with its provider: whether it is listed in /model or left out and
-// why, its credential (held and until when, none, or failed and the command's own words), and the last error its
-// provider answered. `splice doctor` names a provider on command auth with its credential's state and how to sign in.
-// A row of /api/perf/turns carries the provider of the head that ran it, as every head's does.
+// its --json `providers`) names each provider of the gateway: whether it is listed in /model or left out and why, its
+// credential (held and until when, none, or failed and the command's own words), and the last error it answered.
+// `splice doctor` names a provider on command auth with its credential's state and how to sign in. A turn's row in
+// /api/perf/turns is listed under the provider that ran it.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { rows } from "../desktop/lib/desktop.ts";
@@ -12,9 +12,7 @@ import { Gateway, SELECTOR, TeamCli, acme, withCli } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
 
-interface HeadState {
-  head: string;
-  command: string;
+interface ProviderState {
   provider: string;
   listed: boolean;
   reason?: string;
@@ -26,13 +24,11 @@ let cli: TeamCli;
 let gw: Gateway;
 let s: Splice;
 
-function heads(): HeadState[] {
+function acmeState(): ProviderState | undefined {
   const r = s.cli(["claude", "--json"]);
   expect(r.code).toBe(0);
-  return json<{ heads?: HeadState[] }>(r).heads ?? [];
+  return json<{ providers?: ProviderState[] }>(r).providers?.find((p) => p.provider === "acme");
 }
-
-const acmeHead = () => heads().find((h) => h.head === "acme");
 
 beforeAll(async () => {
   cli = new TeamCli();
@@ -49,11 +45,10 @@ afterAll(async () => {
 });
 
 describe("cp-diagnostics", () => {
-  test("splice claude names the head, its provider, that it is listed, and the credential it holds until when", async () => {
+  test("splice claude names the provider, that it is listed, and the credential it holds until when", async () => {
     expect((await ask(await session(s), { model: SELECTOR })).status).toBe(200);
-    const h = acmeHead();
+    const h = acmeState();
     expect(h).toBeDefined();
-    expect(h!.provider).toBe("acme");
     expect(h!.listed).toBe(true);
     expect(h!.credential?.state).toBe("held");
     expect(Number.isNaN(Date.parse(h!.credential?.expires_at ?? ""))).toBe(false);
@@ -64,16 +59,14 @@ describe("cp-diagnostics", () => {
   test("the last error the provider answered is named, with its status", async () => {
     gw.next.push({ status: 503, message: "GLM-5.3-Flash is loading.", headers: { "retry-after": "5" } });
     await ask(await session(s), { model: SELECTOR });
-    await until("splice claude names the last error", () => acmeHead()?.last_error?.status === 503);
-    expect(acmeHead()!.last_error!.message).toContain("loading");
+    await until("splice claude names the last error", () => acmeState()?.last_error?.status === 503);
+    expect(acmeState()!.last_error!.message).toContain("loading");
   });
 
-  test("a row of /api/perf/turns carries the provider", async () => {
+  test("a turn's row in /api/perf/turns is listed under its provider", async () => {
     const id = crypto.randomUUID();
     expect((await ask(await session(s), { model: SELECTOR, session: id })).status).toBe(200);
-    let got: Awaited<ReturnType<typeof rows>> = [];
-    await until("the turn's row is recorded", async () => (got = await rows(s, "acme", id)).length > 0);
-    expect(got[0]!.provider).toBe("acme");
+    await until("the turn's row is listed under acme", async () => (await rows(s, "acme", id)).length > 0);
   });
 
   test("a credential command that fails is named with its own words, in splice claude and splice doctor", async () => {
@@ -81,7 +74,7 @@ describe("cp-diagnostics", () => {
     await s.restart();
     toDoor(s);
     await ask(await session(s), { model: SELECTOR });
-    const h = acmeHead();
+    const h = acmeState();
     expect(h!.credential?.state).toBe("failed");
     expect(h!.credential?.error ?? "").toContain("your Acme SSO session ended");
     const claude = s.cli(["claude"]);

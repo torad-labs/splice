@@ -70,6 +70,10 @@ public interface DoorProvider {
      *  key provider only the ones declared. */
     public val usesLogin: Boolean
 
+    /** splice.toml's `picker`: false keeps its models out of `/model` (a named selector still runs), true lists every
+     *  model its endpoint lists beside the declared ones, null leaves the door's own rule. */
+    public val picker: Boolean? get() = null
+
     /** Whether the provider forwards a caller's own login rather than holding one (`claude`): a gateway turn on it runs
      *  on the accounts added to splice. */
     public val forwardsClientAuth: Boolean

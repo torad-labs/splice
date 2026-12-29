@@ -95,7 +95,21 @@ internal class DoctorHeadChecks(private val doctorRuntime: DoctorRuntime) {
         val unbuilt = lineup.unbuilt.map { (key, why) ->
             DoctorCheck("provider $key", CheckStatus.WARN, "not running: $why", FIX_LOGS, fixKind = FixKind.COMMAND)
         }
-        return listOf(summary) + leftOut + unbuilt + lineup.providers.mapNotNull(::withoutFields)
+        val empty = lineup.served.filter { it.servedModels == 0 }.map(::withoutModels)
+        return listOf(summary) + leftOut + unbuilt + empty + lineup.providers.mapNotNull(::withoutFields)
+    }
+
+    /** A provider the gateway serves no model of: no turn can reach it, and the summary's count passes over it. */
+    private fun withoutModels(provider: GatewayProvider): DoctorCheck {
+        val (said, fix) = if (provider.listedModels == 0) {
+            "serves no model: it lists none" to
+                "add a [[providers.${provider.key}.models]] row to splice.toml, or let its endpoint list one, then " +
+                "run `splice restart`"
+        } else {
+            "serves none of its ${provider.listedModels} listed models" to
+                "turn one on on the console's Gateway page (`splice console`)"
+        }
+        return DoctorCheck("provider ${provider.key}", CheckStatus.WARN, said, fix)
     }
 
     /** A provider whose turns ran without part of what the client asked. A warning, never a failure: they ran. */

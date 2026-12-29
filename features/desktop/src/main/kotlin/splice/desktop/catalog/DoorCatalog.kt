@@ -89,7 +89,7 @@ public class DoorCatalog(
     /** Each live picker row joins only the published fact of its own provider and upstream model.
      *  Desktop-only providers have a separate listing; no regular client can select them. */
     public val gateway: PickerListing by lazy {
-        val models = join(lineup.providers, lineup.picker, desktopOnly = false)
+        val models = join(lineup.providers, lineup.listed, desktopOnly = false)
         val (claude, others) = models.partition { it.claude != null }
         PickerListing(lineup.providers, claude.sortedWith(order::newestFirst) + others, lineup.modelPolicy)
     }

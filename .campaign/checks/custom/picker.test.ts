@@ -1,5 +1,5 @@
-// cp-picker: in the /model of a `claude` on the door, a provider's model is listed under its own label, with its own
-// description before `splice · <command>`, and a provider or a head says for itself whether it is in the picker:
+// cp-picker: in the /model of a `claude` on the gateway, a provider's model is listed under its own label, with its own
+// description before `splice · <provider>`, and a provider or a head says for itself whether it is in the picker:
 // `picker = false` keeps it out (its selectors still run when named, and splice claude says why it is not listed),
 // `picker = true` lists every model a key head's endpoint lists beside the ones splice.toml declares. A head's own
 // `picker` wins over its provider's. Absent, the rule of door-default.md decision 4 holds.
@@ -7,8 +7,8 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Splice, freePort, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
-import { ask, lane, picker, session, toDoor } from "../door/lib/claude.ts";
-import { DESCRIPTION, LABEL, MODEL } from "./lib/team.ts";
+import { ask, lane, listedRows, session, toDoor } from "../door/lib/claude.ts";
+import { DESCRIPTION, LABEL, MODEL, SELECTOR } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
 
@@ -48,7 +48,7 @@ command = "claude-${o.key}"
 `;
 }
 
-const rows = async () => picker(await session(s)) ?? [];
+const rows = async () => listedRows(await session(s));
 
 beforeAll(async () => {
   team = new Upstream("acme", MODEL).start();
@@ -74,19 +74,19 @@ afterAll(async () => {
 });
 
 describe("cp-picker", () => {
-  test("a provider's model is listed under its own label, its description before splice · <command>", async () => {
-    const row = (await rows()).find((r) => r.model === `claude-acme--${MODEL}`);
+  test("a provider's model is listed under its own label, its description before splice · <provider>", async () => {
+    const row = (await rows()).find((r) => r.model === SELECTOR);
     expect(row).toBeDefined();
     expect(row!.label).toBe(LABEL);
-    expect(row!.description).toBe(`${DESCRIPTION} · splice · claude-acme`);
-    expect(lane(s).models!.find((m) => m.model === `claude-acme--${MODEL}`)!.label).toBe(LABEL);
+    expect(row!.description).toBe(`${DESCRIPTION} · splice · acme`);
+    expect(lane(s).models!.find((m) => m.model === SELECTOR)!.label).toBe(LABEL);
   });
 
-  test("a model with no label or description is listed by its id, described as splice · <command>", async () => {
-    const row = (await rows()).find((r) => r.model === "claude-acme--glm-bare");
+  test("a model with no label or description is listed by its id in words, described as splice · <provider>", async () => {
+    const row = (await rows()).find((r) => r.model === "claude-acme--zai-bare");
     expect(row).toBeDefined();
-    expect(row!.label).toBe("glm-bare");
-    expect(row!.description).toBe("splice · claude-acme");
+    expect(row!.label).toBe("Glm Bare");
+    expect(row!.description).toBe("splice · acme");
   });
 
   test("picker = false keeps a provider out of /model, says why, and its selector still runs when named", async () => {

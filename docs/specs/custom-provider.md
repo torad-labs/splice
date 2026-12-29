@@ -36,7 +36,8 @@ finding, listed with every other boot finding, never a silent decode. A broken p
   means a credential it echoes back can reach a line splice writes or a diagnostic splice records. Any other string
   is a finding.
 - `[providers.<key>].picker = true | false` (absent = the door's own rule; a head's own `picker` wins over its
-  provider's). `true` lists every model the provider's endpoint lists beside the ones splice.toml declares for it
+  provider's). `false` keeps the provider's models out of `/model`: they still run when named, and `splice claude` names
+  the provider and why. `true` lists every model the provider's endpoint lists beside the ones splice.toml declares for it
   (declared first, then the listed ones not declared, in the endpoint's order), rather than only the declared rows —
   useful for a local runtime whose declared rows are a small allowlist but whose person wants the picker to show
   everything the runtime actually serves.
@@ -74,7 +75,7 @@ splice add provider <file|https-url> [--check] [--take-over]
 
 Installs a team's published provider definition — a file in splice.toml's own TOML grammar holding exactly one
 `[providers.<key>]` table, its `[[providers.<key>.models]]`, the `[heads.*]` on that provider and any
-`[door.commands.*]` on those heads, nothing else. A head in the definition may leave out `port` and
+`[door.commands.*]` on that provider, nothing else. A head in the definition may leave out `port` and
 `discovery_prefix`: splice fills them in (a free port above the highest declared one, `claude-<head>--` for the
 prefix) before checking it, so the definition decodes exactly as a hand-written splice.toml would. Installing a
 provider already installed replaces it whole — its table, its heads (one of the same key keeps its port and prefix)
@@ -85,6 +86,28 @@ The definition is checked exactly as boot checks splice.toml: every finding (its
 checks, a local runtime's own answers) is listed at once and nothing is written. `--check` stops there either way,
 installing nothing; without it, a good definition is written with `TopologyWriter` (comments and order kept) and a
 running daemon is restarted, the way `splice add` already restarts it.
+
+A team's definition, here for a gateway of its own whose key its own CLI prints:
+
+```toml
+[providers.acme]
+dialect = "openai-chat"
+base_url = "https://ai.acme.example/v1"
+auth = { kind = "command", credential_command = "acme-ai token --json", login_command = "acme-ai login" }
+error_messages = "whole"
+pinned_model = "glm-5.3-flash"
+model_slots = { opus = "glm-5.3-flash", sonnet = "glm-5.3-flash", haiku = "glm-5.3-flash" }
+
+[[providers.acme.models]]
+id = "glm-5.3-flash"
+label = "GLM-5.3 Flash"
+description = "Acme's own GLM, served in-house"
+context_window = 65536
+max_output_tokens = 16384
+
+[door.commands.claude-acme]
+provider = "acme"
+```
 
 **A definition is read over https from any host, or over plain http only from this machine** (127.0.0.1, `::1`,
 `localhost`) — never in the clear across a network, since it names the commands splice runs to sign a person in. A

@@ -45,7 +45,7 @@ internal class StartingModel(
 
     private fun available(lineup: DesktopLineup, named: String?, saved: String?): Pair<String?, String> {
         val last = saved?.takeIf { serves(lineup, it) }
-        val signedIn = lineup.providers.filter { it.usesLogin }
+        val signedIn = lineup.providers.filter { it.usesLogin && it.picker != false }
             .let { found -> found.firstOrNull { it.forwardsClientAuth } ?: found.firstOrNull() }
             .takeIf { caller == StartingFor.TERMINAL }
         val first = first(lineup)
@@ -61,7 +61,8 @@ internal class StartingModel(
     }
 
     private fun first(lineup: DesktopLineup): DoorProvider? = when (caller) {
-        StartingFor.TERMINAL -> lineup.providers.firstOrNull()
+        // One `/model` shows, where there is one.
+        StartingFor.TERMINAL -> lineup.providers.firstOrNull { it.picker != false } ?: lineup.providers.firstOrNull()
         // A provider with no model to list, such as a local runtime that is down, is not where Desktop starts.
         StartingFor.DESKTOP -> {
             val listed = (lineup.models + lineup.desktopModels).mapTo(HashSet()) { it.provider }

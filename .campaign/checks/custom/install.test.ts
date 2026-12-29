@@ -11,9 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Splice, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
-import { ask, lane, picker, session, toDoor } from "../door/lib/claude.ts";
+import { ask, lane, listedRows, session, toDoor } from "../door/lib/claude.ts";
 import { Site } from "./lib/site.ts";
-import { MODEL } from "./lib/team.ts";
+import { MODEL, SELECTOR } from "./lib/team.ts";
 
 setDefaultTimeout(180_000);
 
@@ -85,8 +85,8 @@ describe("cp-install", () => {
     const toml = readFileSync(s.config, "utf8");
     expect(toml).toMatch(/\[providers\.acme\]/);
     expect(toml).toMatch(/\[heads\.acme\][\s\S]*?\bport\s*=\s*\d+/);
-    await until("the installed model is in the picker", async () => (lane(s).models ?? []).some((m) => m.model === `claude-acme--${MODEL}`), 60_000);
-    const t = await ask(await session(s), { model: `claude-acme--${MODEL}` });
+    await until("the installed model is in the picker", async () => (lane(s).models ?? []).some((m) => m.model === SELECTOR), 60_000);
+    const t = await ask(await session(s), { model: SELECTOR });
     expect(t.status).toBe(200);
     expect(t.reply).toBe(team.reply());
   });
@@ -94,7 +94,7 @@ describe("cp-install", () => {
   test("a definition from a URL on this machine is installed the same way", async () => {
     const r = s.cli(["add", "provider", served.publish("beta.toml", definition("beta", "Beta GLM", team.url))]);
     expect(r.code, said(r)).toBe(0);
-    await until("the second provider's model is in the picker", async () => (picker(await session(s)) ?? []).some((m) => m.model === `claude-beta--${MODEL}`), 60_000);
+    await until("the second provider's model is in the picker", async () => (await listedRows(await session(s))).some((m) => m.model === "claude-beta--zai-5.3-flash"), 60_000);
   });
 
   test("a newer definition of an installed provider replaces it, keeping its head's port", async () => {
@@ -104,7 +104,7 @@ describe("cp-install", () => {
     const toml = readFileSync(s.config, "utf8");
     expect(toml.match(/\[providers\.acme\]/g)?.length).toBe(1);
     expect(/\[heads\.acme\][\s\S]*?\bport\s*=\s*(\d+)/.exec(toml)![1]).toBe(port);
-    await until("the picker shows the new label", async () => (picker(await session(s)) ?? []).some((m) => m.label === "GLM-5.3 Flash (new)"), 60_000);
+    await until("the picker shows the new label", async () => (await listedRows(await session(s))).some((m) => m.label === "GLM-5.3 Flash (new)"), 60_000);
   });
 
   test("a definition with findings is refused, every one listed, and splice.toml is left as it was", () => {

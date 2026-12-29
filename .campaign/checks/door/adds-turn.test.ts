@@ -143,6 +143,8 @@ describe("adds-turn", () => {
     expect(found.length).toBe(1);
     expect(found[0]!.door ?? null).toBeNull();
     expect(await rows(s, "astra", id)).toEqual([]);
+    // `splice perf`, which reads the files, counts that head's turns too
+    expect(s.cli(["perf"]).out.replace(/\x1b\[[0-9;]*m/g, "")).toMatch(/^ *claude +[1-9]\d* turn/m);
   });
 
   test("a session moves from Claude to a selector and back, and each model is handed the conversation so far", async () => {

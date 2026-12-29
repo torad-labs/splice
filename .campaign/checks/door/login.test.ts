@@ -73,7 +73,7 @@ async function opened(before: number): Promise<string> {
 async function expectAccounts(page: string): Promise<void> {
   expect(page.startsWith("file://")).toBe(true);
   expect(readFileSync(fileURLToPath(page), "utf8")).toContain(`http://127.0.0.1:${s.controlPort}`);
-  const first = await s.api("/", { redirect: "manual" });
+  const first = await s.api("/", { redirect: "manual", headers: { accept: "text/html" } });
   expect(first.headers.get("location") ?? "").toContain("accounts");
 }
 

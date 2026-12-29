@@ -448,4 +448,9 @@ public data class ReadableIds(val prefix: String, val strip: String = "") {
     /** The readable name of upstream [model], without [prefix]. */
     public fun nameOf(model: String): String =
         if (strip.isNotEmpty() && model.startsWith(strip, ignoreCase = true)) model.substring(strip.length) else model
+
+    /** The whole name this gives [model] of the head whose selectors start [selectorPrefix]; null when Claude's clients
+     *  keep that selector, which needs none. */
+    public fun given(selectorPrefix: String, model: String): String? =
+        (prefix + nameOf(model)).takeUnless { ClientModelNames.kept(selectorPrefix + model) }
 }

@@ -90,8 +90,7 @@ public class ReadableNames internal constructor(
         givenNameOf(base) ?: ClientModelNames.readableInPublication(prefix + base, prefix)
 
     /** The name splice.toml gives a model whose selector Claude's clients drop, when it gives any. */
-    private fun givenNameOf(base: String): String? =
-        given?.takeUnless { ClientModelNames.kept(prefix + base) }?.let { it.prefix + it.nameOf(base) }
+    private fun givenNameOf(base: String): String? = given?.given(prefix, base)
 
     /** The usual gateway selector unless it is already another model's published readable ID. */
     public fun selectorFor(model: String): String {

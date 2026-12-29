@@ -1,10 +1,11 @@
 // cp-schema: the keys a team's provider definition is written with are splice.toml's own. A file that uses every one
-// of them boots, and a file with a mistake in any of them refuses boot, every finding listed at once, as boot does for
-// every other key (repo CLAUDE.md, "Boot fails closed").
+// of them boots. A file with a mistake in any of them boots too, with each wrong part off and the rest running, and
+// every finding listed at once by `check-config`, `status` and the running daemon (from 0.8.0).
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Splice, freePort } from "../server/lib/harness.ts";
-import { MODEL, TeamCli, acme, withCli } from "./lib/team.ts";
+import { lane } from "../door/lib/claude.ts";
+import { MODEL, TeamCli, acme, keyProvider, withCli } from "./lib/team.ts";
 import { type Authority, authority } from "./lib/tls.ts";
 
 setDefaultTimeout(300_000);
@@ -64,8 +65,9 @@ models = "head"
     }
   });
 
-  test("a mistake in any of them refuses boot, and every finding is listed at once", async () => {
+  test("a mistake in any of them switches that part off, the rest runs, and every finding is listed at once", async () => {
     const { up, log, s } = await boot(
+      keyProvider({ key: "good", url: "https://good.example/v1", port: await freePort() }) +
       acme({
         url: "https://ai.acme.example/v1",
         port: await freePort(),
@@ -105,20 +107,37 @@ models = "some"
 `,
       }),
     );
-    await s.dispose();
-    expect(up).toBe(false);
-    const named = [
-      /providers\.acme\.ca_file/,
-      /providers\.acme\.error_messages/,
-      /providers\.acme\.served_window/,
-      /max_output_tokens/,
-      /providers\.bare\.auth/,
-      /providers\.keyed\.auth/,
-      /door\.commands\.claude-nohead/,
-      /door\.commands\.claude(?![-\w])/,
-      /door\.commands\.claude-somemodels/,
-    ];
-    const missing = named.filter((r) => !r.test(log)).map(String);
-    expect(missing, log.slice(-6000)).toEqual([]);
+    try {
+      expect(up, log.slice(-6000)).toBe(true);
+      const off = ["providers.acme", "providers.bare", "providers.keyed", "door.commands.claude-nohead", "door.commands.claude", "door.commands.claude-somemodels"];
+      const named = [
+        /providers\.acme\b[^\n]*ca_file/,
+        /providers\.acme\.error_messages/,
+        /providers\.acme\b[^\n]*served_window/,
+        /max_output_tokens/,
+        /providers\.bare\b[^\n]*auth/,
+        /providers\.keyed\b[^\n]*auth/,
+        /door\.commands\.claude-nohead/,
+        /door\.commands\.claude(?![-\w])/,
+        /door\.commands\.claude-somemodels/,
+      ];
+      // reported: by the check, and by status of the running daemon
+      const checked = s.cli(["check-config"]);
+      expect(checked.code, checked.out + checked.err).toBe(3);
+      const status = s.cli(["status"]);
+      for (const [where, text] of [["check-config", checked.out + checked.err], ["status", status.out + status.err]] as const) {
+        expect([where, named.filter((r) => !r.test(text)).map(String)], text).toEqual([where, []]);
+      }
+      const health = (await (await s.api("/health")).json()) as { switchedOff?: { part: string }[] };
+      expect(health.switchedOff?.map((p) => p.part)).toEqual(expect.arrayContaining(off));
+      // off: no broken provider's model is served, and no broken command launches; the rest does run
+      expect([...new Set((lane(s).models ?? []).map((m) => m.provider))]).toEqual(["good"]);
+      for (const command of ["claude-nohead", "claude-somemodels"]) {
+        const r = await s.api(`/launch/${command}`, { method: "POST", body: new URLSearchParams({ cwd: s.home }).toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
+        expect([command, r.ok], await r.text()).toEqual([command, false]);
+      }
+    } finally {
+      await s.dispose();
+    }
   });
 });

@@ -146,9 +146,9 @@ internal class AddProviderCommand(
             val removed = if (lost.isEmpty()) "" else "; its door commands are removed: ${lost.joinToString(", ")}"
             "head $head moves from provider $holder to $key$removed"
         }
-        val commands = definition.door.commands.mapNotNull { (name, command) ->
+        val commands = definition.door.commands.keys.mapNotNull { name ->
             val holder = current.door.commands[name]?.providerKey(current.heads)?.takeIf { it != key }
-            holder?.let { "door command $name moves from provider $it to $key, on head ${command.head}" }
+            holder?.let { "door command $name moves from provider $it to $key" }
         }
         return heads + commands
     }
@@ -176,8 +176,8 @@ internal class AddProviderCommand(
             is TopologyWriteResult.Refused -> refused(path.toString(), written.findings)
             is TopologyWriteResult.Written -> {
                 output.line("$GREEN✓$RESET installed ${summary(key, decoded)} in $path")
-                decoded.door.commands.forEach { (name, command) ->
-                    output.line("  door command $CYAN$name$RESET on ${command.head}")
+                decoded.door.commands.keys.forEach { name ->
+                    output.line("  door command $CYAN$name$RESET on $key")
                 }
                 restarted(merged, env) && next(key, decoded)
             }

@@ -29,6 +29,8 @@ public data class GatewayProvider(
     public val desktopOnly: Boolean = false,
     /** The models the gateway serves from it now. */
     public val servedModels: Int = 0,
+    /** The models it lists, the ones turned off among them. */
+    public val listedModels: Int = 0,
     /** The gateway's note when a plan window is full: a reading, never a refusal. */
     public val quotaNote: String? = null,
     /** The key the daemon keeps its books under, which its /health readings and logins name it by; null when left
@@ -124,6 +126,7 @@ public class GatewayLineupJson {
             leftOut = if (status == NEEDS_SIGNIN) detail ?: "left out" else null,
             desktopOnly = (row["desktop_only"] as? JsonPrimitive)?.booleanOrNull == true,
             servedModels = JsonScalars.int(row, "served_count") ?: 0,
+            listedModels = JsonScalars.int(row, "total_count") ?: 0,
             quotaNote = detail.takeIf { status == QUOTA_FULL },
             booksKey = JsonScalars.str(row, "books_key"),
             leftOutFields = leftOutFields(row),

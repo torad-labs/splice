@@ -266,7 +266,7 @@ internal class DesktopRoutes(
         }
         val id = JsonScalars.str(body, "id")
         if (id != null) {
-            relay.report(session, id, body["refused"] == JsonPrimitive(true))
+            relay.report(session, id, body?.get("refused") == JsonPrimitive(true))
             return JsonReply(HttpStatusCode.NoContent, "").send(call)
         }
         val limit = JsonScalars.long(body, "timeout_ms")?.coerceIn(STEER_POLL_MIN_MS, STEER_POLL_MAX_MS)

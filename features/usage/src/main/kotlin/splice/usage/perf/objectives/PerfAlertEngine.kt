@@ -39,7 +39,7 @@ public class PerfAlertEngine internal constructor(
             ObjectiveJson.reply(
                 buildJsonObject {
                     put("schema_version", 1)
-                    put("status", if (journal.issue == null) OutcomeTag.OK.wire else "partial")
+                    put("status", health())
                     put(
                         "events",
                         JsonArray(
@@ -121,25 +121,17 @@ public class PerfAlertEngine internal constructor(
         return report()
     }
 
+    /** Partial once the journal failed, the engine closed or it never got its share of the work budget. */
+    private fun health(): String =
+        if (listOf(journal.issue == null, !closed, lease != null).all { it }) OutcomeTag.OK.wire else "partial"
+
     private fun report(reason: String? = null): JsonObject {
         val transport = delivery.status()
         return try {
             ObjectiveJson.reply(
                 buildJsonObject {
                     put("schema_version", 1)
-                    put(
-                        "status",
-                        if (listOf(
-                                journal.issue == null,
-                                !closed,
-                                lease != null,
-                            ).all { it }
-                        ) {
-                            OutcomeTag.OK.wire
-                        } else {
-                            "partial"
-                        },
-                    )
+                    put("status", health())
                     put("as_of_ms", ObjectiveJson.number(journal.data.lastEvaluation))
                     put("evaluated_at_ms", ObjectiveJson.number(journal.data.lastEvaluation))
                     put("events", JsonArray(journal.data.latest.values.toList()))

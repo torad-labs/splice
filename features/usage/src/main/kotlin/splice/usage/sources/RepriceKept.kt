@@ -9,7 +9,6 @@
 package splice.usage.sources
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import splice.core.json.SpliceJson
 import splice.core.model.TurnPrice
 import splice.core.util.HandledFailures
@@ -156,12 +155,12 @@ internal class RepriceCards(
 /** Where one head's settled repricing is kept: `<head>-perf-reprice.json`, beside the live request log. */
 internal class RepriceKept(files: PerfReadFiles, private val cards: RepriceCards) {
     private val path = files.stateFile("reprice")
-    private val json = SpliceJson.ignoreUnknown
+    private val state = KeptStateFile(path, SavedReprice.serializer(), "reprice_kept")
 
     /** The kept hours when the key they were priced under is the key now; otherwise none, so every hour is priced
      *  again. */
     public fun load(): RepriceKeptHours? {
-        val kept = decoded() ?: return null
+        val kept = state.load() ?: return null
         val models = kept.models.toSet()
         val accounts = kept.accounts.toSet()
         if (cards.key(models, accounts) != kept.key) return null
@@ -181,26 +180,10 @@ internal class RepriceKept(files: PerfReadFiles, private val cards: RepriceCards
                 accounts = kept.accounts.sortedBy { it.orEmpty() },
                 hours = hours,
             )
-            SecureFile.writeAtomic0600(path, json.encodeToString(SavedReprice.serializer(), saved))
+            SecureFile.writeAtomic0600(path, SpliceJson.ignoreUnknown.encodeToString(SavedReprice.serializer(), saved))
         } catch (failure: IOException) {
             // The hours still stand in memory for this run.
             HandledFailures.record("reprice_kept.save", failure)
-        }
-    }
-
-    private fun decoded(): SavedReprice? {
-        if (!Files.exists(path)) return null
-        return try {
-            json.decodeFromString(SavedReprice.serializer(), Files.readString(path))
-        } catch (failure: IOException) {
-            HandledFailures.record("reprice_kept.load_io", failure)
-            null
-        } catch (failure: SerializationException) {
-            HandledFailures.record("reprice_kept.load_serialization", failure)
-            null
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("reprice_kept.load_invalid", failure)
-            null
         }
     }
 

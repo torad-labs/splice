@@ -73,7 +73,6 @@ internal class SideBySideDesktop(
         val log = LogSink { err.line(it.trimEnd()) }
         val _ = DesktopKey(paths.desktopKeyFile, log).get()
         val records = DesktopRecords(paths.desktopFile, log)
-        records.update { it.copy(on = true) }
         val helper = DesktopPrograms(paths.stateDir, env).lay(door)
         val config = DesktopAppConfig(env = env, osName = osName, baseDir = profile)
         val overrides = DesktopPolicyOverrides(paths.desktopPolicyOverridesFile)
@@ -97,6 +96,8 @@ internal class SideBySideDesktop(
         } else {
             library.putIn(SIDE_BY_SIDE_CONFIG_ID, door, helper, held = null, revision = revision)
         }
+        // On only once the profile is there to run, and before a cold daemon starts and reads it.
+        records.update { it.copy(on = true) }
         // Retire unread legacy `splice-side-by-side.json` only AFTER the valid UUID configuration is live.
         repair.retire(config)
         Cancellables.runCatchingBestEffort {

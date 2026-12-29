@@ -2,16 +2,18 @@
  * No live model, inherited credentials or production writes. Only synthetic fixture content is captured.
  * Importing this module does not start processes or listeners.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertAcceptedCallbackText, assertInterruptedCallbackText, originalPhoto, generatedPhoto } from "./interactive-output";
+import { assertAcceptedCallbackText, assertInterruptedCallbackText, assertNativeWaitCompleted, originalPhoto, generatedPhoto } from "./interactive-output";
 import { interactiveClient, SYNTHETIC_CLIENT_KEY } from "./interactive-client";
 import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatch } from "./interactive-batch";
 import { assertNativeSequential } from "./interactive-sequential";
+import { listeningInodes } from "./current-installed";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 import { waitForDaemonHealth } from "../e2e/src/lib/private-daemon.ts";
 import { freePort } from "../lib/testing/ports.ts";
@@ -52,7 +54,6 @@ function child(cmd: string[], cwd: string, env: Record<string, string>): ChildPr
   const p = spawn(cmd[0]!, cmd.slice(1), { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   // Consume output without saving potentially credential-bearing startup diagnostics.
   p.stderr?.on("data", () => {});
-  p.on("error", () => {});
   return p;
 }
 async function stop(p?: ChildProcess): Promise<void> {
@@ -63,19 +64,37 @@ async function stop(p?: ChildProcess): Promise<void> {
   // Also kills any remaining code-mode workers in this probe-owned process group.
   signal("SIGKILL");
 }
-/** The isolated daemon, in its own process group, handed back only once its control port answers as that very child. The
- * management key is read and sent to the head after that and never before: both ports were released by freePort and a
- * stranger may hold either. A child that does not get there is stopped here, so no caller owns one it did not receive. */
+/** Whether [pid] is what listens on the port; false while nothing does. */
+function ownsListener(pid: number, port: number): boolean {
+  if (process.platform !== "linux") {
+    const pids = spawnSync("lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+    if (pids.some(owner => Number(owner) !== pid)) throw new Error("head port belongs to a different process");
+    return pids.length > 0;
+  }
+  const inodes = listeningInodes(["tcp", "tcp6"].map(table => readFileSync(`/proc/net/${table}`, "utf8")), port);
+  if (!inodes.length) return false;
+  const held = new Set(readdirSync(`/proc/${pid}/fd`).map(fd => {
+    try { return readlinkSync(`/proc/${pid}/fd/${fd}`); }
+    catch (err) { if (!isErrno(err, "ENOENT")) throw err; return ""; }
+  }));
+  if (!inodes.every(inode => held.has(`socket:[${inode}]`))) throw new Error("head port belongs to a different process");
+  return true;
+}
+/** The isolated daemon, in its own process group, handed back only once its control port answers as that very child and it
+ * holds the head's listener. The management key is read and sent to the head after that and never before: both ports were
+ * free only when they were chosen, and a stranger may hold either. A child that does not get there is stopped here, so no
+ * caller owns one it did not receive. */
 export async function startOwnedDaemon(argv: string[], cwd: string, env: Record<string, string>,
   ports: { control: number; head: number }, keyFile: string): Promise<ChildProcess> {
   const daemon = child(argv, cwd, env);
   daemon.stdout?.on("data", () => {});
+  await once(daemon, "spawn");
   try {
     const deadline = Date.now() + 60000;
     await waitForDaemonHealth(daemon, ports.control, 60000);
     while (Date.now() < deadline) {
       if (daemon.exitCode !== null || daemon.signalCode !== null) throw new Error("isolated daemon exited before readiness");
-      if (existsSync(keyFile)) {
+      if (existsSync(keyFile) && ownsListener(daemon.pid!, ports.head)) {
         try {
           const r = await fetch(`http://127.0.0.1:${ports.head}/v1/models`, { headers: {
             authorization: `Bearer ${readFileSync(keyFile, "utf8").trim()}` }, signal: AbortSignal.timeout(500), redirect: "error" });
@@ -383,7 +402,6 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
       }
       if (e.content_block?.type === "redacted_thinking") redacted++;
       const text = e.delta?.thinking ?? e.delta?.text ?? e.content_block?.text ?? "";
-      // Retain a rolling suffix only; never persist message or signature bodies.
       visibleTail = (visibleTail + text).slice(-2000);
       if (wireThinking.includes(SUMMARY) && summaryVisibleAt === null) { summaryVisibleAt = Date.now(); mark("readable_summary_on_client_wire"); }
       if (visibleTail.includes(FINAL)) finalVisible = true;
@@ -442,6 +460,9 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
   try {
     if (restart) assertInterruptedCallbackText(requests); else assertAcceptedCallbackText(requests);
   } catch (error) { callbackFindings.push(error instanceof Error ? error.message : String(error)); }
+  const waitFindings: string[] = [];
+  if (name === "native-lifecycle") try { assertNativeWaitCompleted(requests); }
+  catch (error) { waitFindings.push(error instanceof Error ? error.message : String(error)); }
   const checks = {
     nativeCallbackTextPreserved: callbackFindings.length === 0,
     nativeBatchPreserved: batchFindings.length === 0,
@@ -461,7 +482,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
     replayReasoningOnNextRequest: requests.some((r, i) => i > 0 && r.toolOutputs > 0 && r.effectiveFixtureReasoningPresent),
     lateFailureInjected: !["late-failure", "restart"].includes(name) || lateFailures === 1,
     nativeWaitExecuted: name !== "native-lifecycle" || waits > 0,
-    nativeOutputPreserved: name !== "native-lifecycle" || requests.some(r => JSON.stringify(r.nativeInput).includes("native-suffix")),
+    nativeOutputPreserved: waitFindings.length === 0,
     nativeTypedMediaPreserved: name !== "native-lifecycle" || requests.some(r => r.nativeInput?.some((i: Obj) =>
       i.type === "function_call_output" && Array.isArray(i.output) &&
       i.output.some((part: Obj) => part.type === "input_image" && part.image_url === originalPhoto) &&
@@ -473,7 +494,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
     noInfrastructureErrors: errors.length === 0,
   };
   return { scenario: name, passed: Object.values(checks).every(Boolean), checks, errors, taskDir: task,
-    clientUserAgent: clientVersion, cliExit, holdMs: HOLD_MS, callbackTimes, scriptAttempts: scripts, waits, restarted, batchFindings, callbackFindings,
+    clientUserAgent: clientVersion, cliExit, holdMs: HOLD_MS, callbackTimes, scriptAttempts: scripts, waits, restarted, batchFindings, callbackFindings, waitFindings,
     upstreamRequests: requests, clientEvents, redactedBlocks: redacted, cliRedactedBlocks: cliRedacted,
     thinkingDelivery: {
       expectedChars: expectedThinking.length,
@@ -508,8 +529,9 @@ export async function main(argv: string[]): Promise<number> {
     jar, jarSha256: await sha(jar), clientPath: CLIENT, clientVersion: version, clientSha256: await sha(CLIENT),
     root, status: "running", scenarios: [], auth: "isolated synthetic OAuth fixture required for Codex arm; no inherited credentials", limits: "Loopback configuration, not an OS network sandbox. Candidate jar is trusted to honor configured endpoints." };
   mkdirSync(dirname(out), { recursive: true });
-  const save = () => writeFileSync(out, JSON.stringify(receipt, null, 2) + "\n", { mode: 0o600 });
-  save();
+  const save = (flag = "w") => writeFileSync(out, JSON.stringify(receipt, null, 2) + "\n", { mode: 0o600, flag });
+  // Another run can have written its receipt here since the check above: the first save creates the file or fails.
+  save("wx");
   for (const name of ["success", "late-failure", "native-lifecycle", "restart", "native-batch", "native-batch-restart", "native-batch-out-of-order", "native-sequential"] as const) {
     const result = await interactiveScenario(jar, name, root); receipt.scenarios.push(result); save();
     console.log(`${name}: ${result.passed ? "PASS" : "FAIL"} (${Object.entries(result.checks).filter(([, ok]) => !ok).map(([key]) => key).join(", ") || "all checks"})`);

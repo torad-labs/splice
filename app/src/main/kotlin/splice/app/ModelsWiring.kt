@@ -12,6 +12,8 @@ import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
+import splice.core.util.ProcessEnv
+import splice.diagnostics.probe.LocalProbeInputs
 import splice.models.list.HeldLogin
 import splice.models.list.LocalListAuthority
 import splice.models.list.LocalRuntimeModel
@@ -83,7 +85,12 @@ internal class AuthoritativeLocalList : LocalListAuthority {
 
 /** What each local runtime says about itself, read from the runtime the way doctor reads it (LocalRuntimeProbe): its
  *  kind and version, and per listed model the window it serves now, its ceiling and its tool answer. Lists only. */
-internal class ProbedLocalRuntimes(private val snapshot: TopologySnapshot) : LocalRuntimes {
+internal class ProbedLocalRuntimes(
+    private val snapshot: TopologySnapshot,
+    private val env: EnvReader = ProcessEnv,
+) : LocalRuntimes {
+    private val inputs = LocalProbeInputs()
+
     override fun invoke(): List<LocalRuntimeReading> =
         // a provider on loopback that the key registry names, by its key or the family it declares, is that vendor through
         // a proxy, never a runtime of this computer (ProviderFamilyRule, Oct 10): OpenRouter pointed at a stand-in has no
@@ -91,7 +98,9 @@ internal class ProbedLocalRuntimes(private val snapshot: TopologySnapshot) : Loc
         snapshot.read().providers.filter { (key, provider) ->
             provider.isLocal && ApiKeyProviderRegistry.row(provider.family ?: key) == null
         }.map { (key, provider) ->
-            val probe = LocalRuntimeProbe(provider.baseUrl, JdkLocalHttp())
+            // a runtime that asks for a key answers only a request that carries the one a turn would send
+            val headers = inputs.headers(provider, inputs.bearer(key, provider, env))
+            val probe = LocalRuntimeProbe(provider.baseUrl, JdkLocalHttp(headers))
             val runtime = probe.detect()
             val models = runtime?.let { probe.models(it) }?.map { m ->
                 LocalRuntimeModel(m.id, m.contextLength, m.ceiling, m.tools)

@@ -40,11 +40,10 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 
-/** The only address the provider listens on. */
-private const val LOOPBACK = "127.0.0.1"
+/** The only address the provider listens on, and the one a [PathRelay] in front of it does. */
+internal const val LOOPBACK = "127.0.0.1"
 
 /** What a request meets when the test scripted nothing: a server error that says so. */
 private const val HTTP_INTERNAL_ERROR = 500
@@ -106,20 +105,18 @@ private val unscripted = ScriptedReply(
     ),
 )
 
-/** The scripted replies: each request takes the next, and the last answers every request after it. */
+/** The scripted replies: each request takes the next, and the last answers every request after it. Its provider takes
+ *  one and logs the request under one lock. */
 private class ReplyQueue {
-    @Volatile private var replies: List<ScriptedReply> = emptyList()
-    private val taken = AtomicInteger()
+    private var replies: List<ScriptedReply> = emptyList()
+    private var taken = 0
 
     fun script(next: List<ScriptedReply>) {
         replies = next
-        taken.set(0)
+        taken = 0
     }
 
-    fun next(): ScriptedReply {
-        val now = replies
-        return now.getOrNull(taken.getAndIncrement()) ?: now.lastOrNull() ?: unscripted
-    }
+    fun next(): ScriptedReply = replies.getOrNull(taken++) ?: replies.lastOrNull() ?: unscripted
 }
 
 /** The TCP connection under one exchange, so a reply can drop it without ending the HTTP or websocket exchange. */
@@ -243,10 +240,14 @@ private class HttpStream(
 
     override fun header(name: String, value: String): Boolean = true
 
-    override suspend fun body(json: String): Boolean = write(json)
+    override suspend fun body(json: String): Boolean {
+        write(json)
+        return false
+    }
 
+    /** Each line of [data] is a data field of its own, as the event stream format carries a line break. */
     override suspend fun event(data: String, name: String?): Boolean =
-        write(name?.let { "event: $it\n" }.orEmpty() + "data: $data\n\n")
+        write(name?.let { "event: $it\n" }.orEmpty() + data.lines().joinToString("") { "data: $it\n" } + "\n")
 
     override suspend fun keepalive(): Boolean = write(": keepalive\n\n")
 
@@ -325,6 +326,9 @@ public class ScriptedProvider(private val time: VirtualTime) {
     private val received = CopyOnWriteArrayList<ProviderRequest>()
     private val logged = MutableStateFlow(0)
     private val replies = ReplyQueue()
+
+    /** Held to script and to take a request in, so the log's order is the order the replies went out in. */
+    private val intake = Any()
     private val released = CompletableDeferred<Unit>()
     private val lifecycle = Mutex()
 
@@ -344,10 +348,11 @@ public class ScriptedProvider(private val time: VirtualTime) {
 
     /** Replaces the script: the replies in order, the last one repeating. */
     public fun script(vararg replies: ScriptedReply) {
-        this.replies.script(replies.toList())
+        synchronized(intake) { this.replies.script(replies.toList()) }
     }
 
-    /** Returns the log once it holds at least [count] requests. */
+    /** Returns the log once it holds at least [count] requests, each of which has its reply: a script set after this
+     *  returns answers only the requests after them. */
     public suspend fun awaitRequests(count: Int): List<ProviderRequest> {
         logged.first { it >= count }
         return requests
@@ -411,10 +416,13 @@ public class ScriptedProvider(private val time: VirtualTime) {
         headers: Headers,
         body: String,
     ): Pair<ScriptedReply, Duration> {
-        val arrival = time.passed()
         val named = headers.entries().associate { (name, values) -> name.lowercase() to values.joinToString(", ") }
-        received += ProviderRequest(transport, path, named, body, arrival)
-        logged.value = received.size
-        return replies.next() to arrival
+        return synchronized(intake) {
+            val arrival = time.passed()
+            val reply = replies.next()
+            received += ProviderRequest(transport, path, named, body, arrival)
+            logged.value = received.size
+            reply to arrival
+        }
     }
 }

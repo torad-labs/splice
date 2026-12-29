@@ -125,7 +125,7 @@ internal class DesktopSteerHttpTest {
                             header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                         }
                     }
-                    while (!rig.steer.isListening(target)) yield()
+                    rig.steer.awaitWaiting(target, heldPoll)
 
                     val sent = client.post("/api/desktop/steer") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
@@ -189,6 +189,30 @@ internal class DesktopSteerHttpTest {
         }
 
     @Test
+    fun `a pinned key that cannot be read does not keep the other pinned key from being used`() =
+        UserHome.within(tempDir.resolve("home-keys")) {
+            testApplication {
+                val keys = generateEd25519()
+                val stateDir = tempDir.resolve("state-keys")
+                val xdg = tempDir.resolve("xdg-keys")
+                val rig = steerRig(stateDir, keys, xdgConfigHome = xdg)
+                routing { rig.routes.register(this) }
+                val pinned = stateDir.resolve("torad-code.pub")
+                val other = Files.createDirectories(xdg.resolve("claude-splice/Claude-3p/splice-wake"))
+                Files.copy(pinned, other.resolve("torad-code.pub"))
+                Files.setPosixFilePermissions(pinned, emptySet())
+
+                val sent = client.post("/api/desktop/steer") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                    contentType(ContentType.Application.Json)
+                    val text = "Signed with the readable key"
+                    setBody(steerPayload("cli-keys", "steer-keys", text, sign(keys, "cli-keys", "steer-keys", text)))
+                }
+                assertEquals(HttpStatusCode.OK, sent.status, sent.bodyAsText())
+            }
+        }
+
+    @Test
     fun `idle cancels waiter immediately and not_active leaves nothing pending for later polls`() =
         UserHome.within(tempDir.resolve("home-idle")) {
             testApplication {
@@ -201,17 +225,18 @@ internal class DesktopSteerHttpTest {
 
                 // Held waiter is immediately cancelled when mod posts /hooks/steer/idle on turn.complete.
                 coroutineScope {
+                    // An expired poll answers 204 too, so this one expires long after the wait below gives up.
                     val held = async {
-                        client.get("/hooks/steer/next?session=$target&timeout_ms=5000") {
+                        client.get("/hooks/steer/next?session=$target&timeout_ms=30000") {
                             header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                         }
                     }
-                    while (!rig.steer.isListening(target)) yield()
+                    rig.steer.awaitWaiting(target, held)
                     val idleResp = client.post("/hooks/steer/idle?session=$target") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                     }
                     assertEquals(HttpStatusCode.NoContent, idleResp.status)
-                    assertEquals(HttpStatusCode.NoContent, held.await().status)
+                    assertEquals(HttpStatusCode.NoContent, withTimeout(10_000L) { held.await() }.status)
                 }
 
                 // Submitting while nobody listens returns `not_active` and keeps NO pending copy.
@@ -241,7 +266,7 @@ internal class DesktopSteerHttpTest {
                             header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                         }
                     }
-                    while (!rig.steer.isListening(target)) yield()
+                    rig.steer.awaitWaiting(target, activePoll)
                     val retry = client.post("/api/desktop/steer") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
                         contentType(ContentType.Application.Json)
@@ -410,7 +435,7 @@ internal class DesktopSteerHttpTest {
                                 header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                             }
                         }
-                        while (!rig.steer.isListening(fixture.cliId)) yield()
+                        rig.steer.awaitWaiting(fixture.cliId, heldPoll)
                         val busyReceipt = onReceipt("msg-busy")
                         delivery.deliver(fixture.dpPeer, "msg-busy", "eli", "Please review PR #42", busyReceipt)
 

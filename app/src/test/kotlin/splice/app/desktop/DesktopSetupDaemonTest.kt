@@ -4,7 +4,6 @@
 // answered; and `off` putting the library back as it was, the configuration the person had applied included.
 package splice.app.desktop
 
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
@@ -40,35 +39,8 @@ import splice.setup.testing.BesideDesktop
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-
-/** An Anthropic Messages provider that lists one model. */
-private class OneModelProvider {
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    private val pool = Executors.newCachedThreadPool()
-    val baseUrl get() = "http://127.0.0.1:${server.address.port}"
-
-    init {
-        server.executor = pool
-        server.createContext("/") { ex ->
-            val _ = ex.requestBody.readBytes()
-            val body = """{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5"}]}""".toByteArray()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
-        server.start()
-    }
-
-    fun stop() {
-        server.stop(0)
-        pool.shutdownNow()
-    }
-}
 
 class DesktopSetupDaemonTest {
     private val client = HttpClient(CIO) {
@@ -322,7 +294,7 @@ class DesktopSetupDaemonTest {
         fixtureEnv: EnvReader,
         block: suspend (StatePaths, String) -> Unit,
     ) {
-        val provider = OneModelProvider()
+        val provider = ModelListServer(OPUS_LISTING)
         try {
             fixtureHome(home, tmp) {
                 runBlocking {
@@ -331,7 +303,9 @@ class DesktopSetupDaemonTest {
                     val key = tmp.resolve("anthropic.json")
                         .also { Files.writeString(it, """{"api_key":"sk-fixture"}""") }
                     val daemon = Daemon(
-                        topology = TopologyLoader.parse(toml(provider.baseUrl, key)),
+                        topology = TopologyLoader.parse(
+                            anthropicHeadToml(controlPort, headPort, provider.baseUrl, key),
+                        ),
                         statePaths = statePaths,
                         log = {},
                         refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
@@ -346,7 +320,7 @@ class DesktopSetupDaemonTest {
                 }
             }
         } finally {
-            provider.stop()
+            provider.close()
             client.close()
         }
     }
@@ -370,10 +344,9 @@ class DesktopSetupDaemonTest {
         Files.list(library).use { files -> files.forEach { assertFalse(desktopKey in Files.readString(it), "$it") } }
         val helper = Path.of(written.str("inferenceCredentialHelper"))
         assertTrue(helper.isAbsolute && Files.isExecutable(helper))
-        val run = ProcessBuilder(helper.toString()).redirectErrorStream(false).start()
-        val printed = run.inputStream.bufferedReader().readText().trim()
-        assertTrue(run.waitFor(60, TimeUnit.SECONDS))
-        assertEquals(desktopKey, printed)
+        val run = runToEnd(ProcessBuilder(helper.toString()))
+        assertEquals(0, run.code, run.err)
+        assertEquals(desktopKey, run.out.trim())
     }
 
     /** Claude Desktop's own requests: the root probe, and discovery with the key as x-api-key in app mode. */
@@ -443,10 +416,9 @@ class DesktopSetupDaemonTest {
         val helper = Path.of(written.str("inferenceCredentialHelper"))
         assertTrue(helper.isAbsolute && Files.isExecutable(helper))
         val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
-        val run = ProcessBuilder(helper.toString()).redirectErrorStream(false).start()
-        val printed = run.inputStream.bufferedReader().readText().trim()
-        assertTrue(run.waitFor(60, TimeUnit.SECONDS))
-        assertEquals(desktopKey, printed)
+        val run = runToEnd(ProcessBuilder(helper.toString()))
+        assertEquals(0, run.code, run.err)
+        assertEquals(desktopKey, run.out.trim())
     }
 
     private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, desktopHome: Path, statePaths: StatePaths) {
@@ -535,26 +507,6 @@ class DesktopSetupDaemonTest {
      *  the machine's. */
     private fun fixtureHome(home: Path, tmp: Path, block: () -> Unit) =
         UserHome.within(home) { DesktopFixtures.within(tmp.resolve("etc/managed-settings.json"), block) }
-
-    private fun toml(base: String, key: Path): String = """
-        [daemon]
-        control_port = $controlPort
-
-        [providers.anthropic]
-        dialect = "anthropic-passthrough"
-        base_url = "$base"
-        auth = { kind = "api-key", file = "${key.toString().replace("\\", "/")}" }
-        [[providers.anthropic.models]]
-        id = "claude-opus-5-5"
-        context_window = 200000
-
-        [heads.anthropic]
-        provider = "anthropic"
-        port = $headPort
-        discovery_prefix = "claude-anthropic--"
-        pinned_model = "claude-opus-5-5"
-        claude = { command = "claude-anthropic" }
-    """.trimIndent()
 }
 
 private class NativeGatewayHome(private val tmp: Path) {

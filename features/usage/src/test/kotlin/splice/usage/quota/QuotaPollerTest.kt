@@ -235,14 +235,14 @@ class QuotaPollerTest {
     }
 
     @Test
-    fun `a probe with no new observation keeps the last successful snapshot`() = runTest {
+    fun `a probe with no new observation keeps the last snapshot, and a read now answers with its own`() = runTest {
         var calls = 0
         val observation = QuotaSnapshot(updatedAt = 1_788_000_000_000L)
         val recorded = mutableListOf<QuotaSnapshot>()
         val poller = QuotaPoller(
             backgroundScope,
             "synthetic",
-            QuotaProbe { if (++calls == 1) observation else null },
+            QuotaProbe { observation.takeIf { ++calls == 1 || calls == 4 } },
             QuotaSnapshotSink(recorded::add),
             { },
             clocks = QuotaClocks(elapsed = ElapsedClock { testScheduler.currentTime }),
@@ -253,6 +253,10 @@ class QuotaPollerTest {
         assertEquals(listOf(observation), recorded, "an absent provider observation cannot clear or redate a reading")
         assertEquals(observation, poller.probeNow())
         assertEquals(2, calls)
+
+        assertNull(poller.readNow(), "the provider gave no reading, so there is none to answer with")
+        assertEquals(observation, poller.readNow(), "the provider gave one, the same one as before")
+        assertEquals(listOf(observation, observation), recorded)
     }
 
     private class BearerAuth : AuthProvider {

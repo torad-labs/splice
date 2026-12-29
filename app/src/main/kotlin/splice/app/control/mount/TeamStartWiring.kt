@@ -17,7 +17,10 @@ import splice.sessions.registry.SessionSource
 import splice.storage.config.InstallPaths
 import splice.upstream.Waiter
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+
+private const val LINK_FIX = "splice install"
 
 /** How often a start asks the registry whether its session has come up. */
 // why: Claude Code writes its registration once at boot, so this only decides how soon a successful start answers.
@@ -37,25 +40,33 @@ internal class HeadStartCommands(
         return when {
             managed == null || managed.launchSpec == null || command == null ->
                 StartCommand.Refused("no launchable head is keyed '$head'")
-            !Files.isSymbolicLink(installPaths.binDir.resolve(command)) -> notLinked(command, "splice install $head")
-            else -> StartCommand.Ready(listOf(installPaths.binDir.resolve(command).toString()))
+            else -> linked(command)?.let { StartCommand.Ready(listOf(it.toString())) } ?: notLinked(command)
         }
     }
 
-    /** The refusal of a start whose [command] is not linked where `splice install` puts it, with the [fix] that puts
-     *  it back: one sentence for a head's command and for the `claude` a door session was started with. */
-    fun notLinked(command: String, fix: String): StartCommand.Refused =
-        StartCommand.Refused("The $command command is not linked; run $fix.", fix = fix)
+    /** Where `splice install` linked [command], or null when there is no link or it leads to nothing that runs. */
+    fun linked(command: String): Path? =
+        installPaths.binDir.resolve(command).takeIf { Files.isSymbolicLink(it) && Files.isExecutable(it) }
+
+    /** The refusal of a start whose [command] is not linked where `splice install` puts it, with the fix: one sentence
+     *  for a head's command and for the one a door session was started with. The verb takes no command to link: it
+     *  links every one. */
+    fun notLinked(command: String): StartCommand.Refused =
+        StartCommand.Refused("The $command command is not linked; run $LINK_FIX.", fix = LINK_FIX)
 }
 
 /** Pins the new session to the slot's account, through the head's own pool (the same pin POST
  *  /api/auth/{head}/switch makes with a session). False when the head has no pool or no such account, which
  *  the route reports rather than starting a member on whichever account the policy would have picked. */
 internal class PoolAccountPins(private val books: LiveBooks) : AccountPins {
-    override fun pin(head: String, label: String, session: String): Boolean {
-        val pool = books.all()[head]?.accounts as? HeadAccountPinSource ?: return false
-        return pool.pin(label, session)
+    override fun pin(head: String, label: String, session: String): Boolean =
+        pool(head)?.pin(label, session) ?: false
+
+    override fun unpin(head: String, session: String) {
+        pool(head)?.unpin(session)
     }
+
+    private fun pool(head: String): HeadAccountPinSource? = books.all()[head]?.accounts as? HeadAccountPinSource
 }
 
 /** Whether Claude Code registered the session a start named, within the deadline the route sets. */

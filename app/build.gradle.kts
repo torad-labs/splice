@@ -134,6 +134,7 @@ dependencies {
     testImplementation(testFixtures(project(":features-setup")))
     testImplementation(testFixtures(project(":features-usage")))
     testImplementation(testFixtures(project(":features-diagnostics")))
+    testImplementation(testFixtures(project(":features-harness")))
     testImplementation(testFixtures(project(":features-turns")))
     // TestPorts: a port a test must know before anything binds it, reserved below the ephemeral range.
     testImplementation(testFixtures(project(":core")))
@@ -514,43 +515,34 @@ val verifyReleaseCompliance = tasks.register("verifyReleaseCompliance") {
         check(components.isNotEmpty()) { "release SBOM has no runtime components" }
         val unversionedFirstParty = components.filter { component ->
             val entry = component as? Map<*, *> ?: return@filter false
-            entry["group"] == releaseGroup && entry["version"] == "unspecified"
+            val version = entry["version"]?.toString().orEmpty()
+            entry["group"] == releaseGroup && (version.isBlank() || version == "unspecified")
         }
         check(unversionedFirstParty.isEmpty()) { "release SBOM has unversioned first-party components" }
 
         val licenseJson = JsonSlurper().parse(licenses.get().asFile) as Map<*, *>
         val dependencies = licenseJson["dependencies"] as? List<*> ?: emptyList<Any>()
         check(dependencies.isNotEmpty()) { "dependency-license inventory is empty" }
-        val unresolved = dependencies.filter { dependency ->
-            val entry = dependency as? Map<*, *> ?: return@filter true
-            val declared = entry["moduleLicenses"] as? List<*> ?: emptyList<Any>()
-            declared.isEmpty() || declared.any { license ->
-                val name = (license as? Map<*, *>)?.get("moduleLicense")?.toString()?.trim().orEmpty()
-                name.isEmpty() || name.equals("unknown", ignoreCase = true)
+        // Each dependency as module:version, with the names of the licenses it declares.
+        val licensed = dependencies.map { dependency ->
+            val entry = dependency as Map<*, *>
+            val names = (entry["moduleLicenses"] as? List<*>).orEmpty().map { license ->
+                (license as? Map<*, *>)?.get("moduleLicense")?.toString()?.trim().orEmpty()
             }
+            "${entry["moduleName"]}:${entry["moduleVersion"]}" to names
+        }
+        val unresolved = licensed.filter { (_, names) ->
+            names.isEmpty() || names.any { it.isEmpty() || it.equals("unknown", ignoreCase = true) }
         }
         check(unresolved.isEmpty()) { "dependencies with unresolved licenses: $unresolved" }
-        val disallowed = dependencies.mapNotNull { dependency ->
-            val entry = dependency as? Map<*, *> ?: return@mapNotNull dependency.toString()
-            val declared = (entry["moduleLicenses"] as? List<*>).orEmpty().mapNotNull { license ->
-                (license as? Map<*, *>)?.get("moduleLicense")?.toString()?.trim()
-            }
-            val rejected = declared.filterNot(allowedReleaseLicenses::contains)
-            if (rejected.isEmpty()) {
-                null
-            } else {
-                "${entry["moduleName"]}:${entry["moduleVersion"]} ($rejected)"
-            }
+        val disallowed = licensed.mapNotNull { (module, names) ->
+            names.filterNot(allowedReleaseLicenses::contains).takeIf { it.isNotEmpty() }?.let { "$module ($it)" }
         }
         check(disallowed.isEmpty()) {
             "runtime dependencies use licenses outside the release allowlist: $disallowed"
         }
 
-        val licensedCoordinates = dependencies.map { dependency ->
-            val entry = dependency as Map<*, *>
-            "${entry["moduleName"]}:${entry["moduleVersion"]}"
-        }.toSet()
-        val missingLicenses = runtimeCoordinates.get() - licensedCoordinates
+        val missingLicenses = runtimeCoordinates.get() - licensed.map { (module, _) -> module }.toSet()
         check(missingLicenses.isEmpty()) { "runtime dependencies missing from license inventory: $missingLicenses" }
 
         val licenseTexts = thirdPartyLicenses.get().asFile.readText()
@@ -746,17 +738,19 @@ tasks.register("stageRelease") {
                 "release stage: package version $version does not match $name's '$jarOutput'"
             }
         }
-        // A platform's jar holds its own native code-mode host and no other platform's.
+        // A platform's jar holds its own native code-mode host, the manifest and the program, and nothing of another's.
         platformJars.forEach { (platform, file) ->
+            val folder = "splice/codemode/native/"
             val held = ZipFile(file.get().asFile).use { zip ->
-                IsolatePlatforms.every.filter { other ->
-                    zip.getEntry("splice/codemode/native/$other/host.properties") != null
-                }
+                zip.entries().asSequence().filter { !it.isDirectory && it.name.startsWith(folder) }
+                    .map { it.name.removePrefix(folder) }.toSet()
             }
-            check(held == listOf(platform)) {
-                val asset = platformJarAssets.getValue(platform)
-                val found = held.joinToString().ifEmpty { "no platform" }
-                "release stage: $asset holds $found, where it should hold $platform alone"
+            val whole = setOf("$platform/host.properties", "$platform/codex-code-mode-host.gz")
+            val others = IsolatePlatforms.every - platform
+            val foreign = held.filter { it.substringBefore('/') in others }
+            check(foreign.isEmpty() && held.containsAll(whole)) {
+                "release stage: ${platformJarAssets.getValue(platform)} should hold $whole and nothing of another " +
+                    "platform; it holds $held"
             }
         }
 

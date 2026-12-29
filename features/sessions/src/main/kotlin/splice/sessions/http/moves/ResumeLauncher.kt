@@ -5,7 +5,6 @@ package splice.sessions.http.moves
 import io.ktor.http.HttpStatusCode
 import splice.core.session.SessionPane
 import splice.core.util.Cancellables
-import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 import splice.sessions.http.NO_TERMINAL_TO_DRIVE
 import splice.sessions.http.Refusal
@@ -35,18 +34,19 @@ internal class ResumeLauncher(
         // his own shell is in front again: the resume is typed there, the way he would type it
         val line = arrival.line(move.argv)
         val failure = Cancellables.runCatchingCleanup { driving.terminal.send(pane, line) }.exceptionOrNull()
-        return if (failure != null) {
-            refusedByTerminal(failure)
-        } else {
-            arrival.await(driving, Attempt(pane, Ran.TYPED), move)
-        }
+        // a send that failed may still have started it, so it is waited for before the session is given back
+        return arrival.await(driving, Attempt(pane, Ran.TYPED, failure), move)
     }
 
     suspend fun openNew(move: Move, beside: SessionPane? = null): JsonReply {
         val driving = drive.driver() ?: return unwired()
         val pane = Cancellables.runCatchingCleanup {
             driving.terminal.open(move.session, move.argv, move.folder, beside)
-        }.getOrElse { return refusedByTerminal(it) }
+        }.getOrElse { failure ->
+            // a session that had already ended is where it was
+            if (move.pid == null) return refusedByTerminal(failure)
+            return arrival.unopened(driving, move, beside, failure)
+        }
         driving.panes.remember(move.session, pane)
         return arrival.await(driving, Attempt(pane, Ran.OPENED), move)
     }
@@ -56,7 +56,7 @@ internal class ResumeLauncher(
 
     fun refusedByTerminal(failure: Throwable): JsonReply = Refusals.reply(
         HttpStatusCode.BadGateway,
-        "the terminal did not take it: " + SafeFailureText.render(failure),
+        arrival.refusal(failure),
         Refusal.REFUSED,
     )
 }

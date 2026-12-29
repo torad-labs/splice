@@ -144,8 +144,8 @@ internal class ReleaseOrder(version: String) : Comparable<ReleaseOrder> {
     }
 
     private fun identifier(a: String, b: String): Int {
-        val x = a.toBigIntegerOrNull()
-        val y = b.toBigIntegerOrNull()
+        val x = numeric(a)
+        val y = numeric(b)
         return when {
             x != null && y != null -> x.compareTo(y)
             x != null -> -1
@@ -153,4 +153,8 @@ internal class ReleaseOrder(version: String) : Comparable<ReleaseOrder> {
             else -> a.compareTo(b)
         }
     }
+
+    /** Digits alone are a number (§9); `-1` is an alphanumeric identifier, which a BigInteger would read as one. */
+    private fun numeric(identifier: String): BigInteger? =
+        identifier.takeIf { all -> all.all { it in '0'..'9' } }?.toBigInteger()
 }

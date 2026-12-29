@@ -7,7 +7,6 @@
 // hold with NO new upstream turn — exactly what a head never got from the collect path.
 package splice.head
 
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -69,32 +68,13 @@ class CollectCompactionRetryTest {
     // fallback re-sends these bytes as stream:false (found 2026-10-25).
     private val streamBody = body.replace("\"stream\":false", "\"stream\":true")
 
-    private fun post(port: Int, json: String = body): Socket {
-        val socket = Socket("127.0.0.1", port)
-        val request = "POST /v1/messages HTTP/1.1\r\n" +
-            "Host: 127.0.0.1:$port\r\n" +
-            "Authorization: Bearer test-inference-token\r\n" +
-            "Content-Type: application/json\r\n" +
-            "x-claude-code-session-id: sess-collect-retry\r\n" +
-            "Content-Length: ${json.toByteArray().size}\r\n" +
-            "Connection: close\r\n\r\n" + json
-        socket.getOutputStream().write(request.toByteArray())
-        socket.getOutputStream().flush()
-        return socket
-    }
+    private fun post(port: Int, json: String = body): Socket = openTurn(port, "sess-collect-retry", json)
 
     /** Reads ONE collected JSON answer to end-of-stream (Connection: close did its work). */
     private fun readAnswer(socket: Socket): String =
         socket.getInputStream().bufferedReader().readText().also { socket.close() }
 
-    private suspend fun waitFor(capMs: Long, cond: () -> Boolean): Boolean {
-        val deadline = System.currentTimeMillis() + capMs
-        while (System.currentTimeMillis() < deadline) {
-            if (cond()) return true
-            delay(POLL_MS)
-        }
-        return cond()
-    }
+    private suspend fun waitFor(capMs: Long, cond: () -> Boolean): Boolean = pollUntil(capMs, POLL_MS, cond)
 
     /** The real production wiring this scenario drives: an ephemeral-port HeadServer whose only
      *  upstream is a held MockChatGptUpstream behind a four-slot admission gate, with every log
@@ -140,21 +120,9 @@ class CollectCompactionRetryTest {
         val held = startHeldHead(tmp)
         try {
             // FIRST ATTEMPT: reach upstream, hold a slot, then the client hangs up mid-compaction.
-            val first = post(held.head.port)
-            assertTrue(
-                waitFor(20_000) { held.mock.upstreamBodies.size == 1 },
-                "precondition: the compaction must reach upstream before the client leaves:" +
-                    " ${held.lines.joinToString("")}",
-            )
-            assertTrue(waitFor(20_000) { held.gate.snapshot().inflight == 1 }, "the collect holds its slot")
-            first.close() // the Esc
             // The head must see the client gone before the upstream answers. On a loaded machine the close can land
             // after a release that follows it at once, and the turn then ends as an ordinary delivered one.
-            assertTrue(
-                waitFor(20_000) { held.lines.any { "client left mid-turn" in it } },
-                "precondition: the head notices the client left before the upstream answers:" +
-                    " ${held.lines.joinToString("")}",
-            )
+            detach(held, body, "the compaction", marker = "client left mid-turn")
 
             // With no client left, release the hold so the detached drive can end cleanly and keep its answer.
             held.mock.releaseHold()
@@ -167,10 +135,8 @@ class CollectCompactionRetryTest {
             held.mock.resetHold()
             val answer = readAnswer(post(held.head.port))
             assertEquals(1, held.mock.upstreamBodies.size, "the retry must not start another upstream turn")
-            assertTrue(
-                "\"type\":\"message\"" in answer,
-                "a collect retry reads ONE messages body, not SSE frames: $answer",
-            )
+            assertEquals(200, statusOf(answer), answer)
+            assertStreamedAnswerCollected(answer)
             // The answer reaches the client before the serving side's log line lands (the coverage workflow read the log
             // right after the body twice on Nov 2, 2026 and found no line yet), so the wait is on the line itself.
             assertTrue(
@@ -183,21 +149,25 @@ class CollectCompactionRetryTest {
         }
     }
 
-    /** The first attempt of an ordinary non-stream turn reaches upstream and holds its slot, then its client hangs up
-     *  (Claude Code's 360 s non-stream timeout) and the turn runs on detached. */
-    private suspend fun detachNonStreamTurn(held: HeldHead, json: String) {
+    /** The first attempt of [what] reaches upstream and holds its slot, then its client hangs up and the turn runs on
+     *  detached, which the head says with [marker]. */
+    private suspend fun detach(held: HeldHead, json: String, what: String, marker: String) {
         val first = post(held.head.port, json)
         assertTrue(
             waitFor(20_000) { held.mock.upstreamBodies.size == 1 },
-            "precondition: the turn must reach upstream before the client leaves: ${held.lines.joinToString("")}",
+            "precondition: $what must reach upstream before the client leaves: ${held.lines.joinToString("")}",
         )
-        assertTrue(waitFor(20_000) { held.gate.snapshot().inflight == 1 }, "the collect holds its slot")
+        assertTrue(waitFor(20_000) { held.gate.snapshot().inflight == 1 }, "$what holds its slot")
         first.close()
         assertTrue(
-            waitFor(20_000) { held.lines.any { "non-stream turn's client left mid-turn" in it } },
-            "the turn must run on detached: ${held.lines.joinToString("")}",
+            waitFor(20_000) { held.lines.any { marker in it } },
+            "$what must run on detached: ${held.lines.joinToString("")}",
         )
     }
+
+    /** An ordinary non-stream turn, left at Claude Code's 360 s non-stream timeout. */
+    private suspend fun detachNonStreamTurn(held: HeldHead, json: String) =
+        detach(held, json, "the turn", marker = "non-stream turn's client left mid-turn")
 
     /** The status line's code, off the raw HTTP response. */
     private fun statusOf(answer: String): Int = answer.substringBefore("\r\n").split(" ")[1].toInt()
@@ -258,20 +228,9 @@ class CollectCompactionRetryTest {
         }
     }
 
-    /** The streamed first attempt, detached: it reached upstream and holds its slot, then its client left. */
-    private suspend fun detachStreamingCompaction(held: HeldHead) {
-        val first = post(held.head.port, streamBody)
-        assertTrue(
-            waitFor(20_000) { held.mock.upstreamBodies.size == 1 },
-            "precondition: the streaming compaction must reach upstream: ${held.lines.joinToString("")}",
-        )
-        assertTrue(waitFor(20_000) { held.gate.snapshot().inflight == 1 }, "the streaming compaction holds its slot")
-        first.close()
-        assertTrue(
-            waitFor(20_000) { held.lines.any { "continues detached" in it } },
-            "the streaming compaction must detach: ${held.lines.joinToString("")}",
-        )
-    }
+    /** The streamed first attempt of the compaction. */
+    private suspend fun detachStreamingCompaction(held: HeldHead) =
+        detach(held, streamBody, "the streaming compaction", marker = "continues detached")
 
     /** The ONE Messages body a collect answer carries, read off the raw HTTP response. */
     private fun messageOf(answer: String): JsonObject {

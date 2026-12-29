@@ -5,7 +5,6 @@
 // restart, for Desktop to read at its next start.
 package splice.app.desktop
 
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
@@ -52,7 +51,6 @@ import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
@@ -61,30 +59,6 @@ import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-
-/** An Anthropic Messages provider whose `/v1/models` lists one model, so the door has something to serve. */
-private class ModeDesktopProvider {
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    private val pool = Executors.newCachedThreadPool()
-    private val listing = """{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5"}]}""".toByteArray()
-    val baseUrl get() = "http://127.0.0.1:${server.address.port}"
-
-    init {
-        server.executor = pool
-        server.createContext("/") { ex ->
-            val _ = ex.requestBody.readBytes()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(200, listing.size.toLong())
-            ex.responseBody.use { it.write(listing) }
-        }
-        server.start()
-    }
-
-    fun stop() {
-        server.stop(0)
-        pool.shutdownNow()
-    }
-}
 
 private const val FEEDS_MODE = "[modes.visual]\non = true\nserver_routes = true"
 private const val FEED_PATH = "/api/visual/feeds/wire"
@@ -152,11 +126,14 @@ class DesktopMcpModeDaemonTest {
     fun `the program Desktop runs for a mode's server answers it without Java, and leaves any other to the bridge`(
         @TempDir tmp: Path,
     ) {
-        assumeTrue(perl("-MJSON::PP", "-MTime::HiRes", "-e", "1").start().waitFor() == 0, "this machine has no Perl")
+        assumeTrue(runToEnd(perl("-MJSON::PP", "-MTime::HiRes", "-e", "1")).code == 0, "this machine has no Perl")
         daemon(tmp, "[modes.visual]\non = true") { fixture ->
             post(fixture.mgmt, "/api/desktop/on")
             val state = fixture.statePaths.stateDir
-            val process = ProcessBuilder(state.resolve("desktop-mcp").toString(), "visual").start()
+            val errors = ProcessBuilder.Redirect.INHERIT
+            val process =
+                ProcessBuilder(state.resolve("desktop-mcp").toString(), "visual").redirectError(errors).start()
+            val reading = Executors.newSingleThreadExecutor()
             try {
                 val asked = process.outputStream.bufferedWriter()
                 val answers = process.inputStream.bufferedReader()
@@ -164,29 +141,33 @@ class DesktopMcpModeDaemonTest {
                     asked.write(line + "\n")
                     asked.flush()
                 }
+                // Killing the program in `finally` is what ends a read that gave up here.
+                val answer = { reading.submit<String?> { answers.readLine() }.get(30, TimeUnit.SECONDS).orEmpty() }
                 ask("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""")
-                val opened = answers.readLine().orEmpty()
+                val opened = answer()
                 assertTrue("\"visual\"" in opened, opened)
                 val program = process.info().command().orElse("")
                 assertTrue("perl" in program, "what Desktop's process runs now: $program")
                 ask("""{"jsonrpc":"2.0","method":"notifications/initialized"}""")
                 ask("""{"jsonrpc":"2.0","id":"tools","method":"tools/list"}""")
-                val tools = json.parseToJsonElement(answers.readLine()).jsonObject
+                val tools = json.parseToJsonElement(answer()).jsonObject
                 assertEquals("tools", tools.str("id"))
                 assertTrue("show_widget" in tools.getValue("result").toString())
                 ask("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"no_such"}}""")
-                assertTrue("Unknown tool" in answers.readLine())
+                assertTrue("Unknown tool" in answer())
                 ask("not json")
-                assertTrue("-32700" in answers.readLine())
+                assertTrue("-32700" in answer())
                 asked.close()
-                assertEquals(0, process.waitFor(), "it ends with Desktop's side")
+                assertTrue(process.waitFor(30, TimeUnit.SECONDS), "it ends with Desktop's side")
+                assertEquals(0, process.exitValue(), "it ends with Desktop's side")
             } finally {
                 process.destroyForcibly()
+                reading.shutdownNow()
             }
             val key = state.resolve("mcp-hub/access-key").toString()
             val relay = state.resolve("desktop-mcp-relay").toString()
-            val other = perl(relay, "$controlPort", key, "elsewhere", "/bin/echo", "the bridge").start()
-            assertEquals("the bridge", other.inputStream.bufferedReader().readText().trim())
+            val other = runToEnd(perl(relay, "$controlPort", key, "elsewhere", "/bin/echo", "the bridge"))
+            assertEquals("the bridge", other.out.trim(), other.err)
         }
     }
 
@@ -200,7 +181,9 @@ class DesktopMcpModeDaemonTest {
             val malformed = feedCall("\"raw\ttab\"")
             val latin1 = feedCall("\"café\"").toByteArray(Charsets.ISO_8859_1)
             assertEquals(400, feedRpc(fixture, malformed.encodeToByteArray()).first)
+            assertEquals("7", get(fixture.mgmt, FEED_PATH).getValue("data").toString(), "a raw tab over HTTP")
             assertEquals(400, feedRpc(fixture, latin1).first)
+            assertEquals("7", get(fixture.mgmt, FEED_PATH).getValue("data").toString(), "Latin-1 over HTTP")
             feedAlias(fixture)
 
             for (server in listOf("visual", "cards")) {
@@ -242,16 +225,23 @@ class DesktopMcpModeDaemonTest {
             assertEquals("2", data.getValue("?").toString())
 
             for (depth in listOf(510, 520)) {
-                val deep = "[".repeat(depth) + "0" + "]".repeat(depth)
-                assertEquals(200, feedPut(fixture, deep), "PUT depth $depth")
-                val (_, result) = feedRpc(fixture, feedCall(deep).encodeToByteArray())
+                // A leaf of its own for each way in, so neither can stand for a write the other one lost.
+                fun deep(leaf: Int) = "[".repeat(depth) + leaf + "]".repeat(depth)
+                assertEquals(200, feedPut(fixture, deep(leaf = 1)), "PUT depth $depth")
+                assertEquals("1", deepLeaf(fixture, depth), "PUT depth $depth")
+                val (_, result) = feedRpc(fixture, feedCall(deep(leaf = 2)).encodeToByteArray())
                 val isError = result.getValue("result").jsonObject.getValue("isError")
                 assertEquals("false", isError.toString(), "MCP depth $depth")
-                var read = get(fixture.mgmt, FEED_PATH).getValue("data")
-                repeat(depth) { read = read.jsonArray.single() }
-                assertEquals("0", read.jsonPrimitive.content)
+                assertEquals("2", deepLeaf(fixture, depth), "MCP depth $depth")
             }
         }
+    }
+
+    /** What the feed holds inside [depth] arrays of one element. */
+    private suspend fun deepLeaf(fixture: ModeDesktopFixture, depth: Int): String {
+        var read = get(fixture.mgmt, FEED_PATH).getValue("data")
+        repeat(depth) { read = read.jsonArray.single() }
+        return read.jsonPrimitive.content
     }
 
     @Test
@@ -441,7 +431,7 @@ class DesktopMcpModeDaemonTest {
         xdg: Boolean = true,
         check: suspend (ModeDesktopFixture) -> Unit,
     ) {
-        val provider = ModeDesktopProvider()
+        val provider = ModelListServer(OPUS_LISTING)
         val home = Files.createDirectories(tmp.resolve("home"))
         RuntimeFixture.install(home)
         val config = tmp.resolve("splice.toml").also { Files.writeString(it, toml(tmp, provider.baseUrl, modes)) }
@@ -496,7 +486,7 @@ class DesktopMcpModeDaemonTest {
                 }
             }
         } finally {
-            provider.stop()
+            provider.close()
             client.close()
         }
     }

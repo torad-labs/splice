@@ -63,6 +63,11 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
 # are in splice.example.toml.
 """
 
+    /** What a splice.toml that is not there yet starts as, for a caller that must decide before one is written. */
+    public fun starter(): Topology = parse(starterText())
+
+    private fun starterText(): String = DEFAULT_TOML.trimIndent() + "\n"
+
     /** The same file selection that locates the installation's key store. */
     public fun configPath(env: EnvReader = EnvReader(System::getenv)): Path = ConfigPaths().topology(env)
 
@@ -143,7 +148,7 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
     /** First-run creation NEVER truncates an unobserved path: the exclusive claim loses to any
      *  concurrent creator, whose file then wins and is read back instead. */
     private fun materializeStarter(path: Path, write: StarterWrite): ByteArray {
-        val starter = (DEFAULT_TOML.trimIndent() + "\n").toByteArray(Charsets.UTF_8)
+        val starter = starterText().toByteArray(Charsets.UTF_8)
         path.parent?.let(Files::createDirectories)
         return Cancellables.runCatchingCancellable {
             write.claim(path, starter)

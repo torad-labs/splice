@@ -9,6 +9,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
 
 class DesktopLauncherOwnershipTest {
     @Test
@@ -28,5 +29,21 @@ class DesktopLauncherOwnershipTest {
         }
         assertEquals(original, Files.readString(saved))
         assertTrue(failure.message.orEmpty().contains(saved.toString()))
+    }
+
+    @Test
+    fun `a published launcher stands when the one it replaced cannot be deleted`(@TempDir home: Path) {
+        val target = home.resolve("launcher.desktop")
+        Files.writeString(target, "# Managed by splice\nExec=old\n")
+        val published = try {
+            MacAppRetirement.displaceManagedDesktop(target) {
+                Files.writeString(target, "# Managed by splice\nExec=new\n", StandardOpenOption.CREATE_NEW)
+                Files.setPosixFilePermissions(home, PosixFilePermissions.fromString("r-xr-xr-x"))
+            }
+        } finally {
+            Files.setPosixFilePermissions(home, PosixFilePermissions.fromString("rwxr-xr-x"))
+        }
+        assertTrue(published)
+        assertEquals("# Managed by splice\nExec=new\n", Files.readString(target))
     }
 }

@@ -160,7 +160,7 @@ class DesktopPeerDirectDeliveryTest {
         delivery.use {
             coroutineScope {
                 val poll = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
-                while (!steer.isListening(fx.cliId)) yield()
+                steer.awaitWaiting(fx.cliId, poll)
                 val receipt = DesktopPeerReceipt { status, _ -> held.complete(status) }
                 delivery.deliver(fx.dpPeer, "newer", "worker", "newer", receipt)
                 assertEquals(DeliveryStatus.HELD, withTimeout(5_000L) { held.await() })
@@ -224,7 +224,7 @@ class DesktopPeerDirectDeliveryTest {
         try {
             val handed = coroutineScope {
                 val poll = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
-                while (!steer.isListening(fx.cliId)) yield()
+                steer.awaitWaiting(fx.cliId, poll)
                 delivery.deliver(fx.dpPeer, "msg-dead-1", "eli", "First before crash", onReceipt("msg-dead-1"))
                 delivery.deliver(fx.dpPeer, "msg-dead-2", "eli", "Second after crash", onReceipt("msg-dead-2"))
                 withTimeout(5_000L) { poll.await() }
@@ -257,10 +257,10 @@ class DesktopPeerDirectDeliveryTest {
         val oldId = "peer-" + Utf8Digest().of("${fx.dpPeer}\u0000msg-dup").take(32)
         coroutineScope {
             val poll = async { steerBefore.takeNext(fx.cliId, timeoutMs = 5_000L) }
-            while (!steerBefore.isListening(fx.cliId)) yield()
+            steerBefore.awaitWaiting(fx.cliId, poll)
             // The original daemon handed off the untagged envelope, not the display title.
             steerBefore.submitPeer(fx.dpPeer, oldId, "Message from the session $sender:\n\nSame words")
-            assertEquals(oldId, poll.await()?.id)
+            assertEquals(oldId, withTimeout(5_000L) { poll.await() }?.id)
         }
 
         val queued = buildJsonObject {
@@ -399,7 +399,7 @@ class DesktopPeerDirectDeliveryTest {
             // Case A: UNKNOWN receipt, but message lands in audit.jsonl -> delivered without wake.
             val handed1 = coroutineScope {
                 val poll1 = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
-                while (!steer.isListening(fx.cliId)) yield()
+                steer.awaitWaiting(fx.cliId, poll1)
                 delivery.deliver(fx.dpPeer, "msg-unk-audit", "eli", "Landed before stop", onReceipt("msg-unk-audit"))
                 withTimeout(5_000L) { checkNotNull(poll1.await()) }
             }
@@ -421,7 +421,7 @@ class DesktopPeerDirectDeliveryTest {
             // Case B: a replay without a matching start is not proof.
             val handed2 = coroutineScope {
                 val poll2 = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
-                while (!steer.isListening(fx.cliId)) yield()
+                steer.awaitWaiting(fx.cliId, poll2)
                 delivery.deliver(fx.dpPeer, "msg-unk-wake", "eli", "Lost on stop", onReceipt("msg-unk-wake"))
                 withTimeout(5_000L) { checkNotNull(poll2.await()) }
             }

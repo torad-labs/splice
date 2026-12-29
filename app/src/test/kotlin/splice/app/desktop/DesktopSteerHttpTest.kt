@@ -114,7 +114,7 @@ internal class DesktopSteerHttpTest {
                             header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                         }
                     }
-                    while (!rig.steer.isListening(target)) yield()
+                    rig.steer.awaitWaiting(target, heldPoll)
 
                     val sent = client.post("/api/desktop/steer") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
@@ -190,17 +190,18 @@ internal class DesktopSteerHttpTest {
 
                 // Held waiter is immediately cancelled when mod posts /hooks/steer/idle on turn.complete.
                 coroutineScope {
+                    // An expired poll answers 204 too, so this one expires long after the wait below gives up.
                     val held = async {
-                        client.get("/hooks/steer/next?session=$target&timeout_ms=5000") {
+                        client.get("/hooks/steer/next?session=$target&timeout_ms=30000") {
                             header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                         }
                     }
-                    while (!rig.steer.isListening(target)) yield()
+                    rig.steer.awaitWaiting(target, held)
                     val idleResp = client.post("/hooks/steer/idle?session=$target") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                     }
                     assertEquals(HttpStatusCode.NoContent, idleResp.status)
-                    assertEquals(HttpStatusCode.NoContent, held.await().status)
+                    assertEquals(HttpStatusCode.NoContent, withTimeout(10_000L) { held.await() }.status)
                 }
 
                 // Submitting while nobody listens returns `not_active` and keeps NO pending copy.
@@ -230,7 +231,7 @@ internal class DesktopSteerHttpTest {
                             header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                         }
                     }
-                    while (!rig.steer.isListening(target)) yield()
+                    rig.steer.awaitWaiting(target, activePoll)
                     val retry = client.post("/api/desktop/steer") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
                         contentType(ContentType.Application.Json)
@@ -327,7 +328,7 @@ internal class DesktopSteerHttpTest {
                                 header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                             }
                         }
-                        while (!rig.steer.isListening(fixture.cliId)) yield()
+                        rig.steer.awaitWaiting(fixture.cliId, heldPoll)
                         val busyReceipt = onReceipt("msg-busy")
                         delivery.deliver(fixture.dpPeer, "msg-busy", "eli", "Please review PR #42", busyReceipt)
 

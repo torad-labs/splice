@@ -28,14 +28,7 @@ internal class ClaudeLink(private val wrap: DaemonWrap) {
     fun link(path: String?): DesktopAct {
         val head = wrap() ?: return DesktopAct.Done("")
         val caller = path?.let(::CallerPath)
-        val linked = head.command()?.let { cmd -> already(head, cmd, caller) } ?: when (val result = head.wrap(caller)) {
-            is WrapResult.Ok -> DesktopAct.Done(
-                "`claude` at ${head.command()} is linked to splice now, and starts Claude Code at " +
-                    result.status.realBinaryPath,
-            )
-            is WrapResult.Refused ->
-                DesktopAct.Refused(HttpStatus.CONFLICT, "`claude` is not linked to splice: ${result.reason}")
-        }
+        val linked = head.command()?.let { cmd -> already(head, cmd, caller) } ?: wrapped(head, caller)
         val unreached = head.command()?.let { cmd -> caller?.passesOver(cmd) }
         return if (linked is DesktopAct.Done && unreached != null) {
             linked.copy(said = "${linked.said}; $unreached")
@@ -49,6 +42,16 @@ internal class ClaudeLink(private val wrap: DaemonWrap) {
         is DesktopAct.Done -> listOf(said, linked.said).filter(String::isNotEmpty).joinToString("; ")
         is DesktopAct.Refused -> "$said; ${linked.reason}, so it runs as before"
     }
+
+    private fun wrapped(head: WrappedHead, caller: CallerPath?): DesktopAct =
+        when (val result = head.wrap(caller)) {
+            is WrapResult.Ok -> DesktopAct.Done(
+                "`claude` at ${head.command()} is linked to splice now, and starts Claude Code at " +
+                    result.status.realBinaryPath,
+            )
+            is WrapResult.Refused ->
+                DesktopAct.Refused(HttpStatus.CONFLICT, "`claude` is not linked to splice: ${result.reason}")
+        }
 
     private fun already(head: WrappedHead, cmd: Path, caller: CallerPath?): DesktopAct =
         when (val chosen = head.claude(caller)) {

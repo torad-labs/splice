@@ -100,10 +100,10 @@ class CodeModeLiveScriptTest {
             head.start()
             val booted = launch { withTimeout(WORKER_BOUND_MS) { runtime.started.await() } }
             val url = "http://127.0.0.1:${head.port}/v1/messages"
-            val assistant = checkNotNull(reader(client, url, REQUEST, upstream.keepalives)) {
+            val assistant = checkNotNull(reader(client, url, REQUEST, upstream)) {
                 "the script's tool call never reached the client"
             }
-            reader(client, url, resumedRequest(assistant), upstream.keepalives)
+            reader(client, url, resumedRequest(assistant), upstream)
             booted.join()
             val written = upstream.scriptDone.await(WORKER_BOUND_MS, TimeUnit.MILLISECONDS)
             val lateness = upstream.timedLateness.toList()
@@ -185,13 +185,13 @@ class CodeModeLiveScriptTest {
             "log: ${logs.joinToString(" | ").take(LOG_CHARS)}"
     }
 
-    /** Reads one response as it streams, releasing a permit per keepalive for the upstream. Answers the assistant
+    /** Reads one response as it streams, telling the upstream when it opens and of each keepalive. Answers the assistant
      *  message the client would replay, as its tool_use blocks end it, or null when the response ended without a call. */
     private suspend fun reader(
         client: HttpClient,
         url: String,
         request: String,
-        sawThinking: Semaphore,
+        upstream: TimedScriptUpstream,
     ): JsonArray? {
         val replay = StreamedBlocks()
         client.preparePost(url) {
@@ -199,10 +199,11 @@ class CodeModeLiveScriptTest {
             headers.append("x-claude-code-session-id", "live-script-session")
             setBody(request)
         }.execute { response ->
+            upstream.opened.countDown()
             val channel = response.bodyAsChannel()
             var line = channel.readLine()
             while (line != null) {
-                if (line.startsWith(KEEPALIVE_PREFIX)) sawThinking.release()
+                if (line.startsWith(KEEPALIVE_PREFIX)) upstream.keepalives.release()
                 if (line.startsWith("data: ")) {
                     val event = Json.parseToJsonElement(line.removePrefix("data: ")).jsonObject
                     replay.take(event)
@@ -235,9 +236,10 @@ private const val REQUEST =
         "messages":[{"role":"user","content":"go"}],
         "tools":[{"name":"Read","description":"Read a synthetic fixture","input_schema":{"type":"object"}}]}"""
 
-/** An upstream whose exec script streams one delta at a time. The first leaves at once; each after it, and the end of
- *  the round, leaves only after the client has read a keepalive that came after the delta before it, or after
- *  [LIVE_BOUND_MS] without one. Then the head runs the whole script. */
+/** An upstream whose exec script streams one delta at a time. The first leaves once the client's response is open: the
+ *  head holds the status, and its keepalives with it, until the turn has something visible to say (PendingSse). Each
+ *  after it, and the end of the round, leaves only after the client has read a keepalive that came after the delta
+ *  before it, or after [LIVE_BOUND_MS] without one. Then the head runs the whole script. */
 private class TimedScriptUpstream {
     /** The script, one delta each. */
     val chunks = listOf(
@@ -255,6 +257,9 @@ private class TimedScriptUpstream {
     val scriptDone = CountDownLatch(1)
 
     @Volatile var scriptEnd: String = "script completed"
+
+    /** Counted down when the client has its response's status. */
+    val opened = CountDownLatch(1)
 
     /** One permit per keepalive the client read. */
     val keepalives = Semaphore(0)
@@ -302,6 +307,7 @@ private class TimedScriptUpstream {
             """{"type":"response.output_item.added","output_index":0,"item":{
                 "type":"custom_tool_call","id":"script-item","call_id":"script-call","name":"exec","input":""}}""",
         )
+        check(opened.await(WORKER_BOUND_MS, TimeUnit.MILLISECONDS)) { "the client's response never opened" }
         chunks.forEachIndexed { index, chunk ->
             output.execDelta(chunk)
             mark("c$index")

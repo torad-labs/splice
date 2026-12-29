@@ -3,14 +3,11 @@
 package splice.client.transcript
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.transcript.KIND_INTERRUPTED
-import splice.core.session.transcript.TranscriptLookup
 import splice.core.session.transcript.TranscriptMessage
 import splice.core.session.transcript.TranscriptRole
-import java.nio.file.Files
 import java.nio.file.Path
 
 private const val SESSION_ID = "3f2a9c1e-0000-4000-8000-0000000000bb"
@@ -20,14 +17,7 @@ class TranscriptReceivedTest {
     @TempDir
     lateinit var home: Path
 
-    private fun read(vararg lines: String): List<TranscriptMessage> {
-        val file = home.resolve("projects/-w-repo/$SESSION_ID.jsonl")
-        Files.createDirectories(file.parent)
-        Files.writeString(file, lines.joinToString("\n", postfix = "\n"))
-        val found = TranscriptReader().page(SESSION_ID, listOf(home), null, 100)
-        assertTrue(found is TranscriptLookup.Found, found.toString())
-        return (found as TranscriptLookup.Found).page.messages
-    }
+    private fun read(vararg lines: String): List<TranscriptMessage> = WrittenTranscript(home, SESSION_ID).read(*lines)
 
     private val envelope = "Another Claude session sent a message:\\n" +
         "<cross-session-message from=\\\"uds:/run/x.sock\\\" from-name=\\\"lead-session\\\">\\nPush is done.\\n" +

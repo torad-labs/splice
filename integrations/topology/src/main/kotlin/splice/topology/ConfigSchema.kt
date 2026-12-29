@@ -3,7 +3,6 @@
 // start makes on a file that decodes.
 package splice.topology
 
-import kotlinx.serialization.SerializationException
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyRuleViolation
@@ -40,8 +39,6 @@ internal class ConfigSchema(private val text: String) {
     private fun decode(schema: String): Result<Topology> = try {
         Result.success(TopologyLoader.decode(schema))
     } catch (broken: IllegalArgumentException) {
-        Result.failure(broken)
-    } catch (broken: SerializationException) {
         Result.failure(broken)
     } catch (broken: ClassCastException) {
         // ktoml's answer to a [table] where the schema has a list of them.

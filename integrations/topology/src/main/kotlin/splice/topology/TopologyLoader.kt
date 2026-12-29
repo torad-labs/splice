@@ -103,7 +103,7 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
 
     internal fun loadOrMaterializeWithDigest(path: Path, write: StarterWrite): LoadedTopology {
         val bytes = readOrMaterialize(path, write)
-        return LoadedTopology(parse(bytes.toString(Charsets.UTF_8)), sha256Hex(bytes))
+        return LoadedTopology(parse(TopologyBytes(bytes).text()), sha256Hex(bytes))
     }
 
     /** A start or a restart: the topology without the parts that cannot serve, each named in [Topology.off], or a
@@ -126,7 +126,7 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
         beside: BootSettings = BootSettings(),
     ): LoadedTopology {
         val dir = path.toAbsolutePath().parent ?: path
-        return when (val read = StartConfig(dir, runtimes, beside).read(bytes.toString(Charsets.UTF_8))) {
+        return when (val read = StartConfig(dir, runtimes, beside).read(TopologyBytes(bytes).text())) {
             is StartRead.Serves -> LoadedTopology(read.topology, sha256Hex(bytes), read.warnings, read.declared)
             is StartRead.Refused -> throw TopologyRefusal(read.findings)
         }

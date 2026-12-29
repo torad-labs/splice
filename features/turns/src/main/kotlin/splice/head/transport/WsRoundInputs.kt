@@ -18,7 +18,6 @@ internal data class WsRoundInputs(
     val scope: CoroutineScope,
     val turnJob: Job,
     val frameEmittedThisRound: ClientFrameEmitted,
-    val eventsBase: Long,
 ) {
     // The turn's count when this round's inputs are made, before its WebSocket attempt. Never copied: a copy
     // would take the count again, after the attempt.

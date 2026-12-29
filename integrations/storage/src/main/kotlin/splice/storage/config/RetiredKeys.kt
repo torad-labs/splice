@@ -12,7 +12,9 @@ package splice.storage.config
 import splice.core.auth.ScopedKey
 import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
 import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 
@@ -34,20 +36,24 @@ public class RetiredKeys(statePaths: StatePaths) {
         presented == management || presented == ScopedKey.derive(management, TURN_SCOPE) || holds(presented)
 
     /** Remembers [management], the management key about to be replaced, and the turn key made from it ([TurnKey]), so
-     *  both are still known as splice's once they open nothing. Throws when the file cannot be written. */
+     *  both are still known as splice's once they open nothing. They join what [file] holds now, whoever wrote it, so no
+     *  earlier key is forgotten. Throws when the file cannot be read or written. */
     public fun retire(management: String) {
-        synchronized(lock) {
-            val next = digests() + listOf(management, ScopedKey.derive(management, TURN_SCOPE)).map(::digest)
-            SecureFile.writeAtomic0600(file, next.joinToString("") { "$it\n" })
-            known = next
+        val retiring = listOf(management, ScopedKey.derive(management, TURN_SCOPE)).map(::digest)
+        val written = TopologyFileLock.held(file) {
+            val onDisk = if (Files.notExists(file)) emptySet() else parse(Files.readString(file))
+            (onDisk + retiring).also { SecureFile.writeAtomic0600(file, it.joinToString("") { line -> "$line\n" }) }
         }
+        synchronized(lock) { known = known.orEmpty() + written }
     }
 
     private fun digests(): Set<String> = known ?: synchronized(lock) { known ?: read().also { known = it } }
 
     /** What [file] holds. Not there, or unreadable, it holds nothing: no key is taken for a retired one. */
-    private fun read(): Set<String> =
-        PathProbe.text(file)?.lineSequence()?.map(String::trim)?.filter(String::isNotEmpty)?.toSet().orEmpty()
+    private fun read(): Set<String> = PathProbe.text(file)?.let(::parse).orEmpty()
+
+    private fun parse(text: String): Set<String> =
+        text.lineSequence().map(String::trim).filter(String::isNotEmpty).toSet()
 
     private fun digest(key: String): String =
         MessageDigest.getInstance("SHA-256").digest(key.toByteArray(UTF_8)).joinToString("") { "%02x".format(it) }

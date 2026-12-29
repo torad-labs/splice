@@ -49,6 +49,9 @@ class GateObservationTest {
         val points = observations.snapshot().points
         assertTrue(points.any { it.metric == "gate_queued_cancelled" && it.last == 1.0 })
         assertTrue(points.any { it.metric == "gate_refused" && it.last == 1.0 })
-        assertTrue(points.filter { it.metric == "gate_permits" }.all { (it.max ?: 0.0) <= 1.0 })
+        val permits = points.filter { it.metric == "gate_permits" }
+        assertTrue(permits.isNotEmpty(), "the gate reports the permits it has out")
+        val peak = permits.maxOf { checkNotNull(it.max) { "a permit sample without its maximum: $it" } }
+        assertEquals(1.0, peak, "the lease and the handle that borrowed it hold one permit between them")
     }
 }

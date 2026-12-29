@@ -17,7 +17,7 @@ public class TopologySlotsFailure(public val problem: Problem) : IllegalArgument
 }
 
 /** A structural finding about splice.toml (a table defined twice, a models line repeated), named by its table header
- *  alone. The header comes from the masked text, where strings and comments are blanked, so it quotes no value. */
+ *  alone: the names between its brackets, never a value. */
 public class TopologyStructureFailure(detail: String) : IllegalArgumentException(detail)
 
 /** Every reason splice.toml cannot serve, listed at once: boot refuses on the whole list, not on the first of it. Each

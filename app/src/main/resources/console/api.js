@@ -21,9 +21,14 @@ const API = (() => {
     }
     return entry;
   }
-  localStorage.removeItem("splice-console-key"); // where a page before Oct 26 kept the management key itself
   const handed = /^#([ck])=([^&/]*)$/.exec(location.hash);
   if (handed) history.replaceState(history.state, "", `${location.pathname}${location.search}`); // not left in view or history
+  // A browser told to block site data throws on every touch of localStorage. The key a trade gets there is held by this
+  // page alone (unstored), and the lock says what to allow.
+  let blocked = false, unstored = "";
+  try { localStorage.removeItem("splice-console-key"); } // where a page before Oct 26 kept the management key itself
+  catch (err) { recordError("api.storage", err); blocked = true; }
+  const keyNow = () => (blocked ? unstored : localStorage.getItem(STORE) || "");
   // Every call waits for the trade, so none goes out keyless, or with an older key, while the page is being signed in.
   const signedIn = handed?.[1] === "c" ? trade(handed[2]) : Promise.resolve();
   async function trade(code) {
@@ -32,7 +37,8 @@ const API = (() => {
         method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
       });
       const key = res.ok ? (await res.json())?.key : null;
-      if (typeof key === "string" && key) localStorage.setItem(STORE, key);
+      if (typeof key !== "string" || !key) return;
+      if (blocked) unstored = key; else localStorage.setItem(STORE, key);
     } catch (err) {
       // A daemon that did not answer signs nothing in, as a refused code does: the key this browser held stays.
       recordError("api.tradeConsoleKey", err);
@@ -64,7 +70,8 @@ const API = (() => {
       + `<ol class="lock-steps"><li class="lock-step"><span class="eyebrow">Run in a terminal</span><span class="lock-way"><code class="lock-cmd">splice console</code>`
       + `<button class="btn press" type="button">Copy</button></span></li>`
       + `<li class="lock-step"><span class="eyebrow">A tab opens</span><span class="lock-say">Signs this browser in</span></li>`
-      + `<li class="lock-step"><span class="eyebrow">The lock lifts</span><span class="lock-say">Page reads again</span></li></ol>`;
+      + `<li class="lock-step"><span class="eyebrow">The lock lifts</span><span class="lock-say">Page reads again</span></li></ol>`
+      + (blocked ? `<p class="lock-blocked">This browser blocks site data for ${location.host}, so a sign-in cannot be kept. Allow it in the browser's site settings, then run the command again.</p>` : "");
     const copy = box.querySelector("button"), way = box.querySelector(".lock-way");
     copy.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -111,11 +118,11 @@ const API = (() => {
     heard.set(path, { answer, at: Date.now() });
     dispatchEvent(new CustomEvent("splice:heard", { detail: path }));
   }
-  /** The newest answer to [path] if one landed within [ms], else a fresh read of it. */
-  async function recent(path, ms) {
+  /** The newest answer to [path] if one landed within [ms], else a fresh read of it, by [get]. */
+  async function recent(path, ms, get) {
     const kept = heard.get(path);
     if (kept && Date.now() - kept.at < ms) return kept.answer;
-    return call("GET", path);
+    return get(path);
   }
   // THE SESSIONS THAT ARE GONE ARE READ ONCE (Nov 12). A machine keeps the row of every session it has seen: on the one
   // this was measured on, 3,259 rows, 3,227 of them sessions that are gone, 2.3 MB an answer, and the Sessions page asks
@@ -125,7 +132,8 @@ const API = (() => {
   const SESSIONS = "/api/sessions";
   const goneRows = new Map();
   let goneMark = null;
-  /** The whole list the answer [body] stands for; null when it leaves out gone rows this page does not hold. */
+  const NOT_HELD = Symbol("gone rows this page does not hold");
+  /** The whole list the answer [body] stands for; NOT_HELD when it leaves out gone rows this page does not hold. */
   function wholeSessions(body) {
     if (typeof body?.gone_mark !== "string" || !Array.isArray(body.sessions)) return body;
     if (!body.gone_held) {
@@ -136,7 +144,7 @@ const API = (() => {
       return body;
     }
     const held = goneRows.get(body.gone_mark);
-    if (!held) return null;
+    if (!held) return NOT_HELD;
     // The registry lists newest activity first; the sort is stable, so each half keeps its own order.
     const at = (s) => (typeof s.updated_at === "number" ? s.updated_at : Date.parse(s.updated_at) || 0);
     return { ...body, sessions: [...body.sessions, ...held].sort((a, b) => at(b) - at(a)) };
@@ -207,20 +215,31 @@ const API = (() => {
     try {
       await signedIn;
       if (!maySend()) return { ok: false, status: 0, body: null };
-      const init = { method, signal, keepalive, headers: { Authorization: `Bearer ${localStorage.getItem(STORE) || ""}`, ...extra } };
+      const key = keyNow();
+      const init = { method, signal, keepalive, headers: { Authorization: `Bearer ${key}`, ...extra } };
       if (body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
-      const listing = method === "GET" && path === SESSIONS;
-      const res = await fetch(listing && goneMark ? `${SESSIONS}?gone=${goneMark}` : path, init);
+      const listing = method === "GET" && path === SESSIONS, mark = listing ? goneMark : null;
+      const res = await fetch(mark ? `${SESSIONS}?gone=${mark}` : path, init);
       const text = await res.text();
       let parsed = null;
       try { parsed = text ? JSON.parse(text) : null; } catch (err) { if (!(err instanceof SyntaxError)) throw err; parsed = null; }
       if (listing && res.ok) {
         const whole = wholeSessions(parsed);
         // The daemon left out rows this page no longer holds: ask once more with no mark, which sends them all.
-        if (whole === null) { goneMark = null; return call(method, path, body, extra, signal, keepalive, maySend); }
+        if (whole === NOT_HELD && mark) { goneMark = null; return call(method, path, body, extra, signal, keepalive, maySend); }
+        if (whole === NOT_HELD || whole === null) {
+          const error = "splice sent a session list this page could not read";
+          recordError(`api.${method}.${path}`, error);
+          return { ok: false, status: res.status, body: { error } };
+        }
         parsed = whole;
       }
-      if (res.status === 401 && !signal?.aborted) lock();
+      if (res.status === 401 && !signal?.aborted) {
+        // Another tab signed this browser in while the call was out: its key is good, so nothing locks, and a read goes
+        // again with it. An act is never sent twice.
+        if (key === keyNow()) lock();
+        else if (method === "GET") return call(method, path, body, extra, signal, keepalive, maySend);
+      }
       const answer = { ok: res.ok, status: res.status, body: parsed };
       if (method === "GET") hear(path, answer);
       return answer;
@@ -277,15 +296,19 @@ const API = (() => {
   }
   const client = (signal, maySend = () => true) => ({
     pending: () => pending,
-      get: (p) => call("GET", p, undefined, undefined, signal, undefined, maySend),
+    get: (p) => call("GET", p, undefined, undefined, signal, undefined, maySend),
     // Managed profile artifacts use the same bearer guard; never put credentials into a download URL.
     async blob(path, options) {
       pending++;
       try {
         await signedIn;
         if (!maySend()) return { ok: false, status: 0, body: null };
-        const res = await fetch(path, { signal, headers: { Authorization: `Bearer ${localStorage.getItem(STORE) || ""}` } });
-        if (res.status === 401 && !signal?.aborted) lock();
+        const key = keyNow();
+        const res = await fetch(path, { signal, headers: { Authorization: `Bearer ${key}` } });
+        if (res.status === 401 && !signal?.aborted) {
+          if (key !== keyNow()) return this.blob(path, options);
+          lock();
+        }
         return { ok: res.ok, status: res.status, body: res.ok ? await res.blob() : await blobRefusal(res, options) };
       } catch (err) { recordError(`api.blob.${path}`, err); return { ok: false, status: 0, body: null }; }
       finally { pending--; }
@@ -303,7 +326,7 @@ const API = (() => {
     parting: (p) => call("POST", p, {}, undefined, undefined, true),
     scoped: (nextSignal) => client(signal ? AbortSignal.any([signal, nextSignal]) : nextSignal, maySend),
     retryCapacity: (refusals, current, resend, parentSignal, phase) => retryCapacity(refusals, current, resend, parentSignal, signal, phase),
-    recent,
+    recent: (p, ms) => recent(p, ms, client(signal, maySend).get),
     recordError,
     handledErrors,
   });
@@ -515,7 +538,7 @@ const SIGNIN = (() => {
   async function code(s, on, text) {
     if (!s.id || s.how.watch || s.state !== "wait") return;
     const gen = s.gen, res = await API.post(`${at(s, s.id)}/code`, { code: text });
-    if (gone(s, on, gen)) return;
+    if (gone(s, on, gen) || s.state !== "wait") return; // a status read can land the sign-in before this answer comes
     if (!res.ok) { API.del(at(s, s.id)); fail(s, on, res.body); return; }
     seen(s, on, res.body);
   }

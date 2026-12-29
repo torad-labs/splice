@@ -5,7 +5,7 @@ package splice.head.compact
 import splice.core.util.ElapsedClock
 
 /** Whether a kept value is over: its drive ended, so nothing in this process still writes to it. */
-internal fun interface Settled<T> {
+internal fun interface EntrySettled<T> {
     operator fun invoke(value: T): Boolean
 }
 
@@ -15,7 +15,7 @@ internal class RetryEntries<T : Any>(
     private val clock: ElapsedClock,
     private val ttlMs: Long,
     private val capacity: Int,
-    private val settled: Settled<T>,
+    private val settled: EntrySettled<T>,
 ) {
     private data class Entry<T>(val value: T, val startedAtMs: Long)
 

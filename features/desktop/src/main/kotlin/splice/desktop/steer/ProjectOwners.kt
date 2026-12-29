@@ -20,7 +20,6 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val FAILED_ROUTE = "failed"
 private const val STATUS_FIELD = "status"
-private const val PROJECT_ACTION = "action"
 
 /** One gate per conversation, shared by the Desktop hook, agent mail and the signed phone route. */
 public class ProjectOwners(
@@ -54,7 +53,7 @@ public class ProjectOwners(
         val chat = chats.find(session) ?: return@withContext if (slots.containsKey(session)) FAILED_ROUTE else "other"
         if (chat.cli != session) return@withContext FAILED_ROUTE
         val route = slot(chat).event(chat, steer, body)
-        if (JsonScalars.str(body, PROJECT_ACTION) == "state" && JsonScalars.str(body, STATUS_FIELD) == "idle") {
+        if (JsonScalars.str(body, "action") == "state" && JsonScalars.str(body, STATUS_FIELD) == "idle") {
             inbox?.idle(chat.peer)
         }
         route
@@ -156,12 +155,11 @@ private class ProjectSlot(private val file: Path, private val seats: ProjectSeat
             return@withLock "ok"
         }
         val source = JsonScalars.str(body, "host") ?: return@withLock FAILED_ROUTE
-        if (JsonScalars.str(body, PROJECT_ACTION) == "stop") return@withLock stop(steer)
         hostEvent(chat, body, source)
     }
 
     private suspend fun hostEvent(chat: ProjectChat, body: JsonObject, source: String): String {
-        when (JsonScalars.str(body, PROJECT_ACTION)) {
+        when (JsonScalars.str(body, "action")) {
             "open" -> {
                 host = source
                 status = JsonScalars.str(body, STATUS_FIELD)
@@ -169,17 +167,16 @@ private class ProjectSlot(private val file: Path, private val seats: ProjectSeat
             "prompt" -> return prompt(chat, body)
             "state" -> if (source == host) status = JsonScalars.str(body, STATUS_FIELD)
             "close" -> if (source == host) host = null
+            "stop" -> stop()
             else -> return FAILED_ROUTE
         }
         return "ok"
     }
 
-    private suspend fun stop(steer: DesktopSteer): String {
-        val key = run.launch ?: return "finished"
-        val id = run.last ?: return "finished"
-        val waiter = steer.takeWaiterOrWait(setOf(key)) ?: return FAILED_ROUTE
-        waiter.complete(DeliveredSteer(id, "", asUser = false, stop = true))
-        return "sent"
+    private suspend fun stop() {
+        val key = run.launch ?: return
+        val seat = seats.inspect(key) ?: return
+        seats.interrupt(seat)
     }
 
     private suspend fun prompt(chat: ProjectChat, body: JsonObject): String {
@@ -201,7 +198,7 @@ private class ProjectSlot(private val file: Path, private val seats: ProjectSeat
     }
 
     private suspend fun workerEvent(steer: DesktopSteer, body: JsonObject) {
-        when (JsonScalars.str(body, PROJECT_ACTION)) {
+        when (JsonScalars.str(body, "action")) {
             "receipt" -> {
                 val id = JsonScalars.str(body, "id") ?: return
                 val steerId = run.pending[id] ?: return

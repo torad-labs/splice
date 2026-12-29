@@ -53,7 +53,6 @@ public data class DeliveredSteer(
     public val id: String,
     public val text: String,
     public val asUser: Boolean = true,
-    public val stop: Boolean = false,
 )
 
 /** Current persisted state of a steering ID, returned by `GET /api/desktop/steer/{id}`. */
@@ -289,7 +288,7 @@ public class DesktopSteer(
         }
     }
 
-    internal suspend fun takeWaiterOrWait(aliases: Set<String>): CompletableDeferred<DeliveredSteer?>? {
+    private suspend fun takeWaiterOrWait(aliases: Set<String>): CompletableDeferred<DeliveredSteer?>? {
         val immediate = removeMatchingWaiter(aliases)
         if (immediate != null || waitForModMs <= 0L) return immediate
         val signal = CompletableDeferred<Unit>()

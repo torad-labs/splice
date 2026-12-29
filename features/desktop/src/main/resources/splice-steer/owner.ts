@@ -5,7 +5,7 @@ const MAILBOX = '@mailbox@'
 const AUTH_FILE = '@auth_file@'
 const RUNS = '@runs@'
 
-type Item = { id: string; text: string; stop?: boolean }
+type Item = { id: string; text: string }
 type Request = (path: string, body?: object) => Promise<{ status: number; text: string }>
 
 export const register: Register = on => {
@@ -13,7 +13,6 @@ export const register: Register = on => {
   let session = ''
   let launch = ''
   let last = ''
-  let turn: string | undefined
   let post: (action: string, values?: object) => Promise<void>
 
   on('session.start', async ($, e, next) => {
@@ -57,19 +56,6 @@ export const register: Register = on => {
           continue
         }
         const item: Item = JSON.parse(response.text)
-        if (item.stop) {
-          // The SDK can be waiting on its first token before Seatd has an opener on stdout.
-          // Pin both the admission and the CLI turn: a second or late Stop cannot hit a successor.
-          const turnId = turn
-          if (turnId && item.id === last) {
-            try {
-              await $.turn.abort({ turnId })
-            } catch (error) {
-              if (turn === turnId) throw error
-            }
-          }
-          continue
-        }
         let status: string
         try {
           // Resolves on entry, even for a delivery absorbed into an existing turn. A new
@@ -85,16 +71,6 @@ export const register: Register = on => {
     }
     void listen()
     return answer
-  })
-
-  on('turn.start', (_, e, next) => {
-    if (!e.agentId) turn = e.turnId
-    return next(e)
-  })
-
-  on('turn.complete', (_, e, next) => {
-    if (!e.agentId && e.turnId === turn) turn = undefined
-    return next(e)
   })
 
   // The CLI keeps the UUID of a user input, including a queued one, on the prompt row.

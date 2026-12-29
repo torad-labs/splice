@@ -10,6 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -37,6 +38,9 @@ private const val READ_TIMEOUT_MS = 15_000L
 
 // why: turn/start answers once the turn is made, before the model runs; a minute covers a loaded app-server.
 private const val TURN_TIMEOUT_MS = 60_000L
+
+// why: opening a WebSocket on a local socket answers at once; 5 s is the desktop connection's.
+private const val OPEN_TIMEOUT_MS = 5_000L
 
 /** The thread status of a thread its app-server has not loaded, or has unloaded. */
 internal const val NOT_LOADED: String = "notLoaded"
@@ -90,7 +94,7 @@ internal class CodexAppServers(private val io: CoroutineDispatcher) {
         val socket = try {
             connect(path)
         } catch (failure: IOException) {
-            return CodexOpen.Gone("the app-server at $path refused the connection: ${SafeFailureText.render(failure)}")
+            return CodexOpen.Gone("the app-server at $path could not be reached: ${SafeFailureText.render(failure)}")
         }
         return if (socket == null) {
             CodexOpen.Gone("the app-server at $path did not open a WebSocket")
@@ -114,17 +118,22 @@ internal class CodexAppServers(private val io: CoroutineDispatcher) {
         }
     }
 
-    private suspend fun connect(path: Path): CodexSocket? = runInterruptible(io) {
-        val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
+    /** The open WebSocket; null when the app-server did not open one, or not within [OPEN_TIMEOUT_MS]. */
+    private suspend fun connect(path: Path): CodexSocket? {
+        var channel: SocketChannel? = null
+        var connected: CodexSocket? = null
         try {
-            channel.connect(UnixDomainSocketAddress.of(path))
-            CodexSocket(channel).takeIf { it.handshake() } ?: run {
-                channel.close()
-                null
+            connected = withTimeoutOrNull(OPEN_TIMEOUT_MS) {
+                runInterruptible(io) {
+                    val opened = SocketChannel.open(StandardProtocolFamily.UNIX)
+                    channel = opened
+                    opened.connect(UnixDomainSocketAddress.of(path))
+                    CodexSocket(opened).takeIf { it.handshake() }
+                }
             }
-        } catch (failure: IOException) {
-            channel.close()
-            throw failure
+            return connected
+        } finally {
+            if (connected == null) channel?.close()
         }
     }
 }

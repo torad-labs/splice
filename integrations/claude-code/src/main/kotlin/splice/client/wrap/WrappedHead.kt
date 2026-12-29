@@ -233,8 +233,8 @@ public class WrappedHead(
 
     /** Wrap writes the state file and swaps the `claude` symlink for the shim, and nothing else: the vanilla
      *  ~/.claude.json and ~/.claude are neither copied nor rewritten (V4-445). With the [caller]'s PATH, a bin folder
-     *  with no `claude` gets a link to the shim that starts the `claude` that PATH runs, and a wrap that shell would
-     *  never reach is refused, with what to change; with no PATH known, a missing `claude` is refused as before. */
+     *  with no `claude` gets a link to the shim that starts the `claude` that PATH runs; with no PATH known, a missing
+     *  `claude` is refused. */
     public fun wrap(caller: CallerPath? = null): WrapResult = stateStore.locked {
         val cmd = commandPath
         val shim = shimPath
@@ -374,21 +374,16 @@ public class WrappedHead(
 }
 
 internal class WrapLinks(private val symlink: SymlinkOp, private val now: WallClock) {
-    /** What wrapping [cmd] would preserve, or why it is refused. With the [caller]'s PATH, a wrap that shell would not
-     *  reach is refused too, since it would put nothing in front of the `claude` the person types. */
-    fun preflight(cmd: Path, shim: Path, commandName: String, caller: CallerPath?): WrapPreflight {
-        val found = when {
-            !Files.exists(shim, NOFOLLOW_LINKS) ->
-                WrapPreflight.Refused("launch shim not found at $shim (run: splice install)")
-            !Files.exists(cmd, NOFOLLOW_LINKS) -> elsewhere(cmd, shim, commandName, caller)
-            !cmd.isSymbolicLink() ->
-                WrapPreflight.Refused(
-                    "$cmd is not a symlink. If this is the Claude Code executable, ${LinkRepair().offer(cmd)}",
-                )
-            else -> SymlinkPreflight.ready(cmd)
-        }
-        val unreached = caller?.passesOver(cmd)
-        return if (found is WrapPreflight.Ready && unreached != null) WrapPreflight.Refused(unreached) else found
+    /** What wrapping [cmd] would preserve, or why it is refused. */
+    fun preflight(cmd: Path, shim: Path, commandName: String, caller: CallerPath?): WrapPreflight = when {
+        !Files.exists(shim, NOFOLLOW_LINKS) ->
+            WrapPreflight.Refused("launch shim not found at $shim (run: splice install)")
+        !Files.exists(cmd, NOFOLLOW_LINKS) -> elsewhere(cmd, shim, commandName, caller)
+        !cmd.isSymbolicLink() ->
+            WrapPreflight.Refused(
+                "$cmd is not a symlink. If this is the Claude Code executable, ${LinkRepair().offer(cmd)}",
+            )
+        else -> SymlinkPreflight.ready(cmd)
     }
 
     /** Nothing at [cmd]: the `claude` the [caller]'s PATH runs is the one to start, recorded as PATH spells it so a

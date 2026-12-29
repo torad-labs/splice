@@ -27,6 +27,7 @@ public data class HelperStatus(
     val thread: String? = null,
     val reason: String? = null,
     val retryAt: Long? = null,
+    val threads: List<String> = emptyList(),
 )
 
 @Serializable
@@ -76,6 +77,7 @@ internal data class ProjectBinding(
     val worker: HelperThread? = null,
     val bell: HelperBell? = null,
     val renewAt: Long = 0L,
+    val parked: HelperThread? = null,
 ) {
     fun reserve(whenMs: Long, message: ProjectMessage?): ProjectBinding {
         val current = requireNotNull(worker)

@@ -44,16 +44,26 @@ internal class HelperHooks(
     private fun begin(binding: ProjectBinding, event: ProjectHook): HelperDispatch? {
         val current = binding.worker
         if (current != null && !expected(binding, event)) return null
-        val keep = current?.takeUnless { it.rotate }
+        val plan = successor(binding) ?: return null
         val token = UUID.randomUUID().toString()
-        val worker = keep?.copy(token = token, phase = HelperPhase.STARTING)
+        val worker = plan.worker?.copy(token = token, phase = HelperPhase.STARTING, rotate = false)
             ?: HelperThread(token, HelperPhase.CREATING)
-        val next = binding.copy(
+        val next = plan.copy(
             worker = worker,
             bell = binding.bell?.copy(turn = event.turn),
             renewAt = clock() + RENEW_AFTER_MS,
         )
         return HelperDispatch(token, worker.target).takeIf { book.replace(binding, next) }
+    }
+
+    // A continued thread retains Desktop's unseen-continuation mark for the life of the process. Switch
+    // to the other registered ID, which was idle at restart. The retired row uses no working slot.
+    private fun successor(binding: ProjectBinding): ProjectBinding? {
+        val current = binding.worker ?: return binding
+        if (!current.rotate) return binding
+        val next = binding.parked?.takeUnless(chats::retired)
+        if (next != null && !chats.reusable(binding.main, next)) return null
+        return binding.copy(worker = next, parked = current.copy(rotate = false))
     }
 
     private fun expected(binding: ProjectBinding, event: ProjectHook): Boolean {

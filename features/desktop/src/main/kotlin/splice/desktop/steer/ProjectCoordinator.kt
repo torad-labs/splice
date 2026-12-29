@@ -6,7 +6,10 @@ import splice.core.util.WallClock
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
-private const val OPEN_HELPER = "Your message is saved; open Phone messages (automatic) once at the computer."
+private const val OPEN_HELPER = "Your message is saved; at the computer, choose … → Open in Claude on the " +
+    "Phone messages (automatic) thread, not just the side panel."
+private const val OPEN_MAIN = "Your message is saved; send a message in this Project's main chat at the computer."
+private const val LAUNCH_GRACE_MS = 30_000L
 private const val PERMISSION_EVENT = "permission"
 private const val PERMISSION = "A permission question is open in Claude Desktop; answer it at the computer."
 
@@ -20,7 +23,7 @@ public class ProjectCoordinator internal constructor(
     internal val book = ProjectHelpers(directory)
     internal val chats = HelperChats(paths)
     internal val changes = MutableStateFlow(0L)
-    internal val held = ConcurrentHashMap<String, String>()
+    internal val held = ConcurrentHashMap<String, HelperHold>()
     private val hooks = HelperHooks(book, chats, clock)
     private val permission = ConcurrentHashMap<String, String>()
     private val ready = ConcurrentHashMap<String, String>()
@@ -73,6 +76,7 @@ public class ProjectCoordinator internal constructor(
         if (needsComputer(binding.main.session)) return null
         return inbox.queued(binding.main.space).asSequence()
             .filterNot { needsComputer(it.session) || it.target == binding.worker?.target }
+            .filterNot { it.target == binding.parked?.target }
             .firstOrNull { chats.member(binding.main, it.address()) != null }
     }
 
@@ -95,7 +99,8 @@ public class ProjectCoordinator internal constructor(
     private fun status(main: ProjectAddress): HelperStatus {
         if (needsComputer(main.session)) return HelperStatus(PERMISSION_EVENT, reason = PERMISSION)
         val binding = book.read().singleOrNull { it.main == main } ?: return HelperStatus("disabled")
-        return statusOf(binding)
+        val registered = listOfNotNull(binding.worker?.target, binding.parked?.target)
+        return statusOf(binding).copy(threads = registered)
     }
 
     private fun statusOf(binding: ProjectBinding): HelperStatus {
@@ -105,15 +110,26 @@ public class ProjectCoordinator internal constructor(
             permission.containsKey(binding.main.session) -> HelperStatus(PERMISSION_EVENT, worker.target, PERMISSION)
             worker.phase == HelperPhase.STOPPED -> HelperStatus("stopped", worker.target, "The helper was stopped.")
             worker.phase == HelperPhase.FAILED -> HelperStatus("failed", worker.target, OPEN_HELPER)
-            worker.phase == HelperPhase.RINGING -> HelperStatus("waking", worker.target)
-            worker.phase != HelperPhase.WORKING -> HelperStatus("starting", worker.target)
+            worker.phase == HelperPhase.RINGING -> transition(binding, worker, "waking")
+            worker.phase != HelperPhase.WORKING -> transition(binding, worker, "starting")
             else -> workingStatus(worker)
         }
     }
 
+    private fun transition(binding: ProjectBinding, worker: HelperThread, phase: String): HelperStatus {
+        val at = if (phase == "waking") worker.wakes.last() else binding.renewAt - RENEW_AFTER_MS
+        return if (clock() - at < LAUNCH_GRACE_MS) {
+            HelperStatus(phase, worker.target)
+        } else {
+            HelperStatus("interrupted", worker.target, OPEN_MAIN)
+        }
+    }
+
     private fun workingStatus(worker: HelperThread): HelperStatus {
-        if (worker.session?.let { held[it] } != worker.token) {
-            return HelperStatus("interrupted", worker.target, OPEN_HELPER)
+        val hold = worker.session?.let { held[it] }
+        if (hold?.token != worker.token || !hold.live()) {
+            val reason = if (chats.retired(worker)) OPEN_MAIN else OPEN_HELPER
+            return HelperStatus("interrupted", worker.target, reason)
         }
         val retry = worker.allowance(clock()) ?: return HelperStatus("ready", worker.target)
         return HelperStatus("limited", worker.target, "Waiting for the next Desktop wake slot.", retry)

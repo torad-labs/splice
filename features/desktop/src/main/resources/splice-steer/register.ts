@@ -303,14 +303,15 @@ export const register: Register = on => {
       const send = (fields: Record<string, unknown>) =>
         project((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), session, turn, fields)
       const notice = e.text.match(/These threads have ended their turns, were stopped, or wait for the user: (local_[0-9a-f-]{36})/)?.[1]
-      const restarted = e.text.startsWith('The app was quit while you were working. Please continue from where you left off.')
+      const restarted = e.text.includes('The app was quit while you were working. Please continue from where you left off.')
       const action = await send({ event: 'start', notice, restarted })
       if (action && activeTurnId === turn) {
         const { thread, token } = action
         const message = 'Phone inbox: ' + token
+        const brief = 'Keeps this project reachable from your phone.\n' + message
         const response = thread
           ? await $.mcp.call('session_info', 'send_message', { session_id: thread, message })
-          : await $.mcp.call('session_info', 'start_thread', { title: 'Phone messages (automatic)', brief: message })
+          : await $.mcp.call('session_info', 'start_thread', { title: 'Phone messages (automatic)', brief })
         const block = response.content[0]
         const started = block?.type === 'text' ? block.text?.match(/^Started (local_[0-9a-f-]{36})$/)?.[1] : undefined
         await send({ event: 'result', token, thread: thread ?? started, failed: response.isError })

@@ -37,6 +37,7 @@ import java.security.Signature
 import java.util.Base64
 import java.util.UUID
 
+private const val ROTATIONS = 6
 private const val SHORT_ID = 8
 private const val HELPER_API = "/api/desktop/project-helper"
 private const val PHONE_API = "/api/desktop/project-inbox"
@@ -86,7 +87,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
         suspend fun hook(event: ProjectHook) = post("/hooks/steer/project", Json.encodeToString(event), rig.turnToken)
 
         suspend fun turn(chat: ProjectAddress, text: String): JsonObject {
-            val body = """{"model":"claude-codex--gpt-6.2-sol","max_tokens":200,"tools":[{"name":"Read"}],""" +
+            val body = """{"model":"claude-codex--gpt-6.2-sol","max_tokens":200,"tools":[{"name":"ToolSearch"}],""" +
                 """"messages":[{"role":"user","content":"$text"},{"role":"system","content":"environment"}]}"""
             val response = http.post("/door/v1/messages") {
                 header(HttpHeaders.Authorization, "Bearer $key")
@@ -120,7 +121,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
             val result = begin.copy(event = "result", token = token, thread = helper.target)
             assertEquals(HttpStatusCode.NoContent, hook(result).status)
             val answer = turn(helper, "Phone inbox: $token")
-            assertEquals("Read", answer.getValue("content").jsonArray.single().jsonObject.str("name"))
+            assertEquals("ToolSearch", answer.getValue("content").jsonArray.single().jsonObject.str("name"))
             return token
         }
     }
@@ -174,7 +175,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 val ready = ProjectHook(target.session, "t", "ready", token = packet.str("id"))
                 assertEquals(HttpStatusCode.NoContent, calls.hook(ready).status)
                 val step = calls.turn(target, "Phone inbox: " + dispatch.str("token"))
-                assertEquals("Read", step.getValue("content").jsonArray.single().jsonObject.str("name"))
+                assertEquals("ToolSearch", step.getValue("content").jsonArray.single().jsonObject.str("name"))
                 assertEquals("msg_1", calls.turn(target, "actual words").str("id"))
             }
         }
@@ -201,6 +202,37 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 assertEquals(HttpStatusCode.NoContent, calls.poll(target).status)
                 assertEquals(HttpStatusCode.NoContent, calls.hook(event.copy(event = "clear")).status)
                 assertEquals(PHONE_WORDS, calls.poll(target).json().str("text"))
+            }
+        }
+
+    @Test
+    fun `six automatic resumes alternate two approved helpers without starting a third`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                calls.start()
+                var active = helper
+                repeat(ROTATIONS) { n ->
+                    calls.turn(active, AGAIN)
+                    val begin = ProjectHook(main.session, "resume-$n", "start", notice = active.target)
+                    val command = calls.hook(begin).json()
+                    val successor = if (active == helper) target else helper
+                    if (n == 0) {
+                        assertFalse("thread" in command)
+                    } else {
+                        assertEquals(successor.target, command.str("thread"))
+                    }
+                    val token = command.str("token")
+                    val created = begin.copy(event = "result", token = token, thread = successor.target)
+                    assertEquals(HttpStatusCode.NoContent, calls.hook(created).status)
+                    val step = calls.turn(successor, "Phone inbox: $token")
+                    assertEquals("ToolSearch", step.getValue("content").jsonArray.single().jsonObject.str("name"))
+                    val pair = calls.setup("status").json().getValue("threads").jsonArray
+                    assertEquals(setOf(helper.target, target.target), pair.map { it.jsonPrimitive.content }.toSet())
+                    active = successor
+                }
             }
         }
 

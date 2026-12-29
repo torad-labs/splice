@@ -3,14 +3,13 @@
 // reset and the window, so the line a person reads is written from the reset and never from the
 // upstream's words, which the evidence and the log keep whole (failure-handling slice 2). The next turn
 // still asks the provider itself (Oct 26). A reader that recognizes no plan window uses the bounded
-// throttle budget. A named exhausted window without a reset ends promptly and keeps the upstream's words.
+// throttle budget. A named exhausted window without a reset ends promptly, and its line says none was stated.
 //
 // Failure-handling slice 3: the head's reader reads the unified headers where the reply arrives (AnthropicReplies,
 // whose own test pins the reading; this module cannot depend on the dialect), so a reader that reads them as it does
 // stands in for it here, and the login provider reads no plan family any more.
 package splice.upstream.transport
 
-import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
@@ -32,9 +31,7 @@ import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.usage.PlanLimit
 import splice.core.usage.PlanLimits
-import splice.core.util.ElapsedClock
 import splice.core.util.LocalTimeText
-import splice.upstream.Waiter
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.ProviderDeviation
 import splice.upstream.failure.Replies
@@ -80,13 +77,6 @@ class UpstreamClientPlanLimitTest {
         observers = PostObservers(onRetry = { notices.add(it) }),
     )
 
-    private fun client(engine: MockEngine, clock: ElapsedClock = ElapsedClock { 0L }) = UpstreamClient(
-        totalTimeoutMs = 900_000L,
-        client = HttpClient(engine),
-        pacing = RetryPacing(waiter = Waiter { }),
-        clock = clock,
-    )
-
     private fun resetInAnHour(): Long = System.currentTimeMillis() / MS + HOUR_S
 
     /** The ending [failure] names the spent five-hour window lifting at [reset], and the line a person reads of it
@@ -118,7 +108,7 @@ class UpstreamClientPlanLimitTest {
             respond(PLAN_BODY, HttpStatusCode.TooManyRequests, planHeaders(reset))
         }
         val notices = mutableListOf<String>()
-        val client = client(engine)
+        val client = planLimitClient(engine)
 
         val failure = assertEnds<UpstreamFailed> {
             client.posted(ctx(forwarded, notices), "{}") { error("unreachable") }
@@ -147,7 +137,7 @@ class UpstreamClientPlanLimitTest {
             val engine = MockEngine {
                 respond(PLAN_BODY, HttpStatusCode.TooManyRequests, planHeaders(resetInAnHour()))
             }
-            val client = client(engine)
+            val client = planLimitClient(engine)
 
             val failure = assertEnds<UpstreamFailed> {
                 client.posted(ctx(fakeAuth, mutableListOf(), Replies(OpenAiReplies)), "{}") { error("unreachable") }
@@ -159,7 +149,7 @@ class UpstreamClientPlanLimitTest {
         }
 
     @Test
-    fun `with no reset named the upstream's words reach the client, because waiting cannot fix a spend limit`() =
+    fun `with no reset named the turn ends at once, and its line says the reset was not stated`() =
         runTest {
             val calls = AtomicInteger()
             val engine = MockEngine {
@@ -173,7 +163,7 @@ class UpstreamClientPlanLimitTest {
                     ),
                 )
             }
-            val client = client(engine)
+            val client = planLimitClient(engine)
 
             val failure = assertEnds<UpstreamFailed> {
                 client.posted(ctx(forwarded, mutableListOf()), "{}") { error("unreachable") }
@@ -181,6 +171,11 @@ class UpstreamClientPlanLimitTest {
 
             assertEquals(1, calls.get(), "a window without a reset is terminal rather than retried")
             assertEquals(PLAN_BODY, failure.evidence.body)
+            val at = Position(Moment.BEFORE_COMMIT, streamBegan = false)
+            assertEquals(
+                "[splice] claude-splice reached its 5-hour limit and did not say when it resets.",
+                HeadVoice("claude-splice", loginCommand = null).anyTurn.ending(failure.cause, at).text,
+            )
             assertEquals(0L, client.planHoldForMs)
         }
 
@@ -200,7 +195,7 @@ class UpstreamClientPlanLimitTest {
             }
         }
         val notices = mutableListOf<String>()
-        val client = client(engine)
+        val client = planLimitClient(engine)
         assertEnds<UpstreamFailed> { client.posted(ctx(forwarded, notices), "{}") { error("unreachable") } }
 
         val next = assertEnds<UpstreamFailed> {
@@ -219,7 +214,7 @@ class UpstreamClientPlanLimitTest {
     @Test
     fun `a restart clears the horizon but the provider's plan hold outlives it`() = runTest {
         val engine = MockEngine { respond(PLAN_BODY, HttpStatusCode.TooManyRequests, planHeaders(resetInAnHour())) }
-        val client = client(engine)
+        val client = planLimitClient(engine)
         assertEnds<UpstreamFailed> { client.posted(ctx(forwarded, mutableListOf()), "{}") { error("unreachable") } }
         assertTrue(client.planHoldForMs > 0L, "precondition: the hold is live")
 

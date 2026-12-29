@@ -12,7 +12,7 @@ function lending(copied: Record<string, string | null>, ...options: string[]) {
   helpers.push(helper);
   const answers = createInterface(helper.stdout)[Symbol.asyncIterator]();
   const say = (line: object) => void helper.stdin.write(JSON.stringify(line) + "\n");
-  const ask = async (line: object): Promise<string> => { say(line); return (await answers.next()).value; };
+  const ask = async (line: object): Promise<string> => { say(line); return String((await answers.next()).value); };
   return { say, ask, pasted: async () => JSON.parse(await ask({ paste: true })) };
 }
 const asText = (text: string) => ({ "text/plain;charset=utf-8": text, "text/plain": text, UTF8_STRING: text });

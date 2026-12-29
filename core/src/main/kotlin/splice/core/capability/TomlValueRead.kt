@@ -17,7 +17,7 @@ private const val UNICODE_LONG = 8
 
 // why: the base those escape digits are written in.
 private const val HEX = 16
-private const val HEX_DIGITS = "0123456789abcdefABCDEF"
+private const val ESCAPE_DIGITS = "0123456789abcdefABCDEF"
 
 /** What ends a bare number or boolean: a comma, the close of an array or inline table, a line break, a comment or a
  *  space. */
@@ -119,7 +119,7 @@ public class TomlValueRead(private val text: String) {
         val digits = if (escape == 'u') UNICODE_SHORT else UNICODE_LONG
         require(at + digits <= text.length) { NOT_A_VALUE }
         val code = text.substring(at, at + digits)
-        require(code.all { it in HEX_DIGITS }) { NOT_A_VALUE }
+        require(code.all { it in ESCAPE_DIGITS }) { NOT_A_VALUE }
         val point = code.toIntOrNull(HEX)
         require(point != null && Character.isValidCodePoint(point)) { NOT_A_VALUE }
         require(point !in Char.MIN_SURROGATE.code..Char.MAX_SURROGATE.code) { NOT_A_VALUE }

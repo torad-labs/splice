@@ -6,7 +6,7 @@ import splice.codemode.bridge.CODE_MODE_METADATA_VERSION
 import splice.codemode.bridge.CodeModeRecord
 
 /** A record's native and continuity items must sit inside the history and the continuity they are placed in. */
-internal object CodeModeOffsets {
+internal class CodeModeOffsets {
     fun problem(record: CodeModeRecord): String? = when {
         record.carry.segments.any { it.logicalOffset !in 0..record.origin.baseline.logicalCount } ->
             "code-mode replay metadata has an invalid native offset"
@@ -17,11 +17,13 @@ internal object CodeModeOffsets {
 }
 
 internal class CodeModeMetadataValidator {
+    private val offsets = CodeModeOffsets()
+
     fun problem(record: CodeModeRecord): String? = when {
         record.origin.baseline.metadataVersion !in CODE_MODE_LEGACY_METADATA_VERSION..CODE_MODE_METADATA_VERSION ->
             "code-mode replay metadata is unavailable"
         record.origin.baseline.logicalCount < 0 -> "code-mode replay metadata has an invalid logical boundary"
-        else -> CodeModeOffsets.problem(record) ?: legacyProblem(record)
+        else -> offsets.problem(record) ?: legacyProblem(record)
     }
 
     private fun legacyProblem(record: CodeModeRecord): String? = when {

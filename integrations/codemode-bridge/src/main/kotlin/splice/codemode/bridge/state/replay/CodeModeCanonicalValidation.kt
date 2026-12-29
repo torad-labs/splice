@@ -12,11 +12,13 @@ import splice.codemode.bridge.state.CodeModeOffsets
 
 /** Validates captured callback identity and payloads before canonical history selects placements. */
 internal class CodeModeCanonicalValidation(private val codec: CodexCodeModeHistoryCodec) {
+    private val offsets = CodeModeOffsets()
+
     fun problem(
         index: CodeModeHistoryIndex,
         record: CodeModeRecord,
         media: Map<String, List<JsonElement>>,
-    ): String? = CodeModeOffsets.problem(record) ?: replayProblem(index, record, media)
+    ): String? = offsets.problem(record) ?: replayProblem(index, record, media)
 
     private fun replayProblem(
         index: CodeModeHistoryIndex,

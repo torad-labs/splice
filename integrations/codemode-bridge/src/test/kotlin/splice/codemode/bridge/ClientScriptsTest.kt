@@ -189,7 +189,7 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         val gone = client.finish(wait("c3", """{"cell_id":"stable"}"""))
         assertTrue("exec cell stable not found" in gone, gone)
         val wrong = client.finish(wait("c4", "not json"))
-        assertTrue(wrong.isNotBlank())
+        assertTrue(wrong.startsWith("failed to parse function arguments: "), wrong)
         assertEquals(1, client.engine.started)
     }
 

@@ -155,8 +155,10 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
         private val outers = mutableListOf<String>()
         private val ranAfter = HashMap<String, Int>()
 
-        /** Each script's preface, and the scripts whose reply the client never kept: GPT is sent their prefaces. */
+        /** Each script's preface and reasoning, and the scripts whose reply the client never kept: GPT is sent
+         *  both all the same. */
         private val prefaces = HashMap<String, String>()
+        private val reasonings = HashMap<String, List<String>>()
         private val lostCopies = mutableSetOf<String>()
 
         /** Every script that ran, a rewind or not, and how many had when splice first restarted. */
@@ -281,7 +283,7 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
             val broke = previous?.let { prefixBreak(seed, post, it, sent) }
                 ?: codexShape(seed, post, sent, outers)
                 ?: unstopped(seed, post, sent, steered)
-                ?: proseOnce(post, sent)
+                ?: owedOnce(post, sent)
             if (broke != null) return broke
             previous = sent
             keep(answered)
@@ -290,6 +292,7 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
                 started += it
                 ranAfter[it] = client.lastIndex
                 answered.preface?.let { preface -> prefaces[it] = preface }
+                reasonings[it] = answered.reasoning
             }
             answered.text?.let { client += Wire.user("$NEXT$post.") }
             return null
@@ -319,14 +322,39 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
         }
 
         /** Null when GPT is sent all the prose the client holds, and the preface of each script whose reply the
-         *  client never kept, each once; else how much more or less GPT was sent. */
+         *  client never kept, each once and in the order it was said; else what GPT was sent instead. How the prose
+         *  is cut into messages is not compared: the client may join two that GPT said apart. */
         private fun proseOnce(post: Int, sent: List<JsonElement>): String? {
-            val held = client.sumOf { prose(Json.parseToJsonElement(it).jsonObject).length }
-            val lost = outers.filter { it in lostCopies }.sumOf { prefaces[it]?.length ?: 0 }
-            val given = sent.sumOf { prose(it.jsonObject).length }
-            return "seed $seed, post $post: GPT was sent $given characters of prose, expected ${held + lost}"
-                .takeIf { given != held + lost }
+            val expected = owed({ prose(it) }, { prefaces[it].orEmpty() }).joinToString("")
+            val given = sent.joinToString("") { prose(it.jsonObject) }
+            return "seed $seed, post $post: GPT was sent the prose <$given>, expected <$expected>"
+                .takeIf { given != expected }
         }
+
+        private fun owedOnce(post: Int, sent: List<JsonElement>): String? =
+            proseOnce(post, sent) ?: reasoningOnce(post, sent)
+
+        /** Null when GPT is sent each reasoning item it is owed, once and in the order it gave them; else what it was
+         *  sent instead. It is owed what the client holds and what each script whose reply the client never kept
+         *  gave; a client never shown reasoning holds none, so then it is owed what every script gave. */
+        private fun reasoningOnce(post: Int, sent: List<JsonElement>): String? {
+            val expected = if (reveals) {
+                owed({ reasoning(listOf(it)) }, { reasonings.getValue(it) }).flatten()
+            } else {
+                outers.flatMap { reasonings.getValue(it) }
+            }
+            val given = reasoning(sent.map { it.jsonObject })
+            return "seed $seed, post $post: GPT was sent reasoning $given, expected $expected"
+                .takeIf { given != expected }
+        }
+
+        /** What [held] reads from each of the client's items, and [lost] from each script whose reply the client never
+         *  kept, right after the item that script ran after. */
+        private fun <T> owed(held: (JsonObject) -> T, lost: (String) -> T): List<T> =
+            client.flatMapIndexed { at, item ->
+                val unkept = outers.filter { it in lostCopies && ranAfter[it] == at }
+                listOf(held(Json.parseToJsonElement(item).jsonObject)) + unkept.map(lost)
+            }
 
         /** GPT's prose as the client keeps it: a message of its own, or, when it [joins] prose said earlier in this
          *  request with nothing between them, the same message, as Claude Code keeps text streamed into one block. */
@@ -467,12 +495,12 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
             "${before[at].toString().take(120)} became ${after.getOrNull(at)?.toString()?.take(120)}"
     }
 
-    /** What Codex would show GPT: no call a script made through the client, each reasoning item once, and each exec
-     *  call followed by its output, once each, for every one of the [outers], in the order they ran, between the
-     *  client's messages it ran between. */
+    /** What Codex would show GPT: no call a script made through the client, and each exec call
+     *  followed by its output, once each, for every one of the [outers], in the order they ran, between the client's
+     *  messages it ran between. */
     private fun codexShape(seed: Int, post: Int, sent: List<JsonElement>, outers: List<String>): String? {
         val items = sent.map { it.jsonObject }
-        val problem = nestedCall(items) ?: execPairs(items, outers) ?: misplaced(items) ?: repeatedReasoning(items)
+        val problem = nestedCall(items) ?: execPairs(items, outers) ?: misplaced(items)
         return problem?.let { "seed $seed, post $post: $it" }
     }
 
@@ -531,10 +559,8 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
     private fun ids(items: List<JsonObject>, type: String) =
         items.filter { it.text(TYPE) == type }.map { it.text(CALL_ID) }
 
-    private fun repeatedReasoning(items: List<JsonObject>): String? {
-        val reasoning = items.filter { it.text(TYPE) == "reasoning" }.map { it.text("id") }
-        return "a reasoning item was sent twice: $reasoning".takeIf { reasoning.size != reasoning.toSet().size }
-    }
+    private fun reasoning(items: List<JsonObject>): List<String> =
+        items.filter { it.text(TYPE) == "reasoning" }.map { it.text("id") }
 
     private fun JsonObject.text(key: String): String = (this[key] as? JsonPrimitive)?.content.orEmpty()
 

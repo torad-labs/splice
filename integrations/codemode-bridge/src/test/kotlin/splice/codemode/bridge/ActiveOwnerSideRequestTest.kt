@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.codemode.bridge.CodeModeWireItems.body
+import splice.codemode.bridge.CodeModeWireItems.item
 import splice.codemode.bridge.CodeModeWireItems.output
 import splice.codemode.bridge.CodeModeWireItems.read
 import splice.codemode.bridge.CodeModeWireItems.reasoningEnvelope
@@ -45,11 +46,13 @@ class ActiveOwnerSideRequestTest : CodeModeBridgeTestSupport() {
                     canonicalSide = posted
                     RoundResult.Outcome(completedOutcome())
                 }
-            val expected = logical(parked.baseline)
-            val actual = logical(canonicalSide)
-            val firstDifferent = expected.indices.firstOrNull { expected[it] != actual.getOrNull(it) }
-            assertEquals(3, firstDifferent, "the earlier completed rewrite leaves this prefix in place")
-            assertEquals("user", (expected[3] as JsonObject)["role"]?.jsonPrimitive?.content)
+            val parkedPost = logical(parked.baseline)
+            assertEquals(item(user("start second")), parkedPost.last())
+            assertEquals(
+                parkedPost.dropLast(1) + item(user("another branch")),
+                logical(canonicalSide),
+                "the earlier completed rewrite stays in place and the side request adds its own message",
+            )
             assertEquals(1, parked.runtime.cells[1].advances, "the side request is not a client result")
             assertTrue(logLines.none { "abandoned record" in it }, logLines.joinToString("\n"))
 

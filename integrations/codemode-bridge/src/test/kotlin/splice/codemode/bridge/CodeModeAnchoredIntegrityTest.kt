@@ -28,6 +28,8 @@ internal class CodeModeAnchoredIntegrityTest : CodeModeBridgeTestSupport() {
         child.live.nativeParent = parent
         val rewritten = rewrite(canonicalParent + next, listOf(parent, child))
         val logical = projected(rewritten).logicalItems
+        assertEquals(1, logical.count { it == next })
+        assertEquals(1, logical.count { it == child.origin.outer })
         assertTrue(logical.indexOf(next) < logical.indexOf(child.origin.outer))
     }
 
@@ -87,9 +89,8 @@ internal class CodeModeAnchoredIntegrityTest : CodeModeBridgeTestSupport() {
             copy(progress = progress.copy(pending = progress.pending + pendingCall))
         }
         val rewritten = rewrite(listOf(user) + callback("late"), listOf(record))
-        assertTrue("function_call" in rewritten)
-        assertTrue("function_call_output" in rewritten)
-        assertTrue("late" in rewritten)
+        val sent = checkNotNull(codec.root(rewritten)).second
+        assertEquals(callback("late"), sent.filter { codec.callId(it) == "late" })
     }
 
     private fun record(

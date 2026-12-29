@@ -47,6 +47,7 @@ import splice.upstream.WsRound
 import splice.upstream.WsRoundAbort
 import splice.upstream.WsRoundRunner
 import splice.upstream.retry.InflightGate
+import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -90,18 +91,27 @@ class CodeModeLiveScriptTest {
                 log = { line -> logs += line },
             ),
         )
+        // The upstream waits for the first visible heartbeat before sending script deltas. The default 30 s
+        // socket read races that heartbeat, so give both HTTP legs the scenario's budget.
+        val scenarioMs = TimeUnit.SECONDS.toMillis(LIVE_TEST_SECONDS)
         val head = HeadServer(
             codexCodeModeProvider("live-script-test", upstream.url, bridge, log = { line -> logs += line }),
             0,
-            headDeps(tmp, log = { line -> logs += line }, gate = InflightGate({ 4 }, maxQueued = { 4 })),
+            headDeps(
+                tmp,
+                upstream = UpstreamClient(totalTimeoutMs = scenarioMs),
+                log = { line -> logs += line },
+                gate = InflightGate({ 4 }, maxQueued = { 4 }),
+            ),
         )
-        val client = HttpClient(CIO) { engine { requestTimeout = TimeUnit.SECONDS.toMillis(LIVE_TEST_SECONDS) } }
+        val client = HttpClient(CIO) { engine { requestTimeout = scenarioMs } }
         try {
             head.start()
             val booted = launch { withTimeout(WORKER_BOUND_MS) { runtime.started.await() } }
             val url = "http://127.0.0.1:${head.port}/v1/messages"
             val assistant = checkNotNull(reader(client, url, REQUEST, upstream)) {
-                "the script's tool call never reached the client"
+                "the script's tool call never reached the client; " +
+                    diagnosis(upstream, runtime, upstream.timedLateness.toList(), logs)
             }
             reader(client, url, resumedRequest(assistant), upstream)
             booted.join()

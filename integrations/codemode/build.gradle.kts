@@ -11,6 +11,7 @@ plugins {
 
 val nativeHostResources = tasks.register<splice.release.NativeCodeModeHost>("stageNativeCodeModeHost") {
     artifacts.set(layout.projectDirectory.dir("native"))
+    cache.set(gradle.gradleUserHomeDir.resolve("splice-code-mode-host"))
     platforms.set(
         IsolatePlatforms.shipped(
             allPlatforms = providers.gradleProperty("splice.allPlatforms").orNull?.toBooleanStrictOrNull(),

@@ -24,6 +24,7 @@ runs:
         # On Dec 29, 2026 two of forty full runs died on one of those fetches, and Gradle's start took 29 to 50 s, not 17.
         cache-cleanup: never
     - uses: ./.github/actions/zig-compiler
+    - uses: ./.github/actions/code-mode-host
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: 24

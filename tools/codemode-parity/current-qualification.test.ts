@@ -232,7 +232,7 @@ test("flipping source linkage to verified cannot replace original executed prove
     const provenance: NativeProvenance = { schema: 2, release: "0.164.0", tag: "rust-v0.164.0", sourceRevision: revision,
       artifacts: ["linux-amd64", "linux-aarch64", "darwin-aarch64", "windows-amd64"].map(platform => ({ platform, sourceRevision: revision,
         archiveSha256: digest, sha256: nativeHash, origin: "https://github.com/openai/codex/releases/download/rust-v0.164.0/fixture",
-        packagedGzip: { path: gzipPath, sha256: sha256(gzip), bytes: gzip.length }, packagedManifest: { path: propertiesPath, sha256: sha256(properties), bytes: Buffer.byteLength(properties) },
+        packagedGzip: { path: gzipPath }, packagedManifest: { path: propertiesPath, sha256: sha256(properties), bytes: Buffer.byteLength(properties) },
         sourceLinkage: { state: "verified", method: "sigstore-attestation", sourceRevision: revision, executableSha256: nativeHash,
           evidence: [{ path: proofPath, sha256: sha256("{}"), bytes: 2 }] },
       })) };
@@ -273,7 +273,7 @@ test("fully fabricated provenance transcripts accepted by the old report gate ca
         workflow: { id: 5, head_sha: revision, conclusion: "success", path: ".github/workflows/rust-release.yml" },
         artifact: { digest: `sha256:${digest}`, workflow_run: { id: 5, head_sha: revision } }, verifiedArchiveSha256: digest, extractedSha256: nativeHash, releaseExecutableSha256: nativeHash, identical: true }));
       entries.push({ platform, sourceRevision: revision, archiveSha256: digest, sha256: nativeHash, origin: origins[id]!, assetId: id,
-        packagedGzip: await artifact(gzipPath), packagedManifest: await artifact(manifestPath), sourceLinkage: { state: "verified", method: platform.startsWith("linux") ? "sigstore-attestation" : "official-actions-artifact", sourceRevision: revision, executableSha256: nativeHash, evidence: [await artifact(releasePath), await artifact(report), await artifact(bundle)] } });
+        packagedGzip: { path: gzipPath }, packagedManifest: await artifact(manifestPath), sourceLinkage: { state: "verified", method: platform.startsWith("linux") ? "sigstore-attestation" : "official-actions-artifact", sourceRevision: revision, executableSha256: nativeHash, evidence: [await artifact(releasePath), await artifact(report), await artifact(bundle)] } });
     }
     const findings = await nativeProvenanceFindings({ schema: 2, release: "0.164.0", tag: "rust-v0.164.0", sourceRevision: revision, artifacts: entries }, { release: "0.164.0", tag: "rust-v0.164.0", sourceRevision: revision, nativeHostSha256: nativeHash });
     expect(findings.filter(message => message.includes("fabricated report") || message.includes("actual official Actions source/archive/extraction proof"))).toHaveLength(4);

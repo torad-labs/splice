@@ -76,6 +76,7 @@ describe("df-claude-picks", () => {
   test("a session on the default model's head keeps its tiers there", async () => {
     const session = crypto.randomUUID();
     expect(await ranOn(ASTRA_BIG, session)).toEqual(["astra", "astra-large"]);
-    expect(await ranOn("anthropic.claude-haiku-5-5", session)).toEqual(["astra", "astra-small"]);
+    expect(await ranOn("haiku", session)).toEqual(["astra", "astra-small"]);
+    expect(await ranOn("opus", session)).toEqual(["astra", "astra-large"]);
   });
 });

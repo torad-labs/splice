@@ -7,7 +7,7 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
@@ -84,8 +84,11 @@ describe("df-managed-launcher", () => {
     expect(existsSync(file)).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o700);
     const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: s.home, ...managed(d.url) };
-    const r = spawnSync(file, ["sh", "-c", BEARER], { env, encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] });
-    expect(r.status).toBe(0);
+    // the file gives Claude Code options of its own on the door, so what it starts has to take them, as Claude Code does
+    const claude = join(s.home, "claude-stand-in");
+    writeFileSync(claude, `#!/bin/sh\n${BEARER}\n`, { mode: 0o755 });
+    const r = spawnSync(file, [claude], { env, encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] });
+    expect(r.status, r.stderr).toBe(0);
     expect((r.stdout ?? "").trim()).toBe(d.key);
   });
 

@@ -111,9 +111,9 @@ export interface Desk {
   on: boolean;
   door: string;
   default_model: string;
-  models: { model: string; label: string; head: string; command: string }[];
-  left_out: { head: string; command: string; reason: string }[];
-  last_turn: { at: string; session_id: string; head: string; model_asked: string; model: string } | null;
+  models: { model: string; label: string; provider: string }[];
+  left_out: { provider: string; reason: string }[];
+  last_turn: { at: string; session_id: string; provider: string; model_asked: string; model: string } | null;
 }
 
 /** What `splice desktop --json` says. */

@@ -32,9 +32,10 @@ afterAll(async () => {
 async function refused(presented: string | undefined): Promise<void> {
   const before = up.completions().length;
   const t = await doorTurn(d.url, { key: presented, model: MODEL, session: crypto.randomUUID() });
-  expect(t.status).toBe(401);
-  expect(t.error?.type).toBe("authentication_error");
-  expect(t.error?.message).toContain("splice desktop");
+  expect(t.status).toBe(400);
+  expect(t.error?.type).toBe("invalid_request_error");
+  expect(t.error?.message).toContain("Splice credentials expired or invalid");
+  expect(t.error?.message).toContain("splice desktop on");
   expect(up.completions().length).toBe(before);
 }
 

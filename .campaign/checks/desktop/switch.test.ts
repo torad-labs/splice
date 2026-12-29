@@ -81,9 +81,9 @@ describe("desktop-switch", () => {
     expect(desktop(s).on).toBe(false);
     const before = astra.completions().length;
     const t = await doorTurn(d.url, { key: d.key, model: ASTRA_BIG, session: crypto.randomUUID() });
-    expect(t.status).toBe(403);
-    expect(t.error?.type).toBe("permission_error");
-    expect(t.error?.message).toContain("splice desktop on");
+    expect(t.status).toBe(400);
+    expect(t.error?.type).toBe("invalid_request_error");
+    expect(t.error?.message).toContain("the door is off; `splice desktop on`");
     expect(astra.completions().length).toBe(before);
   });
 
@@ -127,13 +127,13 @@ describe("desktop-switch", () => {
     expect(statSync(settingsFile(s)).mode & 0o066).not.toBe(0);
   }, 120_000);
 
-  test("a door model an older off left in model is taken out, and the person's own pick is kept", async () => {
-    writeSettings(s, { ...MINE, model: BOREALIS_SMALL });
-    await s.restart();
-    expect(readSettings(s).model).toBeUndefined();
-    writeSettings(s, MINE);
-    await s.restart();
-    expect(readSettings(s)).toEqual(MINE);
+  test("with no door in the file, a model picked there is the person's own, also one of splice's", async () => {
+    // the terminal's claude on splice picks one with /model, and Claude Code writes it here
+    for (const model of [BOREALIS_SMALL, MINE.model]) {
+      writeSettings(s, { ...MINE, model });
+      await s.restart();
+      expect(readSettings(s)).toEqual({ ...MINE, model });
+    }
   }, 120_000);
 
   test("on refuses a model that is not in the door, and changes nothing", () => {
@@ -146,22 +146,17 @@ describe("desktop-switch", () => {
     expect(desktop(s).on).toBe(false);
   });
 
-  test("on refuses a settings file that points Claude Code at another provider, names it, and changes nothing", () => {
-    for (const provider of ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) {
+  test("on works beside a settings file that points Claude Code at another provider, and leaves the file as it was", () => {
+    for (const provider of ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE"]) {
       writeSettings(s, { ...MINE, env: { ...MINE.env, [provider]: "1" } });
       const before = text();
-      const r = s.cli(["desktop", "on"]);
-      expect(r.code).not.toBe(0);
-      expect(r.out + r.err).toContain(provider);
+      turnOn(s);
+      expect(desktop(s).on).toBe(true);
+      expect(text()).toBe(before);
+      expect(s.cli(["desktop", "off"]).code).toBe(0);
       expect(text()).toBe(before);
     }
-    writeSettings(s, { env: { CLAUDE_CODE_USE_MANTLE: "1", ANTHROPIC_BEDROCK_MANTLE_BASE_URL: "https://bedrock-mantle.us-east-1.api.aws" } });
-    const before = text();
-    const r = s.cli(["desktop", "on"]);
-    expect(r.code).not.toBe(0);
-    expect(r.out + r.err).toContain("CLAUDE_CODE_USE_MANTLE");
-    expect(text()).toBe(before);
-  });
+  }, 120_000);
 
   test("on refuses when no head is in the door, and changes nothing", async () => {
     s.writeConfig(clientHead({ key: "corvus", command: "claude-corvus", port: await freePort(), url: corvus.url }));

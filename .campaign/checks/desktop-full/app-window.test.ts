@@ -1,17 +1,18 @@
-// df-app-window: Claude (Splice) gives its Code tab a 200000-token window, and 1M for a model picked as its 1M variant
-// or one that takes 1M by itself. The door reports each turn's counts and each count_tokens answer as the same share
-// of that window that they are of the model's own, so a session compacts at its model's own limit.
+// df-app-window: told in splice.toml that Desktop gives its Code tab a 200000-token window, and 1M for a model picked
+// as its 1M variant or one that takes 1M by itself, the door reports each turn's counts and each count_tokens answer as the same share
+// of that window that they are of the model's own, so a session compacts at its model's own limit. A model whose own
+// window reaches 1M is counted against its own window, which discovery gives Claude Code, so its counts are the real ones.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { countTokens, reported, slottedHead, turnOn } from "../desktop/lib/desktop.ts";
-import { CODE_WINDOW, CODE_WINDOW_1M, allModels, base, customHeaders, gatewayTurn } from "./lib/full.ts";
+import { CODE_WINDOW, CODE_WINDOW_1M, WINDOWS_TOML, allModels, base, customHeaders, gatewayTurn } from "./lib/full.ts";
 
 setDefaultTimeout(120_000);
 
 const ASTRA = "claude-astra--astra-large";
-const ORION = "claude-orion--gpt-orion";
+const ORION = "claude-orion--oai-orion";
 const ASTRA_WINDOW = 131_072;
 const ORION_WINDOW = 1_048_576;
 // what each provider says a prompt came to: an eighth of astra's window
@@ -26,7 +27,8 @@ beforeAll(async () => {
   astra = new Upstream("astra", "astra-large", { usage: { prompt: PROMPT, cached: 0, completion: 40 } }).start();
   orion = new Upstream("orion", "gpt-orion", { usage: { prompt: PROMPT, cached: 0, completion: 40 } }).start();
   s = await Splice.boot(
-    slottedHead({ key: "astra", command: "claude-astra", port: await freePort(), url: astra.url, big: "astra-large", small: "astra-small", window: ASTRA_WINDOW }) +
+    WINDOWS_TOML +
+      slottedHead({ key: "astra", command: "claude-astra", port: await freePort(), url: astra.url, big: "astra-large", small: "astra-small", window: ASTRA_WINDOW }) +
       mockHead({ key: "orion", command: "claude-orion", port: await freePort(), url: orion.url, model: "gpt-orion", window: ORION_WINDOW }),
   );
   key = turnOn(s, "--model", ASTRA).key;
@@ -52,9 +54,9 @@ function near(got: number, want: number): void {
 }
 
 describe("df-app-window", () => {
-  test("a turn is reported as a share of 200000, and of 1000000 for a model that takes 1M", async () => {
+  test("a turn is reported as a share of 200000, and as it was for a model whose own window reaches 1M", async () => {
     near(await appReported(ASTRA), (PROMPT * CODE_WINDOW) / ASTRA_WINDOW);
-    near(await appReported(ORION), (PROMPT * CODE_WINDOW_1M) / ORION_WINDOW);
+    expect(await appReported(ORION)).toBe(PROMPT);
   });
 
   test("a 1M variant, named with [1m] or asked for by Claude Code's 1M beta, is reported as a share of 1000000 and runs the model", async () => {
@@ -71,13 +73,13 @@ describe("df-app-window", () => {
     expect(ids).toContain(ORION);
   });
 
-  test("count_tokens is the same share of each model's window", async () => {
+  test("count_tokens is in the same measure on each model", async () => {
     const content = Array.from({ length: 6000 }, (_, i) => `word${i}`).join(" ");
     const count = async (model: string) => {
       const c = await countTokens(base(s), { key, model, content, headers: customHeaders(s) });
       expect(c.status).toBe(200);
       return c.input_tokens;
     };
-    near(await count(ASTRA), (((await count(ORION)) * ORION_WINDOW) / CODE_WINDOW_1M) * (CODE_WINDOW / ASTRA_WINDOW));
+    near(await count(ASTRA), ((await count(ORION)) * CODE_WINDOW) / ASTRA_WINDOW);
   });
 });

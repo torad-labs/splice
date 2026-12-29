@@ -31,7 +31,7 @@ beforeAll(async () => {
   s = await Splice.create(
     slottedHead({ key: "astra", command: "claude-astra", port: await freePort(), url: astra.url, big: "astra-large", small: "astra-small" }) +
       gptHead({ key: "lyra", command: "claude-lyra", port: await freePort(), backend: backend.url, model: "gpt-6-lyra", dir: logins }) +
-      anthropicKeyHead({ key: "ant", command: "claude-ant", port: await freePort(), url: ant.url, model: "claude-opus-5-5" }),
+      anthropicKeyHead({ key: "ant", command: "claude-ant", port: await freePort(), url: ant.url, model: "claude-opus-5-5", forward: ["anthropic-beta"] }),
     gptEnv(backend.url),
   );
   await s.start();
@@ -86,7 +86,7 @@ describe("df-wire-answers", () => {
     }
   });
 
-  test("an Anthropic head is sent cache_control, unknown body fields and Anthropic's headers exactly as Desktop sent them", async () => {
+  test("an Anthropic head is sent cache_control, unknown body fields and, where its provider forwards them, Anthropic's beta flags exactly as Desktop sent them", async () => {
     const marker = `df-wire-${crypto.randomUUID()}`;
     const body = {
       model: ANT,
@@ -118,7 +118,7 @@ describe("df-wire-answers", () => {
       for (const stream of [false, true]) {
         const body = JSON.stringify({
           type: "error",
-          error: { type: "invalid_request_error", message: `anthropic's own words for ${status}: prompt is too long: 210000 tokens > 200000 maximum` },
+          error: { type: "invalid_request_error", message: `anthropic's own words for ${status}: this organization has turned the model off` },
           request_id: `req_df_wire_${status}_${stream}`,
         });
         ant.next.length = 0;
@@ -132,8 +132,10 @@ describe("df-wire-answers", () => {
         } catch {}
         expect([status, stream, t.status, got.type, got.error?.type]).toEqual([status, stream, 400, "error", "invalid_request_error"]);
         expect([status, stream, t.headers.get("x-should-retry")]).toEqual([status, stream, "false"]);
-        // the provider's words in splice's line, never its raw body: no request id of Anthropic's rides along
-        expect([status, stream, got.error?.message, got.request_id]).toEqual([status, stream, expect.stringContaining(`anthropic's own words for ${status}`), undefined]);
+        // the provider's words in splice's line, or splice's own for a request too large, which say what to do; never the
+        // raw body: no request id of Anthropic's rides along
+        const words = status === 413 ? "This first message is too long for ant" : `anthropic's own words for ${status}`;
+        expect([status, stream, got.error?.message, got.request_id]).toEqual([status, stream, expect.stringContaining(words), undefined]);
       }
     }
   });

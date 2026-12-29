@@ -1,9 +1,9 @@
-// desktop-window: Claude (Splice) gives its Code tab a 200000-token window for a session, and the models in the door
-// have windows of their own. The door reports a turn's counts as the same share of that window that they are of the
+// desktop-window: told in splice.toml that Desktop gives its Code tab a 200000-token window, while the models in the
+// door have windows of their own, the door reports a turn's counts as the same share of that window that they are of the
 // model's own, so a session compacts before its model's limit whichever model it is on.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { CODE_WINDOW, customHeaders, gatewayTurn } from "../desktop-full/lib/full.ts";
+import { CODE_WINDOW, WINDOWS_TOML, customHeaders, gatewayTurn } from "../desktop-full/lib/full.ts";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { type Door, countTokens, reported, turnOn } from "./lib/desktop.ts";
@@ -21,7 +21,8 @@ beforeAll(async () => {
   narrow = new Upstream("narrow", "narrow-model", { usage: { prompt: NARROW.window / 2, cached: 0, completion: 40 } }).start();
   wide = new Upstream("wide", "wide-model", { usage: { prompt: WIDE.window / 2, cached: 0, completion: 40 } }).start();
   s = await Splice.boot(
-    mockHead({ key: "narrow", command: "claude-narrow", port: await freePort(), url: narrow.url, model: "narrow-model", window: NARROW.window }) +
+    WINDOWS_TOML +
+      mockHead({ key: "narrow", command: "claude-narrow", port: await freePort(), url: narrow.url, model: "narrow-model", window: NARROW.window }) +
       mockHead({ key: "wide", command: "claude-wide", port: await freePort(), url: wide.url, model: "wide-model", window: WIDE.window }),
   );
   d = turnOn(s);

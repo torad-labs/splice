@@ -124,6 +124,12 @@ export function sessionKey(l: Launched): string {
   return key;
 }
 
+/** The key Claude Code presents: the token its launch sets, which it reads ahead of any helper's. A launch that sets
+ *  none leaves it the helper's. */
+export function presentedKey(l: Launched): string {
+  return l.sets.ANTHROPIC_AUTH_TOKEN ?? sessionKey(l);
+}
+
 export interface AskOptions {
   /** A subagent's turn: Claude Code names the subagent in its own header. */
   agent?: string;
@@ -138,7 +144,7 @@ export async function ask(l: Launched, session: string, marker: string, o: AskOp
   const headers: Record<string, string> = {
     "content-type": "application/json",
     "anthropic-version": "2023-06-01",
-    "x-api-key": sessionKey(l),
+    "x-api-key": presentedKey(l),
     "x-claude-code-session-id": session,
   };
   if (o.agent) headers["x-claude-code-agent-id"] = o.agent;

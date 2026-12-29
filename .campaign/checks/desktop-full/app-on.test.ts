@@ -88,7 +88,9 @@ describe("df-app-on", () => {
     const key = helperKey();
     expect(s.cli(["desktop", "off"]).code).toBe(0);
     const t = await doorTurn(deskJson(s).door, { key, model: ASTRA_BIG, session: crypto.randomUUID() });
-    expect(t.status).toBe(403);
+    expect(t.status).toBe(400);
+    expect(t.error?.type).toBe("invalid_request_error");
+    expect(t.error?.message).toContain("the door is off; `splice desktop on`");
     expect(deskJson(s).on).toBe(false);
   });
 

@@ -23,8 +23,10 @@ class AlertStoreTest {
         assertFalse(store.settings().desktop)
         assertNull(store.settings().webhookUrl)
 
-        val saved = store.replace(AlertSettings(desktop = true, webhookUrl = "https://hooks.example/x"))
+        val saved = AlertSettings(desktop = true, webhookUrl = "https://hooks.example/x")
+        assertEquals(saved, store.replace(saved))
         assertEquals(saved, store.settings())
+        assertEquals(saved, AlertStore(file).settings(), "a store opened on the file reads what was saved")
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
     }
 
@@ -57,5 +59,6 @@ class AlertStoreTest {
 
         val recovered = store.replace(AlertSettings(desktop = true))
         assertEquals(recovered, store.settings())
+        assertEquals(AlertSettings(desktop = true), AlertStore(file).settings(), "the file itself is whole again")
     }
 }

@@ -10,12 +10,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.core.GATEWAY_VERSION
 import splice.core.util.HandledFailures
@@ -28,6 +27,7 @@ import splice.sessions.peer.codex.TurnStart
 import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
+import java.nio.channels.ClosedByInterruptException
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -37,6 +37,9 @@ private const val READ_TIMEOUT_MS = 15_000L
 
 // why: turn/start answers once the turn is made, before the model runs; a minute covers a loaded app-server.
 private const val TURN_TIMEOUT_MS = 60_000L
+
+// why: opening a WebSocket on a local socket answers at once; 5 s is the desktop connection's.
+private const val WEBSOCKET_OPEN_TIMEOUT_MS = 5_000L
 
 /** The thread status of a thread its app-server has not loaded, or has unloaded. */
 internal const val NOT_LOADED: String = "notLoaded"
@@ -90,7 +93,7 @@ internal class CodexAppServers(private val io: CoroutineDispatcher) {
         val socket = try {
             connect(path)
         } catch (failure: IOException) {
-            return CodexOpen.Gone("the app-server at $path refused the connection: ${SafeFailureText.render(failure)}")
+            return CodexOpen.Gone("the app-server at $path could not be reached: ${SafeFailureText.render(failure)}")
         }
         return if (socket == null) {
             CodexOpen.Gone("the app-server at $path did not open a WebSocket")
@@ -114,23 +117,36 @@ internal class CodexAppServers(private val io: CoroutineDispatcher) {
         }
     }
 
-    private suspend fun connect(path: Path): CodexSocket? = runInterruptible(io) {
-        val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
+    /** The open WebSocket; null when the app-server did not open one, or not within [WEBSOCKET_OPEN_TIMEOUT_MS]. */
+    private suspend fun connect(path: Path): CodexSocket? {
+        var channel: SocketChannel? = null
+        var connected: CodexSocket? = null
         try {
-            channel.connect(UnixDomainSocketAddress.of(path))
-            CodexSocket(channel).takeIf { it.handshake() } ?: run {
-                channel.close()
-                null
+            connected = withTimeoutOrNull(WEBSOCKET_OPEN_TIMEOUT_MS) {
+                try {
+                    runInterruptible(io) {
+                        val opened = SocketChannel.open(StandardProtocolFamily.UNIX)
+                        channel = opened
+                        opened.connect(UnixDomainSocketAddress.of(path))
+                        CodexSocket(opened).takeIf { it.handshake() }
+                    }
+                } catch (interrupted: ClosedByInterruptException) {
+                    // The deadline ends a waiting socket call this way: no answer in time, not a failed connection.
+                    HandledFailures.record("peer.codex.open_interrupted", interrupted)
+                    null
+                }
             }
-        } catch (failure: IOException) {
-            channel.close()
-            throw failure
+            return connected
+        } finally {
+            if (connected == null) channel?.close()
         }
     }
 }
 
 /** The thread on its app-server, as the delivery and the helper's watch use it. */
 internal class CodexAppThread(private val rpc: CodexRpc, private val thread: String) : CodexLiveThread {
+    private val turns = CodexTurnRequest(thread)
+
     override val notifications: ReceiveChannel<CodexEvent> get() = rpc.notifications
 
     /** Reads every message until the connection ends; why it ended. Runs alongside everything else. */
@@ -163,19 +179,7 @@ internal class CodexAppThread(private val rpc: CodexRpc, private val thread: Str
     }
 
     override suspend fun startTurn(clientId: String, text: String): TurnStart {
-        val params = buildJsonObject {
-            put(CODEX_THREAD_ID_FIELD, thread)
-            put("clientUserMessageId", clientId)
-            putJsonArray("input") {
-                add(
-                    buildJsonObject {
-                        put(TYPE, "text")
-                        put("text", text)
-                        put("text_elements", buildJsonArray { })
-                    },
-                )
-            }
-        }
+        val params = turns.params(clientId, text)
         return when (val answer = rpc.request("turn/start", params, TURN_TIMEOUT_MS)) {
             is CodexAnswer.Result -> {
                 val turn = (answer.value as? JsonObject)?.get("turn") as? JsonObject

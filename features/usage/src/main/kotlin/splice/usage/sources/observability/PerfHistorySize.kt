@@ -10,15 +10,7 @@ import splice.core.perf.observation.PerfSinkStatus
 
 /** Conservative owned-object/escaped-JSON charges, bounded without rendering or copying caller values. */
 internal object PerfHistorySize {
-    public fun snapshot(value: PerfAggregateSnapshot): Long {
-        var bytes = HISTORY_SNAPSHOT_OVERHEAD + identity(value.identity) + coverage(value.coverage)
-        if (bytes >= ESTIMATE_LIMIT) return ESTIMATE_LIMIT
-        for (point in value.points) {
-            bytes += point(point)
-            if (bytes >= ESTIMATE_LIMIT) return ESTIMATE_LIMIT
-        }
-        return bytes
-    }
+    public fun snapshot(value: PerfAggregateSnapshot): Long = capped(value) { point(it) }
 
     public fun identity(value: PerfIdentity): Long = IDENTITY_BYTES +
         text(value.bootId) + text(value.build) + text(value.version) + text(value.configRevision)
@@ -29,11 +21,14 @@ internal object PerfHistorySize {
         value.buckets.size.toLong() * BUCKET_BYTES
 
     /** A decoded snapshot as a read returns it: its points held as objects, never rendered or escaped. */
-    public fun held(value: PerfAggregateSnapshot): Long {
+    public fun held(value: PerfAggregateSnapshot): Long = capped(value) { held(it) }
+
+    /** Stops at the limit, so a snapshot of any size costs no more than the points that reach it. */
+    private inline fun capped(value: PerfAggregateSnapshot, charge: (PerfAggregatePoint) -> Long): Long {
         var bytes = HISTORY_SNAPSHOT_OVERHEAD + identity(value.identity) + coverage(value.coverage)
         if (bytes >= ESTIMATE_LIMIT) return ESTIMATE_LIMIT
         for (point in value.points) {
-            bytes += held(point)
+            bytes += charge(point)
             if (bytes >= ESTIMATE_LIMIT) return ESTIMATE_LIMIT
         }
         return bytes
@@ -50,6 +45,13 @@ internal object PerfHistorySize {
     public fun issue(value: PerfIssue): Long = HISTORY_ISSUE_OVERHEAD + text(
         value.code,
     ) + text(value.source) + text(value.detail)
+
+    /** A decoded identity or issue as a fold holds it, never rendered or escaped. */
+    public fun held(value: PerfIdentity): Long = IDENTITY_BYTES +
+        heldText(value.bootId) + heldText(value.build) + heldText(value.version) + heldText(value.configRevision)
+
+    public fun held(value: PerfIssue): Long = HISTORY_ISSUE_OVERHEAD + heldText(value.code) + heldText(value.source) +
+        heldText(value.detail)
 
     public fun sink(value: PerfSinkStatus): Long = SINK_BYTES + text(value.sink)
 

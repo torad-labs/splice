@@ -73,8 +73,6 @@ internal class AgyMcpCoordinator(
 
     fun readInitializeSpecs(request: JsonObject): List<AgyMcpSpec> = reader.fromInitialize(request)
 
-    fun readSetSpecs(request: JsonObject): List<AgyMcpSpec> = reader.fromSetServers(request)
-
     /** Merges the person's MCP servers with [desktopSpecs] (Desktop's win a name) and the folder's (which win over
      *  both), hands agy those it does not start itself, registers SDK servers on [bridge], and opens agy while pumping
      *  Desktop's `mcp_message` replies and agy updates. */
@@ -112,7 +110,7 @@ internal class AgyMcpCoordinator(
         request: JsonObject,
         onAgy: AgyMessageSink,
     ): JsonObject {
-        val diff = mcpState.diffForSet(mergeSpecs(readSetSpecs(request)))
+        val diff = mcpState.diffForSet(mergeSpecs(reader.fromSetServers(request)))
         if (diff.added.isEmpty()) {
             return mcpState.setServersResponse(diff, addError = null)
         }

@@ -17,7 +17,9 @@ internal class McpStdioListening(
 
     /** [step] heard in the bridge's scope until it ends or [stop] is called. */
     public inline fun start(crossinline step: suspend () -> Unit) {
-        jobs += scope.launch { step() }
+        val job = scope.launch { step() }
+        jobs += job
+        job.invokeOnCompletion { jobs -= job }
     }
 
     /** Every stream stopped, and waited for. */

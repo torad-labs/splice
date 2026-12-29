@@ -57,6 +57,7 @@ import kotlin.time.Duration.Companion.seconds
 
 private const val FABLE = "claude-fable-5-2"
 private const val OPUS = "claude-opus-5-5"
+private const val SONNET = "claude-sonnet-4-6"
 private const val SESSION = "a-session"
 private const val WEEK_SECONDS = 5 * 86_400L
 
@@ -99,7 +100,8 @@ class HeldModelFallbackTest {
     fun `a session that named a fallback goes upstream on it while every login is held on Fable`(@TempDir tmp: Path) {
         fableSpent("first")
         fableSpent("second")
-        assertEquals(OPUS, sentModel(tmp, mapOf(SESSION to OPUS)))
+        assertEquals(OPUS, sentModel(tmp, emptyMap()), "a session that named none gets the first model with room")
+        assertEquals(SONNET, sentModel(tmp, mapOf(SESSION to SONNET)), "the one it named goes before that")
     }
 
     @Test
@@ -191,6 +193,7 @@ class HeldModelFallbackTest {
         models = listOf(
             ModelEntry(FABLE, "Fable", contextWindow = 1_000_000),
             ModelEntry(OPUS, "Opus", contextWindow = 1_000_000),
+            ModelEntry(SONNET, "Sonnet", contextWindow = 1_000_000),
         ),
         defaultContextWindow = 1_000_000,
     )

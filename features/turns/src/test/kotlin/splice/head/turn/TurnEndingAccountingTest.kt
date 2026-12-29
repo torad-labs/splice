@@ -643,12 +643,11 @@ private class EndingRig(tag: String, tmp: Path, p: Provider) {
     val telemetry = TurnTelemetry("codex", PerfStats(perfFile), log, ElapsedClock { 5L })
     val ending: TurnEnding
     init {
-        val failures = TurnFailures(p)
         ending = TurnEnding(
             log,
             telemetry,
             health,
-            TurnConnEnd(p, log, telemetry, failures, health),
+            TurnConnEnd(p, log, telemetry, health),
             TurnKnownEnd(p, log, telemetry, health),
         )
     }

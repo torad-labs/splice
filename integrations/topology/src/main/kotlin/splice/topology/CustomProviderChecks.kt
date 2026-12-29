@@ -69,7 +69,7 @@ public class ProviderCaFile(private val raw: String, private val configDir: Path
     public fun problem(): String? {
         val file = path() ?: return null
         return when {
-            !Files.exists(file) -> "names a file that does not exist"
+            Files.notExists(file) -> "names a file that does not exist"
             !Files.isReadable(file) || Files.isDirectory(file) -> "names a file splice cannot read"
             else -> if (readable().isEmpty()) NO_CERTIFICATE else null
         }

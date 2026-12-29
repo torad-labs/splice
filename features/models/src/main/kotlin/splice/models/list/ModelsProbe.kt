@@ -54,7 +54,8 @@ internal class ModelsProbe(
     /** [round] answers a request another ask of the round already sent (AskRound); alone, every request is sent. */
     fun probe(key: String, provider: ProviderConfig, env: EnvReader, round: AskRound = AskRound()): ProbedProvider {
         val url = provider.rosterUrl
-        val asked = paged(provider, url)
+        // The largest page is asked for, by the rule `splice add` asks by too, and the bare URL is the one shown.
+        val asked = provider.dialect.listPage(url)
         if (provider.auth.kind == AuthKind.Client.wire) {
             val roster = held(key, provider, url, asked, round)
             return ProbedProvider(key, provider, url, roster, keptAs(key, provider, bearer = null))
@@ -76,12 +77,8 @@ internal class ModelsProbe(
         val signsIn = AuthKindRegistry.from(provider.auth.kind) != null
         val account = if (signsIn) provider.auth.loginFile ?: key else bearer
         val identified = ModelListHeaders.presenting(provider, account)
-        return RosterRequestKey.of(paged(provider, provider.rosterUrl), identified, provider.dialect)
+        return RosterRequestKey.of(provider.dialect.listPage(provider.rosterUrl), identified, provider.dialect)
     }
-
-    /** An Anthropic list is asked for its largest page, by the rule `splice add` asks by too (Dialect.listPage). The
-     *  roster's own URL stays the bare one, which is what the kept list is filed under. */
-    private fun paged(provider: ProviderConfig, url: String): String = provider.dialect.listPage(url)
 
     /** A Claude account added to the head is asked in the caller's place; the caller's own login never is. The
      *  accounts are asked in the order [credentials] gives them, and one the endpoint refuses (a token revoked, or its

@@ -35,7 +35,7 @@ internal class PerfCursorInventory(private val live: Path, private val archive: 
             try {
                 val attributes = attributes(path)
                 val past = path == rolled && names.endsBefore(attributes.modified, sinceMs)
-                if (attributes.isRegularFile && !past) candidates.add(path)
+                if (!past) candidates.add(path)
             } catch (failure: NoSuchFileException) {
                 // An absent live generation carries no records.
                 HandledFailures.record("perf_cursor_inventory.live_missing", failure)

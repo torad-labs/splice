@@ -18,19 +18,21 @@ internal class LiveSession(val id: String, private val forget: SessionForget) {
     private val followers = ArrayList<LiveFollower>()
     private val turns = LinkedHashMap<String, LiveReply>()
 
-    /** A follower joins: its snapshot of each turn in flight goes into its queue, in the order the turns started, and
-     *  it gets every event from here on. A turn whose frames already hold its end is no longer in flight. Under the
-     *  lock (the hub's). */
-    fun join(follower: LiveFollower): LiveFollow {
-        followers += follower
+    /** A follower joins: its queue begins with the snapshot of each turn in flight, in the order the turns started,
+     *  and it gets every event from here on. A turn whose frames already hold its end is no longer in flight. Under
+     *  the lock (the hub's). */
+    fun join(overflow: FollowerOverflow): LiveFollow {
         val snapshot = ArrayList<String>()
-        for (reply in turns.values.toList()) {
+        val ended = ArrayList<LiveReply>()
+        for (reply in turns.values) {
             val events = reply.snapshot()
-            if (events == null) finish(reply) else snapshot += events
+            if (events == null) ended += reply else snapshot += events
         }
-        val hello = LiveWire.hello(id, turns.keys.toList())
-        snapshot.forEach(follower::offer)
-        return LiveFollow(hello, follower, this)
+        val follower = LiveFollower(snapshot, overflow)
+        followers += follower
+        // Only once the follower is registered: the last turn to finish retires a session nobody follows.
+        ended.forEach(::finish)
+        return LiveFollow(LiveWire.hello(id, turns.keys.toList()), follower, this)
     }
 
     fun leave(follower: LiveFollower): Unit = synchronized(this) {

@@ -104,6 +104,22 @@ class CompactionInstructionsTest {
         assertEquals(2, reads.size)
         Files.delete(file)
         assertNull(resolver.resolve("astra", null).text, "gone: disabled, as it would have been at boot")
+        assertTrue(resolver.resolve("astra", null).source.endsWith("unreadable"))
+
+        // Edited while it is being read: the next compaction reads the edit.
+        Files.writeString(file, "third")
+        val edited = CompactionInstructions(
+            CompactionConfig(file = "live.txt"),
+            tmp,
+            readFile = { path ->
+                Files.readString(path).also {
+                    Files.writeString(path, "fourth")
+                    val later = java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 9_000)
+                    Files.setLastModifiedTime(path, later)
+                }
+            },
+        )
+        assertEquals("fourth", edited.resolve("astra", null).text)
     }
 
     /** Claude Code records getcwd (symlinks resolved); a project configured through a symlink must
@@ -134,14 +150,19 @@ class CompactionInstructionsTest {
                 model = listOf(CompactionModelConfig("astra", file = "missing.txt")),
             ),
             tmp,
-            readFile = { throw java.nio.file.NoSuchFileException(it.toString()) },
             log = logs::add,
         )
 
         val resolved = resolver.resolve("astra", tmp)
         assertNull(resolved.text)
         assertTrue(resolved.source.endsWith("unreadable"), resolved.source)
-        assertEquals(1, logs.size)
+        assertEquals(2, logs.size, "said when the table is built and again when a compaction asks: $logs")
+        assertEquals(1, resolver.unreadable().size)
+
+        Files.writeString(tmp.resolve("missing.txt"), "back")
+        val back = resolver.resolve("astra", tmp)
+        assertEquals("back", back.text, "a file that comes back is read without a restart")
+        assertTrue(back.source.endsWith("missing.txt"), back.source)
     }
 
     @Test

@@ -13,6 +13,7 @@ import splice.core.mcp.MCP_HEAD_HEADER
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
+import splice.mcp.harness.McpStringMaps
 import splice.mcp.harness.stdio.McpSseEvents
 import java.net.URI
 import java.net.URISyntaxException
@@ -23,7 +24,7 @@ internal class CompactHttpWire(private val codec: JsonRpcCodec) {
     fun resolveTarget(name: String, entry: JsonObject): CompactHttpTarget? {
         val type = JsonScalars.str(entry, "type")
         val url = JsonScalars.str(entry, "url")?.takeIf(String::isNotBlank) ?: return null
-        val headers = readHeaders(entry["headers"] as? JsonObject)
+        val headers = McpStringMaps().read(entry["headers"] as? JsonObject)
         return if (isHttpTransport(type) && !isRecursiveSpliceUrl(url, headers)) {
             CompactHttpTarget(name, url, headers)
         } else {
@@ -105,13 +106,6 @@ internal class CompactHttpWire(private val codec: JsonRpcCodec) {
     private fun events(body: String): Sequence<String> {
         val events = McpSseEvents(body.reader().buffered())
         return generateSequence { events.next()?.data }
-    }
-
-    private fun readHeaders(obj: JsonObject?): Map<String, String> {
-        if (obj == null) return emptyMap()
-        val out = LinkedHashMap<String, String>()
-        obj.forEach { (k, v) -> JsonScalars.str(v)?.let { out[k] = it } }
-        return out
     }
 
     private fun isRecursiveSpliceUrl(url: String, headers: Map<String, String>): Boolean {

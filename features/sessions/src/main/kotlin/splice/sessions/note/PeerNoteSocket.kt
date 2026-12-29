@@ -56,7 +56,8 @@ private const val MAX_TOKEN_CHARS = 256
 // why: the scheme Claude Code writes before a socket path in every `from` address.
 private const val ADDRESS_SCHEME = "uds:"
 
-private val OTHERS = setOf(
+/** The modes a peer's socket and its folder may not have: each is this user's alone. */
+internal val groupOrOthers: Set<PosixFilePermission> = setOf(
     PosixFilePermission.GROUP_READ,
     PosixFilePermission.GROUP_WRITE,
     PosixFilePermission.GROUP_EXECUTE,
@@ -93,13 +94,11 @@ public class PeerNoteSocket(
 
     override suspend fun send(target: SessionRecord, text: String, sender: PeerSender, msgId: String?): SendOutcome {
         val socket = target.process.messagingSocketPath?.let(PathProbe::spelled)
-        val refused = refusal(target, socket, text, sender)
-        if (refused != null || socket == null) {
-            return refused ?: SendOutcome.Refused(HttpStatusCode.Conflict.value, NO_SOCKET)
-        }
         val id = msgId ?: newId.next()
-        val frame = keys.auth(target) + PeerWire.encodeMessage(id, target.sessionId, text, sender)
-        return when (val outcome = write(socket, frame)) {
+        val message = PeerWire.encodeMessage(id, target.sessionId, text, sender)
+        refusal(target, socket, message, text, sender)?.let { return it }
+        val inbox = checkNotNull(socket) { "a target with no socket is refused" }
+        return when (val outcome = write(inbox, keys.auth(target) + message)) {
             NoteOutcome.Submitted -> SendOutcome.Submitted(id)
             is NoteOutcome.Refused -> SendOutcome.Refused(outcome.status.value, outcome.reason)
             is NoteOutcome.Failed -> SendOutcome.Failed(outcome.reason)
@@ -139,11 +138,18 @@ public class PeerNoteSocket(
         return real?.fileName == socket.fileName && real.parent == PathProbe.resolved(folder)
     }
 
-    /** Why a peer's message may not go to [target] on [socket], or null when it may. */
-    private fun refusal(target: SessionRecord, socket: Path?, text: String, sender: PeerSender): SendOutcome? {
+    /** Why a peer's [message], the frame [text] makes, may not go to [target] on [socket], or null when it may. */
+    private fun refusal(
+        target: SessionRecord,
+        socket: Path?,
+        message: String,
+        text: String,
+        sender: PeerSender,
+    ): SendOutcome? {
         val version = PeerVersions.refusal(target.client)
         val wording = PeerWire.textRefusal(text)
         val unwritable = unwritable(sender)
+        val overlong = PeerWire.lineRefusal(message)
         return when {
             version != null -> SendOutcome.Refused(HttpStatusCode.UnprocessableEntity.value, version)
             socket == null -> SendOutcome.Refused(HttpStatusCode.Conflict.value, NO_SOCKET)
@@ -152,6 +158,7 @@ public class PeerNoteSocket(
                 SendOutcome.Refused(status.value, wording)
             }
             unwritable != null -> SendOutcome.Failed(unwritable)
+            overlong != null -> SendOutcome.Refused(HttpStatusCode.PayloadTooLarge.value, overlong)
             else -> null
         }
     }
@@ -212,7 +219,7 @@ public class PeerNoteSocket(
 
     private fun onlyThisUser(path: Path): Boolean {
         if (Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).name != user) return false
-        return Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS).none { it in OTHERS }
+        return Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS).none { it in groupOrOthers }
     }
 }
 

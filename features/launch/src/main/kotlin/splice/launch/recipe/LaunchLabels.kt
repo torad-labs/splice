@@ -9,6 +9,9 @@ import java.nio.charset.CharacterCodingException
 
 internal data class ValidatedLaunchLabels(val settings: LaunchModSettings, val warnings: List<String>)
 
+/** One label a launch was given: its name, and its value or null when the caller's word held none. */
+public data class LaunchLabel(val name: String, val value: String?)
+
 /** The Mods v2 label contract: validate once before a label can enter daemon state or reach a reader. */
 public object LaunchLabels {
     private val keyShape = Regex("[A-Z][A-Z0-9_]{0,31}")
@@ -21,9 +24,14 @@ public object LaunchLabels {
         rowKey.matches(key) && text != null && validValue(text.content)
     }
 
-    internal fun jsonLabels(body: JsonObject?): List<String> = (body?.get("labels") as? JsonObject).orEmpty()
+    /** The shim's `NAME=value` words. */
+    internal fun formLabels(words: List<String>): List<LaunchLabel> = words.map { word ->
+        LaunchLabel(word.substringBefore('='), word.substringAfter('=').takeIf { '=' in word })
+    }
+
+    internal fun jsonLabels(body: JsonObject?): List<LaunchLabel> = (body?.get("labels") as? JsonObject).orEmpty()
         .mapNotNull { (name, value) ->
-            (value as? JsonPrimitive)?.takeIf { it.isString }?.let { "$name=${it.content}" }
+            (value as? JsonPrimitive)?.takeIf { it.isString }?.let { LaunchLabel(name, it.content) }
         }
 
     internal fun read(input: LaunchCallerAmbient): ValidatedLaunchLabels {
@@ -32,22 +40,23 @@ public object LaunchLabels {
         return ValidatedLaunchLabels(LaunchModSettings(labels.toMap(), modsOff(input.modsOff)), warnings)
     }
 
-    private fun offer(field: String, labels: MutableMap<String, String>): String? {
-        val key = field.substringBefore('=')
-        val value = field.substringAfter('=', "")
-        val reason = rejection(key, field, value, labels)
+    private fun offer(label: LaunchLabel, labels: MutableMap<String, String>): String? {
+        val value = label.value.orEmpty()
+        val reason = rejection(label, value, labels)
         if (reason == null) {
-            labels[key.lowercase()] = value
+            labels[label.name.lowercase()] = value
             return null
         }
-        val name = key.takeIf(readableName::matches)?.let { "SPLICE_LABEL_$it" } ?: "malformed SPLICE_LABEL_ name"
+        val name = label.name.takeIf(readableName::matches)?.let { "SPLICE_LABEL_$it" }
+            ?: "malformed SPLICE_LABEL_ name"
         return "ignoring $name: $reason"
     }
 
-    private fun rejection(key: String, field: String, value: String, labels: Map<String, String>): String? = when {
-        !keyShape.matches(key) || '=' !in field -> "expected an uppercase key starting with a letter, 1–32 characters"
+    private fun rejection(label: LaunchLabel, value: String, labels: Map<String, String>): String? = when {
+        !keyShape.matches(label.name) || label.value == null ->
+            "expected an uppercase key starting with a letter, 1–32 characters"
         !validValue(value) -> "expected at most $MAX_LABEL_BYTES UTF-8 bytes and no control characters"
-        key.lowercase() in labels -> "duplicate key"
+        label.name.lowercase() in labels -> "duplicate key"
         labels.size == MAX_LABELS -> "only $MAX_LABELS labels fit on a session"
         else -> null
     }

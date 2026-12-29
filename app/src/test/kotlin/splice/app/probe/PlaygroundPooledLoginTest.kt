@@ -72,9 +72,11 @@ class PlaygroundPooledLoginTest {
             respond(content = "{}", status = HttpStatusCode.OK)
         }
 
-        val probe = UpstreamPlaygroundProbe(registry, HttpClient(engine))
-
-        val outcome = probe.run(PlaygroundHead("claudex", one), "hi", null)
+        val outcome = engine.use {
+            HttpClient(engine).use { client ->
+                UpstreamPlaygroundProbe(registry, client).run(PlaygroundHead("claudex", one), "hi", null)
+            }
+        }
 
         val request = requireNotNull(sent)
         assertEquals("Bearer two-token", request.headers["Authorization"], "the next turn's login, not the default")

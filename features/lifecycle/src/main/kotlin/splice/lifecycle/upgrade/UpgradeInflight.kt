@@ -126,7 +126,7 @@ internal class JdkUpgradeInflight(
      *  gateway does not list), must report gate.inflight; one that does not makes the whole read Unknown. */
     private fun counted(body: String): InflightRead {
         val listing = json.parseToJsonElement(body).jsonObject
-        val heads = (listing.getValue("heads").jsonArray + (listing["providers"] as? JsonArray).orEmpty())
+        val heads = (listing.getValue("heads").jsonArray + listing["providers"]?.jsonArray.orEmpty())
             .map { it.jsonObject }
         val counts = heads.map { head ->
             JsonScalars.str(head["gate"] as? JsonObject, "inflight")?.toIntOrNull()

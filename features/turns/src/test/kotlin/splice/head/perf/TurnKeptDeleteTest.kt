@@ -1,6 +1,10 @@
 package splice.head.perf
 
 import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -22,8 +26,6 @@ import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 private const val MODEL = "model"
 private const val TAG = "a6b15bd7"
@@ -57,11 +59,17 @@ class TurnKeptDeleteTest {
         assertEquals("unrelated", Files.readString(unrelated))
         assertEquals("private external bytes", Files.readString(outside))
 
+        val marker = paths.stateDir.resolve("turns.deleted")
+        assertTrue(Files.exists(marker), "the deletion is on record until a turn is written")
+
         val next = Instant.parse("2026-09-28T03:00:00Z").toEpochMilli()
         val stats = PerfStats(live, clock = WallClock { next })
         stats.record(PerfRowMeta(MODEL, "ok", compact = false), turn())
         assertTrue(AsyncFileIo.drain(), "the next turn reached disk")
-        assertFalse(Files.exists(paths.stateDir.resolve("turns.deleted")), "a new append clears deletion")
+        val row = Json.parseToJsonElement(Files.readAllLines(live).single()).jsonObject
+        assertEquals(MODEL, row["model"]?.jsonPrimitive?.content)
+        assertEquals(next, row["ts"]?.jsonPrimitive?.long)
+        assertFalse(Files.exists(marker), "a new append clears deletion")
     }
 
     @Test
@@ -75,9 +83,7 @@ class TurnKeptDeleteTest {
         assertEquals(HttpStatusCode.OK, response.status, response.body)
         assertNull(totals.totalFor(SESSION), "deleting only the file leaves stale statusline cost in memory")
         assertFalse(Files.exists(paths.sessionTotalsFile("h")))
-        val flushPassed = CountDownLatch(1)
-        assertTrue(AsyncFileIo.submit(1_200L) { flushPassed.countDown() })
-        assertTrue(flushPassed.await(5, TimeUnit.SECONDS), "the scheduled flush did not reach the lane")
+        totals.flushScheduled()
         assertFalse(Files.exists(paths.sessionTotalsFile("h")), "an old scheduled flush restored deleted totals")
         totals.flushNow()
         assertFalse(Files.exists(paths.sessionTotalsFile("h")), "a head stop must not restore deleted totals")

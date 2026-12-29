@@ -11,12 +11,31 @@ valid:
         if (failure is CancellationException) throw failure
         return attempt
     }
+  - |
+    fun f() {
+        val failure = runCatching { risky() }.exceptionOrNull()
+        if (failure is CancellationException) throw failure
+    }
 invalid:
   # a rethrow of some other value is not the rethrow of what this function captured
   - |
     fun f(other: Throwable) {
         val attempt = runCatching { risky() }
         if (other is CancellationException) throw elsewhere
+    }
+  - |
+    fun f(other: Throwable) {
+        val attempt = runCatching { risky() }
+        if (other is CancellationException) throw other
+    }
+  # one call's rethrow does not cover a second, discarded one
+  - |
+    fun f(): Result<Unit> {
+        val attempt = runCatching { risky() }
+        runCatching { discarded() }
+        val failure = attempt.exceptionOrNull() ?: return attempt
+        if (failure is CancellationException) throw failure
+        return attempt
     }
   # the condition belongs to the nearest function: a nested function without its own rethrow is red
   - |

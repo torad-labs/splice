@@ -76,11 +76,16 @@ internal class DesktopLaunch(
         environment.apply(process.environment(), claudeCode = true)
         return try {
             val child = process.start()
-            peers?.registered(child)
-            // Desktop stopping the wrapper stops the session it started, rather than leaving it running alone.
+            // However the wrapper ends, the session it started ends with it, rather than running on alone.
             val stop = Executors.defaultThreadFactory().newThread { child.destroy() }
-            Runtime.getRuntime().addShutdownHook(stop)
-            child.waitFor().also { Runtime.getRuntime().removeShutdownHook(stop) }
+            try {
+                Runtime.getRuntime().addShutdownHook(stop)
+                peers?.registered(child)
+                child.waitFor()
+            } finally {
+                child.destroy()
+                val _ = Runtime.getRuntime().removeShutdownHook(stop)
+            }
         } catch (e: IOException) {
             err.line("splice desktop launch: ${command.first()} could not be started: ${SafeFailureText.render(e)}")
             NOT_STARTED_EXIT

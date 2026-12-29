@@ -4,11 +4,12 @@ package splice.app.retire
 
 import java.nio.file.Path
 
-/** One head as retiring reads it: its [key], the [command] a person types, its own Claude [folder] (null for the head
+/** One head as retiring reads it: its [key], the [provider] whose models it runs, the [command] a person types, its own Claude [folder] (null for the head
  *  `claude` runs on, which has none), the [selector] its pinned model runs as in `claude`, and whether its command
  *  starts on the Splice [gateway] (LaunchSpec.startsOnGateway). */
 internal data class RetiringHead(
     val key: String,
+    val provider: String,
     val command: String,
     val folder: Path?,
     val selector: String?,
@@ -28,6 +29,6 @@ internal interface RetiringLane {
     /** `claude` put on the Splice gateway as `splice claude door` puts it, said. */
     suspend fun toGateway(): String
 
-    /** The selectors [key]'s models run as in `claude`'s list, as `splice claude --json` lists them. */
-    suspend fun selectors(key: String): List<String>
+    /** The selectors [provider]'s models run as in `claude`'s list, as `splice claude --json` lists them. */
+    suspend fun selectors(provider: String): List<String>
 }

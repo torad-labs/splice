@@ -45,6 +45,8 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
         val managed = bare().copy(desktop = desktop(mode = DesktopMode.OTHER).copy(managedDesktop = true))
         val untold = CapabilityGaps(managed, claudeWrapped = false).all().map { it.text }
         assertTrue(untold.none { "Claude (Splice) gateway mode" in it }, untold.toString())
+        val row = CapabilityTools(managed).readings().single { it.name == "claude-desktop" }.said
+        assertTrue("managed configuration" in row && "splice desktop on" !in row, row)
     }
 
     @Test
@@ -336,7 +338,9 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
             seatd = SeatdOnMachine.Found(older, older.resolveSibling("seatd-pipe"), ours = true, version = "0.0.9"),
         )
 
-        assertTrue(CapabilityGaps(facts, false).afterUpgrade().any { it.kind == GapKind.SEATD })
+        val gap = CapabilityGaps(facts, false).afterUpgrade().single { it.kind == GapKind.SEATD }.text
+        assertTrue("an older copy of splice's (0.0.9)" in gap && "not installed" !in gap, gap)
+        assertTrue("splice setup --update" in gap, gap)
         val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
         // A failure here would put the old release back before its upgrade's aftercare could refresh this copy.
         assertEquals(ToolLevel.WARN, row.level)

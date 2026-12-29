@@ -38,26 +38,18 @@ internal object AddModelChecks {
      *  (an unreadable one fails as before), but an unlisted row is trusted and said to be. */
     fun listed(models: List<String>, listed: ListedModels, authoritative: Boolean = true): AddCheck =
         when (listed) {
-            // V4-267: in the user's terms, not the dialect's: where the rows came from and why nothing checked them.
-            ListedModels.Absent -> unverifiedModels(
-                models,
-                "from splice's catalog; this provider publishes no list to check them against",
-            )
-            ListedModels.NoCredential -> unverifiedModels(
-                models,
-                "as entered; this provider forwards your own login, " +
-                    "so splice holds no credential to read its model list with",
-            )
+            ListedModels.NoCredential -> unverifiedModels(models)
             is ListedModels.Unreadable -> listed.asCheck()
             is ListedModels.Listed -> checkedListed(models, listed, authoritative)
         }
 
-    private fun unverifiedModels(models: List<String>, suffix: String): AddCheck {
+    private fun unverifiedModels(models: List<String>): AddCheck {
         val detail = if (models.isEmpty()) {
             "models are discovered from the endpoint once signed in"
         } else {
             val count = if (models.size == 1) "1 model" else "${models.size} models"
-            "$count $suffix"
+            "$count as entered; this provider forwards your own login, " +
+                "so splice holds no credential to read its model list with"
         }
         return AddCheck(MODELS_CHECK, true, detail)
     }
@@ -91,10 +83,11 @@ internal object AddModelChecks {
         // rows said "unchecked: provider lists no window size" four times on one line (Nov 11, 2026).
         val blind = models.filter { known?.window(it.id) == null }.map { it.id }
         val why = unchecked ?: "provider lists no window size"
+        val unsized = "${blind.joinToString(", ")} unchecked: $why"
         val detail = models.mapNotNull { row ->
             val served = known?.window(row.id)
             if (served == null) {
-                "${blind.joinToString(", ")} unchecked: $why".takeIf { row.id == blind.first() }
+                unsized.takeIf { row.id == blind.first() }
             } else {
                 line(row, served, known.ceiling(row.id) ?: served)
             }

@@ -18,6 +18,11 @@ internal const val API_KEY = "api-key"
 
 private const val PROFILES_RESOURCE = "/add-profiles.json"
 
+// why a profile's block_allowlist is not read from its vendor's documentation: DeepSeek's compatibility table says what
+// is supported, which is not what is rejected, and reading one as the other dropped every image and document until
+// 2026-09-16. The list is the endpoint's own: POST an unknown block type and it answers `unknown variant X, expected
+// one of ...`, naming each it accepts. Ask it again rather than edit the list from the docs.
+
 /** The vendor rows, one per auth-kind/dialect pair. A class rather than a top-level val so the
  *  catalogue has a name the wizard and `splice add` both reach for. */
 internal class AddProfileCatalog {

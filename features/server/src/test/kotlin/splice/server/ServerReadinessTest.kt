@@ -51,6 +51,8 @@ internal class ServerReadinessTest {
                 assertEquals(200, request(http, rig.port, older).statusCode())
             }
             val rows = (mode.keyApi.list(person = null) as ServerAnswer.Done).body.getValue("keys").jsonArray
+            val people = rows.map { it.jsonObject.getValue("person").jsonPrimitive.content }
+            assertEquals(listOf(ADMIN, ADMIN, "member"), people.sorted())
             assertTrue(rows.all { it.jsonObject.getValue("last_used_at") == JsonNull })
         } finally {
             rig.close()

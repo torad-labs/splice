@@ -205,7 +205,11 @@ public class SpliceConfig(
      */
     public val historyWindow: HistoryWindow
         get() = string(Knob.HISTORY_RETENTION_DAYS)?.let(HistoryWindowWords::of)
-            ?: HistoryWindow(maxOf(long(Knob.PERF_ARCHIVE_RETENTION_DAYS).toInt(), HISTORY_DEFAULT_DAYS))
+            ?: HistoryWindow(
+                long(Knob.PERF_ARCHIVE_RETENTION_DAYS)
+                    .coerceIn(HISTORY_DEFAULT_DAYS.toLong(), Int.MAX_VALUE.toLong())
+                    .toInt(),
+            )
 
     /**
      * How many UTC days of saved prompts and answers this head keeps NOW, read through [current] by whoever

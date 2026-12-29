@@ -20,9 +20,15 @@ class CredentialTokensRedactionTest {
         assertTrue(rendered.contains("refresh=null"), rendered)
         assertTrue(rendered.contains("expiresAtMs=1700000000000"), rendered)
         assertTrue(rendered.contains("refreshOptional=true"), rendered)
+
+        val both = CredentialTokens(access = SECRET, refresh = REFRESH_SECRET, expiresAtMs = null).toString()
+        assertFalse(both.contains(SECRET), both)
+        assertFalse(both.contains(REFRESH_SECRET), both)
+        assertTrue(both.contains("refresh=<redacted>"), both)
     }
 
     private companion object {
         const val SECRET = "sk-live-REDACTION-CANARY-8f3a91c6"
+        const val REFRESH_SECRET = "rt-live-REDACTION-CANARY-27be04d5"
     }
 }

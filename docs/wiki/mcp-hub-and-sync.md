@@ -71,7 +71,7 @@ Hosting reads top-level servers from your global `~/.claude.json` and rewrites t
 
 Each launch also gets a `--mcp-config` file from splice:
 
-- A plain `claude` reaches the shared servers through `wrapped-mcp-<command>.json`.
+- A plain `claude` reaches the shared servers through `wrapped-mcp-<command>.<id>.json`.
 - `claude` on the door gets the hub's addresses the same way, and so does each session of Claude Desktop's Code tab: its launcher asks the daemon for them, and starts Claude Code with its own servers when the daemon does not answer within 3 seconds. A session started with `--strict-mcp-config`, `--bare`, `--safe-mode`, or `--setting-sources` without `user` gets none. A head's own command follows the same rule.
 - With the hub on, a launch's own file carries the hub's addresses. These replace same-named project servers and can stand in for a plugin's own MCP.
 
@@ -429,7 +429,7 @@ A hosted MCP server is a program running as you, so who can call it matters. The
 
 | File | Holds the key as |
 | --- | --- |
-| `wrapped-mcp-<command>.json` (written owner-only) and a launch's own `--mcp-config` file | `Authorization: Bearer …` in a loopback entry |
+| `wrapped-mcp-<command>.<id>.json` (written owner-only) and a launch's own `--mcp-config` file | `Authorization: Bearer …` in a loopback entry |
 | agy's `mcp_config.json` (owner-only, written by sync) | The same loopback entry's header |
 | Codex's `config.toml` | `http_headers` of the loopback entry |
 | Claude Desktop's `claude_desktop_config.json` | Never: a bridge entry holds only the bridge path and the server name, and the bridge reads the key itself when it starts |

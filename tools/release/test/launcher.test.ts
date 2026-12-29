@@ -269,7 +269,6 @@ describe("the launch shim", () => {
         return { exitCode, stdout, stderr };
       };
 
-      mode = "line-error";
       const lineRes = await runShim();
       expect(lineRes.exitCode).toBe(1);
       expect(lineRes.stderr).toContain('splice: bad "quote" and \\ path');
@@ -318,6 +317,8 @@ describe("the launch shim", () => {
       "echo UNRELATED=wrong",
     ].join("\n"));
     executable(join(bin, "java"), [
+      // A successor that fails any check below still lets the first daemon go, so the supervisor and this test end.
+      '[ -z "$SPLICE_SUCCEEDS" ] || trap \'echo stop > "$HOME/hold"\' EXIT',
       '[ "$LISTEN_PID" = "$$" ] && [ "$LISTEN_FDS" = 1 ] || exit 3',
       'if [ -z "$SPLICE_SUCCEEDS" ]; then',
       '  mkfifo "$HOME/hold" || exit 4',
@@ -391,7 +392,7 @@ describe("the launch shim", () => {
 
     const cliJar = await run("upgrade");
     expect(cliJar).not.toBe(liveJar);
-    expect(cliJar.endsWith("/releases/0.7.3/splice.jar")).toBe(true);
+    expect(cliJar).toBe(releaseJar);
 
     const daemonJar = await run("daemon");
     expect(daemonJar).toBe(liveJar);

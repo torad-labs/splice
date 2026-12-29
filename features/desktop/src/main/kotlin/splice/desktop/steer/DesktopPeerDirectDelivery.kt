@@ -2,6 +2,7 @@ package splice.desktop.steer
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -18,6 +19,7 @@ import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.sessions.peercontrol.DesktopProjectDelivery
 import splice.sessions.peercontrol.PeerMail
+import splice.sessions.peercontrol.ReceiptOutcome
 import splice.sessions.peerhost.owner.DesktopProjectChatLiveness
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
@@ -61,6 +63,7 @@ public data class DesktopDeliveryTiming(
 /**
  * The peer journal orders both live and recovered mail. An active HostLoop or its independent owner
  * accepts agent input. A later send can never advance the cursor over an uncertain earlier handoff.
+ * Startup also returns outstanding receipts for mail the Project inbox explicitly acknowledged.
  */
 public class DesktopPeerDirectDelivery(
     private val steer: ActiveDesktopSteer,
@@ -133,7 +136,18 @@ public class DesktopPeerDirectDelivery(
             val peerMail = mail() ?: return
             peerStore.list()
                 .filter { it.name.startsWith("dp-") }
-                .forEach { peer -> recoverPeer(peer.name, peerMail) }
+                .forEach { entry ->
+                    val peer = entry.name
+                    val read = peerMail.readCursor(peer)
+                    scope.launch {
+                        Cancellables.runCatchingCancellable { acknowledge(peer, 0L, read) }.onFailure { failure ->
+                            HandledFailures.record("desktop.peer_direct.owed_receipts", failure)
+                            val reason = SafeFailureText.render(failure)
+                            log("[desktop-peer] receipts for ${LogSafe.str(peer)} failed: $reason\n")
+                        }
+                    }
+                    enqueueUnread(peer, peerMail, read)
+                }
         }.onFailure { failure ->
             HandledFailures.record("desktop.peer_direct.recover", failure)
             log("[desktop-peer] startup recovery failed: ${SafeFailureText.render(failure)}\n")
@@ -146,23 +160,30 @@ public class DesktopPeerDirectDelivery(
         val seq = peerMail.seqOfMessage(peer, id) ?: return null
         val row = peerMail.inbox(peer, seq - 1L, 1, messageKinds).items.singleOrNull() ?: return null
         val message = journalMail.read(peer, row)?.takeIf { it.id == id && it.sender == sender } ?: return null
-        return steer()?.acceptedPeer(message)?.enteredAt
-            ?: DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, 0L).deliveredWakeAt()
+        val journaledAt = JsonScalars.long(row, "at") ?: 0L
+        val handoff = steer()?.acceptedPeer(message)
+        val audit = DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, journaledAt)
+        // The audit goes before the wake, whose own look at the log does not know the handoff. Once the journal has
+        // rolled, an id can be used again: a start from before this row was an earlier message's.
+        return listOfNotNull(handoff?.enteredAt, audit.startedAt(handoff), audit.deliveredWakeAt())
+            .firstOrNull { it >= journaledAt }
     }
 
+    /** The receipts go on when the request that asked for them ends; one this daemon does not get to, or that could not
+     *  be delivered, is owed by the next. Between a receipt and the note that it went, a stop makes the next daemon
+     *  send it again. Each is sent by what was kept of its message, since the journal can have a later one there. */
     override suspend fun acknowledge(peer: String, after: Long, through: Long) {
         val inbox = mail() ?: return
-        var cursor = after
-        while (cursor < through) {
-            val page = inbox.inbox(peer, after = cursor, limit = RECOVERY_PAGE_SIZE, kinds = messageKinds)
-            if (page.items.isEmpty() || page.next <= cursor) return
-            for (row in page.items) {
-                if (requireNotNull(JsonScalars.long(row, "seq")) > through) return
-                val message = journalMail.read(peer, row) ?: continue
-                receiptForRow(message, row)?.send(DeliveryStatus.DELIVERED, "Acknowledged by the Project inbox")
+        scope.async {
+            val owed = inbox.acknowledged(peer).filter { !it.told && it.seq in (after + 1)..through }
+            for (letter in owed) {
+                val row = letter.row
+                val receipt = journalMail.read(peer, row)?.let { receiptForRow(it, row) }
+                val outcome = receipt?.send(DeliveryStatus.DELIVERED, "Acknowledged by the Project inbox")
+                    ?: ReceiptOutcome.NO_RECIPIENT
+                if (outcome != ReceiptOutcome.FAILED) inbox.told(peer, letter.seq)
             }
-            cursor = page.next
-        }
+        }.await()
     }
 
     /** Order the rescan behind the current handoff. The idle event and its MISSED receipt may
@@ -171,8 +192,9 @@ public class DesktopPeerDirectDelivery(
         workers[peer]?.channel?.trySend(Idle)
     }
 
-    private fun recoverPeer(peer: String, peerMail: PeerMail) {
-        var cursor = peerMail.readCursor(peer)
+    /** Idle rescans only unread mail. The startup pass and the inbox own any receipts still in flight. */
+    private fun enqueueUnread(peer: String, peerMail: PeerMail, after: Long) {
+        var cursor = after
         var more = true
         while (more) {
             val page = peerMail.inbox(peer, after = cursor, limit = RECOVERY_PAGE_SIZE, kinds = messageKinds)
@@ -202,7 +224,7 @@ public class DesktopPeerDirectDelivery(
                 waiter.wait(timing.receiptWaitMs)
                 sink = factory.create(message.peer, message.id, message.sender, address)
             }
-            sink?.send(status, detail)
+            sink?.send(status, detail) ?: ReceiptOutcome.FAILED
         }
     }
 
@@ -217,7 +239,7 @@ public class DesktopPeerDirectDelivery(
             for (task in worker.channel) {
                 Cancellables.runCatchingCancellable {
                     when (task) {
-                        Idle -> mail()?.let { recoverPeer(peer, it) }
+                        Idle -> mail()?.let { enqueueUnread(peer, it, it.readCursor(peer)) }
                         is DeliveryTask -> if (drainEarlier(task)) processTask(task) else task.waiting(NEXT_TURN_REASON)
                     }
                 }.onFailure { failure ->

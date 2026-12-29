@@ -15,16 +15,21 @@ internal object CodeModeItemPrefix {
         val prefix = if (boundary >= 0) items.take(boundary + 1) else items + call.raw
         val ids = prefix.mapNotNull { JsonScalars.str(it, CALL_ID_FIELD) }.toSet()
         val calls = outcome.handoffs.customCalls.filter { it.callId in ids }
-        val leading = prefix.takeWhile { JsonScalars.str(it, CALL_ID_FIELD) !in calls.map(GatewayCustomCall::callId) }
         return outcome.copy(
             handoffs = outcome.handoffs.copy(
                 customCalls = calls,
-                nativePrefix = outcome.handoffs.nativePrefix ?: leading,
+                nativePrefix = outcome.handoffs.nativePrefix ?: leading(prefix, calls),
                 nativeAfterExec = null,
                 nativeOutput = prefix,
             ),
         )
     }
+
+    private fun leading(prefix: List<JsonObject>, calls: List<GatewayCustomCall>): List<JsonObject> {
+        val ids = calls.mapTo(HashSet(), GatewayCustomCall::callId)
+        return prefix.takeWhile { JsonScalars.str(it, CALL_ID_FIELD) !in ids }
+    }
+
     fun items(outcome: TurnOutcome.Success): List<JsonObject> = outcome.handoffs.nativeOutput ?: fallback(outcome)
 
     private fun fallback(outcome: TurnOutcome.Success): List<JsonObject> {

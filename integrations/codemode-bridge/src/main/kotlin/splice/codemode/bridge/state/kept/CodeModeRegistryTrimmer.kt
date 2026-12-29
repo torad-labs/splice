@@ -13,11 +13,8 @@ import splice.codemode.bridge.state.letgo.CODE_MODE_LET_GO_FILE
 import splice.codemode.bridge.state.retention.CodeModeRecordCache
 import splice.codemode.bridge.state.retention.CodeModeSweepRecords
 import splice.codemode.bridge.state.retention.CodexCodeModeSweeper
-import splice.core.util.HandledFailures
 import splice.upstream.codemode.CodeModeCell
 import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
-import java.nio.file.NoSuchFileException
 import kotlin.concurrent.withLock
 
 /** Conversation-aware repository trimmer for a live Code Mode registry and its backing store. */
@@ -30,19 +27,21 @@ internal class CodeModeRegistryTrimmer(
     private val cells: MutableMap<String, CodeModeCell>,
     private val closeSession: CodeModeSessionEnd,
 ) {
+    private val artifacts = CodeModeStoreArtifacts()
+
     fun busyKeys(): Set<String> = access.monitor.withLock { sweeper.busyKeys() }
 
-    /** Trims durable records and expiry markers last active before [beforeMs], sparing [protectedKeys]. */
-    fun trimBefore(beforeMs: Long, protectedKeys: Set<String>) {
-        val candidates = candidateKeys(protectedKeys)
+    /** Trims durable records and expiry markers last active before [beforeMs], sparing the [active] conversations. */
+    fun trimBefore(beforeMs: Long, active: CodeModeActiveConversations) {
+        val candidates = candidateKeys(active())
         var anyTrimmed = false
         for (key in candidates) {
-            if (trimKey(key, beforeMs, protectedKeys)) anyTrimmed = true
+            if (trimKey(key, beforeMs, active)) anyTrimmed = true
         }
         if (anyTrimmed) {
             Files.deleteIfExists(store.location.dir.resolve(CODE_MODE_LET_GO_FILE))
         }
-        trimLegacy(beforeMs)
+        artifacts.trimLegacy(store.location.legacyFile, beforeMs, "codex.registry_trimmer.legacy_vanished")
     }
 
     private fun candidateKeys(protectedKeys: Set<String>): Set<String> = access.monitor.withLock {
@@ -56,10 +55,10 @@ internal class CodeModeRegistryTrimmer(
         all - busy
     }
 
-    private fun trimKey(key: String, beforeMs: Long, protectedKeys: Set<String>): Boolean {
+    private fun trimKey(key: String, beforeMs: Long, active: CodeModeActiveConversations): Boolean {
         var trimmed = false
         access.tryKey(key) {
-            if (!isGuarded(key, protectedKeys)) {
+            if (!isGuarded(key, active())) {
                 trimmed = if (key in store.cold) trimColdKey(key, beforeMs) else trimHotKey(key, beforeMs)
             }
         }
@@ -132,19 +131,5 @@ internal class CodeModeRegistryTrimmer(
         if (keyRecords.isNotEmpty() || state.history.entries.any { it.key == key }) return false
         val kept = store.cold.committed(key)
         return kept?.allActivityBefore(beforeMs) == true || (kept == null && key in store.pendingKeys)
-    }
-
-    private fun trimLegacy(beforeMs: Long) {
-        val legacy = store.location.legacyFile
-        if (!Files.isRegularFile(legacy, NOFOLLOW_LINKS)) return
-        val modified = try {
-            Files.getLastModifiedTime(legacy, NOFOLLOW_LINKS).toMillis()
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("codex.registry_trimmer.legacy_vanished", failure)
-            return
-        }
-        if (modified < beforeMs) {
-            Files.deleteIfExists(legacy)
-        }
     }
 }

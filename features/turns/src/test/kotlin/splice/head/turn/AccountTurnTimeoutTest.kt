@@ -248,7 +248,6 @@ class AccountTurnTimeoutTest {
             scope,
             turnJob,
             ClientFrameEmitted { false },
-            0L,
         )
 
         fun newTerminal(): CollectingTerminal =

@@ -3,7 +3,7 @@
    USER-LANGUAGE.md); every value, its source, whether it waits for a restart, and every figure are the daemon's.
 
    Reads: GET /api/config (effective values, layers, knobs with scope, disposition, editable), /api/heads (each command's
-   gate), /api/alerts, /api/upgrade, /api/sessions, /api/mcp and /api/mcp/memory, /api/kept/stores, /api/kept/labels,
+   gate), /api/alerts, /api/budgets, /api/upgrade, /api/sessions, /api/mcp and /api/mcp/memory, /api/kept/stores, /api/kept/labels,
    /api/kept/edges, /api/history, /api/projects, /api/topology, and per command one GET /api/perf/turns with its week's
    questions as asks (the counts Settings has always read) and one with peak=1 for today's peak.
    Writes: PATCH /api/config (?head=<key> for one command's own value), PUT /api/alerts, PUT /api/topology (MCP sharing),
@@ -36,7 +36,7 @@ window.SETTINGS_LIVE = (() => {
   const ON = { quotaPoll: 'auto', keepTranscriptCopies: true, perfCollectionEnabled: true };
   const PENDING_KEY = 'splice-settings-at-restart';
 
-  const S = { configRead: false, fmt: { dur, bytes, exact }, knobs: [], commands: [], week: {}, mcp: { shared: true, bytesNow: null, bytesIfShared: null, servers: [], sessions: null, harnesses: null },
+  const S = { configRead: false, budgetProblems: [], fmt: { dur, bytes, exact }, knobs: [], commands: [], week: {}, mcp: { shared: true, bytesNow: null, bytesIfShared: null, servers: [], sessions: null, harnesses: null },
     data: { stores: [] }, projects: { read: false, list: [], folders: [] }, alerts: { command: null, desktop: false, webhook: null }, version: { installed: null, previous: null, latest: null },
     // null: splice did not say
     paths: {}, running: { requests: null, cutRequests: null, sessions: null }, restartState: { status: 'idle', handsOver: false, drainMs: null, compactions: 0 }, upgradeRun: null, topology: null,
@@ -385,7 +385,7 @@ window.SETTINGS_LIVE = (() => {
       { id: 'limits', title: 'Usage alerts', items: [
         { id: 'planPoll', kind: 'combo', label: 'Plan usage refresh', keys: ['quotaPoll', 'quotaPollIntervalMs'], stops: [{ v: 'off', label: 'Off' }, ...steps([MIN, 2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN], v => `Every ${dur(v)}`)] },
         { id: 'usageWarnPct', kind: 'steps', key: 'usageWarnPct', label: 'Alert threshold', stops: steps([50, 70, 80, 90, 95], v => `${v}%`) },
-        { id: 'budgetDefaultAction', kind: 'pick', key: 'budgetDefaultAction', label: 'When a budget runs out', options: [{ v: 'warn', label: 'Alert only' }, { v: 'block', label: 'Block requests' }] },
+        { id: 'budgetDefaultAction', kind: 'pick', key: 'budgetDefaultAction', label: 'When a budget runs out', options: [{ v: 'warn', label: 'Alert only' }, { v: 'block', label: 'Block requests' }], problems: S.budgetProblems },
         { id: 'sessionWake', kind: 'pick', key: 'sessionWake', label: 'Sessions stopped by a limit', hint: 'They go on at a new login or their stated reset. Wake adds: another login has room', options: [{ v: 'list', label: 'Only list the rest' }, { v: 'on', label: 'Wake' }, { v: 'off', label: 'Off' }] },
         { id: 'alerts', kind: 'outlets', label: 'Send alerts to', outlets: [
           { id: 'command', label: 'Command', value: S.alerts.command ? 'On' : 'Not set', source: 'splice.toml', readOnly: true },
@@ -524,9 +524,9 @@ window.SETTINGS_LIVE = (() => {
   S.readRunning = async () => setRunning(...await Promise.all(['/api/heads', '/api/daemon/restart'].map(get)));
   S.read = async () => {
     const changes = duringRead = [];
-    const [cfg, hd, al, up, ss, mcp, mem, stores, labels, edges, hist, pr, topo, modes, rst, upr, hrRes] = await Promise.all([
+    const [cfg, hd, al, up, ss, mcp, mem, stores, labels, edges, hist, pr, topo, modes, rst, upr, bud, hrRes] = await Promise.all([
       ...['/api/config', '/api/heads', '/api/alerts', '/api/upgrade', '/api/sessions',
-        '/api/mcp', '/api/mcp/memory', '/api/kept/stores', '/api/kept/labels', '/api/kept/edges', '/api/history', '/api/projects', '/api/topology', '/api/modes', '/api/daemon/restart', '/api/upgrade/run'].map(get),
+        '/api/mcp', '/api/mcp/memory', '/api/kept/stores', '/api/kept/labels', '/api/kept/edges', '/api/history', '/api/projects', '/api/topology', '/api/modes', '/api/daemon/restart', '/api/upgrade/run', '/api/budgets'].map(get),
       API.get('/api/mcp/harnesses'),
     ]);
     const topology = topo?.stale ? null : topo?.topology;
@@ -545,6 +545,8 @@ window.SETTINGS_LIVE = (() => {
     setRunning(hd, rst);
     S.running.sessions = ss && (ss.sessions || []).filter(s => s.availability === 'live').length;
     if (al) S.alerts = { command: S.alerts.command, desktop: !!al.desktop, webhook: al.webhook_url || null };
+    // budgets.json as splice read it: that no budget applies (unreadable is the log's sentence, which doctor prints), or each row that is not in force
+    if (bud) S.budgetProblems = [bud.unreadable && "splice can't read budgets.json, so no budget applies until the file is fixed. Run splice doctor to see why.", ...(bud.wrong_rows || []).map(w => `budgets.json, ${w.reason}`)].filter(Boolean);
     S.topology = topo && topo.topology ? topo.topology : S.topology;
     const daemon = (S.topology && S.topology.daemon) || {};
     S.alerts.command = daemon.alert_command ? true : null;

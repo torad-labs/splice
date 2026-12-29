@@ -1,12 +1,23 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Terminal } from "@xterm/headless";
 import type { NativeCompletion } from "./types";
+
+/** The screen that the client runs in, and in which its recorded bytes are drawn again. */
+export const clientScreen = { cols: 120, rows: 40, scrollback: 10000, allowProposedApi: true };
 
 export interface WarningScreenRow { text: string; wrapped: boolean }
 export interface TerminalWarningCapture {
   schema: 1; command: "/warnings"; pid: number; sessionId: string;
   frames: Array<{ index: number; count: number; rows: WarningScreenRow[] }>;
   kept: true;
+}
+
+export function visibleRows(terminal: Terminal): WarningScreenRow[] {
+  const buffer = terminal.buffer.active;
+  return Array.from({ length: clientScreen.rows }, (_, index) => {
+    const line = buffer.getLine(buffer.baseY + index); return { text: line?.translateToString(true) ?? "", wrapped: line?.isWrapped ?? false };
+  });
 }
 
 /** The page that the viewer shows, or page 0 of 0 when it says that there is no warning. */

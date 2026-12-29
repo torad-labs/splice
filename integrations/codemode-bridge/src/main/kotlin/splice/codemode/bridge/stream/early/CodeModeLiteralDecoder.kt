@@ -101,11 +101,21 @@ internal class CodeModeLiteralDecoder(private val quote: Char) {
         }
     }
 
-    /** \u{...}: up to six hex digits naming a code point. */
+    /** \u{...}: hex digits naming a code point, up to six after any leading zeros. */
     private fun braced(at: Int, open: Int): Step {
-        val close = (open + 1 until minOf(pending.length, open + MAX_BRACED)).firstOrNull { pending[it] == '}' }
-            ?: return if (pending.length < open + MAX_BRACED) Step.More else Step.Hold
-        val code = hexValue(pending.substring(open + 1, close))?.takeIf { it <= Character.MAX_CODE_POINT }
+        val first = open + 1
+        val significant = (first until pending.length).firstOrNull { pending[it] != '0' } ?: pending.length
+        val limit = significant + MAX_BRACED
+        val close = (significant until minOf(pending.length, limit)).firstOrNull { pending[it] == '}' }
+        if (close == null) {
+            if (pending.length >= limit) return Step.Hold
+            // One zero says as much as many, so an escape that never closes does not grow what waits.
+            if (significant - first > 1) pending.delete(first + 1, significant)
+            return Step.More
+        }
+        // The last zero of an escape that is all zeros is its value; empty braces name nothing.
+        val digits = pending.substring(maxOf(first, minOf(significant, close - 1)), close)
+        val code = hexValue(digits)?.takeIf { it <= Character.MAX_CODE_POINT }
         return code?.let { codeAt(it, width = close - at + 1) } ?: Step.Hold
     }
 
@@ -157,5 +167,5 @@ private const val BYTE_ESCAPE_DIGITS = 2
 /** A \u escape without braces carries exactly four hex digits (ECMA-262 Hex4Digits). */
 private const val UNICODE_DIGITS = 4
 
-/** A braced code point escape is at most \u{10FFFF}: the brace, six digits and the closing brace. */
-private const val MAX_BRACED = 9
+/** Past its leading zeros a braced code point escape is at most 10FFFF}: six digits and the closing brace. */
+private const val MAX_BRACED = 7

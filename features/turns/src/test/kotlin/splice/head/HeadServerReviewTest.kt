@@ -133,7 +133,7 @@ class HeadServerReviewTest {
                 val before = mock.upstreamBodies.count { it.first == "holdstart" }
                 val scenario = if (compact) "holdstart tasked with summarizing conversations" else "holdstart"
                 val turn = async(Dispatchers.IO) { readTurn(head.port, scenario, opened, 0L, progressSeen) }
-                assertTrue(becomesTrue(5_000) { mock.upstreamBodies.count { it.first == "holdstart" } > before })
+                assertTrue(pollUntil(5_000) { mock.upstreamBodies.count { it.first == "holdstart" } > before })
                 assertTrue(!opened.isCompleted, "the structural opener is still staged")
                 elapsed.set(29_000L)
                 tickGate.complete(Unit)
@@ -216,10 +216,10 @@ class HeadServerReviewTest {
         try {
             // req1 holds the one inflight slot until we release the mock latch.
             val req1 = async(Dispatchers.IO) { turn(port, "hold").bodyAsText() }
-            assertTrue(becomesTrue(5_000) { gate.snapshot().inflight == 1 }, "req1 should hold the slot")
+            assertTrue(pollUntil(5_000) { gate.snapshot().inflight == 1 }, "req1 should hold the slot")
             // req2 passes the accepting front-door (still accepting), then queues on the full gate.
             val req2 = async(Dispatchers.IO) { rawMessagesAnswer(port, scenarioBody("basic")) }
-            assertTrue(becomesTrue(5_000) { gate.snapshot().queued == 1 }, "req2 should fill the queue")
+            assertTrue(pollUntil(5_000) { gate.snapshot().queued == 1 }, "req2 should fill the queue")
 
             // Restart flips accepting=false and drains; once the drain is WAITING, release req1 so req2 is
             // promoted DURING the drain — it must be bounced, not run.

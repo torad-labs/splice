@@ -67,6 +67,7 @@ import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.DesktopPeerReceipt
+import splice.sessions.peercontrol.ReceiptOutcome
 import splice.sessions.peerhost.PeerMailbox
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -339,7 +340,10 @@ internal class DesktopSteerHttpTest(@TempDir temp: Path) {
 
                 val receipts = CopyOnWriteArrayList<Pair<String, DeliveryStatus>>()
                 val onReceipt: (String) -> DesktopPeerReceipt = { id ->
-                    DesktopPeerReceipt { status, _ -> receipts += id to status }
+                    DesktopPeerReceipt { status, _ ->
+                        receipts += id to status
+                        ReceiptOutcome.SENT
+                    }
                 }
                 val delivery = DesktopPeerDirectDelivery(
                     steer = { rig.steer },

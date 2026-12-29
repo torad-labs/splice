@@ -335,9 +335,10 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "writeAtomic0600(" to 2,
     ),
     "app/src/main/kotlin/splice/app/head/SessionFallbackStore.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpConfigWriter.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpConfigWriter.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpManagedState.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/mcp/src/main/kotlin/splice/mcp/harness/CodexMcpTomlWriter.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/CodexMcpTomlWriter.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/McpConfigBackup.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/mcp/src/main/kotlin/splice/mcp/harness/NativeCodexMcpFiles.kt" to mapOf("writeAtomic0600(" to 2),
     // Codex peer hooks installed or migrated by `splice setup` / `splice setup --update`, in the ~/.codex/hooks.json disk page row.
     "features/sessions/src/main/kotlin/splice/sessions/peercontrol/CodexPeerHooks.kt" to
@@ -401,10 +402,9 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The console launch page, 0600, documented in the console-open.html disk page row.
     "features/setup/src/main/kotlin/splice/setup/status/ConsoleCommand.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/config/ConfigService.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/storage/src/main/kotlin/splice/storage/retired/CommandRetirements.kt" to mapOf(
-        "writeAtomic0600(" to 1,
-    ),
-    "integrations/storage/src/main/kotlin/splice/storage/retired/RetiredHeads.kt" to mapOf("writeAtomic0600(" to 1),
+    // Both retirement records: command-retirements.json and retired-heads.json.
+    "integrations/storage/src/main/kotlin/splice/storage/retired/RetirementRecords.kt" to
+        mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/speed/SessionSpeeds.kt" to mapOf("writeAtomic0600(" to 1),
     // Opt-in user MCP server registry and its content-addressed backups, in the mcp-registry.json disk page row.
     "integrations/storage/src/main/kotlin/splice/storage/mcp/McpUserRegistry.kt" to mapOf("writeAtomic0600(" to 2),
@@ -474,10 +474,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Dec 24, 2026: the stops of a plan limit splice acted on, in the session-wakes.jsonl disk page row.
     "app/src/main/kotlin/splice/app/control/wake/WakeLedger.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/config/TurnKey.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt" to mapOf(
-        "Files.move(" to 1,
-        "Files.writeString(" to 1,
-    ),
+    "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt" to mapOf("writeAtomic0600(" to 1),
     // Empty seatd mirror exclusion in each private, short-lived agy workspace.
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyScratch.kt" to
         mapOf("Files.createFile(" to 1),
@@ -657,14 +654,20 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/PeerRegistryRecord.kt" to mapOf(
         "writeAtomic0600(" to 2,
     ),
-    // A peer's journal, outbox log and two cursors: every write package C makes is in this one file.
+    // A peer's journal, outbox log, cursors and acknowledged.json: every write package C makes is in this one file.
     "features/sessions/src/main/kotlin/splice/sessions/peer/journal/PeerJournalFiles.kt" to mapOf(
         "JsonlSink.appendLine(" to 1,
         "Files.move(" to 1,
         "createNew0600(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt" to mapOf("writeAtomic0600(" to 4),
+    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt" to mapOf("writeAtomic0600(" to 2),
+    // One webhook's secret and bearer, and their copies at the documented names, in the disk page's webhook row.
+    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerWebhookFiles.kt" to mapOf(
+        "writeAtomic0600(" to 1,
+    ),
+    // A purged peer's state folder, moved aside whole before it is deleted, in the disk page's state/peers rows.
+    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerMailbox.kt" to mapOf("Files.move(" to 1),
     // A peer's own send limit (Oct 27, 2026), in the disk page's limit.json row.
     "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerLimits.kt" to mapOf("writeAtomic0600(" to 1),
     // Server mode's keys and people (Nov 15, 2026), in the disk page's server/keys.json row.
@@ -685,7 +688,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/server/src/main/kotlin/splice/server/audit/ServerAudit.kt" to mapOf("JsonlSink.appendLine(" to 1),
     // Server mode's atomic folder writes for hourly usage export and durable state snapshots.
     "features/server/src/main/kotlin/splice/server/storage/AtomicFolderWrite.kt" to mapOf("writeAtomic0600(" to 1),
-    "features/server/src/main/kotlin/splice/server/backup/ServerBackupStore.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/server/src/main/kotlin/splice/server/backup/ServerBackupStore.kt" to mapOf("writeAtomic0600(" to 2),
     "features/turns/src/main/kotlin/splice/head/compact/Compact.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "features/turns/src/main/kotlin/splice/head/compact/CompactionRecordings.kt" to mapOf("writeAtomic0600(" to 1),
     // A thread's capability record (Nov 17, 2026), in the disk page's `heads/<head>/capabilities/` row.
@@ -850,16 +853,14 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
             "JsonlWhole.mend(" to 1,
         ),
     "integrations/oauth/src/main/kotlin/splice/oauth/LoginIo.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthSlotEdits.kt" to mapOf("Files.move(" to 1),
+    // A rename moves an added login's usage and name files beside its credential, or puts them back.
+    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthSlotEdits.kt" to mapOf("Files.move(" to 3),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthAccountWrites.kt" to mapOf(
         "Files.move(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    // OAuth slot aliases: one owner-only save and one move on explicit selector changes, in the .name disk row.
-    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthPrimaryAccount.kt" to mapOf(
-        "Files.move(" to 1,
-        "writeAtomic0600(" to 1,
-    ),
+    // OAuth slot aliases: one owner-only save, in the .name disk row.
+    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthPrimaryAccount.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthLoginReservation.kt" to mapOf("FileChannel.open(" to 1),
     // One file per finished script the client ran: the output the model was given, so later requests repeat it exactly.
     "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/clientscripts/ClientScriptOutputs.kt" to

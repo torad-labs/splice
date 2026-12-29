@@ -14,8 +14,10 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -40,12 +42,18 @@ import splice.core.topology.Topology
 import splice.oauth.OAuthAccountFiles
 import splice.upstream.credentials.CredentialLock
 import java.nio.channels.FileChannel
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 
 // Longer than a refresh waits for the lock before it runs without it, with room for its last poll.
 private const val PAST_REFRESH_WAIT_MS = CredentialLock.CREDENTIAL_LOCK_WAIT_MS + 3_000L
+
+// Long enough for two requests to look at the label and reach the lock.
+private const val BOTH_ASKED_MS = 1_000L
+
+private const val SPLIT_ATTEMPTS = 200
 
 class OAuthAccountEditRoutesTest {
     @TempDir
@@ -116,6 +124,67 @@ class OAuthAccountEditRoutesTest {
         assertFalse(Files.exists(work), "the renewal must not bring the old label back")
         val renamed = Files.readString(pool.resolve("job.json"))
         assertTrue("work-rotated" in renamed, "the renamed login holds the renewed token: $renamed")
+    }
+
+    @Test
+    fun `two logins renamed to one free label at the same moment both survive`() = testApplication {
+        val first = signIn("first")
+        val second = signIn("second")
+        routes()
+        RenewalElsewhere(first, second).use { renewal ->
+            withContext(Dispatchers.IO) {
+                val edits = listOf(async { relabel("first", "job") }, async { relabel("second", "job") })
+                assertNull(withTimeoutOrNull(BOTH_ASKED_MS) { edits.awaitAll() }, "both renames wait for the renewal")
+                renewal.finish()
+                val answers = edits.awaitAll().map { it.status }.toSet()
+                assertEquals(setOf(HttpStatusCode.OK, HttpStatusCode.BadRequest), answers)
+            }
+        }
+
+        val tokens = Files.list(pool).use { files ->
+            files.filter { it.toString().endsWith(".json") }.map { Files.readString(it) }.toList()
+        }
+        assertEquals(2, tokens.size, "one login took the label and the other kept its own")
+        assertTrue(tokens.any { "first-rotated" in it }, "the first login is still there")
+        assertTrue(tokens.any { "second-rotated" in it }, "the second login is still there")
+    }
+
+    /** The window is the few file operations between the new credential landing and the name moving, so the rename runs
+     *  until the other writer has hit it many times over. */
+    @Test
+    fun `a name taken in the middle of a rename never leaves a login split across two labels`() = testApplication {
+        routes()
+        repeat(SPLIT_ATTEMPTS) { attempt ->
+            val credential = signIn("work-$attempt")
+            Files.writeString(pool.resolve("work-$attempt-quota.json"), "{}")
+            Files.writeString(pool.resolve("work-$attempt.name"), "Work Team")
+            withContext(Dispatchers.IO) {
+                val taker = async { nameOnceSignedIn("job-$attempt") }
+                val renamed = relabel("work-$attempt", "job-$attempt").status == HttpStatusCode.OK
+                taker.cancelAndJoin()
+
+                val label = if (renamed) "job-$attempt" else "work-$attempt"
+                val left = if (renamed) "work-$attempt" else "job-$attempt"
+                assertEquals("Work Team", Files.readString(pool.resolve("$label.name")), "renamed: $renamed")
+                assertTrue(Files.exists(pool.resolve("$label.json")), "renamed: $renamed")
+                assertTrue(Files.exists(pool.resolve("$label-quota.json")), "renamed: $renamed")
+                assertFalse(Files.exists(pool.resolve("$left.json")), "renamed: $renamed")
+                assertFalse(Files.exists(pool.resolve("$left-quota.json")), "renamed: $renamed")
+                assertEquals(renamed, !Files.exists(credential))
+            }
+        }
+    }
+
+    /** Names [label] the moment its credential is there, as a rename of its display name would. */
+    private suspend fun nameOnceSignedIn(label: String) {
+        val credential = pool.resolve("$label.json")
+        while (!Files.exists(credential)) yield()
+        try {
+            Files.writeString(pool.resolve("$label.name"), "Somebody Else", StandardOpenOption.CREATE_NEW)
+        } catch (late: FileAlreadyExistsException) {
+            // The rename moved its own name there first.
+            assertEquals("$label.name", Path.of(late.file).fileName.toString())
+        }
     }
 }
 

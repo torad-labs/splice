@@ -1,7 +1,6 @@
 package splice.head.wire.observation
 
 import io.ktor.http.HttpStatusCode
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -118,9 +117,6 @@ internal object DeliveryObservation {
 
     private fun objectOf(text: String): JsonObject? = try {
         Json.parseToJsonElement(text) as? JsonObject
-    } catch (failure: SerializationException) {
-        HandledFailures.record("delivery_observation.parse_json", failure)
-        null
     } catch (failure: IllegalArgumentException) {
         HandledFailures.record("delivery_observation.parse_json", failure)
         null

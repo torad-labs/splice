@@ -41,7 +41,7 @@ private const val TURNED_OFF_HERE = "turned off for this folder in /mcp"
 /** [home] is the user's home folder: the vanilla config home `~/.claude` keeps its `.claude.json` there. */
 public class McpLaunchPlanner(
     private val home: Path,
-    private val managedSettings: Path = ManagedSettings().file,
+    private val managed: ManagedSettings = ManagedSettings(),
     private val registry: McpUserRegistry = McpUserRegistry(StatePaths(homeDir = home)),
     internal val services: McpServiceRegistry = McpServiceRegistry(home),
 ) {
@@ -106,7 +106,7 @@ public class McpLaunchPlanner(
         folder == realPath(home) || grant.trusted(grant.accepted(state), folder)
 
     /** The settings Claude Code reads for the folder, lowest precedence first: the user's, the folder's checked-in and
-     *  local ones once it is trusted, then managed settings. */
+     *  local ones once it is trusted, then the managed settings with their drop-ins. */
     private fun settings(configDir: Path, folder: Path, trusted: Boolean): List<JsonObject> {
         val own = folder.resolve(Keys.VANILLA_DIR)
         val repo = if (trusted) {
@@ -117,7 +117,7 @@ public class McpLaunchPlanner(
         } else {
             emptyList()
         }
-        return (listOf(configDir.resolve(Keys.SETTINGS_FILE_NAME)) + repo + listOf(managedSettings)).map(json::topLevel)
+        return (listOf(configDir.resolve(Keys.SETTINGS_FILE_NAME)) + repo).map(json::topLevel) + managed.effective()
     }
 
     /** Every `.mcp.json` from the filesystem root down to [folder], the nearer file winning a name. */
@@ -135,7 +135,7 @@ public class McpLaunchPlanner(
     private fun enabledPlugins(settings: List<JsonObject>): Map<String, Boolean> =
         settings.fold(emptyMap<String, Boolean>()) { merged, source ->
             val here = (source[PLAN_ENABLED_PLUGINS] as? JsonObject).orEmpty()
-            merged + here.mapNotNull { (id, on) -> (on as? JsonPrimitive)?.booleanOrNull?.let { id to it } }
+            merged + here.mapNotNull { (id, on) -> entries.flag(on)?.let { id to it } }
         }
 
     /** The server among [loaded] that runs what [plugin] runs. */
@@ -150,6 +150,9 @@ internal class PlanEntryText {
         ?: text(entry[PLAN_ENTRY_COMMAND])?.let { command -> listOf(command) + strings(entry[PLAN_ENTRY_ARGS]) }
 
     fun names(holder: JsonObject, key: String): Set<String> = strings(holder[key]).toSet()
+
+    /** A JSON boolean; null for anything else, the quoted word "true" included. */
+    fun flag(element: JsonElement?): Boolean? = (element as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
 
     private fun strings(element: JsonElement?): List<String> =
         (element as? JsonArray)?.mapNotNull { text(it) }.orEmpty()

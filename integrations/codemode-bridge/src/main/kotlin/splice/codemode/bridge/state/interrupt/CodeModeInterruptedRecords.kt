@@ -13,11 +13,12 @@ internal class CodeModeInterruptedRecords(
     private val changes: CodeModeRecordChanges,
 ) {
     fun interrupt(conversation: String, cellIds: Set<String>) {
-        val candidates = access.monitor.withLock { records.toList() }
+        val candidates = access.monitor.withLock { records.filter { addressed(it, conversation, cellIds) } }
         candidates.forEach { record ->
             access.withKey(record.key) {
-                val addressed = record.conversationId == conversation && record.nativeCellId in cellIds
-                if (addressed && record.phase == CodeModePhase.ACTIVE) {
+                // The record may have left, moved or finished while its key was awaited.
+                val current = record in records && addressed(record, conversation, cellIds)
+                if (current && record.phase == CodeModePhase.ACTIVE) {
                     changes.lose(
                         record,
                         "code-mode cell interrupted by explicit user request; source was not rerun",
@@ -27,4 +28,7 @@ internal class CodeModeInterruptedRecords(
             }
         }
     }
+
+    private fun addressed(record: CodeModeRecord, conversation: String, cellIds: Set<String>): Boolean =
+        record.conversationId == conversation && record.nativeCellId in cellIds
 }

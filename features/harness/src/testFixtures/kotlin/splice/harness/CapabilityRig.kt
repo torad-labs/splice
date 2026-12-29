@@ -51,6 +51,7 @@ import splice.harness.capabilities.WorkerKeys
 import splice.harness.capabilities.WorkerMcpServers
 import splice.harness.hook.ModeHookPort
 import splice.harness.hook.NoModeHooks
+import splice.harness.workers.GathererHeads
 import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.compact.SessionProjectLookup
@@ -60,8 +61,9 @@ import splice.upstream.Provider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import java.io.IOException
 import java.net.InetSocketAddress
-import java.net.ServerSocket
+import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -98,13 +100,14 @@ public data class WorkerReply(val lines: List<String>, val status: Int = 200, va
 /** What a worker was posted: the capability it was asked for, the session, and the fields it was sent. */
 public data class Asked(val capability: String, val session: String, val fields: JsonObject = JsonObject(emptyMap()))
 
-/** What a rig head's turn reaches besides its capabilities: the MCP servers its sessions load, the modes' hooks, and
- *  mode-offered agent tools/prompts. */
+/** What a rig head's turn reaches besides its capabilities: the MCP servers its sessions load, the modes' hooks,
+ *  mode-offered agent tools/prompts, and the heads a gatherer can be started on. */
 public data class RigWorkers(
     public val mcpServers: WorkerMcpServers = WorkerMcpServers { _, _ -> emptyMap() },
     public val hooks: ModeHookPort = NoModeHooks,
     public val tools: AgentToolPort = NoAgentTools,
     public val policyResolver: ToolSurfacePolicyResolver? = null,
+    public val gatherers: GathererHeads = GathererHeads { null },
     /** The process the head's daemon is, where a test has a second one. */
     public val daemon: ProcessHandle = ProcessHandle.current(),
 )
@@ -127,6 +130,9 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
 
     /** The Messages stream the provider answers a request body with, where a test scripts one; null answers as always. */
     @Volatile public var messages: (String) -> String? = { null }
+
+    /** What went wrong in a scripted answer, which the client only sees as a closed connection. */
+    private val broken: MutableList<Throwable> = CopyOnWriteArrayList()
 
     private val upstream = server("/") { ex ->
         val body = ex.requestBody.readAllBytes().decodeToString()
@@ -155,8 +161,11 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
 
     public val workerUrl: String get() = "http://127.0.0.1:${worker.address.port}/work"
 
+    /** A port held without listening on it, so no other test can take it. */
+    private val unanswered = Socket().apply { bind(InetSocketAddress("127.0.0.1", 0)) }
+
     /** A URL nothing listens on. */
-    public val nobody: String get() = ServerSocket(0).use { "http://127.0.0.1:${it.localPort}/work" }
+    public val nobody: String get() = "http://127.0.0.1:${unanswered.localPort}/work"
 
     /** A capability on this rig's head with splice.toml's defaults: a main thread's interactive first turn, its
      *  text placed in the first user message, sixty seconds, failing open. */
@@ -184,6 +193,7 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
             capabilities,
             records,
             WorkerKeys { null },
+            gatherers = workers.gatherers,
             mcpServers = workers.mcpServers,
             tools = workers.tools,
             hooks = workers.hooks,
@@ -254,6 +264,8 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
         upstream.stop(0)
         worker.stop(0)
         client.close()
+        unanswered.close()
+        broken.firstOrNull()?.let { throw AssertionError("the rig could not answer a request", it) }
     }
 
     private fun body(turn: Turn): String {
@@ -283,7 +295,10 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
     private fun server(path: String, handle: (HttpExchange) -> Unit): HttpServer =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             executor = Executors.newCachedThreadPool()
-            createContext(path) { ex -> runCatching { handle(ex) }.also { ex.close() } }
+            createContext(path) { ex ->
+                // an IOException is a client that left before its answer
+                ex.use { runCatching { handle(ex) }.onFailure { if (it !is IOException) broken += it } }
+            }
             start()
         }
 

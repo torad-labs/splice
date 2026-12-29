@@ -10,7 +10,8 @@
 // no delta to protect: a read degrades to empty on a file that will not parse (GET must always
 // answer something, and names why beside it; the daemon's log says it once per version, V4-296) and
 // a write always lands the validated set handed to it, which is the recovery path for that same
-// broken file, not a second way to lose data.
+// broken file, not a second way to lose data. A file that parses is held to a write's rules row by row
+// ([BudgetRowReader]): the correct rows are in force, and each other one is reported.
 //
 // NO BUDGET IS THE STATE EVERY HEAD STARTS IN. [Budget.dailyUsd] null is not zero: a head with a
 // zero-dollar budget would block its first turn, so "no row for this head" is what "unbudgeted"
@@ -20,7 +21,6 @@ package splice.usage.budgets
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import splice.core.config.KnobWords
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.LogSafe
@@ -40,7 +40,7 @@ public data class Budget(
     val head: String,
     /** USD per day, or null for "no budget" — see the file header. */
     @SerialName("daily_usd") val dailyUsd: Double? = null,
-    /** "warn" or "block", validated by [BudgetStore.replace]; never a third spelling on disk. */
+    /** "warn" or "block": any other word is refused in a write and reported in the file. */
     val action: String,
 )
 
@@ -50,8 +50,13 @@ private data class BudgetsDocument(val budgets: List<Budget> = emptyList())
 /** A write [BudgetStore] refused, with the reason the route reports as a 400. */
 internal class BudgetRefusal(message: String) : IllegalArgumentException(message)
 
-/** The budgets as read, and why there are none when the file does not parse ([unreadable], else null). */
-public data class BudgetsRead(val budgets: List<Budget>, val unreadable: String?)
+/** The budgets in force, why there are none when the file does not parse ([unreadable], else null), and the rows of a
+ *  file that does parse which are not in force. */
+public data class BudgetsRead(
+    val budgets: List<Budget>,
+    val unreadable: String?,
+    val wrongRows: List<WrongBudgetRow> = emptyList(),
+)
 
 public class BudgetStore(
     private val file: Path,
@@ -67,6 +72,10 @@ public class BudgetStore(
     private var cached: List<Budget> = emptyList()
     private var cachedStamp: Map<String, Any>? = null
 
+    /** The rows of the cached version that are not in force. */
+    private var cachedWrong: List<WrongBudgetRow> = emptyList()
+    private val rows = BudgetRowReader(json)
+
     @Volatile
     private var current = BudgetsRead(emptyList(), null)
 
@@ -74,9 +83,8 @@ public class BudgetStore(
     public fun current(): BudgetsRead = current
 
     /** Refreshes the published policy on the startup or background I/O owner, never on admission. */
-    @Synchronized
     public fun refresh() {
-        current = read()
+        read()
     }
 
     /** The stamp of the version that can't be used whose line was logged, so each is said once. */
@@ -91,7 +99,8 @@ public class BudgetStore(
      *  /api/budgets answers the reason beside the empty list. */
     @Synchronized
     public fun read(): BudgetsRead = load().fold(
-        onSuccess = { BudgetsRead(it, null) },
+        // A file that is gone has no row to report.
+        onSuccess = { BudgetsRead(it, null, if (Files.exists(file)) cachedWrong else emptyList()) },
         onFailure = { failure -> BudgetsRead(emptyList(), unreadable(failure)) },
     ).also { current = it }
 
@@ -115,32 +124,9 @@ public class BudgetStore(
         return budgets
     }
 
-    // Split one row at a time (ThrowsCount: max 2 throws per function) — each check named rather
-    // than folded into one wide function with four.
-    // Each reason is printed by the console under the row it refused (V4-220): UI words, one sentence,
-    // and never the head the row already names.
     private fun validate(budgets: List<Budget>) {
-        budgets.forEach { budget ->
-            requireHead(budget)
-            requireValidAction(budget)
-            requireNonNegativeBudget(budget)
-        }
+        budgets.firstNotNullOfOrNull(rows::problem)?.let { throw BudgetRefusal(it) }
         requireNoDuplicateHeads(budgets)
-    }
-
-    private fun requireHead(budget: Budget) {
-        if (budget.head.isBlank()) throw BudgetRefusal("Every budget needs a head.")
-    }
-
-    private fun requireValidAction(budget: Budget) {
-        if (budget.action in KnobWords.BUDGET_ACTIONS) return
-        val allowed = KnobWords.BUDGET_ACTIONS.joinToString(" or ")
-        throw BudgetRefusal("The action must be $allowed, not '${budget.action}'.")
-    }
-
-    private fun requireNonNegativeBudget(budget: Budget) {
-        val dailyUsd = budget.dailyUsd
-        if (dailyUsd != null && dailyUsd < 0) throw BudgetRefusal("The daily cap can't be negative.")
     }
 
     private fun requireNoDuplicateHeads(budgets: List<Budget>) {
@@ -156,6 +142,7 @@ public class BudgetStore(
         }
         SecureFile.writeAtomic0600(file, json.encodeToString(BudgetsDocument.serializer(), BudgetsDocument(budgets)))
         cached = budgets.toList()
+        cachedWrong = emptyList()
         cachedStamp = stamp()
         current = BudgetsRead(cached, null)
     }
@@ -172,11 +159,16 @@ public class BudgetStore(
         }
         if (now == cachedStamp) return Result.success(cached)
         return Cancellables.runCatchingCancellable {
-            json.decodeFromString(BudgetsDocument.serializer(), Files.readString(file)).budgets
+            rows.read(Files.readString(file))
         }.onSuccess {
-            cached = it
+            cached = it.budgets
+            cachedWrong = it.wrong
             cachedStamp = now
-        }
+            it.wrong.forEach { row ->
+                val why = "$BUDGETS_FILE: ${row.reason}"
+                log("[budget] ${LogSafe.str(why)}\n")
+            }
+        }.map { it.budgets }
     }
 
     private fun stamp(): Map<String, Any>? =

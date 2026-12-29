@@ -105,16 +105,20 @@ public class CapabilityTools(private val facts: Capabilities) {
         return ToolReading(MANAGED_ROW, managed.level(), managed.said(), managed.pointed())
     }
 
-    private fun agy(): ToolReading? {
-        val agy = facts.harness.agy ?: return null
-        val synced = McpHarness.AGY in facts.harness.synced
-        return ToolReading(
-            AGY_ROW,
-            if (synced) ToolLevel.OK else ToolLevel.INFO,
-            "found ($agy); its sign-in is asked when a session opens (`agy acp --login` signs it in)" +
-                if (synced) "; synced with Splice MCP" else "; not synced with Splice MCP",
-            SETUP_UPDATE.takeUnless { synced },
-        )
+    private fun agy(): ToolReading? = facts.harness.agy?.let {
+        val signIn = "its sign-in is asked when a session opens (`agy acp --login` signs it in)"
+        harness(AGY_ROW, McpHarness.AGY, "found ($it); $signIn")
+    }
+
+    private fun codex(): ToolReading? =
+        facts.harness.codex?.let { harness(CODEX_ROW, McpHarness.CODEX, "found ($it)") }
+
+    /** [harness], [found] on this machine, and whether its MCP file has splice's servers. */
+    private fun harness(row: String, harness: McpHarness, found: String): ToolReading {
+        val synced = harness in facts.harness.synced
+        val level = if (synced) ToolLevel.OK else ToolLevel.INFO
+        val state = if (synced) "synced" else "not synced"
+        return ToolReading(row, level, "$found; $state with Splice MCP", SETUP_UPDATE.takeUnless { synced })
     }
 
     /** The shim Claude Desktop runs for an Antigravity model, said where agy is installed. */
@@ -130,17 +134,6 @@ public class CapabilityTools(private val facts: Capabilities) {
                 INSTALL_ALL,
             )
         }
-    }
-
-    private fun codex(): ToolReading? {
-        val codex = facts.harness.codex ?: return null
-        val synced = McpHarness.CODEX in facts.harness.synced
-        return ToolReading(
-            CODEX_ROW,
-            if (synced) ToolLevel.OK else ToolLevel.INFO,
-            "found ($codex)" + if (synced) "; synced with Splice MCP" else "; not synced with Splice MCP",
-            SETUP_UPDATE.takeUnless { synced },
-        )
     }
 
     private fun codexHooks(): ToolReading? {

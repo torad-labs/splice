@@ -26,8 +26,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.util.JsonScalars
-import splice.core.wire.HttpStatus
 import splice.http.JsonBody
 import splice.sessions.note.PeerTarget
 import splice.sessions.peer.store.PeerConfig
@@ -35,17 +33,10 @@ import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peer.store.PeerPrincipal
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerSnapshot
-import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
-import splice.sessions.registry.SessionAvailability
-import splice.sessions.registry.SessionClient
-import splice.sessions.registry.SessionProcess
 import splice.sessions.registry.SessionRecord
-import splice.sessions.registry.SessionRoute
-import splice.sessions.registry.SessionStatus
 import splice.share.client.PeerDestination
-import splice.share.client.TailnetPeerReply
 
 // why: a send under a caller's id holds one of this many locks, picked by its peer and id, so the locks take the
 // same memory however many ids pass; two ids that pick the same lock only wait out each other's send.
@@ -53,7 +44,7 @@ private const val ID_LOCKS = 256
 
 /** One send: its target as the caller named it, its text and its optional parts, and how its id met this peer's
  *  earlier sends. */
-private data class Sending(val to: String, val text: String, val request: PeerSendRequest, val turn: IdTurn)
+internal data class Sending(val to: String, val text: String, val request: PeerSendRequest, val turn: IdTurn)
 
 public class PeerSendRoute(
     private val parts: PeerParts,
@@ -70,6 +61,7 @@ public class PeerSendRoute(
     /** The sessions on the owner's other machines as rows of this machine's lists. */
     public val rows: TailnetPeerRows = TailnetPeerRows(parts, tailnet)
     private val jsonBody = JsonBody()
+    private val machines = MachineSends(parts, tailnet)
     private val idLocks = Array(ID_LOCKS) { Mutex() }
 
     public suspend fun send(call: ApplicationCall, principal: PeerPrincipal) {
@@ -239,54 +231,7 @@ public class PeerSendRoute(
         if (wait is SendAllowance.Wait) {
             return PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
         }
-        val body = buildJsonObject {
-            put("from", config.name)
-            put("to", remote.to)
-            put("text", sending.text)
-            sending.request.id?.let { put("id", it) }
-        }
-        val answer = when (val reply = tailnet.send(remote.machine, body)) {
-            is TailnetPeerReply.Answered -> PeerAnswer(HttpStatusCode.fromValue(reply.status), reply.body)
-            is TailnetPeerReply.Unavailable ->
-                PeerReplies.unavailable(HttpStatusCode.fromValue(reply.status), reply.reason)
-        }
-        recordRemote(config, remote, sending, answer)
-        return answer
-    }
-
-    /** The other machine's answer kept in this peer's sent mail, as a local send's is: its id, the address it went to
-     *  and the session there, and how far it got. */
-    private fun recordRemote(
-        config: PeerConfig,
-        remote: PeerDestination.Machine,
-        sending: Sending,
-        answer: PeerAnswer,
-    ) {
-        val mail = parts.mail ?: return
-        val body = answer.body
-        val reason = JsonScalars.str(body, "reason") ?: JsonScalars.str(body, "error") ?: "HTTP ${answer.status.value}"
-        val msgId = JsonScalars.str(body, "msgId") ?: sending.request.id
-        val outcome = when {
-            answer.status.value in HttpStatus.OK..HttpStatus.MAX_SUCCESS -> SendOutcome.Submitted(
-                msgId.orEmpty(),
-                PeerSubmission.entries.firstOrNull { it.wire == JsonScalars.str(body, "status") }
-                    ?: PeerSubmission.ACCEPTED,
-            )
-            JsonScalars.str(body, "status") == UNAVAILABLE_STATUS -> SendOutcome.Failed(reason)
-            else -> SendOutcome.Refused(answer.status.value, reason)
-        }
-        val sessionId = JsonScalars.str(body["to"] as? JsonObject, "sessionId")
-        val target = SessionRecord(
-            sessionId,
-            remote.address,
-            SessionStatus(),
-            SessionRoute.Unknown,
-            SessionAvailability.LIVE,
-            SessionProcess(null, null, null, null, null),
-            SessionClient(null, null),
-        )
-        val bytes = sending.text.toByteArray(Charsets.UTF_8).size
-        mail.recordSend(config.name, SentRecord(msgId, target, bytes, outcome, sending.request.digest, sending.to))
+        return machines.send(config, remote, sending)
     }
 
     /** Scope, the pin and the id, then rate, then the helper: spec 3.3's order, after the target resolved. */

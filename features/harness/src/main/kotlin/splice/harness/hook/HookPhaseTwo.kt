@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import splice.harness.agent.AgentSession
 
 internal class HookPhaseTwo(private val runs: HookRuns) {
+    /** Runs `before_tool_call` hooks for one tool call; `Rewrite` chains input, `Refuse` stops. */
     suspend fun beforeToolCall(session: AgentSession, tool: String, input: JsonElement): HookRuns.ToolBefore {
         val specs = runs.at(HookMoment.BEFORE_TOOL_CALL, session)
         if (specs.isEmpty()) return HookRuns.ToolBefore.Go(input)
@@ -34,6 +35,7 @@ internal class HookPhaseTwo(private val runs: HookRuns) {
         return HookRuns.ToolBefore.Go(current)
     }
 
+    /** Runs `after_tool_call` hooks for one tool call; `Replace` chains result text, `Refuse` stops. */
     suspend fun afterToolCall(
         session: AgentSession,
         tool: String,
@@ -70,6 +72,7 @@ internal class HookPhaseTwo(private val runs: HookRuns) {
         return HookRuns.ToolAfter.Go(current, replaced)
     }
 
+    /** Runs `response` hooks over the model's assembled content blocks. */
     suspend fun response(session: AgentSession, blocks: List<JsonObject>): HookRuns.ResponseDecision {
         val specs = runs.at(HookMoment.RESPONSE, session)
         if (specs.isEmpty()) return HookRuns.ResponseDecision.Pass
@@ -94,6 +97,7 @@ internal class HookPhaseTwo(private val runs: HookRuns) {
         return if (rewritten) HookRuns.ResponseDecision.Rewritten(body) else HookRuns.ResponseDecision.Pass
     }
 
+    /** Runs `on_stop` hooks when the model finishes with no tool calls. */
     suspend fun onStop(session: AgentSession, blocks: List<JsonObject>, text: String): HookRuns.StopDecision {
         val specs = runs.at(HookMoment.ON_STOP, session)
         val payload = buildJsonObject {

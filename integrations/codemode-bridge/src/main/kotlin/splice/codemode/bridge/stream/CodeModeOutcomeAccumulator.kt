@@ -22,7 +22,7 @@ internal class CodeModeOutcomeAccumulator {
         return when (outcome) {
             is TurnOutcome.Success -> mergeSuccess(prior, outcome)
             is TurnOutcome.Failure -> {
-                val usage = mergeTerminalUsage(prior.usage, terminalUsage(outcome))
+                val usage = prior.usage.followedBy(terminalUsage(outcome))
                 val partial = outcome.partial?.takeUnless { outcome.cause.permanent }
                 outcome.copy(
                     partial = partial?.let { mergePartial(prior, it, usage) },
@@ -30,7 +30,7 @@ internal class CodeModeOutcomeAccumulator {
                 )
             }
             is TurnOutcome.ClientAbandoned -> outcome.copy(
-                salvagedUsage = mergeTerminalUsage(prior.usage, outcome.salvagedUsage),
+                salvagedUsage = prior.usage.followedBy(outcome.salvagedUsage),
             )
         }
     }
@@ -44,24 +44,13 @@ internal class CodeModeOutcomeAccumulator {
 
     private fun accumulatedUsage(latest: Usage): Usage = success?.usage?.followedBy(latest) ?: latest
 
-    private fun mergeSuccess(
-        prior: TurnOutcome.Success?,
-        latest: TurnOutcome.Success,
-        usage: Usage = prior?.let { mergeRoundUsage(it.usage, latest.usage) } ?: latest.usage,
-    ): TurnOutcome.Success {
-        if (prior == null) return latest.copy(usage = usage)
+    private fun mergeSuccess(prior: TurnOutcome.Success?, latest: TurnOutcome.Success): TurnOutcome.Success {
+        if (prior == null) return latest
         return latest.copy(
             hasToolUse = prior.hasToolUse || latest.hasToolUse,
             incomplete = prior.incomplete || latest.incomplete,
-            usage = usage,
-            text = RoundText(
-                thinkingText = listOf(prior.text.thinkingText, latest.text.thinkingText)
-                    .filter(String::isNotEmpty)
-                    .joinToString("\n\n"),
-                bodyText = prior.text.bodyText + latest.text.bodyText,
-                emittedText = prior.text.emittedText || latest.text.emittedText,
-                emittedThinking = prior.text.emittedThinking || latest.text.emittedThinking,
-            ),
+            usage = prior.usage.followedBy(latest.usage),
+            text = mergeText(prior.text, latest.text),
             shape = ResponseShape(
                 messageClosed = prior.shape.messageClosed || latest.shape.messageClosed,
                 outputShape = listOf(prior.shape.outputShape, latest.shape.outputShape)
@@ -77,6 +66,13 @@ internal class CodeModeOutcomeAccumulator {
         )
     }
 
+    private fun mergeText(prior: RoundText, latest: RoundText): RoundText = RoundText(
+        thinkingText = listOf(prior.thinkingText, latest.thinkingText).filter(String::isNotEmpty).joinToString("\n\n"),
+        bodyText = prior.bodyText + latest.bodyText,
+        emittedText = prior.emittedText || latest.emittedText,
+        emittedThinking = prior.emittedThinking || latest.emittedThinking,
+    )
+
     private fun terminalUsage(failure: TurnOutcome.Failure): Usage =
         failure.partial?.usage?.takeIf { it.reported.isNotEmpty() } ?: failure.salvagedUsage
 
@@ -85,14 +81,7 @@ internal class CodeModeOutcomeAccumulator {
         latest: TurnOutcome.PartialRound,
         usage: Usage,
     ): TurnOutcome.PartialRound = TurnOutcome.PartialRound(
-        text = RoundText(
-            thinkingText = listOf(prior.text.thinkingText, latest.text.thinkingText)
-                .filter(String::isNotEmpty)
-                .joinToString("\n\n"),
-            bodyText = prior.text.bodyText + latest.text.bodyText,
-            emittedText = prior.text.emittedText || latest.text.emittedText,
-            emittedThinking = prior.text.emittedThinking || latest.text.emittedThinking,
-        ),
+        text = mergeText(prior.text, latest.text),
         hasToolUse = prior.hasToolUse || latest.hasToolUse,
         reasoningEnvelopes = prior.handoffs.reasoningEnvelopes + latest.reasoningEnvelopes,
         toolTearOpen = latest.toolTearOpen,
@@ -111,8 +100,4 @@ internal class CodeModeOutcomeAccumulator {
         if (prefix.any { JsonScalars.str(it, "type") != "reasoning" }) return null
         return latest.deliveredNativePrefix?.let { prefix + it }
     }
-
-    private fun mergeRoundUsage(prior: Usage, latest: Usage): Usage = prior.followedBy(latest)
-
-    private fun mergeTerminalUsage(prior: Usage, latest: Usage): Usage = mergeRoundUsage(prior, latest)
 }

@@ -28,9 +28,6 @@
 // evicted it whole in turn. Now a conversation freezes at its own share (ReasoningConversationBound), and
 // head-wide pressure is left for many conversations together.
 //
-// Policy + RC-4 walk live in ReasoningCachePolicy.kt so this file is the store only
-// (concentration, 2026-08-19).
-//
 // REWORKED 2026-09-26 (V4-334): a keyed conversation lasts until its compaction, as codex-rs keeps every
 // reasoning item until compaction (context_manager/history.rs:944-960), and it outlives the process. The
 // idle TTL no longer applies to it: a 31-minute pause dropped a live conversation whole, and each restart

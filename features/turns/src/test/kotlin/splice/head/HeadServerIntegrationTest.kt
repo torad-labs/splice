@@ -83,7 +83,7 @@ class HeadServerIntegrationTest {
                 name = ProviderName(key = "codex", label = "claudex"),
                 catalog = catalog,
                 pinnedModel = "gpt-5.6-sol",
-                auth = FixedBearerAuth(),
+                auth = SignedInAuth(),
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
                 watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
                 loginCommand = "claudex login",
@@ -163,7 +163,7 @@ class HeadServerIntegrationTest {
         // The head reads the option off its first accepted connection and says so once per start, so the
         // one head this class starts has one line, whichever connection came first.
         client.get("http://127.0.0.1:$port/health")
-        assertTrue(becomesTrue(NODELAY_LINE_MS) { nodelayValues().isNotEmpty() }, "no tcp_nodelay line was logged")
+        assertTrue(pollUntil(NODELAY_LINE_MS) { nodelayValues().isNotEmpty() }, "no tcp_nodelay line was logged")
         assertEquals(listOf("true"), nodelayValues())
     }
 

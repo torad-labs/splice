@@ -5,12 +5,15 @@
 //
 //   1. checks    that origin/main says <version> in the launcher, core's Versions and package.json, and that
 //                its CHANGELOG.md has the version's own section;
-//   2. builds    the reproducible jar and the staged bundle in a throwaway tree under /tmp at that main sha,
+//   2. builds    the reproducible jar and the staged bundle in a throwaway tree of its own under /tmp at that main sha,
 //                through `gate slot` like every gradle run here, with release.yml's steps: stageRelease with the
 //                tag threaded in, `release accept`, and the hub pair checked against mcp-hub.sha256;
 //   3. publishes the accepted dist/ on splice.torad.ai/download (`release publish`, the keyring's bucket token),
 //                where the beta channel's updater and install.sh download it, and pushes the git tag v<version>
 //                at that main sha (no GitHub Release).
+//
+// The tag goes out last, so a run can end with the beta live and no tag on origin. The next run for that version builds
+// nothing: it tags the commit the published PROVENANCE.md names.
 //
 // The MCP hub pair is never linked in the tree: Kotlin/Native writes each source file's absolute path into the
 // binary, so a tree build cannot hash to the qualified pair. The kept folder under
@@ -20,17 +23,18 @@
 // PROVENANCE.md gains its local-build section in the tree before the jar is built, because the jar embeds it and
 // `release accept` requires the staged copy to equal the embedded one byte for byte. The repository's
 // docs/PROVENANCE.md is not changed.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { HUB_PINS as PINS, Refusal, runner, sha256 } from "../lib/builds.ts";
 import { releaseNotes } from "../lib/changelog.ts";
 import { ALL_PLATFORMS } from "../lib/dist.ts";
 import { SITE } from "../lib/downloads.ts";
+import { HUB_LINK_EXCLUDES } from "../lib/workflow.ts";
 import { publishDist } from "./publish.ts";
 
 export const usage =
   "beta <X.Y.Z-beta.N>                  cut a local, unattested beta from origin/main: build in /tmp, accept, publish on splice.torad.ai, and tag";
 
-const PINS = "tools/release/mcp-hub.sha256";
 const HUB_KEPT = "../artifacts/mcp-hub";
 const HUB_STAGE = "integrations/mcp-hub/build/bin/linuxX64";
 const HUB = ["holder", "front"] as const;
@@ -43,20 +47,7 @@ const MARKERS: readonly (readonly [string, (v: string) => string])[] = [
   ["package.json", (v) => `  "version": "${v}",`],
 ];
 
-class Refusal extends Error {}
-
-function run(argv: string[], cwd: string, env: Record<string, string | undefined> = Bun.env, quiet = true): string {
-  const child = Bun.spawnSync(argv, { cwd, env, stdin: "ignore", stdout: quiet ? "pipe" : "inherit", stderr: quiet ? "pipe" : "inherit" });
-  if (child.exitCode !== 0) {
-    const said = quiet ? `\n${child.stderr?.toString() ?? ""}${child.stdout?.toString() ?? ""}`.trimEnd() : "";
-    throw new Refusal(`release beta: ${argv.join(" ")} exited ${child.exitCode ?? child.signalCode}${said}`);
-  }
-  return quiet ? (child.stdout?.toString() ?? "").trim() : "";
-}
-
-function sha256(path: string): string {
-  return new Bun.CryptoHasher("sha256").update(readFileSync(path)).digest("hex");
-}
+const run = runner("beta");
 
 /** Parse the native build's checksum format once for selection and final staged-byte verification. */
 function parseHubPins(text: string): Map<string, string> {
@@ -101,6 +92,41 @@ function checkNotes(changelog: string, version: string): void {
   if (section instanceof Error) throw new Refusal(`release beta: on main, ${section.message}`);
 }
 
+/** Whether origin has [tag]. `git ls-remote --exit-code` says 2 when it does not; any other failure is no answer. */
+function isTagged(tag: string, repoRoot: string): boolean {
+  const asked = Bun.spawnSync(["git", "ls-remote", "--exit-code", "--tags", "origin", `refs/tags/${tag}`], { cwd: repoRoot, stdout: "ignore", stderr: "pipe" });
+  if (asked.exitCode === 0) return true;
+  if (asked.exitCode === 2) return false;
+  throw new Refusal(`release beta: origin did not say whether it has the tag ${tag}\n${asked.stderr.toString().trimEnd()}`);
+}
+
+/** Whether this checkout has [tag] already, at [commit]. A tag of its own at another commit would fail after publishing. */
+function hasLocalTag(tag: string, commit: string, repoRoot: string): boolean {
+  const at = run(["git", "for-each-ref", "--format=%(objectname)", `refs/tags/${tag}`], repoRoot);
+  if (at !== "" && at !== commit) {
+    throw new Refusal(`release beta: this checkout's own tag ${tag} is at ${at}, not at ${commit}; \`git tag -d ${tag}\` removes it, then run this again`);
+  }
+  return at !== "";
+}
+
+function pushTag(tag: string, commit: string, repoRoot: string): void {
+  if (!hasLocalTag(tag, commit, repoRoot)) run(["git", "tag", tag, commit], repoRoot);
+  run(["git", "push", "origin", `refs/tags/${tag}`], repoRoot);
+}
+
+/** The commit the published [tag] was built from, as provenanceSection wrote it into the release. */
+async function publishedCommit(tag: string, repoRoot: string): Promise<string> {
+  const reply = await fetch(`${SITE}/${tag}/PROVENANCE.md`);
+  const built = reply.ok ? /^Built locally from ([0-9a-f]{9,40}) on main /m.exec(await reply.text())?.[1] : undefined;
+  if (!built) {
+    throw new Refusal(
+      `release beta: ${tag} is live on ${SITE} without a tag on origin, and its PROVENANCE.md does not name the commit; ` +
+        `\`git push origin <commit>:refs/tags/${tag}\` tags it`,
+    );
+  }
+  return run(["git", "rev-parse", "--verify", `${built}^{commit}`], repoRoot);
+}
+
 export async function beta(argv: string[], repoRoot: string): Promise<number> {
   const [version, ...rest] = argv;
   if (!version || rest.length || !BETA.test(version)) {
@@ -108,20 +134,23 @@ export async function beta(argv: string[], repoRoot: string): Promise<number> {
     return 2;
   }
   const tag = `v${version}`;
-  const tree = `/tmp/splice-beta-${version}`;
+  let tree: string | undefined;
   try {
     const listedRes = await fetch(`${SITE}/releases.json`);
-    if (listedRes.ok) {
-      const list = (await listedRes.json()) as { tag_name?: string }[];
-      if (Array.isArray(list) && list.some((entry) => entry.tag_name === tag)) {
-        throw new Refusal(`release beta: ${tag} is already published on ${SITE}`);
-      }
-    }
-    if (Bun.spawnSync(["git", "ls-remote", "--exit-code", "--tags", "origin", `refs/tags/${tag}`], { cwd: repoRoot, stdout: "ignore", stderr: "ignore" }).exitCode === 0) {
-      throw new Refusal(`release beta: tag ${tag} already exists on origin`);
+    const list = listedRes.ok ? ((await listedRes.json()) as { tag_name?: string }[]) : [];
+    const isLive = Array.isArray(list) && list.some((entry) => entry.tag_name === tag);
+    if (isTagged(tag, repoRoot)) {
+      throw new Refusal(isLive ? `release beta: ${tag} is already published on ${SITE}` : `release beta: tag ${tag} already exists on origin`);
     }
     run(["git", "fetch", "origin", "main"], repoRoot);
     const sha = run(["git", "rev-parse", "FETCH_HEAD"], repoRoot);
+    if (isLive) {
+      const commit = await publishedCommit(tag, repoRoot);
+      pushTag(tag, commit, repoRoot);
+      console.log(`release beta: ${tag} was live on ${SITE}/${tag}/ without its tag; origin now has it at ${commit}, the commit it was built from`);
+      return 0;
+    }
+    hasLocalTag(tag, sha, repoRoot);
     const short = sha.slice(0, 9);
     for (const [path, spell] of MARKERS) {
       if (!run(["git", "show", `${sha}:${path}`], repoRoot).split("\n").includes(spell(version))) {
@@ -132,7 +161,7 @@ export async function beta(argv: string[], repoRoot: string): Promise<number> {
 
     const pinned = parseHubPins(run(["git", "show", `${sha}:${PINS}`], repoRoot));
     const hub = qualifiedHub(repoRoot, pinned);
-    if (existsSync(tree)) run(["git", "worktree", "remove", "--force", tree], repoRoot);
+    tree = mkdtempSync(`/tmp/splice-beta-${version}-`);
     run(["git", "worktree", "add", "--detach", tree, sha], repoRoot);
     writeFileSync(join(tree, "docs/PROVENANCE.md"), readFileSync(join(tree, "docs/PROVENANCE.md"), "utf8") + provenanceSection(short, version));
     for (const b of HUB) {
@@ -145,9 +174,8 @@ export async function beta(argv: string[], repoRoot: string): Promise<number> {
     run(["bun", "tools/release", "seatd", "fetch", archives], tree);
     const env = { ...Bun.env, SPLICE_RELEASE_TAG: tag, SPLICE_EXPECTED_VERSION: version, SPLICE_SEATD_ASSETS: archives };
     run(["bun", "tools/gate", "slot", `beta-${version}`, "--", ":app:shadowJar", ":app:stageRelease", ALL_PLATFORMS,
-      "-x", ":integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64",
-      "-x", ":integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64"], tree, env, false);
-    run(["bun", "tools/release", "accept", "--with-seatd"], tree, env, false);
+      ...HUB_LINK_EXCLUDES], tree, { env, quiet: false });
+    run(["bun", "tools/release", "accept", "--with-seatd"], tree, { env, quiet: false });
     for (const b of HUB) {
       const got = sha256(join(tree, "dist", `splice-mcp-${b}`));
       if (pinned.get(`splice-mcp-${b}`) !== got) throw new Refusal(`release beta: dist/splice-mcp-${b} is ${got}, not its pin in ${PINS}`);
@@ -156,17 +184,15 @@ export async function beta(argv: string[], repoRoot: string): Promise<number> {
     const published = await publishDist(join(tree, "dist"), version);
     if (published) throw new Refusal(`release beta: ${published.message}`);
     console.log(`release beta: ${tag} is live on ${SITE}/${tag}/`);
-    run(["git", "tag", tag, sha], repoRoot);
-    run(["git", "push", "origin", `refs/tags/${tag}`], repoRoot);
+    pushTag(tag, sha, repoRoot);
     console.log(`release beta: jar ${sha256(join(tree, "dist/splice.jar"))}`);
     console.log(`release beta: install with: curl -fsSL ${SITE}/${tag}/install.sh | SPLICE_VERSION=${tag} bash`);
     run(["git", "worktree", "remove", "--force", tree], repoRoot);
-    rmSync(tree, { recursive: true, force: true });
     return 0;
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     console.error(error.message);
-    if (existsSync(tree)) console.error(`release beta: the build tree is kept at ${tree} for a look`);
+    if (tree) console.error(`release beta: the build tree is kept at ${tree} for a look; \`git worktree remove --force ${tree}\` removes it`);
     return 1;
   }
 }

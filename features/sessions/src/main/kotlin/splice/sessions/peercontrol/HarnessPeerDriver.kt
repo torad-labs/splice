@@ -103,10 +103,10 @@ public class HarnessPeerDrivers(
         val liveSeat = parts.seatd?.resolveSeat(query)?.takeIf { it.alive }
             ?: return HarnessPeerResolution(direct)
         val record = PeerSeatTargets.registryRecordFor(parts.registry.read(), liveSeat)
-        val target = when {
-            record == null || record.process.messagingSocketPath == null ->
-                PeerTarget.NoSocket("seat '${liveSeat.seat}' has no Splice peer socket")
-            else -> PeerTarget.One(record.copy(name = record.name ?: liveSeat.seat))
+        val target = if (record == null || record.process.messagingSocketPath == null) {
+            PeerTarget.NoSocket("seat '${liveSeat.seat}' has no Splice peer socket")
+        } else {
+            named(record, targets.resolveRecord(record, liveSeat.seat), record.name ?: liveSeat.seat)
         }
         return HarnessPeerResolution(target, seat = liveSeat)
     }
@@ -130,9 +130,12 @@ public class HarnessPeerDrivers(
 
     private fun inboxTarget(snap: PeerSnapshot, name: String): PeerTarget {
         val inbox = ownerRecord(name, snap) ?: return PeerTarget.NoSocket("the peer's harness has no live inbox")
-        val checked = targets.resolveRecord(inbox, name)
-        return if (checked is PeerTarget.One) PeerTarget.One(inbox.copy(name = name)) else checked
+        return named(inbox, targets.resolveRecord(inbox, name), name)
     }
+
+    /** [record] under [name] when [checked] found it alone on its socket, else why it was not. */
+    private fun named(record: SessionRecord, checked: PeerTarget, name: String): PeerTarget =
+        if (checked is PeerTarget.One) PeerTarget.One(record.copy(name = name)) else checked
 
     public fun ownerRecord(name: String, snap: PeerSnapshot = parts.store.snapshot): SessionRecord? {
         val owner = snap.nativeOwners[name]?.takeIf(processes::live) ?: return null

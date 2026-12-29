@@ -4,7 +4,10 @@
 package splice.oauth
 
 import splice.core.topology.AuthKind
+import splice.core.util.HandledFailures
 import splice.upstream.credentials.CredentialLock
+import splice.upstream.credentials.CredentialRefresh
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -13,6 +16,13 @@ import java.nio.file.Path
 // edit cannot: a peer's refresh that lands later writes the removed or renamed login back. So an edit waits until the
 // peer is done; a refresh ends on its own network timeouts, and the lock of a process that died is already free.
 private const val UNTIL_FREE_MS = Long.MAX_VALUE
+
+/** The files of one added login. */
+private class Slot(dir: Path, label: String) {
+    val credential: Path = dir.resolve("$label$JSON_SUFFIX")
+    val quota: Path = dir.resolve("$label-quota$JSON_SUFFIX")
+    val name: Path = OAuthNames().file(dir, label)
+}
 
 internal class OAuthSlotEdits(
     private val validation: OAuthAccountValidation,
@@ -52,30 +62,73 @@ internal class OAuthSlotEdits(
         validation.requireLabel(label)
         validation.requireLabel(newLabel)
         val credential = dir.resolve("$label$JSON_SUFFIX")
+        // Asked before the lock too: an unknown label never creates a lock file.
+        requireLogin(credential, label)
+        // Both labels are held: every refresh of this login holds its lock across its read, POST and write, so one in
+        // flight writes its rotated tokens first and they move with the account; and another edit or sign-in onto the
+        // new label lands before the look below or waits for this move.
+        return holding(setOf(credential, dir.resolve("$newLabel$JSON_SUFFIX"))) {
+            requireLogin(credential, label)
+            requireFree(dir, label, newLabel)
+            // Unreadable and unparseable both refuse below by the same name.
+            val parsed = validation.jsonObjectOrNull(credential) ?: refuse("credential for '$label' is not valid JSON")
+            val written = writes.writeLabeledRenewal(kind, dir, newLabel, parsed)
+            if (label != newLabel) {
+                try {
+                    moveRest(Slot(dir, label), Slot(dir, newLabel), written.setAsideQuota)
+                } catch (failure: FileAlreadyExistsException) {
+                    // Somebody named the new label while its credential was landing, so the label is taken after all.
+                    HandledFailures.record("oauth.slot_edits.label_taken", failure)
+                    refuse("an OAuth account is already labeled '$newLabel'")
+                }
+            }
+            written.file
+        }
+    }
+
+    /** The rest of a rename whose new credential is written: the quota and name follow it, and the old credential goes
+     *  last. A step that fails puts everything back, [setAside] included, so the login is whole under one label. */
+    private fun moveRest(old: Slot, new: Slot, setAside: Path?) {
+        val moved = mutableListOf<Pair<Path, Path>>()
+        var whole = false
+        try {
+            for ((from, to) in listOf(old.quota to new.quota, old.name to new.name)) {
+                if (Files.isRegularFile(from, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.move(from, to)
+                    moved += from to to
+                }
+            }
+            Files.delete(old.credential)
+            whole = true
+        } finally {
+            if (!whole) {
+                moved.forEach { (from, to) -> Files.move(to, from) }
+                setAside?.let { Files.move(it, new.quota) }
+                Files.delete(new.credential)
+            }
+        }
+    }
+
+    private fun requireLogin(credential: Path, label: String) {
         if (!Files.isRegularFile(credential, LinkOption.NOFOLLOW_LINKS)) {
             refuse("no OAuth account labeled '$label'")
         }
+    }
+
+    private fun requireFree(dir: Path, label: String, newLabel: String) {
         // An orphaned alias must neither be inherited nor stop a move after the credential has already moved.
         val targets = listOf(dir.resolve("$newLabel$JSON_SUFFIX"), OAuthNames().file(dir, newLabel))
         if (label != newLabel && targets.any { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }) {
             refuse("an OAuth account is already labeled '$newLabel'")
         }
-        // Under the lock every refresh of this file holds across its read, POST and write: a refresh in flight
-        // writes its rotated tokens first and they move with the account, instead of re-creating the old file.
-        val destination = CredentialLock.withLock(credential, UNTIL_FREE_MS) {
-            // Unreadable and unparseable both refuse below by the same name.
-            val parsed = validation.jsonObjectOrNull(credential) ?: refuse("credential for '$label' is not valid JSON")
-            val written = writes.writeLabeled(kind, dir, newLabel, parsed)
-            if (written != credential) Files.delete(credential)
-            written
-        }
-        val quota = dir.resolve("$label-quota$JSON_SUFFIX")
-        if (label != newLabel && Files.isRegularFile(quota, LinkOption.NOFOLLOW_LINKS)) {
-            Files.move(quota, dir.resolve("$newLabel-quota$JSON_SUFFIX"))
-        }
-        OAuthNames().move(dir, label, newLabel)
-        return destination
     }
+
+    /** Runs [edit] holding the lock of every credential in [credentials], taken in one order by every edit so that two
+     *  edits naming the same labels never wait for each other. */
+    private suspend fun <T> holding(credentials: Set<Path>, edit: CredentialRefresh<T>): T =
+        credentials.sorted().fold(edit) { inner, credential ->
+            CredentialRefresh { CredentialLock.withLock(credential, UNTIL_FREE_MS, block = inner) }
+        }.invoke()
 
     private fun refuse(reason: String): Nothing = throw OAuthAccountRefused(reason)
 }

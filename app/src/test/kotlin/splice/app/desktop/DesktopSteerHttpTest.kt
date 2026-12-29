@@ -178,6 +178,30 @@ internal class DesktopSteerHttpTest {
         }
 
     @Test
+    fun `a pinned key that cannot be read does not keep the other pinned key from being used`() =
+        UserHome.within(tempDir.resolve("home-keys")) {
+            testApplication {
+                val keys = generateEd25519()
+                val stateDir = tempDir.resolve("state-keys")
+                val xdg = tempDir.resolve("xdg-keys")
+                val rig = steerRig(stateDir, keys, xdgConfigHome = xdg)
+                routing { rig.routes.register(this) }
+                val pinned = stateDir.resolve("torad-code.pub")
+                val other = Files.createDirectories(xdg.resolve("claude-splice/Claude-3p/splice-wake"))
+                Files.copy(pinned, other.resolve("torad-code.pub"))
+                Files.setPosixFilePermissions(pinned, emptySet())
+
+                val sent = client.post("/api/desktop/steer") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                    contentType(ContentType.Application.Json)
+                    val text = "Signed with the readable key"
+                    setBody(steerPayload("cli-keys", "steer-keys", text, sign(keys, "cli-keys", "steer-keys", text)))
+                }
+                assertEquals(HttpStatusCode.OK, sent.status, sent.bodyAsText())
+            }
+        }
+
+    @Test
     fun `idle cancels waiter immediately and not_active leaves nothing pending for later polls`() =
         UserHome.within(tempDir.resolve("home-idle")) {
             testApplication {

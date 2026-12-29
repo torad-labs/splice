@@ -22,11 +22,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.failure.FailureCause
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
 import splice.core.util.JsonScalars
 import splice.dialect.responses.ReasoningSettings
@@ -34,7 +32,6 @@ import splice.head.transport.WsRoundDrive
 import splice.head.transport.WsRoundInputs
 import splice.head.transport.WsRoundResult
 import splice.head.turn.ZeroEventClassifier
-import splice.head.wire.TurnTerminal
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -42,7 +39,6 @@ import splice.upstream.ProviderTuning
 import splice.upstream.RoundBody
 import splice.upstream.WsRound
 import splice.upstream.WsRoundRunner
-import splice.upstream.sse.WireSink
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
@@ -51,16 +47,6 @@ private class NoAuth : RefreshableAuthProvider {
     override suspend fun credentials(): Credentials = Credentials.Bearer("tok")
     override suspend fun refresh(): Credentials = credentials()
     override suspend fun describe(): AuthDescription = AuthDescription(true, "fixed")
-}
-
-/** A terminal that records nothing and never throws, so the round runs to its translator's verdict. */
-private class RecordingTerminal : TurnTerminal, WireSink by RecordingSink2() {
-    override val hasEnded: Boolean = false
-
-    override suspend fun ensureStarted() = Unit
-    override suspend fun emitTerminal(hasToolUse: Boolean, incomplete: Boolean, usage: Usage) = Unit
-    override suspend fun emitError(cause: FailureCause) = Unit
-    override fun abandon() = Unit
 }
 
 /** Only [isFailureTerminal] is read by WsRoundDrive; the round's events are handed to it directly. */
@@ -111,7 +97,7 @@ class WsTearReserveTest(@param:TempDir private val tmp: Path) {
         frameEmitted: Boolean = false,
         turnJob: Job = Job(),
     ): WsRoundInputs {
-        val turn = solDrive(RecordingTerminal(), tmp.resolve("compact.jsonl"), clientGone = clientGone)
+        val turn = solDrive(NoopTerminal(), tmp.resolve("compact.jsonl"), clientGone = clientGone)
         return WsRoundInputs(
             drive = turn,
             body = RoundBody.Text("{}"),

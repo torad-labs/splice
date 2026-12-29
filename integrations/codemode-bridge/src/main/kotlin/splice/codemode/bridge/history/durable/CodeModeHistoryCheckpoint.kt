@@ -23,16 +23,27 @@ internal object CodeModeHistoryCheckpoint {
         val must = newest.indexOfFirst { it.id == keep }.coerceAtLeast(0)
         var chained = 0L
         var last = 0
-        var selected = weight(stub, newest.first(), null)
+        var selected = tail(stub, newest, 0, must)
         for (index in 1 until newest.size) {
             chained += weight(stub, newest[index - 1], newest[index])
-            val total = chained + weight(stub, newest[index], null)
-            if (total > budget && index > must) break
+            val total = chained + tail(stub, newest, index, must)
+            // Reaching the kept post adds nothing that was not already counted.
+            if (total > budget && index != must) break
             last = index
             selected = total
         }
-        return CodeModeHistorySelection(newest.subList(0, last + 1), selected)
+        val run = newest.take(last + 1)
+        return CodeModeHistorySelection(if (last < must) run + newest[must] else run, selected)
     }
+
+    /** What a journal of the [newest] posts down to [index] weighs past the deltas that chain them. Until that run
+     *  reaches the post at [must], that post follows it as its base. */
+    private fun tail(stub: CodeModeHistoryState, newest: List<CodeModeLedgerEntry>, index: Int, must: Int): Long =
+        if (index < must) {
+            weight(stub, newest[index], newest[must]) + weight(stub, newest[must], null)
+        } else {
+            weight(stub, newest[index], null)
+        }
 
     /** [posts], newest first, as a journal from revision 1: oldest first, each a delta from the one before it. The
      *  entries keep their ids, so every request that kept a post id still names the same post. */

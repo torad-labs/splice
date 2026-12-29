@@ -81,6 +81,25 @@ export function observerTypes(on: On): void {
   });
 }
 
+export function servingToolCallTypes(on: On<"serve">): void {
+  on("tool.call", { server: "reviews", tool: "resolve" }, async (_, e, next) => {
+    e.arguments;
+    return next(e);
+  }).catch(async (_, e, next) => {
+    e.arguments;
+    return next(e);
+  });
+  on("tool.call", async (_, e, next) => {
+    e.id.toUpperCase();
+    // @ts-expect-error A handler that names no tool observes metadata, never arguments.
+    e.arguments;
+    return next(e);
+  }).catch(async (_, e) => {
+    // @ts-expect-error Nor does its error handler see them.
+    e.arguments;
+  });
+}
+
 const row = { id: "reviews:one", kind: "review", title: "Review", status: "waiting", mod: "reviews" } as const;
 const action: RowAction = { label: "Approve", tool: "resolve" };
 export const fourActions: SessionRow = { ...row, actions: [action, action, action, action] as const };

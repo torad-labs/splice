@@ -57,14 +57,14 @@ internal class LaunchSpecFactory(
         val key = ctx.key
         val head = ctx.listener
         val providerCfg = ctx.providerCfg
-        val configDir = configDirOf(key, head.claude.configDir)
+        val configDir = HeadConfigDirs.of(key, head.claude.configDir)
         val signIn = signInPlanner.signInPlan(providerCfg, head, key)
         // V4-115: the other heads' config dirs, so a launch naming one session id (`-r ID`) can adopt
         // it across heads. Derived from the topology, never from a directory listing of $HOME: a head
         // this daemon does not serve is not a head it may read transcripts from.
         val siblingTrees = topology.heads.entries
             .filter { (otherKey, _) -> otherKey != key }
-            .map { (otherKey, other) -> configDirOf(otherKey, other.claude.configDir) }
+            .map { (otherKey, other) -> HeadConfigDirs.of(otherKey, other.claude.configDir) }
             .filter { it != configDir }
         return LaunchSpec(
             trees = HeadTrees(
@@ -154,8 +154,8 @@ internal class LaunchSpecFactory(
     /** LAN share: the trees a command another machine serves keeps here, as a head's: its own `~/.claude-<command>`,
      *  and every head's tree and plain Claude Code's for a `-r ID` resume. */
     internal fun remoteTrees(command: String): HeadTrees {
-        val own = configDirOf(command, null)
-        val siblings = topology.heads.map { (key, head) -> configDirOf(key, head.claude.configDir) }
+        val own = HeadConfigDirs.of(command, null)
+        val siblings = topology.heads.map { (key, head) -> HeadConfigDirs.of(key, head.claude.configDir) }
             .filter { it != own }
         return HeadTrees(own, siblings, UserHome.claudeDir().takeUnless { it == own || it in siblings })
     }
@@ -170,11 +170,9 @@ internal class LaunchSpecFactory(
      *  like [launchSpecFor]'s sibling trees, never from a listing of $HOME. Symlinked heads repeat the
      *  vanilla tree; SessionProject walks each real path once. */
     internal fun headProjectsTrees(): List<Path> =
-        topology.heads.map { (key, head) -> configDirOf(key, head.claude.configDir).resolve("projects") }
+        topology.heads.map { (key, head) -> HeadConfigDirs.of(key, head.claude.configDir).resolve("projects") }
 
     /** Each served head's CLAUDE_CONFIG_DIR, by head key: the home the servers a session loads are planned under. */
     internal fun headConfigDirs(): Map<String, Path> =
-        topology.heads.mapValues { (key, head) -> configDirOf(key, head.claude.configDir) }
-
-    private fun configDirOf(headKey: String, declared: String?): Path = HeadConfigDirs.of(headKey, declared)
+        topology.heads.mapValues { (key, head) -> HeadConfigDirs.of(key, head.claude.configDir) }
 }

@@ -66,7 +66,12 @@ class AccountOrderRouteTest {
         }
         val cleared = client.put("/api/auth/head/order") { setBody("""{"order":[]}""") }
         assertEquals(HttpStatusCode.OK, cleared.status)
-        assertEquals(listOf("primary", "backup"), source.effectiveOrder())
+        val natural = Json.parseToJsonElement(cleared.bodyAsText()).jsonObject
+        assertEquals(emptyList<String>(), natural.getValue("order").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(
+            listOf("primary", "backup"),
+            natural.getValue("effective_order").jsonArray.map { it.jsonPrimitive.content },
+        )
     }
 
     @Test
@@ -77,17 +82,16 @@ class AccountOrderRouteTest {
     }
 
     @Test
-    fun `one proven account in both native places has an honest read but no mutable order`() = testApplication {
-        var native = ClaudeLoginPlaceId.entries.map { place ->
-            ClaudeLoginPlaceView(
-                id = place,
-                head = "head",
-                credential = ClaudeLoginCredential("synthetic/${place.wire}", true),
-                identity = ClaudeLoginIdentity(ClaudeAccountIdentity("synthetic-account", "synthetic@example.invalid")),
-                quota = null,
-                standing = ClaudeLoginStanding(null, null),
-            )
-        }
+    fun `one proven native account has an honest read but no mutable order`() = testApplication {
+        val login = ClaudeLoginPlaceView(
+            id = ClaudeLoginPlaceId.NATIVE,
+            head = "head",
+            credential = ClaudeLoginCredential("synthetic/claude", true),
+            identity = ClaudeLoginIdentity(ClaudeAccountIdentity("synthetic-account", "synthetic@example.invalid")),
+            quota = null,
+            standing = ClaudeLoginStanding(null, null),
+        )
+        var native = listOf(login)
         val route = AccountOrderRoute(AccountHeadResolver { _, _ -> head(null) })
         application {
             routing {
@@ -105,7 +109,7 @@ class AccountOrderRouteTest {
         val update = client.put("/api/auth/head/order") { setBody("""{"order":[]}""") }
         assertEquals(HttpStatusCode.Conflict, update.status)
         for (identity in listOf(null, ClaudeAccountIdentity("synthetic-other", "synthetic@example.invalid"))) {
-            native = listOf(native.first(), native.last().copy(identity = ClaudeLoginIdentity(identity)))
+            native = listOf(login, login.copy(identity = ClaudeLoginIdentity(identity)))
             assertEquals(HttpStatusCode.Conflict, client.get("/api/auth/head/order").status)
         }
     }

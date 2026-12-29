@@ -91,13 +91,6 @@ internal class QuirksOverlay {
     /**
      * The chat dialect's base profile, chosen by AUTH KIND, with the head's TOML overlaid.
      *
-     * This lived inline inside [ChatArm.chatProvider] until DR-155 gave it a VENDOR FACT worth
-     * pinning — xAI's minimum image edge — and a fact is only pinned if a test can reach it. It
-     * could not: the enclosing function also constructs an auth provider and starts a token
-     * prefetch, so asserting one field meant standing up half a daemon. It belongs here anyway;
-     * this class's own KDoc has claimed "all three dialects" since the decomposition and chat was
-     * the missing third.
-     *
      * grok-oauth is the ONLY profile carrying a floor, because xAI is the only vendor observed
      * enforcing one. An unregistered api-key vendor on this same dialect keeps null and therefore
      * never decodes an outbound image at all.
@@ -176,14 +169,8 @@ internal class QuirksOverlay {
                 else -> list.takeIf { it.isNotEmpty() }?.toSet()
             },
             stripCacheControl = providerCfg.quirks.stripCacheControl ?: base.request.stripCacheControl,
-            toolNameCap = toolNameCap(providerCfg, base),
+            toolNameCap = providerCfg.quirks.toolNameCap ?: base.request.toolNameCap,
         )
-
-    /** V4-110: the tool-name cap is an overlay — an operator's TOML value wins over the head's base
-     *  (muse's 64), and absent TOML keeps the base, so an un-edited config is unchanged. Its own
-     *  function so [passthroughQuirks] stays under the complexity ceiling. */
-    private fun toolNameCap(providerCfg: ProviderConfig, base: PassthroughQuirks): Int =
-        providerCfg.quirks.toolNameCap ?: base.request.toolNameCap
 
     /** TOML table -> dialect policy. Muse inherits its hosted default when the table is absent;
      *  an explicit disabled table or the daemon-wide kill switch turns it off.

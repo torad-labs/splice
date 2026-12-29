@@ -22,6 +22,9 @@ internal sealed class ClaimOutcome {
 internal sealed class ResolveOutcome {
     data class Resolved(val task: SuggestedTask) : ResolveOutcome()
     data object NotFound : ResolveOutcome()
+
+    /** A `released` that names no claim, or one the task is no longer held under. */
+    data object ClaimNotHeld : ResolveOutcome()
     data class BadRequest(val error: String) : ResolveOutcome()
 }
 

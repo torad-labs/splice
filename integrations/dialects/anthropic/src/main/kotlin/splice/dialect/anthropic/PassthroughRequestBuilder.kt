@@ -41,8 +41,9 @@ internal class PassthroughRequestBuilder(
     private val names: ToolNameShortener = ToolNameShortener(),
 ) {
 
-    // V4-32: ONE shortener for this builder's two rewrite sites, handed in by the provider so
-    // the stream translator shares it and can restore what was shortened here.
+    // V4-32: ONE shortener for every name this builder rewrites (a declaration, a replayed call, a
+    // named tool_choice), handed in by the provider so the stream translator shares it and can
+    // restore what was shortened here.
     private val cache = PassthroughCacheControl(quirks.request.stripCacheControl)
     private val fields = PassthroughFieldCopier(quirks, cache)
     private val messages = PassthroughMessageScrubber(quirks, cache, names, log)
@@ -81,7 +82,7 @@ internal class PassthroughRequestBuilder(
             raw[MESSAGES]?.let { put(MESSAGES, messages.scrubMessages(it, context)) }
             tools.sanitizeTools(raw[TOOLS], typed.stream, raw[MESSAGES], policy)
                 ?.let { put(TOOLS, it) }
-            raw[TOOL_CHOICE]?.let { put(TOOL_CHOICE, cache.stripCacheControl(it)) }
+            raw[TOOL_CHOICE]?.let { put(TOOL_CHOICE, tools.toolChoice(it)) }
             thinking.putThinking(this, typed, raw, effort)
         }
 

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.accounts.status.CredentialPresence
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
 import splice.core.topology.AuthConfig
@@ -40,13 +41,10 @@ class StatusCommandTest {
             baseUrl = "https://example.invalid",
             auth = AuthConfig("api-key", env = "VENDOR_KEY"),
         )
-        assertFalse(CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("vendor", provider) { "" })
-        assertFalse(
-            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("vendor", provider) { null },
-        )
-        assertTrue(
-            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("vendor", provider) { "secret" },
-        )
+        val presence = CredentialPresence(TestHost.out)
+        assertFalse(presence.configured("vendor", provider) { "" })
+        assertFalse(presence.configured("vendor", provider) { null })
+        assertTrue(presence.configured("vendor", provider) { "secret" })
     }
 
     // A kimi-oauth login with default config read permanently not-signed-in until 2026-09-05, when the default became
@@ -61,9 +59,7 @@ class StatusCommandTest {
         val creds = Files.createDirectories(tmp.resolve(".config").resolve("splice").resolve("auth"))
         Files.writeString(creds.resolve("kimi.json"), """{"access_token":"k"}""")
         UserHome.within(tmp) {
-            assertTrue(
-                CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("kimi", provider) { null },
-            )
+            assertTrue(CredentialPresence(TestHost.out).configured("kimi", provider) { null })
         }
     }
 

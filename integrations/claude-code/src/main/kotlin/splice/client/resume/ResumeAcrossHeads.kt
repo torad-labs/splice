@@ -38,8 +38,8 @@
 // could not be copied is Refused. Neither is an exception: the refusal rides the return type of the
 // call that decided it (kt-no-exception-as-outcome).
 //
-// SAME ENCODED CWD FIRST. The launch carries its cwd, and Claude Code names a project directory by that path with
-// every character outside letters and digits turned into a dash, so a copy found under the launch cwd's directory
+// SAME ENCODED CWD FIRST. The launch carries its cwd, and Claude Code names a project directory by that path
+// (ClaudeProjectFolder), so a copy found under the launch cwd's directory
 // wins. A shim too old to send a cwd falls back to the one signal left: an encoded-cwd directory this head already
 // holds a transcript tree for is the session's likely home, and a head whose tree is freshly empty has no signal at
 // all — which is exactly when falling through to any head is right.
@@ -51,9 +51,9 @@
 package splice.client.resume
 
 import splice.client.Keys
+import splice.core.client.ClaudeProjectFolder
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
-import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.io.DirectoryListing
@@ -63,13 +63,13 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.UUID
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** A Claude Code session id, and the only shape allowed to become a path component or a message. */
 private val SESSION_ID_SHAPE = Regex("[A-Za-z0-9_-]{1,128}")
-private val NOT_ALPHANUMERIC = Regex("[^A-Za-z0-9]")
 
 /** One primary transcript is eligible for -r only when its own regular file has conversation bytes.
  *  The durable history index uses this same rule; a zero-byte file remains in its source census. */
@@ -115,6 +115,8 @@ public class ResumeAcrossHeads(
     public val rewriter: TranscriptModelRewrite = TranscriptModelRewrite(),
     private val listing: DirectoryListing = FilesListing,
 ) {
+    /** One copy-in at a time: two launches resuming one session would share its stage ([StagedCopy]). */
+    private val copying = ReentrantLock()
 
     /** Resolve `-r [sessionId]` for the head launching from [callingConfigDir], looking in every
      *  other head's CLAUDE_CONFIG_DIR. [roster] is that head's model and its whole roster:
@@ -132,7 +134,7 @@ public class ResumeAcrossHeads(
             is ResumePlan.Empty -> SessionAdoption.Empty(plan.sessionId, plan.transcript)
             is ResumePlan.Owned ->
                 resumeSeen(plan.transcript, sessionId, roster, log)
-            is ResumePlan.Copy -> copyIn(callingConfigDir, plan, sessionId, roster, log)
+            is ResumePlan.Copy -> copying.withLock { copyIn(callingConfigDir, plan, sessionId, roster, log) }
         }
     }
 
@@ -181,35 +183,32 @@ public class ResumeAcrossHeads(
         return copyAside(transcript, sessionId, roster, log)
     }
 
-    /** The copy, its subdir, the retag and the model move are one act: a copy that fails partway is removed, and the
-     *  original, read only, resumes as it is. A daemon that halts removes nothing, so the subdir is copied and retagged
-     *  first, and the rows go to a dotted temp file, which no picker lists, and reach the copy's name last, once they
-     *  and the subagent files are whole: a halt leaves the picker no copy, only a subdir no transcript names. */
+    /** The copy, its subdir, the retag and the model move are one act, done in a [StagedCopy]: a copy that fails
+     *  partway is removed, one a halted daemon cut short is never listed, and the original, read only, resumes as
+     *  it is. */
     private fun copyAside(transcript: Path, sessionId: String, roster: CallingRoster, log: LogSink): SessionAdoption {
         val copyId = UUID.randomUUID().toString()
-        val target = transcript.resolveSibling(copyId + TRANSCRIPT_SUFFIX)
-        val staged = transcript.resolveSibling(".${target.fileName}.tmp")
-        val targetSubdir = transcript.resolveSibling(copyId)
+        val copy = StagedCopy(transcript.parent, copyId, log)
         val retag = SessionIdRetag(sessionId, copyId)
         val made = Cancellables.runCatchingCancellable {
+            copy.open()
             val sourceSubdir = transcript.resolveSibling(sessionId)
             if (Files.isDirectory(sourceSubdir, NOFOLLOW_LINKS)) {
-                copyTree(sourceSubdir, targetSubdir, log)
-                retagUnder(targetSubdir, retag)
+                copyTree(sourceSubdir, copy.subdir, log)
+                retagUnder(copy.subdir, retag)
             }
-            retag.copy(transcript, staged)
-            Files.move(staged, target, ATOMIC_MOVE)
-            rewriter.rewriteCopy(target, roster)
+            retag.copy(transcript, copy.transcript)
+            rewriter.rewriteCopy(copy.transcript, roster).also { copy.publish() }
         }
+        copy.discard()
         val rewritten = made.getOrElse { cause ->
-            discardCopy(staged, target, targetSubdir)
             return SessionAdoption.Refused(sessionId, transcript.parent, SafeFailureText.render(cause))
         }
         log(
             "[resume] session $sessionId goes on as its copy $copyId ($rewritten assistant rows on " +
                 "${roster.pinned}); the original is untouched\n",
         )
-        return SessionAdoption.Copied(sessionId, copyId, target, rewritten)
+        return SessionAdoption.Copied(sessionId, copyId, copy.into, rewritten)
     }
 
     /** Every jsonl the copy's subdir holds (its subagents' transcripts) retagged in place: each is splice's copy. */
@@ -222,21 +221,6 @@ public class ResumeAcrossHeads(
             retag.copy(file, staged)
             Files.move(staged, file, REPLACE_EXISTING)
         }
-    }
-
-    private fun discardCopy(staged: Path, target: Path, targetSubdir: Path?) {
-        HandledFailures.recordResult(
-            Cancellables.runCatchingBestEffort {
-                val _ = Files.deleteIfExists(staged)
-                val _ = Files.deleteIfExists(target)
-                if (targetSubdir != null && Files.isDirectory(targetSubdir, NOFOLLOW_LINKS)) {
-                    Files.walk(targetSubdir).use { stream ->
-                        stream.sorted(Comparator.reverseOrder()).forEach { val _ = Files.deleteIfExists(it) }
-                    }
-                }
-            },
-            "resume_across_heads.discard_copy",
-        )
     }
 
     /** A config dir as the operator names it in a message: the directory itself, never a guess. */
@@ -277,23 +261,17 @@ public class ResumeAcrossHeads(
     /** Same encoded cwd first, then a directory this head already holds, then any. [found] is non-empty by every
      *  caller's check. */
     private fun preferSameCwd(callingConfigDir: Path, found: List<Located>, cwd: String?, log: LogSink): Located {
-        val launch = cwd?.takeIf { it.isNotBlank() }?.let(::encodedCwd)
+        val launch = cwd?.takeIf { it.isNotBlank() }?.let(ClaudeProjectFolder::of)
         val known = directoryEntries(callingConfigDir.resolve(Keys.PROJECTS), log)
             .map { it.fileName.toString() }
             .toSet()
         return found.firstOrNull { it.cwdDir == launch } ?: found.firstOrNull { it.cwdDir in known } ?: found.first()
     }
 
-    /** Claude Code's name for a project directory: the path with every character outside letters and digits a dash. */
-    private fun encodedCwd(cwd: String): String = cwd.replace(NOT_ALPHANUMERIC, "-")
-
-    /** The copy, the subdir tree and the model rewrite are ONE transaction: a partial adoption would
-     *  hand Claude Code a transcript that is half another head's. The launch still names the original id, so a copy
-     *  that fails partway is removed, as [copyAside]'s is, and Claude Code finds no half-made session to resume. A
-     *  subdir this head already held is not this copy's to remove. The source is read only. A daemon that halts removes
-     *  nothing, so the subdir is copied first, and the bytes go to a dotted temp file and reach the transcript's name
-     *  last, once they and the subagent files are whole: a halt leaves no transcript, so the next -r plans the copy
-     *  again and writes over the cut subdir, where a transcript already in place would be resumed as the head's own. */
+    /** The copy, the subdir tree and the model rewrite are ONE transaction, done in a [StagedCopy]: a partial adoption
+     *  would hand Claude Code a transcript that is half another head's. The launch still names the original id, so
+     *  until the whole copy takes that name there is nothing for Claude Code to resume, and the next -r copies again.
+     *  The source is read only, and what this head already held for the session is kept. */
     private fun copyIn(
         callingConfigDir: Path,
         plan: ResumePlan.Copy,
@@ -301,30 +279,25 @@ public class ResumeAcrossHeads(
         roster: CallingRoster,
         log: LogSink,
     ): SessionAdoption {
-        val target = plan.into
-        val targetDir = target.parent
-        val staged = targetDir.resolve(".${target.fileName}.tmp")
-        val targetSubdir = targetDir.resolve(sessionId)
-        val subdirHeld = Files.exists(targetSubdir, NOFOLLOW_LINKS)
+        val copy = StagedCopy(plan.into.parent, sessionId, log)
         val copied = Cancellables.runCatchingCancellable {
-            Files.createDirectories(targetDir)
+            copy.open()
             val sourceSubdir = plan.from.resolveSibling(sessionId)
-            if (Files.isDirectory(sourceSubdir, NOFOLLOW_LINKS)) copyTree(sourceSubdir, targetSubdir, log)
+            if (Files.isDirectory(sourceSubdir, NOFOLLOW_LINKS)) copyTree(sourceSubdir, copy.subdir, log)
             // A real byte copy, never a link: a link would put the source head's tree inside the
             // calling head's, which is exactly the leak this row removes.
-            Files.copy(plan.from, staged, REPLACE_EXISTING)
-            Files.move(staged, target, REPLACE_EXISTING, ATOMIC_MOVE)
-            rewriter.rewriteCopy(target, roster)
+            Files.copy(plan.from, copy.transcript)
+            rewriter.rewriteCopy(copy.transcript, roster).also { copy.publish() }
         }
+        copy.discard()
         val rewritten = copied.getOrElse { cause ->
-            discardCopy(staged, target, targetSubdir.takeUnless { subdirHeld })
             return SessionAdoption.Refused(sessionId, plan.fromHead, SafeFailureText.render(cause))
         }
         log(
             "[resume] adopted session $sessionId from ${plan.fromHead} into $callingConfigDir " +
                 "($rewritten assistant rows rewritten to ${roster.pinned}); the source tree is untouched\n",
         )
-        return SessionAdoption.Adopted(sessionId, plan.from, target, rewritten)
+        return SessionAdoption.Adopted(sessionId, plan.from, plan.into, rewritten)
     }
 
     /** Directories, then files, copying CONTENT: a symlink recreated verbatim would point back into

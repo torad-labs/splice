@@ -8,7 +8,7 @@ import { partitionGraph, verifyReceipts, type Receipt } from '../src/ci/plan.ts'
 import { macLanes } from '../src/ci/platforms.ts';
 import { gradleModules } from '../src/lib/modes.ts';
 const workflow=Bun.YAML.parse(readFileSync(join(layout().repoRoot,'.github/workflows/ci.yml'),'utf8')) as {jobs:Record<string,any>};
-test('the required gate joins all worker results without advisory workflows, and every check main requires reports on every pull request',()=>{
+test('the required gate joins all worker results without advisory workflows, and every check main requires reports on every pull request and in the merge queue',()=>{
  expect(workflow.jobs.gate.needs).toEqual(['plan','workers','test-workers','macos']);
  expect(workflow.jobs.gate.if).toContain('!cancelled()');
  expect(workflow.jobs.workers.strategy['fail-fast']).toBe(false);
@@ -31,6 +31,10 @@ test('the required gate joins all worker results without advisory workflows, and
       : [job.name ?? id]);
     for (const name of names) expect(reported, file).toContain(name);
   }
+  const queue = Bun.YAML.parse(readFileSync(join(layout().repoRoot, ".github/workflows/merge-queue.yml"), "utf8")) as { on: Record<string, unknown>; jobs: Record<string, any> };
+  expect(Object.keys((workflow as any).on)).toContain("merge_group");
+  expect(Object.keys(queue.on)).toEqual(["merge_group"]);
+  expect(["gate", ...queue.jobs["passed-on-the-pull-request"].strategy.matrix.check].sort()).toEqual(Object.values(required).flat().sort());
 });
 test("a pull request is excused from the Kotlin analysis only when it changes nothing that analysis compiles", () => {
   const { jobs } = Bun.YAML.parse(readFileSync(join(layout().repoRoot, ".github/workflows/codeql.yml"), "utf8")) as { jobs: { analyze: { steps: { id?: string; if?: string; run?: string }[] } } };

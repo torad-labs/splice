@@ -1,12 +1,13 @@
 // Mutation-proves src/lib/landing.ts: each arm plants one state the runs on a sha can be in and
 // asserts the install verdict it must get.
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { type WorkflowRun, verdict } from "../src/lib/landing.ts";
 
 const SHA = "2036d895dea4e7bae80359881e3d570eff4bfbe1";
 let next = 100;
 const run = (name: string, conclusion: string | null, over: Partial<WorkflowRun> = {}): WorkflowRun => ({
-  id: next++, name, event: "pull_request", status: conclusion === null ? "in_progress" : "completed",
+  id: next++, workflow_id: Bun.hash.crc32(name), name, event: "pull_request", status: conclusion === null ? "in_progress" : "completed",
   conclusion, head_sha: SHA, ...over,
 });
 
@@ -64,8 +65,26 @@ describe("gate landing: the install verdict", () => {
   });
 
   test("a push run and a pull-request run are two answers", () => {
-    const v = verdict(SHA, [run("ci", "success"), run("e2e-docker", "success"), run("e2e-docker", "failure", { event: "push" })]);
+    // The failure is the older run, so a verdict that ignored the event would let the newer success replace it.
+    const v = verdict(SHA, [run("ci", "success"), run("e2e-docker", "failure", { event: "push" }), run("e2e-docker", "success")]);
     expect(v.kind).toBe("red");
+  });
+
+  test("two workflows that share a name are two answers: one's later success does not hide the other's failure", () => {
+    const landing = (runs: readonly WorkflowRun[]) =>
+      Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "index.ts"), "landing", SHA], {
+        stdin: Buffer.from(JSON.stringify({ workflow_runs: runs })),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    const other = run("ci", "failure", { workflow_id: 7 });
+    const ci = run("ci", "success");
+    const refused = landing([ci, other]);
+    expect(refused.stderr.toString()).toContain(`run ${other.id}, failure`);
+    expect(refused.exitCode).toBe(1);
+    const green = landing([ci]);
+    expect(green.stdout.toString().trim()).toBe(String(ci.id));
+    expect(green.exitCode).toBe(0);
   });
 
   test("runs on another sha are not this sha's answers", () => {

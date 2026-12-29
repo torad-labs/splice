@@ -7,7 +7,7 @@
 // WHAT RUNS. The release jars of the versions the catalog names (gradle/libs.versions.toml), each checked against a
 // sha256 written here before it is run. The jar is fetched once into the user's cache; a version the catalog names that
 // has no digest here refuses the commit and says where to add it, so the linters can never drift from the catalog
-// unseen. ktlint reads the root .editorconfig, copied beside the mirrored files; detekt reads quality/detekt/detekt.yml
+// unseen. ktlint reads the staged .editorconfig files above each source, which the mirror holds; detekt reads quality/detekt/detekt.yml
 // and builds upon its defaults, as the gradle task does. Both judge the STAGED bytes (the mirror), run side by side, and
 // change no file.
 //
@@ -19,9 +19,10 @@
 // commit's files, exactly as the gradle `detekt` task has no type resolution; a rule that needs another file is pre-push's.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { parseCatalog } from "./catalog-scope.ts";
 import { resolveJdk21 } from "./jdk.ts";
 
 export interface LintFinding {
@@ -59,10 +60,10 @@ export function lintable(path: string): boolean {
   return path.endsWith(".kt") || (path.endsWith(".kts") && path.split("/").includes("src"));
 }
 
-/** The version a catalog line names: `ktlint = "1.8.0"` under [versions]. */
-export function catalogVersion(catalog: string, name: string): string | undefined {
-  const m = new RegExp(`^${name}\\s*=\\s*"([^"]+)"`, "m").exec(catalog);
-  return m?.[1];
+/** The version the catalog's [versions] table gives [name]: `ktlint = "1.8.0"`. */
+function catalogVersion(catalog: string, name: string): string | undefined {
+  const version = parseCatalog(catalog)?.versions.get(name);
+  return typeof version === "string" ? version : undefined;
 }
 
 function cacheDir(): string {
@@ -101,6 +102,9 @@ export interface Ran {
   readonly output: string;
 }
 
+/** A linter with no file of its own to judge. */
+const NOT_RUN: Ran = { status: 0, output: "" };
+
 function run(command: string, args: readonly string[], cwd: string, env: Record<string, string>): Promise<Ran> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, [...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -134,14 +138,15 @@ export async function ktlintOver(tree: string, files: readonly string[]): Promis
     if (version === undefined) return { error: "gradle/libs.versions.toml names no ktlint version" };
     const jdk = resolveJdk21();
     if ("error" in jdk) return { error: jdk.error };
-    const ran = await run(join(jdk.javaHome, "bin", "java"), ["-jar", await toolFile("ktlint", version), ...files], root, {
-      ...(Bun.env as Record<string, string>),
-      JAVA_HOME: jdk.javaHome,
-    });
-    const findings = findingLines("ktlint", ran.output, root);
-    if (ran.status === 0) return { findings };
-    if (ran.status === 1 && findings.length > 0) return { findings };
-    return { error: `ktlint exited ${ran.status}: ${ran.output.trim()}` };
+    const ktlint = await toolFile("ktlint", version);
+    const env = { ...(Bun.env as Record<string, string>), JAVA_HOME: jdk.javaHome };
+    const findings: LintFinding[] = [];
+    for (const batch of chunked(files, LINT_BATCH)) {
+      const verdict = lintVerdict(await run(join(jdk.javaHome, "bin", "java"), ["-jar", ktlint, ...batch], root, env), NOT_RUN, root);
+      if ("error" in verdict) return verdict;
+      findings.push(...verdict.findings);
+    }
+    return { findings };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -168,9 +173,11 @@ function chunked<T>(items: readonly T[], size: number): T[][] {
   return chunks;
 }
 
-/** The real linters over a commit's mirrored files. */
+/** The real linters over a commit's mirrored files. The mirror holds the staged .editorconfig files; without the root one ktlint
+ *  would judge by its own defaults, which is no verdict. */
 export function stagedLinters(root: string): StagedLint {
-  return (mirror, files) => lintOver(root, mirror, files);
+  return async (mirror, files) =>
+    existsSync(join(mirror, ".editorconfig")) ? lintOver(root, mirror, files) : { error: "the commit holds no root .editorconfig" };
 }
 
 /** The real linters over [files] of the checked-out tree [root]. */
@@ -178,12 +185,11 @@ export function lintTree(root: string, files: readonly string[]): Promise<LintVe
   return lintOver(root, root, files);
 }
 
-/** Both linters, at the versions [root]'s catalog names, over [files] of [folder]. ktlint reads [root]'s .editorconfig from beside them.
+/** Both linters, at the versions [root]'s catalog names, over [files] of [folder], which holds the .editorconfig files ktlint reads.
  *  The folder is read through its links, as in [ktlintOver]. */
 async function lintOver(root: string, folder: string, files: readonly string[]): Promise<LintVerdict> {
   try {
     const dir = realpathSync(folder);
-    if (folder !== root) copyFileSync(join(root, ".editorconfig"), join(dir, ".editorconfig"));
     const catalog = readFileSync(join(root, "gradle", "libs.versions.toml"), "utf8");
     const ktlintVersion = catalogVersion(catalog, "ktlint");
     const detektVersion = catalogVersion(catalog, "detekt");
@@ -202,7 +208,7 @@ async function lintOver(root: string, folder: string, files: readonly string[]):
       const [formatted, analysed] = await Promise.all([
         run(java, ["-jar", ktlint, ...batch], dir, env),
         sources.length === 0
-          ? Promise.resolve({ status: 0, output: "" })
+          ? NOT_RUN
           : run(
               java,
               [

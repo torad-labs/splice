@@ -40,23 +40,24 @@ export async function attribution(argv: readonly string[], options: AttributionO
     return 2;
   }
   const cwd = options.cwd ?? layout().repoRoot;
-  if (git(cwd, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true") {
+  if (!holdsWholeHistory(cwd)) {
     const head = git(cwd, ["rev-parse", "HEAD"]).stdout.trim();
     const deepen = git(cwd, ["fetch", "--quiet", "--unshallow", "--filter=blob:none", "origin", head]);
-    if (deepen.code !== 0) {
-      console.error(`attribution: this clone is shallow and its history could not be fetched, so it was not scanned.\n${deepen.stderr}`);
+    // A fetch from an origin that is shallow itself succeeds and still leaves the older commits out.
+    if (deepen.code !== 0 || !holdsWholeHistory(cwd)) {
+      console.error(`attribution: this clone does not hold HEAD's whole history and it could not be fetched, so it was not scanned.\n${deepen.stderr}`);
       return 1;
     }
   }
-  const log = git(cwd, ["log", "--format=%H%x1f%s%x1f%B%x1e", "HEAD"]);
+  const log = git(cwd, ["log", "-z", "--format=%H%x00%s%x00%B", "HEAD"]);
   if (log.code !== 0) {
     console.error(`attribution: could not read HEAD's history.\n${log.stderr}`);
     return 1;
   }
-  const offenders = scan(log.stdout);
-  const commits = log.stdout.split("\x1e").filter((record) => record.trim()).length;
+  const commits = commitsOf(log.stdout);
+  const offenders = scan(commits);
   if (offenders.length === 0) {
-    console.log(`  attribution: ${commits} commit(s) scanned, none carries a Claude attribution line`);
+    console.log(`  attribution: ${commits.length} commit(s) scanned, none carries a Claude attribution line`);
     return 0;
   }
   console.error(
@@ -70,16 +71,34 @@ export async function attribution(argv: readonly string[], options: AttributionO
   return 1;
 }
 
-/** Every commit in a `%H%x1f%s%x1f%B%x1e` log whose message carries an attribution line. */
-export function scan(log: string): Offender[] {
-  const offenders: Offender[] = [];
-  for (const record of log.split("\x1e")) {
-    const [sha, subject, body] = record.replace(/^\n/, "").split("\x1f");
-    if (!sha || body === undefined) continue;
+interface Commit {
+  readonly sha: string;
+  readonly subject: string;
+  readonly body: string;
+}
+
+/** The commits of a `git log -z --format=%H%x00%s%x00%B`. NUL is the one byte no commit message can hold, so no message
+ *  can end its own record early and hide the lines after it. */
+function commitsOf(log: string): Commit[] {
+  const fields = log.split("\0");
+  if (fields.pop() !== "" || fields.length % 3 !== 0) throw new Error("attribution: git log printed a record without its three fields");
+  const commits: Commit[] = [];
+  for (let at = 0; at < fields.length; at += 3) commits.push({ sha: fields[at]!, subject: fields[at + 1]!, body: fields[at + 2]! });
+  return commits;
+}
+
+/** Every commit whose message carries an attribution line. */
+function scan(commits: readonly Commit[]): Offender[] {
+  return commits.flatMap(({ sha, subject, body }) => {
     const line = body.split("\n").find((l) => ATTRIBUTION.some((pattern) => pattern.test(l)));
-    if (line !== undefined) offenders.push({ sha, subject: subject ?? "", line: line.trim() });
-  }
-  return offenders;
+    return line === undefined ? [] : [{ sha, subject, line: line.trim() }];
+  });
+}
+
+/** Whether git says outright that no commit below HEAD is missing. */
+function holdsWholeHistory(cwd: string): boolean {
+  const shallow = git(cwd, ["rev-parse", "--is-shallow-repository"]);
+  return shallow.code === 0 && shallow.stdout.trim() === "false";
 }
 
 function git(cwd: string, args: readonly string[]): { code: number; stdout: string; stderr: string } {

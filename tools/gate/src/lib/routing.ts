@@ -17,7 +17,7 @@
 // a SUBdirectory of a routed ruleDir is read.
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { isErrno, recordHandledError } from "./handled-error.ts";
+import { isErrno } from "./handled-error.ts";
 import { ruleFiles } from "./ruledocs.ts";
 import { readSgConfig } from "./rules.ts";
 
@@ -42,24 +42,21 @@ export function coveredBy(dir: string, prefixes: readonly string[]): boolean {
   return prefixes.some((p) => p !== "" && (dir === p || dir.startsWith(`${p}/`)));
 }
 
+/** Every directory at or under [root]. One that cannot be listed throws: its rules would read as rules that are not there. */
 function directoriesUnder(root: string): string[] {
   const out: string[] = [];
   const visit = (dir: string): void => {
     out.push(dir);
-    let entries: string[];
-    try {
-      entries = readdirSync(dir).sort();
-    } catch (err) {
-      if (!isErrno(err, "ENOENT", "ENOTDIR", "EACCES")) recordHandledError("routing.readDir", err);
-      return;
-    }
-    for (const name of entries) {
+    for (const name of readdirSync(dir).sort()) {
       const p = join(dir, name);
+      let isDirectory: boolean;
       try {
-        if (statSync(p).isDirectory()) visit(p);
+        isDirectory = statSync(p).isDirectory();
       } catch (err) {
-        if (!isErrno(err, "ENOENT", "ENOTDIR", "ELOOP", "EACCES")) throw err;
+        if (!isErrno(err, "ENOENT", "ELOOP")) throw err; // a link that leads nowhere holds no rules
+        continue;
       }
+      if (isDirectory) visit(p);
     }
   };
   if (existsSync(root)) visit(root);

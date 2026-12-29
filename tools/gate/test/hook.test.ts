@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { layout } from "../src/lib/repo.ts";
+import { CLEAN, TARGET as L3_TARGET, VIOLATION } from "./l3-probe.ts";
 import { expectBlock, hookRoot, runHookAt, writeEventAt } from "./write-hook.ts";
 
 const { repoRoot } = layout();
@@ -22,10 +23,7 @@ const BUN = process.execPath;
 // `message_stop` literal outside the sole emitter (`kt-l3-sole-wire-terminals`, error severity,
 // sole-emitter shape with a path `ignores`). Class-wrapped because kt-no-top-level-functions is a
 // routed gate rule: these fixtures must be clean under EVERY rule except the one under test, or
-// CLEAN stops proving what its name claims. Only the body differs between the two.
-const VIOLATION = 'class Probe {\n    fun endTurn(out: Writer) {\n        out.write("message_stop")\n    }\n}\n';
-const CLEAN = "class Probe {\n    fun endTurn(out: Writer) {\n        out.close()\n    }\n}\n";
-const L3_TARGET = "core/src/main/kotlin/splice/core/Probe.kt"; // in scope, NOT the emitter
+// CLEAN stops proving what its name claims. The fixture itself is l3-probe.ts.
 const L3_EXEMPT = "features/turns/src/main/kotlin/splice/head/wire/SseEmitter.kt"; // the sole emitter
 // The one declaration of the terminal: exempt by its shape (a const val), not by the file that holds it.
 const DECLARATION = 'internal const val MESSAGE_STOP: String = "message_stop"\n';
@@ -49,6 +47,8 @@ describe("gate rules --stdin: the write-time wall", () => {
     const reason = expectBlock(runHook("pretooluse", writeEvent(L3_TARGET, VIOLATION)), "violation write must block");
     expect(reason).toContain(L3_RULE);
     expect(reason).toContain("SseEmitter");
+    expect(reason).toContain("no suppression comments");
+    expect(reason).not.toContain("ast-grep-ignore");
   });
 
   test("the sole declaration of the literal passes by its shape, and the same call inside the emitter file still blocks", () => {
@@ -72,6 +72,20 @@ describe("gate rules --stdin: the write-time wall", () => {
         cwd: root,
       });
       expect(expectBlock(result, "edit introducing message_stop outside SseEmitter must block")).toContain(L3_RULE);
+    } finally {
+      rmSync(target, { force: true });
+    }
+  });
+
+  test("an edit's new text is scanned as written: a $& in it is not the matched text", () => {
+    const target = join(root, L3_TARGET);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, "class Probe {\n    fun onDone(out: Writer) {\n        out.write(message_stop)\n    }\n}\n", "utf8");
+    try {
+      const edit = (text: string) =>
+        runHook("pretooluse", { tool_name: "Edit", tool_input: { file_path: target, old_string: "message_stop", new_string: text }, cwd: root });
+      expect(edit('"$&"').decision).toBeNull();
+      expect(expectBlock(edit('"message_stop"'))).toContain(L3_RULE);
     } finally {
       rmSync(target, { force: true });
     }
@@ -109,18 +123,21 @@ describe("gate rules --stdin: the write-time wall", () => {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, 'class Boot {\n    fun boot() {\n        embeddedServer(Netty, port = PORT, host = "127.0.0.1")\n    }\n}\n', "utf8");
     try {
-      const result = runHook("pretooluse", {
-        tool_name: "MultiEdit",
-        tool_input: {
-          file_path: target,
-          edits: [
-            { old_string: "PORT", new_string: "3099" },
-            { old_string: '"127.0.0.1"', new_string: '"0.0.0.0"' },
-          ],
-        },
-        cwd: root,
-      });
-      expect(expectBlock(result, "second edit rebinds to 0.0.0.0 — must block")).toContain("kt-embedded-server-loopback");
+      // The second edit's old text exists only once the first is applied, and the first alone is clean.
+      const rebind = (host: string) =>
+        runHook("pretooluse", {
+          tool_name: "MultiEdit",
+          tool_input: {
+            file_path: target,
+            edits: [
+              { old_string: "PORT", new_string: "3099" },
+              { old_string: 'port = 3099, host = "127.0.0.1"', new_string: `port = 3098, host = "${host}"` },
+            ],
+          },
+          cwd: root,
+        });
+      expect(rebind("127.0.0.1").decision).toBeNull();
+      expect(expectBlock(rebind("0.0.0.0"), "second edit rebinds to 0.0.0.0 — must block")).toContain("kt-embedded-server-loopback");
     } finally {
       rmSync(target, { force: true });
     }
@@ -137,6 +154,20 @@ describe("gate rules --stdin: the write-time wall", () => {
   test("missing ast-grep fails CLOSED", () => {
     const reason = expectBlock(runHook("pretooluse", writeEvent(L3_TARGET, CLEAN), { PATH: "/nonexistent" }), "missing scanner must fail closed on pretooluse");
     expect(reason).toContain("HOOK POLICY INCOMPLETE");
+  });
+
+  test("a scanner that exits 1 without naming a finding fails CLOSED", () => {
+    const at = hookRoot();
+    try {
+      mkdirSync(join(at, "node_modules", ".bin"), { recursive: true });
+      for (const printed of ["", "{}", "[]"]) {
+        writeFileSync(join(at, "node_modules", ".bin", "ast-grep"), `#!/bin/sh\nprintf '%s' '${printed}'\nexit 1\n`, { mode: 0o755 });
+        const event = { tool_name: "Write", tool_input: { file_path: join(at, "docs", "NOTES.md"), content: "notes\n" }, cwd: at };
+        expect(expectBlock(runHookAt(at, "pretooluse", event), `printed: ${printed}`)).toContain("HOOK POLICY INCOMPLETE");
+      }
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
   });
 });
 

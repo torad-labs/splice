@@ -5,12 +5,13 @@
 // The scratch repository names a runner (`splice.gradleRunnerPortable`), as a checkout that sends its runs elsewhere does. The
 // runner is a stand-in that records each command it is handed and runs it in place, so the proof covers where the legs run
 // without needing a build machine.
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { workingTreeFiles } from "../src/lib/sources.ts";
 import { layout } from "../src/lib/repo.ts";
+import { CLEAN, TARGET, VIOLATION } from "./l3-probe.ts";
 
 // The hooks here build and remove whole checkouts: on a busy runner one took bun's whole five seconds, three times in December.
 setDefaultTimeout(60_000);
@@ -18,8 +19,6 @@ setDefaultTimeout(60_000);
 const { repoRoot } = layout();
 const PUSH_TIMEOUT_MS = 600_000;
 const IDENTITY = ["-c", "user.name=test", "-c", "user.email=test@test", "-c", "commit.gpgsign=false"] as const;
-// The L3 wall's fixture: `message_stop` outside its sole emitter.
-const RULE_VIOLATION = 'class Probe {\n    fun endTurn(out: Writer) {\n        out.write("message_stop")\n    }\n}\n';
 
 let home = "";
 let scratch = "";
@@ -79,8 +78,13 @@ beforeAll(() => {
   git(["fetch", "-q", "origin"]);
   const install = Bun.spawnSync(["bun", "tools/gate", "hook", "install"], { cwd: scratch, env: pushEnv(), stdout: "pipe", stderr: "pipe" });
   if (install.exitCode !== 0) throw new Error(`hook install: ${install.stderr.toString()}`);
-  runner(`echo "$*" >> '${runnerLog}'\n[ "$1" = "--" ] && shift\nexec "$@"`);
 }, PUSH_TIMEOUT_MS);
+
+// Each test starts with the runner that works and no record of what an earlier push sent through it.
+beforeEach(() => {
+  rmSync(runnerLog, { force: true });
+  runner(`echo "$*" >> '${runnerLog}'\n[ "$1" = "--" ] && shift\nexec "$@"`);
+});
 
 afterAll(() => {
   if (home !== "") rmSync(home, { recursive: true, force: true });
@@ -97,7 +101,7 @@ describe("a push through the installed hook", () => {
   }, PUSH_TIMEOUT_MS);
 
   test("RED: a planted rule violation blocks the push", () => {
-    const { status, stderr } = push("feat/rule", "core/src/main/kotlin/splice/core/Probe.kt", RULE_VIOLATION);
+    const { status, stderr } = push("feat/rule", TARGET, VIOLATION);
     expect(stderr).toContain("PRE-PUSH: FAIL");
     expect(stderr).toMatch(/✗ gateRules \(exit [1-9]/);
     expect(status).not.toBe(0);
@@ -113,13 +117,30 @@ describe("a push through the installed hook", () => {
   }, PUSH_TIMEOUT_MS);
 });
 
+describe("a commit through the installed hook", () => {
+  test("RED: a staged dependency the module law forbids blocks the commit, though the worktree no longer holds it", () => {
+    git(["checkout", "-q", "-f", "-B", "feat/module-law", "main"]);
+    const script = join(scratch, "core", "build.gradle.kts");
+    const lawful = readFileSync(script, "utf8");
+    writeFileSync(script, `${lawful}\ndependencies {\n    implementation(project(":app"))\n}\n`);
+    git(["add", "--", "core/build.gradle.kts"]);
+    writeFileSync(script, lawful);
+    const proc = Bun.spawnSync(["git", ...IDENTITY, "commit", "-q", "-m", "chore(test): a forbidden dependency"], { cwd: scratch, env: pushEnv(), stdout: "pipe", stderr: "pipe" });
+    expect(proc.stderr.toString()).toContain("MODULE LAW: :core may not depend on :app");
+    expect(proc.exitCode).not.toBe(0);
+    expect(git(["rev-parse", "HEAD"])).toBe(git(["rev-parse", "main"]));
+  }, PUSH_TIMEOUT_MS);
+});
+
 describe("where the push's legs run on a machine that names a runner", () => {
   test("the ast-grep walls and the no-Python wall go through the runner; the commit's title stays here", () => {
-    const log = existsSync(runnerLog) ? readFileSync(runnerLog, "utf8") : "";
+    // A Kotlin file is an input of both walls. Whether the push passes is the tests' above: this one reads where the walls ran.
+    push("feat/routing", TARGET, CLEAN);
+    const log = readFileSync(runnerLog, "utf8");
     expect(log).toContain('["bun","tools/gate","rules"]');
     expect(log).toContain('["bun","tools/gate","no-python"]');
     expect(log).not.toContain('"tools/gate","title"');
-  });
+  }, PUSH_TIMEOUT_MS);
 
   test("RED: a runner that fails before the legs run is reported as the runner's failure, not as a rule violation or a pass", () => {
     runner("echo 'runner: no machine accepted the job' >&2\nexit 1");

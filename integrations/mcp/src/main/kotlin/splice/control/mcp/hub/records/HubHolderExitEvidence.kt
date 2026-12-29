@@ -116,15 +116,8 @@ internal class HubHolderExitEvidence(
     private fun matches(receipt: JsonObject, socket: String, generation: String, tuple: String?): Boolean =
         JsonScalars.str(receipt, HubFields.SOCKET) == socket &&
             (tuple == null || JsonScalars.str(receipt, HubFields.TUPLE) == tuple) &&
-            receiptClaim(receipt)?.generation == generation &&
+            ownership.claim(receipt)?.generation == generation &&
             JsonScalars.long(receipt, HOLDER_EXIT_CONFIRMED_AT) != null
-
-    private fun receiptClaim(body: JsonObject): HubHolderScopeClaim? {
-        val generation = JsonScalars.str(body, HubFields.GENERATION)
-        val scope = JsonScalars.str(body, HubFields.SCOPE)
-        if (generation == null || scope == null) return null
-        return HubHolderScopeClaim(generation, scope)
-    }
 
     private fun write(path: Path, body: JsonObject): Boolean = try {
         SecureFile.writeAtomic0600(path, JsonWire.string(body))

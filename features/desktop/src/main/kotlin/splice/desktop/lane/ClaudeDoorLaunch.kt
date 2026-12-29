@@ -55,7 +55,7 @@ internal class ClaudeDoorLaunch(
     public suspend fun launchCommand(target: String?): DoorLaunchSpec {
         val lineup = lane.lineup()
         val provider = lineup.providers.firstOrNull { it.key == target }
-        return spec(lineup, provider?.let(lineup::pinnedOf)?.ifEmpty { null }, layLogin = true)
+        return spec(lineup, provider?.let(lineup::pinnedOf)?.ifEmpty { null }, layLogin = true).copy(provider = target)
     }
 
     /** Deprecated legacy head command fallback (such as `claudex`, `claude-grok`, `claude-kimi`) on a `0.7+`
@@ -74,7 +74,11 @@ internal class ClaudeDoorLaunch(
         val target = if (model != null) " on $model" else ""
         val notice = "$command is deprecated; running via claude-splice$target. " +
             "Switch to claude-splice (use /model to switch models)."
-        return spec(lineup, selector, layLogin = false).copy(notice = notice)
+        // Named while signed out too: its own calls are then refused, never sent to another provider.
+        val provider = candidates.firstNotNullOfOrNull { key ->
+            configuredProviders.firstOrNull { it.equals(key, ignoreCase = true) }
+        }
+        return spec(lineup, selector, layLogin = false).copy(notice = notice, provider = provider)
     }
 
     private fun legacyProviderCandidates(command: String, configuredProviders: Set<String>): List<String> {
@@ -102,7 +106,7 @@ internal class ClaudeDoorLaunch(
         val servedModels = served?.catalog?.live()?.availableModelIds()?.map {
             ids.idFor(lineup, served.catalog.wrap(it))
         }.orEmpty()
-        return GatewayAt(lane.door, lane.key.get(), lane.window(lineup), model, servedModels)
+        return GatewayAt(lane.door, lane.key.get(), lane.window(lineup), model, servedModels, provider)
     }
 
     private fun spec(lineup: DesktopLineup, selector: String?, layLogin: Boolean): DoorLaunchSpec {

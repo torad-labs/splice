@@ -13,6 +13,11 @@
 // stands in for it. Claude Code's start-up probe and its small-tier calls with no served model can still use the
 // caller's defaults. A provider whose `model_slots` maps a tier (opus, sonnet, haiku, fable) serves a bare Claude id of
 // that tier as the model it names, on the session's provider or the caller's default one: the person told it to.
+//
+// A session a provider's own command started (`claude-grok`, a door command) is on that provider until it names another.
+// Its own calls (a subagent's, an auto-mode review, a small-tier call that offers no tool) never leave the session's
+// provider, not even for a Claude model another provider serves: until Dec 29, 2026 a subagent that asked for haiku in
+// a `claudex` session ran on Anthropic. With that provider out of the door they are refused.
 package splice.desktop
 
 import splice.client.models.AnthropicTiers
@@ -70,6 +75,9 @@ internal class DoorRouting {
         val base = ModelTierSuffix.strip(ask.model)
         val tier = tiers.tierOf(base) ?: return null
         val native = tiers.modelOf(base)
+        val own = ask.launched != null &&
+            (ask.subagent || ask.autoModeReview || (tier == SMALL_TIER && ask.toolless))
+        if (own) return heldProvider(lineup, ask)?.let { onHeld(lineup, it, native, tier) }
         val picked = named && !ask.probe
         // A named model of Anthropic's a provider serves exactly runs there, as it always did. A bare Claude id no
         // provider serves is refused by name (Nov 17). Claude Code's own tier alias (`anthropic.<model>`) and its
@@ -130,9 +138,10 @@ internal class DoorRouting {
     private fun defaultProvider(lineup: DesktopLineup, default: String?): DoorProvider? =
         default?.let(lineup::findAny)?.first
 
-    /** The provider [ask]'s session is on, or null for a session on none. */
+    /** The provider [ask]'s session is on: the one of the last selector it named, else the one of the command that
+     *  started it; null for a session on none, and while that provider is not in the door. */
     private fun heldProvider(lineup: DesktopLineup, ask: DoorAsk): DoorProvider? =
-        ask.session?.let(sessions::get)?.let { key -> lineup.providers.firstOrNull { it.key == key } }
+        (ask.session?.let(sessions::get) ?: ask.launched)?.let { key -> lineup.providers.firstOrNull { it.key == key } }
 
     /** [tier] on the [provider] the session is on: the very model it names where [provider] serves it, else the
      *  provider's model for the tier, else its pinned model. A provider with no tier for it ran its pinned model, which

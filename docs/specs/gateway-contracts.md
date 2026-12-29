@@ -162,6 +162,24 @@ routes the old aggregate served; the full set is whatever the mounts under
 | GET /api/auth · POST /api/auth/:head/{refresh,login} | per-head auth; codex browser login |
 | GET /api/compact · GET /api/logs/:head | compact stats, per-head log tail |
 
+- **Signed Project inbox.** The bridge uses the management key for `POST /api/desktop/project-inbox`
+  and `GET /api/desktop/project-inbox/{id}`. Each POST carries string fields `action` (send, hurry, cancel),
+  `space` (Project ID), `target` (full local session ID), `session` (CLI ID), `id`, `text` and `signature`.
+  Sign the UTF-8 bytes of `JSON.stringify(["splice-project/v1",action,space,target,session,id,text])` with
+  the bridge's pinned Ed25519 key; encode the signature in standard base64. Keep all original values,
+  including whitespace, when signing another action. A replay returns the receipt; changed content under
+  the same ID gives 409. Cancel before send also reserves the ID. Hurry moves queued input ahead of ordinary
+  messages, in hurry order. Neither action changes an already claimed message.
+  `queued` means saved, not entered. The existing session hook receives an attempt-specific ID and exact
+  user text only while polling the matching Project session. The poll names its turn; the Linux loopback
+  connection must belong to the live CLI registered in that chat's own folder. A shared hook key is not
+  enough. `taken` means handed to this path. A confirmed miss returns to the queue for a different turn. No receipt after 30 seconds or an uncertain submit gives `unknown`, never an
+  automatic resend. A late `entered` can settle it. Only pending records contain signed words, under
+  owner-only `project-inbox` state. Terminal `entered` and `cancelled` receipts keep a digest, not the text.
+  GET explains blocked queued messages with `reason`: `session_changed`, `archived`, `gone`, `unavailable`
+  or `signing_key_changed`. The original binding never changes silently. Only after confirmed cancellation
+  can the bridge sign a fresh ID for a different CLI. This is separate from active-only
+  `/api/desktop/steer` and from peer messages.
 - **Head lifecycle is shared** (`HeadLifecycle`, `features/turns/src/main/kotlin/splice/head/lifecycle/`):
   every head runs inside the daemon's one JVM, so start, drain, stop and restart exist once per head,
   serialized under one mutex, behind the `Head` contract in `core/.../head/Head.kt`. The console's

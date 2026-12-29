@@ -355,6 +355,11 @@ class SideBySideCliLinkTest {
                 "symlinked-directory dot-dot pointing to a different file must not be classified as owned",
             )
             assertFalse(InstallLinker(TerminalOutput { }).runsShim("claude-splice", noEnv))
+
+            // The same relative text names one file from the link's folder and another from this process's.
+            val relativeShim = Path.of("share/splice-launch")
+            val foreign = Files.createSymbolicLink(bin.resolve("foreign"), relativeShim)
+            assertFalse(splice.storage.config.LauncherLinks().owns(foreign, relativeShim))
         }
     }
 }

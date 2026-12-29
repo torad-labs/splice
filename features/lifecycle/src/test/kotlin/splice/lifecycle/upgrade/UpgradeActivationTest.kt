@@ -41,6 +41,18 @@ class UpgradeActivationTest {
 
     private fun wrapper() = UpgradeWrapper(out, UpgradeProcess { _, _ -> UpgradeExit(0, "") })
 
+    /** Moves every link but the live jar's, which fails the first time. */
+    private fun failLiveOnce(layout: UpgradeLayout): LinkPointer {
+        var failed = false
+        return LinkPointer { link, targetPath ->
+            if (link == layout.liveJar && !failed) {
+                failed = true
+                throw IOException("disk full")
+            }
+            layout.point(link, targetPath)
+        }
+    }
+
     private fun target(link: Path) = Files.readSymbolicLink(link).toString()
 
     @Test
@@ -48,15 +60,8 @@ class UpgradeActivationTest {
         @TempDir home: Path,
     ) {
         val layout = layout(home)
-        var liveFailed = false
-        val failLive = LinkPointer { link, targetPath ->
-            if (link == layout.liveJar && !liveFailed) {
-                liveFailed = true
-                throw IOException("disk full")
-            }
-            layout.point(link, targetPath)
-        }
-        val refused = UpgradeActivation(out, layout, wrapper(), failLive).activate("9.9.9", "0.3.2") as Upgraded.Refused
+        val refused = UpgradeActivation(out, layout, wrapper(), failLiveOnce(layout))
+            .activate("9.9.9", "0.3.2") as Upgraded.Refused
         assertTrue(refused.reason.contains("0.3.2 restored"), refused.reason)
         assertEquals("0.3.2", target(layout.current), "current points back at the running release")
         assertFalse(Files.exists(layout.previous), "previous did not exist before and does not now")
@@ -84,15 +89,8 @@ class UpgradeActivationTest {
     fun `an activation that began without a live shim removes the one it wrote when it fails`(@TempDir home: Path) {
         val layout = layout(home)
         Files.delete(layout.liveShim)
-        var liveFailed = false
-        val failLive = LinkPointer { link, targetPath ->
-            if (link == layout.liveJar && !liveFailed) {
-                liveFailed = true
-                throw IOException("disk full")
-            }
-            layout.point(link, targetPath)
-        }
-        val refused = UpgradeActivation(out, layout, wrapper(), failLive).activate("9.9.9", "0.3.2") as Upgraded.Refused
+        val refused = UpgradeActivation(out, layout, wrapper(), failLiveOnce(layout))
+            .activate("9.9.9", "0.3.2") as Upgraded.Refused
         assertTrue(refused.reason.contains("0.3.2 restored"), refused.reason)
         assertFalse(Files.exists(layout.liveShim), "no shim before, no shim after: the new release's is not kept")
         assertEquals("0.3.2", target(layout.current))

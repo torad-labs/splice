@@ -19,6 +19,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -36,6 +37,9 @@ private const val LITE_HEADER = "x-openai-internal-codex-responses-lite"
 
 /** Outside the gpt-5.6 / gpt-6 pattern, and marked lite by the backend's list, as gpt-reserve is. */
 private const val LISTED_LITE = "gpt-reserve"
+
+/** A shorter prefix of [LISTED_LITE], which the list can mark otherwise. */
+private const val SHORTER_FULL = "gpt-res"
 
 /** Outside the pattern, marked lite, and hidden from the picker, as the backend lists codex-auto-review. */
 private const val HIDDEN_LITE = "codex-auto-review"
@@ -85,7 +89,10 @@ class ListedLiteShapeTest {
         val fixture = SignInRosterFixture(tmp, this, rows = listOf(CODE_MODE_MODEL, "$LISTED_LITE-preview"))
         try {
             withTimeout(60.seconds) {
-                fixture.signedInWith(listedModel(LISTED_LITE, codeModeOnly = false, lite = true))
+                fixture.signedInWith(
+                    listedModel(SHORTER_FULL, codeModeOnly = false, lite = false),
+                    listedModel(LISTED_LITE, codeModeOnly = false, lite = true),
+                )
 
                 val extended = fixture.sentTurn("$LISTED_LITE-preview")
                 assertTrue(extended.liteBody, "$LISTED_LITE-preview takes $LISTED_LITE's mark: ${extended.shape}")
@@ -195,14 +202,14 @@ private fun SignInRosterFixture.sentTurn(model: String): SentTurn {
  *  carry the sign-in's bearer. */
 private class SentTurn(body: String, private val headers: Map<String, String>) {
     private val json: JsonObject = Json.parseToJsonElement(body).jsonObject
-    private val firstInputType: String? =
-        ((json["input"] as? JsonArray)?.firstOrNull() as? JsonObject)?.get("type")?.jsonPrimitive?.content
+    private val inputTypes: List<String?> =
+        json.getValue("input").jsonArray.map { it.jsonObject["type"]?.jsonPrimitive?.content }
 
     /** Codex's lite construction: no top-level tools, and the tools in an additional_tools item first in the input. */
-    val liteBody: Boolean get() = "tools" !in json && firstInputType == "additional_tools"
+    val liteBody: Boolean get() = "tools" !in json && inputTypes.first() == "additional_tools"
 
-    /** The full shape: the tools at the top level, and no additional_tools item. */
-    val fullBody: Boolean get() = json["tools"] is JsonArray && firstInputType != "additional_tools"
+    /** The full shape: the tools at the top level, and no additional_tools item anywhere in the input. */
+    val fullBody: Boolean get() = json["tools"] is JsonArray && "additional_tools" !in inputTypes
 
     val parallelToolCalls: Boolean?
         get() = (json["parallel_tool_calls"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull()
@@ -211,5 +218,5 @@ private class SentTurn(body: String, private val headers: Map<String, String>) {
     val offered: Set<String> get() = offeredTools(json.toString())
 
     /** The fields that say which shape went out, for a failure's message. */
-    val shape: String get() = "top-level tools=${"tools" in json}, first input item=$firstInputType"
+    val shape: String get() = "top-level tools=${"tools" in json}, input items=$inputTypes"
 }

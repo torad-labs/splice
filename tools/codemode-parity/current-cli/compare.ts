@@ -29,13 +29,43 @@ export function protocolSequence(input: ObjectValue[]): ObjectValue[] {
 }
 
 // NativeSessionBinding.publicCellId: the host's own id behind the generation and random id of its session binding.
-const cellHandle = /\bg1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?=\d+\b)/g;
+const binding = "(g1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:)(?=\\d+";
+const cellHandle = new RegExp(`^()${binding}$)`), waitArgument = new RegExp(`^(\\{"cell_id":")${binding}")`);
+const runningHeader = new RegExp(`^(Script running with cell ID )${binding}\\nWall time [0-9]+\\.[0-9] seconds\\nOutput:\\n$)`);
+const missingCell = new RegExp(`^(Script error:\\nexec cell )${binding} not found$)`);
 
-/** The model gets an opaque cell handle from Splice and the host's id from Codex. One run must keep one binding. */
+/** The host's id behind one of Splice's cell handles. */
+export function hostCellId(handle: string): string { return handle.replace(cellHandle, "$1"); }
+
+/** The model gets an opaque cell handle from Splice and the host's id from Codex. One run must keep one binding.
+ * Only the texts that the gateway writes itself name a cell: a handle in a script, a notification or a result is the caller's. */
 export function hostCellIds(input: ObjectValue[]): ObjectValue[] {
-  const text = JSON.stringify(input), bindings = new Set(text.match(cellHandle));
+  const bindings = new Set<string>();
+  const named = (text: Json | undefined, pattern: RegExp): Json => typeof text !== "string" ? text! : text.replace(pattern, (_all, before: string, session: string) => { bindings.add(session); return before; });
+  const result = structuredClone(input);
+  for (const item of result) {
+    if (item.type === "function_call" && item.name === "wait") item.arguments = named(item.arguments, waitArgument);
+    if (!String(item.type).endsWith("_call_output") || item.name === "exec") continue;
+    if (!Array.isArray(item.output)) { item.output = named(item.output, runningHeader); continue; }
+    for (const [index, part] of (item.output as ObjectValue[]).entries()) {
+      if (part.type !== "input_text") continue;
+      if (index === 0) part.text = named(part.text, runningHeader);
+      else if (item.type === "function_call_output") part.text = named(part.text, missingCell);
+    }
+  }
   assert.ok(bindings.size <= 1, "Gateway cell handles name more than one session binding");
-  return JSON.parse(text.replace(cellHandle, "")) as ObjectValue[];
+  return result;
+}
+
+/** How much of the final history each request already held. The history only grows, so a call or result that came late shows here
+ * although the last request holds it. An interrupted cell's notification reaches the held request whenever its host sends it. */
+function historyGrowth(requests: ObjectValue[][], interrupted: boolean): number[] {
+  const settled = (items: ObjectValue[]) => interrupted ? items.filter(item => item.type !== "custom_tool_call_output" || item.name !== "exec") : items;
+  const final = settled(requests.at(-1)!);
+  return requests.map(settled).map(request => {
+    assert.deepStrictEqual(request, final.slice(0, request.length), "A model request rewrote or reordered its call history");
+    return request.length;
+  });
 }
 
 export function compareControlPackets(source: CliRun, candidate: ObjectValue, candidateDirectory?: string): void {
@@ -45,9 +75,12 @@ export function compareControlPackets(source: CliRun, candidate: ObjectValue, ca
   assert.equal(candidate.inputSha256, hash(sourceGatewayInputBytes(source)), "Gateway did not consume the bound scenario bytes");
   if (!Array.isArray(candidate.posted) || !candidate.posted.length) throw Error("Candidate gateway supplied no actual model requests");
   if (!source.observations.length) throw Error("Actual reference supplied no actual model requests");
-  const input = candidate.posted.at(-1);
-  if (!Array.isArray(input) || input.some(item => item === null || typeof item !== "object" || Array.isArray(item))) throw Error("Invalid candidate model input");
-  const reference = protocolSequence(source.observations.at(-1)!.input), actual = protocolSequence(hostCellIds(input as ObjectValue[]));
+  const posted = candidate.posted.map(input => {
+    if (!Array.isArray(input) || input.some(item => item === null || typeof item !== "object" || Array.isArray(item))) throw Error("Invalid candidate model input");
+    return protocolSequence(hostCellIds(input as ObjectValue[]));
+  });
+  const observed = source.observations.map(observation => protocolSequence(observation.input));
+  const reference = observed.at(-1)!, actual = posted.at(-1)!;
   const mcp = source.scenario.mcp ? sourceMcpTranscript(source) : undefined;
   let packets = [reference, actual];
   if (mcp && source.scenario.rankedSearch) {
@@ -55,6 +88,8 @@ export function compareControlPackets(source: CliRun, candidate: ObjectValue, ca
     packets = canonicalMcpSearchPackets(source, packets[0]!, packets[1]!);
   }
   assert.deepStrictEqual(packets[1], packets[0], "Actual source and gateway calls/results/history order differ");
+  const interrupted = Boolean(source.scenario.interruption);
+  assert.deepStrictEqual(historyGrowth(posted, interrupted), historyGrowth(observed, interrupted), "A call or result reached the gateway's model requests in another round than the source's");
   if (mcp) compareMcpBoundary(source.scenario.rankedSearch ? selectedMcpTranscript(source, mcp, actual) : mcp, candidate);
   if (source.scenario.applyPatch) {
     assert.ok(candidateDirectory, "Freeform comparison requires the actual candidate directory");

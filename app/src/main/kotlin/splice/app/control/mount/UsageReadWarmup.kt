@@ -97,10 +97,7 @@ internal class UsageReadWarmup(
         val state = states.computeIfAbsent(head.key) { State() }
         return synchronized(state) {
             if (sinceMs != null) state.wanted = minOf(state.wanted ?: sinceMs, sinceMs)
-            state.failure?.let { failure ->
-                state.failure = null
-                throw failure
-            }
+            state.takeFailure(requests = sinceMs != null)?.let { throw it }
             // Hourly totals need only their own read: a person who opens Accounts first is not made to wait for the
             // request window the Requests page needs, which is warmed right after its own head's totals.
             val satisfied = satisfied(state, sinceMs)
@@ -139,7 +136,7 @@ internal class UsageReadWarmup(
                     state.economicsReady = true
                     ready(head, "hourly totals")
                 },
-                onFailure = { failure -> state.failure = failure },
+                onFailure = { failure -> state.totalsFailure = failure },
             )
         }
         return economics
@@ -167,7 +164,7 @@ internal class UsageReadWarmup(
                     state.readySince = minOf(state.readySince ?: since, since)
                     ready(head, "requests")
                 },
-                onFailure = { failure -> state.failure = failure },
+                onFailure = { failure -> state.windowFailure = failure },
             )
         }
     }
@@ -193,6 +190,16 @@ internal class UsageReadWarmup(
         var economicsReady = false
         var readySince: Long? = null
         var loading = false
-        var failure: Throwable? = null
+        var totalsFailure: Throwable? = null
+        var windowFailure: Throwable? = null
+
+        /** What stopped the read a reader waits for, handed out once. A request window that failed is told to a reader
+         *  of the requests only: the hourly totals beside it are ready. */
+        fun takeFailure(requests: Boolean): Throwable? {
+            val totals = totalsFailure
+            totalsFailure = null
+            if (totals != null || !requests) return totals
+            return windowFailure.also { windowFailure = null }
+        }
     }
 }

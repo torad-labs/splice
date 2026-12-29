@@ -125,6 +125,12 @@
       "command": ["bun", "test", "tools/lib"]
     },
     {
+      "task": "e2eHarnessTests",
+      "inputs": ["tools/e2e/**","tools/lib/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/gate/src/lib/handled-error.ts","fixtures/conformance/**","integrations/codemode-bridge/src/main/resources/splice/codemode/bridge/code-mode-orchestration.txt","core/src/main/kotlin/splice/core/topology/TopologySchema.kt","core/src/main/kotlin/splice/core/topology/AuthKind.kt","core/src/main/kotlin/splice/core/prompt/HeadSystemPrompt.kt","package.json","bun.lock"],
+      "why": "The e2e commands judge the packaged gateway, so each must refuse a run that proves nothing. These start the real commands against stand-in programs with bad evidence: a stranger on a port they are about to send a key to, right answers with no traffic behind them, a cut-off stream, a missing option value.",
+      "command": ["bun", "test", "--timeout=60000", "tools/e2e/test/harness"]
+    },
+    {
       "task": "scriptModTests",
       "inputs": ["features/desktop/src/main/resources/splice-scripts/**","features/desktop/test/**","features/desktop/types/**","features/desktop/tsconfig.json","package.json","bun.lock"],
       "why": "The Claude Code mod that runs GPT's scripts in a session, against a stand-in for Claude Code. Claude Code skips a hook for every call made inside it, so on Dec 22, 2026 a /code-review that GPT started from a script had each of its own scripts go unanswered, and it reported an empty list of findings.",

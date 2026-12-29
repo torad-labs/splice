@@ -76,25 +76,24 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
 
     /** POST /api/peers/self/inbox/ack {"through": seq}. */
     public suspend fun ack(call: ApplicationCall, principal: PeerPrincipal) {
-        val stale = authorized(principal)
-        if (stale != null) {
-            stale.send(call)
-            return
-        }
         val through = JsonScalars.long(jsonBody.parse(call), "through")?.takeIf { it >= 0 }
-        val mail = parts.mail
-        val answer = when {
-            through == null -> PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"through\": <seq>}")
-            mail == null -> PeerReplies.refuse(HttpStatusCode.ServiceUnavailable, PEER_MAIL_UNWIRED)
-            else -> {
-                if (principal.name.startsWith("dp-")) {
-                    parts.desktopDelivery?.acknowledge(principal.name, mail.readCursor(principal.name), through)
-                }
-                val read = mail.ack(principal.name, through)
-                PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("read", read) })
-            }
+        acked(principal, through).send(call)
+    }
+
+    /** The journal is found by name, so the principal is checked after each wait: once the body has come, and once the
+     *  writers of a Project chat's mail are told. A peer registered under the name meanwhile keeps its mail unread. */
+    private suspend fun acked(principal: PeerPrincipal, through: Long?): PeerAnswer {
+        authorized(principal)?.let { return it }
+        if (through == null) {
+            return PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"through\": <seq>}")
         }
-        answer.send(call)
+        val mail = parts.mail ?: return PeerReplies.refuse(HttpStatusCode.ServiceUnavailable, PEER_MAIL_UNWIRED)
+        if (principal.name.startsWith("dp-")) {
+            parts.desktopDelivery?.acknowledge(principal.name, mail.readCursor(principal.name), through)
+            authorized(principal)?.let { return it }
+        }
+        val read = mail.ack(principal.name, through)
+        return PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("read", read) })
     }
 
     /** GET /api/peers/self/sent/{msgId}: the send's outcome and the receipt that came back for it, if one did. A

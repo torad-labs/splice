@@ -1,7 +1,7 @@
 // What passes between the telemetry relay and the operator's collector beside the telemetry itself
 // (docs/specs/server-mode.md, F8), over the listener: the collector is told the encoding and nothing else a client put
-// in its content type, and an answer that is too long or never ends, or whose type cannot be read, is a failure of the collector the
-// laptop is told of at once.
+// in its content type, and an answer that is too long, never ends or has a type that cannot be read is a failure of
+// the collector, which the laptop is told of.
 package splice.server.telemetry
 
 import com.sun.net.httpserver.HttpExchange

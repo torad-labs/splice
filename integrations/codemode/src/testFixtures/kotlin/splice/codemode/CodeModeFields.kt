@@ -31,7 +31,7 @@ internal object CodeModeFields {
             ?: throw IOException("Code-mode protocol field $name must be a string")
 
     fun requiredBoolean(frame: JsonObject, name: String): Boolean =
-        (frame[name] as? JsonPrimitive)?.booleanOrNull
+        (frame[name] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
             ?: throw IOException("Code-mode protocol field $name must be a boolean")
 
     fun requiredArray(frame: JsonObject, name: String): JsonArray =

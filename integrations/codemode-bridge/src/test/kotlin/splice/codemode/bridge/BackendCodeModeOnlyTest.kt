@@ -12,7 +12,7 @@ import splice.core.model.ModelRuntimeMetadata
 
 class BackendCodeModeOnlyTest : CodeModeBridgeTestSupport() {
 
-    /** The marks the backend's catalog carried on 2026-09-29: seven listed rows and gpt-5.5, which has none. */
+    /** Rows as the backend's catalog marked them on 2026-09-29: gpt-5.5 has no mark. */
     private val backend = listOf(
         DiscoveredModel("gpt-6.1-sol", runtimeMetadata = ModelRuntimeMetadata(toolMode = "code_mode_only")),
         DiscoveredModel("gpt-6-luna", runtimeMetadata = ModelRuntimeMetadata(toolMode = "code_mode_only")),

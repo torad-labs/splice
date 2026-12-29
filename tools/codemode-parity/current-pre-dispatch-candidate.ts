@@ -17,7 +17,7 @@ async function retireOwnedNative(directory: string): Promise<void> {
   let text: string; try { text = await readFile(resolve(directory, "events.jsonl"), "utf8"); } catch (err) { if (!isErrno(err, "ENOENT")) recordHandledError("parity.pre-dispatch.read-events", err); return; }
   // A killed fixture can leave a torn last row. It must not hide the processes the complete rows name.
   const events: any[] = [], malformed: string[] = [];
-  for (const line of text.split("\n").filter(Boolean)) try { events.push(JSON.parse(line)); } catch { malformed.push(line); }
+  for (const line of text.split("\n").filter(Boolean)) try { events.push(JSON.parse(line)); } catch (err) { if (!(err instanceof SyntaxError)) throw err; malformed.push(line); }
   const owned = events.filter(event => event.kind === "native_process");
   const cleanup: unknown[] = [];
   for (const event of owned) {

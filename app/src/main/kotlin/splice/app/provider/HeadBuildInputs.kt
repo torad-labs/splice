@@ -1,9 +1,3 @@
-// PORT-OF: splice/app/Daemon.kt (HeadBuildInputs.resolveHeadConfig/resolveProviderConfig/
-// modelOptionsCache, Daemon.providerContext) @ ed5c868 — invariants unchanged: declared data ->
-// the typed inputs a provider or launch spec needs, plus the per-head resolver that turns declared
-// topology into an effective one. providerContext moved out of Daemon alongside the two resolvers
-// it is the sole caller of, making this class the complete "declared data + effective per-head
-// config -> typed ProviderBuild" resolver its own KDoc already claimed to be.
 package splice.app.provider
 
 import kotlinx.serialization.json.JsonElement

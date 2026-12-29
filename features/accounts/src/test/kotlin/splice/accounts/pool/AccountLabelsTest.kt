@@ -31,6 +31,14 @@ import java.nio.file.Path
 class AccountLabelsTest {
     private val stored = AccountRef.of("acct-stored")
 
+    /** The roster in [body], each login's fields by its label. */
+    private class Roster(body: String) {
+        private val rows = Json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray
+            .associate { it.jsonObject.getValue("label").jsonPrimitive.content to it.jsonObject }
+
+        fun read(label: String, field: String) = rows.getValue(label).getValue(field).jsonPrimitive.content
+    }
+
     private fun account(label: String, plan: String) = HeadAccountView(label, false, false, true, plan)
 
     private fun head(
@@ -71,10 +79,7 @@ class AccountLabelsTest {
             "work" to ("plus" to "acct-named"),
         )
         val body = AccountsRoute(mapOf("codex" to head(pool))).accountsJson()
-        val rows = Json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray
-            .associateBy { it.jsonObject.getValue("label").jsonPrimitive.content }
-            .mapValues { (_, row) -> row.jsonObject }
-        fun read(label: String, field: String) = rows.getValue(label).getValue(field).jsonPrimitive.content
+        val read = Roster(body)::read
 
         // two unnamed Plus logins are told apart by number, in roster order; a named one never takes a number
         assertEquals("Plus", read("plus-$stored", "display_name"))
@@ -125,10 +130,7 @@ class AccountLabelsTest {
             ),
             names = names,
         ).accountsJson()
-        val rows = Json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray
-            .associateBy { it.jsonObject.getValue("label").jsonPrimitive.content }
-            .mapValues { (_, row) -> row.jsonObject }
-        fun read(label: String, field: String) = rows.getValue(label).getValue(field).jsonPrimitive.content
+        val read = Roster(body)::read
 
         assertEquals(longEmail, read("codex-2", "display_name"), "a normal long email remains the account's default")
         assertEquals("true", read("codex-2", "label_default"))

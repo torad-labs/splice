@@ -2,21 +2,19 @@
 // McpMount retains registration, management authentication and the host's bound-resource lifecycle.
 package splice.app.control.api.mcp
 
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
-import io.ktor.server.response.respondText
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import splice.app.control.NoStoreReply
 import splice.client.mcp.McpAccessKey
 import splice.client.mcp.McpHeaderRegeneration
 import splice.client.mcp.McpHeaderUpdate
@@ -52,20 +50,12 @@ internal class McpAccessRoutes(private val key: McpAccessKey) {
         if (request.previousKey != null) return refuse(call, "rotation does not accept previous_key")
         mutation.withLock {
             var rotated = false
-            try {
+            answeringFailures(call, "rotate", { rotated }) {
                 val previous = key()
                 val updates = prepare(call, request, previous)
                 val replacement = key.rotate(previous)
                 rotated = true
                 publish(call, updates, replacement, rotated)
-            } catch (e: IOException) {
-                failure(call, rotated, "MCP publication or header preflight failed: ${SafeFailureText.render(e)}")
-            } catch (failure: IllegalArgumentException) {
-                HandledFailures.record("control.mcp_access.rotate_preflight", failure)
-                failure(call, rotated, "MCP header preflight requires valid JSON and file paths")
-            } catch (failure: UnsupportedOperationException) {
-                HandledFailures.record("control.mcp_access.rotate_permissions", failure)
-                failure(call, rotated, "MCP state requires owner-only filesystem permissions")
             }
         }
     }
@@ -77,19 +67,35 @@ internal class McpAccessRoutes(private val key: McpAccessKey) {
         val previous = request.revokedBearer()
             ?: return refuse(call, "header regeneration requires previous_key")
         mutation.withLock {
-            try {
+            answeringFailures(call, "headers", { false }) {
                 val replacement = key()
-                if (previous == replacement) return@withLock refuse(call, "previous_key is still active")
-                publish(call, prepare(call, request, previous), replacement, rotated = false)
-            } catch (e: IOException) {
-                failure(call, false, "MCP publication or header preflight failed: ${SafeFailureText.render(e)}")
-            } catch (failure: IllegalArgumentException) {
-                HandledFailures.record("control.mcp_access.headers_preflight", failure)
-                failure(call, false, "MCP header preflight requires valid JSON and file paths")
-            } catch (failure: UnsupportedOperationException) {
-                HandledFailures.record("control.mcp_access.headers_permissions", failure)
-                failure(call, false, "MCP state requires owner-only filesystem permissions")
+                if (previous == replacement) {
+                    refuse(call, "previous_key is still active")
+                } else {
+                    publish(call, prepare(call, request, previous), replacement, rotated = false)
+                }
             }
+        }
+    }
+
+    /** Runs one [operation] on the key, answering what stops it. [rotated] is asked as it is answered: a rotation can
+     *  fail after the new key is out. */
+    private suspend inline fun answeringFailures(
+        call: ApplicationCall,
+        operation: String,
+        rotated: () -> Boolean,
+        work: () -> Unit,
+    ) {
+        try {
+            work()
+        } catch (e: IOException) {
+            failure(call, rotated(), "MCP publication or header preflight failed: ${SafeFailureText.render(e)}")
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("control.mcp_access.${operation}_preflight", failure)
+            failure(call, rotated(), "MCP header preflight requires valid JSON and file paths")
+        } catch (failure: UnsupportedOperationException) {
+            HandledFailures.record("control.mcp_access.${operation}_permissions", failure)
+            failure(call, rotated(), "MCP state requires owner-only filesystem permissions")
         }
     }
 
@@ -145,23 +151,19 @@ internal class McpAccessRoutes(private val key: McpAccessKey) {
             put("access_key_file", key.publicationFile().toString())
             putJsonArray("files") { files.forEach { add(it) } }
         }
-        reply(call, body, if (failed) HttpStatusCode.InternalServerError else HttpStatusCode.OK)
+        val status = if (failed) HttpStatusCode.InternalServerError else HttpStatusCode.OK
+        NoStoreReply(status, body).send(call)
     }
 
     private suspend fun refuse(call: ApplicationCall, message: String) =
-        reply(call, buildJsonObject { put("error", message) }, HttpStatusCode.BadRequest)
+        NoStoreReply(HttpStatusCode.BadRequest, buildJsonObject { put("error", message) }).send(call)
 
     private suspend fun failure(call: ApplicationCall, rotated: Boolean, message: String) {
         val body = buildJsonObject {
             put("rotated", rotated)
             put("error", message)
         }
-        reply(call, body, HttpStatusCode.InternalServerError)
-    }
-
-    private suspend fun reply(call: ApplicationCall, body: JsonObject, status: HttpStatusCode) {
-        call.response.headers.append("Cache-Control", "no-store")
-        call.respondText(body.toString(), ContentType.Application.Json, status)
+        NoStoreReply(HttpStatusCode.InternalServerError, body).send(call)
     }
 }
 

@@ -17,7 +17,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
+import java.nio.file.Path
 
 private const val TWO_WEEKLY_RESETS = """{"cedar_ember":{"eligible":true,"grants":[
 {"id":"weekly-1","type":"weekly","resets_total":1,"resets_left":1,"clears":["seven_day"],"usable_now":true},
@@ -26,6 +28,9 @@ private const val TWO_WEEKLY_RESETS = """{"cedar_ember":{"eligible":true,"grants
 private const val FIRST_PROFILE = """{"account":{"uuid":"account-a"},"organization":{"uuid":"org-a"}}"""
 
 class ClaudeLimitResetsTest {
+    @TempDir
+    lateinit var dir: Path
+
     /** Every spend's grant and request id, in order. */
     private val spends = mutableListOf<Pair<String, String>>()
 
@@ -38,28 +43,31 @@ class ClaudeLimitResetsTest {
     /** Anthropic's profile of the login that holds the label now; null when it cannot be read. */
     private var profile: String? = FIRST_PROFILE
 
-    private val resets = ClaudeLimitResets(
-        { "claude-cli/2.1.325" },
-        {},
-        AuthClient {
-            HttpClient(
-                MockEngine { request ->
-                    when {
-                        request.method == HttpMethod.Post -> {
-                            val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
-                            val sent = listOf("grant_id", "request_id").map { body.getValue(it).jsonPrimitive.content }
-                            spends += sent.first() to sent.last()
-                            orgs += request.url.encodedPath.substringAfter("organizations/").substringBefore('/')
-                            val status = answers.removeFirst() ?: throw IOException("the answer was lost")
-                            respond("""{"result":"reset","resets_left":0}""", status)
-                        }
-                        request.url.encodedPath == "/api/oauth/usage" -> respond(TWO_WEEKLY_RESETS)
-                        else -> respond(profile ?: throw IOException("the profile was lost"))
-                    }
-                },
-            ) { install(HttpTimeout) }
+    private val resets by lazy {
+        ClaudeLimitResets(
+            { "claude-cli/2.1.325" },
+            {},
+            UnconfirmedSpends(dir.resolve("unconfirmed-resets.json")),
+            AuthClient { anthropic() },
+        )
+    }
+
+    private fun anthropic() = HttpClient(
+        MockEngine { request ->
+            when {
+                request.method == HttpMethod.Post -> {
+                    val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+                    val sent = listOf("grant_id", "request_id").map { body.getValue(it).jsonPrimitive.content }
+                    spends += sent.first() to sent.last()
+                    orgs += request.url.encodedPath.substringAfter("organizations/").substringBefore('/')
+                    val status = answers.removeFirst() ?: throw IOException("the answer was lost")
+                    respond("""{"result":"reset","resets_left":0}""", status)
+                }
+                request.url.encodedPath == "/api/oauth/usage" -> respond(TWO_WEEKLY_RESETS)
+                else -> respond(profile ?: throw IOException("the profile was lost"))
+            }
         },
-    )
+    ) { install(HttpTimeout) }
 
     private suspend fun ask(): String = resets.spend("work", "synthetic-token", "weekly").outcome
 

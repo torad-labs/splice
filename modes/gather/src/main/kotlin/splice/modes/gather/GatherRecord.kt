@@ -15,6 +15,11 @@ import splice.modes.api.ModeStore
 
 private const val LATEST_KEY = "_latest"
 
+/** why: the store turns every character outside letters, digits, "-" and "_" into "_", so only an id that starts with a
+ *  letter or a digit is sure to miss [LATEST_KEY]; any other is kept under this prefix. */
+private const val ODD_SESSION_PREFIX = "session-"
+private val PLAIN_SESSION = Regex("[A-Za-z0-9].*", RegexOption.DOT_MATCHES_ALL)
+
 /** Summary metadata recorded for one session_start gather invocation. */
 internal data class GatherRecord(
     val session: String,
@@ -52,12 +57,12 @@ internal data class GatherRecord(
 internal class GatherRecords {
     fun save(store: ModeStore, record: GatherRecord) {
         val wire = JsonWire.string(record.toJson())
-        if (record.session.isNotBlank()) store.write(record.session, wire)
+        if (record.session.isNotBlank()) store.write(keyOf(record.session), wire)
         store.write(LATEST_KEY, wire)
     }
 
     fun read(store: ModeStore, session: String?): JsonObject? {
-        val key = session?.takeIf(String::isNotBlank) ?: LATEST_KEY
+        val key = session?.takeIf(String::isNotBlank)?.let(::keyOf) ?: LATEST_KEY
         val raw = store.read(key) ?: return null
         return try {
             Json.parseToJsonElement(raw) as? JsonObject
@@ -69,4 +74,7 @@ internal class GatherRecords {
             null
         }
     }
+
+    private fun keyOf(session: String): String =
+        if (PLAIN_SESSION.matches(session)) session else ODD_SESSION_PREFIX + session
 }

@@ -10,7 +10,6 @@ import splice.core.util.MonoClock
 import splice.core.util.WallClock
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.FileIoSink
-import splice.storage.io.FileIoTask
 import splice.storage.io.FileIoWrite
 import splice.storage.io.JsonlSink
 import splice.storage.io.PerfWorkBudget
@@ -40,6 +39,9 @@ public class RequestEvidenceFiles(
 
     // Guarded by [admission].
     private var closed = false
+
+    // Writes the file lane accepted and has not finished. Guarded by [admission].
+    private var outstanding = 0
     private val retentionWriter = RequestEvidenceRetentionWriter(
         this.directory.resolve(RequestEvidenceFormat.RETENTION_FILE),
         EVIDENCE_MANIFEST_BYTES,
@@ -64,7 +66,7 @@ public class RequestEvidenceFiles(
         val lease = PerfWorkBudget.acquire(COVERAGE_WORK_BYTES, PerfWorkBudget.Kind.EVIDENCE_COVERAGE)
             ?: return false.also { coverageSink.reject() }
         val until = coverage.boundary()
-        val queued = AsyncFileIo.submitFor(lane, coverageSink) {
+        val queued = queue(coverageSink) {
             lease.use {
                 SecureFile.ownerOnlyDirectory(
                     directory,
@@ -92,7 +94,7 @@ public class RequestEvidenceFiles(
         synchronized(admission) { closed || record.record() }
 
     internal fun submit(head: String, sink: FileIoSink, write: FileIoWrite): Boolean = synchronized(admission) {
-        val queued = AsyncFileIo.submitFor(lane, sink) {
+        val queued = queue(sink) {
             var success = false
             try {
                 success = write.write()
@@ -107,14 +109,34 @@ public class RequestEvidenceFiles(
 
     override fun close(): Unit = close(EVIDENCE_CLOSE_SETTLE_MS)
 
-    /** Waits [settleMs] for the queued writes. When they take longer, the coverage lock is let go right after them. */
+    /** Waits [settleMs] for the queued writes. When they take longer, the last of them lets the coverage lock go. */
     public fun close(settleMs: Long) {
         synchronized(admission) { closed = true }
-        if (AsyncFileIo.awaitDirectory(directory, settleMs)) {
-            coverage.close()
-        } else {
-            if (!AsyncFileIo.submitFor(lane, FileIoTask { coverage.close() })) return
+        AsyncFileIo.awaitDirectory(directory, settleMs)
+        synchronized(admission) { release() }
+    }
+
+    /** Queues [write] on the file lane, under [admission]. Once the store is closed, the last such write to finish
+     *  lets the coverage lock go itself: a task queued for that is one more a full lane refuses, and then nothing is
+     *  left to let it go. */
+    private fun queue(sink: FileIoSink, write: FileIoWrite): Boolean {
+        val queued = AsyncFileIo.submitFor(lane, sink) {
+            try {
+                write.write()
+            } finally {
+                synchronized(admission) {
+                    outstanding--
+                    release()
+                }
+            }
         }
+        if (queued) outstanding++
+        return queued
+    }
+
+    /** Lets the coverage lock go when the store is closed and no accepted write is left to use it. Under [admission]. */
+    private fun release() {
+        if (closed && outstanding == 0) coverage.close()
     }
 
     @Synchronized

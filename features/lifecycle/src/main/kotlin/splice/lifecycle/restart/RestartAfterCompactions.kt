@@ -116,7 +116,7 @@ public class RestartAfterCompactions(
     // A cancelled wait (a `now` that drained already) ends in the interrupt and never drains again;
     // the check under the lock covers a `now` that lands between the wait's end and this drain.
     private suspend fun drainAfterWait(shutdown: ShutdownDaemon, mode: CompactionWaitMode) {
-        val waited = Cancellables.runCatchingCancellable { runInterruptible { wait.await(mode) } }
+        val waited = Cancellables.runCatchingBestEffort { runInterruptible { wait.await(mode) } }
         val mine = currentCoroutineContext().job
         waited.exceptionOrNull()?.let { failure ->
             synchronized(lock) { if (pending === mine) pending = null }

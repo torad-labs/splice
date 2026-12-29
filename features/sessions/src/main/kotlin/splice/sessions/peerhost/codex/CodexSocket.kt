@@ -15,6 +15,7 @@ import java.nio.channels.SocketChannel
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.locks.ReentrantLock
 
 // why: the cap on one Codex message; a thread read with turns stays under it.
 private const val MAX_MESSAGE_BYTES = 8_388_608
@@ -59,17 +60,14 @@ internal class CodexSocket(private val channel: SocketChannel) : AutoCloseable {
     private val input = DataInputStream(Channels.newInputStream(channel).buffered())
     private val output: OutputStream = Channels.newOutputStream(channel)
     private val random = SecureRandom()
-    private val ioLock = Any()
+    private val writing = ReentrantLock()
 
     /** Asks for the upgrade and checks the answer: true once the WebSocket is open. */
     public fun handshake(): Boolean {
         val key = Base64.getEncoder().encodeToString(ByteArray(NONCE_BYTES).also(random::nextBytes))
         val request = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
             "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n\r\n"
-        synchronized(ioLock) {
-            output.write(request.toByteArray(Charsets.US_ASCII))
-            output.flush()
-        }
+        write(request.toByteArray(Charsets.US_ASCII))
         val lines = headers(input).split("\r\n")
         val accept = lines.drop(1)
             .firstOrNull { line -> line.substringBefore(':').trim().equals(ACCEPT_HEADER, ignoreCase = true) }
@@ -139,7 +137,7 @@ internal class CodexSocket(private val channel: SocketChannel) : AutoCloseable {
         return Frame(first and FIN != 0, first and OPCODE_MASK, payload)
     }
 
-    /** One masked frame, written whole under the lock so frames from two threads never interleave. */
+    /** One masked frame, written whole so frames from two threads never interleave. */
     private fun frame(opcode: Int, payload: ByteArray) {
         val head = ByteArrayOutputStream()
         head.write(FIN or opcode)
@@ -163,9 +161,17 @@ internal class CodexSocket(private val channel: SocketChannel) : AutoCloseable {
         val masked = ByteArray(payload.size) { index ->
             (payload[index].toInt() xor mask[index % MASK_BYTES].toInt()).toByte()
         }
-        synchronized(ioLock) {
-            output.write(head.toByteArray() + masked)
+        write(head.toByteArray() + masked)
+    }
+
+    /** Writes [bytes] whole. An interrupt ends the wait for another thread's frame as it ends the write itself. */
+    private fun write(bytes: ByteArray) {
+        writing.lockInterruptibly()
+        try {
+            output.write(bytes)
             output.flush()
+        } finally {
+            writing.unlock()
         }
     }
 

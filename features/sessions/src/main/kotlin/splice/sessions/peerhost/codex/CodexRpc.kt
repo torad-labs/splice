@@ -30,6 +30,10 @@ import java.util.concurrent.atomic.AtomicLong
 // why: JSON-RPC 2.0's "method not found", the answer to a request this client does not serve.
 private const val METHOD_NOT_FOUND = -32_601
 
+// why: a notification or a refusal is a few hundred bytes; one still unwritten after 5 s is to an app-server that
+// stopped reading.
+private const val CONTROL_WRITE_TIMEOUT_MS = 5_000L
+
 private const val JSONRPC = "jsonrpc"
 private const val VERSION = "2.0"
 private const val ID = "id"
@@ -49,7 +53,7 @@ internal sealed class CodexAnswer {
 
     data class Error(public val message: String) : CodexAnswer()
 
-    /** No answer: [sent] when the request went out first, so the app-server may have acted on it. */
+    /** No answer: [sent] once writing the request began, as the app-server may then have acted on it. */
     data class Lost(public val reason: String, public val sent: Boolean) : CodexAnswer()
 }
 
@@ -81,7 +85,8 @@ internal class CodexRpc(private val socket: CodexSocket, private val io: Corouti
         return ended
     }
 
-    /** Sends [method] with [params] and waits at most [timeoutMs] for its answer. */
+    /** Sends [method] with [params] and waits for its answer, both within [timeoutMs]. A request that could not be
+     *  written whole ends the connection, as nothing can follow a broken frame. */
     public suspend fun request(method: String, params: JsonObject, timeoutMs: Long): CodexAnswer {
         val id = ids.getAndIncrement()
         val answer = CompletableDeferred<CodexAnswer>()
@@ -92,19 +97,25 @@ internal class CodexRpc(private val socket: CodexSocket, private val io: Corouti
             put(METHOD, method)
             put(PARAMS, params)
         }
-        val unsent = if (open) send(message) else "the connection to the app-server had closed"
-        if (unsent != null) {
+        try {
+            if (!open) return CodexAnswer.Lost("the connection to the app-server had closed", sent = false)
+            var written = false
+            val got = withTimeoutOrNull(timeoutMs) {
+                val unwritten = write(message)
+                written = unwritten == null
+                if (unwritten == null) answer.await() else CodexAnswer.Lost(unwritten, sent = true)
+            }
+            if (!written) close()
+            val missing = if (written) "answer" else "take"
+            val waited = Duration.ofMillis(timeoutMs).toSeconds()
+            return got ?: CodexAnswer.Lost("the app-server did not $missing $method in $waited s", sent = true)
+        } finally {
             pending.remove(id)
-            return CodexAnswer.Lost(unsent, sent = false)
         }
-        val got = withTimeoutOrNull(timeoutMs) { answer.await() }
-        pending.remove(id)
-        val waited = Duration.ofMillis(timeoutMs).toSeconds()
-        return got ?: CodexAnswer.Lost("the app-server did not answer $method in $waited s", sent = true)
     }
 
     /** Sends a notification; why it could not go, or null. */
-    public suspend fun notify(method: String): String? = send(
+    public suspend fun notify(method: String): String? = control(
         buildJsonObject {
             put(JSONRPC, VERSION)
             put(METHOD, method)
@@ -116,7 +127,17 @@ internal class CodexRpc(private val socket: CodexSocket, private val io: Corouti
         socket.close()
     }
 
-    private suspend fun send(message: JsonObject): String? = try {
+    /** Writes a message that gets no answer; why it could not go, or null. The reader waits for its own refusals, so an
+     *  app-server that stopped reading ends the connection rather than hold every answer behind them. */
+    private suspend fun control(message: JsonObject): String? {
+        var unwritten: String? = "the app-server stopped reading"
+        withTimeoutOrNull(CONTROL_WRITE_TIMEOUT_MS) { unwritten = write(message) }
+        if (unwritten != null) close()
+        return unwritten
+    }
+
+    /** Writes [message]; why it could not be written, or null. */
+    private suspend fun write(message: JsonObject): String? = try {
         runInterruptible(io) { socket.send(JsonWire.string(message)) }
         null
     } catch (failure: IOException) {
@@ -155,7 +176,7 @@ internal class CodexRpc(private val socket: CodexSocket, private val io: Corouti
 
     /** A request the app-server made of this client, such as an approval: the helper serves none. */
     private suspend fun refuse(id: JsonElement) {
-        send(
+        control(
             buildJsonObject {
                 put(JSONRPC, VERSION)
                 put(ID, id)

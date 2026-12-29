@@ -335,7 +335,7 @@ class DesktopGeminiTransportTest {
             assertEquals("Ready.", reply.rest())
 
             val next = buildJsonArray {
-                add(first.first())
+                first.forEach(::add)
                 addJsonObject {
                     put("role", "assistant")
                     put("content", "Ready.")
@@ -402,6 +402,7 @@ class DesktopGeminiTransportTest {
                 assertTrue(step.encodeToByteArray().size <= 41_000)
             }
             val historyText = historySteps.joinToString("") { it.substringAfter('\n') }
+            assertTrue("System: Earlier environment" in historyText && "User: Earlier environment" !in historyText)
             assertTrue("[START_MARK]" in historyText && "[END_MARK]" in historyText)
             assertTrue("record 1" in historyText && "ARCHIVE_TAIL" !in historyText)
             val pages = Regex("record 1, pages 1-(\\d+)").find(historyText)!!.groupValues[1].toInt()
@@ -426,6 +427,10 @@ class DesktopGeminiTransportTest {
         }
 
     private fun longHistoryMessages(opening: String, archive: String, summary: String): JsonArray = buildJsonArray {
+        addJsonObject {
+            put("role", "system")
+            put("content", "Earlier environment")
+        }
         addJsonObject { put("role", "user"); put("content", opening) }
         addJsonObject {
             put("role", "assistant")

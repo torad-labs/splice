@@ -51,10 +51,12 @@ internal object DoorAgyRequestParser {
         turn: DoorTurnScope = DoorTurnScope(),
     ): DoorAgyAsk {
         // Desktop Projects can put model or environment notes AFTER the user or tool result. They
-        // vary on retries and disappear on follow-ups. Keep them out of the transcript and turn ID.
+        // can disappear or move into history. Preserve their order on a cold start, but only
+        // conversational messages belong to the continuity check and tool receipt identity.
         val active = (handoff.active(request)["messages"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-        val messages = active.dropLastWhile { JsonScalars.str(it, ASK_ROLE) == "system" }
-        val notes = active.drop(messages.size).mapNotNull { parseSystemPrompt(it[ASK_CONTENT]) }
+        val throughLast = active.dropLastWhile { JsonScalars.str(it, ASK_ROLE) == ASK_SYSTEM }
+        val messages = throughLast.filterNot { JsonScalars.str(it, ASK_ROLE) == ASK_SYSTEM }
+        val notes = active.drop(throughLast.size).mapNotNull { parseSystemPrompt(it[ASK_CONTENT]) }
         val systemPrompt = parseSystemPrompt(request["system"])
         val tools = parseTools(request["tools"] as? JsonArray, turn.localTools)
         val effort = parseEffort(request)
@@ -64,7 +66,7 @@ internal object DoorAgyRequestParser {
         val trailingToolResults = extractToolResults(content)
         val latestUserContent = if (lastIsUser) freshPromptContent(last?.get(ASK_CONTENT), messages) else null
         val conversationKey = deriveConversationKey(messages, turn.sessionHint)
-        val earlier = messages.dropLast(1)
+        val earlier = throughLast.dropLast(1)
         return DoorAgyAsk(
             model = upstreamModel,
             effort = effort,
@@ -108,7 +110,11 @@ internal object DoorAgyRequestParser {
 
     internal fun formatMessage(message: JsonObject, records: DoorHistoryRecords? = null): String? {
         val role = JsonScalars.str(message, ASK_ROLE) ?: return null
-        val label = if (role == ASK_ASSISTANT) "Assistant" else "User"
+        val label = when (role) {
+            ASK_ASSISTANT -> "Assistant"
+            ASK_SYSTEM -> "System"
+            else -> "User"
+        }
         val body = formatContent(message[ASK_CONTENT], records)
         return body.takeIf { it.isNotEmpty() }?.let { "$label: $it" }
     }
@@ -273,6 +279,7 @@ internal const val ASK_CONTENT: String = "content"
 internal const val ASK_TYPE: String = "type"
 private const val ASK_NAME = "name"
 private const val ASK_USER = "user"
+private const val ASK_SYSTEM = "system"
 internal const val ASK_ASSISTANT: String = "assistant"
 internal const val ASK_TEXT: String = "text"
 private const val CAME_BESIDE = "[Not from the tool. The person or their app sent the following with this result:]"

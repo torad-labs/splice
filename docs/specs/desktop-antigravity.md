@@ -39,7 +39,9 @@ hour, the turn ends as a failure Claude Code does not send again.
 Desktop Projects can append system messages after the latest user message or tool result. Splice
 keeps those notes separate from conversation history, delivers them as system context and sends the
 actual user blocks to agy. Changes to a trailing note do not replace the process or replay the chat.
-A tool result still answers its pending call.
+A tool result still answers its pending call. If Desktop retains an older note in the middle of the
+chat, a cold start labels it as system history. Keeping or dropping that note on later turns does
+not change the conversation or tool receipt identity.
 
 ## Desktop identity and native agent boundaries
 

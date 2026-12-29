@@ -55,9 +55,10 @@ public data class DeliveredSteer(
     public val asUser: Boolean = true,
 )
 
-private class SteerWaiter(val project: ProjectPoll?) {
-    val delivery = CompletableDeferred<DeliveredSteer?>()
-}
+private data class SteerWaiter(
+    val project: ProjectPoll?,
+    val delivery: CompletableDeferred<DeliveredSteer?> = CompletableDeferred(),
+)
 
 /** Current persisted state of a steering ID, returned by `GET /api/desktop/steer/{id}`. */
 public data class SteerStatus(

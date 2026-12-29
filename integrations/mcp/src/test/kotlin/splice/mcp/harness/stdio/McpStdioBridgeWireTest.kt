@@ -83,9 +83,9 @@ class McpStdioBridgeWireTest {
     @Test
     fun `a server that stops taking messages leaves later requests answered and the bridge able to end`() {
         serve { _, _ -> released.await() }
-        val notification = """{"jsonrpc":"2.0","method":"notifications/n","params":"${"x".repeat(1024 * 1024)}"}\n"""
+        val notification = """{"jsonrpc":"2.0","method":"notifications/n","params":"${"x".repeat(1024 * 1024)}"}"""
 
-        val lines = answers(notification.repeat(WAITING_LINES) + "$CALL\n")
+        val lines = answers("$notification\n".repeat(WAITING_LINES) + "$CALL\n")
 
         assertEquals("4", lines.single()["id"].toString())
         assertTrue("error" in lines.single(), "$lines")

@@ -135,7 +135,8 @@ internal data class RigOutside(
     val log: LogSink = LogSink { },
 )
 
-internal class PeerSelfRig(private val dir: Path, outside: RigOutside = RigOutside()) {
+internal class PeerSelfRig(dir: Path, outside: RigOutside = RigOutside()) {
+    private val dir: Path = Files.createDirectories(dir)
     val store = PeerStore(dir.resolve("settings"))
     val helpers = RigHelpers()
     val mail = PeerMailbox(store, dir.resolve("state"), outside.log)

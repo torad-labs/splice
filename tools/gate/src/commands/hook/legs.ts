@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { utf8Env } from "../../lib/locale.ts";
 import { BUILD_HERE, legsElsewhere } from "../../lib/elsewhere.ts";
 import { type Leg } from "../../lib/prepush-scope.ts";
+import { importedInputs, LADDER } from "../../leg-inputs.ts";
 
-const LADDER = "tools/gate/config/ladder.json";
 const LINES_SHOWN_ON_FAILURE = 60;
 
 /** A child gate process's environment. A hook's GIT_* variables stay out of it: GIT_INDEX_FILE names the commit's
@@ -23,7 +23,7 @@ function tailOf(output: string): string {
   return output.split("\n").slice(-LINES_SHOWN_ON_FAILURE).join("\n");
 }
 
-/** The ladder's rows, read from the checkout. A missing or malformed ladder throws: pre-push refuses rather than judge a
+/** The ladder's rows, read from the checkout; a row's inputs are the ones it names and every file its command imports. A missing or malformed ladder throws: pre-push refuses rather than judge a
  *  scope it cannot name. */
 export function readLadder(root: string): Leg[] {
   const parsed = JSON.parse(readFileSync(join(root, LADDER), "utf8")) as { legs?: unknown };
@@ -31,7 +31,7 @@ export function readLadder(root: string): Leg[] {
   const legs = parsed.legs as Leg[];
   const malformed = legs.filter((leg) => typeof leg?.task !== "string" || !Array.isArray(leg.command));
   if (malformed.length > 0) throw new Error(`${LADDER} has ${malformed.length} row(s) without a task and a command`);
-  return legs;
+  return legs.map((leg) => leg.inputs ? { ...leg, inputs: [...leg.inputs, ...importedInputs(root, leg.command)] } : leg);
 }
 
 /** A `bun test` leg's per-test timeout. Bun's 5 s default fails a test that spawns git or the gate a few times whenever the

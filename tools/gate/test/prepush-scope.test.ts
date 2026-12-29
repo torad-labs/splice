@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { gradleModules, moduleOf, readModuleGraph } from "../src/commands/hook.ts";
+import { gradleModules, moduleOf, readLadder, readModuleGraph } from "../src/commands/hook.ts";
 import { withBuildDeps } from "../src/lib/project-deps.ts";
 import { JAR_TASK, LAW_SUITES_TASK, type Leg, prePushScope } from "../src/lib/prepush-scope.ts";
 import { layout } from "../src/lib/repo.ts";
@@ -38,11 +38,12 @@ test("an unlisted module's edges are the main project dependencies its build scr
 });
 const scope = (changed: readonly string[], legs: readonly Leg[] = LEGS) => prePushScope({ legs, modules, moduleOf: moduleFor, changed, graph });
 
-const TURN_CHECKS = [
-  ":app:check", ":features-auth:check", ":features-desktop:check", ":features-diagnostics:check",
-  ":features-harness:check", ":features-modes:check", ":features-mods:check", ":features-setup:check", ":features-turns:check",
-  ":features-usage:check",
-];
+/** The check of [module] and of every module that reaches it, read from the build: two pull requests can each add an edge. */
+const checksReaching = (module: string): string[] => {
+  const reaches = (from: string): boolean => from === module || (graph.get(from) ?? []).some(reaches);
+  return modules.filter(reaches).map((name) => `${name}:check`).sort();
+};
+const TURN_CHECKS = checksReaching(":features-turns");
 const checks = (gradle: readonly string[]) => gradle.filter((task) => task.endsWith(":check"));
 const decided = (changed: readonly string[], name: string, legs: readonly Leg[] = LEGS) =>
   scope(changed, legs).decisions.find((decision) => decision.name === name);
@@ -74,7 +75,7 @@ describe("a pushed diff scopes the gate to what it touches", () => {
   test("a leaf module's diff checks that module and nothing that does not depend on it", () => {
     const s = scope(["features/modes/build.gradle.kts"]);
     const dependents = checks(s.gradle);
-    expect(dependents).toEqual([":app:check", ":features-modes:check"]);
+    expect(dependents).toEqual(checksReaching(":features-modes"));
     expect(dependents.length).toBeLessThan(modules.length);
   });
 
@@ -197,7 +198,7 @@ describe("a pushed diff scopes the gate to what it touches", () => {
 
 describe("jar legs run when their inputs match", () => {
   test("the topology owner selects discovery and key placement, prose selects neither", () => {
-    const { legs } = JSON.parse(readFileSync(join(repoRoot, "tools/gate/config/ladder.json"), "utf8")) as { legs: Leg[] };
+    const legs = readLadder(repoRoot);
     const topology = scope(["integrations/topology/src/main/kotlin/splice/topology/TopologyLoader.kt"], legs);
     const prose = scope(["docs/specs/platform-journeys.md"], legs);
     for (const task of [":e2eFullMatrix", ":envE2eMatrix"]) {
@@ -207,7 +208,7 @@ describe("jar legs run when their inputs match", () => {
   });
 
   test("a product change does not run a jar leg, and a change to the leg's inputs does", () => {
-    const ladder = JSON.parse(readFileSync(`${repoRoot}/tools/gate/config/ladder.json`, "utf8")) as { legs: Leg[] };
+    const ladder = { legs: readLadder(repoRoot) };
     const jarLegs = ladder.legs.filter((leg) => leg.dependsOn?.includes(JAR_TASK) === true).map((leg) => leg.task);
     expect(jarLegs).toContain("launchOwnerPackagedProof");
     const product = scope(["features/turns/src/main/kotlin/x.kt"], ladder.legs);
@@ -224,7 +225,7 @@ describe("jar legs run when their inputs match", () => {
 // 2026 no row ran them: gateTests listed tools/console/**/*.ts among its inputs and ran tools/gate alone, so a console
 // script reached dev checked by `node --check` and nothing else.
 describe("the console's Chromium tests run when the console changes", () => {
-  const ladder = JSON.parse(readFileSync(`${repoRoot}/tools/gate/config/ladder.json`, "utf8")) as { legs: Leg[] };
+  const ladder = { legs: readLadder(repoRoot) };
   const direct = (path: string) => scope([path], ladder.legs).legs.map((leg) => leg.task);
 
   test("a console script, page or test selects the console row", () => {

@@ -205,7 +205,12 @@ routes the old aggregate served; the full set is whatever the mounts under
   option's label then consequence in display order and the recommended index as a decimal string.
   For `choice` sign the exact user message and the chosen index. For `own` or `skip`, omit the index and
   sign the question as a Markdown block quote, a blank line and the exact reply or `Skip this question`.
-  Those replies are text, not withdrawals. No permission answers are accepted.
+  These replies never withdraw a card. Signed `own` text enters even if the question changed, disappeared,
+  was withdrawn or was answered. The receipt reports the observed card state separately. A rejected
+  choice on a withdrawn, changed or unavailable card can be sent as ordinary text under a fresh ID
+  only if the person selects “Send as message”. No permission answers are accepted.
+  The first read indexes native decision pairs outside the queue lock. Later checks follow appended
+  transcript and audit rows. A replaced or truncated log cannot authorize a close from the old index.
   A native choice needs the destination's authenticated ready confirmation within three seconds, its own
   wake turn, and the same open decision at dispatch. A tardy confirmation can never authorize a close
   on a retry. Otherwise only the verified words can enter. `not_sent` leaves a desk answer untouched.

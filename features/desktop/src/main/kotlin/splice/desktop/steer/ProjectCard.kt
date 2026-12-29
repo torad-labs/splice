@@ -47,10 +47,7 @@ public data class ProjectCard(
         val options = input["options"] as? JsonArray ?: return false
         if (revisionOf(input, question, options) != revision) return false
         if (choice != null) return choice in options.indices
-        val quote = "> $question\n\n"
-        if (!text.startsWith(quote)) return false
-        val reply = text.removePrefix(quote)
-        return if (kind == "skip") reply == "Skip this question" else reply.isNotBlank()
+        return kind == "own" || text == "> $question\n\nSkip this question"
     }
 
     private fun revisionOf(input: JsonObject, question: String, options: JsonArray): String? {

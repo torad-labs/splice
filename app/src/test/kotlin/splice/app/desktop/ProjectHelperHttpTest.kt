@@ -35,6 +35,8 @@ import splice.desktop.steer.ProjectMessage
 import splice.desktop.steer.ProjectOrigin
 import splice.storage.config.StatePaths
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -85,7 +87,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
         1,
     )
 
-    private fun question(chat: ProjectAddress) {
+    private fun question(chat: ProjectAddress): Path {
         val folder = account.resolve(chat.target.removePrefix("local_").take(SHORT_ID))
         val dir = Files.createDirectories(folder.resolve(UserHome.CLAUDE_DIR).resolve("projects/session"))
         val tool = if (chat == main) "ask_decision" else "request_decision"
@@ -94,7 +96,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
             """{"label":"Blue","consequence":"Print blue"},{"label":"Green","consequence":"Print green"}]}}]}}"""
         val result = """{"type":"user","message":{"content":[""" +
             """{"type":"tool_result","tool_use_id":"toolu_ask_fixture"}]}}"""
-        Files.writeString(dir.resolve("${chat.session}.jsonl"), "$ask\n$result\n")
+        return Files.writeString(dir.resolve("${chat.session}.jsonl"), "$ask\n$result\n")
     }
 
     private fun pressAtDesk() {
@@ -467,7 +469,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
         }
 
     @Test
-    fun `own words and skip need the signed quote and never withdraw a decision`() =
+    fun `own words and skip leave the question open and only skip requires a matching quote`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {
                 val daemon = rig()
@@ -477,8 +479,10 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 val quote = "> Which label?\n\n"
                 for ((kind, answer) in mapOf("own" to "Other words", "skip" to "Skip this question")) {
                     val intent = card(target).copy(kind = kind, choice = null)
-                    val invalid = calls.answer(target, "wrong-$kind", intent, answer)
-                    assertEquals("not_sent", calls.send(invalid).json().str("delivery"))
+                    if (kind == "skip") {
+                        val invalid = calls.answer(target, "wrong-$kind", intent, answer)
+                        assertEquals("not_sent", calls.send(invalid).json().str("delivery"))
+                    }
                     val message = calls.answer(target, kind, intent, quote + answer)
                     assertEquals("queued", calls.send(message).json().str("delivery"))
                     val received = calls.poll(target).json()
@@ -488,6 +492,69 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                     assertEquals("open", calls.status(kind).str("card"))
                     assertEquals("entered", calls.send(message).json().str("delivery"))
                 }
+            }
+        }
+
+    private fun closeLine(choice: String = "") =
+        """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_close_fixture",""" +
+            """"name":"$CLOSE_TOOL","input":{"message_id":"${card().id}"$choice}}]}}""" + "\n" +
+            """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_close_fixture"}]}}"""
+
+    private suspend fun Calls.own(id: String, expected: String, revision: String = CARD_REVISION) {
+        val intent = card().copy(kind = "own", choice = null, revision = revision)
+        val text = "> Which label?\n\nMy answer: $id"
+        val packet = answer(main, id, intent, text)
+        assertEquals("queued", send(packet).json().str("delivery"))
+        val entry = poll(main, id).json()
+        assertEquals(text, entry.str("text"))
+        assertFalse("confirmation" in entry)
+        val receipt = """{"id":"${entry.str("id")}","status":"entered"}"""
+        post("/hooks/steer/receipt", receipt, rig.turnToken)
+        assertEquals(expected, status(id).str("card"))
+        assertEquals("entered", send(packet).json().str("delivery"))
+    }
+
+    @Test
+    fun `typed answers enter despite a missing changed withdrawn or answered question`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                calls.own("missing", "card_unavailable")
+                val file = question(main)
+                calls.own("changed", "card_changed", "old")
+                Files.writeString(file, closeLine() + "\n", StandardOpenOption.APPEND)
+                calls.own("withdrawn", "withdrawn")
+                question(main)
+                calls.own("reopened", "open")
+                Files.writeString(file, closeLine(""","chose":0""") + "\n", StandardOpenOption.APPEND)
+                calls.own("closed", "answered")
+                pressAtDesk()
+                calls.own("desk", "answered_at_desk")
+            }
+        }
+
+    @Test
+    fun `decision logs follow complete appends and discard facts after truncation and replacement`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                val file = question(main)
+                val original = Files.readString(file)
+                val packet = calls.answer(main, "pending", card())
+                assertEquals("queued", calls.send(packet).json().str("delivery"))
+                Files.writeString(file, closeLine(), StandardOpenOption.APPEND)
+                assertEquals("queued", calls.status("pending").str("delivery"))
+                Files.writeString(file, "\n", StandardOpenOption.APPEND)
+                assertEquals("withdrawn", calls.status("pending").str("card"))
+                Files.writeString(file, original)
+                assertEquals("queued", calls.send(calls.answer(main, "again", card())).json().str("delivery"))
+                val replacement = Files.writeString(tempDir.resolve("replacement"), original.replace("Blue", "Pink"))
+                Files.move(replacement, file, StandardCopyOption.REPLACE_EXISTING)
+                assertEquals("card_changed", calls.status("again").str("card"))
             }
         }
 

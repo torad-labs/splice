@@ -1,22 +1,14 @@
 package splice.desktop.steer
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import splice.core.config.UserHome
 import splice.core.util.HandledFailures
-import splice.core.util.JsonScalars
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 private const val CHAT_PREFIX = 8
-private const val ASK = "mcp__session_info__ask_decision"
-private const val REQUEST = "mcp__session_info__request_decision"
-private const val USER = "user"
-private const val ASSISTANT = "assistant"
 
 internal enum class CardState(val wire: String) {
     OPEN("open"),
@@ -27,95 +19,75 @@ internal enum class CardState(val wire: String) {
     UNAVAILABLE("card_unavailable"),
 }
 
-/** Only complete ask/result and close/result pairs count. A press in the native audit can precede the
- * transcript flush, and always has precedence over a session close. No search by label or shortened ID. */
+/** Build each chat's index before it is queued. The native wake can check new bytes but must never
+ * wait for a rebuild or authorize a close from an index whose file was replaced. */
 internal class ProjectDecisions(private val paths: SignedSteerPaths) {
-    fun inspect(message: ProjectMessage): CardState {
-        val card = requireNotNull(message.card)
-        val file = paths.projectFile(message.target) ?: return CardState.UNAVAILABLE
-        val chat = file.resolveSibling(message.target.removePrefix("local_").take(CHAT_PREFIX))
-        val dir = chat.resolve(UserHome.CLAUDE_DIR).resolve("projects/session")
-        val transcript = dir.resolve("${message.session}.jsonl")
-        val history = History(message, card)
+    private val histories = ConcurrentHashMap<Path, History>()
+
+    fun inspect(message: ProjectMessage): CardState? = lookup(message) { it.inspect(message) }
+
+    fun latest(message: ProjectMessage): CardState? = lookup(message) { it.latest(message) }
+
+    private inline fun lookup(message: ProjectMessage, read: (History) -> CardState): CardState? {
+        if (message.card == null) return null
         return try {
-            if (!Files.isRegularFile(transcript, NOFOLLOW_LINKS)) return CardState.UNAVAILABLE
-            history.read(transcript)
-            val audit = chat.resolve("audit.jsonl")
-            if (Files.isRegularFile(audit, NOFOLLOW_LINKS)) history.read(audit)
-            history.result()
+            val file = paths.projectFile(message.target) ?: return CardState.UNAVAILABLE
+            val chat = file.resolveSibling(message.target.removePrefix("local_").take(CHAT_PREFIX))
+            val transcript = chat.resolve(UserHome.CLAUDE_DIR).resolve("projects/session/${message.session}.jsonl")
+            val history = histories.computeIfAbsent(transcript) {
+                History(DecisionLog(it, message.target), DecisionLog(chat.resolve("audit.jsonl"), message.target))
+            }
+            read(history)
         } catch (failure: IOException) {
             HandledFailures.recordTypeOnly("desktop.project.card", failure)
             CardState.UNAVAILABLE
         }
     }
 
-    private class History(private val message: ProjectMessage, private val card: ProjectCard) {
-        private var ask: String? = null
-        private var press: String? = null
-        private var atDesk = false
-        private var matches = false
-        private val closed = mutableMapOf<String, CardState>()
-        private val successful = mutableSetOf<String>()
+    private class History(private val transcript: DecisionLog, private val audit: DecisionLog) {
+        private val rebuild = ReentrantLock()
 
-        fun read(path: Path) {
-            Files.newBufferedReader(path).useLines { lines ->
-                lines.filter(::relevant).mapNotNull { JsonScalars.strictObjectOrNull(Json, it) }.forEach(::observe)
+        fun inspect(message: ProjectMessage): CardState {
+            refresh(message)?.let { return it }
+            return rebuild.withLock {
+                refresh(message) ?: load(message)
             }
         }
 
-        private fun relevant(line: String): Boolean =
-            "mcp__session_info__" in line || "tool_result" in line || press?.let(line::contains) == true
+        fun latest(message: ProjectMessage): CardState = refresh(message) ?: CardState.UNAVAILABLE
 
-        private fun observe(row: JsonObject) {
-            val role = JsonScalars.str(row, "type")
-            if (role == USER && isPress(row)) atDesk = true
-            val body = row["message"] as? JsonObject ?: return
-            val content = body["content"] as? JsonArray ?: return
-            for (block in content.filterIsInstance<JsonObject>()) {
-                observeBlock(role, block)
-            }
+        private fun load(message: ProjectMessage): CardState {
+            val disk = transcript.attributes()
+            val live = audit.attributes()
+            transcript.update(disk, audit.facts)
+            audit.update(live, transcript.facts)
+            return if (disk == null) CardState.UNAVAILABLE else result(message)
         }
 
-        private fun observeBlock(role: String?, block: JsonObject) {
-            when (JsonScalars.str(block, "type")) {
-                "tool_use" -> if (role == ASSISTANT) tool(block)
-                "tool_result" -> if (role == USER) resultBlock(block)
-            }
+        @Synchronized
+        private fun refresh(message: ProjectMessage): CardState? {
+            if (rebuild.isLocked && !rebuild.isHeldByCurrentThread) return null
+            val disk = transcript.attributes() ?: return null
+            val live = audit.attributes()
+            if (transcript.needsScan(disk) || audit.needsScan(live)) return null
+            transcript.update(disk, audit.facts)
+            audit.update(live, transcript.facts)
+            return result(message)
         }
 
-        private fun isPress(row: JsonObject): Boolean {
-            val id = press ?: return false
-            if (row["notSent"] == JsonPrimitive(true)) return false
-            val merged = row["mergedSendUuids"] as? JsonArray
-            return row["uuid"] == JsonPrimitive(id) || merged?.contains(JsonPrimitive(id)) == true
-        }
-
-        private fun tool(block: JsonObject) {
-            val id = JsonScalars.str(block, "id") ?: return
-            val input = block["input"] as? JsonObject ?: return
-            when (JsonScalars.str(block, "name")) {
-                ASK, REQUEST -> if (card.matches(message.address(), id)) {
-                    ask = id
-                    press = DesktopPress().id(message.target, id)
-                    matches = card.accepts(input, message.text)
-                }
-                CLOSE_DECISION -> if (JsonScalars.str(input, "message_id") == card.id) {
-                    closed[id] = if ("chose" in input) CardState.ANSWERED else CardState.WITHDRAWN
-                }
-            }
-        }
-
-        private fun resultBlock(block: JsonObject) {
-            val id = JsonScalars.str(block, "tool_use_id") ?: return
-            if (block["is_error"] == JsonPrimitive(true)) return
-            if (id == ask || id in closed) successful.add(id)
-        }
-
-        fun result(): CardState = when {
-            ask !in successful -> CardState.UNAVAILABLE
-            !matches -> CardState.CHANGED
-            atDesk -> CardState.DESK
-            else -> closed.entries.firstOrNull { it.key in successful }?.value ?: CardState.OPEN
+        private fun result(message: ProjectMessage): CardState {
+            val card = requireNotNull(message.card)
+            val logs = listOf(transcript.facts, audit.facts)
+            val address = message.address()
+            val ask = logs.asSequence().flatMap { it.questions.asSequence() }
+                .firstOrNull { card.matches(address, it.key) } ?: return CardState.UNAVAILABLE
+            if (logs.none { ask.key in it.successful }) return CardState.UNAVAILABLE
+            if (!card.accepts(ask.value, message.text)) return CardState.CHANGED
+            val press = DesktopPress().id(message.target, ask.key)
+            if (logs.any { press in it.pressed }) return CardState.DESK
+            return logs.asSequence().flatMap { it.closes.asSequence() }
+                .firstOrNull { close -> close.value.first == card.id && logs.any { close.key in it.successful } }
+                ?.value?.second ?: CardState.OPEN
         }
     }
 }

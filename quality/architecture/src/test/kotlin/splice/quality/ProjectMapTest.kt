@@ -88,6 +88,7 @@ class ProjectMapTest {
     fun `the census channel fails when absent and parses a trimmed name list - P0`() {
         assertThrows<IllegalStateException> { ProjectMap.notSweptFrom(null) }
         assertThrows<IllegalStateException> { ProjectMap.notSweptFrom("  ") }
+        assertThrows<IllegalStateException> { ProjectMap.notSweptFrom("; ;") }
         assertEquals(setOf("build", "node_modules"), ProjectMap.notSweptFrom("build; node_modules;"))
     }
 

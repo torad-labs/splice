@@ -49,7 +49,7 @@ internal object QuirksKeysDocumented {
     private val DATA_CLASS = Regex("(?:public\\s+)?data class\\s+(\\w+)\\s*\\(")
     private val SERIAL_NAME = Regex("@SerialName\\(\\s*\"([^\"]+)\"\\s*\\)")
     private val PARAM = Regex(
-        "\\bval\\s+(\\w+)\\s*:\\s*([^=]+?)(?:\\s*=\\s*(.*))?\\s*$",
+        "\\b(?:val|var)\\s+(\\w+)\\s*:\\s*([^=]+?)(?:\\s*=\\s*(.*))?\\s*$",
         RegexOption.DOT_MATCHES_ALL,
     )
 
@@ -250,6 +250,9 @@ class QuirksKeysDocumentedLawTest {
             write(mutated, COMPLIANT_DOC)
             assertHit(audit(), "fake_new_knob") { "synthetic fake key must be RED BY NAME" }
 
+            write(COMPLIANT_SOURCE.replace("val store", "var extra: Boolean = false,\n    val store"), COMPLIANT_DOC)
+            assertHit(audit(), "NO DISPOSITION: quirks.extra") { "a `var` key without @SerialName must be RED BY NAME" }
+
             write(COMPLIANT_SOURCE, RETIRED_OK_DOC)
             assertEquals(emptyList<String>(), audit(), "a reasoned retirement is a disposition, so the tree is GREEN")
         }
@@ -296,9 +299,13 @@ class QuirksKeysDocumentedLawTest {
 
             write(COMPLIANT_SOURCE, COMPLIANT_DOC)
             doc.delete()
-            assertTrue(audit().isNotEmpty()) { "a missing surface must be RED" }
+            assertHit(audit(), QuirksKeysDocumented.EXAMPLE_CONFIG, "surface missing") {
+                "a missing surface must be RED"
+            }
+
+            write(COMPLIANT_SOURCE, COMPLIANT_DOC)
             source.delete()
-            assertTrue(audit().isNotEmpty()) { "a missing source must be RED" }
+            assertHit(audit(), QuirksKeysDocumented.SOURCE_IN_CORE, "missing") { "a missing source must be RED" }
         }
     }
 

@@ -79,9 +79,9 @@ export function staticObjectsInSource(relPath: string, source: string): StaticOb
   return hits;
 }
 
-export function scanStaticObjects(repoRoot: string): StaticObjectHit[] {
+export function scanStaticObjects(repoRoot: string, changed?: ReadonlySet<string>): StaticObjectHit[] {
   const hits: StaticObjectHit[] = [];
-  for (const rel of prodKotlinFiles(repoRoot, "staticObjects.stat")) {
+  for (const rel of prodKotlinFiles(repoRoot, "staticObjects.stat", changed)) {
     const src = readFileSync(join(repoRoot, rel), "utf8");
     hits.push(...staticObjectsInSource(rel, src));
   }
@@ -101,13 +101,13 @@ export function loadStaticObjectBaselineCounts(repoRoot: string): Map<string, nu
   return counts;
 }
 
-/** Check the whole tree against the monotone baseline. Fails on any new static object OR stale baseline entry. */
-export function staticObjectRatchetProblems(repoRoot: string): string[] {
+/** Check the whole tree, or the files of [changed], against the monotone baseline. Fails on any new static object OR stale baseline entry. */
+export function staticObjectRatchetProblems(repoRoot: string, changed?: ReadonlySet<string>): string[] {
   const baseline = loadStaticObjectBaselineCounts(repoRoot);
   if (baseline === null) {
     return [`${STATIC_OBJECT_RULE}: missing baseline ${STATIC_OBJECT_BASELINE}`];
   }
-  const found = scanStaticObjects(repoRoot);
+  const found = scanStaticObjects(repoRoot, changed);
   const foundCounts = new Map<string, number>();
   const problems: string[] = [];
   for (const hit of found) {
@@ -122,6 +122,7 @@ export function staticObjectRatchetProblems(repoRoot: string): string[] {
     }
   }
   for (const [key, allowed] of baseline) {
+    if (changed?.has(key.split("::")[0]!) === false) continue;
     const actual = foundCounts.get(key) ?? 0;
     if (actual < allowed) {
       problems.push(

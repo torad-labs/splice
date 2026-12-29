@@ -42,8 +42,9 @@ class DoctorToolsSectionTest {
     fun `a reader that throws is one crashed row, not a dead report`(@TempDir tmp: Path) {
         val sections = sections(tmp, ToolsRead { _, _ -> error("boom") })
         val row = sections.getValue(TOOLS_SECTION).single()
+        assertEquals(CheckStatus.FAIL, row.status)
         assertTrue("check crashed" in row.detail, row.detail)
-        assertTrue("installation" in sections, "the other sections still ran")
+        assertTrue("runtime" in sections, "the sections after it still ran")
     }
 
     private fun sections(tmp: Path, tools: ToolsRead): Map<String, List<DoctorCheck>> {

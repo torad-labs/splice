@@ -40,7 +40,7 @@ internal object FailurePlacement {
             val literal = match.value.removeSurrounding("\"\"\"").removeSurrounding("\"").lowercase()
             // Protocol field names such as anthropic-ratelimit-* are wire facts, not head identities.
             if (literal in providers || HEAD_COMMAND.matches(literal)) {
-                val line = text.take(match.range.first).count { it == '\n' } + 1
+                val line = KotlinText.lineOf(text, match.range.first)
                 "$path:$line names a head or provider in shared failure/retry/hold code"
             } else {
                 null
@@ -129,6 +129,15 @@ class FailureReadersLawTest {
         assertEquals(
             emptyList<String>(),
             FailurePlacement.authors(FailurePlacement.AUTHORS.getValue("SpliceLines"), "class SpliceLines"),
+        )
+        assertEquals(
+            emptyList<String>(),
+            FailurePlacement.authors("other/Notes.kt", "/* a /* nested */ class SpliceLines */ val quote = '\"'"),
+            "a declaration inside a nested comment is prose",
+        )
+        assertTrue(
+            FailurePlacement.authors("other/Copy.kt", "val quote = '\"'\nclass SpliceLines").isNotEmpty(),
+            "a quote character opens no string over the declaration after it",
         )
         assertTrue(FailurePlacement.headNames("retry/Fake.kt", "val head = \"kimi\"", setOf("kimi")).isNotEmpty())
         assertTrue(FailurePlacement.headNames("hold/Fake.kt", "val head = \"claude-kimi\"", emptySet()).isNotEmpty())

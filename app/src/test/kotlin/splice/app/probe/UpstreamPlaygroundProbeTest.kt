@@ -46,6 +46,12 @@ class UpstreamPlaygroundProbeTest {
             assertEquals(400, result.response.jsonObject["status"]!!.jsonPrimitive.content.toInt())
             val error = result.response.jsonObject["body"]!!.jsonObject["error"]!!.jsonObject
             assertEquals("Input must be a list", error["message"]!!.jsonPrimitive.content)
+
+            val long = HttpClient(MockEngine { respond("x".repeat(300_000), HttpStatusCode.BadGateway) })
+            val cut = UpstreamPlaygroundProbe(registered(root), long).run(playgroundHead("anthropicy"), "hello", null)
+            val shown = PlaygroundFixture.reply(cut).response.jsonObject["body"]!!.jsonObject["raw"]!!
+                .jsonPrimitive.content
+            assertTrue(shown.endsWith("[cut here: the answer is longer than 200000 bytes]"), shown.takeLast(80))
         }
 
     @Test

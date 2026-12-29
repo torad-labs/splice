@@ -8,7 +8,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.pool.HeadAccountCredential
@@ -96,10 +95,12 @@ class DoctorAccountReportTest {
             mapOf("codex" to HeadAccountPoolView("primary", listOf(account), null)),
         )
 
-        val text = report(run).toString()
+        val report = report(run)
 
-        assertFalse(text.contains("ops@example.com"), text)
-        assertTrue(text.contains("auth_exclusion_reason"), text)
+        assertFalse(report.toString().contains("ops@example.com"), "$report")
+        val codex = report.getValue("accounts").jsonObject.getValue("codex").jsonObject
+        val reason = codex.getValue("accounts").jsonArray.single().jsonObject.getValue("auth_exclusion_reason")
+        assertEquals("terminal 401 for <redacted:email>", reason.jsonPrimitive.content)
     }
 
     private fun report(run: DoctorRun): JsonObject {

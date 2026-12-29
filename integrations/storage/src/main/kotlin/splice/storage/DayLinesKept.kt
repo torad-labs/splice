@@ -33,7 +33,7 @@ public fun interface DayLineKeep {
     public fun keeps(line: String): Boolean
 }
 
-/** What a cut removed from a day store: [lines] rows gone, and [files] days that went entirely. */
+/** What a cut removed from a day store: [lines] rows gone, and [files] days left with none of theirs. */
 public data class DayLinesGone(val lines: Long, val files: Int)
 
 /**
@@ -73,57 +73,51 @@ public class DayLinesKept(
     }
 
     private fun cut(keep: DayLineKeep): DayLinesGone {
-        var lines = 0L
-        var gone = 0
-        for (file in files.files().filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }) {
-            val tally = weigh(file, keep)
-            if (tally.dropped == 0L) continue
-            lines += tally.dropped
-            if (tally.kept == 0L) {
-                if (!Files.deleteIfExists(file)) throw IOException("could not delete $file")
-                gone += 1
-            } else {
-                rewrite(file, keep)
-            }
-        }
-        return DayLinesGone(lines, gone)
+        val days = files.files()
+            .filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+            .groupBy({ DayGenerations.base(it.fileName.toString()) }, { cut(it, keep) })
+            .values
+        return DayLinesGone(
+            lines = days.sumOf { day -> day.sumOf { it.dropped } },
+            files = days.count { day -> day.any { it.dropped > 0 } && day.all { it.kept == 0L } },
+        )
     }
 
-    /** How many of [file]'s lines [keep] refuses, and how many it keeps, read without rewriting. */
-    private fun weigh(file: Path, keep: DayLineKeep): Tally {
-        var dropped = 0L
-        var kept = 0L
-        DayLines(file).use { read ->
-            while (true) {
-                val line = read.next() ?: break
-                if (keep.keeps(line)) kept += 1 else dropped += 1
-            }
-        }
-        return Tally(dropped, kept)
-    }
-
-    /** [file] with only the lines [keep] accepts, through a 0600 sibling and one atomic move. */
-    private fun rewrite(file: Path, keep: DayLineKeep) {
+    /** [file] with only the lines [keep] accepts, staged in a 0600 sibling as each is asked about once: deleted when
+     *  none stays, untouched when all do, and otherwise replaced in one atomic move. */
+    private fun cut(file: Path, keep: DayLineKeep): Tally {
         val temp = file.resolveSibling("${file.fileName}.cut")
         try {
             SecureFile.createNew0600(temp, ByteArray(0))
-            copyKept(file, temp, keep)
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            val tally = copyKept(file, temp, keep)
+            when {
+                tally.dropped == 0L -> Unit
+                tally.kept > 0L ->
+                    Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                !Files.deleteIfExists(file) -> throw IOException("could not delete $file")
+            }
+            return tally
         } finally {
             Files.deleteIfExists(temp)
         }
     }
 
-    private fun copyKept(from: Path, to: Path, keep: DayLineKeep) {
+    private fun copyKept(from: Path, to: Path, keep: DayLineKeep): Tally =
         Files.newBufferedWriter(to, StandardOpenOption.WRITE, StandardOpenOption.APPEND).use { out ->
             DayLines(from).use { read -> copyInto(read, out, keep) }
         }
-    }
 
-    private fun copyInto(read: DayLines, out: Writer, keep: DayLineKeep) {
+    private fun copyInto(read: DayLines, out: Writer, keep: DayLineKeep): Tally {
+        var dropped = 0L
+        var kept = 0L
         while (true) {
-            val line = read.next() ?: break
-            if (keep.keeps(line)) out.write(line + "\n")
+            val line = read.next() ?: return Tally(dropped, kept)
+            if (keep.keeps(line)) {
+                out.write(line + "\n")
+                kept += 1
+            } else {
+                dropped += 1
+            }
         }
     }
 

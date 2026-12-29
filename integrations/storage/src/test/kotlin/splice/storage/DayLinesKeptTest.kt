@@ -4,6 +4,7 @@
 package splice.storage
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -43,15 +44,16 @@ class DayLinesKeptTest {
         val monday = at(2026, 10, 5, 2)
         val tuesdayEvening = at(2026, 10, 6, 23)
         val wednesdayMorning = at(2026, 10, 7, 9)
-        write(tmp, listOf(monday, tuesdayEvening, wednesdayMorning))
+        val wednesdayNight = at(2026, 10, 7, 2)
+        write(tmp, listOf(monday, tuesdayEvening, wednesdayNight, wednesdayMorning))
 
-        // Chicago's midnight on Oct 7 is 05:00 UTC, which falls inside the UTC day that already held
-        // Tuesday 23:00: the day that straddles the cut has to lose a row and keep none of the other.
+        // Chicago's midnight on Oct 7 is 05:00 UTC, which falls inside the UTC day that holds both of
+        // Wednesday's rows: the day that straddles the cut has to lose the first and keep the second.
         val gone = DayLinesKept(tmp, PREFIX).keepOnly(before(at(2026, 10, 7, 5)))
 
         assertEquals(listOf(wednesdayMorning), linesOn(tmp), "only the rows at or after the moment are left")
-        assertEquals(2L, gone.lines, "Monday's row and Tuesday evening's both went")
-        assertEquals(2, gone.files, "both of those days lost every row they had, so both files went")
+        assertEquals(3L, gone.lines, "Monday's row, Tuesday evening's and Wednesday's first went")
+        assertEquals(2, gone.files, "the first two days lost every row they had, so both files went")
     }
 
     @Test
@@ -86,5 +88,16 @@ class DayLinesKeptTest {
         assertTrue(Files.readString(day).contains("{\"at\":\n"), "and so does the row with no moment")
         assertEquals(1L, gone.lines, "only the dated row before the moment was counted as gone")
         assertEquals(0, gone.files, "the day was rewritten, not deleted: it still holds two lines")
+
+        // Each row is asked about once, and a day is gone only when no generation of it holds a row.
+        val rolled = Files.writeString(day.resolveSibling("${day.fileName}.1"), row(morning) + "\n")
+        val asked = ArrayList<String>()
+        val counted = DayLinesKept(tmp, PREFIX).keepOnly { line -> line != row(morning) && asked.add(line) }
+        assertFalse(Files.exists(rolled), "a generation left with no row goes")
+        assertEquals(DayLinesGone(lines = 1L, files = 0), counted)
+        val once = DayLinesKept(tmp, PREFIX).keepOnly { line -> asked.remove(line) && line == row(evening) }
+        assertEquals(DayLinesGone(lines = 1L, files = 0), once)
+        assertEquals(row(evening) + "\n", Files.readString(day), "the row kept is the row counted as kept")
+        assertEquals(1, DayLinesKept(tmp, PREFIX).keepOnly { false }.files)
     }
 }

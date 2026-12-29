@@ -50,7 +50,10 @@ public class PeerJournal(
     private val files = PeerJournalFiles(dir)
     private val scan = JournalScan(live, rolled)
     private val ioLock = Any()
-    private val marks = HashMap<String, MessageMark>()
+
+    /** The marks of the messages in the live file and in the rolled one, which go when their file goes. */
+    private var liveMarks = HashMap<String, MessageMark>()
+    private var rolledMarks = HashMap<String, MessageMark>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     /** The codex peer's own wake: a conflated channel wakes one receiver, and the webhook pusher holds [wake]. */
@@ -112,11 +115,11 @@ public class PeerJournal(
     internal fun appendMessage(entry: JournalRecords.MessageEntry): JournalAdmission = synchronized(ioLock) {
         loadOnce()
         val mark = MessageMarks.of(entry)
-        MessageMarks.admission(marks[entry.id], mark) ?: run {
+        MessageMarks.admission(rolledMarks[entry.id] ?: liveMarks[entry.id], mark) ?: run {
             // Desktop's inbox is a queue; the command start, not this append, delivers the mail.
             val receipt = if (name.startsWith("dp-")) DeliveryStatus.HELD else DeliveryStatus.DELIVERED
             val seq = commit(RecordLine { n, now -> JournalRecords.message(n, now, entry, receipt) })
-            marks[entry.id] = mark
+            liveMarks[entry.id] = mark
             wake.trySend(Unit)
             codexWake.trySend(Unit)
             JournalAdmission.Journaled(seq)
@@ -159,6 +162,8 @@ public class PeerJournal(
         val incoming = encoded.toByteArray(Charsets.UTF_8).size + 1
         if (size > 0L && size + incoming > rotateBytes) {
             files.roll(live, rolled)
+            rolledMarks = liveMarks
+            liveMarks = HashMap()
             log("[peers] ${LogSafe.str(name)}: the journal rolled")
         }
         files.append(live, encoded, Long.MAX_VALUE)
@@ -170,6 +175,7 @@ public class PeerJournal(
         if (nextSeq > 0L) return
         val loaded = scan.load()
         nextSeq = loaded.lastSeq + 1
-        marks.putAll(loaded.marks)
+        rolledMarks.putAll(loaded.rolledMarks)
+        liveMarks.putAll(loaded.liveMarks)
     }
 }

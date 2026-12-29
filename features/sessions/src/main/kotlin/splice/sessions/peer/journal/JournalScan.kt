@@ -17,8 +17,12 @@ internal const val PEER_JOURNAL_READ_MAX = 200
 
 internal class JournalScan(private val live: Path, private val rolled: Path) {
 
-    /** The highest seq on disk, and the mark of each message id the files hold, the first message under it. */
-    data class Loaded(val lastSeq: Long, val marks: Map<String, MessageMark>)
+    /** The highest seq on disk, and the mark of each message id each file holds, the first message under it. */
+    data class Loaded(
+        val lastSeq: Long,
+        val rolledMarks: Map<String, MessageMark>,
+        val liveMarks: Map<String, MessageMark>,
+    )
 
     private fun interface Visit {
         fun on(seq: Long, record: JsonObject)
@@ -119,19 +123,20 @@ internal class JournalScan(private val live: Path, private val rolled: Path) {
     private fun codex(record: JsonObject, handOver: Boolean): Boolean =
         JournalLines.isKind(record, PEER_KIND_CODEX) && (!handOver || record.containsKey("ref"))
 
-    /** The highest seq and every message id's mark, from the rolled file to the live one. */
+    /** The highest seq and every message id's mark, by the file that holds it. */
     fun load(): Loaded {
         var last = 0L
-        val marks = HashMap<String, MessageMark>()
-        for (file in listOf(rolled, live)) {
+        val (rolledMarks, liveMarks) = listOf(rolled, live).map { file ->
+            val marks = HashMap<String, MessageMark>()
             each(file) { seq, record ->
                 last = maxOf(last, seq)
                 val id = JsonScalars.str(record, PEER_KEY_ID)
                 val mark = if (JournalLines.isKind(record, PEER_KIND_MESSAGE)) MessageMarks.of(record) else null
                 if (id != null && mark != null) marks.putIfAbsent(id, mark)
             }
+            marks
         }
-        return Loaded(last, marks)
+        return Loaded(last, rolledMarks, liveMarks)
     }
 
     /** A cheap reading of both files' size and age, to tell whether anything was appended since the last one. */

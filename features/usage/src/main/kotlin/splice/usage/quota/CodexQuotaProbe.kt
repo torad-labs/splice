@@ -31,6 +31,7 @@ internal class CodexQuotaProbe(
 
 internal class CodexQuotaParser : QuotaParse {
     private val slots = QuotaSlots()
+    private val scalars = QuotaScalars()
 
     override fun parse(body: JsonObject, now: Long): QuotaSnapshot? {
         val limit = body["rate_limit"] as? JsonObject ?: return null
@@ -39,15 +40,15 @@ internal class CodexQuotaParser : QuotaParse {
             window(limit["secondary_window"], now),
         )
         if (windows.isEmpty()) return null
-        return slots.snapshot(windows, QuotaScalars.str(body["plan_type"]), now)
+        return slots.snapshot(windows, scalars.str(body["plan_type"]), now)
     }
 
     private fun window(el: kotlinx.serialization.json.JsonElement?, now: Long): QuotaWindow? {
         val w = el as? JsonObject ?: return null
-        val used = QuotaScalars.num(w["used_percent"]) ?: return null
-        val reset = QuotaScalars.int(w["reset_at"])?.let(QuotaScalars::epochSeconds)
-            ?: QuotaScalars.int(w["reset_after_seconds"])?.let { now / MILLIS + it }
-        return QuotaWindow(used, reset, QuotaScalars.int(w["limit_window_seconds"]))
+        val used = scalars.num(w["used_percent"]) ?: return null
+        val reset = scalars.int(w["reset_at"])?.let(scalars::epochSeconds)
+            ?: scalars.int(w["reset_after_seconds"])?.let { now / MILLIS + it }
+        return QuotaWindow(used, reset, scalars.int(w["limit_window_seconds"]))
     }
 }
 

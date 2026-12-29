@@ -11,7 +11,7 @@ import java.time.OffsetDateTime
 
 /** How the usage bodies write one value. A vendor may quote a number, so a quoted number is read as one; a text is
  *  only ever a quoted value. */
-internal object QuotaScalars {
+internal class QuotaScalars {
     fun num(el: JsonElement?): Double? = (el as? JsonPrimitive)?.let { p ->
         p.doubleOrNull ?: p.content.toDoubleOrNull()
     }

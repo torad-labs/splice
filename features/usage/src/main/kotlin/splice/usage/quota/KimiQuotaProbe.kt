@@ -31,6 +31,7 @@ internal class KimiQuotaProbe(
 
 internal class KimiQuotaParser : QuotaParse {
     private val slots = QuotaSlots()
+    private val scalars = QuotaScalars()
 
     override fun parse(body: JsonObject, now: Long): QuotaSnapshot? {
         val weekly = (body["usage"] as? JsonObject)?.let { remainingWindow(it, SEVEN_DAYS_SECONDS) }
@@ -43,13 +44,13 @@ internal class KimiQuotaParser : QuotaParse {
         val windows = rows + listOfNotNull(weekly)
         if (windows.isEmpty()) return null
         val membership = (body["user"] as? JsonObject)?.get("membership") as? JsonObject
-        val plan = QuotaScalars.str(membership?.get("level"))
+        val plan = scalars.str(membership?.get("level"))
         return slots.snapshot(windows, plan?.removePrefix("LEVEL_")?.lowercase(), now)
     }
 
     private fun windowSeconds(window: JsonObject?): Long? {
-        val duration = QuotaScalars.int(window?.get("duration")) ?: return null
-        return when (QuotaScalars.str(window?.get("timeUnit"))) {
+        val duration = scalars.int(window?.get("duration")) ?: return null
+        return when (scalars.str(window?.get("timeUnit"))) {
             "TIME_UNIT_SECOND" -> duration
             "TIME_UNIT_HOUR" -> duration * SECONDS_PER_HOUR
             "TIME_UNIT_DAY" -> duration * SECONDS_PER_DAY
@@ -58,10 +59,10 @@ internal class KimiQuotaParser : QuotaParse {
     }
 
     private fun remainingWindow(detail: JsonObject, seconds: Long): QuotaWindow? {
-        val limit = QuotaScalars.num(detail["limit"])?.takeIf { it > 0 } ?: return null
-        val remaining = QuotaScalars.num(detail["remaining"]) ?: return null
+        val limit = scalars.num(detail["limit"])?.takeIf { it > 0 } ?: return null
+        val remaining = scalars.num(detail["remaining"]) ?: return null
         val used = ((1.0 - remaining / limit) * PERCENT).coerceIn(0.0, PERCENT)
-        return QuotaWindow(used, QuotaScalars.iso(detail["resetTime"], "kimi_quota.parse_reset"), seconds)
+        return QuotaWindow(used, scalars.iso(detail["resetTime"], "kimi_quota.parse_reset"), seconds)
     }
 }
 

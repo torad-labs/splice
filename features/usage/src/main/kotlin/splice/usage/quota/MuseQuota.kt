@@ -25,6 +25,7 @@ public fun interface UsageFields {
 
 internal class MuseQuotaParser {
     private val slots = QuotaSlots()
+    private val scalars = QuotaScalars()
 
     /** Mint body or its `subs_usage` object. A window longer than six hours never enters the 5h slot. */
     fun parse(body: JsonObject, now: Long): QuotaSnapshot? {
@@ -63,7 +64,7 @@ internal class MuseQuotaParser {
     private fun resetAt(el: JsonElement?): Long? {
         val p = el as? JsonPrimitive ?: return null
         val asLong = p.longOrNull ?: p.content.toLongOrNull()
-        return asLong?.let(QuotaScalars::epochSeconds) ?: parseResetInstant(p)
+        return asLong?.let(scalars::epochSeconds) ?: parseResetInstant(p)
     }
 
     private fun parseResetInstant(p: JsonPrimitive): Long? {

@@ -35,6 +35,7 @@ internal class GrokQuotaProbe(
 
 internal class GrokQuotaParser : QuotaParse {
     private val slots = QuotaSlots()
+    private val scalars = QuotaScalars()
 
     /** A body with no `creditUsagePercent` is no reading, even when it names its period (Oct 10, 2026: a quiet week
      *  answered that way). xAI's own client reads the field as optional, so its absence says nothing about use, and a
@@ -43,10 +44,10 @@ internal class GrokQuotaParser : QuotaParse {
     override fun parse(body: JsonObject, now: Long): QuotaSnapshot? {
         val config = body["config"] as? JsonObject ?: return null
         val period = config["currentPeriod"] as? JsonObject
-        val used = QuotaScalars.num(config["creditUsagePercent"]) ?: return null
-        val monthly = QuotaScalars.str(period?.get("type"))?.contains("MONTH") == true
+        val used = scalars.num(config["creditUsagePercent"]) ?: return null
+        val monthly = scalars.str(period?.get("type"))?.contains("MONTH") == true
         val seconds = if (monthly) THIRTY_DAYS_SECONDS else SEVEN_DAYS_SECONDS
-        val reset = QuotaScalars.iso(period?.get("end"), "grok_quota.parse_reset")
+        val reset = scalars.iso(period?.get("end"), "grok_quota.parse_reset")
         val window = QuotaWindow(used, reset, seconds)
         return slots.snapshot(listOf(window), null, now)
     }

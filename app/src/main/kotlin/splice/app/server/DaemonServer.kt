@@ -201,12 +201,7 @@ internal class DaemonServer(
      *  next daemon takes new turns immediately while [finish] waits out in-flight answers; closes a self-bound
      *  listener now so the next daemon can bind its port. */
     suspend fun retire() = lifecycleLock.withLock {
-        availabilityPoll?.close()
-        availabilityPoll = null
-        directories.forEach { it.close() }
-        directories = emptyList()
-        metricsExport?.close()
-        metricsExport = null
+        stopBackground()
         val kept = running?.retire() ?: false
         if (!kept) running = null
     }
@@ -252,6 +247,11 @@ internal class DaemonServer(
     private suspend fun closeLocked(drain: Boolean) {
         running?.close(drain = drain)
         running = null
+        stopBackground()
+    }
+
+    /** Ends what runs beside the listener: the state poll, the directory polls and the metrics export. */
+    private suspend fun stopBackground() {
         availabilityPoll?.close()
         availabilityPoll = null
         directories.forEach { it.close() }

@@ -5,44 +5,34 @@
 // launched reads as it always did.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { doorTurn, slottedHead } from "../desktop/lib/desktop.ts";
+import { doorTurn } from "../desktop/lib/desktop.ts";
 import { lane } from "../door/lib/claude.ts";
-import { type Box, box, doorOpen, node, plain } from "../door/lib/share.ts";
-import { Splice, freePort, json, until } from "../server/lib/harness.ts";
-import { Upstream } from "../server/lib/upstream.ts";
+import { type Box, plain } from "../door/lib/share.ts";
+import { type Splice, json, until } from "../server/lib/harness.ts";
 import { type Row, type Started, address, row, start } from "./lib/launch.ts";
+import { Machines } from "./lib/machines.ts";
 
 setDefaultTimeout(300_000);
 
-let astra: Upstream;
+let machines: Machines;
 let s: Splice;
 let b: Box;
 let n: Splice;
+let started: Started[];
 let local: Started;
 let remote: Started;
-const started: Started[] = [];
 
 beforeAll(async () => {
-  astra = new Upstream("astra", "astra-large").start();
-  // no head is `claude`, so `claude` is on the door
-  s = await Splice.boot(
-    slottedHead({ key: "astra", command: "claude-astra", port: await freePort(), url: astra.url, big: "astra-large", small: "astra-small" }),
-  );
-  b = await box();
-  await doorOpen(b);
-  n = await node(b, `\n[remote.claude]\nurl = "${b.base}/door"\n`);
+  machines = await Machines.boot();
+  ({ s, b, n, started } = machines);
   local = await start(s, "claude");
+  started.push(local);
   remote = await start(n, "claude");
-  started.push(local, remote);
+  started.push(remote);
 }, 600_000);
 
 afterAll(async () => {
-  for (const x of started) x.stop();
-  await s?.dispose();
-  await n?.dispose();
-  await b?.s.dispose();
-  b?.astra.stop();
-  astra?.stop();
+  await machines?.dispose();
 });
 
 /** The session's row, once the list holds it. */

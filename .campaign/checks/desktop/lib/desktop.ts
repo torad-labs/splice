@@ -150,6 +150,8 @@ export function desktop(s: Splice): Desk {
 const CLAUDE_CODE = { "user-agent": "claude-cli/2.1.325 (external, cli)", "x-app": "cli" };
 
 export interface DoorTurn {
+  /** Headers beside Claude Code's own, as `ANTHROPIC_CUSTOM_HEADERS` adds them. */
+  headers?: Record<string, string>;
   /** The key, sent as `Authorization: Bearer`. Left out, the request carries none. */
   key?: string;
   model?: string;
@@ -163,7 +165,7 @@ export interface DoorTurn {
  *  Code's header. With no model named it asks for Anthropic's Opus in the Mantle spelling, as a session with no pick
  *  does. */
 export function doorTurn(url: string, o: DoorTurn = {}): Promise<Turn> {
-  const headers: Record<string, string> = { ...CLAUDE_CODE };
+  const headers: Record<string, string> = { ...CLAUDE_CODE, ...o.headers };
   if (o.session) headers["x-claude-code-session-id"] = o.session;
   return turn(`${url}/v1/messages?beta=true`, {
     key: o.key,

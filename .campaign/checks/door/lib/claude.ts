@@ -25,8 +25,7 @@ export const ELSEWHERE = [
 export interface Row {
   model: string;
   label: string;
-  head: string;
-  command: string;
+  provider: string;
 }
 
 export interface Lane {
@@ -34,7 +33,7 @@ export interface Lane {
   door?: string;
   default_model?: string;
   models?: Row[];
-  left_out?: { head: string; command: string; reason: string }[];
+  left_out?: { provider: string; reason: string }[];
 }
 
 /** What `splice claude --json` says. */
@@ -145,8 +144,10 @@ export function onDoor(x: Session, door: string): boolean {
 export async function listedRows(x: Session): Promise<{ model: string; label?: string; description?: string }[]> {
   if (!gatewayMode(x.sets)) return picker(x) ?? [];
   const r = await fetch(`${x.url}/v1/models?limit=1000`, { headers: { authorization: `Bearer ${x.key}`, "anthropic-version": "2023-06-01" }, redirect: "manual" });
-  if (r.status !== 200) return [];
-  const rows = ((await r.json()) as { data?: { id: string; display_name?: string; description?: string }[] }).data ?? [];
+  const body = await r.text();
+  if (r.status !== 200) throw new Error(`the door's /v1/models answered ${r.status}: ${body.slice(0, 300)}`);
+  const rows = (JSON.parse(body) as { data?: { id: string; display_name?: string; description?: string }[] }).data;
+  if (!Array.isArray(rows)) throw new Error(`the door's /v1/models answered no list: ${body.slice(0, 300)}`);
   return rows.map((row) => ({ model: row.id, label: row.display_name, description: row.description }));
 }
 
@@ -208,7 +209,13 @@ export function desk(s: Splice): Desk {
   return { bin, opened: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []) };
 }
 
-/** A turn through the door with the launch's own address and key, as the session's Claude Code sends it. */
+/** The headers the launch has Claude Code add to every request. */
+export function customHeaders(x: Session): Record<string, string> {
+  const lines = (x.sets.ANTHROPIC_CUSTOM_HEADERS ?? "").split("\n").filter(Boolean);
+  return Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]));
+}
+
+/** A turn through the door with the launch's own address, key and headers, as the session's Claude Code sends it. */
 export function ask(x: Session, o: { model?: string; session?: string; content?: string } = {}): Promise<Turn> {
-  return doorTurn(x.url, { key: x.key, model: o.model, session: o.session ?? crypto.randomUUID(), content: o.content });
+  return doorTurn(x.url, { key: x.key, model: o.model, session: o.session ?? crypto.randomUUID(), content: o.content, headers: customHeaders(x) });
 }

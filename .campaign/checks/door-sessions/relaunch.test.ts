@@ -3,37 +3,24 @@
 // holds either session, so neither can be ended and started again; each is refused for that, by name, as a head's is.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { slottedHead } from "../desktop/lib/desktop.ts";
-import { type Box, box, doorOpen, node } from "../door/lib/share.ts";
-import { Splice, freePort, until } from "../server/lib/harness.ts";
-import { Upstream } from "../server/lib/upstream.ts";
+import { type Splice, until } from "../server/lib/harness.ts";
 import { type Started, row, start } from "./lib/launch.ts";
+import { Machines } from "./lib/machines.ts";
 
 setDefaultTimeout(300_000);
 
-let astra: Upstream;
+let machines: Machines;
 let s: Splice;
-let b: Box;
 let n: Splice;
-const started: Started[] = [];
+let started: Started[];
 
 beforeAll(async () => {
-  astra = new Upstream("astra", "astra-large").start();
-  s = await Splice.boot(
-    slottedHead({ key: "astra", command: "claude-astra", port: await freePort(), url: astra.url, big: "astra-large", small: "astra-small" }),
-  );
-  b = await box();
-  await doorOpen(b);
-  n = await node(b, `\n[remote.claude]\nurl = "${b.base}/door"\n`);
+  machines = await Machines.boot();
+  ({ s, n, started } = machines);
 }, 600_000);
 
 afterAll(async () => {
-  for (const x of started) x.stop();
-  await s?.dispose();
-  await n?.dispose();
-  await b?.s.dispose();
-  b?.astra.stop();
-  astra?.stop();
+  await machines?.dispose();
 });
 
 /** The answer to relaunching the session `x`, once `on` lists it as a door session. */

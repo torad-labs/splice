@@ -65,9 +65,9 @@ describe("cp-overlay", () => {
     const submit = JSON.stringify((one.hooks as Record<string, unknown>).UserPromptSubmit ?? []);
     expect(submit).toContain("acme-ai prompt-audit");
     const own = settingsOf((await recipeWith(s, "claude", [])).argv)[0]!;
-    for (const h of (own.hooks as Record<string, { hooks: { command: string }[] }[]>).UserPromptSubmit ?? []) {
-      for (const c of h.hooks) expect(submit).toContain(c.command);
-    }
+    const commands = ((own.hooks as Record<string, { hooks: { command: string }[] }[]>).UserPromptSubmit ?? []).flatMap((h) => h.hooks.map((c) => c.command));
+    expect(commands.length).toBeGreaterThan(0);
+    for (const c of commands) expect(submit).toContain(c);
   });
 
   test("a wrapper's settings cannot take the session off the door or replace the door's picker", async () => {

@@ -4,6 +4,7 @@ package splice.upstream.transport
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import splice.core.util.HandledFailures
@@ -38,9 +39,22 @@ class JdkLocalHttpTest {
         }
     }
 
+    // A probe of several runtimes asks the next one after a null, so it has to see that it was told to stop.
+    @Test
+    fun `an interrupted request reads as no answer and leaves its thread interrupted`() {
+        OneAnswer(HEAD).use { server ->
+            Thread.currentThread().interrupt()
+            val reply = JdkLocalHttp()("GET", server.url, null)
+            val stillInterrupted = Thread.interrupted()
+
+            assertNull(reply)
+            assertTrue(stillInterrupted, "the interrupt was swallowed")
+        }
+    }
+
     /** Writes [answer] to every connection as it is accepted and holds it open until closed. */
     private class OneAnswer(private val answer: String) : AutoCloseable {
-        private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val connections = CopyOnWriteArrayList<Socket>()
         val url = "http://127.0.0.1:${server.localPort}/v1/models"
 

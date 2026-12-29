@@ -12,6 +12,9 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class LogsCommandTest {
 
@@ -129,6 +132,42 @@ class LogsFollowDeltaTest {
             LogsCommand(stdout, stderr).followPoll(log, LogFileSource(log), baseline, warned())
         }
         assertEquals((1..25).map { "storm $it" }, out.trim().lines(), "no line of the burst may drop")
+        // A log that is empty when the follow starts is a start like any other.
+        following(tmp.resolve("empty"), "") { empty, lines ->
+            Files.writeString(empty, burst, java.nio.file.StandardOpenOption.APPEND)
+            assertEquals((1..25).map { "storm $it" }, lines.take(25))
+        }
+    }
+
+    /** Runs `splice logs --follow` over a log that starts as [first], and hands [block] the log and the lines it
+     *  prints, each waited for. */
+    private fun following(root: Path, first: String, block: (Path, Printed) -> Unit) {
+        val state = Files.createDirectories(root.resolve("state"))
+        val log = Files.createDirectories(root.resolve("logs")).resolve("daemon.log")
+        Files.writeString(log, first)
+        val printed = Printed()
+        val command = LogsCommand(TerminalOutput { printed.lines.addAll(it.lines()) }, stderr)
+        val follow = Thread { command.logs(listOf("--follow")) { mapOf("CLAUDEX_STATE_DIR" to "$state")[it] } }
+        // The interrupt below ends it, and how the verb leaves on one is not this test's question.
+        follow.setUncaughtExceptionHandler { _, _ -> }
+        follow.isDaemon = true
+        follow.start()
+        try {
+            // Asleep between two polls: it has read where the log ends.
+            while (follow.state != Thread.State.TIMED_WAITING) Thread.onSpinWait()
+            printed.take(first.lines().count { it.isNotEmpty() })
+            block(log, printed)
+        } finally {
+            follow.interrupt()
+            follow.join()
+        }
+    }
+
+    private class Printed {
+        val lines = LinkedBlockingQueue<String>()
+
+        /** The next [count] lines, or those that came before the follow went quiet for several polls. */
+        fun take(count: Int): List<String> = generateSequence { lines.poll(3, TimeUnit.SECONDS) }.take(count).toList()
     }
 
     @org.junit.jupiter.api.Test
@@ -148,6 +187,16 @@ class LogsFollowDeltaTest {
             cmd.followPoll(log, LogFileSource(log), afterTorn, warned())
         }
         assertEquals(listOf("torn-half-done"), doneOut.trim().lines())
+        // New lines the follow may not read are said once, and arrive when it may.
+        following(tmp.resolve("denied"), "shown\n") { denied, lines ->
+            Files.setPosixFilePermissions(denied, PosixFilePermissions.fromString("-w-------"))
+            Files.writeString(denied, "hidden\n", java.nio.file.StandardOpenOption.APPEND)
+            val said = lines.take(2)
+            assertEquals(1, said.size, "$said")
+            assertTrue("unreadable" in said.single(), said.single())
+            Files.setPosixFilePermissions(denied, PosixFilePermissions.fromString("rw-------"))
+            assertEquals(listOf("hidden"), lines.take(1))
+        }
     }
 
     @org.junit.jupiter.api.Test
@@ -202,6 +251,12 @@ class LogsFollowDeltaTest {
             completed.trim().lines(),
             "the finished line arrives WHOLE — pre-fix the baseline had eaten its head and printed a bare 'tial'",
         )
+        // A roll whose new log is already as long as the old one is still a roll.
+        following(tmp.resolve("rolled"), "generation one\n") { current, lines ->
+            Files.move(current, current.resolveSibling("daemon.log.1"))
+            Files.writeString(current, "generation two\n")
+            assertEquals(listOf("generation two"), lines.take(1))
+        }
     }
 
     // DR-138: a line longer than LOG_TAIL_BYTES left the window with no newline, so consumed was 0,

@@ -87,7 +87,7 @@ class WireCommandTest {
         val payload = """{"key":"openrouter","keep":4,"records":[""" +
             """{"ts":1700000000000,"session":"abc12345","model":"m1","compact":false,""" +
             """"body":"{\"system\":\"house rules\"}"},""" +
-            """{"ts":1700000001000,"model":"m1","compact":true,"body":"{\"n\":2}"}]}"""
+            """{"ts":1700000001000,"model":"m1","compact":true,"body":"{\"n\":\"é\"}"}]}"""
         val http = RecordingHttp(ControlReply(200, payload))
 
         val (ok, out, _) = capture { wireCommand(http).wire(listOf("openrouter", "--last", "2"), env(tmp)) }
@@ -98,6 +98,7 @@ class WireCommandTest {
         assertTrue(out.contains("""{"system":"house rules"}"""), out)
         assertTrue(out.contains("session=abc12345"), out)
         assertTrue(out.contains("session=-  model=m1 compact"), out)
+        assertTrue(out.contains("10 bytes"), "é is two bytes: $out")
     }
 
     @Test
@@ -129,6 +130,14 @@ class WireCommandTest {
         val (okSilent, _, errSilent) = capture { wireCommand(silent).wire(listOf("openrouter"), env(tmp)) }
         assertFalse(okSilent)
         assertTrue(errSilent.contains("not answering on :3101"), errSilent)
+
+        for (odd in listOf("{}", """{"records":[1]}""", """{"records":{}}""")) {
+            val answered = RecordingHttp(ControlReply(200, odd))
+            val (okOdd, outOdd, errOdd) = capture { wireCommand(answered).wire(listOf("openrouter"), env(tmp)) }
+            assertFalse(okOdd, odd)
+            assertEquals("", outOdd, odd)
+            assertTrue(errOdd.contains("not the wire payload"), errOdd)
+        }
 
         val unasked = RecordingHttp(ControlReply(200, "{}"))
         val (okUnknown, _, errUnknown) = capture { wireCommand(unasked).wire(listOf("nope"), env(tmp)) }

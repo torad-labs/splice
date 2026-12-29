@@ -11,6 +11,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.auth.WiredAccount
@@ -87,5 +89,12 @@ class PlaygroundPooledLoginTest {
         assertEquals("two", request.headers["x-synthetic-login"], "the login's own headers ride on top")
         val echoed = PlaygroundFixture.reply(outcome).request.jsonObject
         assertEquals("two", echoed["account"]?.jsonPrimitive?.content)
+
+        // With every login of the pool out, a turn would wait: the send says so and never goes as the default login.
+        sent = null
+        pool.members.forEach { it.cooldown.arm(60_000L) }
+        val closed = PlaygroundFixture.failure(probe.run(PlaygroundHead("claudex", one), "hi", null))
+        assertTrue("no login of 'claudex' can serve" in closed.message, closed.message)
+        assertNull(sent, "nothing was sent")
     }
 }

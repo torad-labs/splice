@@ -25,7 +25,7 @@ public class DeprecatedHeads(
     public data class Said(val command: String, val selector: String?, val text: String)
 
     /** Every head the install still has, one [Said] each, as [onGateway] (whether `claude` is on the Splice gateway)
-     *  reads. A head keyed or commanded `claude` is named by the lane line, not here. */
+     *  reads. A head whose command is `claude` is named by the lane line, not here. */
     public fun all(onGateway: Boolean): List<Said> = topology.heads.entries.mapNotNull { (key, head) ->
         val command = head.claude.command?.takeIf { it.isNotBlank() } ?: key
         if (command == CLAUDE_COMMAND || !stillHas(key, head, command)) return@mapNotNull null

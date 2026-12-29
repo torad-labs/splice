@@ -49,6 +49,7 @@ internal data class RoundUsage(
     /** Which token fields the provider reported. */
     val reported: Set<UsageField> = emptySet(),
 ) {
+    /** Every round is a distinct request, a failed continuation too: it never inherits the previous round's bill. */
     fun plusRound(u: Usage): RoundUsage {
         val total = toUsage().followedBy(u)
         return RoundUsage(
@@ -59,9 +60,6 @@ internal data class RoundUsage(
             reported = total.reported,
         )
     }
-
-    /** A failed continuation is a distinct request too: never inherit the previous round's bill. */
-    fun plusTerminal(u: Usage): RoundUsage = plusRound(u)
 
     fun toUsage() = Usage(
         inputTokens = input.total,

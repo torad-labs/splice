@@ -57,8 +57,7 @@ public class SessionProject(
             .filter { read.add(realPath(it)) }
             .flatMap { files.entries(it, SessionRegistrationFiles).asSequence() }
             .mapNotNull(files::registration)
-            .firstOrNull { it.sessionId == sessionId }
-            ?.cwd
+            .firstNotNullOfOrNull { found -> found.cwd.takeIf { found.sessionId == sessionId } }
     }
 
     private fun transcriptProject(sessionId: String): Path? {

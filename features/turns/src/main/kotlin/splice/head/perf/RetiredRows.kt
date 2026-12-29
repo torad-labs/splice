@@ -17,6 +17,7 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.io.FileIoTask
 import splice.storage.io.SecureFile
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
@@ -33,8 +34,10 @@ internal data class RetiredRow(
     val ts: Long,
     val model: String?,
     val outcome: String,
-    /** The session's tag, the first 8 characters of its id, which the running totals are kept under. */
+    /** The session's tag, the first 8 characters of its id: what its running total is kept under when the row has no
+     *  [sessionId]. */
     val session: String?,
+    /** The session's full id, which its running total is kept under. */
     val sessionId: String?,
     val account: String?,
     /** Every whole number on the row: its token counts among its timings, read by name. */
@@ -58,6 +61,12 @@ internal class RetiredRows(private val dir: Path, private val log: LogSink = Log
     private val folding = ReentrantLock()
     private var retired = false
     private val left = AtomicLong(0)
+
+    /** The files this process has counted and could not remove, by name. Guarded by [folding]. */
+    private val counted = HashSet<String>()
+
+    /** The files this process could not read, by name, each said once in the log. Guarded by [folding]. */
+    private val unread = HashSet<String>()
 
     /** Whether this process has stopped counting this head's rows. */
     val isRetired: Boolean get() = gate.read { retired }
@@ -92,10 +101,13 @@ internal class RetiredRows(private val dir: Path, private val log: LogSink = Log
         }
     }
 
-    /** The next daemon's side: each row a retired head left goes to [count] once and its file is removed. A row that
-     *  cannot be read is removed too and said in the log, since it would otherwise be met again at every turn. A
-     *  daemon stopped between a row's count and its removal counts that row again at its next start. A process that
-     *  has itself retired counts nothing: the rows here are then its own.
+    /** The next daemon's side: each row a retired head left goes to [count] once and its file is removed. A file that
+     *  holds no row is removed too and said in the log, since it would otherwise be met again at every turn. One that
+     *  could not be read stays for a later turn, and the files after it are counted all the same. A file
+     *  that cannot be removed stays in [counted], so each later turn tries the removal again and counts nothing: its
+     *  turn would otherwise go into its session's cost at every turn. A daemon stopped between a row's count and its
+     *  removal counts that row again at its next start. A process that has itself retired counts nothing: the rows
+     *  here are then its own.
      *
      *  One fold runs at a time, and inside the gate [retire] waits on. Every turn that ends folds, so two turns ending
      *  together would otherwise both read a row before either removed it and count its cost twice; and a process
@@ -108,19 +120,50 @@ internal class RetiredRows(private val dir: Path, private val log: LogSink = Log
 
     private fun foldLocked(count: RetiredRowCount) {
         Cancellables.runCatchingCancellable {
-            dir.listDirectoryEntries().filter { it.name.endsWith(ROW) }.sortedBy { it.name }.forEach { file ->
-                read(file)?.let(count::count)
-                Files.deleteIfExists(file)
-            }
+            val files = dir.listDirectoryEntries().filter { it.name.endsWith(ROW) }.sortedBy { it.name }
+            val names = files.mapTo(HashSet()) { it.name }
+            counted.retainAll(names)
+            unread.retainAll(names)
+            files.forEach { file -> if (file.name in counted || settled(file, count)) remove(file) }
         }.onFailure { failure ->
             log("[retire] the rows in $dir were not all counted (${SafeFailureText.render(failure)})\n")
         }
     }
 
-    private fun read(file: Path): RetiredRow? {
-        val row = JsonScalars.objectOrNull(Json, Files.readString(file))?.let(::rowOf)
-        if (row == null) log("[retire] ${file.name} in $dir is not a request row; it is removed uncounted\n")
-        return row
+    /** Removes a file whose row is counted. One that stays is remembered, and said in the log the first time. */
+    private fun remove(file: Path) {
+        Cancellables.runCatchingCancellable { Files.deleteIfExists(file) }
+            .onSuccess { counted -= file.name }
+            .onFailure { failure ->
+                if (counted.add(file.name)) {
+                    log(
+                        "[retire] ${file.name} in $dir is counted and was not removed " +
+                            "(${SafeFailureText.render(failure)}); the removal is tried again at each turn and " +
+                            "the row is not counted again, unless the daemon restarts first\n",
+                    )
+                }
+            }
+    }
+
+    /** Counts the row in [file], if it holds one. False when the file could not be read, so it is not to be removed. */
+    private fun settled(file: Path, count: RetiredRowCount): Boolean {
+        val text = Cancellables.runCatchingCancellable { Files.readString(file) }.getOrElse { failure ->
+            // Bytes that are not text read the same at every turn, so they are no row, as text that is not JSON is.
+            if (failure !is CharacterCodingException) {
+                if (unread.add(file.name)) {
+                    log("[retire] ${file.name} in $dir is not counted yet (${SafeFailureText.render(failure)})\n")
+                }
+                return false
+            }
+            null
+        }
+        val row = text?.let { JsonScalars.objectOrNull(Json, it) }?.let(::rowOf)
+        if (row == null) {
+            log("[retire] ${file.name} in $dir is not a request row; it is removed uncounted\n")
+        } else {
+            count.count(row)
+        }
+        return true
     }
 
     /** Null for an object with no time or no outcome: every request row carries both. */

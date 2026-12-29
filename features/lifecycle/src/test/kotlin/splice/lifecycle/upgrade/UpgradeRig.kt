@@ -43,6 +43,9 @@ internal abstract class UpgradeRig {
     protected var draftCheck: ((Path) -> UpgradeExit)? = null
     protected var noReport = false
 
+    /** The activated release's whole health report, instead of the one [afterRed] picks. */
+    protected var doctorAfter: String? = null
+
     /** How long the daemon wait may spend on an in-flight count before it gives up. */
     protected var maxWaitMs = 60_000L
 
@@ -123,6 +126,7 @@ internal abstract class UpgradeRig {
     private fun doctor(cmd: List<String>): UpgradeExit {
         if (noReport) return UpgradeExit(2, "no doctor")
         val live = Path.of(cmd[cmd.indexOf("-jar") + 1]).parent.fileName.toString() == "share"
+        doctorAfter?.takeIf { live }?.let { return UpgradeExit(1, it) }
         val red = if (live) afterRed else beforeRed
         val row = """{"id":"installation/PATH","status":"fail","detail":"behind","fix":"edit PATH"}"""
         return UpgradeExit(if (red) 1 else 0, """{"checks":[${if (red) row else ""}]}""")

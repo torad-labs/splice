@@ -20,14 +20,14 @@ import platform.posix.read
 import platform.posix.stat
 
 object Ids {
-    /** A new session id: 16 random bytes in hex. */
+    /** A new session id: 16 random bytes in hex. Anything less than all of them would repeat another session's id. */
     fun session(): String {
         val bytes = ByteArray(ID_BYTES)
         val fd = open("/dev/urandom", O_RDONLY)
-        if (fd >= 0) {
-            bytes.usePinned { read(fd, it.addressOf(0), ID_BYTES.convert()) }
-            close(fd)
-        }
+        check(fd >= 0) { "could not open /dev/urandom for a new id" }
+        val count = bytes.usePinned { read(fd, it.addressOf(0), ID_BYTES.convert()) }.toInt()
+        close(fd)
+        check(count == ID_BYTES) { "could not read a whole new id from /dev/urandom" }
         return bytes.joinToString("") { (it.toInt() and BYTE_MASK).toString(HEX).padStart(2, '0') }
     }
 

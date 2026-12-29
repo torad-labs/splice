@@ -71,7 +71,15 @@ internal class TracePackIndex(val heap: HeapReservations = JvmHeap.budget) {
         if (full) return
         if ((size + 1L) * 2 <= keys.size) return
         val slots = maxOf(TRACE_INDEX_FIRST_SLOTS, keys.size * 2)
-        if (!tableLease.resize(slots * TRACE_INDEX_SLOT_BYTES)) throw HeapCapacityException()
+        // The table it leaves is held until every entry is copied, so its charge is too.
+        val leaving = heap.reserve(tableLease.bytes) ?: throw HeapCapacityException()
+        leaving.use {
+            if (!tableLease.resize(slots * TRACE_INDEX_SLOT_BYTES)) throw HeapCapacityException()
+            rehash(slots)
+        }
+    }
+
+    private fun rehash(slots: Int) {
         val oldKeys = keys
         val oldOffsets = offsets
         val oldSizes = sizes

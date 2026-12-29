@@ -18,6 +18,16 @@ valid:
         // logged, then collapsed
         .onFailure { log(it) }
         .getOrNull()
+  # handled further up the chain, inside the receiver, or on the bound Result
+  - 'val x = runCatching { read() }.onFailure(::log).map { it.token }.getOrNull()'
+  - 'val x = withContext(io) { runCatching { read() }.onFailure { log(it) } }.getOrNull()'
+  - 'val x = withContext(io) { runCatching { read() } }.onFailure { log(it) }.getOrNull()'
+  - |
+    val result = withContext(io) { runCatching { read() }.onFailure { log(it) } }
+    val token = result.getOrNull()
+  - |
+    val result = runCatching { read() }
+    val token = result.onFailure { log(it) }.getOrNull()
 invalid:
   - 'val x = runCatchingCancellable { read() }.getOrNull()'
   - 'val y = runCatching { read() }.getOrDefault(false)'
@@ -47,3 +57,16 @@ invalid:
   # runCatchingBestEffort and runCatchingCleanup must also consume failures before collapsing
   - 'val ok = Cancellables.runCatchingBestEffort { desktopOn() }.getOrDefault(false)'
   - 'val value = Cancellables.runCatchingCleanup { read() }.getOrNull()'
+  # the word onFailure is not a handler; only a call on the Result's own chain is
+  - 'val x = runCatchingBestEffort { read("onFailure") }.getOrNull()'
+  - 'val x = runCatching { other.onFailure { log(it) } }.getOrNull()'
+  - 'val x = runCatching { runCatching { warm() }.onFailure { log(it) }; read() }.getOrNull()'
+  - |
+    val result = runCatching { read("onFailure") }
+    val token = result.getOrNull()
+  - |
+    val result = runCatching { runCatching { warm() }.onFailure { log(it) }; read() }
+    val token = result.getOrNull()
+  - |
+    val result = runCatching { read() }
+    val token = result.getOrNull() ?: named("onFailure")

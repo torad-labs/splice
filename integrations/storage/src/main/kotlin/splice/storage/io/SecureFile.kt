@@ -196,10 +196,6 @@ public object SecureFile {
             )
             throw it
         }
-        HandledFailures.recordResult(
-            Cancellables.runCatchingBestEffort { Files.setPosixFilePermissions(path, mode) },
-            "secure_file.target_posix_perms",
-        )
     }
 
     /**

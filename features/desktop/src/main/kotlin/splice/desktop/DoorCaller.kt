@@ -36,8 +36,7 @@ public abstract class DoorCaller(
     public abstract val notInDoor: String
 
     /** Whether a model of Anthropic's that a request names, in a session on no provider yet, runs on the provider that serves
-     *  that model and is refused by name where none does (DoorRouting). False by default: Desktop's picker lists
-     *  Anthropic's models alone, and each runs its tier of the default model (desktop-door.md, decision 2). */
+     *  that model and is refused by name where none does (DoorRouting). */
     public open val runsNamedModels: Boolean = false
 
     /** A turn on its way to its provider, as the door sends it. Nothing by default. */

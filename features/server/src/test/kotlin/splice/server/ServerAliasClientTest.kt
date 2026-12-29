@@ -181,7 +181,7 @@ internal class ServerAliasClientTest {
     fun `a check-in with a malformed, extra or mistyped field is refused 400 and keeps the version already held`() {
         val rig = serve { it.copy(client = ServerClient(MINIMUM, checkin = true, outdatedStatus = 400)) }
         val key = rig.keyFor("ola@example.com")
-        assertEquals(200, rig.ask("/server/client/checkin", key, """{"version":"$MINIMUM"}""").statusCode())
+        assertEquals(200, rig.ask("/server/client/checkin", key, """{"version":"$HELD"}""").statusCode())
         val refused = listOf(
             """{"version":"0.9.3","extra":invalid}""",
             """{"version":"0.9.3","extra":[tru]}""",
@@ -203,9 +203,12 @@ internal class ServerAliasClientTest {
         for (body in refused) {
             val answer = rig.ask("/server/client/checkin", key, body)
             assertEquals(400, answer.statusCode(), "$body: ${answer.body()}")
+            // The version held is older than the minimum, so a turn is refused in its name: a check-in that cleared
+            // it would be served, and one that replaced it would be refused in another version's name.
+            val turn = rig.ask("/v1/chat/completions", key, CHAT)
+            assertEquals(400, turn.statusCode(), "$body: ${turn.body()}")
+            assertTrue("splice $HELD" in turn.body(), "$body: ${turn.body()}")
         }
-        val turn = rig.ask("/v1/chat/completions", key, CHAT)
-        assertEquals(200, turn.statusCode(), "the version checked in first still stands: ${turn.body()}")
     }
 
     // The operator's words reach the head in a header, which carries visible ASCII alone; the notice is encoded on the
@@ -249,6 +252,9 @@ internal class ServerAliasClientTest {
 }
 
 private const val MINIMUM = "0.10.0"
+
+// A version older than the minimum that no refused check-in names.
+private const val HELD = "0.9.0"
 private const val LAUNCHER_HEADER = "x-team-launcher"
 
 // why: ktoml hands a quoted key back with its quotes, so the alias is written as splice.toml has it.

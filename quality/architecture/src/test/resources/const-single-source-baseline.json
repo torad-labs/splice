@@ -35,12 +35,6 @@
       "integrations/storage/src/main/kotlin/splice/storage/config/StatePaths.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/hub/HubProtocol.kt"
     ],
-    "COLLISION FIELD_CALL_ID": [
-      "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt",
-      "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/ResponsesWsSession.kt",
-      "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSearchOutput.kt",
-      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeHistoryCodec.kt"
-    ],
     "COLLISION FIELD_TYPE": [
       "core/src/main/kotlin/splice/core/wire/ErrorEnvelope.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt",

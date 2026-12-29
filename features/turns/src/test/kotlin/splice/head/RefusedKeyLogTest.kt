@@ -220,7 +220,6 @@ class RefusedKeyLogTest {
             val stretched = "7".repeat(STRETCHED)
             assertEquals(401, turn(stretched, null))
             val line = lines.single { NO_CREDENTIAL.first() in it }
-            assertFalse(stretched in line, "the whole id rode into the line")
             assertTrue(line.length < STRETCHED / 4, "${line.length} chars")
         }
 

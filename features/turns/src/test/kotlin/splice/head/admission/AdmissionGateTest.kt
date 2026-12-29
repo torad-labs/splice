@@ -32,10 +32,7 @@ import org.junit.jupiter.api.extension.AnnotatedElementContext
 import org.junit.jupiter.api.extension.ExtensionContext
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.io.TempDirDeletionStrategy
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
 import splice.core.auth.ForeignHostLog
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.budget.BudgetBlock
 import splice.core.budget.HeadBudget
 import splice.core.client.SESSION_HEADER
@@ -57,10 +54,8 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
-import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
-import splice.dialect.responses.ReasoningSettings
 import splice.head.AnthropicBodyParse
 import splice.head.ClientAuth
 import splice.head.HeadDeps
@@ -68,13 +63,11 @@ import splice.head.HeadFileWriteCleanup
 import splice.head.RequestBodyRead
 import splice.head.RequestBodyReader
 import splice.head.RequestReadBudgetMs
-import splice.head.TestResponsesProvider
 import splice.head.compact.CompactionReplay
-import splice.head.headStores
 import splice.head.noQuota
-import splice.head.solCatalog
+import splice.head.onePermitDeps
+import splice.head.preparedSolProvider
 import splice.head.testHeadVoice
-import splice.head.turn.LiveTurns
 import splice.head.turn.Preparation
 import splice.head.turn.TurnDriver
 import splice.head.turn.TurnPreparation
@@ -83,9 +76,6 @@ import splice.storage.io.AsyncFileIo
 import splice.upstream.BuiltTurn
 import splice.upstream.InterceptedRoundPost
 import splice.upstream.Provider
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.RoundInterceptor
 import splice.upstream.RoundResult
 import splice.upstream.TurnEnd
@@ -93,7 +83,6 @@ import splice.upstream.failure.SseSpuriousWakeupException
 import splice.upstream.memory.JvmHeap
 import splice.upstream.retry.InflightGate
 import splice.upstream.sse.WireSink
-import splice.upstream.transport.UpstreamClient
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -103,31 +92,16 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
-private class AdmissionTestAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("token", "account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-}
-
-// This file KEEPS its own local builder rather than importing the splice.head one: the two would
-// share the name `headDeps` and the import would collide with this declaration. It composes the same
-// bundles instead, which is all the fixture does anyway.
-private fun headDeps(tmp: Path, mirrorReasoning: Boolean = false) = HeadDeps(
-    traffic = HeadDeps.HeadTraffic(
-        upstream = UpstreamClient(totalTimeoutMs = 1_000),
-        gate = InflightGate({ 1 }),
-        liveTurns = LiveTurns(),
-    ),
-    tokens = HeadDeps.HeadTokens(turnKey = { "test-inference-token" }, managementKey = { "test-operator-token" }),
-    log = {},
-    stores = headStores(tmp),
-    quotaBundle = noQuota(),
-    policy = HeadDeps.HeadPolicy(mirrorReasoning = mirrorReasoning),
-    seams = HeadDeps.HeadSeams(),
-)
-
 /** The refusals of the head these tests admit for: named "scripted", with no login command. */
 private fun scriptedResponses() = AdmissionResponses(HeadVoice("scripted", loginCommand = null))
+
+/** The one permit of [gate], held by a source reader of "synthetic-session" that outlives the turn that opened it. */
+private suspend fun retainedSource(gate: InflightGate): InflightGate.Slot.Lease {
+    val opened = (gate.acquire() as InflightGate.Admission.Acquired).slot
+    val source = opened.retainSource("synthetic-session")
+    opened.release()
+    return source
+}
 
 class MaterializationRefusalTest {
     @Test
@@ -135,7 +109,7 @@ class MaterializationRefusalTest {
         @TempDir tmp: Path,
     ) = testApplication {
         val heap = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 13))
-        val deps = headDeps(tmp).copy(
+        val deps = onePermitDeps(tmp).copy(
             policy = HeadDeps.HeadPolicy(maxRequestBytes = { 4 }),
             seams = HeadDeps.HeadSeams(requestMaterializationGate = heap),
         )
@@ -188,10 +162,8 @@ class SourceContinuationAdmissionTest {
     fun `a result arriving before the prior continuation releases borrows after that release`(
         @TempDir tmp: Path,
     ) = testApplication {
-        val deps = headDeps(tmp)
-        val original = (deps.traffic.gate.acquire() as InflightGate.Admission.Acquired).slot
-        val source = original.retainSource("synthetic-session")
-        original.release()
+        val deps = onePermitDeps(tmp)
+        val source = retainedSource(deps.traffic.gate)
         val previous = checkNotNull(deps.traffic.gate.resumeSource("synthetic-session"))
         val admission = AdmissionGate(testProvider, deps, AdmissionWindow().apply { open() }, scriptedResponses())
         application {
@@ -240,7 +212,7 @@ class AdmissionRefusalObservationTest {
             WallClock { 60_000L },
         )
         val gate = InflightGate(maxInflight = { 1 }, maxQueued = { 1 })
-        val original = headDeps(tmp)
+        val original = onePermitDeps(tmp)
         val deps = original.copy(traffic = original.traffic.copy(gate = gate))
         val responses = scriptedResponses()
         val admission = AdmissionGate(testProvider, deps, AdmissionWindow().apply { open() }, responses)
@@ -323,8 +295,11 @@ class AdmissionGateTest {
 
     @Test
     fun `head dependencies keep the reasoning mirror locked off`(@TempDir tmp: Path) {
-        assertFalse(headDeps(tmp).policy.mirrorReasoning)
-        assertThrows(IllegalArgumentException::class.java) { headDeps(tmp, mirrorReasoning = true) }
+        val deps = onePermitDeps(tmp)
+        assertFalse(deps.policy.mirrorReasoning)
+        assertThrows(IllegalArgumentException::class.java) {
+            deps.copy(policy = HeadDeps.HeadPolicy(mirrorReasoning = true))
+        }
     }
 
     @Test
@@ -332,7 +307,7 @@ class AdmissionGateTest {
         @TempDir tmp: Path,
     ) = testApplication {
         val provider = testProvider
-        val deps = headDeps(tmp)
+        val deps = onePermitDeps(tmp)
         val responses = scriptedResponses()
         val admission = AdmissionGate(provider, deps, AdmissionWindow(), responses)
         val reader = RequestBodyReader(
@@ -366,7 +341,7 @@ class AdmissionGateTest {
         @TempDir tmp: Path,
     ) = testApplication {
         val materialization = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 26))
-        val deps = headDeps(tmp).copy(
+        val deps = onePermitDeps(tmp).copy(
             policy = HeadDeps.HeadPolicy(maxRequestBytes = { 4 }),
             seams = HeadDeps.HeadSeams(requestMaterializationGate = materialization),
         )
@@ -416,7 +391,7 @@ class AdmissionGateTest {
         @TempDir tmp: Path,
     ) = testApplication {
         val heap = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 7))
-        val deps = headDeps(tmp)
+        val deps = onePermitDeps(tmp)
         val responses = scriptedResponses()
         val admission = AdmissionGate(testProvider, deps, AdmissionWindow(), responses)
         val preparations = listOf(
@@ -464,7 +439,7 @@ class AdmissionGateTest {
     ) = testApplication {
         val heap = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 7))
         val gate = InflightGate({ 1 }, maxQueued = { 1 })
-        val deps = headDeps(tmp).let { it.copy(traffic = it.traffic.copy(gate = gate)) }
+        val deps = onePermitDeps(tmp).let { it.copy(traffic = it.traffic.copy(gate = gate)) }
         val window = AdmissionWindow()
         val admission = AdmissionGate(testProvider, deps, window, scriptedResponses())
         val releasedAtReply = mutableListOf<Boolean>()
@@ -538,13 +513,11 @@ class AdmissionGateTest {
         @TempDir tmp: Path,
     ) = testApplication {
         val heap = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 7))
-        val deps = headDeps(tmp).copy(
+        val deps = onePermitDeps(tmp).copy(
             policy = HeadDeps.HeadPolicy(maxRequestBytes = { 4 }),
             seams = HeadDeps.HeadSeams(requestMaterializationGate = heap),
         )
-        val initial = (deps.traffic.gate.acquire() as InflightGate.Admission.Acquired).slot
-        val source = initial.retainSource("synthetic-session")
-        initial.release()
+        val source = retainedSource(deps.traffic.gate)
         var next = 0
         val reader = RequestBodyReader(
             RequestReadBudgetMs { 1_000 },
@@ -598,13 +571,11 @@ class AdmissionGateTest {
                 BudgetBlock("synthetic budget refusal", "synthetic limit", "\$1.00", Instant.EPOCH)
             override fun spent(atMs: Long, model: String, counters: Map<String, Long>) = Unit
         }
-        val deps = headDeps(tmp).copy(
+        val deps = onePermitDeps(tmp).copy(
             quotaBundle = noQuota().copy(budget = budget),
             seams = HeadDeps.HeadSeams(requestMaterializationGate = heap),
         )
-        val initial = (deps.traffic.gate.acquire() as InflightGate.Admission.Acquired).slot
-        val source = initial.retainSource("synthetic-session")
-        initial.release()
+        val source = retainedSource(deps.traffic.gate)
         val handler = handler(continuationProvider(), deps)
         val releasedAtReply = mutableListOf<Pair<Boolean, Boolean>>()
         application {
@@ -633,7 +604,7 @@ class AdmissionGateTest {
     fun `a local activity query does not relabel the retained source it borrowed`(
         @TempDir tmp: Path,
     ) = testApplication {
-        val deps = headDeps(tmp)
+        val deps = onePermitDeps(tmp)
         val initial = (deps.traffic.gate.acquire() as InflightGate.Admission.Acquired).slot
         initial.describe("synthetic-source-model", compact = true, "source-tag")
         val source = initial.retainSource("synthetic-session")
@@ -691,9 +662,7 @@ class AdmissionGateTest {
         window: AdmissionWindow,
         stopping: Boolean,
     ): Pair<AdmittedTurn, InflightGate.Slot.Lease> {
-        val initial = (gate.acquire() as InflightGate.Admission.Acquired).slot
-        val source = initial.retainSource("synthetic-session")
-        initial.release()
+        val source = retainedSource(gate)
         val candidate = checkNotNull(gate.resumeSource("synthetic-session"))
         if (stopping) {
             source.release()
@@ -750,17 +719,7 @@ private fun handler(
     )
 }
 
-private val testProvider: TestResponsesProvider = TestResponsesProvider(
-    tuning = ProviderTuning(
-        name = ProviderName(key = "codex", label = "claudex"),
-        catalog = solCatalog(),
-        pinnedModel = "gpt-5.6-sol",
-        auth = AdmissionTestAuth(),
-        locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
-        watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-    ),
-    reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
-)
+private val testProvider = preparedSolProvider()
 
 class AdmissionTimingTest {
     @Test
@@ -768,7 +727,7 @@ class AdmissionTimingTest {
         @TempDir tmp: Path,
     ) = testApplication {
         var now = 10L
-        val deps = headDeps(tmp)
+        val deps = onePermitDeps(tmp)
         val window = AdmissionWindow().apply { open() }
         val admission = AdmissionGate(testProvider, deps, window, scriptedResponses())
         val telemetry = AdmissionTelemetry(deps.traffic.gate) { now }
@@ -776,9 +735,7 @@ class AdmissionTimingTest {
         application {
             routing {
                 post("/probe") {
-                    val initial = (deps.traffic.gate.acquire() as InflightGate.Admission.Acquired).slot
-                    val source = initial.retainSource("synthetic-session")
-                    initial.release()
+                    val source = retainedSource(deps.traffic.gate)
                     val candidate = checkNotNull(deps.traffic.gate.resumeSource("synthetic-session"))
                     telemetry.markAdmitted(perf, 3L)
                     val admitted = AdmittedTurn(candidate, 3L, perf)
@@ -825,7 +782,7 @@ class AdmissionTimingTest {
 class RequestBodyCapRefusalTest {
     @Test
     fun `both cap arms answer the client one 413 with the same bytes`(@TempDir tmp: Path) = testApplication {
-        val deps = headDeps(tmp).copy(policy = HeadDeps.HeadPolicy(maxRequestBytes = { 4 }))
+        val deps = onePermitDeps(tmp).copy(policy = HeadDeps.HeadPolicy(maxRequestBytes = { 4 }))
         var next = 0
         val reader = RequestBodyReader(
             RequestReadBudgetMs { 1_000 },
@@ -864,4 +821,4 @@ class RequestBodyCapRefusalTest {
 }
 
 /** The line a body splice cannot give enough memory is refused with (Decline.Unfit, failure-handling slice 2). */
-private const val UNFIT_LINE = "[splice] This request needs more memory than splice can give one request."
+internal const val UNFIT_LINE = "[splice] This request needs more memory than splice can give one request."

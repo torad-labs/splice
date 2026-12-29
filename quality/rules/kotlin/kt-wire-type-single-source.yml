@@ -35,20 +35,25 @@ utils:
           inside:
             pattern: OutcomeTags.failure($TYPE)
             stopBy: end
+      # The table itself: ClientWire and the two private objects beside it that only it reads.
       - not:
           inside:
-            kind: source_file
+            kind: object_declaration
             stopBy: end
             all:
               - has:
-                  pattern: package splice.core.failure
-                  stopBy: end
-              - has:
-                  kind: object_declaration
-                  stopBy: end
-                  has:
-                    kind: type_identifier
-                    regex: '^ClientWire$'
+                  kind: type_identifier
+                  regex: '^(ClientWire|Kept|OwnTypes)$'
+              - inside:
+                  kind: source_file
+                  all:
+                    - has:
+                        pattern: package splice.core.failure
+                    - has:
+                        kind: object_declaration
+                        has:
+                          kind: type_identifier
+                          regex: '^ClientWire$'
 constraints:
   VALUE:
     regex: '^[A-Z][A-Z_]*$'

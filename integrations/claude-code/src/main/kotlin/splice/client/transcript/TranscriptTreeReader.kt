@@ -5,6 +5,7 @@ package splice.client.transcript
 import splice.core.session.transcript.SessionHistoryRoot
 import splice.core.util.SafeFailureText
 import java.io.IOException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.NotDirectoryException
@@ -26,9 +27,7 @@ internal class TranscriptTreeReader(
 ) {
     private val seenProjects = mutableSetOf<Path>()
 
-    fun read(root: SessionHistoryRoot) = transcripts(root)
-
-    private fun transcripts(root: SessionHistoryRoot) {
+    fun read(root: SessionHistoryRoot) {
         val projects = root.dir.resolve("projects")
         when (val read = readProjects(projects, root.head)) {
             // An uncreated projects tree is no evidence of a lost history file.
@@ -49,6 +48,9 @@ internal class TranscriptTreeReader(
         TreeRead.Absent(failure)
     } catch (error: IOException) {
         TreeRead.Failed(error)
+    } catch (partway: DirectoryIteratorException) {
+        // A listing that fails after it began; what it named before that is kept.
+        TreeRead.Failed(partway.cause ?: IOException(partway))
     }
 
     private fun inspectFolder(folder: Path, projects: Path, head: String?) {
@@ -70,6 +72,8 @@ internal class TranscriptTreeReader(
         FolderRead.NotDirectory(failure)
     } catch (error: IOException) {
         FolderRead.Failed(error)
+    } catch (partway: DirectoryIteratorException) {
+        FolderRead.Failed(partway.cause ?: IOException(partway))
     }
 
     private sealed class TreeRead {

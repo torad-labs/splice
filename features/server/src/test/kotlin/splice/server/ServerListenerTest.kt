@@ -131,12 +131,6 @@ internal class ServerListenerTest {
         status.split(' ')[1].toInt()
     }
 
-    /** The Anthropic error body Claude Code prints: its type and its message. */
-    private fun error(response: HttpResponse<String>): Pair<String, String> {
-        val error = Json.parseToJsonElement(response.body()).jsonObject.getValue("error").jsonObject
-        return error.getValue("type").jsonPrimitive.content to error.getValue("message").jsonPrimitive.content
-    }
-
     private fun awaitHeld(turns: Int) {
         assertTrue(held.tryAcquire(turns, 10, TimeUnit.SECONDS), "the head never held $turns turns")
     }
@@ -150,7 +144,7 @@ internal class ServerListenerTest {
         }
         val refused = turn(key = null)
         assertEquals(401, refused.statusCode())
-        assertEquals("authentication_error", error(refused).first)
+        assertEquals("authentication_error", anthropicError(refused).first)
         assertTrue(heard.isEmpty(), "a request with no key reached the head: $heard")
     }
 
@@ -160,7 +154,7 @@ internal class ServerListenerTest {
         val stranger = "spk_abcd1234_" + "Q".repeat(40)
         val refused = turn(stranger)
         assertEquals(401, refused.statusCode())
-        assertEquals("authentication_error", error(refused).first)
+        assertEquals("authentication_error", anthropicError(refused).first)
         assertFalse(refused.body().contains("QQQQ"), refused.body())
         assertFalse(logged.any { "QQQQ" in it }, "the log repeats the key: $logged")
         assertTrue(heard.isEmpty(), "a request with a stranger's key reached the head")
@@ -189,14 +183,14 @@ internal class ServerListenerTest {
         runBlocking { mode.keyApi.revoke(prefixOf(revocable)) }
         val revoked = turn(revocable)
         assertEquals(401, revoked.statusCode())
-        assertTrue(error(revoked).second.contains("revoked"), revoked.body())
+        assertTrue(anthropicError(revoked).second.contains("revoked"), revoked.body())
 
         assertEquals(200, turn(shortLived).statusCode(), "a key works until it expires")
         clock.pass(seconds = 6)
         val expired = turn(shortLived)
         assertEquals(401, expired.statusCode())
-        assertEquals("authentication_error", error(expired).first)
-        assertTrue(error(expired).second.contains("expired"), expired.body())
+        assertEquals("authentication_error", anthropicError(expired).first)
+        assertTrue(anthropicError(expired).second.contains("expired"), expired.body())
     }
 
     @Test
@@ -209,7 +203,7 @@ internal class ServerListenerTest {
         assertFalse(offered.body().contains("claude-own"), "a command the server does not list is offered")
         val unlisted = send(request("POST", "/claude-own/v1/messages", key, TURN))
         assertEquals(404, unlisted.statusCode())
-        assertTrue(error(unlisted).second.contains("claude-team"), "the refusal names what is served")
+        assertTrue(anthropicError(unlisted).second.contains("claude-team"), "the refusal names what is served")
         assertTrue(heard.isEmpty(), "a turn for a command the server does not list reached its head")
     }
 
@@ -220,7 +214,7 @@ internal class ServerListenerTest {
         val member = rig.keyFor("ada@team.example")
         val refused = get("/server/api/keys", member)
         assertEquals(403, refused.statusCode())
-        assertEquals("permission_error", error(refused).first)
+        assertEquals("permission_error", anthropicError(refused).first)
 
         val listed = get("/server/api/keys", admin)
         assertEquals(200, listed.statusCode(), listed.body())
@@ -249,9 +243,9 @@ internal class ServerListenerTest {
 
         val third = turn(ada)
         assertEquals(429, third.statusCode(), third.body())
-        assertEquals("rate_limit_error", error(third).first)
+        assertEquals("rate_limit_error", anthropicError(third).first)
         assertTrue(third.headers().firstValue("retry-after").orElse("0").toLong() >= 1, "no Retry-After")
-        assertTrue(error(third).second.contains("inflight_per_person = 2"), third.body())
+        assertTrue(anthropicError(third).second.contains("inflight_per_person = 2"), third.body())
         assertEquals(200, turn(bo).statusCode(), "one person at their cap held up another")
 
         release.countDown()
@@ -301,7 +295,7 @@ internal class ServerListenerTest {
         awaitHeld(turns = 1)
         val second = turn(carl)
         assertEquals(429, second.statusCode(), second.body())
-        assertTrue(error(second).second.contains("inflight_per_person = 1"), second.body())
+        assertTrue(anthropicError(second).second.contains("inflight_per_person = 1"), second.body())
         release.countDown()
         assertEquals(200, inFlight.get(10, TimeUnit.SECONDS).statusCode())
     }
@@ -316,10 +310,10 @@ internal class ServerListenerTest {
 
         val fourth = turn(rex)
         assertEquals(429, fourth.statusCode(), fourth.body())
-        assertEquals("rate_limit_error", error(fourth).first)
+        assertEquals("rate_limit_error", anthropicError(fourth).first)
         val wait = fourth.headers().firstValue("retry-after").orElse("")
         assertEquals("40", wait, "the wait is not what is left of the minute")
-        assertTrue(error(fourth).second.contains("rpm_per_person = 3"), fourth.body())
+        assertTrue(anthropicError(fourth).second.contains("rpm_per_person = 3"), fourth.body())
         assertEquals(200, turn(rig.keyFor("ada@team.example")).statusCode(), "one person's minute held up another")
 
         clock.pass(seconds = 40)
@@ -350,11 +344,12 @@ internal class ServerListenerTest {
         assertEquals(200, turn(key).statusCode())
         runBlocking { before.close() }
 
+        // Read before the key is used again: a turn now would write the same time the restart had to keep.
         val after = serve()
-        assertEquals(200, turn(key).statusCode(), "a key issued before the restart no longer opens a turn")
         val listed = assertInstanceOf(ServerAnswer.Done::class.java, after.keyApi.list(person = null)).body
         val row: JsonObject = listed.getValue("keys").jsonArray.single().jsonObject
         assertEquals("2026-11-15T12:00:00Z", row.getValue("last_used_at").jsonPrimitive.content)
+        assertEquals(200, turn(key).statusCode(), "a key issued before the restart no longer opens a turn")
     }
 }
 

@@ -4,11 +4,6 @@
 // transcript and session record a `claude` keeps.
 package splice.provider.antigravity
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -22,13 +17,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.client.ClaudeProjectFolder
-import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.WallClock
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
+import splice.provider.antigravity.AgyFrames.answer
+import splice.provider.antigravity.AgyFrames.update
+import splice.provider.antigravity.JsonFields.array
+import splice.provider.antigravity.JsonFields.obj
+import splice.provider.antigravity.JsonFields.str
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -165,7 +160,7 @@ internal class DesktopAcpTest {
         )
         val seen = rig("$opened\n$prompt") {
             send(USER)
-            val asked = next { it.str("type") == "control_request" }.last()
+            val asked = next { it.str("type") == "control_request" }
             val request = asked.obj("request")
             assertEquals("can_use_tool", request.str("subtype"))
             assertEquals("Edit", request.str("tool_name"))
@@ -389,34 +384,8 @@ internal class DesktopAcpTest {
     private fun rig(
         script: String,
         extra: List<String> = emptyList(),
-        drive: suspend Driver.() -> Unit,
-    ): List<JsonObject> {
-        val agent = tmp.resolve("agent.sh")
-        Files.writeString(agent, script)
-        Files.createDirectories(project())
-        val args = listOf(
-            "--output-format",
-            "stream-json",
-            "--model=claude-antigravity--gem-4-neon",
-            "--permission-mode=default",
-            "--stands-in-for=/home/me/.config/Claude/claude-code/2.1.328/10f24c9cfcbf/claude",
-        ) + extra
-        val env = EnvReader { name -> if (name == "HOME") home().toString() else null }
-        val driver = Driver()
-        runBlocking {
-            withTimeout(TEST_DEADLINE_MS) {
-                val run = async(Dispatchers.IO) {
-                    val agy = listOf("sh", agent.toString())
-                    DesktopAcp(args, project(), env, Dispatchers.IO, LogSink {}, WallClock { CLOCK }, agy)
-                        .run(driver.stdin, driver.stdout)
-                }
-                driver.drive()
-                driver.close()
-                assertEquals(0, run.await())
-            }
-        }
-        return driver.seen
-    }
+        drive: suspend AgyDriver.() -> Unit,
+    ): List<JsonObject> = AgyRig(tmp).runScript(script, extra, drive = drive)
 
     private fun home(): Path = tmp.resolve("home")
 
@@ -428,56 +397,7 @@ internal class DesktopAcpTest {
     private fun recordFile(): Path =
         home().resolve(".claude").resolve("sessions").resolve("${ProcessHandle.current().pid()}.json")
 
-    private fun update(update: String): String =
-        """echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":$update}}'"""
-
-    private fun answer(id: Int, stop: String): String =
-        """echo '{"jsonrpc":"2.0","id":$id,"result":{"stopReason":"$stop"}}'"""
-
     private fun lines(vararg lines: String): String = lines.joinToString("\n")
-
-    /** Desktop's side of the pipes: what it writes, and every line it has received. */
-    private class Driver {
-        private val toSession = PipedOutputStream()
-        val stdin = PipedInputStream(toSession, PIPE_BYTES)
-        private val received = Channel<JsonObject>(Channel.UNLIMITED)
-        val seen = mutableListOf<JsonObject>()
-        val stdout: OutputStream = object : OutputStream() {
-            private val line = ByteArrayOutputStream()
-
-            override fun write(b: Int) {
-                if (b != '\n'.code) {
-                    line.write(b)
-                    return
-                }
-                received.trySend(Json.parseToJsonElement(line.toString(Charsets.UTF_8)).jsonObject)
-                line.reset()
-            }
-        }
-
-        fun send(line: String) {
-            toSession.write((line + "\n").toByteArray())
-            toSession.flush()
-        }
-
-        /** The lines received until one matches [wanted], that one last. */
-        suspend fun next(wanted: (JsonObject) -> Boolean): List<JsonObject> {
-            while (true) {
-                val line = received.receive()
-                seen += line
-                if (wanted(line)) return seen
-            }
-        }
-
-        fun close() = toSession.close()
-    }
-
-    private fun JsonObject.str(key: String): String? = (this[key] as? kotlinx.serialization.json.JsonPrimitive)
-        ?.takeUnless { it is kotlinx.serialization.json.JsonNull }?.content
-
-    private fun JsonObject.obj(key: String): JsonObject = getValue(key).jsonObject
-
-    private fun JsonObject.array(key: String): JsonArray = getValue(key).jsonArray
 }
 
 private const val CHUNK = """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"TEXT"}}"""
@@ -486,10 +406,5 @@ private const val THOUGHT = """{"sessionUpdate":"agent_thought_chunk","content":
 /** Desktop's first message of a turn. */
 private const val USER = """{"type":"user","message":{"role":"user","content":"hi"},""" +
     """"parent_tool_use_id":null,"priority":"next","uuid":"u-1"}"""
-
-/** A whole session against a local script takes well under this; past it the test fails instead of hanging. */
-private const val TEST_DEADLINE_MS = 30_000L
-
-private const val PIPE_BYTES = 1 shl 16
 
 private const val CLOCK = 1_795_300_000_000L

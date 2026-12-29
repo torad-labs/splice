@@ -7,6 +7,7 @@ package splice.head.live
 import splice.core.memory.HeapReservations
 import splice.core.model.ModelTierSuffix
 import splice.core.util.WallClock
+import splice.head.round.AskedSilence
 import splice.head.turn.Preparation
 import splice.upstream.memory.JvmHeap
 import java.util.concurrent.ConcurrentHashMap
@@ -39,6 +40,7 @@ public class LiveReplies(
                     ?: meta.route.originalModel,
                 head = head,
                 compact = meta.compact,
+                suggestion = AskedSilence().of(prepared.built.requestBody),
             ),
         )
     }

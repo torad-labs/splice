@@ -29,7 +29,7 @@ is always present; a value that does not apply is JSON `null`.
 | event | fields | when |
 |---|---|---|
 | `hello` | `session`, `live` | First, once. `session` is the id you asked for; `live` lists the ids of this session's turns in flight right now. |
-| `turn` | `turn`, `message`, `agent`, `model`, `head`, `compact`, `at` | A response for this session started reaching Claude Code. |
+| `turn` | `turn`, `message`, `agent`, `model`, `head`, `compact`, `suggestion`, `at` | A response for this session started reaching Claude Code. |
 | `text` | `turn`, `index`, `delta` | Text Claude Code was sent, in order. |
 | `thinking` | `turn`, `index`, `delta` | Thinking Claude Code was sent, when it is sent thinking. |
 | `tool` | `turn`, `index`, `id`, `name` | A tool call started. |
@@ -46,6 +46,9 @@ The fields:
 - `model`: the model Claude Code asked for, as it named it. `head`: the key of the head serving the turn, as
   `GET /api/sessions` names heads. `compact`: whether the turn is a compaction. `at`: when the head admitted the
   request, in epoch milliseconds.
+- `suggestion`: whether the turn is Claude Code's own request, after a reply, for what the person might say next. Its
+  text is that suggested message, not a reply: Claude Code never writes it into the transcript. A follower can offer it
+  to the person as a message to send. No text means there was nothing to suggest.
 - `index`: the content block's index, exactly as Claude Code got it. `delta`: the text or thinking written to that
   block. `id` and `name`: the tool call's `tool_use` id and the tool's name.
 - `stop_reason`: the stop reason Claude Code got (`end_turn`, `tool_use`, `max_tokens`, ...), or `null` when none
@@ -66,6 +69,9 @@ If you connect while a turn is being written, you get, right after `hello`, each
 then one `text`, `thinking` or `tool` event per block holding everything written to it so far, in block order, then
 the live deltas from where that stopped. Nothing is lost or repeated between the two, so joining mid-reply shows
 the whole reply. A turn that has ended is no longer listed in `live`.
+
+The session's last suggestion comes before these, whole and with its `end`, until the session's next turn starts, so
+you get it even when you connect after it was written.
 
 ## Keeping up
 
@@ -95,7 +101,7 @@ event: hello
 data: {"session":"0b6f…","live":[]}
 
 event: turn
-data: {"turn":"turn-41","message":"msg_01X…","agent":null,"model":"claude-opus-5-5","head":"claude","compact":false,"at":1763600000000}
+data: {"turn":"turn-41","message":"msg_01X…","agent":null,"model":"claude-opus-5-5","head":"claude","compact":false,"suggestion":false,"at":1763600000000}
 
 event: thinking
 data: {"turn":"turn-41","index":0,"delta":"The user wants the notes file"}

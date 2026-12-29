@@ -50,7 +50,7 @@ describe("live-feed", () => {
 
     const turn = await f.turnOf(message);
     const id = String(turn.turn);
-    expect(Object.keys(turn).sort()).toEqual(["agent", "at", "compact", "head", "message", "model", "turn"]);
+    expect(Object.keys(turn).sort()).toEqual(["agent", "at", "compact", "head", "message", "model", "suggestion", "turn"]);
     expect(typeof turn.turn).toBe("string");
     expect(id.length).toBeGreaterThan(0);
     expect(turn.agent).toBeNull();

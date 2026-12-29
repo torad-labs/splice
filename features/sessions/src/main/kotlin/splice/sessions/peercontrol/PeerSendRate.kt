@@ -1,6 +1,7 @@
 package splice.sessions.peercontrol
 
-import splice.core.util.WallClock
+import splice.core.util.ElapsedClock
+import splice.core.util.MonoClock
 import splice.sessions.peer.store.PeerLimit
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -17,7 +18,7 @@ internal sealed class SendAllowance {
 
 /** The send rate per peer (spec 3.4): a token bucket of the peer's burst, refilled at its sends a minute
  *  (PeerLimits: 20 and 60 by default, or the peer's own). A changed limit applies from the next send. */
-public class PeerSendRate(private val clock: WallClock = WallClock { System.currentTimeMillis() }) {
+public class PeerSendRate(private val clock: ElapsedClock = ElapsedClock(MonoClock::nowMs)) {
     private val buckets = ConcurrentHashMap<String, Bucket>()
 
     internal fun take(peer: String, limit: PeerLimit = PeerLimit()): SendAllowance {

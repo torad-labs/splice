@@ -86,7 +86,7 @@ public class TailnetStandIns(
 ) {
     private val lock = Mutex()
     private val held = LinkedHashMap<String, StandIn>()
-    private val rate = PeerSendRate(clock)
+    private val rate = PeerSendRate()
     private val peerName = Regex(PEER_NAME_PATTERN)
     private val sessions = SessionNames()
     private val callerId = Regex(CALLER_ID_PATTERN)

@@ -38,7 +38,7 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
     private suspend fun executeRead(ready: SessionTarget.Ready, arguments: JsonObject): PeerAnswer {
         val since = JsonScalars.str(arguments, "since")?.trim()?.takeIf(String::isNotEmpty)
         val capture = (arguments["capture"] as? JsonPrimitive)?.booleanOrNull == true
-        val lines = JsonScalars.long(arguments, "lines")?.takeIf { it > 0L }?.toInt()
+        val lines = JsonScalars.int(arguments, "lines")?.takeIf { it > 0 }
         val statusOnly = (arguments["statusOnly"] as? JsonPrimitive)?.booleanOrNull == true
         val result = ready.bridge.readSession(ready.seatName, since, capture, lines, statusOnly)
         return if (result.ok && result.body != null) {

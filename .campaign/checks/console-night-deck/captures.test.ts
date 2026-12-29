@@ -26,7 +26,8 @@ function checkout(script: string): string {
   expect(spawnSync("git", ["init", "-q", root]).status).toBe(0);
   cpSync(join(import.meta.dir, "lib"), join(root, HERE, "lib"), { recursive: true });
   copyFileSync(join(import.meta.dir, script), join(root, HERE, script));
-  symlinkSync(join(ROOT, "node_modules"), join(root, "node_modules"));
+  // tools: lib/deck.ts takes its made-up gateway from tools/console/deck-stub.ts
+  for (const dir of ["node_modules", "tools"]) symlinkSync(join(ROOT, dir), join(root, dir));
   return root;
 }
 
@@ -48,6 +49,6 @@ for (const { script, own, picture } of SCRIPTS) {
   }, 60_000);
 
   test(`${script} --out . leaves the checkout as it was`, () => {
-    expect(leftIn(checkout(script), ".", script, picture, ["--out", "."])).toEqual([".campaign", ".git", "node_modules", "not-a-capture.png"]);
+    expect(leftIn(checkout(script), ".", script, picture, ["--out", "."])).toEqual([".campaign", ".git", "node_modules", "not-a-capture.png", "tools"]);
   }, 60_000);
 }

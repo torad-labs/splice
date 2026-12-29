@@ -45,8 +45,9 @@ private val SESSION_ROWS = setOf(
     "GET /hooks/steer/next",
     "POST /hooks/steer/receipt",
     "POST /hooks/steer/idle",
-    "POST /hooks/steer/project",
+    "POST /hooks/steer/project-owner",
     "POST /hooks/steer/thread",
+    "POST /hooks/steer/project",
     "POST /hooks/desktop-mcp",
 )
 

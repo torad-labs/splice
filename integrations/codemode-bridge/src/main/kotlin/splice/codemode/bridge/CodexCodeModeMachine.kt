@@ -70,7 +70,7 @@ internal class CodexCodeModeMachine(
         ),
     )
 
-    suspend fun advance(request: CodeModeAdvanceRequest): TurnOutcome {
+    suspend fun advance(request: CodeModeAdvanceRequest, extra: CodeModeExtra = CodeModeExtra.NONE): TurnOutcome {
         val record = request.record
         val source = request.source
         val now = config.clock.millis()
@@ -80,7 +80,7 @@ internal class CodexCodeModeMachine(
                 poison(record, "code-mode round limit exceeded")
             else -> registry.retainedCells.acquire(record)?.let { cell ->
                 try {
-                    advanceCell(request, cell)
+                    advanceCell(request, cell, extra)
                 } finally {
                     registry.retainedCells.release(record)
                 }
@@ -115,7 +115,8 @@ internal class CodexCodeModeMachine(
             val streaming = cell as? CodeModeStreamingCell
             val sourceText = recovery?.text(streaming) ?: streaming?.deliveredText
             val observation = cell?.let(nativeSteps::observation)
-            val progress = observation?.deliveredText().orEmpty()
+            val receipts = record.deliveredOnly
+            val progress = observation?.deliveredText(receipts).orEmpty()
             val text = (sourceText.orEmpty() + progress).takeIf(String::isNotEmpty) ?: sourceText
             val native = streaming?.deliveredNative
             val issued = CodeModeIssuedStep(record.progress.lastDigest, calls.map(CodeModePending::copy), text, native)
@@ -130,8 +131,8 @@ internal class CodexCodeModeMachine(
                 checkIssuable(it, cell)
                 it.update { copy(issued = this.issued + issued) }
             }
+            observation?.delivered(receipts.size)
         }
-        cell?.let(nativeSteps::observation)?.delivered()
         return replay(served, sink, cell)
     }
 
@@ -159,14 +160,18 @@ internal class CodexCodeModeMachine(
 
     fun lostMessage(record: CodeModeRecord): String = failures.lostMessage(record)
 
-    private suspend fun advanceCell(request: CodeModeAdvanceRequest, cell: CodeModeCell): TurnOutcome {
+    private suspend fun advanceCell(
+        request: CodeModeAdvanceRequest,
+        cell: CodeModeCell,
+        extra: CodeModeExtra,
+    ): TurnOutcome {
         val attempt = try {
             Cancellables.runCatchingBestEffort {
                 registry.changes.edit(request.record) {
                     it.update { copy(progress = progress.copy(rounds = progress.rounds + 1)) }
                 }
                 if (request.results.isNotEmpty() && allPendingAnswered(request.record)) {
-                    nativeSteps.observation(cell)?.reobserveDeferred()
+                    nativeSteps.observation(cell)?.resume(extra)
                 }
                 dispatchStep(request, cell, cell.advance(request.results))
             }

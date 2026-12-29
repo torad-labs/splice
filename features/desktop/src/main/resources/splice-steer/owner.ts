@@ -32,7 +32,7 @@ export const register: Register = on => {
       // Across a gateway handover, repeat the receipt, never the prompt.
       while (running) {
         try {
-          const r = await request('/project', { action, session, launch, ...values })
+          const r = await request('/project-owner', { action, session, launch, ...values })
           if (r.status === 200) return
         } catch {
           // The listener reconnects to the same port on restart.

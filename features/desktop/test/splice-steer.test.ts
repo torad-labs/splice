@@ -60,9 +60,9 @@ test("a request that a finished turn was still preparing does not take the next 
   const run = (event: string, input: object, next: () => Promise<unknown> = async () => undefined) =>
     hooks.get(event)!(engine, input, next);
   try {
-    await run("turn.start", { turnId: "one" });
+    await run("turn.start", { turnId: "one", text: "" });
     await run("turn.complete", {});
-    await run("turn.start", { turnId: "two" });
+    await run("turn.start", { turnId: "two", text: "" });
     await secondTurnWaits.promise;
     const tool = run("tool.call", {}, () => outcome.promise);
     firstRead.resolve();
@@ -86,6 +86,8 @@ test.each(["session.start", "turn.start"])("%s keeps signed prompts and idle thr
   const prompts: unknown[] = [];
   const delivered: unknown[] = [];
   const reports: unknown[] = [];
+  const ownerStates: string[] = [];
+  const projectEvents: string[] = [];
   const scheduled: Array<() => Promise<void>> = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -94,6 +96,15 @@ test.each(["session.start", "turn.start"])("%s keeps signed prompts and idle thr
       const path = new URL(request.url).pathname;
       if (path === "/next") return inbox.shift() ?? idle.promise;
       if (path === "/idle") idle.resolve(new Response(null, { status: 204 }));
+      if (path === "/project-owner") {
+        const body = await request.json() as { action: string; status: string };
+        if (body.action === "state") ownerStates.push(body.status);
+        return Response.json({ route: "ok" });
+      }
+      if (path === "/project") {
+        const body = await request.json() as { event: string };
+        projectEvents.push(body.event);
+      }
       if (path === "/thread") {
         const body = await request.json() as { id?: string; session: string; refused?: boolean };
         if (!body.id && body.session === "main-cli") {
@@ -105,7 +116,10 @@ test.each(["session.start", "turn.start"])("%s keeps signed prompts and idle thr
     },
   });
   const engine = {
-    session: { info: async () => ({ transcriptPath: "/chats/main-cli.jsonl", state: { status: "busy" } }) },
+    session: {
+      id: async () => "main-cli",
+      info: async () => ({ transcriptPath: "/local-agent-mode-sessions/main-cli.jsonl", state: { status: "busy" } }),
+    },
     fs: { read: async () => "authorization: Bearer test" },
     clock: { sleep: (ms: number) => Bun.sleep(ms), after: (_ms: number, fn: () => Promise<void>) => scheduled.push(fn) },
     tool: { list: async () => [{ name: "mcp__session_info__send_message" }] },
@@ -129,9 +143,18 @@ test.each(["session.start", "turn.start"])("%s keeps signed prompts and idle thr
     },
   };
   const run = (event: string, nextHook: () => Promise<unknown> = async () => undefined) =>
-    hooks.get(event)!(engine, {}, nextHook);
+    hooks.get(event)!(engine, event === "turn.start" ? { turnId: "one", text: "" } : {}, nextHook);
   try {
     await run(start);
+    if (start === "session.start") {
+      // One state change reports owner status and the native inbox's permission wait on separate routes.
+      const state = hooks.get("session.state")!;
+      const waiting = { status: "waiting", waitingFor: "permission prompt" };
+      expect(await state(engine, waiting, async event => event)).toEqual(waiting);
+      await state(engine, { status: "busy" }, async event => event);
+      expect(ownerStates).toEqual(["waiting", "busy"]);
+      expect(projectEvents).toEqual(["permission", "clear"]);
+    }
     await run("tool.call", () => entered.promise);
     await run("turn.complete");
     // The thread listener belongs to the warm coordinator, not the turn that just ended.

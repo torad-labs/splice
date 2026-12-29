@@ -407,6 +407,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/desktop/src/main/kotlin/splice/desktop/setup/ModAssets.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteer.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/steer/ProjectJournal.kt" to mapOf("writeAtomic0600(" to 2),
+    "features/desktop/src/main/kotlin/splice/desktop/steer/ProjectHelpers.kt" to mapOf("writeAtomic0600(" to 1),
     // The launch, pending receipts and transcript tip in the disk page's project-runs/<cli-id>.json row.
     "features/desktop/src/main/kotlin/splice/desktop/steer/ProjectOwners.kt" to mapOf("writeAtomic0600(" to 1),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).

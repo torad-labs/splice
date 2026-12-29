@@ -116,6 +116,12 @@ internal class DesktopRoutes(
         route.post("/api/desktop/off") { guard.guarded(call) { act(call) { it.switch.off() } } }
         route.post("/api/desktop/rotate-key") { guard.guarded(call) { act(call) { it.switch.rotate() } } }
         route.post("/api/desktop/publish") { guard.guarded(call) { publish(call) } }
+        route.post("/api/desktop/project-helper") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.helper(call, it.projects) } }
+        }
+        route.post("/hooks/steer/project") {
+            guard.guarded(call, Door.SESSION) { steerOf(call)?.let { projects.hook(call, it.projects, projectOrigin) } }
+        }
         route.post("/api/desktop/project-inbox") {
             guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.submit(call, it.projects) } }
         }
@@ -126,7 +132,7 @@ internal class DesktopRoutes(
         route.get("/api/desktop/steer/{id}") { guard.guarded(call) { steerStatus(call) } }
         route.get("/hooks/steer/next") { guard.guarded(call, Door.SESSION) { steerNext(call) } }
         route.post("/hooks/steer/receipt") { guard.guarded(call, Door.SESSION) { steerReceipt(call) } }
-        route.post("/hooks/steer/project") { guard.guarded(call, Door.SESSION) { projectEvent(call) } }
+        route.post("/hooks/steer/project-owner") { guard.guarded(call, Door.SESSION) { projectEvent(call) } }
         route.post("/hooks/steer/idle") { guard.guarded(call, Door.SESSION) { steerIdle(call) } }
         route.post("/hooks/steer/thread") { guard.guarded(call, Door.SESSION) { threadMail(call) } }
         route.get("/api/desktop/policy") { guard.guarded(call) { policy.read(call) } }

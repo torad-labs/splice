@@ -491,7 +491,7 @@ internal class DesktopSteerHttpTest : DesktopSteerHttpFixture() {
                 routing { rig.routes.register(this) }
 
                 suspend fun event(fields: String, token: String = rig.turnToken) =
-                    client.post("/hooks/steer/project") {
+                    client.post("/hooks/steer/project-owner") {
                         header(HttpHeaders.Authorization, "Bearer $token")
                         contentType(ContentType.Application.Json)
                         setBody("""{"session":"$cli","host":"h",$fields}""")
@@ -605,7 +605,7 @@ internal class DesktopSteerHttpTest : DesktopSteerHttpFixture() {
                         rig.steer.awaitWaiting(fx.cliId, first)
                         delivery.deliver(fx.dpPeer, "msg-busy", "eli", "Please review PR #42", null)
                         val original = requireNotNull(first.await())
-                        val idle = client.post("/hooks/steer/project") {
+                        val idle = client.post("/hooks/steer/project-owner") {
                             header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                             contentType(ContentType.Application.Json)
                             setBody(
@@ -765,6 +765,7 @@ internal abstract class DesktopSteerHttpFixture {
             controlPort = controlPort,
             rosters = rosters,
             poolRosters = PoolCatalogRosters(emptyMap()) { null },
+            projectOrigin = projectOrigin,
         )
         val ports = FixturePorts().also { it.desktop = daemon }
         val guard = ControlAuth(mgmtKey, log = {}).guard()

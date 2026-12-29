@@ -34,7 +34,7 @@ internal class DoorProjects(private val home: Path) {
     }
 
     /** Claims select a record to verify. Ambiguity withholds extensions without changing normal turn routing. */
-    private fun session(headers: Headers, body: JsonObject): String? {
+    internal fun session(headers: Headers, body: JsonObject): String? {
         if (headers.names().any { it.lowercase() in forwarded || it.startsWith("X-Forwarded-", true) }) return null
         val values = headers.getAll(SESSION_HEADER).orEmpty()
         val header = values.singleOrNull()

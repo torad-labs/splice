@@ -1,4 +1,4 @@
-// nd-whole: the whole console is the Night Deck. The console folder holds the six approved pages and nothing of the
+// nd-whole: the whole console is the Night Deck. The console folder holds the approved pages and nothing of the
 // old console that nothing uses: every stylesheet and script in it is one a page loads. Each page draws its shell at
 // both widths and in both themes without an error, no page's own CSS or JS writes a raw value, and nothing in the
 // console names a home folder. A Splice built from this checkout sends the old pages' addresses, query kept, to the page
@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { freePort, mockHead, Splice } from "../server/lib/harness.ts";
-import { browser, CONSOLE, daemon, expectFrame, ROOT, SIX, world, type Daemon } from "./lib/deck.ts";
+import { browser, CONSOLE, daemon, expectFrame, ROOT, TABS, world, type Daemon } from "./lib/deck.ts";
 
 const files = readdirSync(CONSOLE).filter((f) => /\.(html|css|js)$/.test(f)).sort();
 
@@ -33,10 +33,12 @@ const SHELL: Record<string, { railL: boolean; railR: boolean; composer: boolean 
   Accounts: { railL: true, railR: true, composer: true },
   Teams: { railL: false, railR: false, composer: false },
   Providers: { railL: false, railR: false, composer: false },
+  Gateway: { railL: false, railR: false, composer: false },
   Activity: { railL: false, railR: false, composer: false },
+  Server: { railL: false, railR: false, composer: false },
   Settings: { railL: false, railR: false, composer: false },
 };
-for (const name of SIX) {
+for (const name of TABS) {
   test(`${name} draws its shell at 1440 and 3840, night and day, without an error`, async () => {
     await expectFrame(b, d, `${name.toLowerCase()}.html`, { current: name, ...SHELL[name]! });
   }, 90_000);

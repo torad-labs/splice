@@ -1,6 +1,6 @@
 // signin-e2e judge: the feature's own checks fail when what they are handed is wrong. Each is run as a person runs it,
 // with a made-up program in front of the real one on PATH: `bun tools/e2e signin` that writes a report given to it, and
-// a `git` whose diff fails.
+// a `git` that cannot list this tree's files.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -59,10 +59,10 @@ test("a sign-in on another page whose address starts the same fails", () => {
   expect(r.out).toContain("the tab is on https://id.test/login, not https://id.test/login-other");
 });
 
-test("a break is never built on a copy that lost this tree's edits", () => {
-  const git = standIn("git", `if [ "$1" = diff ]; then echo "fatal: made-up diff failure" >&2; exit 128; fi\nexec "${Bun.which("git")}" "$@"`);
-  // no Java, so a check that goes on past the failed diff stops at its build
+test("a break is never built on a copy that lost this tree's files", () => {
+  const git = standIn("git", `if [ "$1" = ls-files ]; then echo "fatal: made-up list failure" >&2; exit 128; fi\nexec "${Bun.which("git")}" "$@"`);
+  // no Java, so a check that goes on past the failed list stops at its build
   const r = check("breaks.test.ts", "chatgpt-oauth", git, { JAVA_HOME: join(git, "no-java") });
   expect(r.code, r.out).toBe(1);
-  expect(r.out).toContain("fatal: made-up diff failure");
+  expect(r.out).toContain("fatal: made-up list failure");
 });

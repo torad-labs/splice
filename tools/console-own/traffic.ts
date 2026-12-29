@@ -1,10 +1,7 @@
 // Requests through a console-own Splice, sent the way Claude Code sends them: the command is launched as the
-// splice-launch shim launches it (POST /launch/<command>), and its turns go to the head with the key the session's
-// apiKeyHelper hands out, named by a session id, so Activity and Providers have rows to show. One of them asks the
+// splice-launch shim launches it (POST /launch/<command>), and its turns are sent with the key and headers that launch
+// names, under a session id, so Activity and Providers have rows to show. One of them asks the
 // stand-in for a refusal, so there is a failed request among them.
-import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Daemon } from "./splice.ts";
 
 export interface Launch {
@@ -22,18 +19,15 @@ export async function launch(d: Daemon, command: string, cwd: string): Promise<L
   return JSON.parse(text) as Launch;
 }
 
-/** The key a launched session's apiKeyHelper hands Claude Code. */
-function sessionKey(d: Daemon, l: Launch, cwd: string): string {
-  const dir = l.env.CLAUDE_CONFIG_DIR;
-  if (!dir) throw new Error("the launch named no CLAUDE_CONFIG_DIR");
-  const helper = String((JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) as { apiKeyHelper?: string }).apiKeyHelper ?? "");
-  if (!helper) throw new Error("the launch's settings name no apiKeyHelper");
-  const env = { ...d.env(), ...l.env };
-  for (const u of l.unset) delete env[u];
-  const r = spawnSync("bash", ["-c", helper], { cwd, env, encoding: "utf8" });
-  const key = (r.stdout ?? "").trim();
-  if (!key) throw new Error(`the apiKeyHelper gave no key: ${r.stderr}`);
-  return key;
+/** The headers Claude Code sends every request of a launched session: the launch's key, and the headers it names. */
+function sessionHeaders(l: Launch): Record<string, string> {
+  const key = l.env.ANTHROPIC_AUTH_TOKEN;
+  if (!key) throw new Error("the launch named no ANTHROPIC_AUTH_TOKEN");
+  const custom = (l.env.ANTHROPIC_CUSTOM_HEADERS ?? "").split("\n").filter(Boolean).map((line) => {
+    const colon = line.indexOf(":");
+    return [line.slice(0, colon), line.slice(colon + 1).trim()];
+  });
+  return { authorization: `Bearer ${key}`, ...Object.fromEntries(custom) };
 }
 
 const ASKS = [
@@ -46,7 +40,7 @@ const ASKS = [
  *  and how many the head answered. */
 export async function send(d: Daemon, command: string, cwd: string, session: string): Promise<{ sent: number; answered: number }> {
   const l = await launch(d, command, cwd);
-  const key = sessionKey(d, l, cwd);
+  const headers = sessionHeaders(l);
   const base = l.env.ANTHROPIC_BASE_URL;
   if (!base) throw new Error(`the launch of ${command} named no ANTHROPIC_BASE_URL`);
   let answered = 0;
@@ -54,7 +48,7 @@ export async function send(d: Daemon, command: string, cwd: string, session: str
   for (const ask of asks) {
     const r = await fetch(`${base}/v1/messages`, {
       method: "POST",
-      headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": key, "x-claude-code-session-id": session },
+      headers: { ...headers, "content-type": "application/json", "anthropic-version": "2023-06-01", "x-claude-code-session-id": session },
       body: JSON.stringify({ model: l.env.ANTHROPIC_MODEL, max_tokens: 512, stream: true, messages: [{ role: "user", content: ask }] }),
     });
     // a refusal can come inside a stream that opened 200: its error event is what says so

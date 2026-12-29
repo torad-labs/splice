@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **The console no longer calls a session on the gateway "Direct" or "Not through Splice"** when it has no provider
+  named for it yet.
+- **`splice claude door` no longer refuses because your shell reads another `claude` first**, or has Splice's folder
+  off its PATH. It makes the move and gives you the one `export PATH=…` line that points that shell at it.
+- **A `claude-<name>` session no longer sends its subagents to another provider.** A subagent that asked for haiku, such
+  as in a `claudex` session, ran on Claude whenever a Claude account served that model. It now runs on the session's
+  provider, on the model that provider names for the tier.
+
 ## splice v0.9.0: Gemini continuity and Desktop switching - 2026-12-27
 
 ### Changed

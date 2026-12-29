@@ -23,8 +23,9 @@ type ReadAuthFn = () => Promise<string>
 type SleepFn = (ms: number) => Promise<unknown>
 type SubmitFn = (opts: { text: string; asUser?: true; wait: false }) => Promise<unknown>
 type HeldItem = { id: string; text: string; asUser: boolean; turnId: string }
+type ProjectAction = { token: string; thread?: string }
 
-const ROUTE = MAILBOX + '/project'
+const OWNER_ROUTE = MAILBOX + '/project-owner'
 const SENT = 'Sent to the running reply.'
 const UNSENT = 'Message not sent. Here is the text: '
 const PREFIX = 'Prompt dropped by a hook: '
@@ -57,11 +58,6 @@ export const register: Register = on => {
     const text = block.text.slice(PREFIX.length)
     if (!notices.delete(text)) return next(e)
     return next({ ...e, message: { ...row, content: [{ type: 'text', text }] } })
-  })
-
-  on('session.state', async (_, e, next) => {
-    if (active) await send('state', { status: e.status })
-    return next(e)
   })
 
   on('session.stop', async (_, e, next) => {
@@ -105,6 +101,25 @@ export const register: Register = on => {
   const authHeader = async (readAuth: ReadAuthFn): Promise<string> => {
     const header = await readAuth()
     return header.slice(header.indexOf(':') + 1).trim()
+  }
+
+  // Splice alone chooses a registered thread. This path never carries signed words to the coordinator.
+  const project = async (
+    fetchFn: FetchFn,
+    readAuth: ReadAuthFn,
+    session: string,
+    turn: string,
+    fields: Record<string, unknown>,
+  ): Promise<ProjectAction | null> => {
+    const auth = await authHeader(readAuth)
+    const response = await fetchFn(`${MAILBOX}/project`, {
+      method: 'POST',
+      headers: { authorization: auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...fields, session, turn }),
+      timeoutMs: 5_000,
+    })
+    if (!response.ok) throw new Error(`Project inbox HTTP ${response.status}`)
+    return response.status === 200 ? JSON.parse(response.text) : null
   }
 
   // Only a Project coordinator has this host tool. Its CLI can stay connected between turns.
@@ -256,6 +271,9 @@ export const register: Register = on => {
             }
             heldQueue.push({ id: payload.id, text: payload.text, asUser: payload.asUser === true, turnId })
             if (mainToolDepth > 0) notifyDrain()
+            if (payload.id.startsWith('project:')) {
+              await project(fetchFn, readAuth, sessionId, turnId, { event: 'ready', token: payload.id })
+            }
           }
           continue
         }
@@ -290,7 +308,7 @@ export const register: Register = on => {
       send = async (action, values) => {
         try {
           const header = await $.fs.read(AUTH_FILE)
-          const response = await $.http.fetch(ROUTE, {
+          const response = await $.http.fetch(OWNER_ROUTE, {
             method: 'POST', timeoutMs: 8_000,
             headers: { authorization: header.slice(header.indexOf(':') + 1).trim(), 'content-type': 'application/json' },
             body: JSON.stringify({ session, host, action, ...values }),
@@ -343,7 +361,37 @@ export const register: Register = on => {
         (ms, fn) => $.clock.after(ms, fn),
       )
     }
+    if (sessionId) {
+      const turn = activeTurnId
+      const session = sessionId
+      const send = (fields: Record<string, unknown>) =>
+        project((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), session, turn, fields)
+      const notice = e.text.match(/These threads have ended their turns, were stopped, or wait for the user: (local_[0-9a-f-]{36})/)?.[1]
+      const restarted = e.text.includes('The app was quit while you were working. Please continue from where you left off.')
+      const action = await send({ event: 'start', notice, restarted })
+      if (action && activeTurnId === turn) {
+        const { thread, token } = action
+        const message = 'Phone inbox: ' + token
+        const brief = 'Keeps this project reachable from your phone.\n' + message
+        const response = thread
+          ? await $.mcp.call('session_info', 'send_message', { session_id: thread, message })
+          : await $.mcp.call('session_info', 'start_thread', { title: 'Phone messages (automatic)', brief })
+        const block = response.content[0]
+        const started = block?.type === 'text' ? block.text?.match(/^Started (local_[0-9a-f-]{36})$/)?.[1] : undefined
+        await send({ event: 'result', token, thread: thread ?? started, failed: response.isError })
+      }
+    }
     return next(e)
+  })
+
+  on('session.state', async ($, e, next) => {
+    if (active) await send('state', { status: e.status })
+    const result = await next(e)
+    if (sessionId && activeTurnId) {
+      const event = e.waitingFor === 'permission prompt' ? 'permission' : 'clear'
+      await project((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), sessionId, activeTurnId, { event })
+    }
+    return result
   })
 
   on('tool.call', async ($, e, next) => {
@@ -424,6 +472,19 @@ export const register: Register = on => {
         ended,
       )
     }
-    return next(e)
+    const result = await next(e)
+    if (sessionId && ended) {
+      const send = (fields: Record<string, unknown>) =>
+        project((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), sessionId!, ended, fields)
+      const action = await send({ event: aborted ? 'abort' : 'finish' })
+      if (action?.thread && !aborted) {
+        const response = await $.mcp.call('session_info', 'send_message', {
+          session_id: action.thread,
+          message: 'Phone inbox: ' + action.token,
+        })
+        await send({ event: 'result', token: action.token, failed: response.isError })
+      }
+    }
+    return result
   })
 }

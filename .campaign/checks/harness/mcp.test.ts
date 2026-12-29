@@ -3,13 +3,14 @@
 // arguments, and the tool's text is placed the way an HTTP worker's result is. The server is the one the hub would give
 // a session in that session's folder, so a server a folder declares in its own .mcp.json is found for a session there.
 // An error result, a result with no text, a server or tool the hub cannot find, and the time limit are failures that
-// on_failure handles. An MCP worker with no server or no tool is a config finding, and `splice status` shows
+// on_failure handles. An MCP worker with no server or no tool is a config finding that turns its capability off, and `splice status` shows
 // `mcp <server>/<tool>`. (docs/specs/harness.md, decisions 1, 4, 6 and 13.)
 
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Splice, freePort } from "../server/lib/harness.ts";
+import { capabilitiesListed, expectTold } from "../server/lib/off.ts";
 import { type Launched, launch, presentedKey } from "../speed/lib/session.ts";
 import { KEYS, type Message, Provider, type SendOptions, blocks, head, opening, rows, second, send, today } from "./lib/capability.ts";
 import { McpServer, READY, approve, claudeJson, mcpCapability, projectFolder, seat } from "./lib/mcp.ts";
@@ -245,7 +246,7 @@ describe("mcp-worker", () => {
 });
 
 describe("mcp-worker config", () => {
-  test("an MCP worker with no server or no tool is a config finding naming the key, and a whole one is not", async () => {
+  test("an MCP worker with no server or no tool is off, said with the key, while the whole one runs", async () => {
     const table = (name: string, worker: string) => `
 [capabilities.${name}]
 heads = ["astra"]
@@ -260,7 +261,7 @@ send = ["first_user_message"]
 worker = ${worker}
 `;
     const nobody = new Provider("nobody").start();
-    const wrong = await Splice.create(
+    const s = await Splice.boot(
       head({ key: "astra", command: "claude-astra", port: await freePort(), url: nobody.url }) +
         table("well-made", '{ kind = "mcp", server = "notes", tool = "brief" }') +
         table("half-a", '{ kind = "mcp", tool = "brief" }') +
@@ -268,13 +269,16 @@ worker = ${worker}
       KEYS,
     );
     try {
-      await expect(wrong.start()).rejects.toThrow();
-      const lines = readFileSync(wrong.log, "utf8").split("\n");
-      expect(lines.some((line) => line.includes("half-a") && line.includes("server")), "a finding that names half-a and server").toBe(true);
-      expect(lines.some((line) => line.includes("half-b") && line.includes("tool")), "a finding that names half-b and tool").toBe(true);
-      expect(lines.some((line) => line.includes("well-made"))).toBe(false);
+      const places = expectTold(s, ["half-a", "server"], ["half-b", "tool"]);
+      expect([...places["the daemon log"]!, ...places["splice check-config"]!].filter((line) => line.includes("well-made")), "no finding names it").toEqual([]);
+      expect(capabilitiesListed(s)).toEqual(["well-made"]);
+      const session = crypto.randomUUID();
+      const sent = await send(await launch(s, "claude-astra"), session, [{ role: "user", content: opening("Plan the move.") }]);
+      expect(sent.status).toBe(200);
+      const [row] = await rows(s, "astra", session, 1);
+      expect(row!.held_on, "the turn is held for the whole one alone").toBe("well-made");
     } finally {
-      await wrong.dispose();
+      await s.dispose();
       nobody.stop();
     }
   }, 120_000);

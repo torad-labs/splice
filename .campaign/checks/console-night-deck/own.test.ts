@@ -38,7 +38,7 @@ test("up starts a Splice of its own with requests, a team and a live probe sessi
     for (const h of heads) rows.push(...(h.rows ?? []));
   }
   expect(rows.length).toBeGreaterThan(0);
-  expect(rows.some((r) => r.outcome === "error:rate-limited"), "no request failed with the stand-in's 429").toBe(true);
+  expect(rows.map((r) => r.outcome), "no request failed with the stand-in's 429").toContain("error:rate-limited");
   const teams = (await read("/api/teams")).teams as unknown[];
   expect(teams.length).toBeGreaterThan(0);
 

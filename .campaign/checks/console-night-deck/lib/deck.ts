@@ -1,7 +1,7 @@
 // What the console-night-deck checks share: a stub daemon that serves this checkout's console folder by the names
 // ConsoleMount serves (a plain name, or one under fonts/ or brand/) and answers /api/* from made-up rows, the way
 // tools/console's tests read the pages; Chromium at the widths the feature is judged at; and the frame every
-// Night Deck page shares (the six tabs, which rails and composer it has, and its type the same size at 1440 and 3840 px).
+// Night Deck page shares (the eight tabs, which rails and composer it has, and its type the same size at 1440 and 3840 px).
 //
 // Every value here is made up (the "acme" world). Nothing comes from anyone's machine.
 
@@ -9,13 +9,14 @@ import { chromium, expect, type Browser, type BrowserContext, type Page } from "
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { provider, served } from "../../../../tools/console/deck-stub.ts";
 
 export const ROOT = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: import.meta.dir, encoding: "utf8" }).stdout.trim();
 export const CONSOLE = join(ROOT, "app/src/main/resources/console");
 export const FIXTURES = join(import.meta.dir, "..", "fixtures");
 
 /** The approved nav, in order. Each tab links to its page by this name, lower-cased, plus .html. */
-export const SIX = ["Sessions", "Accounts", "Teams", "Providers", "Activity", "Settings"] as const;
+export const TABS = ["Sessions", "Accounts", "Teams", "Providers", "Gateway", "Activity", "Server", "Settings"] as const;
 /** The two widths every page is judged at, and the phone width a page's own layout is checked at. */
 export const NARROW = { width: 1440, height: 900 };
 export const WIDE = { width: 3840, height: 2160 };
@@ -137,14 +138,14 @@ export async function frame(page: Page): Promise<Frame> {
 }
 
 export interface Want {
-  /** The tab marked current, or null for a page that is not one of the six. */
-  current: (typeof SIX)[number] | null;
+  /** The tab marked current, or null for a page that is not one of them. */
+  current: (typeof TABS)[number] | null;
   railL: boolean;
   railR: boolean;
   composer: boolean;
 }
 
-/** The page at 1440 and at 3840, in night and in day: no page error, the six tabs in order with [want.current]
+/** The page at 1440 and at 3840, in night and in day: no page error, the tabs in order with [want.current]
  *  marked, the rails and composer [want] names and no others, nothing past the right edge, and the 3840 page drawn at
  *  the 1440 page's size (the nav as tall on both). Nov 21, 2026: this asked for the nav twice as tall at 3840, which
  *  is what the person on a 3840 px screen called gigantic; a wider window now shows more of the page, never a larger one. */
@@ -155,8 +156,8 @@ export async function expectFrame(b: Browser, d: Daemon, file: string, want: Wan
     try {
       const f = await frame(o.page);
       expect(o.errors, `${file} at ${size.width} (${theme}) threw`).toEqual([]);
-      expect(f.tabs.map((t) => t.text)).toEqual([...SIX]);
-      expect(f.tabs.map((t) => t.href)).toEqual(SIX.map((s) => `${s.toLowerCase()}.html`));
+      expect(f.tabs.map((t) => t.text)).toEqual([...TABS]);
+      expect(f.tabs.map((t) => t.href)).toEqual(TABS.map((s) => `${s.toLowerCase()}.html`));
       expect(f.tabs.filter((t) => t.current).map((t) => t.text)).toEqual(want.current ? [want.current] : []);
       expect({ railL: f.railL, railR: f.railR, composer: f.composer }).toEqual({ railL: want.railL, railR: want.railR, composer: want.composer });
       expect(f.scrollW, `${file} overflows sideways at ${size.width} (${theme})`).toBeLessThanOrEqual(f.innerW);
@@ -228,6 +229,13 @@ export const TEAMS = {
   ],
 };
 
+/** The providers the gateway knows (GET /api/gateway), which every page names, counts and acts on, and the heads
+ *  splice.toml links to each (GET /api/topology). */
+export const GATEWAY = served(
+  provider("anthropic", "Claude", "anthropic", [["claude-opus-5-5", "Opus 5.5"]], { auth_kind: "client" }, ["claude-splice"]),
+  provider("acme", "ChatGPT", "openai", [["acme-large-2", "Acme Large 2"]], {}, ["acme"]),
+);
+
 const windows = {
   five_hour_used_percent: 20, five_hour_reset_epoch_seconds: sec(NOW + 2 * HOUR), five_hour_window_seconds: 18_000,
   seven_day_used_percent: 30, seven_day_reset_epoch_seconds: sec(NOW + 50 * HOUR), seven_day_window_seconds: 604_800,
@@ -249,17 +257,16 @@ export const ROWS = [
     total: 900, first_byte: null, arrival_to_upstream_write_ms: 35, attempts: 1, retries: 0, in_tokens: 0, cached_tokens: 0,
     cache_write_tokens: 0, out_tokens: 0, cost_usd: 0, plan_value_usd: null, account_label: null, req_bytes: 47_000 },
 ];
-/** /api/perf/turns, per head: acme's rows, and none for any other head. A read names its head, as the daemon's route
- *  demands (features/usage/.../PerfRoutes.kt, legacyTurns and the selected-query path): no head, or one it does not know,
- *  answers 400 {"error":"unknown head: <name>"}, so a page built on this stub reads one head at a time, as it must live. */
+/** /api/perf/turns, per provider: acme's rows, and none for any other. A read names its provider's key (or a head's), as
+ *  the daemon's route demands (features/usage/.../PerfRoutes.kt, legacyTurns and the selected-query path): none, or one it
+ *  does not know, answers 400 {"error":"unknown head: <name>"}, so a page built on this stub reads one at a time, as it
+ *  must live. */
 export const perfTurns = (_req: Request, url: URL) => {
   const head = url.searchParams.get("head") ?? "";
-  if (!HEADS.heads.some((h) => h.key === head)) return Response.json({ error: `unknown head: ${head}` }, { status: 400 });
-  const heads = HEADS.heads.filter((h) => h.key === head).map((h) => {
-    const rows = h.key === "acme" ? ROWS : [];
-    return { key: h.key, label: h.key, count: rows.length, returned: rows.length, truncated: false, rows, usage: { models: [], accounts: [], sessions: [], days: [] } };
-  });
-  return { heads };
+  const keys = [...HEADS.heads.map((h) => h.key), ...GATEWAY["/api/gateway"].providers.map((p) => p.key)];
+  if (!keys.includes(head)) return Response.json({ error: `unknown head: ${head}` }, { status: 400 });
+  const rows = head === "acme" ? ROWS : [];
+  return { heads: [{ key: head, label: head, count: rows.length, returned: rows.length, truncated: false, rows, usage: { models: [], accounts: [], sessions: [], days: [] } }] };
 };
 
 /** GET /api/add/profiles, in the shape the daemon gives (features/configuration/.../add/AddViews.kt, profile()):
@@ -276,6 +283,7 @@ export const ADD_PROFILES = {
 export function world(over: Record<string, Answer> = {}): Record<string, Answer> {
   return {
     "/api/heads": HEADS,
+    ...GATEWAY,
     "/api/status": STATUS,
     "/api/models": MODELS,
     "/api/sessions": SESSIONS,

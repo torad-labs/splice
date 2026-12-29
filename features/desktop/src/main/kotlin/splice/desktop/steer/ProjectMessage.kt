@@ -16,6 +16,8 @@ public data class ProjectMessage(
     val text: String,
     val signature: String,
 ) {
+    internal fun address() = ProjectAddress(space, target, session)
+
     internal fun fields(verb: String = action): List<String> =
         listOf("splice-project/v1", verb, space, target, session, id, text)
 
@@ -40,4 +42,5 @@ public data class ProjectReceipt(
     val target: String,
     val delivery: String,
     val reason: String? = null,
+    val retryAt: Long? = null,
 ) : ProjectResult()

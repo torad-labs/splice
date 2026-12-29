@@ -1,7 +1,5 @@
-// NEW: tiny HTTP client for the daemon's loopback control plane. HTTP status only —
-// the fetch cluster (health / heads / auth) moved to DaemonBoundary + TopologyLoader
-// (concentration, 2026-08-19). [statusOf] stays because DaemonStop needs to SEE a
-// 401/403; request() swallows non-2xx and that would paper over F1.
+// NEW: tiny HTTP client for the daemon's loopback control plane. Unlike DaemonProbe.request, which drops a non-2xx,
+// every call here hands its caller the status, and [send] and [post] the body with it.
 package splice.daemonclient
 
 import splice.core.util.HandledFailures
@@ -28,8 +26,9 @@ public object ControlPlaneClient {
     /** The raw HTTP status of a request, or null if it never connected. Unlike the 2xx-gated
      *  fetch helper this does NOT swallow non-2xx — DaemonStop.stopDaemon needs to SEE a 401/403,
      *  since that names the root cause (mgmt-key mismatch) the escalation ladder would otherwise
-     *  silently paper over (F1). */
-    /** [readTimeoutMs] defaults to the shutdown budget, NOT the liveness-probe 400ms: a busy
+     *  silently paper over (F1).
+     *
+     *  [readTimeoutMs] defaults to the shutdown budget, NOT the liveness-probe 400ms: a busy
      *  daemon that takes longer than that to answer 401/403 would time out into `null` — read
      *  by the caller as "transport drop, expected", so F1's whole point (make the rejection
      *  VISIBLE) would silently not happen in exactly the loaded case it matters. */
@@ -38,24 +37,7 @@ public object ControlPlaneClient {
         method: String,
         bearer: String?,
         readTimeoutMs: Int = STATUS_TIMEOUT_MS,
-    ): Int? {
-        val read = Unanswered.read {
-            val connection = URI(url).toURL().openConnection() as HttpURLConnection
-            try {
-                connection.requestMethod = method
-                bearer?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
-                connection.connectTimeout = PROBE_TIMEOUT_MS
-                connection.readTimeout = readTimeoutMs
-                connection.responseCode
-            } finally {
-                connection.disconnect()
-            }
-        }
-        return when (read) {
-            is Reading.Answered -> read.value
-            Reading.Refused, Reading.Malformed -> null
-        }
-    }
+    ): Int? = asked(url, method, bearer, readTimeoutMs) { it.responseCode }
 
     /** V4-175: status AND body, for the calls whose ANSWER IS A SENTENCE. The control plane writes
      *  every refusal as `{"error": "<reason>"}` — "claude is not currently wrapped", "the
@@ -67,7 +49,14 @@ public object ControlPlaneClient {
         method: String,
         bearer: String?,
         readTimeoutMs: Int = STATUS_TIMEOUT_MS,
-    ): ControlReply? {
+    ): ControlReply? = asked(url, method, bearer, readTimeoutMs, ::reply)
+
+    private fun interface Answer<T> {
+        operator fun invoke(connection: HttpURLConnection): T
+    }
+
+    /** One request with no body, as [answer] reads it; null when it never connected. */
+    private fun <T> asked(url: String, method: String, bearer: String?, readTimeoutMs: Int, answer: Answer<T>): T? {
         val read = Unanswered.read {
             val connection = URI(url).toURL().openConnection() as HttpURLConnection
             try {
@@ -75,11 +64,7 @@ public object ControlPlaneClient {
                 bearer?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
                 connection.connectTimeout = PROBE_TIMEOUT_MS
                 connection.readTimeout = readTimeoutMs
-                val status = connection.responseCode
-                // A non-2xx puts the body on the ERROR stream and leaves inputStream throwing, which is
-                // exactly the half that carries the reason.
-                val stream = if (status in OK_RANGE) connection.inputStream else connection.errorStream
-                ControlReply(status, stream?.readBytes()?.decodeToString().orEmpty())
+                answer(connection)
             } finally {
                 connection.disconnect()
             }
@@ -88,6 +73,14 @@ public object ControlPlaneClient {
             is Reading.Answered -> read.value
             Reading.Refused, Reading.Malformed -> null
         }
+    }
+
+    /** A non-2xx puts the body on the ERROR stream and leaves inputStream throwing, which is exactly the half that
+     *  carries the reason. */
+    private fun reply(connection: HttpURLConnection): ControlReply {
+        val status = connection.responseCode
+        val stream = if (status in OK_RANGE) connection.inputStream else connection.errorStream
+        return ControlReply(status, stream?.readBytes()?.decodeToString().orEmpty())
     }
 
     /** Oct 16, 2026 (`splice console <action>`): POSTs one JSON [json] body that acts, and says which of three things
@@ -141,9 +134,7 @@ public object ControlPlaneClient {
             if (!connected) return PostReading.NotConnected
             return try {
                 connection.outputStream.use { it.write(body) }
-                val status = connection.responseCode
-                val stream = if (status in OK_RANGE) connection.inputStream else connection.errorStream
-                PostReading.Answered(ControlReply(status, stream?.readBytes()?.decodeToString().orEmpty()))
+                PostReading.Answered(reply(connection))
             } catch (failure: IOException) {
                 HandledFailures.record("daemonClient.controlPlane.sendBody", failure)
                 PostReading.CutAfterSending
@@ -160,8 +151,6 @@ public object ControlPlaneClient {
 
     private const val PROBE_TIMEOUT_MS = 400
 
-    // The shutdown POST answers 202 BEFORE tearing down, but under load that answer (or a 401/403)
-    // can take longer than a liveness probe's 400ms. Timing out there produced `null`, which the
-    // ladder reads as an expected transport drop — silently losing the diagnostic F1 added.
+    // The shutdown POST answers 202 BEFORE tearing down, so its answer comes within this even under load.
     private const val STATUS_TIMEOUT_MS = 3_000
 }

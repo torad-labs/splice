@@ -9,7 +9,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import splice.core.head.RateLimitHealth
 import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -17,6 +16,7 @@ import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.HeadRuntime
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
+import splice.daemonclient.health.HeadRuntimeReading
 
 /** One provider as the gateway has it. */
 public data class GatewayProvider(
@@ -105,7 +105,7 @@ public class GatewayLineupJson {
         }
         val health = rows.mapNotNull { row ->
             val key = JsonScalars.str(row, "key") ?: return@mapNotNull null
-            (row["health"] as? JsonObject)?.let { key to health(key, it) }
+            (row["health"] as? JsonObject)?.let { key to HeadRuntimeReading.read(key, it) }
         }
         return GatewayLineup(rows.mapNotNull(::provider), unbuilt.toMap(sortedMapOf()), health.toMap())
     }
@@ -134,19 +134,6 @@ public class GatewayLineupJson {
             val field = JsonScalars.str(entry, "field") ?: return@mapNotNull null
             JsonScalars.long(entry, "turns")?.let { field to it }
         }.toMap()
-
-    /** A provider's `health`, written under the names a head's /api/heads entry uses. */
-    private fun health(key: String, health: JsonObject): HeadRuntime {
-        val providerTurns = JsonScalars.long(health, "provider_rate_limit_turns")?.takeIf { it >= 0 }
-        val heldTurns = JsonScalars.long(health, "cooldown_held_turns")?.takeIf { it >= 0 }
-        val rates = if (providerTurns == null || heldTurns == null) null else RateLimitHealth(providerTurns, heldTurns)
-        return HeadRuntime(
-            key = key,
-            localOriginErrors = JsonScalars.long(health, "localOriginErrors") ?: 0L,
-            providerErrors = JsonScalars.long(health, "providerErrors") ?: 0L,
-            rateLimit = rates,
-        )
-    }
 }
 
 private const val GATEWAY_ROUTE = "/api/gateway"

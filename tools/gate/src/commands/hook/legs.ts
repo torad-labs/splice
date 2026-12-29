@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { utf8Env } from "../../lib/locale.ts";
-import { legsElsewhere } from "../../lib/elsewhere.ts";
+import { BUILD_HERE, legsElsewhere } from "../../lib/elsewhere.ts";
 import { type Leg } from "../../lib/prepush-scope.ts";
 
 const LADDER = "tools/gate/config/ladder.json";
@@ -102,7 +102,7 @@ export async function runLegsElsewhere(root: string, legs: readonly Leg[]): Prom
   const where = await legsElsewhere({ buildRoot: root, env: spawnEnv({}) }, legs.map((leg) => legArgv(leg.command)));
   if (where.kind === "here") return { failed: await runDirectLegs(root, legs) };
   if (where.kind === "broken") {
-    console.error(`  ✗ ${names} could not run off this machine: ${where.why}`);
+    console.error(`  ✗ ${names} could not run off this machine: ${where.why}. To run them on this machine, set ${BUILD_HERE}=1.`);
     if (where.output !== "") console.error(tailOf(where.output));
     return { failed: [], broken: `${names} could not run off this machine` };
   }

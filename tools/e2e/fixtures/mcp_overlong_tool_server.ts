@@ -34,7 +34,8 @@
  */
 import { appendFileSync } from "node:fs";
 import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
-import { dumps, loads, obj, objGet, isPyObj, fromJS, quote, type PyValue, type PyObj } from "../src/compat/python-json.ts";
+import { dumps, loads, obj, objGet, isPyObj, fromJS, type PyValue, type PyObj } from "../src/compat/python-json.ts";
+import { pyRepr as reprStr } from "../src/compat/python-values.ts";
 
 const TOOL_NAME = "read_process_output";
 const SERVER_NAME = "splice-e2e-overlong-tool";
@@ -50,9 +51,7 @@ const TOOL = fromJS({
 
 /** Python repr() of a string — the failure messages quote the offending name with %r. */
 function pyRepr(v: PyValue): string {
-  if (typeof v === "string") {
-    return quote(v).replaceAll('"', "'");
-  }
+  if (typeof v === "string") return reprStr(v);
   if (v === null) return "None";
   return dumps(v);
 }
@@ -90,6 +89,13 @@ function handle(msg: PyObj): void {
   const rawParams = objGet(msg, "params");
   const params = isPyObj(rawParams) ? rawParams : obj([]);
   const param = (k: string): PyValue => objGet(params, k);
+
+  // Notifications (no id) are acknowledged only in the receipt: answering one is a protocol
+  // violation. `notifications/initialized` is the third leg of the handshake and arrives here.
+  if (msgId === null) {
+    receipt(typeof method === "string" ? method : "<no method>");
+    return;
+  }
 
   if (method === "initialize") {
     const asked = param("protocolVersion");
@@ -138,13 +144,6 @@ function handle(msg: PyObj): void {
   if (method === "ping") {
     receipt("ping");
     reply(msgId, obj([]));
-    return;
-  }
-
-  // Notifications (no id) are acknowledged only in the receipt — answering one is a protocol
-  // violation. `notifications/initialized` is the third leg of the handshake and arrives here.
-  if (msgId === null) {
-    receipt(typeof method === "string" ? method : "<no method>");
     return;
   }
 

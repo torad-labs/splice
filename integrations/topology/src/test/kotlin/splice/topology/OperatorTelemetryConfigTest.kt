@@ -73,5 +73,17 @@ class OperatorTelemetryConfigTest {
         )
         assertEquals(setOf("telemetryOtlpProtocol", "telemetryOtlpEndpoint"), conflict.rejected.keys)
         assertFalse(TelemetryExportConfig(service.getConfig()).read().enabled)
+
+        // Deleting the saved endpoint brings splice.toml's back, path included.
+        val inherited = ConfigService(
+            StatePaths(baseOverride = directory.resolve("inherited")),
+            mapOf("telemetryOtlpEndpoint" to "https://example.test/v1"),
+            envReader = EnvReader { null },
+        )
+        val bare = mapOf("telemetryOtlpProtocol" to "grpc", "telemetryOtlpEndpoint" to "https://example.test")
+        assertTrue(inherited.patch(bare).rejected.isEmpty())
+        val deleted = inherited.patch(mapOf("telemetryOtlpEndpoint" to null))
+        assertEquals(setOf("telemetryOtlpEndpoint"), deleted.rejected.keys)
+        assertEquals("https://example.test", inherited.getConfig().telemetryOtlpEndpoint)
     }
 }

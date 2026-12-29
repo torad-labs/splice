@@ -8,6 +8,7 @@ import splice.codemode.bridge.CodeModeClientStart
 import splice.codemode.bridge.CodeModeNativeSegment
 import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodexCodeModeHistoryCodec
+import splice.codemode.bridge.history.CodeModeOwnership
 import splice.codemode.bridge.state.diagnostics.CodeModeNativeBranch
 import splice.codemode.bridge.state.diagnostics.CodeModeNativeEvidenceCapture
 import splice.codemode.bridge.state.diagnostics.CodeModeNativePosition
@@ -41,6 +42,7 @@ internal class CodeModeHistoryIndex(
 ) {
     val payloads = JsonElementInterner()
     private val matching = CodeModeNativeMatching(payloads)
+    private val ownership = CodeModeOwnership(codec)
     private val ids = mutableMapOf<String, MutableList<Int>>()
     private val anchors = mutableMapOf<String, MutableList<Int>>()
 
@@ -200,10 +202,10 @@ internal class CodeModeHistoryIndex(
         val prior = resolve(anchor.copy(logicalTail = 0), before) ?: return null
         val expected = checkNotNull(resolve(anchor, before))
         val first = owned.firstOrNull()
-        return when {
-            owned.any { it < prior } -> null
-            first == null -> afterParent(record, expected)
-            else -> minOf(expected, continuityEcho(record).firstOrNull() ?: first)
+        return if (first == null) {
+            afterParent(record, expected)
+        } else {
+            minOf(expected, continuityEcho(record).firstOrNull() ?: first)
         }
     }
 
@@ -222,9 +224,7 @@ internal class CodeModeHistoryIndex(
 
     private fun afterParent(record: CodeModeRecord, expected: Int): Int {
         val parent = record.nativeParent ?: return expected
-        val callbacks = owned(parent)
-        val tail = callbacks.lastOrNull() ?: return expected
-        val following = tail + 1 + parent.accepted.durableMedia().size
-        return if (expected < following) following else expected
+        val tail = owned(parent).lastOrNull() ?: return expected
+        return maxOf(expected, tail + 1 + ownership.followUps(items, tail, parent).count())
     }
 }

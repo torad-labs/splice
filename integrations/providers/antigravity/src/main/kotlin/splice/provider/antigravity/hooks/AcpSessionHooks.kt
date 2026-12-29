@@ -37,7 +37,6 @@ public data class AcpSessionHooks(
         foreground?.record(ForegroundToolCall(sessionId, null, ForegroundToolPhase.SESSION_START, foregroundOwner))
     }
 
-    /** Session [sessionId] ended. */
     internal fun ended(sessionId: String) {
         foreground?.record(ForegroundToolCall(sessionId, null, ForegroundToolPhase.SESSION_END, foregroundOwner))
     }

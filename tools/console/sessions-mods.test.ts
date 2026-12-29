@@ -37,10 +37,10 @@ const unavailable = (name: string) => ({
 });
 
 function fixture() {
-  const state = { enabled: true, revision: 1, unavailable: false, verdict: "", notice: "", served: reviews.served, rows: rows as unknown[] };
+  const state = { enabled: true, revision: 1, unavailable: false, revisionDown: false, resultLost: false, verdict: "", notice: "", served: reviews.served, rows: rows as unknown[] };
   const server = stub({
     ...served(),
-    "/api/mods/ui/revision": () => ({ revision: state.revision }),
+    "/api/mods/ui/revision": () => (state.revisionDown ? Response.json({ error: "Mods are starting" }, { status: 503 }) : { revision: state.revision }),
     "/api/mods": () => ({ mods: [
       { ...reviews, enabled: state.enabled, served: state.served, lastError: state.notice },
       { ...unavailable("off"), state: "disabled", enabled: false },
@@ -57,6 +57,7 @@ function fixture() {
       return { rows: state.verdict ? [] : state.rows, revision: state.revision };
     },
     "POST /api/mods/reviews/action": (_u: URL, body: { tool: string; arguments: Record<string, string> }) => {
+      if (state.resultLost) return Response.json(null);
       const args = body.arguments;
       if (body.tool !== "resolve" || args.review !== "r1" || !args.verdict || "session" in body || "caller" in body)
         return Response.json({ error: "Not a review action" }, { status: 400 });
@@ -262,6 +263,31 @@ test("a failed listing does not consume the revision that restores the board", a
     state.unavailable = false;
     await expect(page.locator("#modNotice")).not.toContainText("Board offline", { timeout: 15_000 });
     await expect(button(page, "Approve")).toBeVisible();
+  } finally { await page.close(); }
+}, 30_000);
+
+test("a revision that cannot be read says why, and the board returns once it can", async () => {
+  const { page, state } = await open();
+  try {
+    state.revisionDown = true;
+    await expect(page.locator("#modNotice")).toContainText("Could not load Mods: Mods are starting", { timeout: 15_000 });
+    state.revisionDown = false;
+    await expect(page.locator("#modNotice")).not.toContainText("Could not load Mods", { timeout: 15_000 });
+    await expect(button(page, "Approve")).toBeVisible();
+  } finally { await page.close(); }
+}, 40_000);
+
+test("an action whose result did not come back is not called completed", async () => {
+  const { page, state } = await open();
+  try {
+    state.resultLost = true;
+    await button(page, "Approve").click();
+    await button(page, "Confirm Approve").click();
+    await expect(sheet(page)).toContainText("splice sent no result, so this may already have run.");
+    await expect(sheet(page)).not.toContainText("Completed");
+    state.resultLost = false;
+    await button(page, "Try again").click();
+    await expect(sheet(page)).toContainText("Review r1: approved");
   } finally { await page.close(); }
 }, 30_000);
 

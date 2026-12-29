@@ -116,7 +116,7 @@ self-hosted servers on `[providers.<key>]`:
 | `max_output_tokens` (on `[[providers.<key>.models]]`) | A positive cap on output tokens. |
 | `picker` | `picker = true` on a local runtime lists every model the runtime serves in the picker, beside the declared rows; without it a local provider shows only its declared rows. A head's own `picker` wins. |
 
-`splice add provider <file|https-url> [--check]` installs a published definition, checked exactly as boot checks
+`splice add provider <file|https-url> [--check] [--take-over]` installs a published definition, checked exactly as boot checks
 `splice.toml`; `--check` validates the schema and merge, not whether the definition is safe. Install a provider with
 `auth.kind = "command"` only if you trust its command as a shell script: it runs with the daemon user's permissions.
 This verb is not listed in `splice add --help`. A door command of your own is

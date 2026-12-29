@@ -8,8 +8,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
-import splice.core.util.WallClock
 import splice.sessions.peer.journal.MessageDigests
 import splice.sessions.peer.store.PeerLimit
 import splice.sessions.peer.store.PeerStore
@@ -117,7 +117,7 @@ class PeerSendRequestsTest {
     @Test
     fun `a peer's own limit sets its burst and its refill`() {
         var now = 0L
-        val rate = PeerSendRate(WallClock { now })
+        val rate = PeerSendRate(ElapsedClock { now })
         val limit = PeerLimit(perMinute = 60, burst = 3)
 
         repeat(3) { assertEquals(SendAllowance.Go, rate.take("harbor", limit)) }

@@ -20,6 +20,10 @@ export function compilerArtifact(value: unknown): CompilerArtifact {
   if (!isAbsolute(path) || !/^[a-f0-9]{64}$/.test(sha256) || typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) throw new Error("invalid compiler artifact identity");
   return { path, sha256, bytes };
 }
+/** The path of every `--extern` in an argv, written as one argument or as two. */
+export function compilerExternPaths(args: string[]): string[] {
+  return args.flatMap((arg, index) => arg === "--extern" ? [args[index + 1]!] : arg.startsWith("--extern=") ? [arg.slice(9)] : []).map(value => value.slice(value.indexOf("=") + 1));
+}
 export async function verifyCompilerArtifact(file: CompilerArtifact): Promise<void> {
   if ((await stat(file.path)).size !== file.bytes) throw new Error("compiler input size differs");
   const digest = createHash("sha256"); let bytes = 0;

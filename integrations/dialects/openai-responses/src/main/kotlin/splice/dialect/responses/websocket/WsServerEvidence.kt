@@ -3,6 +3,7 @@ package splice.dialect.responses.websocket
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
+import splice.dialect.responses.request.FIELD_CALL_ID
 
 /** The committed backend response, not an inference from the client's rebuilt history. */
 internal data class WsServerEvidence(

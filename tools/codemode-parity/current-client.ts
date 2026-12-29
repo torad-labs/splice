@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, chmod, constants, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { homedir } from "node:os";
 import { gunzipSync } from "node:zlib";
@@ -12,7 +12,7 @@ import { resolveCurrentSource } from "./current-source";
 import { capturedCommand } from "./current-command";
 import { matchingRustToolchain, assertRustDependencyClosure, compileCandidateWrapper } from "./current-rust-build";
 import { currentClientCases, expandedClientInput } from "./current-client/cases";
-import { clientCaseIdentity, llvmSourceEntries, assertCandidateClientOrigin, clientAdapterMain, type ClientBuildProof, type ClientCaseWitness, type ClientProfileProof } from "./current-client-profile";
+import { clientCaseIdentity, llvmSourceEntries, assertCandidateClientOrigin, clientAdapterMain, clientPeerProgram, clientPeerPrograms, type ClientBuildProof, type ClientCaseWitness, type ClientProfileProof } from "./current-client-profile";
 import { parseLosslessJson } from "./current-witness";
 import { compareClientObservations, readPeerTrace } from "./current-client-observable";
 
@@ -64,7 +64,7 @@ export async function runCurrentClient(java: string, jar: string, nativeHost: st
     const cleanAfter = await save("source-clean-after.txt", after.stdout);
     // The wrappers are integrations-codemode's parityClient source set, where that module's check compiles them too.
     const wrapperDirectory = resolve(import.meta.dir, "../../integrations/codemode/src/parityClient/kotlin");
-    const wrapperSources = await Promise.all(["ClientCandidate", "ClientCandidateLogical", "ClientCandidateWait", "ClientCandidateOpening"].map(async name => save(`${name}.kt`, await readFile(resolve(wrapperDirectory, `${name}.kt`)))));
+    const wrapperSources = await Promise.all(Object.values(clientAdapterMain).map(async name => save(`${name}.kt`, await readFile(resolve(wrapperDirectory, `${name}.kt`)))));
     const wrapper = await compileCandidateWrapper(java, jar, wrapperSources.map(source => source.path), directory);
     result.artifacts.push(wrapper.compilerArchive, wrapper.build, await artifact(wrapper.jar));
     const binaryPath = resolve(directory, "reference-client"); await copyFile(resolve(target, "debug/splice-current-client-witness"), binaryPath); await chmod(binaryPath, 0o755);
@@ -73,12 +73,11 @@ export async function runCurrentClient(java: string, jar: string, nativeHost: st
       compiler: toolchain.compiler, flags, binary, driver: sourceDriver, cargoToml: manifest, cargoLock, tools: { cov: await artifact(resolve(toolchain.llvmDirectory, "llvm-cov")), profdata: await artifact(resolve(toolchain.llvmDirectory, "llvm-profdata")) },
       wrapper: await artifact(wrapper.jar), wrapperSources, wrapperBuild: wrapper.build, wrapperEntries: wrapper.entries, candidateJar: await artifact(jar), cleanBefore, cleanAfter, sourceIdentity };
     const buildArtifact = await save("build-proof.json", JSON.stringify(buildProof, null, 2) + "\n");
-    const fakeHost = resolve(import.meta.dir, "current-client/fake-host.ts"), completionHost = resolve(import.meta.dir, "current-client/completion-fake-host.ts"), hostLaunch = resolve(import.meta.dir, "current-client/host-launch.sh");
-    for (const path of [fakeHost, completionHost, hostLaunch]) { await chmod(path, 0o755); result.artifacts.push(await artifact(path)); }
+    for (const path of Object.values(clientPeerPrograms)) { await access(path, constants.X_OK); result.artifacts.push(await artifact(path)); }
     for (const case_ of currentClientCases) {
       const input = expandedClientInput(case_, runId), identity = clientCaseIdentity(input), slug = identity.caseId.replaceAll("/", "__"), caseDirectory = resolve(directory, slug); await mkdir(caseDirectory);
       const prefix = `${slug}/`, inputArtifact = await save(`${prefix}input.json`, JSON.stringify(input, null, 2) + "\n");
-      const peer = case_.fault_mode === "callback-completion-boundary" ? completionHost : case_.fault_mode ? fakeHost : hostLaunch, profraw = resolve(caseDirectory, "case.profraw");
+      const peer = clientPeerProgram(input), profraw = resolve(caseDirectory, "case.profraw");
       const referenceTrace = await save(`${prefix}reference.peer.jsonl`, ""), candidateTrace = await save(`${prefix}candidate.peer.jsonl`, ""), referencePolicy = await save(`${prefix}reference.launch.jsonl`, ""), candidatePolicy = await save(`${prefix}candidate.launch.jsonl`, "");
       const caseEnvironment: Record<string, string> = { ...environment, SPLICE_HOST_PROGRAM: nativeHost, SPLICE_HOST_RECORD_SCRIPT: resolve(import.meta.dir, "current-client/launch-policy.ts"), SPLICE_HOST_PID_FILE: resolve(caseDirectory, "reference.host-pid"), SPLICE_GRPC_TRACE_PATH: referenceTrace.path, SPLICE_HOST_LAUNCH_POLICY_PATH: referencePolicy.path, LLVM_PROFILE_FILE: profraw, ...(case_.fault_mode ? { SPLICE_GRPC_FAULT: case_.fault_mode } : {}) };
       if (input.provider === "process") for (const name of ["CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN", "NODE_REPL_AUTH_TOKEN", "CODEX_GUARDIAN_DECISIONS_API_KEY", "OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE", "OPENAI_IDENTITY_TOKEN_SOURCE", "OPENAI_SPIFFE_AUDIENCE", "OPENAI_SPIFFE_ID", "OPENAI_WORKLOAD_IDENTITY_CONTEXT"]) for (const variant of [name, name.toLowerCase(), name[0] + name.slice(1).toLowerCase()]) caseEnvironment[variant] = "nonsecret-parity-sentinel";
@@ -96,7 +95,7 @@ export async function runCurrentClient(java: string, jar: string, nativeHost: st
         result.known_soft_spots = [...new Set([...(result.known_soft_spots ?? []), ...soft])];
         const peerTrace = { reference: await artifact(referenceTrace.path), candidate: await artifact(candidateTrace.path), referenceLaunchPolicy: await artifact(referencePolicy.path), candidateLaunchPolicy: await artifact(candidatePolicy.path) };
         if (input.fault_mode) assert.ok(peerTrace.reference.bytes && peerTrace.candidate.bytes, "scripted peer transcript missing");
-        if (input.provider === "process") for (const proof of [peerTrace.referenceLaunchPolicy, peerTrace.candidateLaunchPolicy]) { const rows = (await readFile(proof.path, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line)); assert.ok(rows.length); for (const row of rows) assert.deepEqual(row.restrictedNamesPresent, [], "process-owned worker inherited caller credentials"); }
+        if (input.provider === "process") for (const proof of [peerTrace.referenceLaunchPolicy, peerTrace.candidateLaunchPolicy]) { const rows = (await readFile(proof.path, "utf8")).trimEnd().split("\n").filter(Boolean).map(line => JSON.parse(line)); assert.ok(rows.length, "process-owner launch policy was not observed"); for (const row of rows) assert.deepEqual(row.restrictedNamesPresent, [], "process-owned worker inherited caller credentials"); }
         result.artifacts = result.artifacts.filter(item => !Object.values(peerTrace).some(proof => proof.path === item.path)); result.artifacts.push(...Object.values(peerTrace));
         const profdata = resolve(caseDirectory, "case.profdata"), merged = await capturedCommand([buildProof.tools.profdata.path, "merge", "-sparse", profraw, "-o", profdata], directory); assert.equal(merged.exitCode, 0, merged.stderr);
         const exported = await exportProfile([buildProof.tools.cov.path, "export", binary.path, `-instr-profile=${profdata}`, "-skip-expansions"], directory, resolve(caseDirectory, "llvm-cov.json.gz"));

@@ -6,7 +6,7 @@
 //
 // THE FILE. One JSON document, `alerts.json` under the state dir, same shape as
 // splice.usage.budgets.BudgetStore beside it: SecureFile's temp-then-atomic-move (0600), a backup
-// copy first, a memory cache re-read only when the file's mtime moves. PUT replaces the whole
+// copy first, a memory cache re-read only when the file is another one or was written again. PUT replaces the whole
 // document (there is only one), so a read degrades to the OFF default on a file that will not
 // parse and a write is the recovery path for it, never a second way to lose the setting.
 package splice.usage.alerts
@@ -16,8 +16,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
+import splice.usage.SettingsFileStamp
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -43,8 +43,9 @@ public class AlertStore(private val file: Path) {
         prettyPrint = true
         encodeDefaults = true
     }
+    private val fileStamp = SettingsFileStamp(file)
     private var cached: AlertSettings = defaultAlertSettings
-    private var cachedStamp: Long? = null
+    private var cachedStamp: Map<String, Any>? = null
 
     @Synchronized
     public fun settings(): AlertSettings = load().getOrElse { failure ->
@@ -79,7 +80,12 @@ public class AlertStore(private val file: Path) {
 
     private fun load(): Result<AlertSettings> {
         val now = stamp()
-        if (now == null) return Result.success(defaultAlertSettings)
+        if (now == null) {
+            // One that is gone is no longer the one in memory.
+            cached = defaultAlertSettings
+            cachedStamp = null
+            return Result.success(cached)
+        }
         if (now == cachedStamp) return Result.success(cached)
         return Cancellables.runCatchingCancellable {
             json.decodeFromString(AlertSettings.serializer(), Files.readString(file))
@@ -89,7 +95,7 @@ public class AlertStore(private val file: Path) {
         }
     }
 
-    private fun stamp(): Long? =
+    private fun stamp(): Map<String, Any>? =
         // No file yet answers the OFF default, not a failure.
-        PathProbe.modified(file)?.toMillis()
+        fileStamp.now()
 }

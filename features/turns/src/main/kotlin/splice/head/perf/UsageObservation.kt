@@ -1,5 +1,6 @@
 package splice.head.perf
 
+import splice.core.model.TokenBuckets
 import splice.core.model.TurnBill
 import splice.core.perf.PerfKeys
 import splice.core.perf.PerfSnapshot
@@ -24,13 +25,12 @@ internal object UsageObservation {
                 put("cached_tokens", total.cacheRead.toDouble())
             }
             put("missing_usage", missing(row))
-            putAll(comparisonFacts(row))
+            putAll(comparisonFacts(row, total))
         }
         request.usage(values)
     }
 
-    private fun comparisonFacts(row: Map<String, Long>): Map<String, Double> = buildMap {
-        val total = TurnBill.total(row)
+    private fun comparisonFacts(row: Map<String, Long>, total: TokenBuckets): Map<String, Double> = buildMap {
         UsageMeasurementStamp.fields.keys.forEach { put(it, if (row[it] == 1L) 1.0 else 0.0) }
         if (row[PerfKeys.USAGE_OBSERVED_CACHE_WRITE] == 1L) {
             put("usage_cache_write_tokens", total.cacheWrite.toDouble())

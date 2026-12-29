@@ -43,10 +43,10 @@ class StatuslineLatePublishTest {
         val early = tick(renderer, stdin)
         val late = tick(renderer, stdin)
         val lateLine = try {
-            thread(isDaemon = true, name = earlyName) { early.run() }
+            val _ = thread(isDaemon = true, name = earlyName) { early.run() }
             // early stamped observedAt=1000 and is blocked BEFORE it can publish; one that ended instead says why.
             if (!earlyEntered.await(WAIT_S, TimeUnit.SECONDS)) early.get(0, TimeUnit.SECONDS)
-            thread(isDaemon = true, name = lateName) { late.run() }
+            val _ = thread(isDaemon = true, name = lateName) { late.run() }
             late.get(WAIT_S, TimeUnit.SECONDS) // observed at 2000, published (lateBranch, 2000+TTL) into an empty slot
         } finally {
             releaseEarly.countDown()

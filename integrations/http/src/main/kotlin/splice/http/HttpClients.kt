@@ -10,6 +10,7 @@ import io.ktor.client.plugins.HttpTimeout
 import java.net.ProxySelector
 import java.net.http.HttpClient
 import java.time.Duration
+import java.util.concurrent.Executor
 import javax.net.ssl.SSLContext
 
 // why: ten seconds bounds one outbound request/response round trip for small non-streaming clients (webhooks, probes)
@@ -18,13 +19,15 @@ private const val DEFAULT_CLIENT_TIMEOUT_MS = 10_000L
 
 /** Constructs bounded JDK and Ktor Java HTTP clients with explicit redirect and timeout defaults. */
 public class HttpClients {
-    /** Builds a JDK [HttpClient] with the given [redirects] policy and optional [connectTimeout]. */
+    /** Builds a JDK [HttpClient] with the given [redirects] policy and optional [connectTimeout]. An [executor] runs the
+     *  client's work and callbacks; without one the JDK makes its own. */
     public fun jdk(
         connectTimeout: Duration? = null,
         redirects: HttpClient.Redirect = HttpClient.Redirect.NEVER,
         proxy: ProxySelector? = null,
         sslContext: SSLContext? = null,
-    ): HttpClient = jdk(null, connectTimeout, redirects, proxy, sslContext)
+        executor: Executor? = null,
+    ): HttpClient = jdk(null, connectTimeout, redirects, proxy, sslContext, executor)
 
     /** A null version retains the JDK's negotiated protocol. */
     public fun jdk(
@@ -33,12 +36,14 @@ public class HttpClients {
         redirects: HttpClient.Redirect = HttpClient.Redirect.NEVER,
         proxy: ProxySelector? = null,
         sslContext: SSLContext? = null,
+        executor: Executor? = null,
     ): HttpClient {
         val builder = HttpClient.newBuilder().followRedirects(redirects)
         if (version != null) builder.version(version)
         if (connectTimeout != null) builder.connectTimeout(connectTimeout)
         if (proxy != null) builder.proxy(proxy)
         if (sslContext != null) builder.sslContext(sslContext)
+        if (executor != null) builder.executor(executor)
         return builder.build()
     }
 

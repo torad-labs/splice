@@ -5,6 +5,7 @@ package splice.upstream.credentials
 import splice.core.failure.AccountBlock
 import splice.core.usage.QuotaWindow
 import splice.upstream.retry.MAX_RATE_LIMIT_COOLDOWN_MS
+import splice.upstream.retry.MS_PER_S
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -21,11 +22,8 @@ private const val FULLY_USED = 100.0
  *  below that ceiling would make a long hold move the session, and [Warm.stays] would then need that check back. */
 internal const val WARM_LOGIN_WAIT_MS: Long = MAX_RATE_LIMIT_COOLDOWN_MS
 
-/** Pure per-account availability/quota math — every function here takes the [PoolAccount] (and
- *  [at]) it needs and touches no [AccountPool] state, so V4-132 split it out rather than push
- *  [AccountPool] past detekt's 15-function class ceiling (TooManyFunctions) with its new
- *  pin/unpin/pinned/nextTargetLabel surface. Behaviour is byte-identical to the methods it
- *  replaces — a relocation, not a rewrite. */
+/** Pure per-account availability and quota math: every function takes the [PoolAccount] and the time it needs, and
+ *  touches no [AccountPool] state. */
 internal object AccountAvailability {
     /** Free to serve a turn of [model]: selectable, and not held on a plan window the provider named spent, the whole
      *  login's or that model's week (Nov 3, 2026: a login refused Fable for the week still serves Opus). Failover
@@ -174,21 +172,18 @@ internal object AccountAvailability {
         // The pool sampled its wall clock before reading elapsed time. Rebuilding a plan reset
         // from the remaining delay can lose a second between those reads.
         val planReset = cooldown.planHold.live()?.resetEpochSeconds
-        // Vendors stamp a reset in epoch seconds while the pool's clock runs in milliseconds; a part second rounds up.
-        val wholeSeconds = TimeUnit.MILLISECONDS.toSeconds(remaining)
-        val extraSecond = if (TimeUnit.SECONDS.toMillis(wholeSeconds) == remaining) 0L else 1L
-        val cooldownSeconds = wholeSeconds + extraSecond
-        val epochSeconds = TimeUnit.MILLISECONDS.toSeconds(at)
-        val cooldownReset = (epochSeconds + cooldownSeconds).takeIf { remaining > 0L }
-        val authReset = credential.excludedUntilEpochMillis?.let { millis ->
-            val seconds = TimeUnit.MILLISECONDS.toSeconds(millis)
-            val rounded = TimeUnit.SECONDS.toMillis(seconds) < millis && seconds < Long.MAX_VALUE
-            seconds + if (rounded) 1L else 0L
-        }
+        val cooldownReset = remaining.takeIf { it > 0L }?.let { secondsAfter(at, it) }
+        val authReset = credential.excludedUntilEpochMillis?.let { secondsAfter(it, 0L) }
         val week = model?.let { asked -> account.cooldown.planHold.models().firstOrNull { it.model == asked } }
         return listOfNotNull(quotaReset, planReset, cooldownReset, authReset, week?.resetEpochSeconds)
             .maxOrNull()
     }
+
+    /** The first whole epoch second at or past [at] plus [afterMs]: vendors stamp a reset in seconds while the pool's
+     *  clock runs in milliseconds, and a login is never said to be back before it is. Summed by parts, so it fits at
+     *  either end of the wall clock. */
+    private fun secondsAfter(at: Long, afterMs: Long): Long =
+        at / MS_PER_S + afterMs / MS_PER_S + Math.ceilDiv(at % MS_PER_S + afterMs % MS_PER_S, MS_PER_S)
 }
 
 /**

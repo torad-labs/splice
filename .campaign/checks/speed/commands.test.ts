@@ -20,12 +20,14 @@ beforeAll(async () => {
     { slug: "gpt-6-astra", tiers: [FAST, ULTRAFAST] },
     { slug: "gpt-6.1-terra", tiers: [FAST_ONLY] },
   ]);
-  const logins = `/tmp/claude-1000/speed-commands-${process.pid}`;
-  const toml =
+  s = await Splice.create("", gptEnv(backend.url));
+  // in the home, which goes when the check ends
+  const logins = join(s.home, "logins");
+  s.writeConfig(
     gptHead({ key: "astra", command: "claude-astra", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }) +
     gptHead({ key: "terra", command: "claude-terra", port: await freePort(), backend: backend.url, model: "gpt-6.1-terra", dir: logins }) +
-    mockHead({ key: "chat", command: "claude-chat", port: await freePort(), url: `${backend.url}/v1`, model: "mock-model" });
-  s = await Splice.create(toml, gptEnv(backend.url));
+    mockHead({ key: "chat", command: "claude-chat", port: await freePort(), url: `${backend.url}/v1`, model: "mock-model" }),
+  );
   // The person's own skill, in their own Claude home, before any head is launched.
   const mine = join(s.home, ".claude", "skills", "mine");
   mkdirSync(mine, { recursive: true });

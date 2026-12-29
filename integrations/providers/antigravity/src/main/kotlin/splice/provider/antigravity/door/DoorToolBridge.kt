@@ -67,6 +67,7 @@ internal class PromptMailbox {
     val answered = mutableSetOf<String>()
     val desktop = mutableSetOf<String>()
     val callbacks = mutableSetOf<String>()
+    val users = mutableListOf<String>()
 
     val calls: ReceiveChannel<BridgedToolCall> get() = channel
 
@@ -96,7 +97,6 @@ internal class DoorToolBridge(
         setOf(CHAT_MCP_SERVER, DOOR_HOOK_SERVER),
     )
     private val toolsRef = AtomicReference<List<AnthropicToolDef>>(emptyList())
-    private val systemSteps = AtomicReference<String?>(null)
     private val systemHook = DoorSystemHook()
     private val registry = PromptRegistry()
     private val executor = Executors.newCachedThreadPool { task ->
@@ -121,8 +121,8 @@ internal class DoorToolBridge(
         systemHook.install(folder, port, tokenHex)
     }
 
-    fun armSystemInstructions(system: String?) {
-        systemSteps.set(system?.takeIf { it.isNotBlank() }?.let(systemHook::payload))
+    fun armOpeningContext(system: String?, history: String? = null) {
+        registry.armContext(system, history)
     }
 
     /** Exact tool names currently registered on this virtual loopback bridge for the active session. */
@@ -179,7 +179,7 @@ internal class DoorToolBridge(
             val serverName = wire.validate(exchange) ?: return
             if (serverName == DOOR_HOOK_SERVER) {
                 exchange.requestBody.transferTo(OutputStream.nullOutputStream())
-                wire.send(exchange, HttpStatus.OK, systemSteps.getAndSet(null) ?: "{}")
+                wire.send(exchange, HttpStatus.OK, registry.takeInvocation(systemHook))
                 return
             }
             val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
@@ -262,6 +262,21 @@ private class PromptRegistry {
     private val pending = HashMap<String, PendingCall>()
     private var closed = false
 
+    private var context: Pair<String?, String?>? = null
+
+    fun armContext(system: String?, history: String?) {
+        synchronized(stateLock) { context = system to history }
+    }
+
+    /** Take context and user input together. Replacing a prompt cannot forward its corrections. */
+    fun takeInvocation(hook: DoorSystemHook): String = synchronized(stateLock) {
+        val users = activePrompt?.users
+        val body = hook.payload(context?.first, context?.second, users.orEmpty())
+        users?.clear()
+        context = null
+        body
+    }
+
     fun openPrompt(): PromptMailbox? {
         val (mailbox, drained) = synchronized(stateLock) {
             if (closed) {
@@ -323,13 +338,15 @@ private class PromptRegistry {
             val callback = DoorDigests().of(ask.transcript.said)
             if (!mailbox.callbacks.add(callback)) return
             val results = ask.pendingResults(mailbox.desktop)
-            if (results.isNotEmpty()) {
-                journal.finish(results)
-                val delivered = supplyResults(mailbox, journal.withMessages(results))
-                if (delivered == results.size) journal.markMessagesSupplied()
-            } else if (ask.besideResults.isNotEmpty()) {
+            if (ask.besideResults.isNotEmpty()) {
                 journal.queue(ask.copy(latestUserContent = JsonArray(ask.besideResults)))
             }
+            if (results.isEmpty()) return
+            journal.finish(results)
+            // Publish the user steps before completing the MCP future. PreInvocation can run immediately.
+            mailbox.users.addAll(journal.pendingUsers())
+            val delivered = supplyResults(mailbox, journal.withAttachments(results))
+            if (delivered == results.size) journal.markMessagesSupplied()
         }
     }
 

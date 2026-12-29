@@ -22,11 +22,13 @@ PANE="$OUT/auto-mode-pane.txt"
 auto_mode_first_action() {
   mkdir -p "$HOME/work"; cd "$HOME/work" || return 1
   tmux new-session -d -s auto -x 180 -y 50 "claude-mockchat --permission-mode auto"
-  sleep 8
+  pane_shows auto "Yes, I trust this folder" || return 1
   tmux send-keys -t auto Down Enter   # "Yes, I trust this folder"
-  sleep 6
-  tmux send-keys -t auto "SCENARIO:runbash please write the file" Enter
-  sleep 25
+  pane_shows auto "auto mode on" || return 1
+  tmux send-keys -t auto "SCENARIO:runbash please write the file"
+  sleep 1
+  tmux send-keys -t auto Enter
+  pane_shows auto "BASH DONE" || return 1
   tmux capture-pane -p -t auto | grep -v '^\s*$' | tee "$PANE"
   grep -q "isn't eligible" "$PANE" && { echo "the compatibility notice appeared"; return 1; }
   grep -q "Enter to continue" "$PANE" && { echo "the session is held at a prompt"; return 1; }

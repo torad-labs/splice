@@ -13,12 +13,13 @@ await runAll(names, async (out) => {
     const j = (await started.json()) as { id: string };
     await until("the sign-in prints its address", async () => !!((await (await s.api(`/api/auth/acme/login/${j.id}`)).json()) as { browser_url?: string }).browser_url, 20_000);
     const d = await s.api(`/api/auth/acme/login/${j.id}`, { method: "DELETE" });
-    const cancelled = (await d.json().catch(() => ({}))) as { state?: string };
+    const cancelled = (await d.json().catch(() => ({}))) as { state?: string; failure_kind?: string };
     // past the moment the login command would have finished, had it been left running
     await Bun.sleep(12_000);
     const auth = ((await (await s.api("/api/auth")).json()) as Record<string, { present?: boolean }>).acme ?? {};
-    out(names[0]!, !cli.signedIn(),
-      `DELETE answered ${d.status} state ${cancelled.state}, but the login command kept running after the cancel and completed the sign-in 8 s later (acme-ai wrote its signed-in marker; GET /api/auth acme present=${auth.present}); /bin/sh -c was killed and its child acme-ai login was left running`);
+    const ended = d.status === 200 && cancelled.state === "failed" && cancelled.failure_kind === "cancelled";
+    out(names[0]!, ended && !cli.signedIn() && auth.present === false,
+      `DELETE answered ${d.status} state ${cancelled.state} (${cancelled.failure_kind}), not 200 failed (cancelled), or the login command kept running after the cancel: 12 s later acme-ai's signed-in marker is ${cli.signedIn() ? "there" : "absent"} and GET /api/auth says acme present=${auth.present}`);
   } finally {
     await s.dispose();
     gw.stop();

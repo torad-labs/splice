@@ -39,3 +39,17 @@ test("a wait closes the cell it waited for when the next execution arrives befor
     expect(await closed).toMatchObject({ execution_id: waited, cell_id: cell });
   }
 });
+
+test("a cell that called a tool ends only after the client's answer, however late that is", async () => {
+  const client = await peer("callback-omitted"), lease = client.openSession({}), session_id = (await nextEvent(lease, "opened")).session_id;
+  const calls = client.subscribeToToolCalls({ session_id }); calls.on("error", () => {});
+  const called = nextEvent(calls, "invocation_id"), order: string[] = [];
+  const execution = client.execute({ session_id, execution_id: "execution", tool_call_id: "call", source: "scripted" }); execution.on("error", () => {});
+  const ended = nextEvent(execution, "outcome").then(() => order.push("outcome"));
+  const invocation_id = await called;
+  await Bun.sleep(100);
+  order.push("answer");
+  client.completeToolCall({ session_id, invocation_id, succeeded: { output_json: Buffer.from("{}") } }, () => {});
+  await ended;
+  expect(order).toEqual(["answer", "outcome"]);
+});

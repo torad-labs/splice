@@ -266,7 +266,7 @@ features/setup/src/main/kotlin/splice/setup/auth/CliSignIn.kt (lines 44-49, the 
 | `context_window` | int, required | none | the window Claude Code compacts at for this row (live). A `[1m]` row declares exactly 1000000 |
 | `label` | string | `""` (shows the id) | picker name |
 | `description` | string | `""` | picker text |
-| `client_model` | string | none | the Claude model Claude Code resolves this row as, through the head's `modelOverrides`. Must start with `claude-`; one row per name |
+| `client_model` | string | none | read so an older file still loads; Claude Code uses the row's own name. Must start with `claude-`; one row per name |
 | `compaction_reserve_tokens` | int, 0 or more | the bundled calibration | tokens held back before compaction |
 | `rates` | inline table | none: the provider's listed price, then splice's shipped card for a known vendor | USD per million tokens, section 5.6 |
 

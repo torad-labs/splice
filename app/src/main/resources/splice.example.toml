@@ -470,8 +470,6 @@ context_window = 256000
 # id = "qwen3:4b"                          # exactly as `ollama list` / /v1/models spells it
 # label = "Qwen3 4B (local)"
 # context_window = 32768                   # at or under what the runtime serves for this model
-# client_model = "claude-sonnet-4-6"      # the Claude model name Claude Code sees for this row (must start with
-#                                          # claude-, one row per name); the wire still sends id
 
 # A chat_effort_vocabulary opts a provider into explicit client effort instead of budget tiers.
 # Inline shorthand: chat_effort_vocabulary = { default = "max", levels = { none = "low", low = "low", high = "high", max = "max" } }

@@ -27,6 +27,7 @@ import java.net.Socket
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -44,8 +45,9 @@ private const val LONG_LENGTH = 127
 private const val MASK_BYTES = 4
 private const val BYTE_BITS = 8
 
-/** What the peer answers one request with: each event as a text frame, then a close with [close] when it is set. */
-internal data class PeerReply(val events: List<String>, val close: Int? = null)
+/** What the peer answers one request with: each event as a text frame, then a close with [close] when it is set, or the
+ *  connection's end with no close frame when it [drops]. */
+internal data class PeerReply(val events: List<String>, val close: Int? = null, val drops: Boolean = false)
 
 /** Answers the nth request it receives, over all its sockets, with [answer] of n. A socket stays open between rounds. */
 internal class LoopbackWsPeer(private val answer: (Int) -> PeerReply) : AutoCloseable {
@@ -58,6 +60,9 @@ internal class LoopbackWsPeer(private val answer: (Int) -> PeerReply) : AutoClos
 
     /** Every request frame received, in arrival order. */
     val requests = CopyOnWriteArrayList<JsonObject>()
+
+    /** Opens once the peer has dropped a connection. */
+    val dropped = CountDownLatch(1)
 
     /** How many sockets the peer accepted. */
     val connections: Int get() = sockets.size
@@ -98,6 +103,10 @@ internal class LoopbackWsPeer(private val answer: (Int) -> PeerReply) : AutoClos
             val reply = answer(asked.getAndIncrement())
             reply.events.forEach { writeFrame(output, TEXT, it.toByteArray()) }
             reply.close?.let { writeFrame(output, CLOSE, byteArrayOf((it shr BYTE_BITS).toByte(), it.toByte())) }
+            if (reply.drops) {
+                socket.close()
+                dropped.countDown()
+            }
             text = readMessage(input)
         }
     }

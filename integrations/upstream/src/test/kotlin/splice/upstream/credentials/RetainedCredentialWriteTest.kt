@@ -56,9 +56,11 @@ class RetainedCredentialWriteTest {
         val file = folder.resolve("auth.json")
         Files.writeString(file, "on-disk")
         val retained = RetainedCredentialWrite(file, "test", LogSink { })
-        refusedWrite { retained.write("renewed") }
+        assertNotNull(refusedWrite { retained.write("renewed") }, "the renewal's write fails")
+        assertEquals("on-disk", Files.readString(file))
 
         retained.flush()
+        assertEquals("renewed", Files.readString(file), "the flush writes the pair that waited")
         Files.writeString(file, "re-login")
 
         assertEquals("re-login", retained.read(), "nothing waits once the renewed pair is on disk")

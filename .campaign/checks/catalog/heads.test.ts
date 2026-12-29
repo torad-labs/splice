@@ -18,7 +18,7 @@ import { carries, gatewayOf, gatewayTurn, launchOf, listsOf, modelsOf, mustGatew
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
 
-const ASTRA = "claude-astra--gpt-6-astra";
+const ASTRA = "claude-astra--oai-6-astra";
 const BOREALIS = "claude-borealis--borealis-large";
 
 let catalog: Catalog;

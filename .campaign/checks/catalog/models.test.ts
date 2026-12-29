@@ -19,7 +19,7 @@ import { type ModelRow, gatewayTurn, kept, launchOf, modelsOf, mustGateway } fro
 // No test here is a claim about speed but the one that says so: a busy machine must not fail one on bun's five seconds.
 setDefaultTimeout(120_000);
 
-const TERRA = "claude-terra--gpt-6.1-terra";
+const TERRA = "claude-terra--oai-6.1-terra";
 const BOREALIS = "claude-borealis--borealis-large";
 // A head whose discovery prefix names no Claude: Claude Code would drop its selector from a discovery answer.
 const ZETA = "zeta--zeta-large";
@@ -132,7 +132,7 @@ describe("gw-models", () => {
     const upstream: Record<string, string> = {
       "claude-opus-5-5": "anthropic claude-opus-5-5",
       "claude-haiku-5-5": "anthropic claude-haiku-5-5",
-      "claude-astra--gpt-6-astra": "astra gpt-6-astra",
+      "claude-astra--oai-6-astra": "astra gpt-6-astra",
       [BOREALIS]: "borealis borealis-large",
       [`claude-${ZETA}`]: "zeta zeta-large",
       [TERRA]: "terra gpt-6.1-terra",

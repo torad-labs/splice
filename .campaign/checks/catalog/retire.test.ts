@@ -15,7 +15,7 @@ import { gatewayTurn, jsonFile, launchOf, register, stand } from "./lib/gateway.
 
 setDefaultTimeout(240_000);
 
-const ASTRA = "claude-astra--gpt-6-astra";
+const ASTRA = "claude-astra--oai-6-astra";
 const BOREALIS = "claude-borealis--borealis-large";
 
 let catalog: Catalog;

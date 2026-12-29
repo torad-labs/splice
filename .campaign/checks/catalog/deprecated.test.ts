@@ -14,7 +14,7 @@ import { gatewayTurn, launchOf, mustGateway } from "./lib/gateway.ts";
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
 
-const ASTRA = "claude-astra--gpt-6-astra";
+const ASTRA = "claude-astra--oai-6-astra";
 const BOREALIS = "claude-borealis--borealis-large";
 const DEPRECATED = /custom heads are deprecated and will be removed in a coming release/i;
 const MOVE = "splice claude door";
@@ -44,7 +44,7 @@ describe("gw-deprecated", () => {
     toDoor(s);
     for (const [command, selector] of [["claude-astra", ASTRA], ["claude-borealis", BOREALIS]] as const) {
       const line = oneLine((await launchOf(s, command)).warning);
-      expect([command, line.includes("`claude`"), line.includes(`/model ${selector}`), line.includes(MOVE)]).toEqual([command, true, true, false]);
+      expect([command, line.includes("run `claude-splice`"), line.includes(`/model ${selector}`), line.includes(MOVE)]).toEqual([command, true, true, false]);
     }
   });
 

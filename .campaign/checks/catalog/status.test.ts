@@ -1,7 +1,7 @@
-// gw-status: `splice status` and `splice doctor` say, for every head the install still has, that custom heads are
+// gw-status: `splice doctor` says, for every head the install still has, that custom heads are
 // deprecated and will be removed in a coming release, what to type instead (`claude`, then `/model <selector>`), and
 // how to retire it (`splice claude retire <command>`); `splice claude door` first only where `claude` is not on the
-// Splice gateway.
+// Splice gateway. `splice status` shows what the gateway serves, and names no head.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, lstatSync, rmSync } from "node:fs";
@@ -13,7 +13,7 @@ import { type Catalog, bootCatalog } from "./lib/boot.ts";
 setDefaultTimeout(240_000);
 
 const HEADS = [
-  { command: "claude-astra", selector: "claude-astra--gpt-6-astra" },
+  { command: "claude-astra", selector: "claude-astra--oai-6-astra" },
   { command: "claude-borealis", selector: "claude-borealis--borealis-large" },
 ];
 const DEPRECATED = /deprecated and will be removed in a coming release/i;
@@ -45,17 +45,21 @@ function lineOf(verb: string, command: string): string {
 }
 
 describe("gw-status", () => {
-  test("on the gateway, status and doctor name every head as deprecated, with what to type and how to retire it", () => {
+  test("on the gateway, doctor names every head as deprecated, with what to type and how to retire it", () => {
     toDoor(s);
-    for (const verb of ["status", "doctor"]) {
-      for (const h of HEADS) {
-        const line = lineOf(verb, h.command);
-        expect([verb, h.command, line !== ""]).toEqual([verb, h.command, true]);
-        expect([verb, h.command, line.includes(`/model ${h.selector}`)]).toEqual([verb, h.command, true]);
-        expect([verb, h.command, line.includes(`splice claude retire ${h.command}`)]).toEqual([verb, h.command, true]);
-        expect([verb, h.command, line.includes("splice claude door")]).toEqual([verb, h.command, false]);
-      }
+    for (const h of HEADS) {
+      const line = lineOf("doctor", h.command);
+      expect([h.command, line !== ""]).toEqual([h.command, true]);
+      expect([h.command, line.includes(`/model ${h.selector}`)]).toEqual([h.command, true]);
+      expect([h.command, line.includes(`splice claude retire ${h.command}`)]).toEqual([h.command, true]);
+      expect([h.command, line.includes("splice claude door")]).toEqual([h.command, false]);
     }
+  });
+
+  test("status names no head", () => {
+    const r = s.cli(["status"]);
+    expect(r.code).toBe(0);
+    for (const h of HEADS) expect(r.out + r.err).not.toContain(h.command);
   });
 
 
@@ -63,13 +67,9 @@ describe("gw-status", () => {
     toDoor(s);
     rmSync(join(bin, "claude-borealis"), { force: true });
     expect(existsSync(join(s.home, ".claude-borealis", "settings.json"))).toBe(false);
-    for (const verb of ["status", "doctor"]) {
-      expect([verb, "claude-borealis", lineOf(verb, "claude-borealis")]).toEqual([verb, "claude-borealis", ""]);
-      expect([verb, "claude-astra", lineOf(verb, "claude-astra") !== ""]).toEqual([verb, "claude-astra", true]);
-    }
+    expect(lineOf("doctor", "claude-borealis")).toBe("");
+    expect(lineOf("doctor", "claude-astra")).not.toBe("");
     rmSync(join(bin, "claude-astra"), { force: true });
-    for (const verb of ["status", "doctor"]) {
-      for (const h of HEADS) expect([verb, h.command, lineOf(verb, h.command)]).toEqual([verb, h.command, ""]);
-    }
+    for (const h of HEADS) expect([h.command, lineOf("doctor", h.command)]).toEqual([h.command, ""]);
   });
 });

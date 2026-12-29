@@ -26,7 +26,7 @@ public class PeerLimitRoute(private val parts: PeerParts, private val limits: Pe
     }
 
     private fun answer(name: String, body: JsonObject?): PeerAnswer {
-        val reset = (body?.get("default") as? JsonPrimitive)?.booleanOrNull == true
+        val reset = (body?.get("default") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
         val asked = if (reset) null else limitOf(body)
         val refusal = asked?.refusal()
         return when {

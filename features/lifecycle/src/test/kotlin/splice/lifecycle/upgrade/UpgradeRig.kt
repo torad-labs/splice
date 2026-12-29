@@ -43,6 +43,9 @@ internal abstract class UpgradeRig {
     protected var draftCheck: ((Path) -> UpgradeExit)? = null
     protected var noReport = false
 
+    /** The activated release's whole health report, instead of the one [afterRed] picks. */
+    protected var doctorAfter: String? = null
+
     /** How long the daemon wait may spend on an in-flight count before it gives up. */
     protected var maxWaitMs = 60_000L
 
@@ -62,7 +65,7 @@ internal abstract class UpgradeRig {
         calls += cmd
         when (cmd[0]) {
             "gh" -> gh.exit(cmd)
-            "diff" -> UpgradeExit(1, "--- release\n+++ live\n-echo stock\n+echo patched\n")
+            "diff" -> diff(Path.of(cmd[cmd.size - 2]), Path.of(cmd.last()))
             "systemctl" -> systemctl(cmd, unitJar)
             "env" -> if (cmd.last() == "check-config") {
                 checkNotNull(draftCheck)(Path.of(cmd[1].substringAfter("=")))
@@ -71,6 +74,13 @@ internal abstract class UpgradeRig {
             }
             else -> java(cmd)
         }
+    }
+
+    private fun diff(from: Path, to: Path): UpgradeExit {
+        // As diff itself does, whatever the bytes: a launcher someone edited need not be UTF-8.
+        val (gone, added) = listOf(from, to).map { String(Files.readAllBytes(it)).lines() }
+        val body = (gone - added.toSet()).map { "-$it" } + (added - gone.toSet()).map { "+$it" }
+        return UpgradeExit(if (body.isEmpty()) 0 else 1, (listOf("--- $from", "+++ $to") + body).joinToString("\n"))
     }
 
     /** Whether the candidate's `check-boot` writes the class archive it is asked for: the path of the jar it ran from,
@@ -83,10 +93,13 @@ internal abstract class UpgradeRig {
         return UpgradeExit(0, "")
     }
 
+    private fun unitState(unitJar: Path?) = if (unitJar != null && unitActive) "active\n" else "inactive\n"
+
     protected fun systemctl(cmd: List<String>, unitJar: Path?): UpgradeExit = when (cmd[2]) {
         "show" -> UpgradeExit(0, unitJar?.let { "java -jar $it daemon" } ?: "")
-        "is-active" -> UpgradeExit(0, if (unitJar != null && unitActive) "active\n" else "inactive\n")
-        else -> UpgradeExit(0, "").also { unitRestarts++ }
+        "is-active" -> UpgradeExit(0, unitState(unitJar))
+        "restart", "kill" -> UpgradeExit(0, "").also { unitRestarts++ }
+        else -> error("unexpected systemctl verb: $cmd")
     }
 
     /** What the candidate's `check-config` answers: 0 for a splice.toml it boots on, 3 with the findings it refuses. */
@@ -113,6 +126,7 @@ internal abstract class UpgradeRig {
     private fun doctor(cmd: List<String>): UpgradeExit {
         if (noReport) return UpgradeExit(2, "no doctor")
         val live = Path.of(cmd[cmd.indexOf("-jar") + 1]).parent.fileName.toString() == "share"
+        doctorAfter?.takeIf { live }?.let { return UpgradeExit(1, it) }
         val red = if (live) afterRed else beforeRed
         val row = """{"id":"installation/PATH","status":"fail","detail":"behind","fix":"edit PATH"}"""
         return UpgradeExit(if (red) 1 else 0, """{"checks":[${if (red) row else ""}]}""")

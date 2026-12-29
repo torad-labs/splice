@@ -39,7 +39,6 @@ import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.storage.config.InstallPaths
-import java.nio.file.Files
 import java.nio.file.Path
 
 private const val CONFIG_DIR_VARIABLE = "CLAUDE_CONFIG_DIR"
@@ -129,14 +128,10 @@ internal class RelaunchCommands(
         val linked = if (wrapped) {
             claude?.door()
         } else {
-            installPaths.binDir.resolve(door.command).takeIf(Files::isSymbolicLink)
+            headCommands.linked(door.command)
         }
         return linked?.let { StartCommand.Ready(listOf(it.toString())) }
-            ?: if (wrapped) {
-                headCommands.notLinked(CLAUDE_COMMAND, "splice install")
-            } else {
-                headCommands.notLinked(door.command, "splice install ${door.command}")
-            }
+            ?: headCommands.notLinked(if (wrapped) CLAUDE_COMMAND else door.command)
     }
 
     /** [started], given to [program], as the command that starts [session] on its door again on [model], with the

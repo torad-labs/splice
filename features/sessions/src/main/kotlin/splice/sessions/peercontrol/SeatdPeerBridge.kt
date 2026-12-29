@@ -20,6 +20,8 @@ private const val SEATD_QUICK_TIMEOUT_MS = 5_000L
 
 private const val SEATD_RESULT_KEY = "result"
 
+private const val UNREADABLE_ANSWER = "seatd's answer could not be read"
+
 public data class SeatdSeat(
     public val seat: String,
     public val pid: Long? = null,
@@ -61,12 +63,12 @@ public class SeatdPeerBridge(
     public suspend fun liveSeatNames(): Set<String>? =
         events.held()?.liveSeatNames() ?: listed()?.filter { it.alive }?.mapTo(HashSet()) { it.seat }
 
-    /** Live and recently exited seats from `seatd list --by none --json`, or null when seatd is unreachable. */
+    /** Live and recently exited seats from `seatd list --by none --json`, or null when seatd is unreachable or its answer
+     *  is not a whole list of named seats: a seat missing from this list has gone, and its peer is revoked. */
     public suspend fun listed(): List<SeatdSeat>? {
         val exec = runner.run(listOf("list", "--by", "none", SEATD_JSON_FLAG), SEATD_QUICK_TIMEOUT_MS)
-        val result = Wire.okResult(exec) ?: return null
-        val seats = result["seats"] as? JsonArray ?: return emptyList()
-        return seats.mapNotNull { Wire.parseSeat(it as? JsonObject) }
+        val seats = Wire.okResult(exec)?.get("seats") as? JsonArray ?: return null
+        return seats.mapNotNull { Wire.parseSeat(it as? JsonObject) }.takeIf { it.size == seats.size }
     }
 
     /** Matches a live seat by explicit hint, seat name, session id, launchedAs, or pid / `cc-<pid>`. */
@@ -112,17 +114,17 @@ public class SeatdPeerBridge(
 
     internal suspend fun stopSeat(seatName: String): SeatdActionResult {
         val exec = runner.run(listOf("stop", seatName, SEATD_JSON_FLAG), SEATD_QUICK_TIMEOUT_MS)
-        val result = Wire.okResult(exec)
-        return if (result != null) {
-            SeatdActionResult(true, seatName, result, null)
-        } else {
-            SeatdActionResult(false, seatName, null, Wire.failureReason(exec))
-        }
+        return acted(seatName, exec)
     }
 
     internal suspend fun resumeSeat(seatName: String, session: String? = null): SeatdActionResult {
         val extra = session?.let { listOf("--session", it) }.orEmpty()
         val exec = runner.run(listOf("resume", seatName) + extra + SEATD_JSON_FLAG, SEATD_QUICK_TIMEOUT_MS)
+        return acted(seatName, exec)
+    }
+
+    /** What became of a command that changes [seatName]. */
+    private fun acted(seatName: String, exec: SeatdExecResult): SeatdActionResult {
         val result = Wire.okResult(exec)
         return if (result != null) {
             SeatdActionResult(true, seatName, result, null)
@@ -134,10 +136,12 @@ public class SeatdPeerBridge(
     private object Wire {
         private val json = SpliceJson.ignoreUnknown
 
+        /** The result of a command seatd says it did: exit 0 and `"ok": true`, which its CLI gives together. A success
+         *  that names no result has an empty one. */
         fun okResult(exec: SeatdExecResult): JsonObject? {
-            val env = parseEnvelope(exec) ?: return null
-            if ((env[OutcomeTag.OK.wire] as? JsonPrimitive)?.booleanOrNull != true) return null
-            return env[SEATD_RESULT_KEY] as? JsonObject ?: JsonObject(emptyMap())
+            val env = parseEnvelope(exec)?.takeIf { exec.exitCode == 0 } ?: return null
+            if (env[OutcomeTag.OK.wire] != JsonPrimitive(true)) return null
+            return (env[SEATD_RESULT_KEY] ?: JsonObject(emptyMap())) as? JsonObject
         }
 
         fun matchByName(live: List<SeatdSeat>, query: String, sessionId: String?, seatHint: String?): SeatdSeat? =
@@ -179,7 +183,7 @@ public class SeatdPeerBridge(
         }
 
         fun parseSeat(obj: JsonObject?): SeatdSeat? {
-            val name = JsonScalars.str(obj, "seat") ?: return null
+            val name = PeerReplies.string(obj, "seat") ?: return null
             val exited = (obj?.get("exited") as? JsonPrimitive)?.booleanOrNull ?: false
             return SeatdSeat(
                 seat = name,
@@ -200,7 +204,7 @@ public class SeatdPeerBridge(
             return JsonScalars.str(env, "reason")
                 ?: JsonScalars.str(env, "error")
                 ?: exec.stderr.trim().takeIf(String::isNotEmpty)
-                ?: "seatd exited with code ${exec.exitCode}"
+                ?: if (exec.exitCode == 0) UNREADABLE_ANSWER else "seatd exited with code ${exec.exitCode}"
         }
 
         private fun parseEnvelope(exec: SeatdExecResult): JsonObject? {

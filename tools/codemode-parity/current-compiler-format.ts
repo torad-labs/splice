@@ -35,17 +35,18 @@ export function compilerSpan(text: string | undefined): CompilerSpan | undefined
 /** Frames are released after their closing delimiter; memory does not grow with the compiler tree. */
 export async function walkCompilerDebug(lines: AsyncIterable<string>, mode: "hir" | "thir", visitor: CompilerVisitor): Promise<void> {
   const stack: CompilerFrame[] = [];
-  let owner: CompilerDef | undefined, roots = 0;
+  let owner: CompilerDef | undefined, body = true;
   for await (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     if (line.startsWith("DefId(")) {
       if (stack.length) throw new Error("compiler owner changed inside an unfinished tree");
+      if (!body) throw new Error("incomplete compiler output");
       const suffix = mode === "hir" ? " => OwnerNodes {" : ":";
       if (!line.endsWith(suffix)) throw new Error("unsupported compiler owner header");
       owner = compilerDef(line.slice(0, -suffix.length));
       if (!owner) throw new Error("invalid compiler owner definition");
-      roots++;
+      body = false;
       if (mode === "thir") continue;
       const frame: CompilerFrame = { indent: 0, type: "OwnerNodes", close: "}", owner, fields: new Map(), values: [], children: new Map() };
       visitor.open?.(frame, stack); stack.push(frame); continue;
@@ -56,7 +57,7 @@ export async function walkCompilerDebug(lines: AsyncIterable<string>, mode: "hir
     if (["}", "},", "]", "],", ")", "),"].includes(trimmed)) {
       const frame = stack.pop();
       if (!frame || frame.indent !== indent || frame.close !== trimmed[0]) throw new Error("unbalanced compiler tree");
-      visitor.close(frame, stack);
+      visitor.close(frame, stack); if (!stack.length) body = true;
       continue;
     }
     const field = /^([A-Za-z_][A-Za-z_0-9]*): (.*)$/.exec(trimmed);
@@ -80,7 +81,7 @@ export async function walkCompilerDebug(lines: AsyncIterable<string>, mode: "hir
       frame.fields.set(key, scalar);
     } else if (frame.values.length < 8) frame.values.push(scalar);
   }
-  if (stack.length || !roots) throw new Error("incomplete compiler output");
+  if (!owner || !body) throw new Error("incomplete compiler output");
 }
 
 export async function* compilerTextLines(text: string): AsyncIterable<string> {

@@ -72,7 +72,6 @@ class SessionWakeResetTest {
 
     @Test
     fun `a new login wakes a single-login client's own retry and leaves a pooled retry to itself`() = runTest {
-        val sent = mutableListOf<String>()
         for (pooled in listOf(false, true)) {
             val now = 2_000 + testScheduler.currentTime
             val rig = rig("waiting", WakeRig.limit(now + 9_000, now - 1), state = "busy")
@@ -87,9 +86,10 @@ class SessionWakeResetTest {
             wake.joined(HEAD)
             runCurrent()
             wake.stop()
-            sent += notes(rig)
+            val note = "[splice] test has a new login. Continue where you left off."
+            val expected = if (pooled) emptyList() else listOf(note)
+            assertEquals(expected, notes(rig), "pooled: $pooled")
         }
-        assertEquals(listOf("[splice] test has a new login. Continue where you left off."), sent)
     }
 
     @Test
@@ -107,7 +107,10 @@ class SessionWakeResetTest {
         requireNotNull(changed).ended(id, newer)
         requireNotNull(changed).ended(id, old)
         runCurrent()
-        advanceTimeBy(8_000 + RESET_MARGIN_MS)
+        advanceTimeBy(7_999 + RESET_MARGIN_MS)
+        runCurrent()
+        assertEquals(emptyList<String>(), notes(rig), "nothing at the old reset")
+        advanceTimeBy(1)
         runCurrent()
         assertEquals(listOf(RESET_PASSED), notes(rig))
         wake.stop()

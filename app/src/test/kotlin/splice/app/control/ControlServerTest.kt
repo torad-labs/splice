@@ -61,6 +61,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+// The token a session's turns carry, distinct from the management key that asks for its launch.
+private const val INFERENCE_TOKEN = "synthetic-inference-token"
+
 private class StubHead(
     override val key: String,
     override val port: Int,
@@ -150,7 +153,7 @@ class ControlServerTest {
         val mgmt = MgmtKey(paths)
         key = mgmt.get()
         val managed = codexManagedHead(head, perfNow, fakePerf, fakePerfRows)
-        val launchSpec = launchSpecFixture(tmp, mgmt.get())
+        val launchSpec = launchSpecFixture(tmp)
         val heads = mapOf(
             "codex" to managed.copy(launchSpec = launchSpec),
             "openrouter" to openrouterHead(managed, launchSpec),
@@ -181,7 +184,7 @@ class ControlServerTest {
         runBlocking { control.start() }
     }
 
-    private fun launchSpecFixture(tmp: java.nio.file.Path, inferenceToken: String) = LaunchSpec(
+    private fun launchSpecFixture(tmp: java.nio.file.Path) = LaunchSpec(
         trees = HeadTrees(tmp.resolve(".claude-codex-test")),
         models = LaunchModels(
             pinnedModel = "gpt-5.6-sol",
@@ -198,7 +201,7 @@ class ControlServerTest {
         gateway = LaunchGateway(
             statuslineCommand = "\"/bin/curl\" -s :3096/statusline",
             port = 3099,
-            bearer = GatewayBearer.Planted(inferenceToken),
+            bearer = GatewayBearer.Planted(INFERENCE_TOKEN),
             apiTimeoutMs = 960_000,
         ),
         policy = splice.client.ClaudePolicy(share = emptySet(), isolate = emptySet()),
@@ -275,7 +278,6 @@ class ControlServerTest {
         assertEquals("100", headers["p50"]?.jsonPrimitive?.content)
         assertEquals("300", headers["p95"]?.jsonPrimitive?.content)
         assertEquals("300", headers["max"]?.jsonPrimitive?.content)
-        // ts is excluded from aggregation
         assertTrue("ts" !in head["stages"]!!.jsonObject)
     }
 
@@ -372,7 +374,7 @@ class ControlServerTest {
         // a bearer AUTH_TOKEN (no /login); discovery stays OFF — the materialized bare-id roster
         // is the picker's one source (the wrapped /v1/models spelling doubled every row and makes
         // Claude Code ignore CLAUDE_CODE_MAX_CONTEXT_TOKENS — LaunchService header).
-        assertEquals(key, env["ANTHROPIC_AUTH_TOKEN"]?.jsonPrimitive?.content)
+        assertEquals(INFERENCE_TOKEN, env["ANTHROPIC_AUTH_TOKEN"]?.jsonPrimitive?.content)
         assertFalse(env.containsKey("CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"))
         assertEquals("gpt-5.6-sol", env["ANTHROPIC_MODEL"]?.jsonPrimitive?.content)
         // the pinned row's window (ModelCatalog.clientLaunchWindow): its counts ride raw; the other

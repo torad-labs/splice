@@ -1,6 +1,6 @@
 // A Desktop session run end to end against a scripted `agy acp` that logs every request it reads: the shared rig of
 // the MCP, live-switch and skills suites. [ScriptedAgy] answers each ACP method with a shell snippet, [AgyRig] runs
-// DesktopAcp on it, and [AgyDriver] is Desktop's side of the pipes.
+// DesktopAcp on it ([DesktopProcess] runs it in a process of its own), and [AgyDriver] is Desktop's side of the pipes.
 package splice.provider.antigravity
 
 import kotlinx.coroutines.Deferred
@@ -103,6 +103,13 @@ internal class AgyRig(private val tmp: Path) {
     fun transcriptFile(id: String): Path = home.resolve(".claude").resolve("projects")
         .resolve(ClaudeProjectFolder.of(project.toString())).resolve("$id.jsonl")
 
+    /** Makes the session's folders and writes [agy]; the script to start. */
+    fun lay(agy: ScriptedAgy): Path {
+        Files.createDirectories(project)
+        Files.createDirectories(home)
+        return Files.writeString(tmp.resolve("agy.sh"), agy.script(agyLog))
+    }
+
     fun run(
         agy: ScriptedAgy,
         extra: List<String> = emptyList(),
@@ -110,31 +117,23 @@ internal class AgyRig(private val tmp: Path) {
         peer: DesktopPeerWiring = DesktopPeerWiring(),
         drive: suspend AgyDriver.() -> Unit,
     ): SeenOut {
-        Files.createDirectories(project)
-        Files.createDirectories(home)
-        val script = tmp.resolve("agy.sh")
-        Files.writeString(script, agy.script(agyLog))
-        val args = listOf(
-            "--output-format",
-            "stream-json",
-            "--model=claude-antigravity--gem-4-neon",
-            "--permission-mode=default",
-            "--stands-in-for=/home/me/claude-code/2.1.328/x/claude",
-        ) + extra
+        val script = lay(agy)
         val vars = mapOf("HOME" to home.toString()) + env
-        val driver = AgyDriver()
+        val toSession = PipedOutputStream()
+        val stdin = PipedInputStream(toSession, RIG_PIPE_BYTES)
+        val driver = AgyDriver(toSession)
         return runBlocking {
             withTimeout(RIG_DEADLINE_MS) {
                 val job = async(Dispatchers.IO) {
                     DesktopAcp(
-                        args,
+                        rigArgs + extra,
                         project,
                         EnvReader { vars[it] },
                         Dispatchers.IO,
                         LogSink { logged.append(it) },
                         WallClock { RIG_CLOCK },
                         listOf("sh", script.toString()),
-                    ).run(driver.stdin, driver.stdout, peer = peer)
+                    ).run(stdin, driver.stdout, peer = peer)
                 }
                 driver.running = job
                 driver.drive()
@@ -150,10 +149,8 @@ internal class AgyRig(private val tmp: Path) {
 /** Every line Desktop received, parsed and raw. */
 internal data class SeenOut(val lines: List<JsonObject>, val raw: List<String>)
 
-/** Desktop's side of the pipes: what it writes, and every line it has received. */
-internal class AgyDriver {
-    private val toSession = PipedOutputStream()
-    val stdin = PipedInputStream(toSession, RIG_PIPE_BYTES)
+/** Desktop's side of the pipes: what it writes [toSession], and every line it has received. */
+internal class AgyDriver(private val toSession: OutputStream) {
     private val ch = Channel<String>(Channel.UNLIMITED)
     val seen = mutableListOf<JsonObject>()
     val raw = mutableListOf<String>()
@@ -207,6 +204,11 @@ internal class AgyDriver {
         }
     }
 
+    /** The session has written its last line: whoever waits for another fails at once. */
+    fun ended() {
+        ch.close()
+    }
+
     fun drain() {
         while (true) {
             val txt = ch.tryReceive().getOrNull() ?: return
@@ -218,6 +220,15 @@ internal class AgyDriver {
     private fun JsonObject.text(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
 }
+
+/** The `claude` command line Desktop starts a rig's session with. */
+internal val rigArgs: List<String> = listOf(
+    "--output-format",
+    "stream-json",
+    "--model=claude-antigravity--gem-4-neon",
+    "--permission-mode=default",
+    "--stands-in-for=/home/me/claude-code/2.1.328/x/claude",
+)
 
 internal const val RIG_SESSION_DATA =
     """{"sessionId":"s-1","modes":{"currentModeId":"default"},"configOptions":[""" +
@@ -232,6 +243,6 @@ internal const val RIG_UNKNOWN =
     """      say '{"jsonrpc":"2.0","id":'"${'$'}id"',"error":{"code":-32602,"message":"unknown"}}'"""
 internal const val RIG_RESUMED = """      say '{"jsonrpc":"2.0","id":'"${'$'}id"',"result":$RIG_SESSION_DATA}'"""
 
-private const val RIG_DEADLINE_MS = 30_000L
+internal const val RIG_DEADLINE_MS = 30_000L
 private const val RIG_PIPE_BYTES = 1 shl 16
 private const val RIG_CLOCK = 1_795_300_000_000L

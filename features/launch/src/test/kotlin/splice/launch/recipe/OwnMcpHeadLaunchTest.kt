@@ -78,21 +78,23 @@ class OwnMcpHeadLaunchTest(@param:TempDir private val tmp: Path) {
         policy = ClaudePolicy(share = emptySet(), isolate = emptySet()),
     )
 
-    /** The files of the daemon's own servers among the argv a launch of the head with [words] is handed. */
-    private fun modeFiles(vararg words: String): List<String> {
+    private fun argv(vararg words: String): List<String> {
         val outcome = service.launchOutcome(spec, words.toList(), false, caller = LaunchCaller(cwd = tmp.toString()))
-        val argv = (outcome as? LaunchOutcome.Ready)?.recipe?.argv ?: error("the launch was refused: $outcome")
-        return argv.filter { it == "--mcp-config=${state.resolve("own-mcp-$HEAD-head.json")}" }
+        return (outcome as? LaunchOutcome.Ready)?.recipe?.argv ?: error("the launch was refused: $outcome")
     }
 
     @Test
     fun `a head's own launch with an mcp mode on names the mode's file`() {
-        assertEquals(1, modeFiles("-n", "probe").size)
+        val own = "--mcp-config=${state.resolve("own-mcp-$HEAD-head.json")}"
+        assertEquals(1, argv("-n", "probe").count { it == own })
     }
 
     @Test
     fun `a head's own launch that passes --strict-mcp-config is handed no mode's server`() {
-        assertEquals(emptyList<String>(), modeFiles("--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"))
+        val asked = listOf("--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}")
+        val argv = argv(*asked.toTypedArray())
+        assertEquals(asked, argv.takeLast(asked.size))
+        assertEquals(1, argv.count { it.startsWith("--mcp-config") }, "$argv")
     }
 
     /** What the daemon adds to a finished recipe asks which head runs: a project's archives can be off for one. */

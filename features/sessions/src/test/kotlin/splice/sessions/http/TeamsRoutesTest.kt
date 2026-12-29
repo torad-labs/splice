@@ -28,8 +28,6 @@ import java.nio.file.Path
 private const val DAY = 86_400_000L
 private const val HOUR = 3_600_000L
 
-/** A session outside the team and the registry. */
-
 private const val B1 = """[{"id":"b1","role":"builder","head":"codex"}]"""
 
 class TeamsRoutesTest {

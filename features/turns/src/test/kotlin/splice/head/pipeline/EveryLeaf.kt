@@ -16,8 +16,8 @@ import splice.core.failure.Tear
 import splice.core.failure.Unreach
 import java.time.Instant
 
-/** One of every leaf, deterministic ones included. A leaf added later belongs here too. */
-internal val everyLeaf: List<FailureCause> = listOf(
+/** One of every leaf, deterministic ones included. A leaf missing here fails every test that walks it. */
+internal val everyLeaf: List<FailureCause> = listOf<FailureCause>(
     FailureCause.Provider.Limited(Lift.Unstated, window = null),
     FailureCause.Provider.Overloaded(Lift.Unstated, loading = false),
     FailureCause.Provider.ServerError(ServerFault.INTERNAL),
@@ -30,6 +30,7 @@ internal val everyLeaf: List<FailureCause> = listOf(
     FailureCause.Provider.Refused(RefusedBy.MODEL),
     FailureCause.Provider.Empty(reasoningOnly = false),
     FailureCause.Provider.ToolTear(runaway = false),
+    FailureCause.Provider.ReasoningCut(reasoningTokens = 516),
     FailureCause.Provider.Unrecognized(clientError = false),
     FailureCause.Path.Unreachable(Unreach.RESET_BEFORE_REPLY, local = false),
     FailureCause.Path.Torn(Tear.NO_TERMINAL, toolOpen = false),
@@ -44,4 +45,8 @@ internal val everyLeaf: List<FailureCause> = listOf(
     FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_STATE),
     FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_START),
     FailureCause.Splice.Internal(),
-)
+).also { leaves ->
+    val declared = FailureCause::class.sealedSubclasses.flatMap { it.sealedSubclasses }
+    val missing = declared - leaves.map { it::class }.toSet()
+    check(missing.isEmpty()) { "everyLeaf leaves out ${missing.map { it.simpleName }}" }
+}

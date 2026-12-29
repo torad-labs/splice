@@ -160,7 +160,7 @@ internal class ProcOomScoreAdj(private val procRoot: Path = Path.of("/proc")) : 
 
 /** The slice the host is asked to declare for hosted MCP servers. The name follows systemd's own
  *  dash-nesting, so it sits under `app.slice` and inherits whatever backstop the box puts there
- *  while carrying its own tighter cap. splice never creates it — see the ownership split above. */
+ *  while carrying its own tighter cap. Installing splice lays it; launching a server only asks to be placed in it. */
 public const val APP_MCP_SLICE: String = "app-mcp.slice"
 
 // why: systemd's own word for "no ceiling" in `show -p MemoryMax --value`, which is what a slice

@@ -47,13 +47,9 @@ import splice.core.failure.Stall
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
-import splice.core.turn.ReasoningDisplay
 import splice.core.turn.ResponseShape
 import splice.core.turn.RoundText
-import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.UsageOrigin
 import splice.core.turn.WatchdogBudget
@@ -62,17 +58,16 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.head.HeadHealthCounters
 import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
 import splice.head.perf.PerfFailure
 import splice.head.perf.PerfStats
-import splice.head.pipeline.TurnPipeline
 import splice.head.round.PostRound
 import splice.head.round.ReanchorRunner
 import splice.head.round.RunnerSignals
 import splice.head.round.testRoundSteps
+import splice.head.solDrive
+import splice.head.solMeta
 import splice.head.testVoice
 import splice.head.transport.UpstreamEventTiming
-import splice.head.usage.OutputClamp
 import splice.head.usage.UsageStore
 import splice.head.wire.ClientChannel
 import splice.head.wire.CollectingTerminal
@@ -80,7 +75,6 @@ import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.TurnTerminal
 import splice.head.wire.UsagePayloadBuilder
 import splice.storage.io.AsyncFileIo
-import splice.upstream.BuiltTurn
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.ReanchorPolicy
 import splice.upstream.RoundResult
@@ -123,47 +117,12 @@ private class Rig(tmp: Path, tag: String, clock: ElapsedClock = ElapsedClock { 5
     suspend fun drive(
         emitter: TurnTerminal,
         watchdog: TurnWatchdog = TurnWatchdog(WatchdogBudget(10.seconds, 10.seconds, 30.seconds)),
-    ): TurnDrive = TurnDrive(
-        inputs = TurnInputs(
-            built = BuiltTurn(
-                requestBody = buildJsonObject { },
-                meta = TurnMeta(
-                    compact = false,
-                    reasoning = TurnReasoning(
-                        showReasoning = ReasoningDisplay.TEXT,
-                        effort = "high",
-                        summary = "detailed",
-                        budgetTokens = null,
-                    ),
-                    route = TurnRoute(
-                        stream = false,
-                        originalModel = "claude-codex--gpt-5.6-sol",
-                        upstreamModel = "gpt-5.6-sol",
-                        clientMaxTokens = 100,
-                    ),
-                ),
-                extraHeaders = emptyMap(),
-                toolSearch = null,
-            ),
-            slot = TurnSlot(InflightGate(LiveLimit { 1 }).admittedSlot()) {},
-            t0 = 0,
-            perf = TurnPerf(),
-            trace = null,
-            voice = testVoice,
-        ),
-        emitter = emitter,
+    ): TurnDrive = solDrive(
+        emitter,
+        perfFile.resolveSibling("compact-dr8x.jsonl"),
+        log,
+        solMeta(stream = false),
         watchdog = watchdog,
-        pipeline = TurnPipeline(
-            CompactStats(perfFile.resolveSibling("compact-dr8x.jsonl")),
-            log = log,
-            clampOutput = OutputClamp { it },
-        ),
-        signals = RunnerSignals(),
-        channel = ClientChannel(
-            ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-            Mutex(),
-            AtomicBoolean(false),
-        ),
     )
 }
 
@@ -755,20 +714,7 @@ class TurnFinishTest {
         val emitter = CollectingTerminal("gpt-5.6-sol", UsagePayloadBuilder { buildJsonObject { } }, voice = testVoice)
         val drive = rig.drive(emitter)
         try {
-            drive.recordRawRound(
-                TurnOutcome.Success(
-                    hasToolUse = false,
-                    incomplete = false,
-                    usage = Usage(inputTokens = 100, outputTokens = 3, cachedTokens = 10, reasoningTokens = 1),
-                ),
-            )
-            drive.recordRawRound(
-                TurnOutcome.Success(
-                    hasToolUse = false,
-                    incomplete = false,
-                    usage = Usage(inputTokens = 200, outputTokens = 5, cachedTokens = 20, reasoningTokens = 2),
-                ),
-            )
+            recordTwoRawRounds(drive)
 
             rig.finish.finishTurn(
                 drive,
@@ -795,20 +741,7 @@ class TurnFinishTest {
         val emitter = CollectingTerminal("gpt-5.6-sol", UsagePayloadBuilder { buildJsonObject { } }, voice = testVoice)
         val drive = rig.drive(emitter)
         try {
-            drive.recordRawRound(
-                TurnOutcome.Success(
-                    hasToolUse = false,
-                    incomplete = false,
-                    usage = Usage(inputTokens = 100, outputTokens = 3, cachedTokens = 10, reasoningTokens = 1),
-                ),
-            )
-            drive.recordRawRound(
-                TurnOutcome.Success(
-                    hasToolUse = false,
-                    incomplete = false,
-                    usage = Usage(inputTokens = 200, outputTokens = 5, cachedTokens = 20, reasoningTokens = 2),
-                ),
-            )
+            recordTwoRawRounds(drive)
 
             rig.usageStamp.stampKnown(drive)
             rig.usageStamp.stampKnown(drive)

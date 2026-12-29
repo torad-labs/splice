@@ -84,10 +84,12 @@ internal class PerfMachineCommand(
     }
 
     private fun write(json: JsonObject, capabilities: Boolean = false): Boolean {
-        output.line(json.toString())
-        val result = successful(json, capabilities)
-        PerfWorkBudget.release(json)
-        return result
+        try {
+            output.line(json.toString())
+            return successful(json, capabilities)
+        } finally {
+            PerfWorkBudget.release(json)
+        }
     }
 
     private fun successful(json: JsonObject, capabilities: Boolean): Boolean {

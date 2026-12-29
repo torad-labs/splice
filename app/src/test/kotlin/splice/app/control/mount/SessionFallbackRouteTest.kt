@@ -79,6 +79,12 @@ class SessionFallbackRouteTest {
         val reply = route(tmp).set(SESSION, """{"model":"gpt-6-luna"}""")
         assertEquals(HttpStatusCode.BadRequest, reply.status)
         assertTrue(error(reply).contains("gpt-6-luna"), error(reply))
+
+        // a command splice no longer runs has no model, whatever another command has
+        val retired = registry(record(SESSION, "builder").copy(route = SessionRoute.Head("retired")))
+        val gone = route(tmp, retired).set(SESSION, """{"model":"$OPUS"}""")
+        assertEquals(HttpStatusCode.BadRequest, gone.status)
+        assertTrue(error(gone).contains("retired"), error(gone))
         assertEquals(emptyMap<String, String>(), listed(route(tmp).list()))
     }
 

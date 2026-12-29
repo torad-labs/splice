@@ -9,6 +9,7 @@ import io.ktor.http.HttpStatusCode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -26,6 +27,7 @@ import splice.topology.TopologyLoader
 import splice.topology.TopologyParse
 import splice.topology.TopologyWriter
 import splice.topology.TopologyWriterSource
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -45,6 +47,9 @@ discovery_prefix = "claude-local--"
 pinned_model = "m"
 """
 
+/** [BASE] with no command on the provider. */
+private val HEADLESS = BASE.substringBefore("[heads.")
+
 private const val PROVIDER_TABLE = "[providers.local.overrides]\n"
 
 class CaptureToggleTest {
@@ -61,9 +66,9 @@ class CaptureToggleTest {
         fun table(): Map<String, String> = current().providers.getValue("local").overrides
     }
 
-    private fun fixture(root: Path, extra: String = ""): Fixture {
+    private fun fixture(root: Path, extra: String = "", base: String = BASE): Fixture {
         val file = root.resolve("splice.toml")
-        val initial = BASE.trimIndent() + "\n" + extra
+        val initial = base.trimIndent() + "\n" + extra
         Files.writeString(file, initial)
         val boot = TopologyLoader.parse(initial)
         val writer = TopologyWriter(file, root.resolve("backups"), TopologyParse(TopologyLoader::parse))
@@ -75,8 +80,8 @@ class CaptureToggleTest {
         }
         val lookup = TurnsHeadLookup { name ->
             when (name) {
-                "claude-local" -> listOf(TurnsHead("claude-local", compact, trace = head))
-                "local" -> listOf(TurnsHead("local", compact, trace = provider))
+                in boot.heads -> listOf(TurnsHead(name, compact, trace = head))
+                in boot.providers -> listOf(TurnsHead(name, compact, trace = provider))
                 else -> emptyList()
             }
         }
@@ -120,7 +125,8 @@ class CaptureToggleTest {
 
     @Test
     fun `a provider with no head is switched by its own key, and an unknown name is refused`(@TempDir root: Path) {
-        val f = fixture(root)
+        val f = fixture(root, base = HEADLESS)
+        assertEquals(emptySet<String>(), f.boot.heads.keys)
         assertEquals(HttpStatusCode.OK, f.route.write("local", """{"enabled":false}""").status)
         assertEquals("false", f.table()[Knob.TRACE.key])
         assertFalse(f.provider.on)
@@ -131,14 +137,20 @@ class CaptureToggleTest {
     }
 
     @Test
-    fun `changing a size still says a restart is needed, and a refused write moves nothing`(@TempDir root: Path) {
+    fun `changing a size still says a restart is needed, and a write that fails moves nothing`(@TempDir root: Path) {
         val f = fixture(root, PROVIDER_TABLE + "trace = \"true\"\n")
+
+        // splice.toml is backed up before it is written, so a file where the backups go stops the write.
+        val backups = Files.writeString(root.resolve("backups"), "")
+        val before = Files.readString(f.file)
+        assertThrows(IOException::class.java) { f.route.write("claude-local", """{"enabled":false}""") }
+        assertEquals(before, Files.readString(f.file), "a write that failed leaves splice.toml as it was")
+        assertTrue(f.provider.on, "a write that failed leaves it recording")
+        assertTrue(f.head.on, "and the head's own switch with it")
+        Files.delete(backups)
 
         val sized = f.route.write("claude-local", """{"enabled":true,"retention_days":3}""")
         assertTrue("\"restart_required\":true" in sized.body, "a size is read when the store is built: ${sized.body}")
-
-        val refused = f.route.write("claude-local", """{"enabled":false,"retention_days":-5}""")
-        if (refused.status != HttpStatusCode.OK) assertTrue(f.provider.on, "a refused write leaves it recording")
     }
 
     @Test

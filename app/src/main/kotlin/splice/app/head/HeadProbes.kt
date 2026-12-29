@@ -16,6 +16,7 @@ import splice.core.auth.RefreshableAuthProvider
 import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.diagnostics.probe.DaemonDraining
+import splice.diagnostics.probe.HeadBound
 import splice.diagnostics.probe.HeldLoginReads
 import splice.diagnostics.probe.LocalRuntimeWatch
 import splice.diagnostics.probe.LocalWindowRefresh
@@ -73,7 +74,10 @@ internal class HeadProbes : HeadProbeReadings {
                 }
                 startAuthProbeIfRefreshable(key, managed.auth, probeScope, log)
                 val probe = TurnPathProbe(managed.head.port, draining = DaemonDraining { !startsOpen })
-                TurnPathProbeLoop(key, probe, turnPathStalled, log).start(probeScope)
+                // A head that did not bind has another program behind its port, or none: it is probed from the tick
+                // after it runs, which a later restart may bring.
+                val bound = HeadBound { managed.head.healthSnapshot().running }
+                TurnPathProbeLoop(key, probe, turnPathStalled, log, bound = bound).start(probeScope)
                 // A login reset at its provider while turns wait is heard within about a minute (HeldLoginReads).
                 HeldLoginReads(managed.head, managed.sources.usage).start(probeScope)
                 true

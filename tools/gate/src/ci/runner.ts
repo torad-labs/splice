@@ -65,19 +65,13 @@ const planRead = (): CandidatePlan => {
   return plan;
 };
 
-// Parallel app and test compilations share one Kotlin daemon. The local 1536 MiB
-// default exhausted its heap on a hosted JVM shard before tests could finish.
-const compiler = () => process.env.GITHUB_ACTIONS === "true"
-  ? ["-Pkotlin.daemon.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC"]
-  : [];
-
 // One whole compile with its tests is 53 MB (Dec 27, 2026). A pull request's next push adds what it recompiles.
 const KEPT_CLASSES = 200 * 1024 * 1024;
 /** Compiles every module's main and fixture classes once, and with [tests] its tests, for the build cache each worker of
  *  the run reads. Until Dec 26, 2026 all 27 workers of a pull request compiled the same 52 modules, 2.5 to 4 minutes each. */
 export const compileClasses = (tests: boolean): Promise<number> => {
   dropOldest(join(root(), ".ci", "plugins"), KEPT_CLASSES);
-  return gradle(["-I", "tools/gate/ci.init.gradle", ...compiler(), "classes", "testFixturesClasses", ...(tests ? ["testClasses"] : [])], { SPLICE_CI_CLASSES: "1" });
+  return gradle(["-I", "tools/gate/ci.init.gradle", "classes", "testFixturesClasses", ...(tests ? ["testClasses"] : [])], { SPLICE_CI_CLASSES: "1" });
 };
 
 
@@ -214,7 +208,12 @@ export async function execute(id: string): Promise<number> {
       }
       const trace = join(output, "tasks.jsonl"); env.SPLICE_CI_TRACE = trace;
       if (worker.tasks.length) {
-        rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...(id.startsWith("jvm-") ? compiler() : []),
+        // Parallel app and test compilations share one Kotlin daemon. The local 1536 MiB
+        // default exhausted its heap on a hosted JVM shard before tests could finish.
+        const compiler = process.env.GITHUB_ACTIONS === "true" && id.startsWith("jvm-")
+          ? ["-Pkotlin.daemon.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC"]
+          : [];
+        rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...compiler,
           ...worker.tasks.flatMap((task) => plan.consoleJvm && task === ":app:test" ? CONSOLE_JVM : [task]),
           ...excluded.flatMap((task) => ["-x", task])], env);
         if (rc === 0) {

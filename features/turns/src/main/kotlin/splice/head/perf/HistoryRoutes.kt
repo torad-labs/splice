@@ -160,13 +160,22 @@ public class HistoryRoutes(
         val refused = refusal(window, held, moment)
             ?: saved.save(window.text)?.let { refuse(HttpStatusCode.BadRequest, "not saved: $it") }
         if (refused != null) return refused
-        moment?.let { HistoryPrune(log).before(it, source.stateDir, source.perfArchiveDir) }
-        // The records and everything else history covers are cut at ONE moment, the one the person
-        // was shown. A store that could not be trimmed is named in the answer rather than passed
-        // over: the records are already gone, so silence here would read as "all of it went".
-        val missed = moment?.let { others.trimBefore(it) }
+        val missed = moment?.let { cut(it, source) }
         // The console redraws from a fresh read, so the save answers only what it could not do.
         return JsonReply(HttpStatusCode.OK, JsonWire.string(buildJsonObject { missed?.let { put("not_deleted", it) } }))
+    }
+
+    /**
+     * Cuts the records and everything else history covers at ONE moment, the one the person was shown, and answers what
+     * is still there, or null when all of it went. The window is saved by now, so records that could not be deleted are
+     * named beside that save. They are no failed save, and they keep no other store from its cut.
+     */
+    private fun cut(moment: Long, source: StatePaths): String? {
+        val records = Cancellables.runCatchingCancellable {
+            HistoryPrune(log).before(moment, source.stateDir, source.perfArchiveDir)
+        }.exceptionOrNull()?.let { "the turn records: ${SafeFailureText.render(it)}" }
+        if (records != null) log("[history] the window was saved and its cut is not whole: $records\n")
+        return listOfNotNull(records, others.trimBefore(moment)).joinToString("; ").ifEmpty { null }
     }
 
     /** Why this save cannot delete what it was asked to, or null when it can. */

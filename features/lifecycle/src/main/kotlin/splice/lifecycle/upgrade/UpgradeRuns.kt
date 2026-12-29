@@ -29,6 +29,7 @@ import splice.core.util.JsonScalars
 import splice.lifecycle.release.ReleaseDirectories
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -138,7 +139,9 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
         val started = maxOf(System.currentTimeMillis(), lastStamp + 1).also { lastStamp = it }
         val id = "%013d-%s".format(started, UUID.randomUUID().toString().take(ID_SUFFIX))
         val dir = Files.createDirectories(root.resolve(id))
-        Files.writeString(dir.resolve(RUN_FILE), record(id, args, started).toString())
+        // Renamed in whole: latest() reads without the lock, and a record it could see half written would not parse.
+        val written = Files.writeString(dir.resolve("$RUN_FILE.tmp"), record(id, args, started).toString())
+        Files.move(written, dir.resolve(RUN_FILE), StandardCopyOption.ATOMIC_MOVE)
         val refused = launcher.launch(dir, args)
         if (refused != null) {
             layout.discard(dir)

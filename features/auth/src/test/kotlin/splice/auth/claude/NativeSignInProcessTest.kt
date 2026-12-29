@@ -1,13 +1,20 @@
 // A Claude sign-in runs Claude Code as a child process, here a shell script. Whatever the child leaves behind, the
-// sign-in ends when the child does, and closing it leaves nothing running.
+// sign-in ends when the child does, and closing it leaves nothing running. Each sign-in runs behind an HTTP
+// route, as the console's does.
 package splice.auth.claude
 
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -51,16 +58,35 @@ class NativeSignInProcessTest {
         }
     }
 
-    @Test
-    fun `a sign-in has finished while a helper Claude Code started still holds its output`() = runBlocking {
-        signIn("sleep 60 & echo $! > '$pidFile'\nexit 0").use { child ->
-            assertTrue(child.await { })
-            assertTrue(requireNotNull(left()).isAlive, "the sign-in ended before the helper did")
+    /** Serves [child]: `/finished` answers once it has, with whether it signed in, and `/closed` once it is closed,
+     *  with what the close failed on. */
+    private fun ApplicationTestBuilder.serve(child: NativeClaudeAuthRun) = application {
+        routing {
+            get("/finished") { call.respondText("${child.await { }}") }
+            get("/closed") {
+                val failed = try {
+                    child.close()
+                    "nothing"
+                } catch (left: DirectoryNotEmptyException) {
+                    "the folder ${left.file} is not empty"
+                }
+                call.respondText(failed)
+            }
         }
     }
 
     @Test
-    fun `closing a sign-in stops Claude Code even when its scratch folder cannot be removed`() = runBlocking {
+    fun `a sign-in has finished while a helper Claude Code started still holds its output`() = testApplication {
+        serve(signIn("sleep 60 & echo $! > '$pidFile'\nexit 0"))
+
+        assertEquals("true", client.get("/finished").bodyAsText())
+
+        assertTrue(requireNotNull(left()).isAlive, "the sign-in ended before the helper did")
+        assertEquals("nothing", client.get("/closed").bodyAsText())
+    }
+
+    @Test
+    fun `closing a sign-in stops Claude Code even when its scratch folder cannot be removed`() = testApplication {
         val script = """
             scratch=${'$'}(dirname "${'$'}BROWSER")
             echo "${'$'}scratch" > '$scratchFile'
@@ -68,11 +94,12 @@ class NativeSignInProcessTest {
             echo ${'$'}${'$'} > '$pidFile'
             exec sleep 60
         """.trimIndent()
-        val child = signIn(script)
+        serve(signIn(script))
         withTimeout(PROMPT_MS) { while (left() == null) delay(POLL_MS) }
 
-        val _ = assertThrows(DirectoryNotEmptyException::class.java) { child.close() }
+        val closed = client.get("/closed").bodyAsText()
 
+        assertEquals("the folder ${Files.readString(scratchFile).trim()} is not empty", closed)
         assertFalse(left()?.isAlive == true, "Claude Code outlived its sign-in")
     }
 }

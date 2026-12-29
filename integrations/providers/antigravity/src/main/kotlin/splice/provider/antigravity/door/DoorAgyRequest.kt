@@ -21,11 +21,10 @@ internal data class DoorAgyAsk(
     val conversationKey: String,
     val trailingToolResults: List<BridgedToolResult>,
     val latestUserContent: JsonElement,
-    val turnRoot: String,
     val besideResults: List<JsonObject>,
-    val turnContext: String?,
-    val continuation: Boolean,
 ) {
+    val turnRoot: String get() = transcript.turnRoot
+
     /** The last raw result may be a repeat. Attach the correction once to a result agy will actually get. */
     fun pendingResults(ids: Set<String>): List<BridgedToolResult> {
         val pending = trailingToolResults.distinctBy { it.toolUseId }.filter { it.toolUseId in ids }
@@ -67,15 +66,15 @@ internal object DoorAgyRequestParser {
                 systemOnlyPrefix = handoff.systemPrefix(systemPrompt),
                 history = handoff.history(conversation.history.mapNotNull { formatMessage(it) }),
                 earlier = conversation.history,
+                turnRoot = digests.of(listOf(systemPrompt.orEmpty()) + speech.take(conversation.turnLength)),
+                turnContext = conversation.context.mapNotNull(::parseSystemPrompt).joinToString("\n\n").ifEmpty { null },
+                continuation = conversation.continuation,
                 said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + speech,
             ),
             conversationKey = deriveConversationKey(messages, turn.sessionHint),
             trailingToolResults = results,
             besideResults = if (results.isEmpty()) emptyList() else extractBeside(content),
             latestUserContent = freshPromptContent(content, messages),
-            turnRoot = digests.of(listOf(systemPrompt.orEmpty()) + speech.take(conversation.turnLength)),
-            turnContext = conversation.context.mapNotNull(::parseSystemPrompt).joinToString("\n\n").ifEmpty { null },
-            continuation = conversation.continuation,
         )
     }
 

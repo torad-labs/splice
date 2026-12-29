@@ -57,7 +57,7 @@ internal class DoorAgySession(
     fun interruptFor(ask: DoorAgyAsk) {
         val prefix = ask.transcript.said.dropLast(1)
         if (running.isEmpty()) return
-        if (ask.trailingToolResults.isNotEmpty() || ask.continuation) return
+        if (ask.trailingToolResults.isNotEmpty() || ask.transcript.continuation) return
         if (ask.tools.associateBy { it.name } != toolsAtStart) return
         if (prefix.size in running.size..running.size + 1 && prefix.take(running.size) == running) {
             steer.complete(prefix)
@@ -65,7 +65,7 @@ internal class DoorAgySession(
     }
 
     private fun intervening(ask: DoorAgyAsk): Boolean =
-        ask.trailingToolResults.isEmpty() && !ask.continuation &&
+        ask.trailingToolResults.isEmpty() && !ask.transcript.continuation &&
             ask.transcript.said.take(pausedAt.size) == pausedAt &&
             ask.tools.associateBy { it.name } == toolsAtStart
     private val bridge = DoorToolBridge(abandoned = AbandonedPrompt(::abandoned))
@@ -146,7 +146,7 @@ internal class DoorAgySession(
     private fun queueBesideTool(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink ->
         if (ask.transcript.said != pausedAt) {
             journal.queue(ask)
-            opener.updateContext(ask.turnContext)
+            opener.updateContext(ask.transcript.turnContext)
         }
         if (awaitingTool) {
             sink.onText("[Splice] I queued your message with the current tool. It will go with the result.")
@@ -277,7 +277,7 @@ internal class DoorAgySession(
         val snap = state.snapshot()
         val existing = if (snap.closed) null else snap.activePrompt
         return if (existing != null && canResumePrompt(existing, ask)) {
-            opener.updateContext(ask.turnContext)
+            opener.updateContext(ask.transcript.turnContext)
             bridge.deliverResults(existing.mailbox, ask, journal)
             DoorStep.Ready(existing)
         } else {
@@ -351,17 +351,17 @@ private class DoorSessionOpener(
 
     fun prepareWire(ask: DoorAgyAsk, fresh: Boolean): DoorAgyAsk {
         if (!fresh) {
-            updateContext(ask.turnContext)
+            updateContext(ask.transcript.turnContext)
             return ask
         }
         val transcript = ask.transcript
         if (!append) {
-            val prefix = combined(transcript.systemOnlyPrefix, ask.turnContext)
+            val prefix = combined(transcript.systemOnlyPrefix, transcript.turnContext)
             return ask.copy(transcript = transcript.copy(systemOnlyPrefix = prefix))
         }
         val system = transcript.systemOnlyPrefix?.substringAfter('\n')?.takeUnless { resumed }
-        bridge.armOpeningContext(combined(system, ask.turnContext), historyForHook(ask))
-        lastContext = ask.turnContext
+        bridge.armOpeningContext(combined(system, transcript.turnContext), historyForHook(ask))
+        lastContext = transcript.turnContext
         return ask.copy(transcript = transcript.copy(systemOnlyPrefix = null, history = null))
     }
 

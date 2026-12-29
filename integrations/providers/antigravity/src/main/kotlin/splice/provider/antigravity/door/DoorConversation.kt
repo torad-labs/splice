@@ -11,7 +11,7 @@ import splice.core.util.JsonScalars
  * Desktop can keep, replace or omit environment messages between any two speakers. They describe
  * the turn, but do not speak, take a turn, or acknowledge a tool call.
  */
-internal class DoorConversation(
+internal data class DoorConversation(
     val dialogue: List<JsonObject>,
     val history: List<JsonObject>,
     val turnLength: Int,
@@ -29,8 +29,7 @@ internal class DoorConversationReader {
         var previousSpeaker = -1
         for ((index, entry) in entries.withIndex()) {
             val role = JsonScalars.str(entry, ASK_ROLE)
-            if (role != ASK_USER && role != ASK_ASSISTANT) continue
-            if (!hasContent(entry[ASK_CONTENT], role)) continue
+            if (!speaker(role, entry[ASK_CONTENT])) continue
             previousSpeaker = lastSpeaker
             lastSpeaker = index
             dialogue.add(entry)
@@ -45,12 +44,7 @@ internal class DoorConversationReader {
         } else {
             speaker.getValue(ASK_CONTENT)
         }
-        val notes = entries.subList(previousSpeaker + 1, entries.size).mapNotNull { entry ->
-            when (JsonScalars.str(entry, ASK_ROLE)) {
-                "system", "developer" -> entry[ASK_CONTENT]
-                else -> null
-            }
-        }
+        val notes = entries.subList(previousSpeaker + 1, entries.size).mapNotNull(::context)
         val history = buildList {
             addAll(entries.subList(0, previousSpeaker + 1))
             if (continuation) add(speaker)
@@ -58,6 +52,14 @@ internal class DoorConversationReader {
         val length = turnLength.takeIf { it > 0 } ?: dialogue.size
         return DoorConversation(dialogue, history, length, input, notes, continuation)
     }
+
+    private fun context(entry: JsonObject): JsonElement? = when (JsonScalars.str(entry, ASK_ROLE)) {
+        "system", "developer" -> entry[ASK_CONTENT]
+        else -> null
+    }
+
+    private fun speaker(role: String?, content: JsonElement?): Boolean =
+        (role == ASK_USER || role == ASK_ASSISTANT) && hasContent(content, role)
 
     private fun callback(content: JsonElement?): Boolean = (content as? JsonArray).orEmpty().any {
         val block = it as? JsonObject

@@ -5,10 +5,8 @@ package splice.dialect.responses.stream
 
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -107,9 +105,3 @@ private fun callEvents(
         ev("""{"type":"response.output_item.done","output_index":$at,"item":$item,"arguments":$whole}}"""),
     )
 }
-
-private val completed = listOf(
-    ev("""{"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":100,"output_tokens":7}}}"""),
-)
-
-private fun ev(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject

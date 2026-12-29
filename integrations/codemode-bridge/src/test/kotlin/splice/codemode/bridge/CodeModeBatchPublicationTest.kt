@@ -67,7 +67,10 @@ class CodeModeBatchPublicationTest : CodeModeResponseBatchSupport() {
     }
 
     private fun verify(rows: List<CodeModeRecordSnapshot>) {
-        rows.filter { it.id == it.nativeBatch?.ownerId }.forEach { owner ->
+        rows.mapNotNull { it.nativeBatch?.ownerId }.distinct().forEach { ownerId ->
+            val owners = rows.filter { it.id == ownerId }
+            assertEquals(listOf(ownerId), owners.map { it.nativeBatch?.ownerId }, "a member without its batch header")
+            val owner = owners.single()
             val batch = checkNotNull(owner.nativeBatch)
             val members = rows.filter { it.nativeBatch?.ownerId == owner.id }.sortedBy { it.nativeBatch?.ordinal }
             assertEquals(batch.size, members.size, "durable batch header was published before its member")

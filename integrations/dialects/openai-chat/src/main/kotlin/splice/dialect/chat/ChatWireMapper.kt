@@ -98,7 +98,7 @@ internal class ChatWireMapper(private val quirks: ChatQuirks) {
         val reasoning = quirks.replayedReasoning(role, content)
 
         if (toolUses.isNotEmpty()) {
-            appendAssistantToolCalls(sink, toolUses, texts, reasoning)
+            toolInput.appendCalls(sink, toolUses, texts, reasoning)
         }
         // A `tool` message must immediately follow the assistant message that carries its
         // tool_call_ids. Claude Code packs [tool_result, text] into one user message, so emit the
@@ -112,13 +112,6 @@ internal class ChatWireMapper(private val quirks: ChatQuirks) {
             appendUserContent(sink, role, texts, images, reasoning)
         }
     }
-
-    fun appendAssistantToolCalls(
-        sink: JsonArrayBuilder,
-        toolUses: List<ToolUseBlock>,
-        texts: String,
-        reasoning: String? = null,
-    ) = toolInput.appendCalls(sink, toolUses, texts, reasoning)
 
     fun appendUserContent(
         sink: JsonArrayBuilder,
@@ -234,8 +227,6 @@ internal class ChatWireMapper(private val quirks: ChatQuirks) {
         if (source == null || !quirks.capabilities.supportsVision) return null
         return floor.violatedMinimum(source)
     }
-
-    fun toolsArray(body: AnthropicRequest) = toolInput.definitions(body)
 
     fun imagePart(source: MediaSource?): JsonObject? {
         // Bound to a local BEFORE the branch so `isNullOrEmpty`'s contract narrows the type the

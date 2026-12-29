@@ -6,8 +6,13 @@ valid:
   - '// end_turn named in a comment is fine'
   - 'val msg = "stream ended: " + reason'
   - 'val msg = "the " + "turnaround"'
+  # morphemes that do not spell the token
+  - 'val msg = "turn" + "turn"'
+  - 'val msg = "end" + "turn"'
+  - 'val msg = "end_" + "_turn"'
 invalid:
   # a literal that is not a const declaration is the drift this wall exists for
   - 'val END_TURN = "end_turn"'
   - 'val reason = "end_turn"'
   - 'val reason = "end_" + "turn"'
+  - 'val reason = "end" + "_turn"'

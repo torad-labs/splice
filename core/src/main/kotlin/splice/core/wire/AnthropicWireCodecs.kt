@@ -2,9 +2,6 @@
 // grok/translate-request.mjs @ pre-public-port-baseline — invariants: content is string OR block
 // list; system is string OR text-block list; tool_result content is string OR block list; UNKNOWN
 // block types must decode (never throw) so new client block kinds degrade gracefully.
-// Split out of AnthropicRequest.kt (HD-25, 2026-08-18) unchanged: that file is the shape catalogue,
-// these four objects are the only declarations in it that carry algorithm. Same package, so no
-// consumer gained an import — the shapes they decode into are declared beside them.
 package splice.core.wire
 
 import kotlinx.serialization.DeserializationStrategy

@@ -59,13 +59,7 @@ class LoginExchangeDiagnosticsTest {
     @Test
     fun `token-exchange diagnostics never quote the response body`(@TempDir tmp: Path) {
         val sentinel = "tok_SENTINEL_EXCHANGE"
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/token") { ex ->
-            val bytes = """{"access_token":"$sentinel""".toByteArray()
-            ex.sendResponseHeaders(200, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
-        }
-        server.start()
+        val server = TokenServer("""{"access_token":"$sentinel""")
         val account = OAuthLoginAccount(AuthKind.ChatgptOAuth, primary = true, label = null)
         val spec = LoginSpec(
             head = "probe",
@@ -73,7 +67,7 @@ class LoginExchangeDiagnosticsTest {
             authorizeUrl = "http://127.0.0.1/unused",
             callback = LoopbackCallback(port = 0, path = "/cb", expectedState = "s"),
             exchange = TokenExchange(
-                url = "http://127.0.0.1:${server.address.port}/token",
+                url = server.url,
                 form = { code -> "code=$code" },
                 toAuthJson = { body -> AuthJsonResult.Credential(Json.parseToJsonElement(body).jsonObject) },
             ),
@@ -84,7 +78,7 @@ class LoginExchangeDiagnosticsTest {
         val ok = try {
             runBlocking { flow.exchangeAndPersist(spec, "the-code") }
         } finally {
-            server.stop(0)
+            server.close()
         }
         val printed = out.toString()
         assertFalse(ok, "a malformed 200 is a failed login")
@@ -101,26 +95,14 @@ class LoginExchangeDiagnosticsTest {
 // with a hard error, so the correct behaviour was established in-repo and two providers diverged.
 class LoginTokenlessSuccessTest {
 
-    /** A loopback token endpoint answering 200 with [body]. */
-    private fun serving(body: String): HttpServer {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/token") { ex ->
-            val bytes = body.toByteArray()
-            ex.sendResponseHeaders(200, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
-        }
-        server.start()
-        return server
-    }
-
-    /** The EXACT mapping LoginCodex and LoginGrok use — str(...) ?: "" — which is what turned a
-     *  tokenless 200 into an empty credential instead of a refusal. */
-    private fun specFor(server: HttpServer, authPath: Path) = LoginSpec(
+    /** A mapping that lets a missing token through as an empty one, as LoginCodex and LoginGrok once did. They refuse
+     *  it themselves now; the shared persistence must refuse it whatever a provider's mapping does. */
+    private fun specFor(server: TokenServer, authPath: Path) = LoginSpec(
         head = "probe",
         authorizeUrl = "http://127.0.0.1/unused",
         callback = LoopbackCallback(port = 0, path = "/cb", expectedState = "s"),
         exchange = TokenExchange(
-            url = "http://127.0.0.1:${server.address.port}/token",
+            url = server.url,
             form = { code -> "code=$code" },
             toAuthJson = { body ->
                 val token = (Json.parseToJsonElement(body).jsonObject["access_token"] as? JsonPrimitive)
@@ -131,20 +113,18 @@ class LoginTokenlessSuccessTest {
         authPath = authPath,
     )
 
-    private fun exchange(server: HttpServer, authPath: Path): Pair<Boolean, String> {
+    private fun exchange(authPath: Path): Pair<Boolean, String> {
         val out = StringBuilder()
         val flow = OAuthLoginFlow(TerminalOutput { out.appendLine(it) })
-        return try {
+        return TokenServer("{}").use { server ->
             runBlocking { flow.exchangeAndPersist(specFor(server, authPath), "the-code") } to out.toString()
-        } finally {
-            server.stop(0)
         }
     }
 
     @Test
     fun `a 200 carrying no access token is not a sign-in and writes nothing`(@TempDir tmp: Path) {
         val authPath = tmp.resolve("auth.json")
-        val (ok, printed) = exchange(serving("{}"), authPath)
+        val (ok, printed) = exchange(authPath)
 
         assertFalse(ok, "a token endpoint that issued nothing did not sign anyone in")
         assertFalse(Files.exists(authPath), "no credential file may be created: $printed")
@@ -160,7 +140,7 @@ class LoginTokenlessSuccessTest {
         val authPath = tmp.resolve("auth.json")
         Files.writeString(authPath, """{"access_token":"still-valid"}""")
 
-        val (ok, printed) = exchange(serving("{}"), authPath)
+        val (ok, printed) = exchange(authPath)
 
         assertFalse(ok, printed)
         // Refusing is not enough: replacing a WORKING credential with a worthless one would be a

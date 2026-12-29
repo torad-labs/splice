@@ -7,7 +7,8 @@
 // in tools/release's launcher harness; DaemonLaunch's redirect is pinned in AdminSupportTest. What
 // no runtime test can observe is the ORDER of two statements in Main.runDaemon — a net installed
 // one line below the parse catches nothing the parse throws, and every runtime arm stays green.
-// So this is a text law over Main.kt, comment-stripped: the install call precedes the parse call.
+// So this is a text law over Main.kt, comments and strings blanked: inside runDaemon the install call precedes the
+// parse, which runDaemon makes itself or through a function of the same file it calls (prepare).
 package splice.quality
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -16,31 +17,50 @@ import java.io.File
 
 internal object BootFailureNetFirst {
     const val MAIN_IN_APP = "splice/app/Main.kt"
-    private const val INSTALL = "Thread.setDefaultUncaughtExceptionHandler(bootFailureHandler("
+    private const val ENTRY = "runDaemon"
     private const val PARSE = "TopologyLoader.loadForBoot"
+    private val INSTALL =
+        Regex("Thread\\s*\\.\\s*setDefaultUncaughtExceptionHandler\\s*\\(\\s*bootFailureHandler\\s*\\(")
 
     fun audit(source: String?, rel: String): List<String> {
         if (source == null) return listOf("$rel: missing — the daemon entry point is the subject of this law")
-        val code = KotlinText.stripComments(source)
-        val install = code.indexOf(INSTALL)
-        val parse = code.indexOf(PARSE)
+        val scopes = KotlinScopes(source)
+        val entry = scopes.functions.firstOrNull { it.name == ENTRY }
+            ?: return listOf("$rel: no $ENTRY — the start this law orders has moved; refusing to pass vacuously")
+        val install = INSTALL.find(scopes.code, entry.body.first)?.range?.first?.takeIf { it in entry.body }
+        val parse = parseIn(scopes, entry)
         return buildList {
-            if (install < 0) {
+            if (install == null) {
                 add(
                     "$rel: no boot-failure net — a pre-logger boot throwable (broken TOML, unwritable state dir) " +
                         "leaves no trace anywhere",
                 )
             }
-            if (parse < 0) {
-                add("$rel: no $PARSE call — the parse the net exists to cover has moved; refusing to pass vacuously")
+            if (parse == null) {
+                add(
+                    "$rel: $ENTRY reaches no $PARSE call — the parse the net exists to cover has moved; refusing to " +
+                        "pass vacuously",
+                )
             }
-            if (install >= 0 && parse in 0 until install) {
+            if (parse != null && parse < (install ?: 0)) {
                 add(
                     "$rel: the boot-failure net is installed AFTER the topology parse — exactly the throw it " +
                         "exists to catch happens before it",
                 )
             }
         }
+    }
+
+    /** Where [function] first parses the topology: its own call, or its call of a function in this file that does. */
+    private fun parseIn(scopes: KotlinScopes, function: KotlinScopes.Header, seen: Set<String> = emptySet()): Int? {
+        val visited = seen + function.name
+        val body = scopes.text(function.body)
+        val direct = body.indexOf(PARSE).takeIf { it >= 0 }
+        val through = scopes.functions.filter { it.name !in visited }.mapNotNull { called ->
+            val call = Regex("(?<![\\w.])${Regex.escape(called.name)}\\s*\\(").find(body)
+            call?.range?.first?.takeIf { parseIn(scopes, called, visited) != null }
+        }
+        return (through + listOfNotNull(direct)).minOrNull()?.plus(function.body.first)
     }
 }
 
@@ -58,15 +78,25 @@ class BootFailureNetFirstLawTest {
 
     @Test
     fun `the law reports wrong order, absence, and a net that survives only as a comment`() {
-        assertEquals(emptyList<String>(), audit(INSTALL_LINE + PARSE_LINE))
+        val prepare = "fun prepare() {\n$PARSE_LINE}\n"
+        val decoy = "fun unused() {\n$INSTALL_LINE}\n"
         mapOf(
-            PARSE_LINE + INSTALL_LINE to 1,
-            PARSE_LINE to 1,
-            INSTALL_LINE to 1,
-            "// $INSTALL_LINE$PARSE_LINE" to 1,
+            runDaemon(INSTALL_LINE + PARSE_LINE) to 0,
+            runDaemon(INSTALL_LINE + "val start = prepare()\n") + prepare to 0,
+            runDaemon(PARSE_LINE + INSTALL_LINE) to 1,
+            runDaemon("val start = prepare()\n" + INSTALL_LINE) + prepare to 1,
+            runDaemon(PARSE_LINE) to 1,
+            runDaemon(INSTALL_LINE) to 1,
+            runDaemon("// $INSTALL_LINE$PARSE_LINE") to 1,
+            // An install in a function the start never enters orders nothing.
+            decoy + runDaemon(PARSE_LINE + INSTALL_LINE) to 1,
+            decoy + runDaemon(PARSE_LINE) to 1,
+            INSTALL_LINE + PARSE_LINE to 1,
         ).forEach { (source, count) -> assertEquals(count, audit(source).size, source) }
         assertEquals(1, audit(null).size)
     }
+
+    private fun runDaemon(body: String): String = "internal suspend fun runDaemon() {\n$body}\n"
 
     private fun audit(source: String?) = BootFailureNetFirst.audit(source, "app/src/main/kotlin/splice/app/Main.kt")
 

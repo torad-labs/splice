@@ -178,6 +178,8 @@ class UpstreamPoolTest {
         assertFalse(pool.reserve("next", 1))
         pool.unreserve("refused-at-its-head")
         assertTrue(pool.reserve("next", 1), "the turn that never leased still held its place")
+        assertTrue(pool.reserve("uncapped", 0), "a cap of 0 takes any number, whatever is already held")
+        assertEquals(listOf("a", "a"), List(2) { pool.taken().name })
     }
 
     @Test
@@ -216,10 +218,13 @@ class UpstreamPoolTest {
         // Unchanged gpu-2 kept its exact member (inflight = 1); new gpu-1 starts at inflight = 0.
         assertEquals(mapOf("gpu-1" to 0, "gpu-2" to 1), inflight(pool))
 
-        // Session s1 follows the server name "gpu-1" to its NEW address!
+        // Session s1 follows the server name "gpu-1" to its NEW address, though gpu-2 is the less busy one now.
+        val busy = List(2) { pool.taken("gpu-1") }
         val nextS1 = pool.taken(session = "s1")
         assertEquals("gpu-1", nextS1.name)
         assertEquals("http://10.0.0.99:8080/v1", nextS1.url)
+        assertEquals("gpu-2", pool.taken().also(UpstreamLease::release).name, "a turn of no session leaves gpu-1 alone")
+        busy.forEach(UpstreamLease::release)
         assertEquals(mapOf("gpu-1" to 1, "gpu-2" to 1), inflight(pool))
 
         // Releasing the old in-flight lease does not decrement the new gpu-1 member's inflight count.
@@ -267,7 +272,6 @@ class UpstreamPoolTest {
         assertNull(pool.lease())
         assertEquals(emptyList<UpstreamReading>(), pool.readings())
 
-        // No-op update reports changed = false.
         assertFalse(pool.updateServers(emptyList()).changed)
 
         held.release()

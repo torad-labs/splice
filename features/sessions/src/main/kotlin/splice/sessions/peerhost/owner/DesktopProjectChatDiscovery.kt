@@ -66,11 +66,14 @@ public class DesktopProjectChatDiscovery(
             label = PeerLabel(displayName = match.label),
         )
         val outcome = store.register(request, emptySet())
-        val name = LogSafe.str(match.name)
         when (outcome) {
-            is PeerRegistration.Registered -> log("[peers] registered Desktop project chat $name on demand\n")
+            is PeerRegistration.Registered ->
+                log("[peers] registered Desktop project chat ${LogSafe.str(match.name)} on demand\n")
             is PeerRegistration.Refused ->
-                log("[peers] Desktop project chat $name not registered (${LogSafe.str(outcome.reason)})\n")
+                log(
+                    "[peers] Desktop project chat ${LogSafe.str(match.name)} not registered " +
+                        "(${LogSafe.str(outcome.reason)})\n",
+                )
         }
         return outcome
     }

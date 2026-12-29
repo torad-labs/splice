@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import ts from "typescript";
 import { childrenOf, declarationModifiers, declarationName, directChild, functionName, namedOf, propertyName } from "./kotlin-source/ast.ts";
-import { kotlinParser, TEST_ANNOTATIONS, type TsNode } from "./kotlin-source/core.ts";
+import { parseKotlin, TEST_ANNOTATIONS, type TsNode } from "./kotlin-source/core.ts";
 import { extractStringLiteral } from "./kotlin-source/strings.ts";
 import { workingTreeFiles } from "./sources.ts";
 
@@ -141,8 +141,10 @@ function readKotlin(node: TsNode, unit: Unit, values: Set<string>): void {
   for (const child of childrenOf(node)) if (!child.type.endsWith("comment")) readKotlin(child, unit, values);
 }
 
+const packageOf = (text: string): string => /^package ([\w.]+)/m.exec(text)?.[1] ?? "";
+
 function kotlinSource(file: string, text: string): Source {
-  const tree = kotlinParser.parse(text);
+  const tree = parseKotlin(text);
   if (!tree) throw new Error(`test-worth: ${file} could not be parsed`);
   const units: Unit[] = [];
   const add = (node: TsNode, name: string | undefined, isTest: boolean): void => {
@@ -175,7 +177,7 @@ function kotlinSource(file: string, text: string): Source {
   for (const [, path = "", alias] of text.matchAll(/^import ([\w.`]+)(?: as (\w+))?/gm)) {
     imports.set(alias ?? path.split(".").at(-1) ?? "", path);
   }
-  return { file, units, home: /^package ([\w.]+)/m.exec(text)?.[1] ?? "", imports };
+  return { file, units, home: packageOf(text), imports };
 }
 
 // ─── TypeScript ───────────────────────────────────────────────────────────────────────────────────
@@ -295,31 +297,46 @@ function namesOf(name: ts.BindingName): string[] {
 
 // ─── The judgement ────────────────────────────────────────────────────────────────────────────────
 
-/** Finds what a name in a test source stands for: its own file's, then what it imports, then its own package's. */
+/** Finds what a name in a test source stands for: its own file's, then what it imports, then its own package's. Parsing is what
+ *  takes the time, so a file is parsed when a test in it is judged or a name one reaches may be declared in it. */
 class Declarations {
-  readonly sources = new Map<string, Source>();
-  /** Kotlin declarations by package and name, TypeScript's by file and name. */
-  readonly shared = new Map<string, Unit[]>();
+  private readonly parsed = new Map<string, Source>();
+  private readonly shared = new Map<string, readonly Unit[]>();
+  /** The Kotlin files of each package, with their texts, and each TypeScript file under its path without the extension. */
+  private readonly homes: ReadonlyMap<string, readonly { file: string; text: string }[]>;
 
-  constructor(sources: readonly Source[]) {
-    for (const source of sources) {
-      this.sources.set(source.file, source);
-      for (const unit of source.units) {
-        if (unit.isTest) continue;
-        const key = source.home === undefined ? `${source.file.replace(/\.tsx?$/, "")}#${unit.name}` : `${source.home}.${unit.name}`;
-        this.shared.set(key, [...(this.shared.get(key) ?? []), unit]);
-      }
-    }
+  constructor(files: readonly string[], private readonly read: (file: string) => string) {
+    this.homes = Map.groupBy(files.map((file) => ({ file, text: read(file) })), ({ file, text }) =>
+      file.endsWith(".kt") ? packageOf(text) : file.replace(/\.tsx?$/, ""));
+  }
+
+  source(file: string): Source {
+    const known = this.parsed.get(file);
+    if (known) return known;
+    const source = (file.endsWith(".kt") ? kotlinSource : tsSource)(file, this.read(file));
+    this.parsed.set(file, source);
+    return source;
+  }
+
+  /** The top-level declarations of [key]: a package and a name in Kotlin, a file and a name in TypeScript. */
+  private named(key: string): readonly Unit[] {
+    const known = this.shared.get(key);
+    if (known) return known;
+    const [, home = "", name = ""] = /^(.*?)[#.]?([^#.]*)$/.exec(key) ?? [];
+    const units = (this.homes.get(home) ?? []).filter(({ text }) => text.includes(name))
+      .flatMap(({ file }) => this.source(file).units)
+      .filter((unit) => unit.name === name && !unit.isTest && unit.isTopLevel);
+    this.shared.set(key, units);
+    return units;
   }
 
   of(unit: Unit, name: string): readonly Unit[] {
-    const source = this.sources.get(unit.file);
-    if (!source) return [];
+    const source = this.source(unit.file);
     const own = source.units.filter((one) => one.name === name && !one.isTest);
     if (own.length > 0) return own;
     const from = source.imports.get(name);
     if (from === undefined && source.home === undefined) return [];
-    return this.shared.get(from ?? `${source.home}.${name}`)?.filter((one) => one.isTopLevel) ?? [];
+    return this.named(from ?? `${source.home}.${name}`);
   }
 }
 
@@ -357,11 +374,12 @@ export function isTestSource(file: string): boolean {
   return KOTLIN_TEST_SOURCE.test(file) || TS_TEST.test(file) || TS_HELPER.test(file);
 }
 
-/** Judges every test in [files], the repo-relative test sources, whose texts [read] gives. */
-export function worthlessTests(files: readonly string[], read: (file: string) => string): { findings: TestFinding[]; tests: number } {
-  const sources = files.filter(isTestSource).map((file) => (file.endsWith(".kt") ? kotlinSource : tsSource)(file, read(file)));
-  const declared = new Declarations(sources);
-  const tests = sources.flatMap((source) => source.units).filter((unit) => unit.isTest);
+/** Judges every test in [files], the repo-relative test sources, whose texts [read] gives, or only those in files of [changed]. */
+export function worthlessTests(files: readonly string[], read: (file: string) => string, changed?: ReadonlySet<string>): { findings: TestFinding[]; tests: number } {
+  const sources = files.filter(isTestSource);
+  const declared = new Declarations(sources, read);
+  const judged = changed === undefined ? sources : sources.filter((file) => changed.has(file));
+  const tests = judged.flatMap((file) => declared.source(file).units).filter((unit) => unit.isTest);
   const findings = tests.flatMap((test) => {
     const verdict = judge(test, reach(test, declared));
     return verdict ? [{ file: test.file, line: test.line, name: test.name, ...verdict }] : [];
@@ -392,8 +410,8 @@ const INSTEAD: Readonly<Record<Fault, string>> = {
   "no-entrance": "Start the product as its user does and drive it from outside; testApplication, a real socket and the packaged launcher all count.",
 };
 
-/** What the baseline does not cover: a new test with a fault, or a file that has fewer than it says. */
-export function testWorthProblems(findings: readonly TestFinding[], baseline: string): string[] {
+/** What the baseline does not cover: a new test with a fault, or a file (of [changed], when given) that has fewer than it says. */
+export function testWorthProblems(findings: readonly TestFinding[], baseline: string, changed?: ReadonlySet<string>): string[] {
   const allowed = new Map(
     baseline.split("\n").filter((row) => row !== "" && !row.startsWith("#")).map((row): [string, number] => {
       const [fault, file, count] = row.split("\t");
@@ -411,6 +429,7 @@ export function testWorthProblems(findings: readonly TestFinding[], baseline: st
     problems.push(`${first.fault}: ${first.file} has ${count}, and ${most} allowed: ${first.why}. ${INSTEAD[first.fault]}${named}`);
   }
   for (const [key, most] of allowed) {
+    if (changed?.has(key.split("\t")[1]!) === false) continue;
     const count = counts.get(key) ?? 0;
     if (count < most) problems.push(`${key.replaceAll("\t", ": ")} is down from ${most} to ${count}: run \`bun tools/gate tests --shrink\` to keep it there`);
   }

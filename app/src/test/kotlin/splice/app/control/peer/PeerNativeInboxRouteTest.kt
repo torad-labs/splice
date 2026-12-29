@@ -53,6 +53,7 @@ import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.helper.PeerHelperFixture
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.helper.SocketBind
+import splice.sessions.peer.helper.StartedPeerHelper
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.store.DeliveryStatus
@@ -83,7 +84,6 @@ import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
-import splice.sessions.peer.helper.RunningHelper as BoundHelper
 
 private const val RECEIPT_POLL_MS = 10L
 
@@ -251,12 +251,12 @@ class PeerNativeInboxRouteTest {
             val key = fixture.register(client, "caller-peer", "claude-code")
             val registryDir = dir.resolve("registry")
             val helper = startReturnHelper(dir, registryDir, sockets)
-            val journal = PeerJournal(helper.files.dir, log)
+            val journal = PeerJournal(helper.dir, log)
             val wire = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(registryDir))
             val inbox = PeerInbox(journal, wire, PeerSender(receiptSocket.toString(), "caller-peer"), log)
             try {
                 coroutineScope {
-                    val server = launch { helper.server(inbox, emptyTargets(), Dispatchers.IO, user).serve() }
+                    val server = launch { helper.serve(inbox, emptyTargets(), Dispatchers.IO, user) }
                     try {
                         val args = """{"to":"${fixture.codexName}","text":"hello","id":"receipt-id"}"""
                         val sent = tool(client, key, "send_peer_message", args)
@@ -296,10 +296,10 @@ class PeerNativeInboxRouteTest {
         try {
             bound(paths.sockets, paths.session).use { session ->
                 bound(paths.sockets, paths.recipient).use { recipient ->
-                    val journal = PeerJournal(helper.files.dir, log)
+                    val journal = PeerJournal(helper.dir, log)
                     val inbox = PeerInbox(journal, wire, PeerSender(paths.receipt.toString(), "caller-peer"), log)
                     coroutineScope {
-                        val server = launch { helper.server(inbox, emptyTargets(), Dispatchers.IO, paths.user).serve() }
+                        val server = launch { helper.serve(inbox, emptyTargets(), Dispatchers.IO, paths.user) }
                         try {
                             val read = async { oneFrame(recipient) }
                             val args = """{"to":"${fixture.codexName}","text":"hello","id":"reply-id"}"""
@@ -361,7 +361,7 @@ class PeerNativeInboxRouteTest {
         override fun list(): SessionListing = SessionListing(read())
     })
 
-    private fun startReturnHelper(dir: Path, registryDir: Path, sockets: PeerSockets): BoundHelper =
+    private fun startReturnHelper(dir: Path, registryDir: Path, sockets: PeerSockets): StartedPeerHelper =
         PeerHelperFixture.start("caller-peer", dir, registryDir, sockets)
 
     private suspend fun assertCliReceipt(client: HttpClient, key: String) {

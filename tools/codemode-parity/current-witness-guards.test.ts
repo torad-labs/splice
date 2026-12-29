@@ -47,12 +47,16 @@ test("generated protobuf resolution requires exact include/build/schema paths an
  const files=[
   {path:"codex-rs/protocol/src/grpc/mod.rs",source:'tonic::include_proto!("fixture.v1");'},
   {path:"codex-rs/protocol/build.rs",source:'glob::glob("src/grpc/*.proto"); tonic_prost_build::configure().compile_with_config();'},
-  {path:"codex-rs/protocol/src/grpc/wire.proto",source:"syntax=\"proto3\";package fixture.v1;message Request { string id=1; } enum ToolKind { TOOL_KIND_UNSPECIFIED=0; TOOL_KIND_FUNCTION=1; }"},
+  {path:"codex-rs/protocol/src/grpc/wire.proto",source:"// é\nsyntax=\"proto3\";package fixture.v1;message Request { string id=1; } enum ToolKind { TOOL_KIND_UNSPECIFIED=0; TOOL_KIND_FUNCTION=1; } service Echo { rpc Ping (Request) returns (Request); }"},
  ];
  const names=generatedProtoSymbols(files,()=> "fixture::grpc");
  expect(names.has("fixture::grpc::Request")).toBe(true);
  expect(names.has("fixture::grpc::ToolKind::Function")).toBe(true);
  expect(names.has("fixture::grpc::Request::invented_helper")).toBe(false);
+ const wire=files[2]!;
+ expect(names.get("fixture::grpc::Request")!.schema).toEqual([`${wire.path}#proto-message@${Buffer.from(wire.source).indexOf("message Request")}`]);
+ for(const member of ["new","with_origin","ping"])expect(names.has("fixture::grpc::echo_client::EchoClient::"+member)).toBe(true);
+ expect(["new","with_origin","ping"].filter(member=>names.has("fixture::grpc::echo_server::EchoServer::"+member))).toEqual(["new"]);
  expect(generatedProtoSymbols(files.filter(file=>!file.path.endsWith("build.rs")),()=> "fixture::grpc").size).toBe(0);
 });
 test("a second build system's import names the same generated messages only as the exact other half of the include",()=>{

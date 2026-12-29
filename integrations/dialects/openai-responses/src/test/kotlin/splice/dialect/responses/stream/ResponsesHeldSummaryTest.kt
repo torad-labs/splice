@@ -1,11 +1,8 @@
 package splice.dialect.responses.stream
 
-import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -18,21 +15,18 @@ import splice.upstream.transport.BufferCapacity
 
 class ResponsesHeldSummaryTest {
     private val answer = delta("output", 2, "answer")
-    private val completed = event(
-        """{"type":"response.completed","response":{"status":"completed","output":[]}}""",
-    )
 
     @Test
     fun `one ambiguous summary cannot accumulate beyond the shared character budget`() = runTest {
         val sink = RecordingSink()
         val spaces = "\u2003".repeat(BufferCapacity.MAX_BUFFERED_CHARS / 2)
-        val outcome = drive(
+        val outcome = driveHeldText(
             listOf(
                 delta("reasoning_summary", 0, "<"),
                 delta("reasoning_summary", 0, spaces),
                 delta("reasoning_summary", 0, spaces),
                 answer,
-                completed,
+                sparseCompleted,
             ),
             sink,
         )
@@ -56,8 +50,8 @@ class ResponsesHeldSummaryTest {
             else -> error("unknown buffer fixture")
         }
         val sink = RecordingSink()
-        val outcome = drive(
-            listOf(other, delta("reasoning_summary", 1, "<" + "\u2003".repeat(half - 1)), answer, completed),
+        val outcome = driveHeldText(
+            listOf(other, delta("reasoning_summary", 1, "<" + "\u2003".repeat(half - 1)), answer, sparseCompleted),
             sink,
         )
 
@@ -79,7 +73,7 @@ class ResponsesHeldSummaryTest {
             put("output_index", 0)
             put("text", text)
         }
-        val outcome = drive(listOf(delta("reasoning_summary", 0, text), done, answer, completed), sink)
+        val outcome = driveHeldText(listOf(delta("reasoning_summary", 0, text), done, answer, sparseCompleted), sink)
 
         assertTrue(outcome is TurnOutcome.Success, "capacity is measured in chars, not encoded UTF-8 bytes")
         assertEquals(listOf(text, "answer"), visible(sink))
@@ -91,7 +85,7 @@ class ResponsesHeldSummaryTest {
     @ValueSource(strings = ["completed", "failed", "eof"])
     fun `literal summary prefix precedes later prose without summary or item completion`(ending: String) = runTest {
         val sink = RecordingSink()
-        val outcome = drive(listOf(delta("reasoning_summary", 0, "<"), answer) + terminalEvents(ending), sink)
+        val outcome = driveHeldText(listOf(delta("reasoning_summary", 0, "<"), answer) + terminalEvents(ending), sink)
 
         assertEquals(listOf("<", "answer"), visible(sink), "summary settlement cannot invert the visible boundary")
         assertEquals(1, sink.calls.count { it.startsWith("openThinking#") }, "exactly one nonempty reasoning row")
@@ -103,7 +97,7 @@ class ResponsesHeldSummaryTest {
     @ValueSource(strings = ["completed", "failed", "eof"])
     fun `literal summary prefix survives an ending with no subsequent visible phase`(ending: String) = runTest {
         val sink = RecordingSink()
-        val outcome = drive(listOf(delta("reasoning_summary", 0, "<")) + terminalEvents(ending), sink)
+        val outcome = driveHeldText(listOf(delta("reasoning_summary", 0, "<")) + terminalEvents(ending), sink)
 
         assertEquals(listOf("<"), visible(sink), "terminal and EOF fallback must settle an unfinished summary")
         assertEquals(1, sink.calls.count { it.startsWith("openThinking#") })
@@ -118,7 +112,7 @@ class ResponsesHeldSummaryTest {
             val sink = RecordingSink()
             val chunks = listOf(text.substring(0, split), text.substring(split))
                 .map { delta("reasoning_summary", 0, it) }
-            val outcome = drive(chunks + answer + completed, sink)
+            val outcome = driveHeldText(chunks + answer + sparseCompleted, sink)
 
             assertTrue(outcome is TurnOutcome.Success)
             assertEquals(listOf("answer"), visible(sink), "empty summary changed at split $split")
@@ -130,13 +124,13 @@ class ResponsesHeldSummaryTest {
     @ParameterizedTest
     @ValueSource(strings = [" \u2003<", " \u2003literal 😀 e\u0301", "<!-- real body -->"])
     fun `raw prefix classification preserves every char across generated chunk splits`(text: String) = runTest {
-        val itemDone = event(
+        val itemDone = ev(
             """{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"raw"}}""",
         )
         for (split in 0..text.length) {
             val sink = RecordingSink()
             val chunks = listOf(text.substring(0, split), text.substring(split)).map { delta("reasoning", 0, it) }
-            val outcome = drive(chunks + itemDone + answer + completed, sink)
+            val outcome = driveHeldText(chunks + itemDone + answer + sparseCompleted, sink)
             val reasoning = sink.calls.filter { it.startsWith("think#") }.joinToString("") { it.substringAfter(':') }
 
             assertTrue(outcome is TurnOutcome.Success)
@@ -158,12 +152,12 @@ class ResponsesHeldSummaryTest {
                 put("text", text)
             }
         } else {
-            event(
+            ev(
                 """{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"raw"}}""",
             )
         }
         val sink = RecordingSink()
-        val outcome = drive(chunks.map { delta(channel, 0, it) } + done + answer + completed, sink)
+        val outcome = driveHeldText(chunks.map { delta(channel, 0, it) } + done + answer + sparseCompleted, sink)
         val reasoning = sink.calls.filter { it.startsWith("think#") }.joinToString("") { it.substringAfter(':') }
 
         assertTrue(outcome is TurnOutcome.Success)
@@ -186,16 +180,13 @@ class ResponsesHeldSummaryTest {
                 },
             )
         }
-        val outcome = drive(events + answer + completed, sink)
+        val outcome = driveHeldText(events + answer + sparseCompleted, sink)
 
         assertTrue(outcome is TurnOutcome.Success)
         assertEquals(listOf(header, "answer"), visible(sink))
         assertEquals(1, sink.calls.count { it.startsWith("openThinking#") })
         assertFalse(sink.calls.any { it.startsWith("redacted:") })
     }
-
-    private suspend fun drive(events: List<JsonObject>, sink: RecordingSink): TurnOutcome =
-        ResponsesStreamTranslator(ctx(emit = true)).driveTurn(events.asFlow(), sink)
 
     private fun delta(channel: String, index: Int, text: String): JsonObject = buildJsonObject {
         put("type", "response.${channel}_text.delta")
@@ -205,18 +196,4 @@ class ResponsesHeldSummaryTest {
 
     private fun visible(sink: RecordingSink): List<String> = sink.calls
         .filter { it.startsWith("think#") || it.startsWith("text#") }.map { it.substringAfter(':') }
-
-    private fun terminalEvents(kind: String): List<JsonObject> = when (kind) {
-        "completed" -> listOf(completed)
-        "failed" -> listOf(
-            event(
-                """{"type":"response.failed","response":{"error":{"code":"server_error",""" +
-                    """"message":"fixture failure"}}}""",
-            ),
-        )
-        "eof" -> emptyList()
-        else -> error("unknown fixture ending")
-    }
-
-    private fun event(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 }

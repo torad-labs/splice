@@ -47,12 +47,12 @@
 // cosmetic: measured on this tree a textual comparison mis-classed BOLD/RED/GREEN/DIM/CYAN/RESET
 // (a raw ESC byte in one file, `\u001B` in the other — the SAME string), MILLIS_PER_SECOND
 // (1000L vs 1_000L), MS_PER_S, BYTE_MASK (0xFF vs 0xff) and TTL_MS as COLLISIONs. Normalisation
-// decodes \uXXXX escapes, drops digit separators and numeric type suffixes, lowercases hex digits
-// and collapses whitespace, so two spellings of one value are one value. A hex literal is normalised
-// as ONE token, because its F and D are digits: the decimal suffix strip once read 0x1F and 0x1D as
-// the same `0x1`, which made two values under one name a COPY. A declaration's value may
-// continue onto the NEXT line and is read from there; an expression spanning three or more lines is
-// normalised as its first two.
+// decodes \uXXXX escapes, and outside string literals drops digit separators and numeric type suffixes,
+// lowercases hex digits and collapses whitespace, so two spellings of one value are one value. A hex
+// literal is normalised as ONE token, because its F and D are digits: the decimal suffix strip once
+// read 0x1F and 0x1D as the same `0x1`, which made two values under one name a COPY. A declaration's
+// value may continue onto the NEXT line and is read from there; an expression spanning three or more
+// lines is normalised as its first two.
 //
 // VIOLATIONS. STRICT findings always. GROWTH — a COPY/COLLISION group not in the baseline, or a
 // baselined group that has SPREAD to a new file. A group that shrank or vanished passes. A name
@@ -84,12 +84,9 @@ internal object ConstSingleSource {
     const val BASELINE_PATH = "quality/architecture/src/test/resources/$BASELINE_RESOURCE"
 
     /** THE NAMED SCARS — duplicated names the audit identified as ONE meaning, each with the reason
-     *  it is one. Red regardless of the ratchet baseline; this list IS the fix row's checklist. It
-     *  is the only hand-authored list here, so it is cross-checked: an entry that no longer names a
-     *  real COPY/COLLISION fails as STALE, and a blank reason fails by name. V4-122 EMPTIED it, and
-     *  that is the goal rather than an omission — every name it held had its duplication RESOLVED
-     *  rather than baselined, so each entry became STALE by this law's own rule. An empty list is a
-     *  valid state: the strict plane's teeth are the SOURCE-derived classes, which fire either way. */
+     *  it is one. Red regardless of the ratchet baseline while the duplicate is in the tree, and red
+     *  by name when the reason is blank; an entry whose duplicate is gone passes. Empty is a valid
+     *  state: the strict plane's teeth are the SOURCE-derived classes, which fire either way. */
     val NAMED_SCARS: Map<String, String> = emptyMap()
 
     private val DECL = Regex(
@@ -223,13 +220,32 @@ internal object ConstSingleSource {
 
         /** One value, one spelling. See the header's VALUES ARE COMPARED NORMALISED. */
         fun normalise(raw: String): String {
-            var text = stripLineComment(raw).trim().trimEnd(',')
-            text = UNICODE_ESCAPE.replace(text) { it.groupValues[1].toInt(16).toChar().toString() }
-            text = DIGIT_SEPARATOR.replace(text, "")
-            text = NUMBER.replace(text) { match ->
+            val text = stripLineComment(raw).trim().trimEnd(',')
+            val out = StringBuilder()
+            var from = 0
+            var i = 0
+            while (i < text.length) {
+                val quoted = text[i] == '"' || text[i] == '\''
+                val end = if (quoted) skipString(text, i) else i + 1
+                if (quoted) {
+                    out.append(normaliseCode(text.substring(from, i)))
+                    // A literal's digits and spaces are its value; only its escapes have two spellings.
+                    out.append(unescaped(text.substring(i, end)))
+                    from = end
+                }
+                i = end
+            }
+            return out.append(normaliseCode(text.substring(from))).toString().trim()
+        }
+
+        private fun unescaped(literal: String): String =
+            UNICODE_ESCAPE.replace(literal) { it.groupValues[1].toInt(16).toChar().toString() }
+
+        private fun normaliseCode(code: String): String {
+            val digits = NUMBER.replace(DIGIT_SEPARATOR.replace(code, "")) { match ->
                 match.groups[1]?.let { "0x" + it.value.replace("_", "").lowercase() }.orEmpty()
             }
-            return WHITESPACE.replace(text, " ").trim()
+            return WHITESPACE.replace(digits, " ")
         }
 
         /** The contiguous comment block immediately above [index], plus that line's own trailing
@@ -357,18 +373,18 @@ internal object ConstSingleSource {
         }
     }
 
-    /** One file's declarations, and the raw `const val` line count the parser is graded against. */
+    /** One file's declarations, and the raw `const val` line count the parser is graded against. A `const val` in a
+     *  comment or a string is neither: which lines declare one is read with both blanked, and what they declare is read
+     *  as written. */
     fun parseFile(rel: String, text: String): Parsed {
-        val lines = KotlinText.splitLines(text)
+        val lines = text.split('\n')
+        val code = KotlinText.blankCommentsAndStrings(text).split('\n')
         val found = mutableListOf<Konst>()
         var rawCount = 0
         for (i in lines.indices) {
-            val line = lines[i]
-            val stripped = line.trim()
-            val commented = stripped.startsWith("//") || stripped.startsWith("*")
-            if (commented) continue
-            if (CONST_VAL_LINE.containsMatchIn(line)) rawCount += 1
-            val match = DECL.find(line)
+            if (!CONST_VAL_LINE.containsMatchIn(code[i])) continue
+            rawCount += 1
+            val match = DECL.find(lines[i])
             if (match != null) {
                 val inline = match.groupValues[2].trim()
                 // continuation form: `const val X =` with the value on the next line
@@ -578,16 +594,10 @@ internal object ConstSingleSource {
             return "GROWTH (${group.kind}): ${group.describe()} — not in the baseline. Give it one declaration " +
                 "and an import, or record it in $BASELINE_PATH with the reason it is two independent values"
         }
-        val now = group.files
-        val spread = now.filterNot { it in was }
-        return when {
-            now == was -> null
-            spread.isNotEmpty() ->
-                "GROWTH (${group.kind}): ${group.name} has SPREAD to " +
-                    "${spread.joinToString(", ")} — the baseline records ${was.size} file(s), the tree now has " +
-                    "${now.size} (${group.sites})"
-            else -> null
-        }
+        val spread = group.files.filterNot { it in was }
+        if (spread.isEmpty()) return null
+        return "GROWTH (${group.kind}): ${group.name} has SPREAD to ${spread.joinToString(", ")} — the baseline " +
+            "records ${was.size} file(s), the tree now has ${group.files.size} (${group.sites})"
     }
 
     /** A recorded key the strict plane already owns: a name cannot be both baselined and strict. */
@@ -800,6 +810,14 @@ class ConstSingleSourceLawTest {
                 write(A_KT to dup("SEAM_MASK", spelling.first), B_KT to dup("SEAM_MASK", spelling.second))
                 assertHit(audit(baseline()), "GROWTH (COPY)", "SEAM_MASK") { "$spelling are one value" }
             }
+
+            // A string's digits and spaces are its value, not a spelling of it; its escapes are spellings.
+            for (values in listOf("\"1_000\"" to "\"1000\"", "\"10L\"" to "\"10\"", "\"a  b\"" to "\"a b\"")) {
+                write(A_KT to dup("SEAM_LABEL", values.first), B_KT to dup("SEAM_LABEL", values.second))
+                assertHit(audit(baseline()), "GROWTH (COLLISION)", "SEAM_LABEL") { "$values are two values" }
+            }
+            write(A_KT to dup("SEAM_LABEL", "\"\\u0041\""), B_KT to dup("SEAM_LABEL", "\"A\""))
+            assertHit(audit(baseline()), "GROWTH (COPY)", "SEAM_LABEL") { "an escape and its character are one value" }
         }
     }
 
@@ -894,6 +912,10 @@ class ConstSingleSourceLawTest {
             write(A_KT to DRIFT)
             assertHit(audit(baseline()), "the parser and the source disagree") { "a parser/source drift must REFUSE" }
 
+            // Words are no declaration: neither a hint in a string nor code commented out by a block comment.
+            write(A_KT to dup("SEAM_WIDTH", "8") + QUOTED_AND_COMMENTED, B_KT to dup("SEAM_HEIGHT", "8"))
+            assertEquals(emptyList<String>(), audit(baseline()), "a quoted or commented const val declares nothing")
+
             write(A_KT to dup("SEAM_WIDTH", "8"), B_KT to dup("SEAM_WIDTH", "8"))
             assertHit(audit(null), "has no recorded census") { "a missing baseline cannot gate" }
             assertHit(audit("{"), "unreadable") { "an unparsable baseline cannot gate" }
@@ -948,6 +970,14 @@ internal fun hold(): Long = SHARED_CEILING_MS
 private const val OK = 1
 
 @Suppress("UNCHECKED_CAST") private const val ANNOTATED = 3
+"""
+
+        const val QUOTED_AND_COMMENTED = """
+internal val hint = "const val X"
+
+/*
+const val SEAM_HEIGHT = 9
+*/
 """
 
         const val EQUAL_COMMENT = """package splice.a

@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Test
 import splice.core.perf.OutcomeTag
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class PerfToolBehaviorTest {
     @Test
@@ -23,6 +26,16 @@ class PerfToolBehaviorTest {
                 WallClock { 0 },
             )
         val request = recorder.request(PerfScope(), 0, 0)
+        val unobserved = PerfRecorder(
+            PerfIdentity("boot", "build", "version", "revision"),
+            PerfObserver { true },
+            ElapsedClock { 0 },
+            WallClock { 0 },
+        )
+        assertTrue(
+            keepsLinksWhileRefined(unobserved.request(PerfScope(), 0, 0)),
+            "refining the scope put back the links it had read before new ones were given",
+        )
         val native =
             PerfLinks(
                 requestId = "untrusted",
@@ -36,6 +49,26 @@ class PerfToolBehaviorTest {
         assertEquals(native.parentSpanId, tool.links.parentSpanId)
         assertEquals(1.0, events.last().values["tool_native_span"])
         assertFalse(tool.observe(PerfEventKind.TOOL_PHASE, mapOf("tool_occupied_cells" to 0.5)))
+    }
+
+    /** Refines [request]'s scope from another thread while links are given here; true when every one given stood. */
+    private fun keepsLinksWhileRefined(request: PerfRequestRecorder): Boolean {
+        val refining = AtomicBoolean(true)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val refine = Runnable { while (refining.get()) request.update(PerfScope(transport = "http")) }
+            val refined = executor.submit(refine)
+            val kept = (1..100_000).all { turn ->
+                request.update(PerfScope(transport = "ws"), PerfLinks(turnId = "turn-$turn"))
+                request.links.turnId == "turn-$turn"
+            }
+            refining.set(false)
+            refined.get(10, TimeUnit.SECONDS)
+            return kept
+        } finally {
+            refining.set(false)
+            executor.shutdownNow()
+        }
     }
 
     @Test

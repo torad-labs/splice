@@ -172,8 +172,8 @@ public class SseReader(
         return true
     }
 
-    private fun isAsciiWs(c: Char): Boolean =
-        c == ' ' || c == '\t' || c == '\r' || c == '\n'
+    /** The whitespace a line can hold: a CR or LF ends it. */
+    private fun isAsciiWs(c: Char): Boolean = c == ' ' || c == '\t'
 }
 
 private const val MAX_SSE_LINE_CHARS = 1024 * 1024

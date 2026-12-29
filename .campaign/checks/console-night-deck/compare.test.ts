@@ -24,8 +24,8 @@ test("Compare models sends one prompt to the model picked, through splice", asyn
     const prompt = l.locator('[data-item="prompt"] textarea');
     await prompt.fill("Name three tide tables.");
     await prompt.press("Enter");
-    await expect.poll(() => d.seen.filter((s) => s.method === "POST" && s.path === "/api/playground").map((s) => JSON.stringify(s.body)).join(" "),
-      { timeout: 10_000 }).toMatch(/"head":"acme".*"prompt":"Name three tide tables\."|"prompt":"Name three tide tables\.".*"head":"acme"/);
+    await expect.poll(() => d.seen.filter((s) => s.method === "POST" && s.path === "/api/playground").map((s) => s.body),
+      { timeout: 10_000 }).toContainEqual({ head: "acme", model: "acme-large-2", prompt: "Name three tide tables." });
     expect(o.errors).toEqual([]);
   } finally {
     await o.close();

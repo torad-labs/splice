@@ -7,8 +7,10 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.io.TempDir
 import splice.core.testing.LawReadSet
 import splice.core.util.EnvReader
@@ -142,8 +144,9 @@ class StateLayoutDoctorTest {
         makeState(home, LEGACY_ROOT)
         val env = EnvReader { name -> home.resolve("elsewhere").toString().takeIf { name == STATE_DIR_ENV } }
 
-        assertNull(
-            DoctorStateLayout().checks(StatePaths(envReader = env, homeDir = home)).singleOrNull(),
+        assertEquals(
+            emptyList<DoctorCheck>(),
+            DoctorStateLayout().checks(StatePaths(envReader = env, homeDir = home)),
             "a root the operator pointed past is not unmigrated history",
         )
     }
@@ -206,7 +209,11 @@ class StateDirAgreementTest {
                     "live_state_dir \"${"$"}PIN_HOME\" \"${"$"}{SPLICE_STATE_DIR-}\" \"${"$"}{CLAUDEX_STATE_DIR-}\"",
             )
         } else {
-            listOf("bash", "-c", "source <(sed -n '/^resolve_state_dir()/,/^}/p' $absolute); resolve_state_dir")
+            listOf(
+                "bash",
+                "-c",
+                "source <(sed -n '/^resolve_state_dir()/,/^}/p' \"${"$"}PIN_MODULE\"); resolve_state_dir",
+            )
         }
         val builder = ProcessBuilder(command)
         builder.directory(repo.toFile())
@@ -218,16 +225,21 @@ class StateDirAgreementTest {
             put("PIN_HOME", home.toString())
             putAll(env)
         }
-        builder.redirectErrorStream(true)
-        val process = builder.start()
-        val output = process.inputStream.readBytes().decodeToString().trim()
-        assertTrue(process.waitFor(60, TimeUnit.SECONDS), "$script resolver did not finish")
+        val said = home.resolveSibling("${home.name}.out")
+        val process = builder.redirectErrorStream(true).redirectOutput(said.toFile()).start()
+        val finished = process.waitFor(60, TimeUnit.SECONDS)
+        if (!finished) process.destroyForcibly()
+        val output = Files.readString(said).trim()
+        assertTrue(finished, "$script resolver did not finish: $output")
         assertEquals(0, process.exitValue(), "$script resolver failed: $output")
         return output
     }
 
-    @Test
-    fun `every copy of the state-root rule answers exactly what StatePaths answers`(@TempDir root: Path) {
+    /** One test per shape, so a shape this user's permissions cannot make skips itself and none of the others. */
+    @TestFactory
+    fun `every copy of the state-root rule answers exactly what StatePaths answers`(
+        @TempDir root: Path,
+    ): List<DynamicTest> {
         val scripts = shellResolvers()
         val found = scripts.map { repo.relativize(it).toString() }.toSet()
         assertTrue(
@@ -235,19 +247,27 @@ class StateDirAgreementTest {
             "a pinned copy of the rule is missing or moved: ${REQUIRED - found} (found: $found)",
         )
 
-        for ((name, env) in CASES) {
-            val home = Files.createDirectories(root.resolve(name))
-            shape(name, home)
-            val expected = StatePaths(envReader = EnvReader { key -> env[key] }, homeDir = home).stateDir.toString()
-
-            for (script in scripts) {
-                assertEquals(
-                    expected,
-                    resolveWith(script, home, env, readSet::readText),
-                    "$name: ${repo.relativize(script)} disagrees with StatePaths",
-                )
+        return CASES.map { (name, env) ->
+            DynamicTest.dynamicTest(name) {
+                val home = Files.createDirectories(root.resolve(name))
+                try {
+                    shape(name, home)
+                    agree(scripts, name, home, env)
+                } finally {
+                    restore(name, home)
+                }
             }
-            restore(name, home)
+        }
+    }
+
+    private fun agree(scripts: List<Path>, name: String, home: Path, env: Map<String, String>) {
+        val expected = StatePaths(envReader = EnvReader { key -> env[key] }, homeDir = home).stateDir.toString()
+        for (script in scripts) {
+            assertEquals(
+                expected,
+                resolveWith(script, home, env, readSet::readText),
+                "$name: ${repo.relativize(script)} disagrees with StatePaths",
+            )
         }
     }
 

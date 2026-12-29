@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { zipEntry } from "../release/src/lib/zip";
-import { artifact, sha256, type Artifact } from "./qualification";
+import { artifact, type Artifact } from "./qualification";
+import { downloadPinned } from "./current-native-proof";
 import { capturedCommand } from "./current-command";
-import { errorMessage, isErrno, recordHandledError } from "../gate/src/lib/handled-error";
+import { errorMessage, recordHandledError } from "../gate/src/lib/handled-error";
 
 export const rustCompiler = { toolchain: "1.99.1", commit: "58cf8f9c35b355199727627d07ae34a4e2846d67", llvm: "23.1.1" } as const;
 export const kotlinCompiler = { version: "2.3.21", archiveSha256: "a8cfc1d62cd4d0de4d04f42575e40135bd620588c17d568a20eb9c7c259af14f" } as const;
@@ -57,16 +58,7 @@ export async function matchingRustToolchain(directory: string, llvm: boolean, sa
 /** Pinned compiler ZIP, never whichever compiler happens to be first on PATH. */
 export async function compileCandidateWrapper(java: string, jar: string, source: string | string[], directory: string): Promise<{ jar: string; compilerArchive: Artifact; source: Artifact; sources: Artifact[]; build: Artifact; entries: string[] }> {
   const root = resolve(process.env.XDG_CACHE_HOME ?? resolve(homedir(), ".cache"), "splice/codemode-tools", `kotlin-${kotlinCompiler.version}`);
-  await mkdir(root, { recursive: true }); const archive = resolve(root, "compiler.zip");
-  let cached = false; try { cached = sha256(await readFile(archive)) === kotlinCompiler.archiveSha256; } catch (err) { if (!isErrno(err, "ENOENT")) recordHandledError("parity.rust-build.cached-kotlin-compiler", err); }
-  if (!cached) {
-    const partial = `${archive}.${crypto.randomUUID()}.part`;
-    try {
-      const response = await fetch(`https://github.com/JetBrains/kotlin/releases/download/v${kotlinCompiler.version}/kotlin-compiler-${kotlinCompiler.version}.zip`, { signal: AbortSignal.timeout(180_000) });
-      assert.ok(response.ok, `pinned Kotlin wrapper compiler bootstrap failed: ${response.status}`); await Bun.write(partial, response);
-      assert.equal(sha256(await readFile(partial)), kotlinCompiler.archiveSha256); await rename(partial, archive);
-    } finally { await rm(partial, { force: true }); }
-  }
+  const archive = await downloadPinned(`https://github.com/JetBrains/kotlin/releases/download/v${kotlinCompiler.version}/kotlin-compiler-${kotlinCompiler.version}.zip`, resolve(root, "compiler.zip"), kotlinCompiler.archiveSha256);
   const jarTool = resolve(dirname(java), "jar"), listing = await capturedCommand([jarTool, "tf", archive], directory); assert.equal(listing.exitCode, 0, listing.stderr);
   const jars = listing.stdout.trimEnd().split("\n").filter(name => /^kotlinc\/lib\/[^/]+\.jar$/.test(name)); assert.ok(jars.length > 5);
   const libs: string[] = [];

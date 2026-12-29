@@ -8,11 +8,6 @@
 // dropped the oracle to 3/11 — it caught the mistake before it shipped. The one exception is a
 // verbosity the person set for the head (fix 5, Oct 27): it rides every turn, as Codex's
 // model_verbosity does, and a head with no setting keeps the lite-only bytes.
-//
-// They live in their own file because ResponsesRequestBuilder.kt is at detekt's 15-function ceiling
-// for the builder class; they ride a type of their own because Kotlin main sources carry no
-// top-level functions. Both members keep their old names and argument order, so the builder's call
-// sites only gained a receiver.
 package splice.dialect.responses
 
 import kotlinx.serialization.json.JsonObject
@@ -39,9 +34,6 @@ internal class ResponsesClientHints {
         opts: BuildOptions,
         threadKey: String?,
     ): JsonObject? {
-        // LITE-ONLY, for the same two reasons as text.verbosity: lite is where codex-cli was
-        // measured sending it, and the 11 migration-oracle fixtures are all non-lite gpt-5-codex.
-        // Leaving this ungated dropped the oracle to 3/11 — it is the instrument that caught it.
         if (!lite || !quirks.backend.sendClientMetadata) return null
         if (opts.sessionId == null && threadKey == null) return null
         return buildJsonObject {

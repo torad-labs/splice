@@ -62,7 +62,7 @@ public fun interface OAuthAccountIdentity {
  * both halves: `equals`/`hashCode` compared the two atomics by reference, so two accounts with
  * identical fields were unequal; and `copy()` does not carry a body property at all, so a copied
  * account had silently dropped the lease its own uniqueness check relies on. Identity equality is
- * the truth here, and [copy] below is now an explicit, reviewed operation that says so.
+ * the truth here, and [withReservedLabel] is an explicit, reviewed operation that says so.
  */
 public class OAuthLoginAccount(
     public val kind: AuthKind.OAuth,
@@ -169,9 +169,6 @@ public class OAuthAccountFiles(private val json: Json = SpliceJson.ignoreUnknown
         val found = mutableListOf(primary)
         occupiedLabels(kind, primaryFile).sortedBy { "$it$JSON_SUFFIX" }.forEach { label ->
             listing(kind, label, poolDir, log)?.let(found::add)
-        }
-        require(found.map(OAuthAccountFile::label).distinct().size == found.size) {
-            "duplicate OAuth account label for ${kind.wire}"
         }
         return found
     }
@@ -306,11 +303,8 @@ public class OAuthAccountFiles(private val json: Json = SpliceJson.ignoreUnknown
         )
 
     private fun ordinalLabel(kind: AuthKind.OAuth, primaryFile: Path): OAuthAccountLabel {
-        // Silent on purpose: occupiedLabels below reserves every .json name, skipped or not, so a
-        // skipped stray file cannot move this ordinal; the daemon's discovery reports it at boot.
-        val used = discover(kind, primaryFile, LogSink {}).mapTo(mutableSetOf(), OAuthAccountFile::label)
-        used += occupiedLabels(kind, primaryFile)
-        val resolved = OAuthAccountLabels.ordinal(kind, used)
+        // Every .json name is taken, whether discovery loads it, refuses it or skips it.
+        val resolved = OAuthAccountLabels.ordinal(kind, occupiedLabels(kind, primaryFile))
         return OAuthAccountLabel { resolved }
     }
 

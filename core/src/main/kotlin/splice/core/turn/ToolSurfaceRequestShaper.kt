@@ -43,7 +43,9 @@ internal object ToolSurfaceRequestShaper {
         private val body = raw.toMutableMap()
         private var declared = 0
         private var filtered = 0
-        private val allowed = mutableSetOf<String>()
+
+        // Kept apart by declaration list: a surviving legacy function cannot satisfy a choice among `tools`.
+        private val allowed = mutableMapOf<String, Set<String>>()
 
         fun shape(): ToolShapeOutcome {
             val connector = serverConnector()
@@ -78,12 +80,8 @@ internal object ToolSurfaceRequestShaper {
         private fun declarations(key: String) {
             val entries = body[key] as? JsonArray ?: return
             declared += entries.size
-            val kept = entries.filter { entry ->
-                val name = name(entry as? JsonObject) ?: return@filter false
-                val permitted = policy.isToolAllowed(name)
-                if (permitted) allowed.add(name)
-                permitted
-            }
+            val kept = entries.filter { entry -> name(entry as? JsonObject)?.let(policy::isToolAllowed) == true }
+            allowed[key] = kept.mapNotNull { name(it as? JsonObject) }.toSet()
             if (policy.stripDisallowedFromRequest) {
                 filtered += entries.size - kept.size
                 if (kept.isEmpty()) body.remove(key) else body[key] = JsonArray(kept)
@@ -105,7 +103,7 @@ internal object ToolSurfaceRequestShaper {
             val choice = body[CHOICE_KEY] as? JsonObject ?: return null
             return when (val type = JsonScalars.strIfString(choice["type"])) {
                 "tool" -> forced(named(choice), CHOICE_KEY)
-                "any" -> if (allowed.isEmpty()) none(type) else null
+                "any" -> if (allowedFor(CHOICE_KEY).isEmpty()) none(type) else null
                 "auto" -> automatic(CHOICE_KEY)
                 else -> null
             }
@@ -117,7 +115,8 @@ internal object ToolSurfaceRequestShaper {
             return when {
                 choice != null && JsonScalars.strIfString(choice["type"]) == ALLOWED -> nested(key, choice)
                 choice != null -> forced(name(choice), key)
-                JsonScalars.strIfString(value) == REQUIRED_CHOICE && allowed.isEmpty() -> none(REQUIRED_CHOICE)
+                JsonScalars.strIfString(value) == REQUIRED_CHOICE ->
+                    if (allowedFor(key).isEmpty()) none(REQUIRED_CHOICE) else null
                 JsonScalars.strIfString(value) == "auto" -> automatic(key)
                 else -> null
             }
@@ -129,7 +128,8 @@ internal object ToolSurfaceRequestShaper {
             if (tools == null) return "Invalid allowed_tools $POLICY_CONTEXT"
             val names = tools.map { name(it as? JsonObject) }
             val denied = names.filterNotNull().firstOrNull { !policy.isToolAllowed(it) }
-            val kept = tools.filterIndexed { index, _ -> names[index] in allowed }
+            val offered = allowedFor(key)
+            val kept = tools.filterIndexed { index, _ -> names[index] in offered }
             val mode = JsonScalars.strIfString(spec["mode"])
             return when {
                 denied != null -> forced(denied, key)
@@ -144,10 +144,14 @@ internal object ToolSurfaceRequestShaper {
         }
 
         private fun automatic(key: String): String? {
-            val definitions = if (key == LEGACY) FUNCTIONS else DECLARATIONS
-            if (definitions !in body) body.remove(key)
+            if (definitions(key) !in body) body.remove(key)
             return null
         }
+
+        /** The list a choice at [key] picks from: `function_call` the legacy functions, `tool_choice` the tools. */
+        private fun definitions(key: String): String = if (key == LEGACY) FUNCTIONS else DECLARATIONS
+
+        private fun allowedFor(key: String): Set<String> = allowed[definitions(key)].orEmpty()
 
         private fun forced(name: String?, key: String): String? = when {
             name == null -> "Missing tool name in $key $POLICY_CONTEXT"

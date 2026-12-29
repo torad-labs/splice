@@ -31,10 +31,56 @@ rule:
     - has:
         kind: simple_identifier
         regex: ^mirrorInto$
+    # The predicate GOVERNS the emission; calling it and dropping the answer is not delegation. Two shapes do:
+    # an early constant return on `!willMirror(…)` with nothing but declarations above it, or a body whose only
+    # work sits inside `if (willMirror(…)) { … }`.
     - not:
         has:
-          stopBy: end
-          kind: call_expression
+          kind: function_body
           has:
-            kind: simple_identifier
-            regex: ^willMirror$
+            kind: statements
+            has:
+              kind: if_expression
+              any:
+                - all:
+                    - has:
+                        field: condition
+                        any:
+                          - matches: refuses
+                          - kind: disjunction_expression
+                            has:
+                              matches: refuses
+                              stopBy: {not: {kind: disjunction_expression}}
+                    - has:
+                        field: consequence
+                        regex: '^(\{\s*)?return(\s+(true|false))?\s*\}?$'
+                    - not: {follows: {stopBy: end, matches: emits}}
+                - all:
+                    - has:
+                        field: condition
+                        any:
+                          - matches: asks
+                          - kind: conjunction_expression
+                            has:
+                              matches: asks
+                              stopBy: {not: {kind: conjunction_expression}}
+                    - not: {has: {field: alternative, regex: '.'}}
+                    - not: {follows: {stopBy: end, matches: emits}}
+                    - not: {precedes: {stopBy: end, matches: emits}}
+utils:
+  asks:
+    kind: call_expression
+    has: {nthChild: 1, kind: simple_identifier, regex: '^willMirror$'}
+  refuses:
+    kind: prefix_expression
+    regex: '^!'
+    has: {matches: asks}
+  # a statement beside the gate that could write: anything but a declaration, a constant return or a comment
+  emits:
+    regex: '.'
+    not:
+      any:
+        - kind: property_declaration
+        - kind: line_comment
+        - kind: multiline_comment
+        - regex: '^return(\s+(true|false))?$'

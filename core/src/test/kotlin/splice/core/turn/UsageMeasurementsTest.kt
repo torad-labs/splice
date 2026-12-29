@@ -14,10 +14,10 @@ class UsageMeasurementsTest {
         val usage = Usage(inputTokens = 10)
         assertEquals(0L, TurnBill.counters(usage)[PerfKeys.CACHE_WRITE_TOKENS])
         assertTrue(usage.measured.isEmpty())
-        assertTrue(UsageMeasurementStamp.counters(usage).values.all { it == 0L })
+        assertEquals(stamped(0L), UsageMeasurementStamp.counters(usage))
         val measured = usage.copy(origin = usage.origin.copy(measured = UsageMeasure.entries.toSet()))
         assertEquals(TurnBill.counters(usage), TurnBill.counters(measured))
-        assertTrue(UsageMeasurementStamp.counters(measured).values.all { it == 1L })
+        assertEquals(stamped(1L), UsageMeasurementStamp.counters(measured))
     }
 
     @Test
@@ -92,7 +92,7 @@ class UsageMeasurementsTest {
         for (extra in unproven) {
             val result = known.followedBy(extra)
             assertTrue(result.measured.isEmpty(), extra.toString())
-            assertTrue(UsageMeasurementStamp.counters(result).values.all { it == 0L })
+            assertEquals(stamped(0L), UsageMeasurementStamp.counters(result), extra.toString())
             assertTrue(extra.followedBy(known).measured.isEmpty(), extra.toString())
             val expected = (known + extra).copy(reported = known.reported)
             assertEquals(TurnBill.counters(expected), TurnBill.counters(result))
@@ -114,6 +114,15 @@ class UsageMeasurementsTest {
         assertEquals(known.measured, known.followedBy(local).measured)
         assertEquals(known.measured, local.followedBy(known).measured)
         val cut = known.copy(origin = UsageOrigin(history = UsageHistory(cutRounds = 1)))
-        assertTrue(UsageMeasurementStamp.counters(cut).values.all { it == 0L })
+        assertEquals(stamped(0L), UsageMeasurementStamp.counters(cut))
     }
+
+    /** Every provenance counter, each at [value]. */
+    private fun stamped(value: Long): Map<String, Long> = mapOf(
+        PerfKeys.USAGE_OBSERVED_INPUT to value,
+        PerfKeys.USAGE_OBSERVED_OUTPUT to value,
+        PerfKeys.USAGE_OBSERVED_CACHE_READ to value,
+        PerfKeys.USAGE_OBSERVED_CACHE_WRITE to value,
+        PerfKeys.USAGE_OBSERVED_CACHE_WRITE_1H to value,
+    )
 }

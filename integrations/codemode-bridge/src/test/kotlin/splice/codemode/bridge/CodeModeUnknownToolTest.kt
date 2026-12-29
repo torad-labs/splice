@@ -82,9 +82,14 @@ class CodeModeUnknownToolTest : CodeModeResponseBatchSupport() {
             .filter { JsonScalars.str(it, "type") == "custom_tool_call" }
             .map { JsonScalars.str(it, "name") to JsonScalars.str(it, "input") }
 
-        fun answers(): Map<String, String> = bodies.last()
-            .filter { JsonScalars.str(it, "type") == "custom_tool_call_output" }
-            .associate { JsonScalars.strOrEmpty(it["call_id"]) to (JsonScalars.str(it, "output") ?: "${it["output"]}") }
+        fun answers(): Map<String, String> {
+            val outputs = bodies.last().filter { JsonScalars.str(it, "type") == "custom_tool_call_output" }
+            val answers = outputs.associate {
+                JsonScalars.strOrEmpty(it["call_id"]) to (JsonScalars.str(it, "output") ?: "${it["output"]}")
+            }
+            assertEquals(outputs.size, answers.size, "each call is answered once: $outputs")
+            return answers
+        }
 
         override suspend fun invoke(bodyJson: String): RoundResult = error("redirect required")
 

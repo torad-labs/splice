@@ -1,6 +1,4 @@
 // NEW: everything the device-authorization login needs for one provider.
-// Split from DeviceLoginFlow.kt so the poller is not billed for the spec
-// (concentration, 2026-08-19). Same-package FQCN is unchanged.
 package splice.oauth
 
 import java.nio.file.Path

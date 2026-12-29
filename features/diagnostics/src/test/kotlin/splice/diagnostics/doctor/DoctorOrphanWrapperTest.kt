@@ -35,8 +35,9 @@ class DoctorOrphanWrapperTest {
 
     @Test
     fun `configured door commands and remote links are never flagged as orphans`(@TempDir tmp: Path) {
-        install(tmp, "claude-splice", "my-door-cmd", "claude-openrouter", "splice")
-        val extra = "[door.commands.my-door-cmd]\nprovider = \"cloud\"\n"
+        install(tmp, "claude-splice", "my-door-cmd", "boxdoor", "claude-openrouter", "splice")
+        val extra = "[door.commands.my-door-cmd]\nprovider = \"cloud\"\n\n" +
+            "[remote.boxdoor]\nurl = \"http://devbox.lan:3097/boxdoor\"\n"
         assertEquals(emptyList<DoctorCheck>(), orphans(tmp, parsed(command = "claude-openrouter", extra = extra)))
     }
 

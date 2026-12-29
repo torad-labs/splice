@@ -10,15 +10,22 @@
 // declares, walked through KotlinText.kotlinFiles. A file is in scope when it MENTIONS the header
 // (any spelling); it violates when it also carries a token only a parser carries: the RFC 7231
 // date formatter, the digit-only seconds guard (either polarity), or the leading-zero
-// normaliser. A file that merely hands the header to RetryAfter carries none of them, which is
-// what keeps delegating free and re-implementing red. Comments are stripped first: a comment
-// naming the formatter is prose, not a parser.
+// normaliser. Comments are stripped first: a comment naming the formatter is prose, not a parser.
+//
+// A FILE THAT ONLY DELEGATES may use a date formatter for something else. When every mention of the
+// header is a hand-over to RetryAfter, a marker counts only in a declaration that hands over the
+// header or that such a declaration reaches by name in the same file: a second parse of the same
+// value stays red, an unrelated timestamp beside it does not. Any other mention grades the whole file.
 //
 // THE ANCHOR REFUSES VACUITY. The one parser must itself carry every marker. If it stops — the
 // parse was rewritten and the markers no longer describe a parser — a mirror elsewhere could not
 // be recognised either, so the law fails BY NAME instead of grading nothing.
 package splice.quality
 
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtProperty
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -33,6 +40,41 @@ internal object RetryAfterSingleParser {
         Regex("it\\s+!?in\\s+'0'\\.\\.'9'"),
         Regex("trimStart\\('0'\\)\\s*\\.ifEmpty"),
     )
+
+    private val HAND_OVER = Regex("\\b(?:RetryAfter(?:\\(\\))?|retryAfter)\\s*\\??\\.\\s*retryAfterMs\\s*\\(")
+    private val PARSER_NAMED =
+        Regex("\\bimport splice\\.upstream\\.retry\\.RetryAfter\\b|\\bval retryAfter = RetryAfter\\(\\)")
+
+    /** [text] without the calls that hand the header to the one parser, arguments included, and without the names
+     *  that only make it available. */
+    private fun withoutHandOvers(text: String): String {
+        val rest = StringBuilder(text)
+        for (call in HAND_OVER.findAll(text)) {
+            val end = KotlinText.closeParen(text, call.range.last) ?: continue
+            for (i in call.range.first..end) rest.setCharAt(i, ' ')
+        }
+        return PARSER_NAMED.replace(rest, "")
+    }
+
+    /** What of [text] could parse the header: all of it, unless every mention is a hand-over; then the declarations
+     *  that hand it over and the ones they reach by name. */
+    private fun parsingText(text: String): String {
+        if (markersIn(text).isEmpty() || HEADER_MENTION.containsMatchIn(withoutHandOvers(text))) return text
+        val file = KotlinPsi.psi.createFile(text)
+        val declarations = PsiTreeUtil.findChildrenOfType(file, KtNamedDeclaration::class.java)
+            .filter { it is KtNamedFunction || it is KtProperty }
+        val reached = declarations.filter { HEADER_MENTION.containsMatchIn(it.text) }.toMutableSet()
+        do {
+            val next = declarations.filter { it !in reached && reached.any { from -> names(from.text, it.name) } }
+            reached += next
+        } while (next.isNotEmpty())
+        return reached.joinToString("\n") { it.text }
+    }
+
+    private fun markersIn(text: String): List<Regex> = PARSER_MARKERS.filter { it.containsMatchIn(text) }
+
+    private fun names(text: String, name: String?): Boolean =
+        name != null && Regex("\\b${Regex.escape(name)}\\b").containsMatchIn(text)
 
     /** Audit over repository-relative path -> COMMENT-STRIPPED source. Pure, so every refusal is
      *  provable against synthetic input. */
@@ -51,7 +93,7 @@ internal object RetryAfterSingleParser {
         }
         for ((rel, text) in sources.toSortedMap()) {
             if (rel == parserRel || !HEADER_MENTION.containsMatchIn(text)) continue
-            val markers = PARSER_MARKERS.filter { it.containsMatchIn(text) }.map { it.pattern }
+            val markers = markersIn(parsingText(text)).map { it.pattern }
             if (markers.isNotEmpty()) {
                 problems += "SECOND PARSER: $rel parses the Retry-After header itself " +
                     "(${markers.joinToString(", ")}) — splice.upstream.retry.RetryAfter is the ONE parser; call it, " +
@@ -102,6 +144,20 @@ class RetryAfterSingleParserLawTest {
             "an unrelated formatter user is GREEN",
         )
 
+        // Handing the header over and formatting an unrelated date in one file is no second parser...
+        val clock = "core/src/main/kotlin/Clock.kt"
+        assertEquals(
+            emptyList<String>(),
+            RetryAfterSingleParser.audit(COMPLIANT + (clock to DELEGATES_AND_STAMPS), PARSER),
+            "a delegator with an unrelated formatter is GREEN",
+        )
+        // ...but parsing the same value again is, in the function that hands it over or behind a helper.
+        for ((label, body) in SECOND_LOOKS) {
+            assertHit(RetryAfterSingleParser.audit(COMPLIANT + (clock to body), PARSER), "Clock.kt") {
+                "a delegator that parses the header again $label must be RED"
+            }
+        }
+
         // A marker that survives only in a comment was stripped before this audit ever saw it —
         // the live test strips; the pure audit grades what it is handed.
         val stripped = COMPLIANT + ("app/src/main/kotlin/Delegator.kt" to KotlinText.stripComments(COMMENTED_MIRROR))
@@ -144,6 +200,14 @@ class RetryAfterSingleParserLawTest {
             "digit guard (reject)" to "val h = headers[\"retry_after\"]\nif (h.any { it !in '0'..'9' }) return null\n",
             "digit guard (accept)" to "val retryAfter = h\nif (h.all { it in '0'..'9' }) return h.toLong()\n",
             "leading-zero normaliser" to "val retryAfterS = raw.trimStart('0').ifEmpty { \"0\" }\n",
+        )
+        const val DELEGATES_AND_STAMPS = "fun wait(header: String) = RetryAfter().retryAfterMs(header)\n" +
+            "fun stamp() = DateTimeFormatter.RFC_1123_DATE_TIME\n"
+        val SECOND_LOOKS: List<Pair<String, String>> = listOf(
+            "in the same function" to "fun wait(h: String) = RetryAfter().retryAfterMs(h) ?: " +
+                "ZonedDateTime.parse(h, DateTimeFormatter.RFC_1123_DATE_TIME)\n",
+            "behind a helper" to "fun wait(h: String) = RetryAfter().retryAfterMs(h) ?: again(h)\n" +
+                "fun again(h: String) = ZonedDateTime.parse(h, DateTimeFormatter.RFC_1123_DATE_TIME)\n",
         )
         const val COMMENTED_MIRROR = """
             // Retry-After is parsed by RetryAfter (RFC_1123_DATE_TIME lives there, not here).

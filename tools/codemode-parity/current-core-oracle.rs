@@ -100,11 +100,7 @@ fn evaluate(v: &Value) -> Value {
         "schema_projection" => json!({"schema":serde_json::from_value::<Parameters>(v["schema"].clone()).ok()}),
         "collect" => { let specs=v["specs"].as_array().unwrap().iter().map(spec).collect::<Vec<_>>();strip(tool_definitions::collect_code_mode_tool_definitions(&specs,schema_options(v),ToolCatalogFormat::Legacy)) },
         "describe" => {
-            let raw=v["tools"].as_array().unwrap_or(&Vec::new()).iter().map(|tool|ToolDefinition{
-                name:tool_definitions::code_mode_name_for_tool_name(&ToolName::new(tool["namespace"].as_str().map(str::to_string),text(tool,"name"))),
-                tool_name:ToolName::new(tool["namespace"].as_str().map(str::to_string),text(tool,"name")),description:text(tool,"description"),kind:if tool["kind"]=="freeform"{CodeModeToolKind::Freeform}else{CodeModeToolKind::Function},
-                signature:None,input_schema:optional(tool,"input_schema"),input_schema_max_bytes:usize_value(tool,"input_schema_max_bytes"),output_schema:optional(tool,"output_schema"),
-            }).collect::<Vec<_>>();
+            let raw=raw_definitions(v);
             let mut namespaces=BTreeMap::new();
             for tool in v["tools"].as_array().unwrap_or(&Vec::new()) {if let Some(name)=tool["namespace"].as_str(){namespaces.insert(name.to_string(),ToolNamespaceDescription{name:name.to_string(),description:text(tool,"namespace_description")});}}
             let opts=&v["options"];let mut messages=None;

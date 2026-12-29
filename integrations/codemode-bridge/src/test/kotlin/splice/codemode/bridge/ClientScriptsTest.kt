@@ -189,7 +189,7 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         val gone = client.finish(wait("c3", """{"cell_id":"stable"}"""))
         assertTrue("exec cell stable not found" in gone, gone)
         val wrong = client.finish(wait("c4", "not json"))
-        assertTrue(wrong.isNotBlank())
+        assertTrue(wrong.startsWith("failed to parse function arguments: "), wrong)
         assertEquals(1, client.engine.started)
     }
 
@@ -394,12 +394,7 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `a yielded script gives its slot back once its session has ended`() = runTest {
-        val clock = MutableClock(1_000)
-        val client = Client(Engine(CodeModeStep.Yielded("stable", "first")), clock)
-        client.finish(exec("c1", "yield_control()"))
-        clock.now += 20.minutes.inWholeMilliseconds
-        client.scripts.sweep()
-        assertFalse(client.engine.closed)
+        val client = keptWhileItsClientLives()
 
         deadSessions += "session"
         client.scripts.sweep()
@@ -409,16 +404,22 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a yielded script gives its slot back once its client has exited and withdrawn its registration`() = runTest {
         exitedSessions["session"] = false
+        val client = keptWhileItsClientLives()
+
+        exitedSessions["session"] = true
+        client.scripts.sweep()
+        assertTrue(client.engine.closed)
+    }
+
+    /** A client whose yielded script is still running after a sweep 20 minutes later. */
+    private suspend fun keptWhileItsClientLives(): Client {
         val clock = MutableClock(1_000)
         val client = Client(Engine(CodeModeStep.Yielded("stable", "first")), clock)
         client.finish(exec("c1", "yield_control()"))
         clock.now += 20.minutes.inWholeMilliseconds
         client.scripts.sweep()
         assertFalse(client.engine.closed)
-
-        exitedSessions["session"] = true
-        client.scripts.sweep()
-        assertTrue(client.engine.closed)
+        return client
     }
 
     @Test

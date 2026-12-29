@@ -23,10 +23,13 @@
 // declares the contract, it does not own a resource.
 //
 // EVIDENCE that a type is closed, in main sources only: construct-and-use (`T(…).use { }`), a
-// handle name (`val lock = DaemonLock(path)` … `lock.close()`), a method reference (`lease::close`),
+// handle (`val lock = DaemonLock(path)` … `lock.close()`), a method reference (`lease::close`),
 // or a close through a closeable INTERFACE-typed handle (`config.runtime.close()` closes the single
-// concrete implementer). NOT CAUGHT: whether close is reached on every PATH, a handle closed through
-// a helper's differently-typed parameter, and anonymous closeables (`AutoCloseable { … }`).
+// concrete implementer). A handle is the binding its name refers to where it is closed (CloseableHandles),
+// so another function's `lock` is no evidence for this one. NOT CAUGHT: whether close is reached on every
+// PATH, a handle closed through a helper's differently-typed parameter, anonymous closeables
+// (`AutoCloseable { … }`), and `owner.lock.close()` where the text does not spell the owner's type: there
+// any property named `lock` counts.
 package splice.quality
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -144,7 +147,7 @@ internal object AutoCloseableClosed {
     /** Identifiers bound to [typeName]: declared-type properties and parameters, and `val x = T(…)`. */
     fun handleNames(sources: Map<String, String>, typeName: String): Set<String> {
         val esc = Regex.escape(typeName)
-        val typed = Regex("\\b(?:val|var)?\\s*([A-Za-z_]\\w*)\\s*:\\s*(?:[A-Za-z_][\\w.]*\\.)?$esc\\s*\\??")
+        val typed = Regex("\\b(?:val|var)?\\s*([A-Za-z_]\\w*)\\s*:\\s*(?:[A-Za-z_][\\w.]*\\.)?$esc\\b\\s*\\??")
         val initialised = Regex(
             "\\b(?:val|var)\\s+([A-Za-z_]\\w*)\\s*(?::[^=\\n]*)?=\\s*(?:[A-Za-z_][\\w.]*\\.)?$esc\\s*\\(",
         )
@@ -180,26 +183,17 @@ internal object AutoCloseableClosed {
         }
     }
 
-    fun closedByName(sources: Map<String, String>, names: Set<String>): Boolean {
-        for (name in names) {
-            val closing = Regex("\\b${Regex.escape(name)}\\s*(?:\\?\\s*)?(?:\\.use\\b|\\.close\\s*\\(|::close\\b)")
-            if (mentioning(sources, name).any { closing.containsMatchIn(it) }) return true
-        }
-        return false
-    }
-
     /** True when [superName] is a closeable INTERFACE that has main-source closing evidence:
      *  closing through the contract type closes whichever concrete implementation it holds. */
     private fun interfaceClosed(
         main: Map<String, String>,
         decls: List<Decl>,
-        closeable: Set<String>,
+        closed: Set<String>,
         superName: String,
     ): Boolean {
         val base = superName.substringAfterLast('.')
-        if (base !in closeable) return false
         if (decls.firstOrNull { it.name == base }?.kind != "interface") return false
-        return constructAndUse(main, base) || closedByName(main, handleNames(main, base))
+        return constructAndUse(main, base) || base in closed
     }
 
     /** rel path -> blanked text of every .kt under `<module>/<sourceSet>`. */
@@ -238,15 +232,15 @@ internal object AutoCloseableClosed {
     private fun unclosedProblem(
         main: Map<String, String>,
         decls: List<Decl>,
-        closeable: Set<String>,
+        closed: Set<String>,
         decl: Decl,
         joined: Lazy<String>,
     ): String? {
-        if (constructAndUse(main, decl.name) || closedByName(main, handleNames(main, decl.name))) return null
-        if (decl.supers.any { interfaceClosed(main, decls, closeable, it) }) return null
-        val constructed = Regex(
-            "\\b(?:[A-Za-z_][\\w.]*\\.)?${Regex.escape(decl.name)}\\s*\\(",
-        ).containsMatchIn(joined.value)
+        if (constructAndUse(main, decl.name) || decl.name in closed) return null
+        if (decl.supers.any { interfaceClosed(main, decls, closed, it) }) return null
+        // The declaration `class T(…)` is no construction.
+        val constructed = Regex("(?<!\\bclass\\s{1,9})\\b${Regex.escape(decl.name)}\\s*\\(")
+            .containsMatchIn(joined.value)
         val why = if (constructed) {
             "constructed in a main source but never closed from one"
         } else {
@@ -277,12 +271,13 @@ internal object AutoCloseableClosed {
         val concrete = decls.filter { it.name in closeable && it.kind != "interface" }
             .sortedWith(compareBy({ it.path }, { it.line }))
         val joined = lazy { main.values.joinToString("\n") }
+        val closed = CloseableHandles(main, decls, closeable).closed().intersect(closeable)
         for (decl in concrete) {
             val reason = allowlist[decl.name]
             val problem = if (reason != null) {
                 allowlistProblem(decl, reason)
             } else {
-                unclosedProblem(main, decls, closeable, decl, joined)
+                unclosedProblem(main, decls, closed, decl, joined)
             }
             if (problem != null) problems += problem
         }
@@ -496,6 +491,25 @@ class AutoCloseableClosedLawTest {
                 ),
             )
             assertHit(audit(), "JvmCodeModeRuntime") { "7b. removing the interface-typed close must be RED by name" }
+
+            // 8. the close has to be of THIS handle: a namesake of another type, in another function or another file,
+            //    and a parameter whose type only starts with the closeable's name, close nothing.
+            for (closer in listOf(NAMESAKE_CLOSER, PREFIX_CLOSER)) {
+                write(mapOf(APP to LEAKED_LOCK_APP + closer))
+                assertHit(audit(), "DaemonLock", "constructed in a main source") { "8. $closer closes no DaemonLock" }
+                write(mapOf(APP to LEAKED_LOCK_APP, SPI to "package splice.upstream\n$closer"))
+                assertHit(audit(), "DaemonLock") { "8b. $closer closes no DaemonLock from another file" }
+            }
+            // ...while a handle reached through its owner, a renamed one, one a function made, and those a collection
+            //    holds are all closed.
+            for (closer in listOf(OWNER_CLOSER, RENAMED_CLOSER, FACTORY_CLOSER, HELD_CLOSER, TYPE_CLOSER)) {
+                write(mapOf(APP to LEAKED_LOCK_APP + closer))
+                assertEquals(emptyList<String>(), audit(), "8c. $closer closes the DaemonLock")
+            }
+
+            // 9. a primary constructor is a declaration, not a construction.
+            write(mapOf(APP to LEAKED_LOCK_APP.substringBefore("internal class Runner")))
+            assertHit(audit(), "DaemonLock", "never constructed") { "9. `class DaemonLock(…)` constructs nothing" }
         }
     }
 
@@ -590,6 +604,36 @@ internal class Runner {
     }
 }
 """
+
+        // A lock taken and never closed, with what each arm of 8 appends to it.
+        const val LEAKED_LOCK_APP = """package splice.app
+
+public class DaemonLock(private val lockFile: Path) : AutoCloseable {
+    override fun close() = Unit
+}
+
+internal class Runner {
+    fun leak(path: Path) {
+        val lock = DaemonLock(path)
+        lock.toString()
+    }
+}
+"""
+        const val NAMESAKE_CLOSER = "\ninternal class Other {\n    fun free(lock: FileLock) { lock.close() }\n}\n"
+        const val PREFIX_CLOSER = "\ninternal class Other {\n" +
+            "    fun free(lock: DaemonLockManager) { lock.close() }\n}\n"
+        const val OWNER_CLOSER = "\ninternal class Held(val lock: DaemonLock)\n\n" +
+            "internal class Other {\n    fun free(held: Held) { held.lock.close() }\n}\n"
+        const val RENAMED_CLOSER = "\ninternal class Other(private val lock: DaemonLock?) {\n" +
+            "    fun free() {\n        val mine = lock ?: return\n        mine.close()\n    }\n}\n"
+        const val FACTORY_CLOSER = "\ninternal class Other {\n" +
+            "    private fun take(path: Path): DaemonLock = DaemonLock(path)\n" +
+            "    fun run(path: Path) {\n        val held = take(path)\n        held.use { it.toString() }\n    }\n}\n"
+        const val HELD_CLOSER = "\ninternal class Other {\n" +
+            "    private val locks = LinkedHashMap<Path, Result<DaemonLock>>()\n" +
+            "    fun free() {\n        locks.values.forEach { result -> result.getOrNull()?.close() }\n    }\n}\n"
+        const val TYPE_CLOSER = "\ninternal class Other(private val locks: List<DaemonLock>) {\n" +
+            "    fun free() = locks.forEach(DaemonLock::close)\n}\n"
         const val NO_CLOSEABLE_APP = """package splice.app
 
 internal class Plain(val label: String) {

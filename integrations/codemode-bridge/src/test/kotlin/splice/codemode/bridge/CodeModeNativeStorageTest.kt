@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test
 import splice.codemode.bridge.state.CodeModeNativeChain
 import splice.codemode.bridge.stream.CodeModeSourceState
 import splice.core.reasoning.ReasoningReplay
+import splice.core.util.JsonScalars
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeStep
 import java.time.Clock
@@ -28,43 +30,21 @@ class CodeModeNativeStorageTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `twenty scripts persist a native payload once rather than twenty copies`() = runTest {
-        val runtime = QueuedRuntime(ArrayDeque((1..20).map { ArrayDeque(listOf(CodeModeStep.Completed("done"))) }))
-        val manager = manager(runtime)
-        var posts = 0
-        manager.interceptor(turn(), null, disableParallel = false).intercept(opening, RecordingSink()) {
-            posts++
-            RoundResult.Outcome(
-                if (posts <= 20) {
-                    outerOutcome("outer-$posts").run {
-                        copy(handoffs = handoffs.copy(reasoningEnvelopes = listOf(reasoning(posts))))
-                    }
-                } else {
-                    completedOutcome()
-                },
-            )
-        }
+        launch(scripts = 20)
         val records = stateFiles.records()
         assertEquals(20, records.size)
         val nativeBytes = records.sumOf { it["nativeSegments"]?.toString()?.toByteArray()?.size ?: 0 }
         assertTrue(nativeBytes < retained.length + 16 * 1024, "native snapshots occupy $nativeBytes bytes")
+        val roots = records.flatMap { it["nativeSegments"]?.jsonArray.orEmpty() }
+            .flatMap { it.jsonObject.getValue("items").jsonArray }.map { it.jsonObject }
+            .filter { JsonScalars.str(it, "id") == "native-root" }
+        assertEquals(1, roots.size, "the records keep the client's native item once")
+        assertTrue(JsonScalars.str(roots.single(), "encrypted_content") == retained, "its payload is kept whole")
     }
 
     @Test
     fun `a restored chain sends each script once, after the reasoning the client replays for it`() = runTest {
-        val runtime = QueuedRuntime(ArrayDeque((1..4).map { ArrayDeque(listOf(CodeModeStep.Completed("done"))) }))
-        var posts = 0
-        manager(runtime).interceptor(turn(), null, disableParallel = false).intercept(opening, RecordingSink()) {
-            posts++
-            RoundResult.Outcome(
-                if (posts <= 4) {
-                    outerOutcome("outer-$posts").run {
-                        copy(handoffs = handoffs.copy(reasoningEnvelopes = listOf(reasoning(posts))))
-                    }
-                } else {
-                    completedOutcome()
-                },
-            )
-        }
+        launch(scripts = 4)
         // The client replays the history it holds and the reasoning it was shown; since 2026-10-23 that replay is the
         // only copy, and each script that made no client call goes right after its own.
         val restored = manager(QueuedRuntime(ArrayDeque()))
@@ -113,6 +93,25 @@ class CodeModeNativeStorageTest : CodeModeBridgeTestSupport() {
         }
         val items = Json.parseToJsonElement(posted).jsonObject.getValue("input") as JsonArray
         assertEquals(1, items.count { it.jsonObject["id"]?.toString() == "\"native-root\"" })
+    }
+
+    /** One turn on [opening] whose first [scripts] posts each reason and then run a script that finishes. */
+    private suspend fun launch(scripts: Int) {
+        val steps = (1..scripts).map { ArrayDeque<CodeModeStep>(listOf(CodeModeStep.Completed("done"))) }
+        var posts = 0
+        manager(QueuedRuntime(ArrayDeque(steps)))
+            .interceptor(turn(), null, disableParallel = false).intercept(opening, RecordingSink()) {
+                posts++
+                RoundResult.Outcome(
+                    if (posts <= scripts) {
+                        outerOutcome("outer-$posts").run {
+                            copy(handoffs = handoffs.copy(reasoningEnvelopes = listOf(reasoning(posts))))
+                        }
+                    } else {
+                        completedOutcome()
+                    },
+                )
+            }
     }
 
     private fun manager(

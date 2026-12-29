@@ -2,8 +2,11 @@ package splice.codemode.bridge
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -15,10 +18,12 @@ import splice.codemode.bridge.stream.CodeModeUpstreamPost
 import splice.codemode.bridge.stream.CodeModeUpstreamPosts
 import splice.core.index.WireBlockIndex
 import splice.core.parse.AnthropicParse
+import splice.core.reasoning.ReasoningReplay
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.ResponseShape
 import splice.core.turn.RoundHandoffs
+import splice.core.turn.RoundText
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
 import splice.core.turn.TurnReasoning
@@ -31,6 +36,7 @@ import splice.provider.codex.CodexQuirks
 import splice.upstream.BuiltTurn
 import splice.upstream.InterceptedRoundPost
 import splice.upstream.RoundBody
+import splice.upstream.RoundBodyInterceptor
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeCell
@@ -70,6 +76,47 @@ private val TERMINATED_HEADER = Regex("^Script terminated\nWall time \\d+\\.\\d 
 internal fun terminatedEvidence(output: String): JsonObject {
     val header = checkNotNull(TERMINATED_HEADER.find(output)) { "not a terminated exec output: ${output.take(80)}" }
     return Json.parseToJsonElement(output.substring(header.range.last + 1)).jsonObject
+}
+
+/** The Responses items a client's history is written with, for a suite to import by name. */
+internal object CodeModeWireItems {
+    fun body(items: List<String>): String = """{"input":[${items.joinToString(",")}]}"""
+
+    fun user(text: String): String = """{"role":"user","content":"$text"}"""
+
+    fun read(id: String): String = """{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"}"""
+
+    fun output(id: String, text: String): String =
+        """{"type":"function_call_output","call_id":"$id","output":"$text"}"""
+
+    fun item(text: String): JsonElement = Json.parseToJsonElement(text)
+
+    /** The items of the request [body] that are the client's own, as the history codec reads them. */
+    fun logical(body: String): List<JsonElement> {
+        val codec = CodexCodeModeHistoryCodec(Json)
+        val input = checkNotNull(codec.root(body)).second
+        return codec.conversation(codec.projection.project(input)).body.logicalItems
+    }
+
+    /** The client's Read call [id] and the "result" it answered with. */
+    fun callback(id: String): List<JsonElement> = listOf(item(read(id)), item(output(id, "result")))
+
+    /** The request [body] with [item] added after its input. */
+    fun appended(body: String, item: JsonElement): String {
+        val root = Json.parseToJsonElement(body).jsonObject
+        return JsonObject(root + ("input" to JsonArray(root.getValue("input").jsonArray + item))).toString()
+    }
+
+    /** GPT's reasoning item [id], with encrypted content of its own, as an outcome hands it over. */
+    fun reasoningEnvelope(id: String): String = checkNotNull(
+        ReasoningReplay.encodeReasoningEnvelope(
+            buildJsonObject {
+                put("type", "reasoning")
+                put("id", id)
+                put("encrypted_content", "e-$id")
+            },
+        ),
+    )
 }
 
 abstract class CodeModeBridgeTestSupport {
@@ -117,6 +164,23 @@ abstract class CodeModeBridgeTestSupport {
             ),
         ),
     )
+
+    /** A bridge whose one script asks the client for a Read, then completes. */
+    protected fun oneReadBridge() = bridge(
+        QueuedRuntime(
+            ArrayDeque(
+                listOf(
+                    ArrayDeque(
+                        listOf(CodeModeStep.Calls(listOf(call("first", "Read"))), CodeModeStep.Completed("first")),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    /** The bridge's interceptor through the entry the head uses for a round it holds as a tree. */
+    protected fun treeEntry(manager: CodexCodeModeBridge): RoundBodyInterceptor =
+        manager.interceptor(turn(), disableParallel = false) as RoundBodyInterceptor
 
     /** Exercise this conversation's history lookup without advancing or resolving its parked script. */
     protected fun sweepOwnHistory(manager: CodexCodeModeBridge) {
@@ -174,19 +238,16 @@ abstract class CodeModeBridgeTestSupport {
             """"messages":[{"role":"user","content":"hi"}]}""",
     )
 
-    protected fun nonTextResultBody() = parseBody(
-        """{"model":"gpt-6-astra","max_tokens":100,"tools":[{"name":"Read","input_schema":{"type":"object"}}],""" +
-            """"messages":[{"role":"user","content":[{"type":"tool_result",""" +
-            """"tool_use_id":"toolu_splice_test","content":[{"type":"image",""" +
-            """"source":{"type":"base64","media_type":"image/png","data":"${DARK_PNG}"}}]}]}]}""",
-    )
+    protected fun nonTextResultBody() = imageResultBody(DARK_PNG)
 
     /** V4-179: an image the renderer cannot map (empty payload) — omitted, with DR-164's reason. */
-    protected fun unreadableResultBody() = parseBody(
+    protected fun unreadableResultBody() = imageResultBody("")
+
+    private fun imageResultBody(data: String) = parseBody(
         """{"model":"gpt-6-astra","max_tokens":100,"tools":[{"name":"Read","input_schema":{"type":"object"}}],""" +
             """"messages":[{"role":"user","content":[{"type":"tool_result",""" +
             """"tool_use_id":"toolu_splice_test","content":[{"type":"image",""" +
-            """"source":{"type":"base64","media_type":"image/png","data":""}}]}]}]}""",
+            """"source":{"type":"base64","media_type":"image/png","data":"$data"}}]}]}]}""",
     )
 
     /** V4-114 / V4-178: a bridge tool result whose content is text AND then an image.
@@ -234,13 +295,25 @@ abstract class CodeModeBridgeTestSupport {
         ).jsonObject,
     )
 
-    protected fun outerOutcome(callId: String = "outer-call", name: String = CODE_MODE_TOOL_NAME) =
-        TurnOutcome.Success(
-            false,
-            false,
-            Usage(),
-            handoffs = RoundHandoffs(customCalls = listOf(outer(callId, name = name))),
-        )
+    protected fun outerOutcome(callId: String = "outer-call", name: String = CODE_MODE_TOOL_NAME): TurnOutcome.Success =
+        outerOutcome(outer(callId, name = name))
+
+    /** A round that ended in [call] exactly as GPT wrote it, an exec or a wait. */
+    protected fun outerOutcome(call: GatewayCustomCall): TurnOutcome.Success = TurnOutcome.Success(
+        false,
+        false,
+        Usage(),
+        handoffs = RoundHandoffs(customCalls = listOf(call)),
+    )
+
+    /** The model says [preface], then calls [call]. */
+    protected fun prefacedOutcome(preface: String, call: GatewayCustomCall) = TurnOutcome.Success(
+        hasToolUse = false,
+        incomplete = false,
+        usage = Usage(),
+        text = RoundText(bodyText = preface, emittedText = true),
+        handoffs = RoundHandoffs(customCalls = listOf(call)),
+    )
 
     protected fun completedOutcome() = TurnOutcome.Success(
         false,
@@ -335,6 +408,12 @@ abstract class CodeModeBridgeTestSupport {
         override fun close() = Unit
     }
 
+    /** The steps of a script that asks for one Read, then finishes with "done". */
+    protected fun readSteps(): ArrayDeque<CodeModeStep> =
+        ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done")))
+
+    protected fun readThenDone() = ScriptedRuntime(readSteps())
+
     protected class ScriptedCell(private val steps: ArrayDeque<CodeModeStep>) : CodeModeCell {
         var advances = 0
         var closed = false
@@ -351,7 +430,7 @@ abstract class CodeModeBridgeTestSupport {
         }
     }
 
-    protected class MutableClock(var now: Long) : Clock() {
+    class MutableClock(var now: Long) : Clock() {
         override fun instant(): Instant = Instant.ofEpochMilli(now)
         override fun withZone(zone: ZoneId): Clock = this
         override fun getZone(): ZoneId = ZoneId.of("UTC")

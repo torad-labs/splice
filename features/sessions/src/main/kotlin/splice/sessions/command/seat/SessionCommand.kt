@@ -42,17 +42,22 @@ internal class SessionCommand(
         return when (val reply = seatd.list()) {
             SeatdReply.MissingBinary -> missingSeatd()
             is SeatdReply.Failed -> failed(reply)
-            is SeatdReply.Ok -> {
-                val rows = SessionFormatting.parseList(reply.result)
-                val liveAvailability = availability.read()
-                if (jsonOut) {
-                    out.line(SessionFormatting.formatListJson(rows, liveAvailability))
-                } else {
-                    SessionFormatting.formatListText(rows, liveAvailability, times).forEach(out::line)
-                }
-                0
-            }
+            is SeatdReply.Ok -> listed(SessionFormatting.parseList(reply.result), jsonOut)
         }
+    }
+
+    private fun listed(rows: List<SessionSummary>?, jsonOut: Boolean): Int {
+        if (rows == null) {
+            err.line("splice session: seatd's list of sessions could not be read; `seatd list` shows what it says")
+            return 1
+        }
+        val liveAvailability = availability.read()
+        if (jsonOut) {
+            out.line(SessionFormatting.formatListJson(rows, liveAvailability))
+        } else {
+            SessionFormatting.formatListText(rows, liveAvailability, times).forEach(out::line)
+        }
+        return 0
     }
 
     private fun stop(args: List<String>): Int? {

@@ -5,6 +5,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,7 +34,7 @@ class HubHolderProcessTest {
         val starting = launch {
             holders.start(HubStart("c".repeat(KEY_HEX), "slow", null, spec, "tuple"), 30.seconds)
         }
-        val launcher = waiting(holders)
+        val launcher = withTimeout(30.seconds) { waiting(holders) }
         assertEquals(0, signalled(launcher), "the launcher waits a second at its gate before it goes on")
 
         starting.cancelAndJoin()

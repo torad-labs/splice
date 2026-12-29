@@ -37,7 +37,7 @@ function launch(head: Head, args: string[], cwd: string): Response {
   const window = provider.models.find((model) => model.id === head.pinned_model)!.context_window;
   return Response.json({ unset: [], argv: ["claude", ...args], env: {
     CLAUDE_CONFIG_DIR: head.claude.config_dir, ANTHROPIC_MODEL: head.pinned_model, ANTHROPIC_BASE_URL: provider.base_url,
-    ANTHROPIC_AUTH_TOKEN: "stand-in-turn-key", CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(window) } });
+    ANTHROPIC_AUTH_TOKEN: "a-turn-key", CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(window) } });
 }
 
 async function answer(request: Request): Promise<Response> {

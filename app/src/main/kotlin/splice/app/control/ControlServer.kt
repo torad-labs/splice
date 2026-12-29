@@ -147,7 +147,10 @@ internal class ControlServer(
     private val removal = HeadRemovalAssembly(config, ports, runtime, heads, log).build()
 
     // Nov 19, 2026: `splice claude retire`, `restore` and `check` (head-catalog), beside the removal.
-    private val retirement = RetirementMount(HeadRetirementAssembly(config, ports, runtime, heads, log).build(), guard)
+    private val retirement = RetirementMount(
+        HeadRetirementAssembly(config, ports, runtime, heads, log, ports.declaredHeads).build(),
+        guard,
+    )
     private val configuration = ConfigurationMount(config, readings.health.staleness(), ports, guard, removal)
     private val accounts = AccountsMount(heads, resolver, ports, guard, log, config.statePaths.stateDir, add.restart)
     private val turns = TurnsMount(heads, resolver, config, ports, guard)

@@ -2,7 +2,7 @@
  * No live model, inherited credentials or production writes. Only synthetic fixture content is captured.
  * Importing this module does not start processes or listeners.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
@@ -66,6 +66,11 @@ async function stop(p?: ChildProcess): Promise<void> {
 }
 /** Whether [pid] is what listens on the port; false while nothing does. */
 function ownsListener(pid: number, port: number): boolean {
+  if (process.platform !== "linux") {
+    const pids = spawnSync("lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+    if (pids.some(owner => Number(owner) !== pid)) throw new Error("head port belongs to a different process");
+    return pids.length > 0;
+  }
   const inodes = listeningInodes(["tcp", "tcp6"].map(table => readFileSync(`/proc/net/${table}`, "utf8")), port);
   if (!inodes.length) return false;
   const held = new Set(readdirSync(`/proc/${pid}/fd`).map(fd => {

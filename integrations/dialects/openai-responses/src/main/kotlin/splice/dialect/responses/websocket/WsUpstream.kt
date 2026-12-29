@@ -63,7 +63,7 @@ public class WsUpstream(
 
     private val logKeys = WsLogKeys()
     private val pool = WsConnectionPool(log, logKeys, connector, maxSocketAgeMs, idleCloseMs, clock)
-    private val opener = WsRoundOpener(log, firstEventTimeoutMs, pool, sendTimeoutMs)
+    private val opener = WsRoundOpener(log, firstEventTimeoutMs, sendTimeoutMs)
     private val stream = WsRoundStream(log, pool)
 
     /** The background sweep, held while a socket is open. A stopped head's transport opens no more, so once its last
@@ -120,7 +120,7 @@ public class WsUpstream(
                 pool.release(key, conn)
                 return null
             }
-            val first = if (opener.sendFrame(conn, key, frame)) opener.awaitFirstEvent(conn, key) else null
+            val first = if (opener.sendFrame(conn, frame)) opener.awaitFirstEvent(conn) else null
             first?.let { stream.roundFlow(conn, key, it, isTerminal) }?.also { handedOff = true }
         } finally {
             if (!handedOff) pool.failRound(conn, key)

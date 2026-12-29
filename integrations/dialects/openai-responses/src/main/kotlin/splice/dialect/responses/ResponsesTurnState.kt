@@ -178,6 +178,7 @@ internal class ResponsesTurnState {
         if (text.isEmpty()) return
         if (!isDelta && text.isBlank()) return
         if (!isDelta && refusalBuf.isNotBlank()) return
-        if (refusalBuf.length < BufferCapacity.MAX_BUFFERED_CHARS) refusalBuf.append(text)
+        val room = BufferCapacity.MAX_BUFFERED_CHARS - refusalBuf.length
+        refusalBuf.append(text, 0, minOf(text.length, room))
     }
 }

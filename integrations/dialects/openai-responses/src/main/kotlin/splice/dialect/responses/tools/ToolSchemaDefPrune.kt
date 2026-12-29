@@ -7,10 +7,14 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.util.HexFormat
 
 // "%XY" — the escape char plus two hex digits.
 private const val PERCENT_ESCAPE_LEN = 3
 private const val HEX_RADIX = 16
+private const val ESCAPE: Byte = 0x25 // '%'
 
 /** One schema child (a properties value, items, a composition arm, a non-bool
  *  additionalProperties) as the def-reachability walk reaches it. */
@@ -86,19 +90,28 @@ internal class SchemaDefPrune(private val shapes: SchemaShapes) {
      *  nothing, so the definition it names is prunable — the same outcome). */
     private fun percentDecode(s: String): String? {
         if ('%' !in s) return s
-        val bytes = java.io.ByteArrayOutputStream()
+        val source = s.toByteArray()
+        val bytes = ByteBuffer.allocate(source.size)
         var i = 0
-        while (i < s.length) {
-            if (s[i] == '%') {
-                val hex = s.drop(i + 1).take(2).takeIf { it.length == 2 }?.toIntOrNull(HEX_RADIX)
-                    ?: return null
-                bytes.write(hex)
+        while (i < source.size) {
+            if (source[i] == ESCAPE) {
+                bytes.put(hexByte(source, i + 1) ?: return null)
                 i += PERCENT_ESCAPE_LEN
             } else {
-                bytes.write(s[i].code)
+                bytes.put(source[i])
                 i += 1
             }
         }
-        return bytes.toByteArray().toString(Charsets.UTF_8)
+        val decoded = CharBuffer.allocate(bytes.position())
+        val result = Charsets.UTF_8.newDecoder().decode(bytes.flip(), decoded, true)
+        return if (result.isError) null else decoded.flip().toString()
+    }
+
+    /** The byte the two hex digits at [at] name, or null when they are not two hex digits. */
+    private fun hexByte(source: ByteArray, at: Int): Byte? {
+        if (at + 1 >= source.size) return null
+        val digits = listOf(source[at], source[at + 1]).map { it.toInt() }
+        if (!digits.all(HexFormat::isHexDigit)) return null
+        return (HexFormat.fromHexDigit(digits[0]) * HEX_RADIX + HexFormat.fromHexDigit(digits[1])).toByte()
     }
 }

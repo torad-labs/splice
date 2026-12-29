@@ -124,7 +124,7 @@ public data class ScreenOffer(
  *  parameter type. */
 public class ScreenChoices {
     /** The keys a menu's options are named by, 1 to 9 in reading order. */
-    private val choiceKeys = (1..MENU_KEYS).map { SessionKey.valueOf(CHOICE + it) }
+    internal val choiceKeys = (1..MENU_KEYS).map { SessionKey.valueOf(CHOICE + it) }
 
     /** What [screen] is offering. A screen splice cannot read a choice on offers nothing. */
     public fun on(screen: String): ScreenOffer {

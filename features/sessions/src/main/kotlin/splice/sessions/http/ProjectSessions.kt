@@ -20,16 +20,7 @@ public class ProjectSessions(
     override fun list(): SessionListing {
         val live = registry.list()
         if (!viewEnabled()) return live
-        val joined = linkedMapOf<String, JoinedSession>()
-        history.scan(roots).sessions.forEach { entry -> joined[entry.sessionId] = JoinedSession(entry, null) }
-        live.sessions.forEach { record ->
-            val id = record.sessionId ?: return@forEach
-            val previous = joined[id]
-            if (previous?.live == null) joined[id] = JoinedSession(previous?.entry, record)
-        }
-        return SessionListing(
-            live.sessions.filter { it.sessionId == null } + joined.mapNotNull { (id, item) -> item.item(id)?.record },
-            live.error,
-        )
+        val joined = SessionJoin.items(history.scan(roots).sessions, live.sessions).map { it.record }
+        return SessionListing(live.sessions.filter { it.sessionId == null } + joined, live.error)
     }
 }

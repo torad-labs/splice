@@ -161,6 +161,45 @@ test("a signed pick applies to main steps only and a late Stop cannot cut the ne
   }
 });
 
+test("if the CLI rejects Stop the mod reports that turn, then continues taking mail", async () => {
+  const hooks = new Map<string, Hook>();
+  register(((event: string, hook: Hook) => hooks.set(event, hook)) as unknown as On);
+  const idle = Promise.withResolvers<Response>();
+  const refusal = Promise.withResolvers<unknown>();
+  const delivered = Promise.withResolvers<unknown>();
+  const inbox = [
+    Response.json({ stopTurn: "busy" }),
+    Response.json({ id: "signed", text: "still here", asUser: true }),
+  ];
+  const engine = {
+    session: { info: async () => ({ transcriptPath: "/chats/main.jsonl" }) },
+    fs: { read: async () => "authorization: Bearer test" },
+    clock: { sleep: (ms: number) => Bun.sleep(ms), after: (_ms: number, run: () => void) => queueMicrotask(run) },
+    tool: { list: async () => [] },
+    turn: { abort: async () => { throw new Error("not the current turn"); } },
+    prompt: { submit: async (message: unknown) => delivered.resolve(message) },
+    http: {
+      fetch: async (url: string, init: RequestInit) => {
+        const path = new URL(url.replace("@mailbox@", "http://localhost")).pathname;
+        const res = path === "/next" ? inbox.shift() ?? await idle.promise : new Response(null, { status: 204 });
+        if (path === "/project") {
+          const report = JSON.parse(String(init.body));
+          if (report.event === "stop_failed") refusal.resolve(report);
+        }
+        if (path === "/idle") idle.resolve(new Response(null, { status: 204 }));
+        return { ok: res.ok, status: res.status, text: await res.text() };
+      },
+    },
+  };
+  const run = (event: string, next: () => Promise<unknown> = async () => undefined) =>
+    hooks.get(event)!(engine, { turnId: "busy", text: "" }, next);
+  await run("turn.start");
+  expect(await refusal.promise).toEqual({ session: "main", turn: "busy", event: "stop_failed" });
+  await run("tool.call", () => delivered.promise);
+  expect(await delivered.promise).toEqual({ text: "still here", asUser: true, wait: false });
+  await run("turn.complete");
+});
+
 test.each(["chosen", "desk", "late"])("a %s decision uses its own signed ticket and native tool", async scenario => {
   const hooks = new Map<string, Hook>();
   register(((event: string, hook: Hook) => hooks.set(event, hook)) as unknown as On);

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { closeSync, constants, cpSync, existsSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freePort } from "../../../console-own/splice.ts";
+import { freePort } from "../../../lib/ports.ts";
 import type { RequestTagged } from "../../../../mods/contract/index.ts";
 import { consoleKey } from "../lib/console-key.ts";
 import { ModRun, SECRET_HEADERS, until } from "./run.ts";

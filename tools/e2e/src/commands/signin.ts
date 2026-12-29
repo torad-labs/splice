@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { stopChild } from "../../fixtures/owned-nohup.ts";
 import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
+import { freePorts } from "../../../lib/ports.ts";
 import { daemonEnv, sanitizedHostEnv } from "../daemon-env.ts";
 import { consoleKey } from "../lib/console-key.ts";
 import { DaemonStartError, waitForDaemonHealth, withDaemonHome } from "../lib/private-daemon.ts";
@@ -25,27 +26,6 @@ import { PROFILES, startStandIn, type FixtureLogin, type ProviderProfile, type S
 
 export const usage =
   "signin [--kind <kind>] [--jar <path>] [--json <file>]   verify every provider's sign-in end to end against stand-in servers";
-
-/** The ports this run gave out. Kinds run side by side, and a port let go for a daemon stays free until it binds. */
-const givenPorts = new Set<number>();
-
-// Each socket is held until both numbers are new to this run. The JVM binds for itself; verify its
-// identity before sending any authority, even if someone else raced that bind.
-function daemonPorts(): [number, number] {
-  const held: ReturnType<typeof Bun.serve>[] = [];
-  const pick = (): number => {
-    const socket = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
-    held.push(socket);
-    if (givenPorts.has(socket.port!)) return pick();
-    givenPorts.add(socket.port!);
-    return socket.port!;
-  };
-  try {
-    return [pick(), pick()];
-  } finally {
-    for (const socket of held) socket.stop(true);
-  }
-}
 
 class CheckFailure extends Error {}
 
@@ -168,7 +148,7 @@ async function withSignInDaemon<T>(
       PATH: `${binDir}:/usr/bin:/bin`,
       ...standIn.envOverrides(),
     });
-    const [controlPort, headPort] = daemonPorts();
+    const [controlPort, headPort] = await freePorts(2) as [number, number];
     writeFileSync(configPath, buildTopologyToml(profile, controlPort, headPort, standIn.baseUrl));
     // This fixture is the supervisor. Have Add drain this child instead of arming a detached
     // successor, then bring up the next owned generation only after the Console says why.

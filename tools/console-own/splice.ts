@@ -6,7 +6,8 @@ import { copyFileSync, existsSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDaemon as launchDaemon } from "../lib/daemon.ts";
 import { readMgmtKey } from "../lib/state.ts";
-import { homeEnv, LIVE_CONTROL_PORT, writeText, type Home } from "./home.ts";
+import { freePort } from "../lib/ports.ts";
+import { homeEnv, writeText, type Home } from "./home.ts";
 
 /** The stand-in's own key (tools/e2e/docker/mock_chat.ts takes only this one), given to the daemon in its env. */
 const STANDIN_KEY = "mock-chat-key";
@@ -19,15 +20,6 @@ export interface Provider {
   label: string;
   port: number;
   rates: { input: number; cache_read: number; output: number };
-}
-
-export async function freePort(): Promise<number> {
-  for (;;) {
-    const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-    const p = s.port;
-    s.stop(true);
-    if (p !== LIVE_CONTROL_PORT) return p;
-  }
 }
 
 /** Two made-up providers, each with its own command and model, on the stand-in at [standin]. */

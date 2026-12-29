@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isErrno } from "../gate/src/lib/handled-error";
+import { freePort } from "../lib/ports.ts";
 import { startOwnedDaemon } from "./interactive-gateway";
 
 // A stand-in daemon on the configured control and head ports. Honest, when told so, it reports its own pid; otherwise it
@@ -27,13 +28,6 @@ Bun.serve({ hostname: "127.0.0.1", port: Number(/^port = (\d+)/m.exec(toml)[1]),
 } });
 `;
 const KEY = "synthetic-management-key";
-
-async function freePort(): Promise<number> {
-  const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("reserved") });
-  const port = s.port!;
-  await s.stop(true);
-  return port;
-}
 
 function alive(pid: number): boolean {
   try {

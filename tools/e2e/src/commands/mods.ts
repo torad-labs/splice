@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { freePort } from "../../../console-own/splice.ts";
+import { freePort } from "../../../lib/ports.ts";
 import { modApps } from "../mods/apps.ts";
 import type { Answer } from "../mods/fake-claude.ts";
 import { BASIC, CWD_PROBE, LABEL_PROBE, MANAGEMENT, MODEL_PROBE, ModRun, PROVIDER, SECRET_HEADERS, step, until, type ClientReport, type Event } from "../mods/run.ts";

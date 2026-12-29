@@ -13,8 +13,6 @@ export const PREFIX = "splice-console-own-";
 /** Where every console-own home is made: directly under /tmp (its real path is /private/tmp on macOS), never under
  *  os.tmpdir(), which on macOS is a per-user /var/folders/… path. */
 export const TMP = "/tmp";
-/** The control port of the Splice that runs on the machine, which a home of its own never takes. */
-export const LIVE_CONTROL_PORT = 3096;
 
 export interface Home {
   root: string;

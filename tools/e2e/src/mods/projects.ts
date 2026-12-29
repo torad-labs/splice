@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ModManifest } from "../../../../mods/contract/index.ts";
-import { freePort } from "../../../console-own/splice.ts";
+import { freePort } from "../../../lib/ports.ts";
 import { writeText } from "../../../console-own/home.ts";
 import { FolderMcp, makeJar, prepareMcp } from "./folder-fixtures.ts";
 import { ModRun, SECRET_HEADERS, until } from "./run.ts";

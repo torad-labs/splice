@@ -23,7 +23,8 @@ internal class LiveCodeModeKeptStore(
     override fun census(): CodeModeKeptCensus = artifacts.census(location.dir, location.legacyFile)
 
     override fun trimBefore(beforeMs: Long) {
-        val active = locks.active() + registry.trimmer.busyKeys()
+        // Asked again for each conversation: a turn may start while the trim runs, and its conversation then stays.
+        val active = CodeModeActiveConversations { locks.active() + registry.trimmer.busyKeys() }
         val heldDigests = registry.files.held.digests()
         registry.trimmer.trimBefore(beforeMs, active)
         history.kept.trimBefore(beforeMs, active, heldDigests)

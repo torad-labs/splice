@@ -211,9 +211,11 @@ serving() {
     const { servingDaemon } = await import(process.env.REHEARSAL);
     const [state, version, fingerprint] = process.argv.slice(1);
     const d = await servingDaemon(3096, state);
-    const health = async () => (await fetch("http://127.0.0.1:3096/health")).json();
-    let h = await health();
     const deadline = Date.now() + 15000;
+    // The answer and its body, each time within what is left of the one deadline.
+    const health = async () => (await fetch("http://127.0.0.1:3096/health",
+      { signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) })).json();
+    let h = await health();
     while (!h.ok && h.pid === d.pid && Date.now() < deadline) {
       await Bun.sleep(100);
       h = await health();

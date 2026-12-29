@@ -14,6 +14,13 @@ on_relay() {
     *) return 1 ;;
   esac
 }
+# One value of an option that decides which MCP servers this launch gets.
+note_option() {
+  case "$1" in
+    --mcp-config) case "$2" in *'"splice-peers"'*) own_peers=1 ;; esac ;;
+    --setting-sources) case ",$2," in *[,\ ]user[,\ ]*) user_settings=1 ;; *) user_settings=0 ;; esac ;;
+  esac
+}
 if [ "${CLAUDE_SPLICE_DESKTOP:-}" = 1 ]; then
   unset XDG_CONFIG_HOME CHROME_DESKTOP CLAUDE_SPLICE_DESKTOP CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS
 fi
@@ -71,16 +78,32 @@ if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE
     shift
     set -- "$program" "--allowedTools=mcp__splice-scripts__run" "--plugin-dir=$script_mod" "$@"
   fi
+  # Which servers the caller's own options ask for or leave out. The words after `--` are the prompt.
+  ask_hub=1
+  user_settings=1
+  own_peers=0
+  option=
+  for word in "$@"; do
+    case "$word" in
+      --) break ;;
+      --strict-mcp-config|--bare|--safe-mode) ask_hub=0; option= ;;
+      --mcp-config|--setting-sources) option=$word ;;
+      --mcp-config=*|--setting-sources=*) note_option "${word%%=*}" "${word#*=}"; option= ;;
+      -*) option= ;;
+      *)
+        note_option "$option" "$word"
+        # --mcp-config takes every word up to the next option, --setting-sources only one.
+        [ "$option" = --mcp-config ] || option=
+        ;;
+    esac
+  done
   # The MCP hub's addresses for this session's servers, one word to a line. They stand in for the copies Claude Code
   # would start for itself, and with no answer it starts those. This process is the session's own: exec keeps it.
-  ask_hub=1
-  for word in "$@"; do
-    case "$word" in --strict-mcp-config|--bare|--safe-mode) ask_hub=0 ;; esac
-  done
-  if [ "$ask_hub" = 1 ] && [ -n "${mcp_url:-}" ] && [ "$#" -ge 1 ]; then
+  if [ "$ask_hub" = 1 ] && [ "$user_settings" = 1 ] && [ -n "${mcp_url:-}" ] && [ "$#" -ge 1 ]; then
     hub_words=$(curl -q -s -f --noproxy '*' -m 3 -X POST -H "@$auth_file" --data-urlencode "launch=$$" \
       --data-urlencode "cwd=$PWD" --data-urlencode "config=${CLAUDE_CONFIG_DIR:-}" --data-urlencode "claude=$1" \
       "$mcp_url" 2>/dev/null) || hub_words=
+    case "$hub_words" in *'"splice-peers"'*) own_peers=1 ;; esac
     program=$1
     shift
     while IFS= read -r word; do
@@ -90,15 +113,10 @@ $hub_words
 EOF
     set -- "$program" "$@"
   fi
-  if [ -n "${peer_mcp:-}" ] && [ "$#" -ge 1 ]; then
-    case "$*" in
-      *'"splice-peers"'*) ;;
-      *)
-        program=$1
-        shift
-        set -- "$program" "--mcp-config=$peer_mcp" "$@"
-        ;;
-    esac
+  if [ "$own_peers" = 0 ] && [ -n "${peer_mcp:-}" ] && [ "$#" -ge 1 ]; then
+    program=$1
+    shift
+    set -- "$program" "--mcp-config=$peer_mcp" "$@"
   fi
 fi
 if [ -n "$active_pipe" ]; then

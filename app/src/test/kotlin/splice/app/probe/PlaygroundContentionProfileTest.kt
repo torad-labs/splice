@@ -57,7 +57,7 @@ class PlaygroundContentionProfileTest {
         val readsStarted = System.nanoTime()
         val controls = List(count) { async { fixture.controlRead() } }
         if (count > 0) {
-            fixture.readStarted.await()
+            fixture.readsRunning.await()
             assertTrue(controls.all { !it.isCompleted }, "the sample must overlap every console read")
         }
         val result = Json.parseToJsonElement(fixture.playground()).jsonObject

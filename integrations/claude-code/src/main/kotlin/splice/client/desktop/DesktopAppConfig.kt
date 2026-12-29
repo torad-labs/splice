@@ -91,7 +91,7 @@ public class DesktopAppConfig(
             put("inferenceProvider", "gateway")
             put(APP_GATEWAY_BASE_URL, door)
             put("inferenceGatewayAuthScheme", "bearer")
-            put("inferenceCredentialHelper", helper)
+            put(CREDENTIAL_HELPER, helper)
             put("inferenceCredentialHelperTtlSec", HELPER_TTL_SEC)
             putJsonObject(APP_HEADERS) { put(APP_MODE_HEADER, APP_MODE) }
         }
@@ -110,6 +110,9 @@ public class DesktopAppConfig(
 
     /** The door address configuration [config] gives Desktop, or null when it gives none. */
     public fun door(config: JsonObject): String? = JsonScalars.str(config, APP_GATEWAY_BASE_URL)
+
+    /** The program configuration [config] has Desktop run for its credential, or null when it names none. */
+    public fun credentialHelper(config: JsonObject): String? = JsonScalars.str(config, CREDENTIAL_HELPER)
 
     /** The configuration [meta] applies, or null when it applies none. */
     public fun applied(meta: JsonObject): String? = JsonScalars.str(meta, APPLIED_ID)?.ifEmpty { null }
@@ -187,6 +190,7 @@ private const val DESKTOP_MAC_MANAGED_PREFS_DIR = "/Library/Managed Preferences"
 private const val DESKTOP_MAC_MANAGED_PLIST = "com.anthropic.claudefordesktop.plist"
 private const val LIBRARY_FILE_SUFFIX = ".json"
 private const val APP_GATEWAY_BASE_URL = "inferenceGatewayBaseUrl"
+private const val CREDENTIAL_HELPER = "inferenceCredentialHelper"
 
 /** Desktop's key for the headers every request of its carries, [APP_MODE_HEADER] among them. */
 internal const val APP_HEADERS: String = "inferenceCustomHeaders"

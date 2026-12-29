@@ -153,16 +153,19 @@ internal class KimiOAuth {
 
     /** The flat auth-file shape (expires_at = now/1000 + expires_in, unix SECONDS). */
     public fun kimiAuthJson(tokens: KimiRefreshedTokens, nowMs: Long): JsonObject = buildJsonObject {
+        val expiresAtMs = CredentialExpiry.expiryFromNowMs(nowMs, tokens.expiresIn)
         put(F_ACCESS_TOKEN, JsonPrimitive(tokens.accessToken))
         put(F_REFRESH_TOKEN, JsonPrimitive(tokens.refreshToken))
         // DR-177: the file's unit is unix SECONDS, so the shared millisecond conversion is
         // divided back down rather than skipped. Byte-identical for every representable
         // lifetime — floor(now/1000) + s and floor((now + 1000s)/1000) are the same integer —
         // and only the wrapping and negative cases change, which is the whole row.
-        put("expires_at", JsonPrimitive(CredentialExpiry.expiryFromNowMs(nowMs, tokens.expiresIn) / MS_PER_S))
+        put("expires_at", JsonPrimitive(expiresAtMs / MS_PER_S))
         put("scope", JsonPrimitive(tokens.scope))
         put("token_type", JsonPrimitive(tokens.tokenType))
-        put(F_EXPIRES_IN, JsonPrimitive(tokens.expiresIn))
+        // The lifetime behind that expires_at, which is the granted one whenever it is usable: KimiAuthProvider renews
+        // from half of it on, so an unusable one kept here would renew a fresh token on every lookup.
+        put(F_EXPIRES_IN, JsonPrimitive((expiresAtMs - nowMs) / MS_PER_S))
     }
 
     /**

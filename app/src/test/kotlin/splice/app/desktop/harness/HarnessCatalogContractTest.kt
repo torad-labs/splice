@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.DaemonDesktop
+import splice.app.desktop.runToEnd
 import splice.core.mcp.McpHarness
 import splice.core.topology.TopologyWriteResult
 import splice.core.util.EnvReader
@@ -83,15 +84,16 @@ class HarnessCatalogContractTest {
         val env = mapOf("HOME" to tmp.toString(), "XDG_CONFIG_HOME" to tmp.resolve("config").toString())
         val programs = DesktopPrograms(state, EnvReader { env[it] }, pipe)
         programs.lay()
-        val child = ProcessBuilder(programs.launch.toString(), "claude", "--model=claude-antigravity--neon")
-            .directory(tmp.toFile()).apply {
-                environment().clear()
-                environment()["PATH"] = "/usr/bin:/bin"
-            }.start()
-        val received = child.inputStream.bufferedReader().readText()
-        assertEquals(0, child.waitFor(), child.errorStream.bufferedReader().readText())
+        val launched = runToEnd(
+            ProcessBuilder(programs.launch.toString(), "claude", "--model=claude-antigravity--neon")
+                .directory(tmp.toFile()).apply {
+                    environment().clear()
+                    environment()["PATH"] = "/usr/bin:/bin"
+                },
+        )
+        assertEquals(0, launched.code, launched.err)
         val expected = checkNotNull(javaClass.getResource("/contracts/desktop-harnesses.v1.json")).readText()
-        assertEquals(expected, received)
+        assertEquals(expected, launched.out)
     }
 
     @Test

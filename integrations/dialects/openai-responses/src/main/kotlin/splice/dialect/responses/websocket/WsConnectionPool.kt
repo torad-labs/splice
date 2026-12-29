@@ -55,8 +55,8 @@ internal class WsConnectionPool(
         // The previous round's terminal must not make this round's first frame look like a late tail. The fence is
         // per-round, and this is the one place a round starts.
         conn.terminalSeen.set(false)
-        // Any abort still armed by the previous round is stale.
-        conn.lease.incrementAndGet()
+        // Any abort still armed by the previous round is stale, or has already closed the socket: dead below.
+        conn.renewLease()
         conn.pulse.roundStarted()
         if (!conn.dead.get()) return true
         conn.pulse.roundEnded()

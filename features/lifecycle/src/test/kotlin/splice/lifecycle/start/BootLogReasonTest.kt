@@ -2,18 +2,15 @@
 // prints its tail.
 package splice.lifecycle.start
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.UserHome
-import splice.core.terminal.TerminalOutput
-import splice.daemonclient.DaemonHealth
-import splice.storage.config.RunningJar
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
+
+private const val GIANT_LINE = 8 * 1024 * 1024
 
 class BootLogReasonTest {
 
@@ -22,7 +19,7 @@ class BootLogReasonTest {
         val logs = Files.createDirectories(tmp.resolve(".splice").resolve("logs"))
         Files.writeString(logs.resolve("daemon-boot.log"), "")
 
-        val printed = withHomeCapturingStdout(tmp) { spawn().printBootLogTail() }
+        val printed = BootLogRig.printedFrom(tmp)
 
         assertFalse(printed.contains("last boot output"), "a header over an empty boot log: $printed")
         assertTrue(printed.contains("left no reason"), printed)
@@ -35,25 +32,24 @@ class BootLogReasonTest {
         val reason = "[daemon] control plane could not bind :47360 (Address already in use); another owns it, exiting"
         Files.writeString(logs.resolve("daemon-boot.log"), "$reason\n")
 
-        val printed = withHomeCapturingStdout(tmp) { spawn().printBootLogTail() }
+        val printed = BootLogRig.printedFrom(tmp)
 
         assertTrue(printed.contains("last boot output"), printed)
         assertTrue(printed.contains("Address already in use"), printed)
     }
 
-    private fun spawn() = DaemonSpawn(TerminalOutput(::println), DaemonHealth(), RunningJar { null })
+    /** RED before: the whole log was read for its last lines, and a giant line was printed whole. */
+    @Test
+    fun `a boot that printed one giant line still ends with its reason`(@TempDir tmp: Path) {
+        val logs = Files.createDirectories(tmp.resolve(".splice").resolve("logs"))
+        val noisy = "head -c $GIANT_LINE /dev/zero | tr '\\0' x; echo; echo 'Address already in use'"
+        val boot = ProcessBuilder("/bin/sh", "-c", noisy)
+            .redirectOutput(logs.resolve("daemon-boot.log").toFile()).start()
+        assertEquals(0, boot.waitFor())
 
-    private fun withHomeCapturingStdout(home: Path, block: () -> Unit): String {
-        val savedOut = System.out
-        val out = ByteArrayOutputStream()
-        try {
-            UserHome.within(home) {
-                System.setOut(PrintStream(out, true))
-                block()
-            }
-        } finally {
-            System.setOut(savedOut)
-        }
-        return out.toString()
+        val printed = BootLogRig.printedFrom(tmp)
+
+        assertTrue(printed.length < GIANT_LINE, "the whole line was printed: ${printed.length} characters")
+        assertEquals("Address already in use", printed.trimEnd().lines().last())
     }
 }

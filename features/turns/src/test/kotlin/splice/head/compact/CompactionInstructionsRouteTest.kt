@@ -21,6 +21,7 @@ import splice.core.compaction.CompactionConfig
 import splice.core.compaction.CompactionModelConfig
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.head.NoCompaction
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.storage.compaction.CompactionInstructions
@@ -45,9 +46,7 @@ class CompactionInstructionsRouteTest {
         )
         val head = TurnsHead(
             "claudex",
-            object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
+            NoCompaction,
             ModelCatalog(
                 "claude-codex--",
                 listOf(ModelEntry("astra", contextWindow = 400_000), ModelEntry("sol", contextWindow = 400_000)),

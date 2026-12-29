@@ -170,7 +170,7 @@ internal class ResponsesWsRunner(
             // Armed HERE because this is the only place the transport hands the connection out and
             // the head never sees one (module law).
             val lease = conn.lease.get()
-            abort = WsRoundAbort { if (conn.lease.get() == lease) conn.kill() }
+            abort = WsRoundAbort { conn.killIfHeld(lease) }
             pathPulse = WsPathPulse { conn.pulse.pingAgoMs() }
             pulse = conn.pulse
             // F7: frame + epoch captured atomically. Two calls (frameFor then epochOf) left a

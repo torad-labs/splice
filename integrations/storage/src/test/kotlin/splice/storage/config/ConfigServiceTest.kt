@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.Knob
+import splice.core.config.RetiredKnob
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -16,6 +17,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -130,13 +132,17 @@ class ConfigServiceTest {
 
     @Test
     fun `layer precedence - overrides then file then env then runtime`() {
+        val state = Files.createDirectories(tmp.resolve("state"))
+        state.resolve("config.json").writeText("""{"effort":"high","pinnedModel":"gpt-5.5"}""")
         val svc = service(
             env = mapOf("CLAUDEX_REASONING_EFFORT" to "xhigh"),
-            overrides = mapOf("effort" to "low", "pinnedModel" to "gpt-5.4"),
+            overrides = mapOf("effort" to "low", "pinnedModel" to "gpt-5.4", "maxQueued" to "77"),
         )
         // head TOML override beats default
-        assertEquals("gpt-5.4", svc.getConfig().pinnedModel)
-        // env beats override
+        assertEquals(77, svc.getConfig().maxQueued)
+        // the state file beats the override
+        assertEquals("gpt-5.5", svc.getConfig().pinnedModel)
+        // env beats both
         assertEquals("xhigh", svc.getConfig().effort)
         // runtime PATCH beats env
         svc.patch(mapOf("effort" to "medium"))
@@ -171,9 +177,11 @@ class ConfigServiceTest {
     @Test
     fun `patch persists applies and flags restart-required`() {
         val svc = service()
-        val result = svc.patch(mapOf("port" to 4000, "effort" to "high", "bogus" to 1, "maxInflight" to "unlimited"))
+        val asked = mapOf("port" to 4000, "effort" to "high", "bogus" to 1, "maxInflight" to "unlimited")
+        val result = svc.patch(asked + ("upstreamRetries" to 3))
         assertEquals(setOf("port", "effort", "maxInflight"), result.applied.keys)
-        assertEquals(mapOf("bogus" to "unknown key"), result.rejected)
+        val retired = RetiredKnob.UPSTREAM_RETRIES.retired
+        assertEquals(mapOf("bogus" to "unknown key", "upstreamRetries" to retired), result.rejected)
         // effort is snapshotted into providers at Daemon.start — honestly restart-required
         // (audit 2026-07-18); maxInflight stays the one hot knob.
         assertEquals(listOf("port", "effort"), result.restartRequired)
@@ -370,6 +378,22 @@ class ConfigServiceTest {
         assertTrue(persisted.contains("\"maxQueued\":77"))
         assertEquals("high", svc.getConfig().effort)
         assertEquals(77, svc.getConfig().maxQueued)
+
+        // `splice config fix` clears a retired key from the same file while the daemon saves.
+        val file = tmp.resolve("state/config.json")
+        repeat(40) { round ->
+            file.writeText("""{"foldMarkerText":"old"}""")
+            val together = CountDownLatch(1)
+            val clearing = FutureTask {
+                together.await()
+                SavedSettings(file).clear("foldMarkerText")
+            }
+            Thread(clearing).start()
+            together.countDown()
+            svc.patch(mapOf("maxQueued" to 100 + round))
+            assertTrue(clearing.get(), "round $round")
+            assertEquals("{\"maxQueued\":${100 + round}}\n", file.readText())
+        }
     }
 
     @Test

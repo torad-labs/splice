@@ -65,7 +65,6 @@ internal object CodeModeSourceReplay {
     ): List<ResponsesCodeModeReplay> {
         val anchor = before ?: after ?: return replay + missing
         val index = replay.indexOfFirst { holds(listOf(it), missing.logicalOffset, anchor) }
-        if (index < 0) return replay + missing
         val segment = replay[index]
         val anchorAt = segment.items.indexOfFirst { CodeModeReasoningIdentity.same(it, anchor) }
         val at = anchorAt + if (before == null) 1 else 0

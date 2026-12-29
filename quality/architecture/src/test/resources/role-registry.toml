@@ -10,8 +10,8 @@ reason = """ConfigBackup (app ConfigFixSession.kt) copies a config file before t
 
 [[groups]]
 signature = "(Path)->Unit"
-names = ["ProjectServed", "RotationArchive"]
-reason = """ProjectServed (app ModProjects.kt) is told once, the first time a session in a folder Claude Code trusts asks for that folder's extensions; the mod runner answers by watching the folder's .splice/mods so its packages start. RotationArchive (core JsonlSink.kt) is handed a log segment that is about to be replaced and moves it out first. Wiring the archive as ProjectServed would move a project's folder away as if it were a rolled log; wiring the project watch as RotationArchive would start mod packages from a log segment path."""
+names = ["ProjectServed", "RetireRecord", "RotationArchive"]
+reason = """ProjectServed (app ModProjects.kt) is told once, the first time a session in a folder Claude Code trusts asks for that folder's extensions; the mod runner answers by watching the folder's .splice/mods so its packages start. RotationArchive (core JsonlSink.kt) is handed a log segment that is about to be replaced and moves it out first. Wiring the archive as ProjectServed would move a project's folder away as if it were a rolled log; wiring the project watch as RotationArchive would start mod packages from a log segment path. RetireRecord (app HeadBackup.kt) is handed the folder of a finished backup of an old command and records the retirement before anything is removed, so what is removed can be restored. Wired as either of the others, a retirement would remove files with no record of where they went; either of them wired as RetireRecord would list a project folder or a log segment as a command's backup."""
 
 [[groups]]
 signature = "()->PerfAggregateSnapshot"

@@ -16,25 +16,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import splice.app.Daemon
 import splice.app.desktop.Format
 import splice.app.desktop.FormatProvider
 import splice.core.client.SPLICE_CLIENT_HEADER
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import splice.core.util.EnvReader
-import splice.head.awaitListening
-import splice.server.command.ServerCommand
 import splice.storage.config.MgmtKey
-import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
-import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.Duration
 import java.time.Instant
 
 class ServerUpstreamAvailabilityTest {
@@ -86,20 +77,17 @@ class ServerUpstreamAvailabilityTest {
         getValue("upstreams").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content }
 }
 
-private class AvailabilityServer(private val dir: Path, base: String, pooled: Boolean) {
+private class AvailabilityServer(dir: Path, base: String, pooled: Boolean) {
     private val control = TestPorts.reserve()
     private val listen = TestPorts.reserve()
     private val signal = dir.resolve("box.state")
-    private val stateDir = dir.resolve("state")
-    private val paths = StatePaths(baseOverride = stateDir)
     private val http = HttpClient.newHttpClient()
-    private val config = dir.resolve("splice.toml")
     private val routes = listOf(
         TurnRoute("/claude-state/v1/messages", "team-model"),
         TurnRoute("/door/v1/messages", "claude-state--team-model"),
         TurnRoute("/claude-state/v1/chat/completions", "team-model", openAi = true),
     )
-    private val daemon: Daemon
+    private val daemon: ServerModeDaemon
     private lateinit var key: String
 
     init {
@@ -140,23 +128,13 @@ private class AvailabilityServer(private val dir: Path, base: String, pooled: Bo
             [heads.box.claude]
             command = "claude-state"
         """.trimIndent()
-        Files.writeString(config, toml)
-        daemon = Daemon(TopologyLoader.parse(toml), statePaths = paths, log = {}, topologyPath = config)
+        daemon = ServerModeDaemon(dir, toml, control, listen)
     }
 
     suspend fun start() {
         write("starting")
         daemon.start()
-        awaitListening(control, listen)
-        val env = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$stateDir", "HOME" to "$dir")
-        val printed = StringBuilder()
-        val command = ServerCommand(
-            TerminalOutput { printed.appendLine(it) },
-            TerminalOutput { },
-            EnvReader { env[it] },
-        )
-        assertEquals(0, command.run(listOf("key", "create", "--person", "ola@example.com")), printed.toString())
-        key = printed.lines().first()
+        key = daemon.command("key", "create", "--person", "ola@example.com")
     }
 
     fun write(text: String) {
@@ -218,7 +196,7 @@ private class AvailabilityServer(private val dir: Path, base: String, pooled: Bo
     }
 
     private fun upstreams(): JsonObject {
-        val ask = request(control, "/api/server/upstreams", MgmtKey(paths).get()).GET().build()
+        val ask = ServerModeHttp.request(control, "/api/server/upstreams", MgmtKey(daemon.paths).get()).GET().build()
         val reply = http.send(ask, HttpResponse.BodyHandlers.ofString())
         assertEquals(200, reply.statusCode(), reply.body())
         return Json.parseToJsonElement(reply.body()).jsonObject
@@ -226,18 +204,13 @@ private class AvailabilityServer(private val dir: Path, base: String, pooled: Bo
 
     private fun turn(route: TurnRoute, clientVersion: String? = null): HttpResponse<String> {
         val body = """{"model":"${route.model}","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}"""
-        val ask = request(listen, route.path, key)
+        val ask = ServerModeHttp.request(listen, route.path, key)
             .apply { clientVersion?.let { header(SPLICE_CLIENT_HEADER, it) } }
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
         return http.send(ask, HttpResponse.BodyHandlers.ofString())
     }
-
-    private fun request(port: Int, path: String, bearer: String): HttpRequest.Builder =
-        HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
-            .timeout(Duration.ofSeconds(10))
-            .header("Authorization", "Bearer $bearer")
 
     private data class TurnRoute(val path: String, val model: String, val openAi: Boolean = false)
 }

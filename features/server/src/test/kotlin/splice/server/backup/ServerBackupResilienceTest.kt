@@ -123,15 +123,7 @@ internal class ServerBackupResilienceTest {
         val nextResponse = AtomicReference(404 to "")
         val server = startCannedServer(nextResponse)
         try {
-            val env = EnvReader { name -> mapOf("K" to "access", "S" to "secret")[name] }
-            val config = ServerBackup(
-                to = "s3://missing-bucket/prod",
-                endpoint = "http://127.0.0.1:${server.address.port}",
-                region = "us-east-1",
-                pathStyle = true,
-                accessKeyEnv = "K",
-                secretKeyEnv = "S",
-            )
+            val config = bucketAt(server)
             val freshDisk = work.resolve("s3-fail-closed")
             val failCases = listOf(
                 404 to "<Error><Code>NoSuchBucket</Code><Message>bucket does not exist</Message></Error>",
@@ -142,18 +134,62 @@ internal class ServerBackupResilienceTest {
             for (case in failCases) {
                 nextResponse.set(case)
                 val failure = assertThrows(IllegalStateException::class.java) {
-                    ServerBackupStore(config, freshDisk, run).restoreIfEmpty(env)
+                    ServerBackupStore(config, freshDisk, run).restoreIfEmpty(bucketEnv)
                 }
                 assertTrue("refusing to start empty" in failure.message.orEmpty(), failure.message)
             }
 
             nextResponse.set(404 to """<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchKey</Code></Error>""")
-            ServerBackupStore(config, freshDisk, run).restoreIfEmpty(env)
+            ServerBackupStore(config, freshDisk, run).restoreIfEmpty(bucketEnv)
             assertFalse(Files.exists(freshDisk.resolve(KEYS_FILE)))
         } finally {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `bucket snapshot target reads Missing only from a whole S3 error document whose own code is NoSuchKey`() {
+        val nextResponse = AtomicReference(404 to "")
+        val server = startCannedServer(nextResponse)
+        try {
+            val config = bucketAt(server)
+            val freshDisk = work.resolve("s3-not-the-bucket")
+            val notTheBucketsAnswer = listOf(
+                "<html><Error><Code>NoSuchKey</Code></Error></html>",
+                "<Error><Code>NoSuchKey</Code>",
+                "<Error><Message>for example <Code>NoSuchKey</Code></Message></Error>",
+                "<Error><Code>NoSuchKey</Code></Error> and more",
+            )
+            for (body in notTheBucketsAnswer) {
+                nextResponse.set(404 to body)
+                val failure = assertThrows(
+                    IllegalStateException::class.java,
+                    { ServerBackupStore(config, freshDisk, run).restoreIfEmpty(bucketEnv) },
+                    body,
+                )
+                assertTrue("refusing to start empty" in failure.message.orEmpty(), failure.message)
+            }
+
+            val wholeDocument = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Message>The specified key does " +
+                "not exist.</Message><Code>NoSuchKey</Code><Key>prod/splice-state/latest.json</Key></Error>\n"
+            nextResponse.set(404 to wholeDocument)
+            ServerBackupStore(config, freshDisk, run).restoreIfEmpty(bucketEnv)
+            assertFalse(Files.exists(freshDisk.resolve(KEYS_FILE)))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private val bucketEnv = EnvReader { name -> mapOf("K" to "access", "S" to "secret")[name] }
+
+    private fun bucketAt(server: HttpServer) = ServerBackup(
+        to = "s3://missing-bucket/prod",
+        endpoint = "http://127.0.0.1:${server.address.port}",
+        region = "us-east-1",
+        pathStyle = true,
+        accessKeyEnv = "K",
+        secretKeyEnv = "S",
+    )
 
     private fun sampleSnapshotFiles(): Map<String, String> = mapOf(
         KEYS_FILE to """{"keys":[{"id":"k1"}]}""",

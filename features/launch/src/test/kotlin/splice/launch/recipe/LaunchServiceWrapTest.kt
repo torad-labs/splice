@@ -51,15 +51,6 @@ import kotlin.io.path.writeText
 // why: the shape of the id Claude Code gives a session, as the hook names it
 private const val SESSION = "5e3c1a2b-0d4f-4c6e-8a9b-1c2d3e4f5a6b"
 
-// why: on a Mac every launch carries splice's mark in a --settings of its own (LaunchMarker), since macOS hides a
-// hardened client's environment from ps; elsewhere nothing is added. The OS decides, so the OS is asked here.
-private val launchMark: List<String> =
-    if (System.getProperty("os.name").orEmpty().startsWith("Mac")) {
-        listOf("--settings", """{"spliceLaunch":true}""")
-    } else {
-        emptyList()
-    }
-
 class LaunchServiceWrapTest(@param:TempDir private val tmp: Path) {
 
     private fun spec(head: String, forwardClientAuth: Boolean = false) = LaunchSpec(
@@ -104,6 +95,9 @@ class LaunchServiceWrapTest(@param:TempDir private val tmp: Path) {
         settings.writeText("{")
         assertEquals(3, (start(true) as LaunchOutcome.Refused).choices?.options?.size)
         assertTrue("last good" in (start(false) as LaunchOutcome.Ready).recipe.warning.orEmpty())
+        val effective = Json.parseToJsonElement(tmp.resolve(".claude-test/settings.json").readText()).jsonObject
+        val denied = effective.getValue("permissions").jsonObject.getValue("deny").jsonArray
+        assertEquals(listOf("Read(.env)"), denied.map { it.jsonPrimitive.content })
     }
 
     @Test

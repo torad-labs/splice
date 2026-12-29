@@ -22,14 +22,6 @@ class ProjectResolverTest {
         return at
     }
 
-    private fun worktree(of: Path, at: Path, name: String): Path {
-        Files.createDirectories(of.resolve(".git/worktrees/$name"))
-        Files.writeString(of.resolve(".git/worktrees/$name/commondir"), "../..\n")
-        Files.createDirectories(at)
-        Files.writeString(at.resolve(".git"), "gitdir: ${of.resolve(".git/worktrees/$name")}\n")
-        return at
-    }
-
     private fun resolver(base: Path, folders: List<String>) =
         ProjectResolver(folders, RepoResolver(extraRoots = listOf(base.toString()), home = null))
 
@@ -39,8 +31,8 @@ class ProjectResolverTest {
         val projects = Files.createDirectories(base.resolve("projects"))
         val main = repo(projects.resolve("acme/repo"), "git@github.com:torad/splice.git")
         Files.createDirectories(projects.resolve("acme/api"))
-        val inside = worktree(main, main.resolve(".claude/worktrees/feature"), "feature")
-        val outside = worktree(main, base.resolve("elsewhere/wt"), "wt")
+        val inside = GitLayouts.worktree(main, main.resolve(".claude/worktrees/feature"), "feature")
+        val outside = GitLayouts.worktree(main, base.resolve("elsewhere/wt"), "wt")
         val resolver = resolver(base, listOf(projects.toString()))
 
         val expected = ProjectRef(
@@ -103,7 +95,7 @@ class ProjectResolverTest {
         val base = tmp.toRealPath()
         val plain = repo(base.resolve("checkout-dir"), "https://user:secret@github.com/torad/splice.git")
         val noRemote = repo(base.resolve("local-only"))
-        val linked = worktree(plain, base.resolve("elsewhere/wt"), "wt")
+        val linked = GitLayouts.worktree(plain, base.resolve("elsewhere/wt"), "wt")
         val resolver = resolver(base, emptyList())
 
         assertEquals(

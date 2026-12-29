@@ -59,7 +59,9 @@ class SessionsJsonTest {
         assertEquals(1, lines.size, "one document, on one line: $lines")
         val document = Json.parseToJsonElement(lines.single()).jsonObject
         assertEquals(JsonNull, document["error"])
-        val sessions = document.getValue("sessions").jsonArray.map { it.jsonObject }.associateBy { it.pid() }
+        val printed = document.getValue("sessions").jsonArray.map { it.jsonObject }
+        assertEquals(listOf(11L, 12L, 13L), printed.map { it.pid() }.sorted(), "one object per registration")
+        val sessions = printed.associateBy { it.pid() }
         val alpha = sessions.getValue(11L)
         assertEquals("aaaa1111-0000-4000-8000-000000000001", alpha.text("sessionId"))
         assertEquals("alpha", alpha.text("name"))

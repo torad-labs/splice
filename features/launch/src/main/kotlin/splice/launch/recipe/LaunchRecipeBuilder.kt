@@ -84,8 +84,8 @@ internal class LaunchRecipeBuilder(
     }
 
     /** MCP hub step 6: what the hub adds to this launch. A wrapped launch reads the user's own config home and falls
-     *  back to the V4-445 file; a head's launch reads the head's home. [asked], the person's words, decide whether the
-     *  daemon's own servers join them. */
+     *  back to the V4-445 file; a head's launch reads the head's home. [asked], the person's words, decide whether it
+     *  takes any (OwnServersAsked), and whether the daemon's own servers join them. */
     private fun hubArgs(
         caller: LaunchCaller,
         wrapped: WrappedLaunch?,
@@ -100,7 +100,8 @@ internal class LaunchRecipeBuilder(
             claude = Path.of(claude),
             overlayHead = effective.signIn.headKey.takeIf { wrapped != null },
         )
-        val carried = plugins.hubLaunch?.args(launch) ?: HubLaunchArgs(emptyList())
+        val hub = plugins.hubLaunch?.takeUnless { OwnServersAsked().leftOut(asked) }
+        val carried = hub?.args(launch) ?: HubLaunchArgs(emptyList())
         // a wrapped launch is the door's; a head's own launch is its head's, in the words a mode's manifest uses
         val asking = if (wrapped == null) OWN_MCP_CALLER_HEAD else OWN_MCP_CALLER_DOOR
         val head = effective.signIn.headKey
@@ -126,7 +127,8 @@ internal class LaunchRecipeBuilder(
      *  `env` WITHOUT -i, so a head launched from inside another head's session inherits the OUTER
      *  recipe (the same mechanism that let the mgmt key reach a native head — DR-30). Three
      *  classes: (1) a foreign head strips the client's Anthropic session; a native head keeps it —
-     *  those variables ARE the credential being forwarded. (2) Gateway model discovery, retired:
+     *  those variables ARE the credential being forwarded, and it takes out the outer recipe's word that hides
+     *  /login and /logout, its one way to heal that credential. (2) Gateway model discovery, retired:
      *  an ambient =1 would re-add the wrapped /v1/models spelling this recipe keeps out of the
      *  picker. (3) Every alias-tier triplet this head does NOT emit — an explicit-slots head that
      *  omits a tier must not let the outer head's value leak through and point that tier at a
@@ -168,7 +170,7 @@ internal class LaunchRecipeBuilder(
         // Claude session must not inherit it. On the gateway: every way past it and every list but its own.
         val unset = auth + GATEWAY_DISCOVERY + absentTiers + clientModels + config + providerSwitches +
             listOfNotNull(FIRST_PARTY_ENV.takeUnless { spec.gateway.reachesAnthropic }) +
-            LaunchTelemetry.cleared(held) + gateway?.let { onGateway.unset }.orEmpty()
+            LOGIN_SWITCHES + LaunchTelemetry.cleared(held) + gateway?.let { onGateway.unset }.orEmpty()
         return LaunchEnvironment(env, unset.distinct() - env.keys)
     }
 
@@ -224,8 +226,7 @@ internal class LaunchRecipeBuilder(
             // door and the only one that can heal a rejected credential — splice runs no sign-in
             // flow of its own for this head precisely because the client's still works.
             if (!spec.gateway.forwardClientAuth) {
-                put("DISABLE_LOGIN_COMMAND", "1")
-                put("DISABLE_LOGOUT_COMMAND", "1")
+                LOGIN_SWITCHES.forEach { put(it, "1") }
             }
             // Auto mode asks Anthropic's server to check each action. A translated head is not Anthropic, so that
             // check can never come back, and Claude Code stops the first checked action to tell the user their
@@ -252,6 +253,9 @@ internal class LaunchRecipeBuilder(
         return LaunchModelEnvironment.windowHeader(spec) + spec.gateway.proofLines + client + optOut
     }
 }
+
+/** Claude Code's switches that hide its own /login and /logout. */
+private val LOGIN_SWITCHES = listOf("DISABLE_LOGIN_COMMAND", "DISABLE_LOGOUT_COMMAND")
 
 /** The variable that moves Claude Code's whole config root, and its global .claude.json with it. */
 private const val CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR"

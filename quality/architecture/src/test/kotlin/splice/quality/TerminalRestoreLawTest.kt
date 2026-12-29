@@ -13,16 +13,18 @@
 // DENOMINATOR. Every .kt file in that directory on disk. Zero files, or a missing package
 // directory, is a FAILURE, not a pass. There is no allowlist and no exemption table.
 //
-// PARSE. Sources are tokenized (comments dropped, string literals kept as STRING tokens,
-// identifiers as IDENT). This is not a substring grep: stty in a comment does not count; the
-// command string "stty" does.
+// PARSE. The compiler's own syntax tree (KotlinPsi). This is not a substring grep: stty in a comment
+// does not count; the command string "stty" does.
 //
 // VIOLATIONS, failed BY NAME:
-//   1. STRING token stty in any file other than TerminalMode.kt
-//   2. STRING token -icanon (the raw-mode entry flags) outside the body of TerminalMode.raw —
+//   1. the string "stty" in any file other than TerminalMode.kt
+//   2. the string "-icanon" (the raw-mode entry flags) outside the body of TerminalMode.raw —
 //      including in TerminalMode.kt itself if it is not inside fun raw
 package splice.quality
 
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -35,196 +37,32 @@ internal object TerminalRestore {
     const val TERMINAL_MODE = "TerminalMode.kt"
     private const val STTY = "stty"
     private const val RAW_FLAG = "-icanon"
-    private const val NOT_RAW = -1
-    private const val NO_BODY = -2
 
-    data class Token(val kind: String, val value: String, val line: Int)
+    fun checkFile(name: String, source: String): List<String> =
+        PsiTreeUtil.findChildrenOfType(KotlinPsi.psi.createFile(source), KtStringTemplateExpression::class.java)
+            .flatMap { literal -> problemsFor(name, literal, KotlinText.lineOf(source, literal.textRange.startOffset)) }
 
-    /** Tokens of kind STRING, IDENT, LBRACE/RBRACE or LT/GT; comments dropped, everything else skipped. */
-    fun tokenize(source: String): List<Token> = Tokenizer(source).run()
-
-    /** The checker's lexer, one method per lexeme class; every step leaves the cursor advanced. */
-    private class Tokenizer(private val source: String) {
-        private val tokens = mutableListOf<Token>()
-        private var i = 0
-        private var line = 1
-
-        fun run(): List<Token> {
-            while (i < source.length) step()
-            return tokens
-        }
-
-        private fun step() {
-            val ch = source[i]
-            when {
-                ch.isWhitespace() -> whitespace(ch)
-                source.startsWith("//", i) -> lineComment()
-                source.startsWith("/*", i) -> blockComment()
-                source.startsWith("\"\"\"", i) -> rawString()
-                ch == '"' -> quotedString()
-                isAlpha(ch) || ch == '_' -> identifier()
-                else -> punctuation(ch)
-            }
-        }
-
-        private fun whitespace(ch: Char) {
-            if (ch == '\n') line += 1
-            i += 1
-        }
-
-        /** The newline itself is left for [whitespace]; a comment with no newline ends the walk. */
-        private fun lineComment() {
-            val newline = source.indexOf('\n', i)
-            i = if (newline < 0) source.length else newline
-        }
-
-        /** An unterminated block comment ends the walk, as it did in the checker. */
-        private fun blockComment() {
-            val end = source.indexOf("*/", i + 2)
-            if (end < 0) i = source.length else advanceTo(end + 2)
-        }
-
-        /** The token carries the line the literal OPENS on; an unterminated one ends the walk. */
-        private fun rawString() {
-            val end = source.indexOf("\"\"\"", i + 3)
-            if (end < 0) {
-                tokens += Token("STRING", source.substring(i + 3), line)
-                i = source.length
-            } else {
-                tokens += Token("STRING", source.substring(i + 3, end), line)
-                advanceTo(end + 3)
-            }
-        }
-
-        /** Escapes are dropped from the value (`\"` is not a closer); the token opens on this line. */
-        private fun quotedString() {
-            var j = i + 1
-            val bits = StringBuilder()
-            while (j < source.length && source[j] != '"') {
-                if (source[j] == '\\') {
-                    j += 2
-                } else {
-                    bits.append(source[j])
-                    j += 1
-                }
-            }
-            tokens += Token("STRING", bits.toString(), line)
-            line += source.substring(i, minOf(j, source.length)).count { it == '\n' }
-            i = if (j < source.length) j + 1 else source.length
-        }
-
-        private fun identifier() {
-            var j = i + 1
-            while (j < source.length && isIdentifierChar(source[j])) j += 1
-            tokens += Token("IDENT", source.substring(i, j), line)
-            i = j
-        }
-
-        private fun punctuation(ch: Char) {
-            val kind = when (ch) {
-                '{' -> "LBRACE"
-                '}' -> "RBRACE"
-                '<' -> "LT"
-                '>' -> "GT"
-                else -> null
-            }
-            if (kind != null) tokens += Token(kind, ch.toString(), line)
-            i += 1
-        }
-
-        private fun advanceTo(end: Int) {
-            line += source.substring(i, end).count { it == '\n' }
-            i = end
-        }
-    }
-
-    // Kotlin identifiers are ASCII here, and a non-ASCII identifier would not be a token this law
-    // has an opinion about either way.
-    private fun isAlpha(ch: Char): Boolean = ch in 'A'..'Z' || ch in 'a'..'z'
-    private fun isAlnum(ch: Char): Boolean = isAlpha(ch) || ch in '0'..'9'
-    private fun isIdentifierChar(ch: Char): Boolean = isAlnum(ch) || ch == '_'
-
-    private fun Token.isIdent(name: String): Boolean = kind == "IDENT" && value == name
-    private fun List<Token>.identAt(j: Int, name: String): Boolean = j in indices && this[j].isIdent(name)
-    private fun List<Token>.kindAt(j: Int, kind: String): Boolean = j in indices && this[j].kind == kind
-
-    /** Line numbers of STRING tokens that sit inside `fun raw { ... }`. */
-    fun rawFunctionStringLines(tokens: List<Token>): Set<Int> {
-        val lines = mutableSetOf<Int>()
-        var i = 0
-        while (i < tokens.size) {
-            val open = rawBodyOpen(tokens, i)
-            i = when (open) {
-                NOT_RAW -> i + 1
-                // The checker stopped its walk at a `fun raw` whose signature never reaches a brace.
-                NO_BODY -> tokens.size
-                else -> collectBody(tokens, open, lines)
-            }
-        }
-        return lines
-    }
-
-    /** Where `fun raw`'s body opens when [at] starts one: the LBRACE index, [NO_BODY] when the
-     *  signature never reaches a brace, [NOT_RAW] when this is not `fun raw` at all. */
-    private fun rawBodyOpen(tokens: List<Token>, at: Int): Int {
-        val name = if (tokens[at].isIdent("fun")) afterTypeParameters(tokens, at + 1) else -1
-        if (!tokens.identAt(name, "raw")) return NOT_RAW
-        var j = name
-        while (j < tokens.size && tokens[j].kind != "LBRACE") j += 1
-        return if (j < tokens.size) j else NO_BODY
-    }
-
-    /** [j] itself unless it opens a `<...>` type-parameter list (`fun <T> raw`), then the index
-     *  after its closing `>` — the end of the tokens when it never closes. */
-    private fun afterTypeParameters(tokens: List<Token>, j: Int): Int {
-        if (!tokens.kindAt(j, "LT")) return j
-        var depth = 0
-        var k = j
-        while (k < tokens.size) {
-            val kind = tokens[k].kind
-            k += 1
-            if (kind == "LT") depth += 1
-            if (kind == "GT") depth -= 1
-            if (kind == "GT" && depth == 0) break
-        }
-        return k
-    }
-
-    /** Adds the lines of STRING tokens between the brace at [open] and its match to [lines];
-     *  returns the index after the closing brace (past the end when it never closes). */
-    private fun collectBody(tokens: List<Token>, open: Int, lines: MutableSet<Int>): Int {
-        var depth = 0
-        var k = open
-        while (k < tokens.size) {
-            val (kind, _, line) = tokens[k]
-            if (kind == "LBRACE") depth += 1
-            if (kind == "RBRACE") depth -= 1
-            if (kind == "STRING") lines += line
-            if (kind == "RBRACE" && depth == 0) break
-            k += 1
-        }
-        return k + 1
-    }
-
-    fun checkFile(name: String, source: String): List<String> {
-        val tokens = tokenize(source)
+    /** The violations one string literal carries: a stray stty, a raw-mode flag outside the bracket. */
+    private fun problemsFor(name: String, literal: KtStringTemplateExpression, line: Int): List<String> {
+        val value = literal.entries.joinToString("") { it.text }
         val inTerminalMode = name == TERMINAL_MODE
-        val rawLines = if (inTerminalMode) rawFunctionStringLines(tokens) else emptySet()
-        return tokens.filter { it.kind == "STRING" }.flatMap { problemsFor(name, it, inTerminalMode, rawLines) }
-    }
-
-    /** The violations one STRING token carries: a stray stty, a raw-mode flag outside the bracket. */
-    private fun problemsFor(name: String, token: Token, inTerminalMode: Boolean, rawLines: Set<Int>): List<String> {
         val problems = mutableListOf<String>()
-        if (token.value == STTY && !inTerminalMode) {
-            problems += "$name:${token.line}: stty invocation outside $TERMINAL_MODE"
+        if (value == STTY && !inTerminalMode) {
+            problems += "$name:$line: stty invocation outside $TERMINAL_MODE"
         }
-        val bracketed = inTerminalMode && token.line in rawLines
-        if (token.value == RAW_FLAG && !bracketed) {
-            problems += "$name:${token.line}: raw-mode entry (-icanon) is not inside TerminalMode.raw"
+        val bracketed = inTerminalMode && insideRaw(literal)
+        if (value == RAW_FLAG && !bracketed) {
+            problems += "$name:$line: raw-mode entry (-icanon) is not inside TerminalMode.raw"
         }
         return problems
     }
+
+    /** Whether [literal] stands in the body of a `fun raw`, at any depth. */
+    private fun insideRaw(literal: KtStringTemplateExpression): Boolean =
+        generateSequence(literal.parent) { it.parent }.filterIsInstance<KtNamedFunction>()
+            .filter { it.name == "raw" }
+            .mapNotNull { it.bodyExpression }
+            .any { body -> PsiTreeUtil.isAncestor(body, literal, false) }
 
     /** The prompt package's .kt files, sorted by name; null when the directory is missing. */
     fun promptFiles(promptDir: File): List<File>? {
@@ -243,9 +81,7 @@ internal object TerminalRestore {
                 problems += "$rel: unreadable ($exc)"
                 continue
             }
-            for (hit in checkFile(path.name, source)) {
-                problems += if (hit.startsWith(path.name)) hit else "$rel: $hit"
-            }
+            problems += checkFile(path.name, source)
         }
         return problems
     }
@@ -270,9 +106,11 @@ class TerminalRestoreLawTest {
     fun `the law can actually fail - CW-9`(@TempDir root: File) {
         val promptDir = File(root, "integrations/terminal/src/main/kotlin/${TerminalRestore.PROMPT_PACKAGE}")
         val promptRel = "integrations/terminal/src/main/kotlin/${TerminalRestore.PROMPT_PACKAGE}"
-        val empty = TerminalRestore.checkTree(promptDir, promptRel, root)
-        assertTrue(empty.isNotEmpty()) { "empty tree must refuse to pass vacuously" }
+        val missing = TerminalRestore.checkTree(promptDir, promptRel, root)
+        assertEquals(listOf("prompt package missing: $promptRel"), missing)
         promptDir.mkdirs()
+        val empty = TerminalRestore.checkTree(promptDir, promptRel, root)
+        assertEquals(listOf("scanned zero files under $promptRel"), empty)
         File(promptDir, TerminalRestore.TERMINAL_MODE).writeText(COMPLIANT_TERMINAL)
         val bad = File(promptDir, "LooseStty.kt").apply { writeText(VIOLATION) }
         val red = TerminalRestore.checkTree(promptDir, promptRel, root)
@@ -293,6 +131,26 @@ class TerminalRestoreLawTest {
             TerminalRestore.checkTree(promptDir, promptRel, root),
             "stty in a comment does not count",
         )
+    }
+
+    @Test
+    fun `a quote character before the command does not hide it - CW-9`() {
+        val source = "internal fun go() {\n    val quote = '\"'\n    run(\"stty\")\n}\n"
+        val hits = TerminalRestore.checkFile("Loose.kt", source)
+        assertEquals(listOf("Loose.kt:3: stty invocation outside TerminalMode.kt"), hits)
+    }
+
+    @Test
+    fun `only the body of raw itself may enter raw mode - CW-9`() {
+        val beside = mapOf(
+            "after an expression-bodied raw" to "fun raw() = Unit\nfun loose() { run(\"-icanon\") }\n",
+            "on the line of a string in raw" to "\nfun raw() { run(\"ok\") }; fun loose() { run(\"-icanon\") }\n",
+        )
+        beside.forEach { (label, source) ->
+            val hits = TerminalRestore.checkFile(TerminalRestore.TERMINAL_MODE, source)
+            val loose = "TerminalMode.kt:2: raw-mode entry (-icanon) is not inside TerminalMode.raw"
+            assertEquals(listOf(loose), hits, label)
+        }
     }
 
     private companion object {

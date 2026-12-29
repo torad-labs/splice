@@ -20,22 +20,24 @@
 // This law is name-independent and repository-wide, which is the difference.
 //
 // DENOMINATOR, FROM THE SOURCE (§24). Every production Kotlin file of every module the BUILD
-// declares, walked through KotlinText.kotlinFiles and comment-stripped. A file is in scope when it
+// declares, walked through KotlinText.kotlinFiles, comments and strings left out. A file is in scope when it
 // DECLARES a multi-key numeric reader: a function taking `vararg <name>: String` and returning a
 // number. Nothing about the name, so a reader called firstOf, pick or readNum is seen.
 //
 // DELEGATION IS WHAT MAKES A SECOND DECLARATION LEGAL. UsageJson.firstNum exists and should: it is
 // a one-line wrapper (`= JsonScalars.firstLong(obj, *keys)`) that keeps a local name while the
 // parsing stays single-sourced. So a reader is a violation only when its own body does not call the
-// chain. "Its own body" is the span from the declaration to the next blank line — expression bodies
-// in this tree are one line, and a reader long enough to contain a blank line reds and is examined,
-// which is the fail-closed direction.
+// chain. "Its own body" is the body the compiler's parser gives that function, so a delegating
+// neighbour lends it nothing.
 //
 // THE ANCHOR REFUSES VACUITY. JsonScalars must itself declare the chain. If it stops — renamed,
 // moved, reshaped — then a reader elsewhere could not be recognised as a non-delegating copy
 // either, so the law fails BY NAME rather than grading nothing.
 package splice.quality
 
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -52,10 +54,15 @@ internal object UsageSingleAliasReader {
     /** The one chain, by the name every call site spells. */
     private val DELEGATES = Regex("""\bJsonScalars\s*\.\s*firstLong\s*\(""")
 
-    /** The declaration's own body: up to the next blank line, or the end of the file. */
-    private fun bodyOf(text: String, from: Int): String {
-        val end = text.indexOf("\n\n", from)
-        return if (end == -1) text.substring(from) else text.substring(from, end)
+    /** One file twice over, offset for offset: its syntax, and its text with comments and strings blanked. */
+    private class Source(raw: String) {
+        val code = KotlinText.blankCommentsAndStrings(raw)
+        private val file: KtFile by lazy { KotlinPsi.psi.createFile(raw) }
+
+        /** The code of the body of the function whose `fun` stands at [at], empty when it has none. */
+        fun bodyOf(at: Int): String =
+            PsiTreeUtil.getParentOfType(file.findElementAt(at), KtNamedFunction::class.java)?.bodyExpression
+                ?.textRange?.substring(code).orEmpty()
     }
 
     /** The anchor's own verdict: null when JsonScalars still declares the chain this law looks for. */
@@ -70,9 +77,9 @@ internal object UsageSingleAliasReader {
     }
 
     /** Every non-delegating multi-key reader declared in one file. */
-    private fun copiesIn(rel: String, text: String): List<String> =
-        MULTI_KEY_READER.findAll(text)
-            .filterNot { DELEGATES.containsMatchIn(bodyOf(text, it.range.last + 1)) }
+    private fun copiesIn(rel: String, source: Source): List<String> =
+        MULTI_KEY_READER.findAll(source.code)
+            .filterNot { DELEGATES.containsMatchIn(source.bodyOf(it.range.first)) }
             .map { match ->
                 "SECOND ALIAS READER: $rel declares `${match.groupValues[1]}`, a multi-key numeric reader that " +
                     "does not call firstLong — splice.core.util.JsonScalars.firstLong is the ONE usage alias " +
@@ -80,17 +87,17 @@ internal object UsageSingleAliasReader {
             }
             .toList()
 
-    /** Audit over repository-relative path -> COMMENT-STRIPPED source. Pure, so every refusal is
+    /** Audit over repository-relative path -> source text. Pure, so every refusal is
      *  provable against synthetic input. */
     fun audit(sources: Map<String, String>, chainRel: String): List<String> {
-        val code = sources.mapValues { KotlinText.blankCommentsAndStrings(it.value) }
-        val chain = code[chainRel]
+        val read = sources.mapValues { Source(it.value) }
+        val chain = read[chainRel]?.code
         val anchor = listOfNotNull(anchorProblem(chain, chainRel))
         // A missing anchor stops the sweep: with no chain to delegate to, every reader in the tree
         // would be reported, which buries the one problem that has to be fixed first.
         if (chain == null) return anchor
-        return anchor + code.toSortedMap().filterKeys { it != chainRel }
-            .flatMap { (rel, text) -> copiesIn(rel, text) }
+        return anchor + read.toSortedMap().filterKeys { it != chainRel }
+            .flatMap { (rel, source) -> copiesIn(rel, source) }
     }
 }
 
@@ -152,13 +159,20 @@ class UsageSingleAliasReaderLawTest {
             "a delegating sibling in the same file must not cover a re-deriving reader"
         }
 
-        // A reader that survives only in a comment was stripped before the live test ever saw it.
-        val stripped = COMPLIANT + (HUD to KotlinText.stripComments(COMMENTED_READER))
+        val above = COMPLIANT + (HUD to UNDELEGATED_READER + "\n" + DELEGATING_READER.trim())
+        assertHit(UsageSingleAliasReader.audit(above, CHAIN), "bad") {
+            "a delegating sibling on the very next line must not cover a re-deriving reader either"
+        }
+
+        // Raw text, as the live test hands it over: the audit itself has to leave comments out.
         assertEquals(
             emptyList<String>(),
-            UsageSingleAliasReader.audit(stripped, CHAIN),
+            UsageSingleAliasReader.audit(COMPLIANT + (HUD to "// $UNDELEGATED_READER"), CHAIN),
             "a reader in a comment is prose",
         )
+        assertHit(UsageSingleAliasReader.audit(COMPLIANT + (HUD to UNDELEGATED_READER), CHAIN), "bad", HUD) {
+            "the same reader outside the comment must be RED"
+        }
 
         // A vararg helper that returns something other than a number is not an alias reader.
         val unrelated = COMPLIANT + ("app/src/main/kotlin/Args.kt" to UNRELATED_VARARG)
@@ -216,10 +230,7 @@ class UsageSingleAliasReaderLawTest {
             internal fun firstLong(obj: JsonObject, vararg keys: String): Long = 7L
         """
 
-        const val COMMENTED_READER = """
-            // internal fun num(obj: JsonObject, vararg keys: String): Long = 0L
-            val input = JsonScalars.firstLong(u, "input_tokens") ?: 0
-        """
+        const val UNDELEGATED_READER = "fun bad(vararg k: String): Long = 0L"
 
         const val UNRELATED_VARARG = """
             private fun joined(vararg parts: String): String = parts.joinToString(" ")

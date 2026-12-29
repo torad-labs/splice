@@ -59,6 +59,7 @@ import org.jetbrains.kotlin.psi.KtValueArgumentList
 import org.jetbrains.kotlin.psi.KtWhenConditionWithExpression
 import org.jetbrains.kotlin.psi.KtWhenEntry
 import org.jetbrains.kotlin.psi.KtWhenExpression
+import splice.quality.KotlinPsi.unwrapParens
 import java.io.File
 
 internal object NoSwallowedExceptions {
@@ -168,14 +169,6 @@ internal object NoSwallowedExceptions {
         name == "_" ||
             name.startsWith("ignore", ignoreCase = true) ||
             name.startsWith("expected", ignoreCase = true)
-
-    internal fun unwrapParens(expr: KtExpression): KtExpression {
-        var current = expr
-        while (current is KtParenthesizedExpression) {
-            current = current.expression ?: return current
-        }
-        return current
-    }
 
     internal fun isPureExceptionExpression(expr: KtExpression, name: String): Boolean =
         when (val inner = unwrapParens(expr)) {

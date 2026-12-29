@@ -40,7 +40,6 @@ import splice.core.turn.TurnLifecycleKind
 import splice.core.turn.TurnLifecycleOutcome
 import splice.core.turn.TurnLifecycleStart
 import splice.core.turn.TurnTransport
-import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
@@ -85,6 +84,7 @@ import splice.mods.sessions.ModLaunches
 import java.net.ConnectException
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 
 class GenericModeApisTest {
     @TempDir lateinit var root: Path
@@ -137,8 +137,12 @@ class GenericModeApisTest {
         return DaemonModes(ModeCatalog(list, emptyList(), list.map { it.name }), emptyMap(), listOf("team"), root)
     }
 
-    private fun rawRoute(route: ModeRawRoute, store: ModeStore, host: ModeHost = FakeHost()) =
-        ModeRawRouteCall("demo", route, store, host)
+    private fun rawRoute(
+        route: ModeRawRoute,
+        store: ModeStore,
+        host: ModeHost = FakeHost(),
+        log: LogSink = LogSink { },
+    ) = ModeRawRouteCall("demo", route, store, host, log)
 
     @Test
     fun `a raw route sees path and query parameters, safe headers, exact body bytes, store and host`() =
@@ -274,13 +278,22 @@ class GenericModeApisTest {
         val thrown = mapOf(
             "file" to NoSuchFileException("plumcat9-file"),
             "network" to ConnectException("plumcat9 network"),
+            "interrupt" to InterruptedException("plumcat9 interrupt"),
         )
+        val logged = CopyOnWriteArrayList<String>()
+        val interrupted = CopyOnWriteArrayList<String>()
+        val log = LogSink { line ->
+            logged += line
+            // Reads the flag of the thread that served the stream, and clears it for the pool's next work.
+            if (Thread.interrupted()) interrupted += line
+        }
         val failing = rawRoute(
             ModeRawRoute("GET", "/api/demo/{kind}") { request ->
                 val failure = thrown.getValue(request.params.getValue("kind"))
                 ModeRawResponse.Stream(200, "text/plain", ModeStream { _, _ -> throw failure })
             },
             MemoryStore(),
+            log = log,
         )
         application {
             routing {
@@ -289,11 +302,12 @@ class GenericModeApisTest {
         }
         for (kind in thrown.keys) client.get("/api/demo/$kind").bodyAsText()
 
-        val said = HandledFailures.recent().filter { it.operation.startsWith("modes.route.stream_closed") }
-            .joinToString("\n") { "${it.operation} ${it.detail}${it.site}" }
+        val said = logged.joinToString("\n")
         assertFalse("plumcat9" in said, said)
-        assertTrue("NoSuchFileException" in said, said)
-        assertTrue("ConnectException" in said, said)
+        assertTrue("modes.route.stream_closed: NoSuchFileException at " in said, said)
+        assertTrue("modes.route.stream_closed: ConnectException at " in said, said)
+        assertTrue("modes.route.stream_failed: InterruptedException at " in said, said)
+        assertTrue(interrupted.single().contains("InterruptedException"), "the thread stays interrupted: $interrupted")
     }
 
     private class LaunchMode(private val result: (ModeLaunchRequest) -> String?) : Mode, ModeLaunchClaims {

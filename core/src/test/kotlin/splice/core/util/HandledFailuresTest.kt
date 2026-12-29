@@ -97,6 +97,36 @@ class HandledFailuresTest {
     }
 
     @Test
+    fun `a failure recorded by its type alone keeps its words out and lets control flow pass unread`() {
+        val lines = mutableListOf<String>()
+        val sink = LogSink(lines::add)
+        val quoting = object : NoSuchFileException("plumcat9") {
+            override val message: String get() = throw AssertionError("the message was read")
+        }
+
+        val recorded = HandledFailures.recordTypeOnly("mode.stream", NoSuchFileException("plumcat9"), sink)
+        assertTrue(recorded.detail.startsWith("NoSuchFileException at HandledFailuresTest.kt:"), "$recorded")
+        assertEquals("[handled-failure] mode.stream: ${recorded.detail}${recorded.site}", lines.single())
+        val unread = HandledFailures.recordTypeOnly("mode.stream", quoting, sink)
+        assertTrue(unread.detail.startsWith("an exception at "), "$unread")
+
+        lines.clear()
+        for (passing in listOf(CancellationException("plumcat9"), AssertionError("plumcat9"))) {
+            val thrown = assertThrows(Throwable::class.java) {
+                HandledFailures.recordTypeOnly("mode.stream", passing, sink)
+            }
+            assertSame(passing, thrown)
+        }
+        assertTrue(lines.isEmpty(), "$lines")
+        try {
+            HandledFailures.recordTypeOnly("mode.stream", InterruptedException("plumcat9"), sink)
+            assertTrue(Thread.currentThread().isInterrupted, "interrupt flag must be restored")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
     fun `recordResult ignores successes and delegates failures`() {
         val lines = mutableListOf<String>()
         val sink = LogSink(lines::add)

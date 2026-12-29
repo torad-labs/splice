@@ -8,7 +8,6 @@
 package splice.modeshost
 
 import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 
 /** What a mode's handler came to: its value, or the sentence said of the exception it threw. */
@@ -35,13 +34,6 @@ internal object ModeFailure {
         caught({ failed(mode, it) }) { work.run() }
 
     public fun <T> hook(work: ModeWork<T>): ModeRun<T> = caught(::located) { work.run() }
-
-    /** Records that a mode's own stream ended with [failure], naming the exception and where it was thrown, as every
-     *  other failure of a mode is said: a message can quote anything the mode held, whatever the exception's type. */
-    public fun recordStream(operation: String, failure: Throwable) {
-        val withheld = IllegalStateException().apply { stackTrace = failure.stackTrace }
-        HandledFailures.record("$operation (${located(failure)})", withheld)
-    }
 
     /** [work]'s value, or what [says] makes of a failure that is the mode's own. */
     private inline fun <T> caught(says: (Throwable) -> String, work: () -> T): ModeRun<T> = try {

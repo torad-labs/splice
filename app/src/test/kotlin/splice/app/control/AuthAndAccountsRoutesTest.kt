@@ -137,6 +137,21 @@ class AuthAndAccountsRoutesTest {
     }
 
     @Test
+    fun `a sign-in starts on an absent or empty body, and a body that is no JSON object starts none`() = runBlocking {
+        awaitPort()
+        accounts.onStart = { LoginStart.Started(LoginStatus("login-9", WIRED, LoginState.STARTING)) }
+
+        for (legacy in listOf("", "{}")) {
+            assertEquals(HttpStatusCode.OK, post("/api/auth/$WIRED/login", legacy).status, "body '$legacy'")
+        }
+        for (broken in listOf("[]", "{\"label\":", "7")) {
+            val refused = post("/api/auth/$WIRED/login", broken)
+            assertEquals(HttpStatusCode.BadRequest, refused.status, "body '$broken'")
+            assertTrue(refused.bodyAsText().contains("invalid login intent"), refused.bodyAsText())
+        }
+    }
+
+    @Test
     fun `startLogin on an unknown head is a 404, not the accounts port`() = runBlocking {
         awaitPort()
         val response = post("/api/auth/no-such-head/login", "{}")

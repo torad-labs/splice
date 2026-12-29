@@ -3,6 +3,7 @@ package splice.accounts.availability
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.LocalTimeText
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** Single source of truth for computing live provider and account availability. */
@@ -84,20 +85,14 @@ public class AccountAvailability(private val times: LocalTimeText = LocalTimeTex
         openAccounts: List<AccountStatusView>,
         nowSeconds: Long,
     ): List<HeldModel> {
-        val candidateNames = openAccounts.flatMap { it.details.models.heldModels.map(HeldModel::model) }.distinct()
-        return candidateNames.mapNotNull { modelName ->
-            val resets = openAccounts.mapNotNull { account ->
-                val matching = account.details.models.heldModels.firstOrNull {
-                    it.model.equals(modelName, ignoreCase = true)
-                }
-                if (matching == null) null else matching.resetsAtEpochSeconds to true
+        val names = openAccounts.flatMap { it.details.models.heldModels.map(HeldModel::model) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+        return names.mapNotNull { name ->
+            val holds = openAccounts.mapNotNull { account ->
+                account.details.models.heldModels.firstOrNull { it.model.equals(name, ignoreCase = true) }
             }
-            if (resets.size == openAccounts.size) {
-                val earliest = resets.mapNotNull { it.first }.filter { it > nowSeconds }.minOrNull()
-                HeldModel(modelName, earliest)
-            } else {
-                null
-            }
+            val earliest = holds.mapNotNull(HeldModel::resetsAtEpochSeconds).filter { it > nowSeconds }.minOrNull()
+            HeldModel(name, earliest).takeIf { holds.size == openAccounts.size }
         }
     }
 
@@ -107,10 +102,11 @@ public class AccountAvailability(private val times: LocalTimeText = LocalTimeTex
         nowSeconds: Long,
     ): Long? {
         val resets = accounts.filterNot { it.status == AvailabilityStatus.UNAUTHENTICATED }.mapNotNull { account ->
-            val modelReset = account.details.models.heldModels
-                .firstOrNull { ModelMatcher.matches(it.model, model) }
-                ?.resetsAtEpochSeconds
-            val reset = modelReset ?: account.earliestResetEpochSeconds
+            val holds = account.details.models.heldModels
+            // A hold on this very model says more than one on its family, whose name another model's can contain.
+            val hold = holds.firstOrNull { it.model == model }
+                ?: holds.firstOrNull { ModelMatcher.matches(it.model, model) }
+            val reset = hold?.resetsAtEpochSeconds ?: account.earliestResetEpochSeconds
             reset?.takeIf { it > nowSeconds }
         }
         return resets.minOrNull()

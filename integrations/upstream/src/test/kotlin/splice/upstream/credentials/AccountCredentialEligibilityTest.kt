@@ -28,13 +28,6 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 
 class AccountCredentialEligibilityTest {
-    /** [AccountPool.select] returns a sealed [Selection]; the chosen-case tests read the account. */
-    private fun AccountPool.chosen(sessionId: String?): AccountSelection =
-        when (val selection = select(sessionId)) {
-            is Selection.Chosen -> selection.account
-            is Selection.Exhausted -> throw AssertionError("expected a chosen account, got exhausted")
-        }
-
     @Test
     fun `one reconciliation requests one combined credential observation`() {
         val observations = AtomicInteger()
@@ -241,8 +234,8 @@ class AccountCredentialEligibilityTest {
         probe.releaseCredentialProbe()
     }
 
-    @Test
-    fun `stale clean turn success cannot clear a newer credential hold`() {
+    /** Another turn's [success] on a credential rotated since leaves the hold on the new credential standing. */
+    private fun assertStaleSuccessKeepsTheHold(success: (AccountSelection) -> Unit) {
         val fixture = AccountPoolTest.Fixture()
         val primary = fixture.account("primary", primary = true)
         val backup = fixture.account("plus-a")
@@ -251,7 +244,7 @@ class AccountCredentialEligibilityTest {
         fixture.rotateCredential(primary)
         pool.chosen("new-revision").markCredentialUnavailable()
 
-        stale.markTurnSucceeded()
+        success(stale)
 
         val view = pool.view(null).accounts.single { it.primary }
         assertEquals("terminal_401", view.credential.exclusionReason)
@@ -260,22 +253,12 @@ class AccountCredentialEligibilityTest {
     }
 
     @Test
-    fun `stale refresh success cannot clear a newer credential hold`() {
-        val fixture = AccountPoolTest.Fixture()
-        val primary = fixture.account("primary", primary = true)
-        val backup = fixture.account("plus-a")
-        val pool = fixture.pool(primary, backup)
-        val stale = pool.chosen("stale")
-        fixture.rotateCredential(primary)
-        pool.chosen("new-revision").markCredentialUnavailable()
+    fun `stale clean turn success cannot clear a newer credential hold`() =
+        assertStaleSuccessKeepsTheHold { it.markTurnSucceeded() }
 
-        stale.markCredentialRefreshSucceeded()
-
-        val view = pool.view(null).accounts.single { it.primary }
-        assertEquals("terminal_401", view.credential.exclusionReason)
-        assertEquals(1_300_000L, view.credential.excludedUntilEpochMillis)
-        assertSame(backup, pool.chosen("after-stale-refresh").account)
-    }
+    @Test
+    fun `stale refresh success cannot clear a newer credential hold`() =
+        assertStaleSuccessKeepsTheHold { it.markCredentialRefreshSucceeded() }
 
     @Test
     fun `a block outlasts a rewritten credential file that names the same account, and ends at another`() {

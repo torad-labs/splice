@@ -275,10 +275,9 @@ class PlaygroundProviderAnswerTest {
             assertEquals(0L, fixture.first.head.providerResetForMs(), "the backup is not the refused credential")
             val second = PlaygroundFixture.reply(probe.run(playgroundHead("claudex"), "synthetic prompt", null))
             assertEquals("backup", second.request.jsonObject["account"]!!.jsonPrimitive.content)
-            assertTrue(
-                fixture.first.head.providerResetForMs() in 1L..3_600_000L,
-                "both actual logins reported their reset",
-            )
+            // The hour the provider named, rounded up to the whole second the pool states a return in.
+            val resetForMs = fixture.first.head.providerResetForMs()
+            assertTrue(resetForMs in 1L..3_600_999L, "both actual logins reported their reset: $resetForMs ms")
         }
         fixture.first.head.stop()
     }

@@ -16,8 +16,16 @@ internal class SessionStickiness(private val limit: Int = MAX_TRACKED_SESSIONS) 
     fun <T> withLock(block: SessionEdit<T>): T =
         synchronized(sessions) { block(sessions).also { trim(sessions) } }
 
-    fun snapshot(sessionIds: Collection<String>): Map<String, SessionAccount?> =
-        synchronized(sessions) { sessionIds.associateWith(sessions::get) }
+    /** What each of [sessionIds] is on, null for one with no choice. Read by walking the entries, which moves none: a
+     *  `get` would make every listed session the newest, and the next turn would evict one that is running instead. */
+    fun snapshot(sessionIds: Collection<String>): Map<String, SessionAccount?> {
+        val listed = LinkedHashMap<String, SessionAccount?>()
+        sessionIds.forEach { listed[it] = null }
+        synchronized(sessions) {
+            sessions.forEach { (id, session) -> if (id in listed) listed[id] = session }
+        }
+        return listed
+    }
 
     fun clear() {
         synchronized(sessions) { sessions.clear() }

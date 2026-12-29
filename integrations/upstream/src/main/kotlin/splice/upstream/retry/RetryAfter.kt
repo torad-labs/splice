@@ -27,13 +27,7 @@ import splice.core.util.WallClock
  */
 public class RetryAfter {
     /** Strict seconds FIRST so nothing on the pre-NF-04 path changes; the HTTP-date form (NF-04:
-     *  Cloudflare and gateway fronts emit it) is the FALLBACK.
-     *
-     *  THE ORDER IS THE SPEC, and the elvis below is a deliberate reading of it, not a shortening:
-     *  a negative seconds value ("-5") used to return null WITHOUT attempting the date parse, and
-     *  now falls through to [httpDateMs], which cannot match it and returns null too. Identical
-     *  observable result — no RFC 1123 date is also a Long, so a WELL-FORMED value can never reach
-     *  the second parser, and the only strings that do are ones both parsers reject. */
+     *  Cloudflare and gateway fronts emit it) is the FALLBACK. */
     public fun retryAfterMs(header: String?, nowEpochMs: WallClock = WallClock(System::currentTimeMillis)): Long? {
         val value = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return secondsFormMs(value) ?: httpDateMs(value, nowEpochMs)

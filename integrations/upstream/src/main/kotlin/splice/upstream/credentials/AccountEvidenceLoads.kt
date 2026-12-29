@@ -174,7 +174,7 @@ public class AccountEvidenceLoads(
         }
         // Deferred failure is forwarded to every waiter, including cancellation before the body runs.
         producer?.invokeOnCompletion { failure ->
-            if (failure != null) wave.result.completeExceptionally(failure) else wave.result.complete(false)
+            if (failure != null) wave.result.completeExceptionally(failure)
             finished(source, slot, wave)
         }
     }

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.parse.AnthropicParse
@@ -61,7 +62,7 @@ class ReasoningOptionalOrderBudgetTest(@param:TempDir private val state: Path) {
     @AfterEach
     fun landAll() = land()
 
-    private fun land() = lanes.forEach { it.drain(LAND_MS) }
+    private fun land() = lanes.forEach { assertTrue(it.drain(LAND_MS), "records were still queued") }
 
     private fun cache(budget: Long): ReasoningCache {
         land()

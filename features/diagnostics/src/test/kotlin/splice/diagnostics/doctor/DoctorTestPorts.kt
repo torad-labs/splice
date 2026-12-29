@@ -5,7 +5,6 @@ package splice.diagnostics.doctor
 
 import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput
-import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.storage.config.RunningJar
 import splice.upstream.transport.LocalHttp
@@ -52,8 +51,9 @@ internal object DoctorTestPorts {
     fun probes() = DoctorProbes(noJar)
 }
 
-/** An install under [tmp] running [toml]: splice's launcher, and the programs doctor looks for on a PATH of its own. */
-internal class DoctorInstall(private val tmp: Path, toml: String) {
+/** An install under [tmp] running [toml]: splice's launcher, and the programs doctor looks for on a PATH of its own.
+ *  Its daemon would listen on [port], where none does. */
+internal class DoctorInstall(private val tmp: Path, toml: String, private val port: Int = 1) {
     val bin: Path = Files.createDirectories(tmp.resolve("bin"))
     private val share = Files.createDirectories(tmp.resolve("share"))
     private val shim = share.resolve("splice-launch")
@@ -71,15 +71,15 @@ internal class DoctorInstall(private val tmp: Path, toml: String) {
         listOf(command, "splice").forEach { Files.createSymbolicLink(bin.resolve(it), shim) }
     }
 
-    /** Doctor's environment here. The state dir is empty and nothing listens on the control port, so a daemon running
-     *  on this machine is never read. */
+    /** Doctor's environment here. The state dir is empty and nothing listens on [port], so a daemon running on this
+     *  machine is never read. */
     fun env(extra: Map<String, String?> = emptyMap()): Map<String, String?> = mapOf(
         "XDG_CONFIG_HOME" to tmp.resolve("config").toString(),
         "SPLICE_BIN_DIR" to bin.toString(),
         "SPLICE_SHARE_DIR" to share.toString(),
         "PATH" to bin.toString(),
         "CLAUDEX_STATE_DIR" to Files.createDirectories(tmp.resolve("state")).toString(),
-        "SPLICE_CONTROL_PORT" to TestPorts.reserve().toString(),
+        "SPLICE_CONTROL_PORT" to port.toString(),
     ) + extra
 }
 

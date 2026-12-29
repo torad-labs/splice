@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.testing.TestPorts
 import java.nio.file.Path
 
 class DoctorHeadKeyTest {
@@ -43,7 +44,7 @@ class DoctorHeadKeyTest {
     // head as unauthed (FAIL) and names the wrong variable.
     @Test
     fun `the derived KEY_API_KEY comes from the head key, never the provider key`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, starterTomlHeadNotProvider).linked("claude-fast")
+        val install = DoctorInstall(tmp, starterTomlHeadNotProvider, TestPorts.reserve()).linked("claude-fast")
 
         val (ok, out) = DoctorTestPorts.run(install.env(mapOf("FAST_API_KEY" to "k")))
         assertTrue(ok, "expected the head-derived FAST_API_KEY to satisfy auth:\n$out")

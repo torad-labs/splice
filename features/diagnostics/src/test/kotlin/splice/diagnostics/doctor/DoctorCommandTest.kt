@@ -128,7 +128,7 @@ class DoctorCommandTest {
 
     @Test
     fun `a client-auth head reads as configured, never as a missing api key`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, clientAuthToml).linked("claude-splice")
+        val install = DoctorInstall(tmp, clientAuthToml, TestPorts.reserve()).linked("claude-splice")
 
         // no credential env at all — the caller supplies it per request, not the environment
         val (ok, out) = DoctorTestPorts.run(install.env())
@@ -140,7 +140,7 @@ class DoctorCommandTest {
 
     @Test
     fun `an api-key head with no explicit env resolves the derived KEY_API_KEY`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, starterTomlDerivedEnv).linked("claude-openrouter")
+        val install = DoctorInstall(tmp, starterTomlDerivedEnv, TestPorts.reserve()).linked("claude-openrouter")
 
         val (ok, out) = DoctorTestPorts.run(install.env(mapOf("OPENROUTER_API_KEY" to "k")))
         assertTrue(ok, "expected the derived OPENROUTER_API_KEY to satisfy auth:\n$out")
@@ -149,7 +149,7 @@ class DoctorCommandTest {
 
     @Test
     fun `a complete install with auth passes`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
+        val install = DoctorInstall(tmp, starterToml, TestPorts.reserve()).linked("claude-openrouter")
 
         val (ok, out) = DoctorTestPorts.run(install.env(mapOf("OPENROUTER_API_KEY" to "k")))
         assertTrue(ok, "expected no failures:\n$out")
@@ -160,7 +160,7 @@ class DoctorCommandTest {
 
     @Test
     fun `an absent mgmt-key with the daemon stopped is an INFO, never a failure`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
+        val install = DoctorInstall(tmp, starterToml, TestPorts.reserve()).linked("claude-openrouter")
 
         // Empty state dir (hermetic) → no mgmt-key file; free control port → daemon reads as stopped.
         val (ok, out) = DoctorTestPorts.run(install.env(mapOf("OPENROUTER_API_KEY" to "k")))
@@ -202,7 +202,7 @@ class DoctorCommandTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a foreign non-symlink wrapper file gets a move-aside fix`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, starterToml)
+        val install = DoctorInstall(tmp, starterToml, TestPorts.reserve())
         Files.writeString(install.bin.resolve("splice"), "#!/bin/sh\necho foreign\n")
         install.bin.resolve("splice").toFile().setExecutable(true)
 
@@ -246,7 +246,7 @@ class DoctorCommandTest {
 
     @Test
     fun `a missing api key is the failure and the fix names splice key set`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
+        val install = DoctorInstall(tmp, starterToml, TestPorts.reserve()).linked("claude-openrouter")
 
         val (ok, out) = DoctorTestPorts.run(install.env())
         assertFalse(ok)
@@ -259,7 +259,7 @@ class DoctorCommandTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a provider the gateway could not start is a warning, never everything-checks-out`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
+        val install = DoctorInstall(tmp, starterToml, TestPorts.reserve()).linked("claude-openrouter")
 
         // A live daemon whose gateway could not build the one provider splice.toml declares.
         val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
@@ -298,7 +298,7 @@ class DoctorCommandTest {
 
     @Test
     fun `an edited splice_toml shows a stale-topology WARN with the restart fix`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
+        val install = DoctorInstall(tmp, starterToml, TestPorts.reserve()).linked("claude-openrouter")
 
         // A healthy daemon whose booted digest does NOT match the file on disk (the operator
         // edited splice.toml after boot). Pre-fix: no consumer ever compared them.

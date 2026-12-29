@@ -802,7 +802,7 @@ no-entrance	features/setup/src/test/kotlin/splice/setup/desktop/DesktopSaidTest.
 no-entrance	features/setup/src/test/kotlin/splice/setup/desktop/DesktopSetupTest.kt	15
 no-entrance	features/setup/src/test/kotlin/splice/setup/desktop/DesktopWrapperTest.kt	20
 no-entrance	features/setup/src/test/kotlin/splice/setup/desktop/DropInDesktopWrapperTest.kt	4
-no-entrance	features/setup/src/test/kotlin/splice/setup/desktop/ManagedSettingsInstallerTest.kt	13
+no-entrance	features/setup/src/test/kotlin/splice/setup/desktop/ManagedSettingsInstallerTest.kt	12
 no-entrance	features/setup/src/test/kotlin/splice/setup/desktop/ManagedSettingsRestoreTest.kt	8
 no-entrance	features/setup/src/test/kotlin/splice/setup/desktop/PrivilegeEscapeTest.kt	4
 no-entrance	features/setup/src/test/kotlin/splice/setup/mcp/McpServiceEndpointInstallTest.kt	6

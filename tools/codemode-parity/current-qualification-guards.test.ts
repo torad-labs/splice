@@ -1,7 +1,6 @@
-// What the 0.179 qualification checks accept, and what each of them must still reject.
 import { describe, expect, test } from "bun:test";
 import { canonical } from "./current-protocol";
-import { declaredTools } from "./current-discovery";
+import { assertDeferredDiscovery, declaredTools } from "./current-discovery";
 import { assertNativeEntries } from "./packaging-cases";
 import { probePath } from "./interactive-gateway";
 import { assertApiCandidateLaunch } from "./current-core-api-witness";
@@ -15,6 +14,10 @@ describe("a missing cell in two transcripts", () => {
   });
   test("differs when the sentence names another cell than the one asked for", () => {
     expect(answer("g1:2d8717c5:1", "1")).not.toEqual(answer("1", "1"));
+    const passed = (cell_id: string, ...input: unknown[]) => canonical([{ cell_id, runtime_tool_call_id: `call-${cell_id}`, input }]);
+    expect(passed("a", { cell_id: "x", result_buffered_for_ns: "1" })).toEqual(passed("b", { cell_id: "x", result_buffered_for_ns: "1" }));
+    expect(passed("a", { cell_id: "x" })).not.toEqual(passed("a", { cell_id: "y" }));
+    expect(passed("a", { result_buffered_for_ns: "1" })).not.toEqual(passed("a", {}));
   });
   test("gives each session its own numbering, and still tells two cells of one session apart", () => {
     const host = canonical({ sessions: [{ first: { cell_id: "1" }, again: { cell_id: "1" } }, { reopened: { cell_id: "1" } }] });
@@ -31,6 +34,15 @@ describe("the tools a request declares", () => {
   test("are found at the top level, in a namespace and in an additional_tools item", () => {
     expect(declaredTools({ tools: [exec, wait] })).toEqual([exec, wait]);
     expect(declaredTools({ input: [{ type: "additional_tools", tools: [{ type: "namespace", name: "functions", tools: [exec, wait] }] }] })).toEqual([exec, wait]);
+    const search = (name: string) => JSON.stringify({ tools: [{ name, description: `${name}(args: { value: string }): Promise<unknown> // Lookup value` }] });
+    const answered = (call_id: string, ...texts: string[]) => ({ type: "custom_tool_call_output", call_id, output: ["Script completed\n", ...texts].map(text => ({ type: "input_text", text })) });
+    const turn = { tools: [{ ...exec, description: "await tools.tool_search Shared MCP Types:" }] };
+    const observed = { schema: 1, caseId: "runtime.deferred-search", nonce: "n", scope: "real-native-runtime-through-production-gateway", outcomes: ["Success", "Success", "Success"], declarations: [turn, turn, turn],
+      callbacks: [{ id: "1", name: "hidden-tool", arguments: { value: "old-n" }, result: "client-result-0-n" }, { id: "2", name: "fresh.tool", arguments: { value: "new-n" }, result: "client-result-1-n" }],
+      posted: [[answered("discover-old-n", search("hidden_tool")), answered("invoke-old-n", "hidden_tool", "client-result-0-n"), answered("discover-new-n", search("fresh_tool")), answered("invoke-new-n", "fresh_tool", "client-result-1-n")]] };
+    expect(() => assertDeferredDiscovery(observed, "n")).not.toThrow();
+    expect(() => assertDeferredDiscovery({ ...observed, outcomes: [] }, "n")).toThrow("did not finish all production turns");
+    expect(() => assertDeferredDiscovery({ ...observed, declarations: [] }, "n")).toThrow("every production turn must declare its tools");
   });
   test("are not taken from any other input item", () => {
     expect(declaredTools({ input: [{ type: "message", tools: [exec] }, { type: "tool_search_output", tools: [exec] }] })).toEqual([]);

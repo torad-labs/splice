@@ -62,10 +62,7 @@ class ReasoningResendReplayTest(@param:TempDir private val state: Path) {
         val torn = provider.streamTranslator(built.meta, signals).driveTurn(frames.asFlow(), sink)
         assertTrue(torn is TurnOutcome.Failure)
         assertEquals("Partial", sink.text.toString())
-        val followup = AnthropicParse.parseAnthropicBody(
-            """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"Check the answer."},""" +
-                """{"role":"assistant","content":"Partial"},{"role":"user","content":"Continue."}]}""",
-        )
+        val followup = DeliveryFrames.followup("Partial")
         for (view in heads.thenRestarted(provider)) {
             val next = view.buildTurn(followup, false, "session").requestBody.getValue("input").jsonArray
             assertEquals(listOf("rs_led"), reasoningIds(next.map { it.jsonObject }))
@@ -88,10 +85,7 @@ class ReasoningResendReplayTest(@param:TempDir private val state: Path) {
             DeliverySink(),
         )
         assertTrue(outcome is TurnOutcome.Success, outcome.toString())
-        val followup = AnthropicParse.parseAnthropicBody(
-            """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"Check the answer."},""" +
-                """{"role":"assistant","content":"Held"},{"role":"user","content":"Continue."}]}""",
-        )
+        val followup = DeliveryFrames.followup("Held")
         for (view in heads.thenRestarted(provider)) {
             val next = view.buildTurn(followup, false, "session").requestBody.getValue("input").jsonArray
             assertEquals(listOf("rs_held"), reasoningIds(next.map { it.jsonObject }))
@@ -142,10 +136,7 @@ class ReasoningResendReplayTest(@param:TempDir private val state: Path) {
             sink,
         )
         assertEquals("Done", sink.text.toString())
-        val followup = AnthropicParse.parseAnthropicBody(
-            """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"Check the answer."},""" +
-                """{"role":"assistant","content":"Done"},{"role":"user","content":"Continue."}]}""",
-        )
+        val followup = DeliveryFrames.followup("Done")
         for (view in heads.thenRestarted(provider)) {
             val next = view.buildTurn(followup, false, "session").requestBody.getValue("input").jsonArray
             assertEquals(listOf("rs_cut", "rs_after"), reasoningIds(next.map { it.jsonObject }))
@@ -184,10 +175,7 @@ class ReasoningResendReplayTest(@param:TempDir private val state: Path) {
             listOf(DeliveryFrames.done(sideReasoning), DeliveryFrames.terminal(sideReasoning)).asFlow(),
             DeliverySink(),
         )
-        val followup = AnthropicParse.parseAnthropicBody(
-            """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"Check the answer."},""" +
-                """{"role":"assistant","content":"Hello world Done."},{"role":"user","content":"Continue."}]}""",
-        )
+        val followup = DeliveryFrames.followup("Hello world Done.")
         for (view in heads.thenRestarted(provider)) {
             val next = view.buildTurn(followup, false, "session").requestBody.getValue("input").jsonArray
             // rs_side rides too: it was stored at the same position, which is how this request shows it got there.

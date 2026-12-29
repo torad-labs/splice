@@ -224,7 +224,7 @@ internal val ownerOnlyExecutable = setOf(
 )
 
 // The programs' names in the state folder.
-private const val CREDENTIAL_FILE = "desktop-credential"
+internal const val CREDENTIAL_FILE: String = "desktop-credential"
 private const val LAUNCH_FILE = "desktop-launch"
 private const val MCP_FILE = "desktop-mcp"
 

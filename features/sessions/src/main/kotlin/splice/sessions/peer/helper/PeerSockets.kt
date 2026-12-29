@@ -74,6 +74,13 @@ public class PeerSockets(runtimeDir: Path?, private val uid: Long?, private val 
             Cancellables.runCatchingCancellable { server.close() },
             "peer_sockets.close_refused",
         )
+        // Closing leaves the path. It goes only when this bind made it: a bind that failed found another's there.
+        if (bound.isSuccess) {
+            HandledFailures.recordResult(
+                Cancellables.runCatchingCancellable { Files.deleteIfExists(socket) },
+                "peer_sockets.remove_refused",
+            )
+        }
         return SocketBind.Refused(refusal)
     }
 

@@ -21,9 +21,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -123,7 +120,7 @@ internal class HeadModelsTest {
                 name = ProviderName(key = "codex", label = "Codex"),
                 catalog = catalog,
                 pinnedModel = "gpt-5.6-sol",
-                auth = HeadModelsAuth(),
+                auth = SignedInAuth(),
                 locations = ProviderLocations(baseUrl = "http://127.0.0.1:1/responses"),
                 watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
             ),
@@ -149,10 +146,4 @@ internal class HeadModelsTest {
     }
 
     private fun JsonObject.str(key: String): String = getValue(key).jsonPrimitive.content
-}
-
-private class HeadModelsAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
 }

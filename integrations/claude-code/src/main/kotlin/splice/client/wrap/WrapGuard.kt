@@ -31,6 +31,8 @@ public class WrapGuard(
     @Volatile
     private var closed = false
     private val stopped = CountDownLatch(1)
+
+    @Volatile
     private var watcher: WatchService? = null
     private val thread = Executors.newSingleThreadExecutor { task ->
         Executors.defaultThreadFactory().newThread(task).apply {
@@ -55,39 +57,42 @@ public class WrapGuard(
     }
 
     private fun run() {
-        register()
-        reconcileOnce()
-        while (!closed) {
-            awaitChange()
-            if (closed) return
-            // An event and a timeout both reconcile: an event says something moved, a timeout says nothing
-            // is known to have, and reconcile answers both the same way.
+        try {
+            register()
             reconcileOnce()
+            while (!closed) {
+                awaitChange()
+                if (closed) return
+                // An event and a timeout both reconcile: an event says something moved, a timeout says nothing
+                // is known to have, and reconcile answers both the same way.
+                reconcileOnce()
+            }
+        } finally {
+            // close() ends the wait by closing the watch it sees; one registered while it ran is closed here
+            watcher?.close()
         }
     }
 
     /** Blocks until the bin directory changes or a tick passes. The watch is registered on first use and again
      *  after a failure, so a directory that appears later is picked up on a tick. */
     private fun awaitChange() {
-        val service = watcher ?: register()
-        if (service == null) {
-            // close() counts the latch down and then interrupts this thread, and either ends the wait: an interrupt
-            // that lands first is the stop, not a failure to report (it was logged as UNCAUGHT at every daemon stop
-            // on a machine with no bin folder to watch).
-            try {
-                stopped.await(tickSeconds, TimeUnit.SECONDS)
-            } catch (failure: InterruptedException) {
-                if (!closed) HandledFailures.record("wrap_guard.await_interrupted", failure)
-            }
-            return
-        }
         try {
+            val service = watcher ?: register()
+            if (service == null) {
+                stopped.await(tickSeconds, TimeUnit.SECONDS)
+                return
+            }
             val key = service.poll(tickSeconds, TimeUnit.SECONDS)
             key?.pollEvents()
             if (key != null && !key.reset()) {
                 service.close()
                 watcher = null
             }
+        } catch (failure: InterruptedException) {
+            // close() counts the latch down and then interrupts this thread, and either ends the wait: an interrupt
+            // that lands first is the stop, not a failure to report (it was logged as UNCAUGHT at every daemon stop
+            // on a machine with no bin folder to watch).
+            if (!closed) HandledFailures.record("wrap_guard.await_interrupted", failure)
         } catch (failure: ClosedWatchServiceException) {
             watcher = null
             // close() ends the wait this way: run() sees `closed` next and returns. Any other close is a failure.

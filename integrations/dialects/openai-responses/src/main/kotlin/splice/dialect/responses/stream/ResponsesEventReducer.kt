@@ -137,6 +137,7 @@ internal class ResponsesEventReducer(
     private fun accumulateUsage(resp: JsonObject) {
         val u = harvest.usageFrom(resp)
         state.reportedUsage += u.reported
+        state.measuredUsage += u.measured
         if (u.inputTokens > 0) state.inputTokens = u.inputTokens
         if (u.outputTokens > 0) state.outputTokens = u.outputTokens
         if (u.cachedTokens > 0) state.cachedTokens = u.cachedTokens

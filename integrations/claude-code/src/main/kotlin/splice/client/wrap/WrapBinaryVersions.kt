@@ -54,6 +54,6 @@ private object VersionOrder : Comparator<List<Int>> {
             val c = (a.getOrElse(i) { 0 }).compareTo(b.getOrElse(i) { 0 })
             if (c != 0) return c
         }
-        return 0
+        return a.size.compareTo(b.size)
     }
 }

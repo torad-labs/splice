@@ -297,7 +297,7 @@ class FoldRunnerReanchorTest {
                 finish = { h.finish(it) },
                 steps = testRoundSteps(TurnWaits { afterMs, _, _ -> waits += afterMs }),
             ),
-        ).run(continuationBody()) { null }
+        ).run(continuationBody(), FoldPolicy { null })
 
         assertEquals(listOf(""), seenPartialBodies, "buffered prose must be stripped before the policy sees it")
         assertEquals(emptyList<Long>(), waits, "sent at once: the engine's step for a stalled round names no wait")
@@ -336,7 +336,7 @@ class FoldRunnerReanchorTest {
                 signals = h.signals(),
                 finish = { h.finish(it) },
             ),
-        ).run(continuationBody()) { null }
+        ).run(continuationBody(), FoldPolicy { null })
         val success = h.finished as TurnOutcome.Success
         assertEquals(false, success.text.emittedText, "a discarded buffer must not vouch for emitted text")
         assertEquals("", success.text.bodyText)
@@ -406,7 +406,7 @@ class FoldRunnerReanchorTest {
                 signals = h.signals(gone = true),
                 finish = { h.finish(it) },
             ),
-        ).run(continuationBody()) { null }
+        ).run(continuationBody(), FoldPolicy { null })
         assertEquals(0, asks)
         val failure = h.finished as TurnOutcome.Failure
         assertEquals(FailureCause.Path.Stalled(Stall.IDLE), failure.cause, "the turn ends on the round's own failure")
@@ -600,7 +600,7 @@ class FoldRunnerAbandonTest {
                 signals = h.signals(),
                 finish = { h.finish(it) },
             ),
-        ).run(continuationBody()) { null }
+        ).run(continuationBody(), FoldPolicy { null })
         assertEquals(1, h.absorbed.size, "the fold-absorbed failure must reach the health hook")
         val abandoned = h.finished as TurnOutcome.ClientAbandoned
         assertEquals(8, abandoned.salvagedUsage.outputTokens, "fold-absorbed burn must ride the abandonment")
@@ -649,7 +649,7 @@ class FoldRunnerSearchTest {
                 toolSearch = search,
                 finish = { h.finish(it) },
             ),
-        ).run(continuationBody()) { null }
+        ).run(continuationBody(), FoldPolicy { null })
 
         val success = h.finished as TurnOutcome.Success
         assertEquals("final", success.text.bodyText, "the buffered never-sent prose must not leak into the merge")

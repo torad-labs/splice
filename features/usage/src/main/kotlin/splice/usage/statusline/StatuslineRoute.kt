@@ -93,7 +93,6 @@ public class StatuslineRoute(
     // A statusline payload splice did not author and cannot answer to: a missing session id is the
     // absence of an OPTIONAL field, not a failure, and the render path has no sink — it degrades to
     // the no-session view.
-    // A missing optional session id is absence, not a failure.
     private fun sessionId(stdin: String): String? =
         JsonScalars.objectOrNull(json, stdin)?.let { JsonScalars.str(it, "session_id") }
 }

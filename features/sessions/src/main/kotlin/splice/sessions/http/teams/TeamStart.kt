@@ -209,7 +209,9 @@ public class TeamStart(
         val (session, pane) = member.slot.session?.takeIf { s -> registry?.read().orEmpty().none { it.sessionId == s } }
             ?.let { s -> driving.panes.paneFor(s)?.let { s to it } } ?: return null
         return if (driving.terminal.isOpen(pane)) {
-            awaitUp(store, driving, member, session, pane)
+            // the slot holds the session this start is waiting on, so giving it back leaves it open
+            val opened = Located.Member(member.team, member.slot.copy(session = null))
+            awaitUp(store, driving, opened, session, pane)
         } else {
             driving.panes.forget(session)
             store.bind(member.team.id, mapOf(member.slot.id to null), held = mapOf(member.slot.id to session))

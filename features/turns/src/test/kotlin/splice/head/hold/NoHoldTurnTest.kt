@@ -38,6 +38,7 @@ import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.headDeps
 import splice.head.quotaFor
+import splice.head.syntheticSuccessWire
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -69,11 +70,7 @@ class NoHoldTurnTest(@param:TempDir private val dir: Path) {
             try {
                 for (stream in listOf(true, false)) {
                     val response = rig.send(stream = stream, noHold = "1")
-                    val body = response.bodyAsText()
-                    assertEquals(HttpStatusCode.BadRequest, response.status, "stream=$stream: $body")
-                    assertEquals("false", response.headers["x-should-retry"], "stream=$stream: $body")
-                    assertTrue("invalid_request_error" in body, "stream=$stream: $body")
-                    assertTrue("Waiting for limits is disabled for this request." in body, "stream=$stream: $body")
+                    val body = assertNoHoldRefusal(response, "stream=$stream")
                     assertFalse("event: ping" in body, "no hold pings for stream=$stream: $body")
                     assertFalse("thinking_delta" in body, "no synthetic thinking notice for stream=$stream: $body")
                 }
@@ -90,13 +87,11 @@ class NoHoldTurnTest(@param:TempDir private val dir: Path) {
         rig.start()
         try {
             val pending = async { rig.send(stream = true, noHold = null) }
-            var held = false
-            repeat(POLL_ATTEMPTS) {
-                if (rig.heldCount() > 0) {
-                    held = true
-                    return@repeat
-                }
+            var held = rig.heldCount() > 0
+            var polls = 1
+            while (!held && polls++ < POLL_ATTEMPTS) {
                 delay(POLL_DELAY_MS)
+                held = rig.heldCount() > 0
             }
             assertTrue(held, "turn without x-splice-no-hold should enter hold")
             rig.clearLimits()
@@ -131,11 +126,7 @@ class NoHoldTurnTest(@param:TempDir private val dir: Path) {
         allHeldRig.start()
         try {
             val failed = allHeldRig.send(stream = true, noHold = "1")
-            val body = failed.bodyAsText()
-            assertEquals(HttpStatusCode.BadRequest, failed.status, body)
-            assertEquals("false", failed.headers["x-should-retry"], body)
-            assertTrue("invalid_request_error" in body, body)
-            assertTrue("Waiting for limits is disabled for this request." in body, body)
+            assertNoHoldRefusal(failed, "every login held")
             assertEquals(
                 listOf("one", "two"),
                 allHeldRig.requests,
@@ -145,6 +136,16 @@ class NoHoldTurnTest(@param:TempDir private val dir: Path) {
         } finally {
             allHeldRig.close()
         }
+    }
+
+    /** A turn that may not wait is refused for good, in words: 400, not to be sent again. Answers the body it read. */
+    private suspend fun assertNoHoldRefusal(response: HttpResponse, which: String): String {
+        val body = response.bodyAsText()
+        assertEquals(HttpStatusCode.BadRequest, response.status, "$which: $body")
+        assertEquals("false", response.headers["x-should-retry"], "$which: $body")
+        assertTrue("invalid_request_error" in body, "$which: $body")
+        assertTrue("Waiting for limits is disabled for this request." in body, "$which: $body")
+        return body
     }
 }
 
@@ -185,7 +186,7 @@ private class NoHoldRig(
                 exchange.responseBody.use { it.write(bytes) }
             } else {
                 exchange.responseHeaders.add("Content-Type", "text/event-stream")
-                val bytes = SUCCESS_WIRE.toByteArray(Charsets.UTF_8)
+                val bytes = syntheticSuccessWire().toByteArray(Charsets.UTF_8)
                 exchange.sendResponseHeaders(200, bytes.size.toLong())
                 exchange.responseBody.use { it.write(bytes) }
             }
@@ -269,17 +270,4 @@ private class NoHoldRig(
         providerClient.close()
         server.stop(0)
     }
-}
-
-private val SUCCESS_WIRE = listOf(
-    """{"type":"message_start","message":{"id":"msg_synthetic","type":"message",""" +
-        """"role":"assistant","model":"model","usage":{"input_tokens":1,"output_tokens":0}}}""",
-    """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
-    """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"synthetic success"}}""",
-    """{"type":"content_block_stop","index":0}""",
-    """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}""",
-    """{"type":"message_stop"}""",
-).joinToString("\n\n", postfix = "\n\n") { event ->
-    val kind = event.substringAfter("\"type\":\"").substringBefore('"')
-    "event: $kind\ndata: $event"
 }

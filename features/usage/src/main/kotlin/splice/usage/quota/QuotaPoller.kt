@@ -73,11 +73,7 @@ public class QuotaPoller(
     /** One reading now, past the floor between reads: the person just reset this login's limits at its provider, and
      *  the floor would keep the turns that reset frees waiting up to two minutes more (Nov 13, 2026). The new reading,
      *  or null when the provider gave none. */
-    public suspend fun readNow(): QuotaSnapshot? = admission.withLock {
-        val before = lastSnapshot
-        attempt()
-        lastSnapshot?.takeIf { it !== before }
-    }
+    public suspend fun readNow(): QuotaSnapshot? = admission.withLock { attempt() }
 
     private fun insideFloor(): Boolean =
         lastProbeAtMs?.let { clocks.elapsedSince(it) < reuseMs } == true
@@ -155,15 +151,14 @@ public class QuotaPoller(
         return admission.withLock {
             // Unreachable endpoints retain boot retries. A tick waiting on an active attempt shares its
             // result, including failures; answers and HTTP refusals also share the page-open floor.
-            when {
-                observedAttempt != completedAttempts -> lastAnswered
-                lastAnswered && insideFloor() -> lastAnswered
-                else -> attempt()
-            }
+            val shared = observedAttempt != completedAttempts || lastAnswered && insideFloor()
+            if (!shared) attempt()
+            lastAnswered
         }
     }
 
-    private suspend fun attempt(): Boolean {
+    /** One read of the endpoint: the reading it gave, or null when it failed or had none. */
+    private suspend fun attempt(): QuotaSnapshot? {
         val quietForMs = lastProbeAtMs?.let { clocks.elapsedSince(it) }
         // A timeout the probe raised itself is a failed read; the same exception from a cancelled poller is not.
         val result = try {
@@ -190,22 +185,20 @@ public class QuotaPoller(
         lastAnswered = result.isSuccess || failure is QuotaEndpointRefused || failure is QuotaUnreadable
         reuseMs = gap.after(failure, quietForMs)
         completedAttempts++
-        return lastAnswered
+        return result.getOrNull()
     }
 
     private fun accept(snapshot: QuotaSnapshot) {
         sink.record(snapshot)
+        lastSnapshot = snapshot
+        failureLogged.set(false)
         if (snapshot.answeredEmpty) {
-            lastSnapshot = snapshot
-            failureLogged.set(false)
             if (emptyLogged.compareAndSet(false, true)) {
                 log("[${LogSafe.str(head)}][quota] the usage endpoint answered with no usage for this account\n")
             }
             return
         }
         emptyLogged.set(false)
-        lastSnapshot = snapshot
-        failureLogged.set(false)
         if (firstLogged.compareAndSet(false, true)) {
             val five = snapshot.fiveHour?.let { "5h ${it.usedPercent.toInt()}%" } ?: "5h n/a"
             val seven = snapshot.sevenDay?.let { "7d ${it.usedPercent.toInt()}%" } ?: "7d n/a"

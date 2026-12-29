@@ -16,7 +16,7 @@ public const val SERVER_USAGE: String =
         "person set <owner-id> [--inflight N|default] [--rpm N|default] [--tpm N|default] [--upstream NAME] " +
         "[--team NAME] [--commands a,b|all|default] | team set <team> --commands a,b|default | " +
         "usage rows [--since D | --from T --to T] [--person <owner-id>] [--json] | usage export --now | " +
-        "usage report [--by person|team|current-team|day|model|device] [--since D | --from T --to T] " +
+        "usage report [--by person|team|current-team|day|model|command|device] [--since D | --from T --to T] " +
         "[--format json|csv|md] | budget set --person <owner-id>|--team <name> [--daily-usd N|none] " +
         "[--monthly-usd N|none] [--action block|warn] | budget remove --person <owner-id>|--team <name> | " +
         "budget list [--json] | audit [--tail N] [--json] | backup --now [--json]"

@@ -44,11 +44,9 @@ import splice.launch.LaunchAudit
 import splice.launch.LaunchGateway
 import splice.launch.LaunchModels
 import splice.launch.LaunchOutcome
-import splice.launch.LaunchRecipe
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.launchHeadsOf
-import java.nio.file.Files
 import java.nio.file.Path
 
 private const val TURN_BUDGET_PLUS_GRACE_MS = 960_000L
@@ -91,16 +89,6 @@ class NoHoldLaunchTest(@param:TempDir private val tmp: Path) {
         ),
         policy = ClaudePolicy(share = emptySet(), isolate = emptySet()),
     )
-
-    private fun overlayEnv(recipe: LaunchRecipe): Map<String, String> {
-        val at = recipe.argv.indexOf("--settings")
-        assertTrue(at > 0, "expected --settings overlay: ${recipe.argv}")
-        val raw = recipe.argv[at + 1]
-        val text = if (raw.trimStart().startsWith("{")) raw else Files.readString(Path.of(raw))
-        return Json.parseToJsonElement(text).jsonObject
-            .getValue("env").jsonObject
-            .mapValues { (_, v) -> v.jsonPrimitive.content }
-    }
 
     @Test
     fun `DoorRecipe with noHold disables retry watchdog, strips 7d hold wall, and plants header without duplication`() {

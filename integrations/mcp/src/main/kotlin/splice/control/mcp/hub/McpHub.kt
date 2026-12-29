@@ -35,13 +35,13 @@ private class HubAssembly(
     private val front = HubFront(paths.stateDir.resolve(HubStorage.DIRECTORY).resolve(HubStorage.FRONT_STATE))
     private val targets = HubTargets(sharing, servers, places, tuple, holders, listings)
     private val sweep = HubSweep(sharing, servers, places, tuple, holders, front)
-    private val requests = HubRequests(targets, holders, listings, sharing, startBound, log, sweep)
+    private val requests = HubRequests(targets, holders, listings, sharing, startBound, log, front)
     private val replacements = McpHubReplacements(codec, targets, tuple, holders, front, startBound)
     private val pins = McpHubDrainPins(codec, targets, holders, front)
     val calls: McpHubCalls = HubMcpCalls(
-        HubRequestDelegates(requests),
+        requests,
         HubReplacementDelegates(replacements, pins),
-        HubMaintenanceDelegates(requests, front, HubSharedCatalog(listings, tuple)),
+        HubMaintenanceDelegates(sweep, requests, HubSharedCatalog(listings, tuple)),
     )
 }
 
@@ -54,18 +54,6 @@ private class HubMcpCalls(
     HubRequestCalls by requests,
     HubReplacementCalls by replacements,
     HubMaintenanceCalls by maintenance
-
-private class HubRequestDelegates(private val requests: HubRequests) : HubRequestCalls {
-    override fun resolve(body: String): McpHubReply = requests.resolve(body)
-
-    override fun attest(body: String): McpHubReply = requests.attest(body)
-
-    override suspend fun start(body: String): McpHubReply = requests.start(body)
-
-    override fun listing(body: String): McpHubReply = requests.listing(body)
-
-    override fun roots(body: String): McpHubReply = requests.roots(body)
-}
 
 private class HubReplacementDelegates(
     private val replacements: McpHubReplacements,
@@ -89,13 +77,13 @@ private class HubReplacementDelegates(
 }
 
 private class HubMaintenanceDelegates(
+    private val sweeps: HubSweep,
     private val requests: HubRequests,
-    private val front: HubFront,
     private val catalogs: HubSharedCatalog,
 ) : HubMaintenanceCalls {
-    override fun sweep(now: Long, idleMs: Long) = requests.sweep(now, idleMs)
+    override fun sweep(now: Long, idleMs: Long) = sweeps.sweep(now, idleMs)
 
-    override fun attached(): Map<String, Set<String>> = requests.attached(front)
+    override fun attached(): Map<String, Set<String>> = requests.attached()
 
     override fun sharedTools(specs: Map<String, McpServerSpec>): Map<String, JsonObject> = catalogs.read(specs)
 }

@@ -48,8 +48,9 @@ class SelectorAliasesTest {
     fun `the explicit alias wins over a built-in prefix, and the longer prefix over the one it begins`() {
         val won = SelectorAliases(providers, explicit = mapOf("claude-codex--" to "inkwell"))
         assertEquals("inkwell", won.of("claude-codex--m")?.provider)
-        val longer = SelectorAliases(providers, explicit = mapOf("claude-x--" to "codex", "claude-x-mini--" to "xai"))
-        assertEquals("xai", longer.of("claude-x-mini--m")?.provider)
+        // The shorter prefix is written first and begins the longer one, so taking the first match gets this wrong.
+        val longer = SelectorAliases(providers, explicit = mapOf("claude-x--" to "codex", "claude-x--mini--" to "xai"))
+        assertEquals("xai", longer.of("claude-x--mini--m")?.provider)
         assertEquals("codex", longer.of("claude-x--m")?.provider)
     }
 }

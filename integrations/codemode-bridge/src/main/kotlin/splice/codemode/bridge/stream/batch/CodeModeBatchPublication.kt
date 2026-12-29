@@ -46,8 +46,8 @@ internal class CodeModeBatchPublication(private val registry: CodexCodeModeRegis
                 if (owner !== record) publishBatch(record, nextMember)
             }
         } catch (failure: SourceAdmissionDeclined) {
+            // Nothing was staged, and the key is free again: whatever another owner wrote since stays.
             HandledFailures.record("codex.batch_publication.admission_declined", failure)
-            before?.restore()
             return false
         }
         return true

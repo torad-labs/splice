@@ -22,10 +22,11 @@ rule:
   kind: call_expression
   has:
     kind: navigation_expression
-    regex: '^(Instant|OffsetDateTime|ZonedDateTime|LocalDate|LocalDateTime|Duration)\.parse$'
+    regex: '^(java\.time\.)?(Instant|OffsetDateTime|ZonedDateTime|LocalDate|LocalDateTime|Duration)\.parse$'
   inside:
     stopBy: end
     kind: call_expression
-    has:
-      kind: navigation_expression
-      regex: '\brunCatchingCancellable$'
+    any:
+      - has: {kind: navigation_expression, regex: '\brunCatchingCancellable$'}
+      # imported from Cancellables, the callee is a bare name
+      - has: {kind: simple_identifier, regex: '^runCatchingCancellable$'}

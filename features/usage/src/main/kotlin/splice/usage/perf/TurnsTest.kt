@@ -65,7 +65,4 @@ internal enum class TurnsTest(val wire: String) {
     ;
 
     abstract fun matches(row: PerfRow, silenceFloorMs: Long?): Boolean
-
-    /** The silence a request held mid-answer at or over [floorMs], or 0: it must have begun after the first byte. */
-    fun silence(row: PerfRow, floorMs: Long): Long = RowReads.silence(row, floorMs)
 }

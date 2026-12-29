@@ -1,17 +1,19 @@
 # NO SWALLOWED EXCEPTIONS — Kotlin catch blocks.
 # Every catch block must name and genuinely handle the caught throwable (rethrow, wrap with cause,
 # return a typed failure / Result.failure(e), or record via HandledFailures.record). Discarding the
-# exception via `_`/`ignore*`/`expected*`, leaving an empty or comment-only catch body, or writing a
-# disguised no-op (`val _ = e`, `val _ = e.message`, `e.let {}`, `Unit.also { e }`, `run { e }`) is
-# forbidden.
+# exception via `_`/`ignore*`/`expected*`, leaving an empty or comment-only catch body, never reading the
+# name (`catch (e: IOException) { return null }`), or writing a disguised no-op (`val _ = e`,
+# `val _ = e.message`, `e.let {}`, `Unit.also { e }`, `run { e }`) is forbidden.
+# NoSwallowedExceptionLawTest holds the same law over the compiler's own syntax tree in CI and refuses more; this
+# half answers at write time.
 id: kt-no-swallowed-catch
 language: kotlin
 severity: error
 message: "Swallowed or disguised no-op catch block — name and genuinely handle, propagate, or record the caught exception."
 note: >
   Do not discard caught exceptions with `_`/`ignore*`/`expected*`, empty or comment-only catch
-  bodies, or disguised no-ops (`val _ = e`, `val _ = e.message`, `e.let {}`, `Unit.also { e }`,
-  `run { e }`). Avoid throwing APIs where non-throwing alternatives exist (`toIntOrNull()`,
+  bodies, a name the body never reads, or disguised no-ops (`val _ = e`, `val _ = e.message`,
+  `e.let {}`, `Unit.also { e }`, `run { e }`). Avoid throwing APIs where non-throwing alternatives exist (`toIntOrNull()`,
   `Files.exists(...)`), propagate or wrap with `cause = e`, or record via
   `HandledFailures.record(operation, e, log)`.
 files:
@@ -35,7 +37,20 @@ rule:
     - not:
         has:
           kind: statements
-    # (c) disguised no-ops referencing the catch parameter $E without genuinely consuming it
+    # (c) a named parameter the body never reads
+    - all:
+        - has:
+            kind: simple_identifier
+            pattern: $E
+        - not:
+            has:
+              kind: statements
+              has:
+                stopBy: end
+                all:
+                  - pattern: $E
+                  - matches: name-use
+    # (d) disguised no-ops referencing the catch parameter $E without genuinely consuming it
     - all:
         - has:
             kind: simple_identifier

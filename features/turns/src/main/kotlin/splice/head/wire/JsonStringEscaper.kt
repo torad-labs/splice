@@ -1,7 +1,7 @@
 // NEW: RFC 8259 escaper split out of SseEmitter.kt (concentration campaign, HD-24) — a stateless
 // algorithm with zero references to seal state, block index or frame ownership. Neither
 // kt-l3-sole-wire-terminals nor kt-l3-end-turn-literal's regex touches it: it emits `\uXXXX` and
-// the six short escapes, never message_stop/message_delta/end_turn.
+// the short escapes, never message_stop/message_delta/end_turn.
 package splice.head.wire
 
 // JSON string-escape shapes (RFC 8259): controls below 0x20 escape as \u four-hex-digits.
@@ -17,7 +17,7 @@ private const val CH_FORMFEED = 0x0C
 private const val CH_RETURN = 0x0D
 
 /**
- * RFC 8259 string escaping for [SseFrameWriter]'s hot-delta path — the value payload of a
+ * RFC 8259 string escaping for [DeltaFrameRenderer]'s hot-delta path — the value payload of a
  * content_block_delta only. MUST stay byte-identical to kotlinx-serialization's escaper (L3: the
  * golden differential diffs bytes): kotlinx emits the SHORT forms for backspace (0x08) and form
  * feed (0x0C); the \uXXXX forms would be valid JSON but a byte divergence (audit 2026-07-18; the
@@ -38,7 +38,7 @@ internal class JsonStringEscaper {
         }
     }
 
-    /** The six two-char JSON escapes kotlinx emits; null = not a short-escaped char. */
+    /** The two-char JSON escapes kotlinx emits; null = not a short-escaped char. */
     private fun shortEscape(c: Char): String? = when (c.code) {
         '\\'.code -> "\\\\"
         '"'.code -> "\\\""

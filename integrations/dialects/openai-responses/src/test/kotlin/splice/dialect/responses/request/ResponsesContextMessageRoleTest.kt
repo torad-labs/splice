@@ -4,17 +4,17 @@
 package splice.dialect.responses.request
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 private val LITE = ResponsesQuirks(
     providerTag = "claudex",
@@ -40,7 +40,12 @@ class ResponsesContextMessageRoleTest {
         val input = input("gpt-6-sol")
         assertTrue(input.none { it["role"]?.jsonPrimitive?.content == "system" }, input.toString())
         val peer = input.single { it["content"]?.jsonPrimitive?.content == PEER }
-        assertEquals(ResponsesContextMessage.item(PEER), peer)
+        val typed = buildJsonObject {
+            put("type", "message")
+            put("role", "developer")
+            put("content", PEER)
+        }
+        assertEquals(typed, peer)
         assertTrue(ResponsesContextMessage.isContext(peer))
         val preamble = input.first { it["role"]?.jsonPrimitive?.content == "developer" }
         assertTrue(!ResponsesContextMessage.isContext(preamble), "the lite preamble is untyped: $preamble")
@@ -54,23 +59,7 @@ class ResponsesContextMessageRoleTest {
 
     private fun input(upstreamModel: String): List<JsonObject> {
         val parsed = AnthropicParse.parseAnthropicBody(BODY)
-        val opts = BuildOptions(
-            compact = false,
-            models = ModelIds(
-                original = "claude-codex--$upstreamModel",
-                upstream = upstreamModel,
-            ),
-            reasoning = RequestedReasoning(
-                effort = "high",
-                summary = "detailed",
-                display = ReasoningDisplay.TEXT,
-            ),
-            handoff = ReasoningHandoff(
-                replay = InjectPriorReasoning(false),
-                decode = { null },
-            ),
-        )
-        return ResponsesRequestBuilder(LITE).build(parsed.typed, parsed.raw, opts).req["input"]!!.jsonArray
-            .map { it.jsonObject }
+        val request = ResponsesRequestBuilder(LITE).build(parsed.typed, parsed.raw, codexOptions(upstreamModel)).req
+        return request["input"]!!.jsonArray.map { it.jsonObject }
     }
 }

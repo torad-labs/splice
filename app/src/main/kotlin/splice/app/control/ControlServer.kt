@@ -147,7 +147,10 @@ internal class ControlServer(
     private val removal = HeadRemovalAssembly(config, ports, runtime, heads, log).build()
 
     // Nov 19, 2026: `splice claude retire`, `restore` and `check` (head-catalog), beside the removal.
-    private val retirement = RetirementMount(HeadRetirementAssembly(config, ports, runtime, heads, log).build(), guard)
+    private val retirement = RetirementMount(
+        HeadRetirementAssembly(config, ports, runtime, heads, log, ports.declaredHeads).build(),
+        guard,
+    )
     private val configuration = ConfigurationMount(config, readings.health.staleness(), ports, guard, removal)
     private val accounts = AccountsMount(heads, resolver, ports, guard, log, config.statePaths.stateDir, add.restart)
     private val turns = TurnsMount(heads, resolver, config, ports, guard)
@@ -307,6 +310,11 @@ internal class ControlServer(
      *  while this is true failed after the bind, and a port conflict is a failure while it is false. */
     internal val bound: Boolean get() = boundPort != null
 
+    /** Whether a start got as far as asking for the port: a failure before that is no port conflict. */
+    @Volatile
+    internal var triedToBind = false
+        private set
+
     /** The port this control plane listens on: the one its connector BOUND while running — the
      *  OS-assigned one when it was constructed with port 0 — and the configured [ControlListen.port] otherwise.
      *  A caller that wants a free port passes 0 and reads this after [start]: leasing a number with
@@ -328,6 +336,7 @@ internal class ControlServer(
         desktopPeerDelivery?.startRecovery()
         val engine = engineShell.open()
         refuseWhenStopped()
+        triedToBind = true
         engine.start(wait = false)
         // Netty's start binds with bind(...).sync() and completes the resolved connectors before it
         // returns (read from the 3.5.2 bytecode), so this never actually waits.
@@ -376,18 +385,37 @@ internal class ControlServer(
     @Synchronized
     public fun stop() {
         stopRequested = true
-        stopResources()
-        engineShell.stop(server)
-        server = null
-        boundPort = null
+        try {
+            stopResources()
+        } finally {
+            engineShell.stop(server)
+            server = null
+            boundPort = null
+        }
     }
 
-    /** Once, under this server's monitor: [quiet] may have stopped them before [stop]. */
+    /** Once, under this server's monitor: [quiet] may have stopped them before [stop]. Each is stopped whatever an
+     *  earlier one threw, and what was thrown goes on once all have been. */
     private fun stopResources() {
         if (resourcesStopped) return
         resourcesStopped = true
-        resources.forEach { it.stop() }
-        desktopPeerDelivery?.close()
-        ownedWebhooks?.close()
+        try {
+            stopEach(resources.iterator())
+        } finally {
+            try {
+                desktopPeerDelivery?.close()
+            } finally {
+                ownedWebhooks?.close()
+            }
+        }
+    }
+
+    private fun stopEach(left: Iterator<BoundResource>) {
+        if (!left.hasNext()) return
+        try {
+            left.next().stop()
+        } finally {
+            stopEach(left)
+        }
     }
 }

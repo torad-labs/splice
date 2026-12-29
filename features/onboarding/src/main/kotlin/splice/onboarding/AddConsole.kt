@@ -40,10 +40,11 @@ internal data class AddSessionState(
     val signInId: String? = null,
     val checks: List<AddCheck>? = null,
     val saved: AddSaved? = null,
+    val closed: Boolean = false,
 )
 
 /** One console add in progress: the candidate, and what has happened to it since. */
-// MUST be a plain class: it is the monitor its sign-in and save synchronize on, and the LRU holds it by
+// MUST be a plain class: it is the monitor its sign-in, checks, save and close synchronize on, and the LRU holds it by
 // id. A data class would give structural equality over the candidate and state, so two forms for the
 // same profile could compare equal.
 internal class AddSession(val id: String, val profile: String, initialCandidate: AddCandidate) {
@@ -64,6 +65,9 @@ internal class AddSession(val id: String, val profile: String, initialCandidate:
 
     /** Records the save that happened. */
     fun markSaved(value: AddSaved): AddSessionState = state.updateAndGet { it.copy(saved = value) }
+
+    /** Records that the add was discarded: nothing starts or saves from it any more. */
+    fun close(): AddSessionState = state.updateAndGet { it.copy(closed = true) }
 }
 
 /** A save that happened: the restart the daemon took on. */
@@ -91,6 +95,9 @@ internal sealed class AddSignInOutcome {
     data object NoKeyRequired : AddSignInOutcome()
 
     data object AlreadySaved : AddSignInOutcome()
+
+    /** The add was discarded while this request waited its turn. */
+    data object Closed : AddSignInOutcome()
 }
 
 internal sealed class AddSaveOutcome {
@@ -102,6 +109,9 @@ internal sealed class AddSaveOutcome {
     data class Stale(val refused: AddWritten.Refused) : AddSaveOutcome()
 
     data object AlreadySaved : AddSaveOutcome()
+
+    /** The add was discarded while this request waited its turn: nothing written. */
+    data object Closed : AddSaveOutcome()
 }
 
 /** [output] takes the lines the add's pieces print (an unreadable credential file, CredentialPresence). */
@@ -124,22 +134,21 @@ public class AddConsole(
     private val writes = Any()
     private val saver = Saver()
 
-    private val sessions = object : LinkedHashMap<String, AddSession>(
-        LruSizing.INITIAL_CAPACITY,
-        LruSizing.LOAD_FACTOR,
-        true,
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AddSession>?) = size > MAX_OPEN_ADDS
-    }
+    // Access-ordered: its first entry is the add nobody has touched for longest.
+    private val sessions = LinkedHashMap<String, AddSession>(LruSizing.INITIAL_CAPACITY, LruSizing.LOAD_FACTOR, true)
 
     internal fun profiles(): List<AddProfile> = AddProfiles().catalog()
 
-    internal fun open(args: AddArgs): AddOpened = when (val prepared = prepare.prepare(args, env)) {
+    internal suspend fun open(args: AddArgs): AddOpened = when (val prepared = prepare.prepare(args, env)) {
         AddPrepared.UnknownProfile -> AddOpened.UnknownProfile
         is AddPrepared.Refused -> AddOpened.Refused(prepared.refusal, prepared.conflict)
         is AddPrepared.Ready -> {
             val session = AddSession(UUID.randomUUID().toString(), args.profile.orEmpty(), prepared.candidate)
-            synchronized(lock) { sessions[session.id] = session }
+            val evicted = synchronized(lock) {
+                sessions[session.id] = session
+                if (sessions.size > MAX_OPEN_ADDS) sessions.remove(sessions.keys.first()) else null
+            }
+            evicted?.let { close(it) }
             AddOpened.Opened(session)
         }
     }
@@ -150,8 +159,13 @@ public class AddConsole(
      *  free for the next add. Until Nov 11, 2026 the flow ran on with nobody to read it. */
     internal suspend fun discard(id: String): Boolean {
         val closed = synchronized(lock) { sessions.remove(id) } ?: return false
-        closed.snapshot.signInId?.let { signIn.cancel(it) }
+        close(closed)
         return true
+    }
+
+    /** Waits for a sign-in that is just starting, so its flow is ended too. */
+    private suspend fun close(s: AddSession) {
+        synchronized(s) { s.close() }.signInId?.let { signIn.cancel(it) }
     }
 
     /** Ends the sign-in [s] still has open and leaves the add as it stands: its form stays, and Sign in starts a new
@@ -166,6 +180,7 @@ public class AddConsole(
     internal fun signIn(s: AddSession): AddSignInOutcome = synchronized(s) {
         val kind = s.candidate.provider.auth.kind
         when {
+            s.snapshot.closed -> AddSignInOutcome.Closed
             s.snapshot.saved != null -> AddSignInOutcome.AlreadySaved
             kind == AuthKind.Client.wire -> AddSignInOutcome.NoSignIn
             kind == API_KEY && !s.candidate.resolved.provider.requiresKey -> AddSignInOutcome.NoKeyRequired
@@ -177,14 +192,16 @@ public class AddConsole(
     /** The env var an api-key candidate reads its key from, as the gateway will. */
     internal fun keyEnv(s: AddSession): String = s.candidate.provider.auth.effectiveApiKeyEnv(s.candidate.key)
 
-    internal fun verify(s: AddSession, live: Boolean): List<AddCheck> {
+    /** One at a time with a save, which writes the candidate its own checks passed. */
+    internal fun verify(s: AddSession, live: Boolean): List<AddCheck> = synchronized(s) {
         val fitted = checks.adoptUndeclaredWindows(s.candidate, AddProfiles(), env)
         s.candidate = fitted
-        return checks.all(fitted, live, env).also { rows -> s.checked(rows) }
+        checks.all(fitted, live, env).also { rows -> s.checked(rows) }
     }
 
     /** The checks again, then the write and the restart, in the CLI's order. */
     internal fun save(s: AddSession, restart: AddDaemonRestart): AddSaveOutcome = synchronized(s) {
+        if (s.snapshot.closed) return AddSaveOutcome.Closed
         if (s.snapshot.saved != null) return AddSaveOutcome.AlreadySaved
         val results = verify(s, live = false)
         if (results.any { !it.ok }) return AddSaveOutcome.ChecksFailed(results)

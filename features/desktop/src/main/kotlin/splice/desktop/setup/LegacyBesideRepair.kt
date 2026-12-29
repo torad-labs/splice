@@ -23,6 +23,14 @@ public data class DesktopPutInPlan(
     public val replacedName: String?,
 )
 
+/** What `off` puts back: what [held] recorded, its `_meta.json` read once ([before]), and the `hybridPointer` that was
+ *  displaced ([hybrid]). */
+private data class RestoreBaseline(
+    val held: DesktopAppRecord,
+    val before: JsonObject?,
+    val hybrid: JsonElement?,
+)
+
 public class LegacyBesideRepair(private val files: DesktopLibraryFiles = DesktopLibraryFiles()) {
     /** Removes `splice-side-by-side.json` and its `_meta.json` entry from [config] only when positively present,
      *  leaving profiles that never held Splice (and any unknown fields such as `hybridPointer`) untouched. */
@@ -136,66 +144,46 @@ public class LegacyBesideRepair(private val files: DesktopLibraryFiles = Desktop
     public fun restoreMeta(config: DesktopAppConfig, id: String, held: DesktopAppRecord, meta: JsonObject) {
         if (config.withoutSplice(meta, id, previous = null) == meta) return
         val beforeRaw = held.metaBefore
-        val beforeObj = beforeRaw?.let(files::parsed)
-        val targetHybrid = if (held.replacedHybridCaptured) held.replacedHybrid else beforeObj?.get(HYBRID_POINTER_KEY)
-        val exactMatch = meta == expectedUnchanged(config, id, held, beforeObj, targetHybrid)
+        val before = beforeRaw?.let(files::parsed)
+        val hybrid = if (held.replacedHybridCaptured) held.replacedHybrid else before?.get(HYBRID_POINTER_KEY)
+        val baseline = RestoreBaseline(held, before, hybrid)
+        val exactMatch = meta == expectedUnchanged(config, id, baseline)
         when {
             exactMatch && beforeRaw != null -> files.writeText(config.meta, beforeRaw)
             exactMatch -> Files.deleteIfExists(config.meta)
-            else -> writeMergedMeta(config, id, held, meta, targetHybrid)
+            else -> writeMergedMeta(config, id, baseline, meta)
         }
     }
 
-    private fun expectedUnchanged(
-        config: DesktopAppConfig,
-        id: String,
-        held: DesktopAppRecord,
-        beforeObj: JsonObject?,
-        targetHybrid: JsonElement?,
-    ): JsonObject? {
-        val appliedUnchanged = beforeObj?.let(config::applied) == held.replacedApplied
-        val selectionUnchanged = appliedUnchanged && beforeObj?.get(HYBRID_POINTER_KEY) == targetHybrid
+    private fun expectedUnchanged(config: DesktopAppConfig, id: String, baseline: RestoreBaseline): JsonObject? {
+        val before = baseline.before
+        val appliedUnchanged = before?.let(config::applied) == baseline.held.replacedApplied
+        val selectionUnchanged = appliedUnchanged && before?.get(HYBRID_POINTER_KEY) == baseline.hybrid
         return if (selectionUnchanged && DesktopConfigId.valid(id)) {
-            config.withSplice(beforeObj, id)
+            config.withSplice(before, id)
         } else {
             null
         }
     }
 
-    private fun writeMergedMeta(
-        config: DesktopAppConfig,
-        id: String,
-        held: DesktopAppRecord,
-        meta: JsonObject,
-        targetHybrid: JsonElement?,
-    ) {
-        val beforeObj = held.metaBefore?.let(files::parsed)
-        val removed = config.withoutSplice(meta, id, held.replacedApplied)
-        val restored = if (config.applied(meta) == id) {
-            restoreNullAndHybrid(held, removed, beforeObj, targetHybrid)
-        } else {
-            removed
-        }
-        if (held.metaBefore == null && config.empty(restored)) {
+    private fun writeMergedMeta(config: DesktopAppConfig, id: String, baseline: RestoreBaseline, meta: JsonObject) {
+        val removed = config.withoutSplice(meta, id, baseline.held.replacedApplied)
+        val restored = if (config.applied(meta) == id) restoreNullAndHybrid(baseline, removed) else removed
+        if (baseline.held.metaBefore == null && config.empty(restored)) {
             Files.deleteIfExists(config.meta)
         } else {
             files.write(config.meta, restored)
         }
     }
 
-    private fun restoreNullAndHybrid(
-        held: DesktopAppRecord,
-        removed: JsonObject,
-        beforeObj: JsonObject?,
-        targetHybrid: JsonElement?,
-    ): JsonObject {
-        val keepExplicitNull = held.replacedApplied == null &&
-            beforeObj != null &&
-            APPLIED_ID_KEY in beforeObj &&
+    private fun restoreNullAndHybrid(baseline: RestoreBaseline, removed: JsonObject): JsonObject {
+        val keepExplicitNull = baseline.held.replacedApplied == null &&
+            baseline.before != null &&
+            APPLIED_ID_KEY in baseline.before &&
             APPLIED_ID_KEY !in removed
         val base = if (keepExplicitNull) JsonObject(mapOf(APPLIED_ID_KEY to JsonNull) + removed) else removed
-        return if (targetHybrid != null && HYBRID_POINTER_KEY !in base) {
-            JsonObject(base + (HYBRID_POINTER_KEY to targetHybrid))
+        return if (baseline.hybrid != null && HYBRID_POINTER_KEY !in base) {
+            JsonObject(base + (HYBRID_POINTER_KEY to baseline.hybrid))
         } else {
             base
         }

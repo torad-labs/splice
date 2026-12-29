@@ -40,6 +40,9 @@ test("metadata cannot invent a different local release version", () => {
 test("a second local package cannot disappear from metadata", () => {
   const lock = original + '\n[[package]]\nname = "unreported"\nversion = "0.0.0"\n';
   expect(() => reconcileSourceCliLock(lock, metadata, versions, source)).toThrow("unrecognized local package");
+  const both = { ...metadata, packages: [...metadata.packages, { name: "unreported", version: "0.165.0", source: null, manifest_path: `${source}/codex-rs/unreported/Cargo.toml` }] };
+  const repeated = original + '\n[[package]]\nname = "codex-cli"\nversion = "0.0.0"\n';
+  expect(() => reconcileSourceCliLock(repeated, both, versions, source)).toThrow("repeated local package codex-cli");
 });
 
 test("an unrelated local dependency or duplicated package cannot enter the overlay", () => {
@@ -62,6 +65,12 @@ test("mandatory source cases retain exact action bytes and typed MCP routes", ()
     expect(plan.inputSha256).toBe(sha256(JSON.stringify(plan.scenario)));
     expect(plan.productionEntrypoint).toBe("splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run");
   }
+  // Written down here, so a case that loses its MCP route or changes a script fails although its own digest still agrees.
+  expect(plans.filter(plan => plan.scenario.mcp).map(plan => [plan.caseId, plan.inputSha256])).toEqual([
+    ["cli-source/mcp", "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f"],
+    ["cli-source/mcp-search", "0eed0253e788ccd285cb1c52850574e751c1be834070abd26fa6593a4fe02fb8"],
+    ["cli-source/mcp-rpc-error", "d7e7680baef2f543264819fc1035bff71fae5f0d3c70aa0e5b69d09d04699d67"],
+  ]);
   expect(plans.filter(plan => plan.scenario.mcp).every(plan => plan.scenario.actions.some(action => action.kind === "exec" && action.source.includes("tools.")))).toBe(true);
 });
 

@@ -1,7 +1,11 @@
 package splice.head.wire
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -31,10 +35,18 @@ class NoticeSignatureTest {
         emitter.progress { quiet }
         emitter.emitTerminal(hasToolUse = false, incomplete = false, usage = Usage())
 
-        val signatures = frames.filter { it.contains("\"type\":\"signature_delta\"") }
-        assertEquals(2, signatures.size, "the model and notice are signed once each: $frames")
-        assertTrue(signatures.any { it.contains("opaque-model-signature") }, "model signature changed: $frames")
-        assertTrue(signatures.any { it.contains(SpliceNotice.SIGNATURE) }, "splice notice has no marker: $frames")
-        assertTrue(frames.any { it.contains(quiet.text) }, "client lost the notice: $frames")
+        val signatures = frames.filter { it.contains("\"type\":\"signature_delta\"") }.map { frame ->
+            val data = Json.parseToJsonElement(frame.substringAfter("data: ")).jsonObject
+            val delta = data.getValue("delta").jsonObject
+            data.getValue("index").jsonPrimitive.int to delta.getValue("signature").jsonPrimitive.content
+        }
+        val notice = 1 // the block after the model's
+        assertEquals(
+            listOf(model.value to "opaque-model-signature", notice to SpliceNotice.SIGNATURE),
+            signatures,
+            "the model and notice are signed once each, each with its own: $frames",
+        )
+        val shown = frames.single { it.contains(quiet.text) }
+        assertTrue(shown.contains("\"index\":$notice"), "client lost the notice: $frames")
     }
 }

@@ -34,6 +34,16 @@ class QuotaTrackerTest {
         extraFamily = XCodexFamily(),
     )
 
+    /** A round's x-codex headers with both windows: 14% of five hours and 42% of a week. */
+    private val bothCodexWindows = mapOf(
+        "x-codex-primary-used-percent" to "14",
+        "x-codex-primary-window-minutes" to "300",
+        "x-codex-primary-reset-at" to "1788010000",
+        "x-codex-secondary-used-percent" to "42",
+        "x-codex-secondary-window-minutes" to "10080",
+        "x-codex-secondary-reset-at" to "1788500000",
+    )
+
     // Oct 10, 2026: Kimi answered `{}`, and a three-week-old reading was still drawn as today's.
     @Test
     fun `a provider's answer that it has no usage replaces the older reading, and still reads so after a restart`() {
@@ -70,15 +80,7 @@ class QuotaTrackerTest {
         val t = tracker()
         assertNull(t.snapshot())
         assertEquals(emptyMap<String, String>(), t.clientHeaders())
-        val codex = mapOf(
-            "x-codex-primary-used-percent" to "14",
-            "x-codex-primary-window-minutes" to "300",
-            "x-codex-primary-reset-at" to "1788010000",
-            "x-codex-secondary-used-percent" to "42",
-            "x-codex-secondary-window-minutes" to "10080",
-            "x-codex-secondary-reset-at" to "1788500000",
-        )
-        t.observe(QuotaHeaderRead { codex[it] })
+        t.observe(QuotaHeaderRead { bothCodexWindows[it] })
         val out = t.clientHeaders()
         assertEquals("0.1400", out["anthropic-ratelimit-unified-5h-utilization"])
         assertEquals("1788010000", out["anthropic-ratelimit-unified-5h-reset"])
@@ -168,15 +170,7 @@ class QuotaTrackerTest {
             "the ALLOWED variant is untouched by the refused one",
         )
 
-        val codex = mapOf(
-            "x-codex-primary-used-percent" to "14",
-            "x-codex-primary-window-minutes" to "300",
-            "x-codex-primary-reset-at" to "1788010000",
-            "x-codex-secondary-used-percent" to "42",
-            "x-codex-secondary-window-minutes" to "10080",
-            "x-codex-secondary-reset-at" to "1788500000",
-        )
-        t.observe(QuotaHeaderRead { codex[it] })
+        t.observe(QuotaHeaderRead { bothCodexWindows[it] })
         val withWindows = t.clientHeadersRejected(1_788_030_000L)
         assertEquals("rejected", withWindows["anthropic-ratelimit-unified-status"])
         assertEquals("1788030000", withWindows["anthropic-ratelimit-unified-reset"])

@@ -74,16 +74,14 @@ public class DesktopSwitch(
         // Every `on` without --door puts Desktop on this machine's own door, Claude (Splice) included.
         val said = if (replaceDefault) {
             val replaced = app.putIn(door)
-            records.update { it.copy(on = true, defaultModel = chosen, replaced = null, remoteDoor = null) }
-            app.publish(door, lineup, chosen)
             "Claude Desktop is set up on splice: all of it (Chat, Cowork and the Code tab) runs on the door " +
                 "at $door, with nothing to paste.$replaced $REOPEN$tidied"
         } else {
             val open = app.putInIsolated(door)
-            records.update { it.copy(on = true, defaultModel = chosen, replaced = null, remoteDoor = null) }
-            app.publish(door, lineup, chosen)
             "Claude (Splice) gateway mode is on. $open; your regular Claude Desktop stays untouched$tidied"
         }
+        records.update { it.copy(on = true, defaultModel = chosen, replaced = null, remoteDoor = null) }
+        app.publish(door, lineup, chosen)
         DesktopAct.Done(withSeatdStatus(said), "$chosen ($why)")
     }
 
@@ -172,6 +170,7 @@ public class DesktopSwitch(
         val record = records.get()
         val said = when {
             record.appLibrary != null -> ROTATED_APP
+            record.on && app.hasBeside() -> ROTATED_BESIDE
             record.on -> "$ROTATED; run `splice desktop on` to set Claude Desktop up with it"
             else -> ROTATED
         }
@@ -226,6 +225,8 @@ private const val OFF_APP = "Quit and reopen Claude Desktop: it opens on your cl
 // What `rotate-key` says.
 private const val ROTATED = "the desktop key was replaced and the old one is refused"
 private const val ROTATED_APP = "$ROTATED; Claude Desktop's credential helper gives it the new key within five minutes"
+private const val ROTATED_BESIDE =
+    "$ROTATED; Claude (Splice)'s credential helper gives it the new key within five minutes"
 
 // What a start says when it corrected the door's address in splice's configuration.
 private const val REWRITTEN = "splice's configuration in Claude Desktop now names this door's address; quit and " +

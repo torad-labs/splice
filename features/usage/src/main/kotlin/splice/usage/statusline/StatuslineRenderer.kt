@@ -68,7 +68,6 @@ internal class StatuslineRenderer(
         // A malformed or absent payload IS answered, on the next line, by the dim label: that is the
         // designed degradation for the one input splice does not author. No sink here, and this runs
         // once per statusline tick.
-        // The failure is answered by the dim-label fallback on the next line.
         val root = JsonScalars.objectOrNull(json, stdinJson) ?: return dim(label)
         windowLearner.learn(root)
         val snapshot = usage?.snapshot()
@@ -173,9 +172,7 @@ internal class StatuslineWarn(private val pct: Int, private val tokens5h: Long) 
     }
 }
 
-// The stdin-blob JSON adapter, split out so StatuslineRenderer stays inside detekt's per-class
-// function budget: the renderer holds 11 + fmtK + dim = 13 of 15, and folding obj/str/num back in
-// makes 16.
+// Reads the JSON blob Claude Code pipes to its status line.
 private class StatuslineJson {
     fun obj(parent: JsonObject?, key: String): JsonObject? = parent?.get(key) as? JsonObject
 
@@ -193,8 +190,6 @@ private class StatuslineJson {
         num(obj(root, "cost")?.get("total_duration_ms"))?.let { nowMs - it }
 }
 
-// StatuslineRenderer's companion constants at their sanctioned file-scope home. The ANSI values
-// carry raw ESC bytes and were moved verbatim — only the modifier and the indentation changed.
 private const val RESET = "[0m"
 private const val DIM = "[2m"
 private const val BOLD = "[1m"

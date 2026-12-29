@@ -1,4 +1,3 @@
-// NEW: folds each finished script's client calls into the exec call and output GPT was sent, as Codex records them.
 package splice.codemode.bridge.history
 
 import kotlinx.serialization.json.JsonElement

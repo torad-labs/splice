@@ -155,6 +155,10 @@ internal class TopologyWindows(
     @Volatile
     var assembling: Boolean = false
 
+    /** The version last said to be unreadable, so each read that tries it again does not say so again. */
+    @Volatile
+    private var saidUnreadable: Stamp? = null
+
     private val heads = ConcurrentHashMap<String, Head>()
     private val lock = Any()
 
@@ -228,11 +232,16 @@ internal class TopologyWindows(
 
     private fun reread(file: Path, stamp: Stamp) {
         val bytes = Cancellables.runCatchingCancellable { Files.readAllBytes(file) }
-            .onFailure {
-                log("[topology] $file unreadable (${SafeFailureText.render(it)}); context windows unchanged\n")
+            .getOrElse { failure ->
+                // The stamp stays the old one, so the next read tries again: reading allowed again moves neither the
+                // file's time nor its size.
+                if (saidUnreadable != stamp) {
+                    log("[topology] $file unreadable (${SafeFailureText.render(failure)}); context windows unchanged\n")
+                }
+                saidUnreadable = stamp
+                return
             }
-            .getOrNull()
-            ?: return remember(stamp)
+        saidUnreadable = null
         val digest = TopologyLoader.sha256Hex(bytes)
         if (digest == published.get().seen) return remember(stamp)
         val declared = Cancellables.runCatchingCancellable { checkNotNull(snapshot)(bytes.toString(Charsets.UTF_8)) }
@@ -255,29 +264,32 @@ internal class TopologyWindows(
         val broken = declared.switchedOff("compaction")
         broken?.let { log("[topology] [compaction] unchanged: ${it.reason}\n") }
         // A table that breaks a rule leaves the rules in force and says why.
-        compaction?.takeIf { broken == null }?.let { rules ->
-            val reloaded = Cancellables.runCatchingBestEffort { rules.reload(declared.compaction) }
-            reloaded.exceptionOrNull()?.let { failure ->
-                HandledFailures.record("topology_windows.compaction_reload", failure, log)
-                log("[topology] [compaction] unchanged: ${SafeFailureText.render(failure)}\n")
-            }
-        }
-        apply(stamp, digest, declared)
+        apply(stamp, digest, declared, rulesInForce = broken == null && reloaded(declared))
     }
 
-    /** The same bytes, or bytes that could not be read: only the stamp moves, so the next read does
-     *  not read them again. */
+    /** Whether the compaction rules [declared] states are the ones in force now. */
+    private fun reloaded(declared: Topology): Boolean {
+        val rules = compaction ?: return true
+        val failure = Cancellables.runCatchingBestEffort { rules.reload(declared.compaction) }.exceptionOrNull()
+            ?: return true
+        HandledFailures.record("topology_windows.compaction_reload", failure, log)
+        log("[topology] [compaction] unchanged: ${SafeFailureText.render(failure)}\n")
+        return false
+    }
+
+    /** The same bytes: only the stamp moves, so the next read does not read them again. */
     private fun remember(stamp: Stamp) {
         synchronized(lock) { published.set(published.get().copy(stamp = stamp)) }
     }
 
     /** Publish [declared]'s windows: at once for a head whose windows moved, after its runtime's
-     *  answer for a local-runtime head. */
-    private fun apply(stamp: Stamp, digest: String, declared: Topology) {
+     *  answer for a local-runtime head. Without its compaction rules in force the daemon does not run this version. */
+    private fun apply(stamp: Stamp, digest: String, declared: Topology, rulesInForce: Boolean) {
         val fresh = heads.mapValues { (key, head) ->
             declaredCatalog(key, head, declared)?.let(head.boot::withWindowsOf)
         }
-        val candidate = fresh.values.none { it == null } && declared.withoutLiveKeys() == boot.withoutLiveKeys()
+        val sameBoot = rulesInForce && declared.withoutLiveKeys() == boot.withoutLiveKeys()
+        val candidate = sameBoot && fresh.values.none { it == null }
         val moved = mutableListOf<String>()
         val asks = synchronized(lock) {
             val now = published.get()

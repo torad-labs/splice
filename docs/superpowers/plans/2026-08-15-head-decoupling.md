@@ -601,7 +601,7 @@ public class ConfigRepair(
         }
         val prompt = repairPrompt(configPath, findings)
         if (!isTty()) {
-            harnesses.forEach { out("To fix interactively: ${it.binary} \"${prompt.replace("\"", "\\\"")}\"") }
+            harnesses.forEach { out("To fix interactively: ${it.binary} '${prompt.replace("'", "'\\''")}'") }
             return
         }
         harnesses.forEachIndexed { i, h -> out("  ${i + 1}) fix with ${h.name} (${h.binary})") }

@@ -1,10 +1,9 @@
 // NEW: V4-454 — remove proven legacy probe contributions from the hourly view, never from disk.
 package splice.usage.sources
 
-import splice.core.model.TurnBill
 import splice.core.perf.OutcomeTags
-import splice.core.perf.PerfKeys
 import splice.head.usage.BucketBytes
+import splice.head.usage.BucketCost
 import splice.head.usage.BucketTokens
 import splice.head.usage.BucketTools
 import splice.head.usage.EconomicsBucket
@@ -66,6 +65,7 @@ internal class ProbeEconomics(private val perf: PerfRowsFileSource) {
     // The one answer to "which rows is this hour made of", shared with the backfill that writes
     // hours this reconciliation then grades. EconomicsRows says why it cannot be two answers.
     private val rows = EconomicsRows()
+    private val sums = EconomicsSums()
 
     fun withoutProbes(buckets: List<EconomicsBucket>): ProbeDeduction = synchronized(this) {
         if (buckets.isEmpty()) return@synchronized ProbeDeduction.Done(buckets)
@@ -219,42 +219,11 @@ internal class ProbeEconomics(private val perf: PerfRowsFileSource) {
     }
 
     private fun summarize(rows: List<PerfRow>): Map<Long, EconomicsBucket> =
-        rows.groupBy { it.ts / PROBE_BUCKET_MS * PROBE_BUCKET_MS }
-            .mapValues { (hour, held) -> held.fold(EconomicsBucket(hour)) { bucket, row -> add(bucket, row) } }
-
-    private fun add(bucket: EconomicsBucket, row: PerfRow): EconomicsBucket {
-        val local = count(row, PerfKeys.LOCAL_STEP) == 1L
-        // The economics store sums each turn's absorbed rounds beside its final round; so does this.
-        val absorbed = TurnBill.absorbed(row.fields)
-        return bucket.copy(
-            counts = bucket.counts.add(local),
-            tokens = BucketTokens(
-                inTokens = bucket.inTokens + count(row, PerfKeys.IN_TOKENS) + absorbed.inputTokens,
-                cachedTokens = bucket.cachedTokens + count(row, PerfKeys.CACHED_TOKENS) + absorbed.cachedTokens,
-                cacheWriteTokens = bucket.cacheWriteTokens + count(row, PerfKeys.CACHE_WRITE_TOKENS) +
-                    absorbed.cacheWriteTokens,
-                outTokens = bucket.outTokens + count(row, PerfKeys.OUT_TOKENS),
-            ),
-            bytes = BucketBytes(
-                reqBytes = bucket.reqBytes + count(row, PerfKeys.REQ_BYTES),
-                upstreamBytes = bucket.upstreamBytes + count(row, PerfKeys.UPSTREAM_REQ_BYTES),
-            ),
-            tools = BucketTools(
-                toolsEager = bucket.toolsEager + count(row, PerfKeys.TOOLS_EAGER),
-                toolsDeferred = bucket.toolsDeferred + count(row, PerfKeys.TOOLS_DEFERRED),
-                deferralTurns = bucket.deferralTurns +
-                    if (!local && row.fields.containsKey(PerfKeys.TOOLS_EAGER)) 1 else 0,
-            ),
+        rows.groupBy { it.ts / PROBE_BUCKET_MS * PROBE_BUCKET_MS }.mapValues { (hour, held) ->
             // The live rollup counts a failed probe with no usage as failed, so the probes do the same.
-            cost = if (OutcomeTags.isFailedWithoutUsage(row.outcome, row.fields)) {
-                bucket.cost.copy(failedTurns = bucket.cost.failedTurns?.plus(1))
-            } else {
-                bucket.cost.copy(unpricedTurns = bucket.unpricedTurns + 1)
-            },
-        )
-    }
-
-    private fun count(row: PerfRow, key: String): Long = row.fields[key] ?: 0
+            val failed = held.count { OutcomeTags.isFailedWithoutUsage(it.outcome, it.fields) }.toLong()
+            sums.of(hour, held).copy(cost = BucketCost(unpricedTurns = held.size - failed, failedTurns = failed))
+        }
 
     private fun signature(buckets: Collection<EconomicsBucket>): List<Long> = listOf(
         buckets.sumOf { it.turns },

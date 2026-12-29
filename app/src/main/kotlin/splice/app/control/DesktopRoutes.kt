@@ -289,6 +289,7 @@ internal class DesktopRoutes(
                 put("id", delivered.id)
                 put("text", delivered.text)
                 put("asUser", delivered.asUser)
+                if (delivered.stop) put("stop", true)
             }.toString(),
         ).send(call)
     }

@@ -17,6 +17,7 @@ declare module 'claude-code' {
       id(): Promise<string>
       messages(options: { last: number }): Promise<{ uuid?: string }[]>
     }
+    turn: { abort(input: { turnId: string }): Promise<void> }
     prompt: { submit(options: { text: string; asUser?: true; wait: boolean }): Promise<{ drop?: string }> }
     tool: {
       register(spec: {
@@ -64,7 +65,7 @@ declare module 'claude-code' {
     (event: 'session.end', hook: ($: Engine, e: unknown, next: Next) => unknown): unknown
     (event: 'turn.start', hook: ($: Engine, e: AgentEvent & { turnId?: string; text: string }, next: Next) => unknown): unknown
     (event: 'tool.call', hook: ($: Engine, e: AgentEvent, next: Next) => unknown): unknown
-    (event: 'turn.complete', hook: ($: Engine, e: AgentEvent & { isAborted?: boolean }, next: Next) => unknown): unknown
+    (event: 'turn.complete', hook: ($: Engine, e: AgentEvent & { turnId: string; isAborted?: boolean }, next: Next) => unknown): unknown
     (event: 'tool.run', matcher: { tool: string }, hook: ($: Engine, e: unknown, next: Next) => Promise<Answer>): unknown
     (event: 'ui.render', matcher: { component: 'ToolUse' }, hook: ($: Engine, e: ToolRow, next: Next) => unknown): unknown
   }) => unknown

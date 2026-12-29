@@ -15,7 +15,6 @@ import splice.storage.process.ProcessRunner
 import splice.storage.process.SpawnRequest
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 
@@ -90,28 +89,6 @@ internal class ProjectSeat(
         action(seat, "input", id, buildJsonObject { put("text", text) })
     }
 
-    suspend fun interrupt(seat: JsonObject) {
-        val directory = Path.of(requireNotNull(JsonScalars.str(seat, "directory")))
-        val turn = openTurn(directory) ?: return
-        action(seat, "interrupt", actionId(seat, "stop:$turn"), buildJsonObject { put("turn", turn) })
-    }
-
-    private fun openTurn(directory: Path): String? {
-        var current: String? = null
-        Files.newBufferedReader(directory.resolve("journal.ndjson")).useLines { lines ->
-            lines.filter { "turnOpened" in it || "turnEnded" in it }.forEach { line ->
-                val row = JsonScalars.strictObjectOrNull(Json, line) ?: return@forEach
-                val payload = row["payload"] as? JsonObject ?: return@forEach
-                val turn = JsonScalars.str(payload, "turn")
-                when (JsonScalars.str(row, "fact")) {
-                    "turnOpened" -> current = turn
-                    "turnEnded" -> if (current == turn) current = null
-                }
-            }
-        }
-        return current
-    }
-
     fun actionId(seat: JsonObject, id: String): String {
         val session = requireNotNull(JsonScalars.str(seat, "session"))
         return UUID.nameUUIDFromBytes("$session\u0000$id".toByteArray()).toString()
@@ -129,7 +106,7 @@ internal class ProjectSeat(
                     put("sender", seat.getValue("seat"))
                     put("expectedChild", seat.getValue("child"))
                     put("expectedGeneration", seat.getValue("generation"))
-                    put("class", if (kind == "interrupt") "control" else "ordinary")
+                    put("class", "ordinary")
                     put("kind", kind)
                     put("payload", payload)
                 }

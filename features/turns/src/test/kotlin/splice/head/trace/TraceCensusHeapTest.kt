@@ -12,11 +12,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.PerfSnapshot
 import splice.core.terminal.TerminalOutput
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
-import splice.core.turn.TurnScope
 import splice.core.util.EnvReader
 import splice.core.util.WallClock
 import splice.head.syntheticWireRequest
@@ -29,7 +24,6 @@ import splice.upstream.sse.WireResponse
 import java.io.BufferedOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 private const val HEAD = "claudex"
@@ -44,29 +38,11 @@ private const val CHUNK_BYTES = 1 shl 16
 
 // why: the heap each reader runs with here
 private const val CHILD_HEAP = "-Xmx64m"
-private const val CHILD_SECONDS = 120L
 
 // why: the turns on disk: the big one on day one, three on day two
 private const val TURNS_ON_DISK = 4
 
 class TraceCensusHeapTest {
-
-    private fun meta() = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "medium",
-            summary = null,
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = "gpt-6-sol",
-            upstreamModel = "gpt-6-sol",
-            clientMaxTokens = 8000,
-        ),
-        scope = TurnScope(sessionId = "0f0eef86-f7d8-4170-a758-8b5ec461e250"),
-    )
 
     /** Day one: the big turn, its attempt record [BIG_BODY_BYTES] of body behind its stamp, then its turn record. */
     private fun bigDay(traceDir: Path) {
@@ -101,7 +77,7 @@ class TraceCensusHeapTest {
             ids = TurnIdMint { queue.removeFirst() },
         )
         ids.forEach { id ->
-            val trace = store.begin(meta(), ClientInbound("POST", "/v1/messages", emptyMap(), id))
+            val trace = store.begin(claudexMeta(), ClientInbound("POST", "/v1/messages", emptyMap(), id))
             val url = "https://chatgpt.com/backend-api/codex/responses"
             trace.attempted(
                 WireAttempt(1, syntheticWireRequest(url, id), WireResponse(200, emptyMap(), null), null, 40),
@@ -118,31 +94,9 @@ class TraceCensusHeapTest {
         return traceDir
     }
 
-    /** Runs [reader] of [CensusHeapProbe] in a JVM at [CHILD_HEAP] over [traceDir]: its exit, stdout, stderr. */
-    private fun child(tmp: Path, reader: String, traceDir: Path): Triple<Int, List<String>, String> {
-        val stdout = tmp.resolve("$reader.stdout")
-        val stderr = tmp.resolve("$reader.stderr")
-        val process = ProcessBuilder(
-            ProcessHandle.current().info().command().orElse("java"),
-            CHILD_HEAP,
-            "-cp",
-            System.getProperty("java.class.path"),
-            CensusHeapProbe::class.java.name,
-            reader,
-            traceDir.toString(),
-        ).redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start()
-        try {
-            assertTrue(process.waitFor(CHILD_SECONDS, TimeUnit.SECONDS), "$reader did not answer in $CHILD_SECONDS s")
-        } finally {
-            // A reader that never answers is not left running past its verdict.
-            process.destroyForcibly()
-        }
-        return Triple(process.exitValue(), Files.readAllLines(stdout), Files.readString(stderr))
-    }
-
     @Test
     fun `the verb's table counts a record larger than its heap without decoding it`(@TempDir tmp: Path) {
-        val (exit, out, err) = child(tmp, "verb", store(tmp))
+        val (exit, out, err) = runHeapProbe(CensusHeapProbe::class.java, CHILD_HEAP, tmp, store(tmp))
 
         assertEquals(0, exit, "splice trace $HEAD --last 2 failed: ${err.take(600)}")
         val table = out.joinToString("\n")
@@ -153,11 +107,11 @@ class TraceCensusHeapTest {
 }
 
 /** Run in a second JVM by the tests above, with a heap smaller than the big record, over the trace dir in
- *  args[1]: `splice trace claudex --last 2`, its table on stdout. */
+ *  args[0]: `splice trace claudex --last 2`, its table on stdout. */
 object CensusHeapProbe {
     @JvmStatic
     fun main(args: Array<String>) {
-        val traceDir = Path.of(args[1])
+        val traceDir = Path.of(args[0])
         val ok = verb(traceDir)
         System.out.flush()
         exitProcess(if (ok) 0 else 1)

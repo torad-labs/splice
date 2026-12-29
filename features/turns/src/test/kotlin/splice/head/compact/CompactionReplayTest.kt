@@ -43,7 +43,7 @@ class CompactionReplayTest {
         assertNotEquals(replay.key("s", "{}"), replay.key("t", "{}"))
         // A recorded pre-tail hash outranks the upstream bytes: a tail that resolved differently on
         // the retry (project found late, file edited) still finds the first attempt (review 2026-09-14).
-        val pre = replay.bodyHash("""{"client":1}""")
+        val pre = "f577ab34be2e44c143337daf7a58cf8a2f7d1ec14013378c7dd6f9ad93f0642b" // sha256 of {"client":1}
         assertEquals(replay.key("s", "tail A", pre), replay.key("s", "tail B", pre))
         assertNotEquals(replay.key("s", "tail A", pre), replay.key("s", "tail A"))
     }
@@ -84,7 +84,8 @@ class CompactionReplayTest {
     fun `a borrowed tree identity matches the exact legacy bytes`() {
         val bytes = """{"quote\\\"":[1,2,1E2,true,false,{},[]],"text":"café 🧪"}"""
         val tree = Json.parseToJsonElement(bytes).jsonObject
-        assertEquals(replay.bodyHash(bytes), replay.bodyHash(tree))
+        // sha256sum of the UTF-8 bytes above.
+        assertEquals("379973aea5ab07d322e568eba5173c6d6a1b3339ae89ba5d9697e776b826c35d", replay.bodyHash(tree))
         assertEquals(replay.key("synthetic", bytes), replay.key("synthetic", tree))
         assertNull(replay.key(null, tree))
         assertNull(replay.key(" ", tree))

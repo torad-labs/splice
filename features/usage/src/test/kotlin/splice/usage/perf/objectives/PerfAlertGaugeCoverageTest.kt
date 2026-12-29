@@ -22,15 +22,16 @@ class PerfAlertGaugeCoverageTest {
         PerfObjectiveStore(tmp.resolve("objectives.json")).use { store ->
             val config = objectiveSettings(metric = "gauges.gate_queued.max", hold = 0)
             assertEquals("ok", takeReply(store.update(Json.parseToJsonElement(config).jsonObject)).text("status"))
-            val query = PerfQueryService(CurrentGauge(), clock = WallClock { 120_000 })
-            PerfAlertEngine(query, store, PerfAlertDelivery { false }).use { engine ->
-                val event = takeReply(engine.evaluate(120_000)).event()
-                assertEquals("firing", event.text("state"))
-                assertEquals(200.0, event.number("observed"))
-                assertEquals("current_aggregate_window", event.text("window_basis"))
-                assertEquals(120_000L, event.obj("window").long("until_ms"))
-                assertEquals(0L, event.long("window_lag_ms"))
-                assertEquals("null", event["settled_until_ms"].toString())
+            PerfQueryService(CurrentGauge(), clock = WallClock { 120_000 }).use { query ->
+                PerfAlertEngine(query, store, PerfAlertDelivery { false }).use { engine ->
+                    val event = takeReply(engine.evaluate(120_000)).event()
+                    assertEquals("firing", event.text("state"))
+                    assertEquals(200.0, event.number("observed"))
+                    assertEquals("current_aggregate_window", event.text("window_basis"))
+                    assertEquals(120_000L, event.obj("window").long("until_ms"))
+                    assertEquals(0L, event.long("window_lag_ms"))
+                    assertEquals("null", event["settled_until_ms"].toString())
+                }
             }
         }
     }
@@ -40,7 +41,7 @@ class PerfAlertGaugeCoverageTest {
         PerfObjectiveStore(tmp.resolve("objectives.json")).use { store ->
             val config = objectiveSettings(metric = "gauges.gate_queued.max", hold = 0)
             assertEquals("ok", takeReply(store.update(Json.parseToJsonElement(config).jsonObject)).text("status"))
-            val query = PerfQueryService(
+            PerfQueryService(
                 object : PerfQuerySources {
                     override fun heads(): Set<String> = setOf("h")
                     override fun rows(head: String): PerfRowsSource? = null
@@ -53,14 +54,15 @@ class PerfAlertGaugeCoverageTest {
                     )
                 },
                 clock = WallClock { 60_000 },
-            )
-            PerfAlertEngine(query, store, PerfAlertDelivery { false }).use { engine ->
-                val event = takeReply(engine.evaluate(60_000)).event()
-                assertEquals(200.0, event.number("observed"))
-                assertEquals(2L, event.long("sample_count"))
-                assertEquals(0.5, event.obj("coverage").number("fraction"))
-                assertEquals("insufficient_data", event.text("state"))
-                assertEquals("minimum_coverage", event.text("reason"))
+            ).use { query ->
+                PerfAlertEngine(query, store, PerfAlertDelivery { false }).use { engine ->
+                    val event = takeReply(engine.evaluate(60_000)).event()
+                    assertEquals(200.0, event.number("observed"))
+                    assertEquals(2L, event.long("sample_count"))
+                    assertEquals(0.5, event.obj("coverage").number("fraction"))
+                    assertEquals("insufficient_data", event.text("state"))
+                    assertEquals("minimum_coverage", event.text("reason"))
+                }
             }
         }
     }

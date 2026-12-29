@@ -1,7 +1,7 @@
 // NEW: V4-128, FEATURES.md 4.7 and 6 — the topology routes, splice.toml read and written as data:
 //
-//   GET /api/topology   {path, topology, stale}
-//   PUT /api/topology   body {topology}  ->  {ok, backup_path?, findings, restart_required}
+//   GET /api/topology   {topology, stale, vocab}
+//   PUT /api/topology   body {topology}  ->  {ok, findings, restart_required}
 //
 // THE TOPOLOGY IS THE FILE ON DISK, parsed now, not the one this daemon booted with: the console edits
 // the file, and `stale` (the same probe /health reports as topologyStale) says whether the running
@@ -158,9 +158,9 @@ public class TopologyRoutes(private val source: TopologyWriterSource, private va
         }
     }
 
-    /** V4-400: each head or provider whose `system_prompt_file` this write sets or changes is read the
-     *  way the preview reads it, and a file the preview refuses is refused here with the preview's
-     *  sentence. A file the stored topology already names is left alone: it is not this write's, and an
+    /** V4-400: each head or provider whose `system_prompt_file`, or the mode it is read in, this write sets or changes
+     *  is read the way the preview reads it, and a file the preview refuses is refused here with the preview's
+     *  sentence. A file the stored topology already names in that mode is left alone: it is not this write's, and an
      *  unrelated edit must not be held by a file that has since moved. */
     private fun unreadableInstructions(
         writer: TopologyWriter,
@@ -169,16 +169,16 @@ public class TopologyRoutes(private val source: TopologyWriterSource, private va
     ): List<TopologyFinding> {
         val before = stored?.let(::prompted).orEmpty()
         return prompted(wanted).mapNotNull { (table, served) ->
-            val file = served.systemPromptFile?.takeIf(String::isNotBlank)
-            if (file == null || before[table]?.systemPromptFile == file) {
-                null
-            } else {
-                val mode = served.systemPromptMode ?: SystemPromptMode.APPEND
-                PromptPreview().refusal(writer, table, file, mode)
-                    ?.let { TopologyFinding("$table.system_prompt_file", it) }
-            }
+            promptFile(served)?.takeIf { it != before[table]?.let(::promptFile) }
+                ?.let { (file, mode) -> PromptPreview().refusal(writer, table, file, mode) }
+                ?.let { TopologyFinding("$table.system_prompt_file", it) }
         }
     }
+
+    /** The instruction file [table] names and the mode it is read in; null when it names none. */
+    private fun promptFile(table: ServingSelection): Pair<String, SystemPromptMode>? =
+        table.systemPromptFile?.takeIf(String::isNotBlank)
+            ?.let { it to (table.systemPromptMode ?: SystemPromptMode.APPEND) }
 
     /** The head and provider tables, by dotted path: each takes a standing prompt of its own. */
     private fun prompted(topology: Topology): Map<String, ServingSelection> {

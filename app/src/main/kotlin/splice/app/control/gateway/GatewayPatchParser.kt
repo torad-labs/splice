@@ -37,7 +37,7 @@ internal class GatewayPatchParser {
         val policy = parseProviderPolicy(body)
         return when {
             provider == null -> ModelPatchResult.Invalid("specify `provider`, `providers`, or `preset`")
-            policy == null -> ModelPatchResult.Invalid(INVALID_MODE_MSG)
+            policy == null -> ModelPatchResult.Invalid(policyProblem(body))
             else -> ModelPatchResult.Valid(mapOf(provider to policy), resetAll = false)
         }
     }
@@ -78,7 +78,7 @@ internal class GatewayPatchParser {
             val policy = obj?.let(::parseProviderPolicy)
             when {
                 obj == null -> error = "provider `$provider` policy must be a JSON object"
-                policy == null -> error = "provider `$provider`: $INVALID_MODE_MSG"
+                policy == null -> error = "provider `$provider`: ${policyProblem(obj)}"
                 else -> updates[provider] = policy
             }
             if (error != null) break
@@ -95,12 +95,18 @@ internal class GatewayPatchParser {
         } else {
             when (mode) {
                 ModelServeMode.CUSTOM ->
-                    if ("enabled_ids" in obj) ProviderModelPolicy(mode, enabled, disabled) else null
+                    if (obj["enabled_ids"] is JsonArray) ProviderModelPolicy(mode, enabled, disabled) else null
                 ModelServeMode.LATEST -> ProviderModelPolicy(mode, enabled, disabled)
                 ModelServeMode.ALL -> ProviderModelPolicy(mode, disabledIds = disabled)
                 ModelServeMode.NONE -> ProviderModelPolicy(mode)
             }
         }
+    }
+
+    /** Why [parseProviderPolicy] made no policy of [obj]. */
+    private fun policyProblem(obj: JsonObject): String {
+        val custom = JsonScalars.str(obj, "mode")?.let(::parseMode) == ModelServeMode.CUSTOM
+        return if (custom && obj["enabled_ids"] !is JsonArray) CUSTOM_NEEDS_IDS_MSG else INVALID_MODE_MSG
     }
 
     private fun optionalStringList(obj: JsonObject, key: String): List<String>? =
@@ -131,4 +137,6 @@ internal sealed class ModelPatchResult {
 }
 
 private const val INVALID_MODE_MSG =
-    "mode must be `all`, `latest`, or `none` (with optional `enabled_ids` / `disabled_ids` arrays)"
+    "mode must be `all`, `latest`, `none` or `custom`, and `enabled_ids` / `disabled_ids` arrays of model ids"
+
+private const val CUSTOM_NEEDS_IDS_MSG = "mode `custom` needs `enabled_ids`, an array of the model ids to serve"

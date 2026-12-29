@@ -40,6 +40,7 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
+import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
@@ -307,10 +308,14 @@ class CodexTurnStateToolLoopTest {
                 "neither subagent may inherit the other's server-side context",
             )
             assertEquals(listOf(Transport.WEBSOCKET), requests.map { it.transport }.distinct())
-            assertEquals(1, requests.map { it.headers["session-id"] }.distinct().size)
+            assertEquals(List(4) { SESSION }, requests.map { it.headers["session-id"] })
+            val cacheKeys = requests.map {
+                JsonScalars.str(Json.parseToJsonElement(it.body).jsonObject, "prompt_cache_key")
+            }
+            assertTrue(cacheKeys.none { it.isNullOrBlank() }, "every request names its prompt cache: $cacheKeys")
             assertEquals(
                 1,
-                requests.map { Json.parseToJsonElement(it.body).jsonObject["prompt_cache_key"] }.distinct().size,
+                cacheKeys.distinct().size,
                 "isolating continuity must not split the upstream prompt cache",
             )
         } finally {
@@ -336,13 +341,19 @@ class CodexTurnStateToolLoopTest {
         val records = run.records()
         val turns = records.mapNotNull { it["turn"]?.jsonPrimitive?.content }.distinct()
         assertTrue(turns.isNotEmpty(), "the refused turn was traced")
+        val rows = run.perfRows()
+        // Without its row a turn could not have leaked into one. The rows are masked: a failure prints them.
+        assertTrue(
+            turns.all { turn -> rows.any { JsonScalars.str(Json.parseToJsonElement(it).jsonObject, "turn") == turn } },
+            "each refused turn has its perf row: ${rows.map { it.replace(QUOTED_STATE, MASKED) }}",
+        )
         val console = run.route()
         val answers = turns.map { turn -> console.read(HEAD, turn).body } +
             console.search(HEAD, TraceSearchQuery(QUOTED_STATE, null, null)).body
         val kept = records.filter { QUOTED_STATE in it.toString() }
             .map { "a ${it["kind"]?.jsonPrimitive?.content} trace record" } +
             answers.filter { QUOTED_STATE in it }.map { "a console answer" } +
-            run.perfRows().filter { QUOTED_STATE in it }.map { "the perf row $it" } +
+            rows.filter { QUOTED_STATE in it }.map { "the perf row $it" } +
             run.logs.filter { QUOTED_STATE in it }.map { "the log line $it" }
         return kept.map { it.replace(QUOTED_STATE, MASKED) }
     }

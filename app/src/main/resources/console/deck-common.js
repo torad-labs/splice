@@ -158,6 +158,12 @@ window.SPLICE = (() => {
     const model = p?.models.find(m => names(m).includes(id));
     return p?.route && model ? target(model) : { head: row.head, model: id };
   }
+  /** The label /api/accounts' login [row] is picked by on [head], or for the gateway's door on provider [p]; nothing
+   *  where it does not serve there. A joined login can have a different label on each head and gateway provider. */
+  function loginLabel(row, head, p) {
+    if (head !== 'door') return row.heads?.includes(head) && (row.account_labels?.[head] || row.selector_key || row.label);
+    return p && (row.gateway_labels?.[p.key] || (row.provider === p.key && (row.selector_key || row.label)));
+  }
   /** a provider's name, with its key beside it where another provider shares the name */
   const label = p => (providers.filter(x => x.name === p.name).length < 2 ? p.name : p.name + ' · ' + p.key);
   /** deterministic project/repo accent token (--proj-0 .. --proj-7), normalized by trailing path segment so
@@ -251,5 +257,5 @@ window.SPLICE = (() => {
     });
     return f;
   };
-  return { providers, off, offRow, refresh: read, sentence, modelName, providerOf, providerOfModel, launchable, target, sessionProvider, slotTarget, label, projectKey, projectAccent, ready, manager };
+  return { providers, off, offRow, refresh: read, sentence, modelName, providerOf, providerOfModel, launchable, target, sessionProvider, slotTarget, loginLabel, label, projectKey, projectAccent, ready, manager };
 })();

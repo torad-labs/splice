@@ -58,7 +58,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /** Answers every round's frame with [events] and then closes 1011 with no reason, as the Codex backend
- *  did all evening on 2026-09-25. The JDK delivers both on the socket's thread; so does this. */
+ *  did all evening on 2026-09-25. Both reach the listener inside [sendText], before it returns. */
 private class ClosingSocket(private val events: List<String>, private val listener: WebSocket.Listener) : WebSocket {
     override fun sendText(data: CharSequence, last: Boolean): CompletableFuture<WebSocket> {
         events.forEach { listener.onText(this, it, true) }

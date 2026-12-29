@@ -67,14 +67,9 @@ describe("adds-window", () => {
     expect(x.sets.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
   });
 
-  test("a turn that fills half of a narrower model's window is reported as half of the 200,000 the session holds", async () => {
+  test("a turn that fills half of its model's window: half of the held 200,000 on a narrower model, its real tokens on a wider one", async () => {
     for (const stream of [false, true]) {
       expect(await share(NARROW.selector, crypto.randomUUID(), stream)).toBeCloseTo(0.5, 1);
-    }
-  });
-
-  test("a turn on a model wider than the session holds reports the tokens it sent, never fewer", async () => {
-    for (const stream of [false, true]) {
       expect(await share(WIDE.selector, crypto.randomUUID(), stream)).toBe(WIDE.window / 2 / HELD);
     }
   });

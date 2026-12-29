@@ -50,7 +50,7 @@ public class UpstreamResponse(
         } catch (failure: IOException) {
             // A body that broke before it could be opened is the same torn body, with nothing of it read.
             HandledFailures.record("upstream.response.error_body_unopened", failure)
-            return OMITTED
+            return REST_OMITTED
         }
         return LimitedBodyReader().read(channel, maxBytes)
     }
@@ -152,11 +152,11 @@ internal class LimitedBodyReader {
     private fun limitedText(output: ByteArrayOutputStream, truncated: Boolean): String =
         buildString {
             append(output.toString(Charsets.UTF_8))
-            if (truncated) append(OMITTED)
+            if (truncated) append(REST_OMITTED)
         }
 }
 
 private const val ERROR_READ_BUFFER_BYTES = 8 * 1024
 
 /** What stands for the part of an error body that never came, or was past the cap. */
-private const val OMITTED = "\n[… omitted …]"
+private const val REST_OMITTED = "\n[… omitted …]"

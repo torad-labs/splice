@@ -602,10 +602,10 @@ class RoleRegistryLawTest {
             assertHit(audit(CONFIG_OK), "STALE DISPOSITION") { "an entry for a vanished group must be STALE" }
             assertEquals(emptyList<String>(), audit(""), "one interface and an empty config must be GREEN")
         }
+        `a function type or a receiver does not garble the signature - V4-89`(File(root, "function-type"))
     }
 
-    @Test
-    fun `a function type or a receiver does not garble the signature - V4-89`(@TempDir root: File) {
+    private fun `a function type or a receiver does not garble the signature - V4-89`(root: File) {
         with(Tree(root)) {
             write(PORTS to SHAPES_SOURCE)
             val census = census()

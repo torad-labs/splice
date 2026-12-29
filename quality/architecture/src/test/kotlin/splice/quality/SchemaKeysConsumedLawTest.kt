@@ -602,8 +602,7 @@ class SchemaKeysConsumedLawTest {
         }
     }
 
-    @Test
-    fun `a class without a body does not take the next one's fields`() {
+    private fun `a class without a body does not take the next one's fields`() {
         val source = "class First(val id: Int)\n" +
             "class Next(val id: Int) { @SerialName(\"next_only\") val next: String = \"\" }\n"
         val first = checkNotNull(KotlinText.balancedSpan(source, 0, '(', ')'))
@@ -612,8 +611,7 @@ class SchemaKeysConsumedLawTest {
         assertEquals(listOf("next_only"), SerializedBodyFields.after(source, next).map { it.key })
     }
 
-    @Test
-    fun `a write or another receiver in a foreign file is no read - V4-91`(@TempDir root: File) {
+    private fun `a write or another receiver in a foreign file is no read - V4-91`(root: File) {
         with(Tree(root)) {
             write(deadKey = true)
             put("Other.kt", "package splice.zzfix\n\nfun dir(otherdaemon: LocalPaths) = otherdaemon.zzDeadDir\n")
@@ -628,8 +626,7 @@ class SchemaKeysConsumedLawTest {
         }
     }
 
-    @Test
-    fun `a knob is graded at any indent, and only the facade's own accessor consumes it - V4-91`(@TempDir root: File) {
+    private fun `a knob is graded at any indent, and only the facade's own accessor consumes it - V4-91`(root: File) {
         with(Tree(root)) {
             write(deadKnob = true)
             put("Knob.kt", files().getValue("$PKG/Knob.kt").replace("    ZZ_DEAD_KNOB", "  ZZ_DEAD_KNOB"))
@@ -655,6 +652,9 @@ class SchemaKeysConsumedLawTest {
                 "a knob whose only reader is a facade accessor nobody calls must be RED BY NAME"
             }
         }
+        `a class without a body does not take the next one's fields`()
+        `a write or another receiver in a foreign file is no read - V4-91`(File(root, "write-or"))
+        `a knob is graded at any indent, and only the facade's own accessor consumes it - V4-91`(File(root, "knob-is"))
     }
 
     @Test

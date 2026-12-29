@@ -131,17 +131,17 @@ class TerminalRestoreLawTest {
             TerminalRestore.checkTree(promptDir, promptRel, root),
             "stty in a comment does not count",
         )
+        `a quote character before the command does not hide it - CW-9`()
+        `only the body of raw itself may enter raw mode - CW-9`()
     }
 
-    @Test
-    fun `a quote character before the command does not hide it - CW-9`() {
+    private fun `a quote character before the command does not hide it - CW-9`() {
         val source = "internal fun go() {\n    val quote = '\"'\n    run(\"stty\")\n}\n"
         val hits = TerminalRestore.checkFile("Loose.kt", source)
         assertEquals(listOf("Loose.kt:3: stty invocation outside TerminalMode.kt"), hits)
     }
 
-    @Test
-    fun `only the body of raw itself may enter raw mode - CW-9`() {
+    private fun `only the body of raw itself may enter raw mode - CW-9`() {
         val beside = mapOf(
             "after an expression-bodied raw" to "fun raw() = Unit\nfun loose() { run(\"-icanon\") }\n",
             "on the line of a string in raw" to "\nfun raw() { run(\"ok\") }; fun loose() { run(\"-icanon\") }\n",

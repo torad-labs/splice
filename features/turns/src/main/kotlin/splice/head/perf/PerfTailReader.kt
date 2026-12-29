@@ -65,7 +65,7 @@ internal class PerfTailReader(private val file: Path, private val log: LogSink, 
      *  torn file can drop thousands and a line each would bury the signal — the COUNT carries the
      *  magnitude and [skipped] hands it to whoever renders cost. The latch is keyed on the
      *  instance, not on the file, so a long-lived head logs at most one line however many holes it
-     *  accumulates; that is the same trade the unreadable-file latch above already makes. */
+     *  accumulates; that is the same trade [StatsTail] makes for a file it cannot read. */
     private fun noteSkippedRow() {
         val total = skippedRows.incrementAndGet()
         if (skippedLogged.compareAndSet(false, true)) {

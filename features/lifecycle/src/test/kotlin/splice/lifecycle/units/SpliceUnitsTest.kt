@@ -209,10 +209,11 @@ class SpliceUnitsTest {
     @Test
     fun `systemd reads the daemon's unit for generated JDK and link paths, spaces and accents included`() {
         val random = Random(SEED + 2)
-        assumeTrue(systemdSays(emptyList()) != null, "systemd-analyze is not installed here")
         repeat(SYSTEMD_SAMPLES) {
             units().lay(mapOf(DAEMON_UNIT_NAME to daemonUnit(path(random), path(random))))
-            assertEquals(emptyList<String>(), systemdSays(listOf(DAEMON_UNIT_NAME)), laid(DAEMON_UNIT_NAME))
+            val complaints = systemdSays(listOf(DAEMON_UNIT_NAME))
+            assumeTrue(complaints != null, "systemd-analyze is not installed here")
+            assertEquals(emptyList<String>(), complaints, laid(DAEMON_UNIT_NAME))
         }
     }
 

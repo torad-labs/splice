@@ -25,7 +25,7 @@ internal class CodeModeResumeResults(private val validation: CodexCodeModeValida
             .associateBy(CodeModeResult::id)
         return CodeModeResultBatch(
             results = current,
-            error = validation.results(record, turn, exposed, current, mode),
+            error = validation.results(record, turn, current, mode),
         )
     }
 

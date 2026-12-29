@@ -536,7 +536,7 @@ no-entrance	features/configuration/src/test/kotlin/splice/configuration/topology
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DesktopModelSettingsTest.kt	2
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DoorPickerRowsTest.kt	17
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DoorRoutingTest.kt	5
-no-entrance	features/desktop/src/test/kotlin/splice/desktop/NetworkDoorWindowTest.kt	4
+no-entrance	features/desktop/src/test/kotlin/splice/desktop/NetworkDoorWindowTest.kt	3
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/ProjectRegistrationTest.kt	1
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/acp/DesktopPeerQueueTest.kt	4
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/acp/DesktopPeerReceiptsTest.kt	6
@@ -844,7 +844,6 @@ no-entrance	features/turns/src/test/kotlin/splice/head/ActivityLabelTest.kt	11
 no-entrance	features/turns/src/test/kotlin/splice/head/ClientKeepaliveFailureTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/GatewayStateAbsenceTest.kt	4
 no-entrance	features/turns/src/test/kotlin/splice/head/HeadFileWriteCleanupTest.kt	1
-no-entrance	features/turns/src/test/kotlin/splice/head/MessageEdgesTest.kt	3
 no-entrance	features/turns/src/test/kotlin/splice/head/PacedBurstTest.kt	15
 no-entrance	features/turns/src/test/kotlin/splice/head/PlanLimitSentenceTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/PolledStoreReadTest.kt	4
@@ -1906,7 +1905,7 @@ no-entrance	tools/gate/test/git-hooks.test.ts	6
 no-entrance	tools/gate/test/gradle-settings.test.ts	3
 no-entrance	tools/gate/test/handled-error.test.ts	4
 no-entrance	tools/gate/test/hygiene-ratchets.test.ts	5
-no-entrance	tools/gate/test/jdk.test.ts	9
+no-entrance	tools/gate/test/jdk.test.ts	8
 no-entrance	tools/gate/test/ladder-journeys.test.ts	6
 no-entrance	tools/gate/test/landing.test.ts	11
 no-entrance	tools/gate/test/lint-staged.test.ts	4

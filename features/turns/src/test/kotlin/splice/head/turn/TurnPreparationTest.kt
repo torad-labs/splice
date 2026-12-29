@@ -25,23 +25,14 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
 import splice.core.auth.ForeignHostLog
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.HeadVoice
-import splice.core.model.ClientModelPolicy
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.TurnPerf
 import splice.core.prompt.HeadSystemPrompt
 import splice.core.prompt.SystemPromptLayers
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.ProjectConfig
 import splice.core.topology.ProjectHeadPrompt
-import splice.core.turn.WatchdogBudget
-import splice.dialect.anthropic.PassthroughProvider
-import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.AnthropicBodyParse
 import splice.head.ClientAuth
 import splice.head.HeadDeps
@@ -50,27 +41,11 @@ import splice.head.admission.AdmissionResponses
 import splice.head.compact.SessionProjectLookup
 import splice.head.headDeps
 import splice.upstream.BuiltTurn
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.time.Duration.Companion.seconds
-
-private class LayersTestAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("token", "account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-}
-
-/** Every fixture body here is within the cap, so a refusal is the failure, named. */
-private fun Materialized<Preparation>.prepared(): Preparation = when (this) {
-    is Materialized.Done -> value
-    is Materialized.TooLarge -> error("the fixture body cannot exceed the cap, refused at  bytes")
-}
 
 class TurnPreparationTest {
 
@@ -81,8 +56,9 @@ class TurnPreparationTest {
     fun `with no projects the bytes are exactly the head layer's and no session is looked up`(@TempDir tmp: Path) {
         val head = HeadSystemPrompt(text = "N", source = "head:kimi")
         val prepared = preparedTurn(tmp, SystemPromptLayers(head, headKey = "kimi"))
-        val built = provider().buildTurn(parser.parse(REQUEST).getOrThrow(), compact = false, sessionId = SESSION)
-        val direct = provider().withSystemPrompt(built, "N", SystemPromptMode.APPEND)
+        val request = parser.parse(REQUEST).getOrThrow()
+        val built = kimiTestProvider().buildTurn(request, compact = false, sessionId = SESSION)
+        val direct = kimiTestProvider().withSystemPrompt(built, "N", SystemPromptMode.APPEND)
 
         assertEquals(direct.requestBody.toString(), prepared.requestBody.toString())
         assertEquals("head:kimi append", prepared.meta.standingPrompt.source)
@@ -146,7 +122,7 @@ class TurnPreparationTest {
             policy = HeadDeps.HeadPolicy(systemPrompt = layers),
         )
         val preparation = TurnPreparation(
-            provider(),
+            kimiTestProvider(),
             deps,
             RequestBodyReader(deps.policy.requestReadTimeoutMs),
             parser,
@@ -185,7 +161,7 @@ class TurnPreparationTest {
         )
         val responses = AdmissionResponses(HeadVoice("scripted", loginCommand = null))
         val preparation = TurnPreparation(
-            provider(mapOf("opus" to "fixture/absent")),
+            kimiTestProvider(mapOf("opus" to "fixture/absent")),
             deps,
             RequestBodyReader(deps.policy.requestReadTimeoutMs),
             parser,
@@ -205,7 +181,7 @@ class TurnPreparationTest {
             listOf("opus", "claude-opus-5-5", "fixture/absent").forEach { model ->
                 val response = client.post("/v1/messages") {
                     header(HttpHeaders.ContentType, "application/json")
-                    setBody(REQUEST.replace("claude-kimi--$MODEL", model))
+                    setBody(REQUEST.replace("claude-kimi--$KIMI_MODEL", model))
                 }
                 assertEquals(HttpStatusCode.BadRequest, response.status)
                 val text = response.bodyAsText()
@@ -216,29 +192,11 @@ class TurnPreparationTest {
             }
         }
     }
-
-    private fun provider(tiers: Map<String, String> = emptyMap()) = PassthroughProvider(
-        ProviderTuning(
-            name = ProviderName(key = "kimi", label = "kimix"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-kimi--",
-                models = listOf(ModelEntry(MODEL, "Kimi", contextWindow = 200_000)),
-                defaultContextWindow = 200_000,
-                client = ClientModelPolicy(tierModels = tiers),
-            ),
-            pinnedModel = MODEL,
-            auth = LayersTestAuth(),
-            locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
-            watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-        ),
-        PassthroughQuirks(providerTag = "test-passthrough"),
-    )
 }
 
 private const val ROOT = "/work/api"
 private const val SESSION = "session-v4124"
-private const val MODEL = "kimi-k2"
 
 private const val REQUEST =
-    """{"model":"claude-kimi--$MODEL","stream":false,"max_tokens":16,""" +
+    """{"model":"claude-kimi--$KIMI_MODEL","stream":false,"max_tokens":16,""" +
         """"system":[{"type":"text","text":"house rules"}],"messages":[{"role":"user","content":"hello"}]}"""

@@ -1,6 +1,7 @@
 // A Desktop session run end to end against a scripted `agy acp` that logs every request it reads: the shared rig of
-// the MCP, live-switch and skills suites. [ScriptedAgy] answers each ACP method with a shell snippet, [AgyRig] runs
-// DesktopAcp on it ([DesktopProcess] runs it in a process of its own), and [AgyDriver] is Desktop's side of the pipes.
+// the Desktop suites. [ScriptedAgy] answers each ACP method with a shell snippet, [AgyRig] runs DesktopAcp on it or on
+// a script that answers line by line ([DesktopProcess] runs it in a process of its own), and [AgyDriver] is Desktop's
+// side of the pipes.
 package splice.provider.antigravity
 
 import kotlinx.coroutines.Deferred
@@ -10,16 +11,18 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import org.junit.jupiter.api.Assertions.assertEquals
 import splice.core.client.ClaudeProjectFolder
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.provider.antigravity.JsonFields.str
+import splice.provider.antigravity.hooks.AcpSessionHooks
 import splice.provider.antigravity.peer.DesktopPeerWiring
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
@@ -96,7 +99,7 @@ internal class AgyRig(private val tmp: Path) {
         } else {
             Files.readAllLines(agyLog).filter(String::isNotBlank)
                 .map { Json.parseToJsonElement(it).jsonObject }
-                .filter { (it["method"] as? JsonPrimitive)?.takeUnless { m -> m is JsonNull }?.content == method }
+                .filter { it.str("method") == method }
                 .map { it.getValue("params").jsonObject }
         }
 
@@ -114,35 +117,62 @@ internal class AgyRig(private val tmp: Path) {
         agy: ScriptedAgy,
         extra: List<String> = emptyList(),
         env: Map<String, String> = emptyMap(),
+        hooks: AcpSessionHooks = AcpSessionHooks(),
         peer: DesktopPeerWiring = DesktopPeerWiring(),
         drive: suspend AgyDriver.() -> Unit,
     ): SeenOut {
-        val script = lay(agy)
         val vars = mapOf("HOME" to home.toString()) + env
+        val desktop = desktop(lay(agy), rigArgs + extra) { vars[it] }
+        val driver = play({ stdin, stdout -> desktop.run(stdin, stdout, hooks, peer) }, RIG_DEADLINE_MS, drive)
+        driver.drain()
+        return SeenOut(driver.seen.toList(), driver.raw.toList())
+    }
+
+    /** Runs a session that must end well on an agy that plays [script] line by line; what Desktop received up to the
+     *  last line [drive] waited for. */
+    fun runScript(
+        script: String,
+        extra: List<String> = emptyList(),
+        hooks: AcpSessionHooks = AcpSessionHooks(),
+        deadlineMs: Long = RIG_DEADLINE_MS,
+        drive: suspend AgyDriver.() -> Unit,
+    ): List<JsonObject> {
+        Files.createDirectories(project)
+        val agent = Files.writeString(tmp.resolve("agent.sh"), script)
+        val desktop = desktop(agent, rigArgs + extra) { name -> home.toString().takeIf { name == "HOME" } }
+        val driver = play({ stdin, stdout -> desktop.run(stdin, stdout, hooks) }, deadlineMs, drive)
+        assertEquals(0, runBlocking { driver.running.await() })
+        return driver.seen
+    }
+
+    private fun desktop(script: Path, args: List<String>, env: EnvReader): DesktopAcp = DesktopAcp(
+        args,
+        project,
+        env,
+        Dispatchers.IO,
+        LogSink { logged.append(it) },
+        WallClock { RIG_CLOCK },
+        listOf("sh", script.toString()),
+    )
+
+    /** Runs [session] on a driver's pipes until [drive] is done and the session has ended. */
+    private fun play(
+        session: suspend (InputStream, OutputStream) -> Int,
+        deadlineMs: Long,
+        drive: suspend AgyDriver.() -> Unit,
+    ): AgyDriver {
         val toSession = PipedOutputStream()
         val stdin = PipedInputStream(toSession, RIG_PIPE_BYTES)
         val driver = AgyDriver(toSession)
-        return runBlocking {
-            withTimeout(RIG_DEADLINE_MS) {
-                val job = async(Dispatchers.IO) {
-                    DesktopAcp(
-                        rigArgs + extra,
-                        project,
-                        EnvReader { vars[it] },
-                        Dispatchers.IO,
-                        LogSink { logged.append(it) },
-                        WallClock { RIG_CLOCK },
-                        listOf("sh", script.toString()),
-                    ).run(stdin, driver.stdout, peer = peer)
-                }
-                driver.running = job
+        runBlocking {
+            withTimeout(deadlineMs) {
+                driver.running = async(Dispatchers.IO) { session(stdin, driver.stdout) }
                 driver.drive()
                 driver.close()
-                job.await()
-                driver.drain()
-                SeenOut(driver.seen.toList(), driver.raw.toList())
+                driver.running.await()
             }
         }
+        return driver
     }
 }
 
@@ -187,15 +217,15 @@ internal class AgyDriver(private val toSession: OutputStream) {
     }
 
     suspend fun nextMcpMessage(): JsonObject = next { line ->
-        line.text("type") == "control_request" &&
-            (line["request"] as? JsonObject)?.text("subtype") == "mcp_message"
+        line.str("type") == "control_request" &&
+            (line["request"] as? JsonObject)?.str("subtype") == "mcp_message"
     }
 
     suspend fun answer(id: String): JsonObject = next { line ->
-        line.text("type") == "control_response" && (line["response"] as? JsonObject)?.text("request_id") == id
+        line.str("type") == "control_response" && (line["response"] as? JsonObject)?.str("request_id") == id
     }.getValue("response").jsonObject
 
-    suspend fun result(): JsonObject = next { it.text("type") == "result" }
+    suspend fun result(): JsonObject = next { it.str("type") == "result" }
 
     fun close() {
         if (!closed) {
@@ -216,9 +246,6 @@ internal class AgyDriver(private val toSession: OutputStream) {
             seen += Json.parseToJsonElement(txt).jsonObject
         }
     }
-
-    private fun JsonObject.text(key: String): String? =
-        (this[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
 }
 
 /** The `claude` command line Desktop starts a rig's session with. */
@@ -227,7 +254,7 @@ internal val rigArgs: List<String> = listOf(
     "stream-json",
     "--model=claude-antigravity--gem-4-neon",
     "--permission-mode=default",
-    "--stands-in-for=/home/me/claude-code/2.1.328/x/claude",
+    "--stands-in-for=/home/me/.config/Claude/claude-code/2.1.328/10f24c9cfcbf/claude",
 )
 
 internal const val RIG_SESSION_DATA =
@@ -244,5 +271,12 @@ internal const val RIG_UNKNOWN =
 internal const val RIG_RESUMED = """      say '{"jsonrpc":"2.0","id":'"${'$'}id"',"result":$RIG_SESSION_DATA}'"""
 
 internal const val RIG_DEADLINE_MS = 30_000L
-private const val RIG_PIPE_BYTES = 1 shl 16
-private const val RIG_CLOCK = 1_795_300_000_000L
+internal const val RIG_PIPE_BYTES = 1 shl 16
+internal const val RIG_CLOCK = 1_795_300_000_000L
+
+/** A stdio MCP server as Desktop configures it, and the entry agy must be given for it. */
+internal const val FILES =
+    """"files":{"command":"/usr/local/bin/files-mcp","args":["--root","/w"],"env":{"T":"sekret-1"}}"""
+internal const val FILES_ACP =
+    """{"name":"files","command":"/usr/local/bin/files-mcp","args":["--root","/w"],""" +
+        """"env":[{"name":"T","value":"sekret-1"}]}"""

@@ -89,9 +89,11 @@ internal class MuseOAuth {
 
     /** The device-token success value; token_type is tolerated and no refresh/expiry fields exist. */
     public fun parseMuseAccessToken(responseBody: String): String? =
-        parseObject(responseBody)
-            ?.let { JsonScalars.strIfString(it["access_token"]) }
-            ?.takeIf(String::isNotBlank)
+        parseMuseTokenResponse(responseBody)?.let { JsonScalars.strIfString(it["access_token"]) }
+
+    /** The whole device-token answer; null unless it is an object with a nonblank access token. */
+    internal fun parseMuseTokenResponse(responseBody: String): JsonObject? =
+        parseObject(responseBody)?.takeIf { JsonScalars.strIfString(it["access_token"]).isNotBlank() }
 
     public fun parseMuseKeyResponse(responseBody: String): MuseMintAttempt {
         val obj = parseObject(responseBody) ?: return MuseMintAttempt.Denied("malformed key response")

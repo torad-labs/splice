@@ -41,7 +41,6 @@ internal class ProjectFiles(private val heads: Map<String, SessionHead>) {
     }
 
     private fun memoryFiles(dir: Path): List<Path> =
-        // No memory directory is no memory files.
         PathProbe.entries(dir)
             .filter { it.fileName.toString().endsWith(MEMORY_SUFFIX) }
             .sorted()

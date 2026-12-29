@@ -12,8 +12,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -21,89 +19,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
 import splice.oauth.kimi.LoginKimi
-import splice.provider.kimi.KimiOAuth
 import splice.upstream.Waiter
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 
 class DeviceLoginTokenlessTest {
-
-    /** Replaces browser process creation entirely; false also exercises the manual-URL fallback. */
-    private class RecordingBrowserOpener : BrowserOpener {
-        val urls = mutableListOf<String>()
-
-        override fun open(url: String): Boolean {
-            urls.add(url)
-            return false
-        }
-    }
-
-    /** A loopback device-flow provider: a valid device authorization, then [tokenBody] on poll. */
-    private fun serving(tokenBody: String, expiresIn: Long = 30, interval: Long = 0): HttpServer {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/device") { ex ->
-            // interval 0 and a short expiry so the poll runs once and the deadline is never the
-            // thing under test; the injected waiter makes the interval a no-op regardless.
-            val body = """
-                {"user_code":"ABCD-EFGH","device_code":"dev-code",
-                 "verification_uri":"http://127.0.0.1:${server.address.port}/verify","verification_uri_complete":"",
-                 "expires_in":$expiresIn,"interval":$interval}
-            """.trimIndent().toByteArray()
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
-        server.createContext("/token") { ex ->
-            val body = tokenBody.toByteArray()
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
-        server.start()
-        return server
-    }
-
-    private fun specFor(
-        server: HttpServer,
-        authPath: Path,
-        account: OAuthLoginAccount? = null,
-        afterPersist: DeviceLoginFinalizer = DeviceLoginFinalizer { _, _ -> },
-    ): DeviceLoginSpec {
-        val oauth = KimiOAuth()
-        return DeviceLoginSpec(
-            head = "probe",
-            client = DeviceClient(
-                id = "cid",
-                headers = emptyMap(),
-            ),
-            deviceAuth = DeviceAuthEndpoint(
-                url = "http://127.0.0.1:${server.address.port}/device",
-                form = DeviceAuthForm { oauth.kimiDeviceAuthorizationForm(it) },
-                parse = DeviceAuthParse { body ->
-                    val parsed = oauth.parseKimiDeviceAuthorization(body)
-                    DeviceAuthorization(
-                        userCode = parsed.userCode,
-                        deviceCode = parsed.deviceCode,
-                        verificationUri = parsed.verificationUri,
-                        verificationUriComplete = parsed.verificationUriComplete,
-                        expiresInS = parsed.expiresInS,
-                        intervalS = parsed.intervalS,
-                    )
-                },
-            ),
-            tokenEndpoint = DeviceTokenEndpoint(
-                url = "http://127.0.0.1:${server.address.port}/token",
-                pollForm = TokenPollForm { code, id -> oauth.kimiTokenPollForm(code, id) },
-                // The permissive mapping the affected providers use: an absent token becomes "".
-                toAuthJson = { body ->
-                    val token = Regex(""""access_token"\s*:\s*"([^"]*)"""").find(body)?.groupValues?.get(1).orEmpty()
-                    AuthJsonResult.Credential(buildJsonObject { put("access_token", JsonPrimitive(token)) })
-                },
-            ),
-            authPath = authPath,
-            account = account,
-            afterPersist = afterPersist,
-        )
-    }
 
     private fun runFlow(
         server: HttpServer,
@@ -119,7 +39,7 @@ class DeviceLoginTokenlessTest {
             // seam the arm would spend real seconds sleeping.
             val ok = runBlocking {
                 DeviceLoginFlow(TerminalOutput { out.appendLine(it) }, browser)
-                    .run(specFor(server, authPath, account, afterPersist), waiter)
+                    .run(deviceSpec(server, authPath, account, afterPersist), waiter)
             }
             assertEquals(listOf("http://127.0.0.1:${server.address.port}/verify"), browser.urls)
             assertTrue(out.toString().contains("open the URL above to finish signing in"))
@@ -134,13 +54,13 @@ class DeviceLoginTokenlessTest {
         val primary = tmp.resolve("kimi.json")
         Files.writeString(primary, "{}")
         val firstAccount = requireNotNull(LoginKimi().spec("kimi", primary, "auto").account)
-        val server = serving("{}")
+        val server = deviceProvider("{}")
         val browser = RecordingBrowserOpener()
         val waiterEntered = CompletableDeferred<Unit>()
         val releaseWaiter = CompletableDeferred<Unit>()
         val running = async(Dispatchers.Default) {
             DeviceLoginFlow(TerminalOutput {}, browser).run(
-                specFor(server, primary, firstAccount),
+                deviceSpec(server, primary, firstAccount),
                 waiter = Waiter {
                     waiterEntered.complete(Unit)
                     releaseWaiter.await()
@@ -179,7 +99,7 @@ class DeviceLoginTokenlessTest {
     @Test
     fun `an expires_in past the millisecond range still polls and signs in`(@TempDir tmp: Path) {
         val authPath = tmp.resolve("auth.json")
-        val (ok, printed) = runFlow(serving("""{"access_token":"tok_device"}""", expiresIn = Long.MAX_VALUE), authPath)
+        val (ok, printed) = runFlow(deviceProvider(TOKEN, DeviceAnswers(expiresIn = Long.MAX_VALUE)), authPath)
 
         assertTrue(ok, "an unrepresentable lifetime is not an instant expiry: $printed")
         assertTrue(Files.exists(authPath), printed)
@@ -190,7 +110,7 @@ class DeviceLoginTokenlessTest {
         val authPath = tmp.resolve("auth.json")
         val waits = mutableListOf<Long>()
         val (ok, printed) = runFlow(
-            serving("""{"access_token":"tok_device"}""", interval = Long.MAX_VALUE),
+            deviceProvider(TOKEN, DeviceAnswers(interval = Long.MAX_VALUE)),
             authPath,
             waiter = Waiter { waits += it },
         )
@@ -205,7 +125,7 @@ class DeviceLoginTokenlessTest {
         val authPath = tmp.resolve("auth.json")
         var ran = 0
         val (ok, printed) = runFlow(
-            serving("""{"access_token":"tok_device"}"""),
+            deviceProvider(TOKEN),
             authPath,
             afterPersist = DeviceLoginFinalizer { _, _ -> ran += 1 },
         )
@@ -218,7 +138,7 @@ class DeviceLoginTokenlessTest {
         val authPath = tmp.resolve("auth.json")
         var ran = 0
         val (ok, printed) = runFlow(
-            serving("{}"),
+            deviceProvider("{}"),
             authPath,
             afterPersist = DeviceLoginFinalizer { _, _ -> ran += 1 },
         )
@@ -235,7 +155,7 @@ class DeviceLoginTokenlessTest {
     fun `a finalizer throwing an IllegalStateException still yields SUCCESS`(@TempDir tmp: Path) {
         val authPath = tmp.resolve("auth.json")
         val (ok, printed) = runFlow(
-            serving("""{"access_token":"tok_device"}"""),
+            deviceProvider(TOKEN),
             authPath,
             afterPersist = DeviceLoginFinalizer { _, _ -> throw java.lang.IllegalStateException("mint exploded") },
         )
@@ -244,6 +164,8 @@ class DeviceLoginTokenlessTest {
         assertTrue(printed.contains("post-login step failed"), printed)
     }
 }
+
+private const val TOKEN = """{"access_token":"tok_device"}"""
 
 // One hour, the cap DeviceLoginFlow applies to a wire interval before multiplying it into milliseconds.
 private const val MAX_POLL_WAIT_MS = 3_600_000L

@@ -38,7 +38,7 @@ import java.nio.file.Path
 
 // why: the state-dir file the panes live in. Internal: the name is this store's business, and a caller that
 // spelled it would be a second reader of the same fact.
-private const val SESSION_PANES_FILE = "session-panes.json"
+internal const val SESSION_PANES_FILE = "session-panes.json"
 
 /**
  * The record of which pane carries which session, kept across restarts.

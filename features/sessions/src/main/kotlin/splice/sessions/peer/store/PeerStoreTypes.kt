@@ -32,5 +32,10 @@ public sealed class PeerRegistration {
     public data class Refused(val why: PeerRefusal, val reason: String) : PeerRegistration()
 }
 
+/** One change to a peer's own files, made while the store changes nothing else ([PeerStore.changing]). */
+internal fun interface PeerFileChange {
+    fun make()
+}
+
 /** The webhook files a set wrote; never their contents. */
 public data class WebhookFiles(val secretFile: Path, val bearer: Boolean)

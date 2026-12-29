@@ -20,7 +20,7 @@ class MuseCredentialRedactionTest {
     fun `the stored snapshot never prints its secrets or retained body`() {
         val rendered = MuseCredentialSnapshot(
             accessToken = SECRET,
-            apiKey = null,
+            apiKey = SECRET,
             fields = fields,
             identity = null,
         ).toString()

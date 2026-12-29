@@ -5,18 +5,11 @@ package splice.dialect.responses.request
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.core.turn.ReasoningDisplay
 import splice.core.util.JsonWire
 import splice.core.wire.AnthropicMessage
 import splice.core.wire.AnthropicRequest
 import splice.core.wire.ContentBlock
 import splice.core.wire.TextBlock
-import splice.dialect.responses.CacheKeyStrategy
-import splice.dialect.responses.PromptCachePolicy
-import splice.dialect.responses.ResponsesBackendQuirks
-import splice.dialect.responses.ResponsesLiteQuirks
-import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.CyclicBarrier
@@ -24,17 +17,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class ResponsesCacheKeyIdentityTest {
-    private val quirks = ResponsesQuirks(
-        providerTag = "synthetic",
-        backend = ResponsesBackendQuirks(
-            promptCache = PromptCachePolicy(key = CacheKeyStrategy.FIRST_MESSAGE_HASH),
-            sendClientMetadata = true,
-        ),
-        lite = ResponsesLiteQuirks(
-            responsesLiteModelRegex = Regex("gpt-6"),
-        ),
-    )
-
     @Test
     fun `streamed identities preserve legacy empty separators excluded blocks and malformed UTF8`() {
         val seeds = listOf(
@@ -58,7 +40,8 @@ class ResponsesCacheKeyIdentityTest {
             )
             val expected = legacyKey(seed)
             repeat(3) { assertEquals(expected, ids.stablePromptCacheKey(body)) }
-            val built = ResponsesRequestBuilder(quirks).build(body, JsonObject(emptyMap()), options())
+            val built = ResponsesRequestBuilder(SyntheticHead.quirks)
+                .build(body, JsonObject(emptyMap()), SyntheticHead.options)
             assertEquals(expected, built.meta.scope.conversationKey)
             assertEquals(expected, built.req["prompt_cache_key"]?.let { JsonWire.string(it).trim('"') })
         }
@@ -68,7 +51,7 @@ class ResponsesCacheKeyIdentityTest {
     @Test
     fun `concurrent preparation keeps each first-user digest independent`() {
         val ids = ResponsesStableIds()
-        val builder = ResponsesRequestBuilder(quirks)
+        val builder = ResponsesRequestBuilder(SyntheticHead.quirks)
         val barrier = CyclicBarrier(4)
         Executors.newFixedThreadPool(4).use { workers ->
             val calls = (0 until 4).map { index ->
@@ -79,7 +62,7 @@ class ResponsesCacheKeyIdentityTest {
                     repeat(20) {
                         barrier.await(5, TimeUnit.SECONDS)
                         assertEquals(expected, ids.stablePromptCacheKey(body))
-                        val built = builder.build(body, JsonObject(emptyMap()), options())
+                        val built = builder.build(body, JsonObject(emptyMap()), SyntheticHead.options)
                         assertEquals(expected, built.meta.scope.conversationKey)
                     }
                 }
@@ -93,21 +76,4 @@ class ResponsesCacheKeyIdentityTest {
         val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
         return "splice-" + HexFormat.of().formatHex(digest, 0, 16)
     }
-
-    private fun options() = BuildOptions(
-        compact = false,
-        models = ModelIds(
-            original = "synthetic",
-            upstream = "gpt-6.1-sol",
-        ),
-        reasoning = RequestedReasoning(
-            effort = "high",
-            summary = "detailed",
-            display = ReasoningDisplay.TEXT,
-        ),
-        handoff = ReasoningHandoff(
-            replay = InjectPriorReasoning(false),
-            decode = { JsonObject(emptyMap()) },
-        ),
-    )
 }

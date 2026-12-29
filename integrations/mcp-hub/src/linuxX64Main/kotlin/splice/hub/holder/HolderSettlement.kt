@@ -21,12 +21,16 @@ internal class HolderSettlement(
     fun acceptClient(line: String, recorded: Boolean) {
         when {
             HolderPairProtocol.privateFrame(line) -> if (recorded) privateData(line)
-            HolderProtocol.responseIdentity(line) != null -> {
-                if (!recorded && !evidence.hasReverse) queueForward(line, recorded = false)
-            }
-            line.isNotBlank() -> queueForward(line, recorded)
+            line.isNotBlank() -> message(line, HolderProtocol.message(line), recorded)
         }
     }
+
+    private fun message(line: String, message: HolderMessage, recorded: Boolean) {
+        if (!message.response || takesPlainReply(recorded)) queueForward(line, message, recorded)
+    }
+
+    /** Once replies are recorded, one that comes as plain data has no key to settle, so it is not passed on. */
+    private fun takesPlainReply(recorded: Boolean): Boolean = !recorded && !evidence.hasReverse
 
     fun acceptControl(line: String) {
         when (val command = HolderProtocol.command(line)) {
@@ -52,8 +56,6 @@ internal class HolderSettlement(
         recovering = null
         if (available && protocolReady) notices.add(HolderControlWire.ready())
     }
-
-    fun controlDelivered() = notices.flush()
 
     fun clientDelivered(line: String) {
         HolderProtocol.response(line)?.let(::settled)
@@ -102,13 +104,13 @@ internal class HolderSettlement(
     }
 
     /** A cancellation settles the request it names once the server has it: MCP lets the server leave it unanswered. */
-    private fun queueForward(line: String, recorded: Boolean) {
-        val key = HolderProtocol.forward(line)?.takeIf { recorded }
+    private fun queueForward(line: String, message: HolderMessage, recorded: Boolean) {
+        val key = message.forward?.takeIf { recorded }
         when {
             !room(line) -> notices.fail()
-            key == null -> appendServer(line, HolderProtocol.cancelled(line))
+            key == null -> appendServer(line, message.cancelled, message.initialized)
             else -> when (evidence.admit(key)) {
-                ForwardRetention.ADMITTED -> appendServer(line, null)
+                ForwardRetention.ADMITTED -> appendServer(line, null, message.initialized)
                 ForwardRetention.DUPLICATE -> evidence.terminal(key)?.let { notices.add(HolderControlWire.settled(it)) }
                 ForwardRetention.FULL -> notices.add(HolderControlWire.refused(key))
             }
@@ -122,11 +124,11 @@ internal class HolderSettlement(
     private fun room(line: String): Boolean =
         toServer.size.toLong() + line.encodeToByteArray().size + 1 <= HOLDER_BUFFER_CAP
 
-    private fun appendServer(line: String, key: String?) {
+    private fun appendServer(line: String, key: String?, initialized: Boolean = false) {
         val bytes = (line + "\n").encodeToByteArray()
         toServer.append(bytes)
         serverQueued += bytes.size
-        val announce = !initializationQueued && HolderProtocol.initialized(line)
+        val announce = !initializationQueued && initialized
         if (announce) initializationQueued = true
         if (key != null || announce) serverReceipts.addLast(ServerReceipt(serverQueued, key, announce))
     }
@@ -204,8 +206,6 @@ private class HolderSettlementEvidence {
 
 /** Losing notices is allowed only with a lost control connection; recovery reconstructs the complete evidence set. */
 private class HolderReceiptNotices(private val output: Bytes) {
-    private val waiting = ArrayDeque<ByteArray>()
-    private var retainedBytes = 0
     private var available = false
     var failed = false
         private set
@@ -213,9 +213,7 @@ private class HolderReceiptNotices(private val output: Bytes) {
     fun connected(next: Boolean) {
         available = next
         if (!next) {
-            waiting.clear()
             output.clear()
-            retainedBytes = 0
             failed = false
         }
     }
@@ -227,24 +225,7 @@ private class HolderReceiptNotices(private val output: Bytes) {
     fun add(line: String) {
         if (!available || failed) return
         val bytes = (line + "\n").encodeToByteArray()
-        if (waiting.size >= MAX_NOTICES || retainedBytes.toLong() + output.size + bytes.size > MAX_CONTROL_BYTES) {
-            fail()
-        } else {
-            waiting.addLast(bytes)
-            retainedBytes += bytes.size
-            flush()
-        }
-    }
-
-    fun flush() {
-        while (waiting.isNotEmpty()) {
-            if (!available || failed) return
-            val bytes = waiting.first()
-            if (output.size.toLong() + bytes.size > MAX_CONTROL_BYTES) return
-            waiting.removeFirst()
-            retainedBytes -= bytes.size
-            output.append(bytes)
-        }
+        if (output.size.toLong() + bytes.size > MAX_CONTROL_BYTES) fail() else output.append(bytes)
     }
 }
 
@@ -264,4 +245,3 @@ private enum class Settlement(val wire: String) {
 private const val MAX_SETTLEMENTS = 512
 private const val MAX_IDENTITY_BYTES = 1024 * 1024
 private const val MAX_CONTROL_BYTES = 1024 * 1024
-private const val MAX_NOTICES = 1025

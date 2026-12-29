@@ -4,7 +4,6 @@
 // answered; and `off` putting the library back as it was, the configuration the person had applied included.
 package splice.app.desktop
 
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
@@ -22,6 +21,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -39,35 +39,8 @@ import splice.setup.testing.BesideDesktop
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-
-/** An Anthropic Messages provider that lists one model. */
-private class OneModelProvider {
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    private val pool = Executors.newCachedThreadPool()
-    val baseUrl get() = "http://127.0.0.1:${server.address.port}"
-
-    init {
-        server.executor = pool
-        server.createContext("/") { ex ->
-            val _ = ex.requestBody.readBytes()
-            val body = """{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5"}]}""".toByteArray()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
-        server.start()
-    }
-
-    fun stop() {
-        server.stop(0)
-        pool.shutdownNow()
-    }
-}
 
 class DesktopSetupDaemonTest {
     private val client = HttpClient(CIO) {
@@ -144,6 +117,52 @@ class DesktopSetupDaemonTest {
                 post(mgmt, "/api/desktop/on", "{}")
                 fixture.assertProfile(wrapped = true)
             }
+        }
+    }
+
+    @Test
+    fun `a sibling Desktop on a configuration of its own is not Claude (Splice)`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val xdg = Files.createDirectories(tmp.resolve("config"))
+        val fixture = mapOf(
+            "HOME" to home.toString(),
+            "XDG_CONFIG_HOME" to xdg.toString(),
+            "SPLICE_STATE_DIR" to tmp.resolve("state").toString(),
+        )
+        val theirs = "0b7e3c1a-1111-4c2d-9e8f-123456789abc"
+        val sibling = Files.createDirectories(xdg.resolve("work/Claude-3p/configLibrary"))
+        Files.writeString(
+            sibling.resolve("_meta.json"),
+            """{"appliedId":"$theirs","entries":[{"id":"$theirs","name":"Work Bedrock"}]}""",
+        )
+        Files.writeString(sibling.resolve("$theirs.json"), """{"inferenceProvider":"bedrock"}""")
+        withDaemon(tmp, home, EnvReader { fixture[it] }) { _, mgmt ->
+            post(mgmt, "/api/desktop/on")
+            assertEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
+            assertTrue(xdg.resolve("claude-splice").toFile().deleteRecursively())
+            assertNotEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
+        }
+    }
+
+    @Test
+    fun `on is refused, saying why, when a file stands where Desktop's folder goes`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val xdg = Files.createDirectories(tmp.resolve("config"))
+        val fixture = mapOf(
+            "HOME" to home.toString(),
+            "XDG_CONFIG_HOME" to xdg.toString(),
+            "SPLICE_STATE_DIR" to tmp.resolve("state").toString(),
+        )
+        val inTheWay = Files.writeString(xdg.resolve("Claude-3p"), "theirs")
+        withDaemon(tmp, home, EnvReader { fixture[it] }) { _, mgmt ->
+            val answer = client.post("http://127.0.0.1:$controlPort/api/desktop/on") {
+                header("Authorization", "Bearer $mgmt")
+                setBody("""{"replace_default":true}""")
+            }
+            assertEquals(409, answer.status.value, answer.bodyAsText())
+            assertTrue("$inTheWay is not a folder" in answer.bodyAsText(), answer.bodyAsText())
+            assertEquals("theirs", Files.readString(inTheWay))
+            assertEquals("off", get(mgmt, "/api/desktop").str("mode"))
         }
     }
 
@@ -275,7 +294,7 @@ class DesktopSetupDaemonTest {
         fixtureEnv: EnvReader,
         block: suspend (StatePaths, String) -> Unit,
     ) {
-        val provider = OneModelProvider()
+        val provider = ModelListServer(OPUS_LISTING)
         try {
             fixtureHome(home, tmp) {
                 runBlocking {
@@ -284,7 +303,9 @@ class DesktopSetupDaemonTest {
                     val key = tmp.resolve("anthropic.json")
                         .also { Files.writeString(it, """{"api_key":"sk-fixture"}""") }
                     val daemon = Daemon(
-                        topology = TopologyLoader.parse(toml(provider.baseUrl, key)),
+                        topology = TopologyLoader.parse(
+                            anthropicHeadToml(controlPort, headPort, provider.baseUrl, key),
+                        ),
                         statePaths = statePaths,
                         log = {},
                         refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
@@ -299,7 +320,7 @@ class DesktopSetupDaemonTest {
                 }
             }
         } finally {
-            provider.stop()
+            provider.close()
             client.close()
         }
     }
@@ -323,10 +344,9 @@ class DesktopSetupDaemonTest {
         Files.list(library).use { files -> files.forEach { assertFalse(desktopKey in Files.readString(it), "$it") } }
         val helper = Path.of(written.str("inferenceCredentialHelper"))
         assertTrue(helper.isAbsolute && Files.isExecutable(helper))
-        val run = ProcessBuilder(helper.toString()).redirectErrorStream(false).start()
-        val printed = run.inputStream.bufferedReader().readText().trim()
-        assertTrue(run.waitFor(60, TimeUnit.SECONDS))
-        assertEquals(desktopKey, printed)
+        val run = runToEnd(ProcessBuilder(helper.toString()))
+        assertEquals(0, run.code, run.err)
+        assertEquals(desktopKey, run.out.trim())
     }
 
     /** Claude Desktop's own requests: the root probe, and discovery with the key as x-api-key in app mode. */
@@ -396,20 +416,23 @@ class DesktopSetupDaemonTest {
         val helper = Path.of(written.str("inferenceCredentialHelper"))
         assertTrue(helper.isAbsolute && Files.isExecutable(helper))
         val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
-        val run = ProcessBuilder(helper.toString()).redirectErrorStream(false).start()
-        val printed = run.inputStream.bufferedReader().readText().trim()
-        assertTrue(run.waitFor(60, TimeUnit.SECONDS))
-        assertEquals(desktopKey, printed)
+        val run = runToEnd(ProcessBuilder(helper.toString()))
+        assertEquals(0, run.code, run.err)
+        assertEquals(desktopKey, run.out.trim())
     }
 
     private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, desktopHome: Path, statePaths: StatePaths) {
         assertEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
         assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
+        assertEquals("null", get(mgmt, "/api/desktop").str("mcp_servers_loaded"), "no start of it has been seen")
         val isolatedLib = desktopHome.resolve("claude-splice/Claude-3p/configLibrary")
         discovered(statePaths, requestHeaders(isolatedLib.resolve("$SIDE_BY_SIDE_CONFIG_ID.json")))
         val activeState = get(mgmt, "/api/desktop")
         assertEquals("true", activeState.str("relaunched"))
         assertEquals("true", activeState.str("picker_current"))
+        assertEquals("true", activeState.str("mcp_servers_loaded"))
+        val rotated = post(mgmt, "/api/desktop/rotate-key").str("said")
+        assertTrue("credential helper gives it the new key" in rotated, rotated)
         post(mgmt, "/api/desktop/off")
         assertEquals("off", get(mgmt, "/api/desktop").str("mode"))
         assertFalse(Files.exists(desktopHome.resolve("Claude-3p")))
@@ -484,26 +507,6 @@ class DesktopSetupDaemonTest {
      *  the machine's. */
     private fun fixtureHome(home: Path, tmp: Path, block: () -> Unit) =
         UserHome.within(home) { DesktopFixtures.within(tmp.resolve("etc/managed-settings.json"), block) }
-
-    private fun toml(base: String, key: Path): String = """
-        [daemon]
-        control_port = $controlPort
-
-        [providers.anthropic]
-        dialect = "anthropic-passthrough"
-        base_url = "$base"
-        auth = { kind = "api-key", file = "${key.toString().replace("\\", "/")}" }
-        [[providers.anthropic.models]]
-        id = "claude-opus-5-5"
-        context_window = 200000
-
-        [heads.anthropic]
-        provider = "anthropic"
-        port = $headPort
-        discovery_prefix = "claude-anthropic--"
-        pinned_model = "claude-opus-5-5"
-        claude = { command = "claude-anthropic" }
-    """.trimIndent()
 }
 
 private class NativeGatewayHome(private val tmp: Path) {

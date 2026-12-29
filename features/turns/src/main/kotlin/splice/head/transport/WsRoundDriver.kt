@@ -25,7 +25,6 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.head.turn.TurnDrive
-import splice.head.turn.ZeroEventClassifier
 import splice.upstream.PathLiveness
 import splice.upstream.Provider
 import splice.upstream.RoundBody
@@ -36,12 +35,11 @@ import splice.upstream.transport.HeaderRedaction
 internal class WsRoundDriver(
     private val provider: Provider,
     private val log: LogSink,
-    classifyZeroEvent: ZeroEventClassifier,
     answerObserver: StreamAnswerObserver = StreamAnswerObserver { _, _, _, _ -> },
     clock: WallClock = WallClock(System::currentTimeMillis),
     holds: CredentialHolds = CredentialHolds { _, _ -> null },
 ) {
-    private val roundDrive = WsRoundDrive(provider, classifyZeroEvent)
+    private val roundDrive = WsRoundDrive(provider)
     private val roundAcquire = WsRoundAcquire(provider, answerObserver, clock, holds)
 
     /** Run the round, or null to fall through to the SSE path. */

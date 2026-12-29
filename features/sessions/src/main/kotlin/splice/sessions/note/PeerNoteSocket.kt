@@ -29,10 +29,12 @@ import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -48,7 +50,7 @@ private const val FILE_TYPE_MASK = 0xF000
 private const val SOCKET_TYPE = 0xC000
 
 // why: a key file holds three short fields; anything larger is not one, and is not read whole.
-private const val MAX_KEY_FILE_BYTES = 4_096L
+private const val MAX_KEY_FILE_BYTES = 4_096
 
 // why: a peerToken is 32 hex characters; a longer value is not a token the client minted.
 private const val MAX_TOKEN_CHARS = 256
@@ -249,18 +251,24 @@ internal class PeerKeyFiles(private val registryDirs: List<Path>) {
     /** The `peerToken` a key file holds, or null when the file is missing, a link, oversized, or holds no token. A missing
      *  token only means the frame goes with no auth line, which Claude Code takes on Linux. */
     private fun token(file: Path): String? {
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || oversized(file)) return null
-        val obj = PathProbe.text(file)?.let { JsonScalars.objectOrNull(json, it) } ?: return null
+        val obj = text(file)?.let { JsonScalars.objectOrNull(json, it) } ?: return null
         return (obj["peerToken"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?.takeIf { it.isNotBlank() && it.length <= MAX_TOKEN_CHARS }
     }
 
-    /** True when [file] is past the key-file cap, or its size cannot be read: either way it is no key file. */
-    private fun oversized(file: Path): Boolean = try {
-        Files.size(file) > MAX_KEY_FILE_BYTES
-    } catch (failure: IOException) {
-        HandledFailures.record("peer_key_files.size", failure)
-        true
+    /** The text of the key file at [file], or null when it is none. It is opened without following a link and read to
+     *  one byte past the cap, so a file that grows, or is swapped for a link, between two steps is not taken. */
+    private fun text(file: Path): String? {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null
+        return try {
+            val bytes = Files.newByteChannel(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use {
+                Channels.newInputStream(it).readNBytes(MAX_KEY_FILE_BYTES + 1)
+            }
+            bytes.takeIf { it.size <= MAX_KEY_FILE_BYTES }?.decodeToString(throwOnInvalidSequence = true)
+        } catch (failure: IOException) {
+            HandledFailures.record("peer_key_files.read", failure)
+            null
+        }
     }
 
     /** The key file's name for a socket: the lowercase hex sha256 of its path, as Claude Code names it. */

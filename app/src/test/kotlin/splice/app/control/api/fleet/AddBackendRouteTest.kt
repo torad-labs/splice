@@ -430,6 +430,36 @@ class AddBackendRouteTest {
     }
 
     @Test
+    fun `models that are not a list refuse the request`() = runBlocking {
+        val refused = post("/api/add", """{"profile":"openrouter","models":"m"}""")
+        assertEquals(HttpStatusCode.BadRequest, refused.status, refused.bodyAsText())
+        assertEquals("models must be a list, each with an id.", error(refused))
+    }
+
+    @Test
+    fun `an address no request can be made to fails the check that names it`() = runBlocking {
+        vars["FW_API_KEY"] = "k"
+        val spaced = "http://127.0.0.1:${endpoint.address.port}/v 1"
+        val request = """{"profile":"api-key","name":"fw","base_url":"$spaced",""" +
+            """"models":[{"id":"m","context_window":1000}]}"""
+        val id = body(post("/api/add", request))["id"]!!.jsonPrimitive.content
+        val verified = post("/api/add/$id/verify")
+        assertEquals(HttpStatusCode.Conflict, verified.status, verified.bodyAsText())
+        assertEquals("The base url check failed: nothing answers at $spaced.", error(verified))
+    }
+
+    @Test
+    fun `a live check gives the answer's length in characters`() = runBlocking {
+        vars["FW_API_KEY"] = "k"
+        val id = body(post("/api/add", fw))["id"]!!.jsonPrimitive.content
+        val verified = post("/api/add/$id/verify", """{"live":true}""")
+        assertEquals(HttpStatusCode.OK, verified.status, verified.bodyAsText())
+        val live = body(verified)["checks"]!!.jsonArray.map { it.jsonObject }
+            .single { it["name"]!!.jsonPrimitive.content == "live turn" }
+        assertEquals("HTTP 200 (2 characters)", live["detail"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun `an older file's head commands no longer stand in the way of an add`() = runBlocking {
         val original = """
             [providers.openrouter]

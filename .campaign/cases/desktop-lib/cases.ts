@@ -31,10 +31,11 @@ function oneLine(e: unknown): string {
   return text.replace(/\s+/g, " ").trim().slice(0, 500) || "it failed without saying why";
 }
 
-function report(name: string, failure?: unknown): void {
+/** A case's one line. `failed` holds the reason of one that failed, which may itself be undefined. */
+function report(name: string, failed?: { reason: unknown }): void {
   if (said.has(name)) return;
   said.add(name);
-  writeSync(1, failure === undefined ? `PASS ${name}\n` : `FAIL ${name}: ${oneLine(failure)}\n`);
+  writeSync(1, failed ? `FAIL ${name}: ${oneLine(failed.reason)}\n` : `PASS ${name}\n`);
 }
 
 /** `body`, or a failure when it has not ended in `ms`. */
@@ -58,12 +59,12 @@ export async function run(cleanup: () => Promise<void>): Promise<never> {
   try {
     jar();
   } catch (e) {
-    for (const c of cases) report(c.name, e);
+    for (const c of cases) report(c.name, { reason: e });
     process.exit(0);
   }
   const outOfTime = setTimeout(
     () => {
-      for (const c of cases) report(c.name, `the build and the cases before it used the ${BUDGET_MS / 1000} s all of them have, so it did not run`);
+      for (const c of cases) report(c.name, { reason: `the build and the cases before it used the ${BUDGET_MS / 1000} s all of them have, so it did not run` });
       process.exit(0);
     },
     Math.max(0, BUDGET_MS - (Date.now() - started)),
@@ -73,7 +74,7 @@ export async function run(cleanup: () => Promise<void>): Promise<never> {
       await within(CASE_MS, c.body);
       report(c.name);
     } catch (e) {
-      report(c.name, e);
+      report(c.name, { reason: e });
     }
   }
   clearTimeout(outOfTime);

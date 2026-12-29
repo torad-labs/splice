@@ -71,7 +71,8 @@ class SignInDaemonTest(@param:TempDir private val tmp: Path) {
     @Test
     fun `a sign-in whose start got no answer is followed in the daemon, not started again here`() {
         server.createContext("/api/auth/claude/login") { it.close() }
-        server.createContext("/api/auth/logins", answering("""{"logins":[{"head":"claude","id":"a1"}]}"""))
+        val open = """{"logins":[{"head":"claude","id":"a1","state":"waiting"}]}"""
+        server.createContext("/api/auth/logins", answering(open))
         server.createContext("/api/auth/claude/login/a1", answering("""{"state":"signed_in","label":"work"}"""))
 
         assertTrue(signInToClaude(), lines.toString())
@@ -82,7 +83,8 @@ class SignInDaemonTest(@param:TempDir private val tmp: Path) {
     @Test
     fun `a sign-in that may have started and can't be found is not started again here`() {
         server.createContext("/api/auth/claude/login") { it.close() }
-        server.createContext("/api/auth/logins", answering("""{"logins":[{"head":"other","id":"b1"}]}"""))
+        val open = """{"logins":[{"head":"other","id":"b1","state":"waiting"}]}"""
+        server.createContext("/api/auth/logins", answering(open))
 
         assertFalse(signInToClaude(), lines.toString())
 

@@ -39,7 +39,7 @@ private const val REQUEST_TIMEOUT_REASON = "the desktop Codex IPC request timed 
 
 // why: broadcasts, discovery answers and refusals are small, and none may pin the connection behind a desktop that
 // stopped reading.
-private const val CONTROL_WRITE_TIMEOUT_MS = 5_000L
+private const val IPC_CONTROL_WRITE_TIMEOUT_MS = 5_000L
 private const val BROADCAST_TIMEOUT_REASON = "the desktop Codex IPC broadcast write timed out"
 private const val ANSWER_TIMEOUT_REASON = "the desktop stopped reading its Codex IPC connection"
 
@@ -209,7 +209,7 @@ internal class CodexIpcRpc(
             }
         }
         return try {
-            val written = withTimeoutOrNull(CONTROL_WRITE_TIMEOUT_MS) {
+            val written = withTimeoutOrNull(IPC_CONTROL_WRITE_TIMEOUT_MS) {
                 runInterruptible(io) { socket.send(JsonWire.string(envelope)) }
                 true
             }
@@ -280,7 +280,7 @@ internal class CodexIpcRpc(
     /** Answers the desktop from the reader, so an answer it never takes ends the connection rather than the reading. */
     private suspend fun send(message: JsonObject) {
         try {
-            withTimeoutOrNull(CONTROL_WRITE_TIMEOUT_MS) {
+            withTimeoutOrNull(IPC_CONTROL_WRITE_TIMEOUT_MS) {
                 runInterruptible(io) { socket.send(JsonWire.string(message)) }
                 true
             } ?: finish(ANSWER_TIMEOUT_REASON)

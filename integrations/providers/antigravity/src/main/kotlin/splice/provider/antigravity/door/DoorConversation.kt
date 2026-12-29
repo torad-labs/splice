@@ -22,7 +22,8 @@ internal data class DoorConversation(
 
 internal class DoorConversationReader {
     fun from(active: JsonObject): DoorConversation? {
-        val entries = (active["messages"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        val entries = (active["messages"] as? JsonArray).orEmpty()
+            .filterIsInstance<JsonObject>().flatMap(::turnsOf)
         val dialogue = mutableListOf<JsonObject>()
         var turnLength = 0
         var lastSpeaker = -1
@@ -52,6 +53,44 @@ internal class DoorConversationReader {
         val length = turnLength.takeIf { it > 0 } ?: dialogue.size
         return DoorConversation(dialogue, history, length, input, notes, continuation)
     }
+
+    /**
+     * Desktop folds "Send now" into the preceding user record when no assistant text separated
+     * the two. Recover the original turn boundaries before identity, receipts or delivery.
+     * The join adds one LF to the previous text. Keep the interruption notice with the correction
+     * so a fresh owner also knows which work ended. A quote inside prose or tool data is opaque.
+     */
+    private fun turnsOf(entry: JsonObject): List<JsonObject> {
+        val blocks = entry[ASK_CONTENT] as? JsonArray ?: return listOf(entry)
+        if (JsonScalars.str(entry, ASK_ROLE) != ASK_USER || callback(blocks)) return listOf(entry)
+        var start = 0
+        val turns = mutableListOf<JsonObject>()
+        for (index in 1 until blocks.lastIndex) {
+            if (!isBoundary(blocks[index])) continue
+            val prior = blocks[index - 1] as? JsonObject ?: continue
+            val text = JsonScalars.str(prior, ASK_TEXT) ?: continue
+            if (JsonScalars.str(prior, ASK_TYPE) != ASK_TEXT || !text.endsWith('\n')) continue
+            val end = JsonObject(prior + (ASK_TEXT to JsonPrimitive(text.dropLast(1))))
+            val content = JsonArray(blocks.subList(start, index - 1) + end)
+            if (!hasContent(content, ASK_USER)) continue
+            turns.add(JsonObject(entry + (ASK_CONTENT to content)))
+            start = index
+        }
+        if (start == 0) return listOf(entry)
+        turns.add(JsonObject(entry + (ASK_CONTENT to JsonArray(blocks.drop(start)))))
+        return turns
+    }
+
+    private fun isBoundary(block: JsonElement): Boolean {
+        val note = block as? JsonObject ?: return false
+        return JsonScalars.str(note, ASK_TYPE) == ASK_TEXT && JsonScalars.str(note, ASK_TEXT) in interruptions
+    }
+
+    private val interruptions = setOf(
+        "[This turn ended before it finished.]\n",
+        "[Request interrupted by user]\n",
+        "[Request interrupted by user for tool use]\n",
+    )
 
     private fun context(entry: JsonObject): JsonElement? = when (JsonScalars.str(entry, ASK_ROLE)) {
         "system", "developer" -> entry[ASK_CONTENT]

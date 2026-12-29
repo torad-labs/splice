@@ -45,6 +45,11 @@ chat, a cold start labels it as system history. Keeping or dropping that note on
 not change the conversation or tool receipt identity. The opt-in `bun tools/probes/gemini-live.ts --only project`
 checks both turns and the SSE ending on the installed gateway.
 
+During thinking, Desktop can pack the interrupted request, a separate interruption notice and
+the correction into one user record. Splice restores the two turns before selecting the owner.
+The existing session receives the notice and correction once. A fresh session receives the
+interrupted request as history. Tool payloads and text quoting a notice stay intact.
+
 ## Desktop identity and native agent boundaries
 
 Two distinct paths run unmodified `agy`, and both uphold the same core boundary:

@@ -17,27 +17,15 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.DoctorWiring
 import splice.app.control.ControlAuth
-import splice.app.control.HeadSources
-import splice.app.control.ManagedHead
-import splice.app.control.UsageWarning
-import splice.app.control.UsageWarningSource
+import splice.app.control.StandInHead
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
+import splice.app.control.managedStandIn
 import splice.core.util.EnvReader
 import splice.diagnostics.doctor.DoctorReport
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -54,7 +42,7 @@ class DoctorPendingTraceRestartTest {
         val config = ConfigService(paths, perHeadOverrides = mapOf("local" to mapOf("trace" to "true")))
         val server = controlServerFor(
             port = 0,
-            heads = mapOf("local" to head()),
+            heads = mapOf("local" to managedStandIn(StandInHead("local"))),
             config = config,
             auth = ControlAuth(mgmtKey = mgmt, log = {}),
         )
@@ -114,30 +102,4 @@ class DoctorPendingTraceRestartTest {
         [heads.local.overrides]
         trace = "true"
     """.trimIndent() + "\n"
-
-    private fun head(): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = "local"
-            override val label: String = key
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = object : AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = AuthDescription(false, "test", emptyMap())
-        },
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-    )
 }

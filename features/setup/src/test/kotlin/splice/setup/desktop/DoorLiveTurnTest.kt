@@ -44,6 +44,17 @@ class DoorLiveTurnTest {
         }
 
     @Test
+    fun `only the requested word on its own passes the check`(@TempDir dir: Path) {
+        val replies = listOf("Pong." to true, "sponge" to false, "You asked me to say pong, but I can't." to false)
+        for ((text, passes) in replies) {
+            door(dir, 200, """{"content":[{"type":"text","text":"$text"}]}""") { env ->
+                val result = DoorLiveTurn(DaemonUp { true }, TestHost.err).invoke("fw", "claude-fw--m", env)
+                assertEquals(passes, result.ok, "$text: ${result.detail}")
+            }
+        }
+    }
+
+    @Test
     fun `a refusal at the door fails the check and names its status`(@TempDir dir: Path) =
         door(dir, 400, REFUSAL) { env ->
             val result = DoorLiveTurn(DaemonUp { true }, TestHost.err).invoke("fw", "claude-fw--m", env)

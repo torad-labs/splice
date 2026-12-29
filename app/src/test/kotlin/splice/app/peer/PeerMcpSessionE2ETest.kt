@@ -70,7 +70,7 @@ class PeerMcpSessionE2ETest {
     private val shim: String = requireNotNull(System.getProperty("splice.launchShim")) { "splice.launchShim unset" }
     private lateinit var delivery: Path
     private lateinit var state: Path
-    private lateinit var peerHost: ProcessHandle
+    private var peerHost: ProcessHandle? = null
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
@@ -103,8 +103,8 @@ class PeerMcpSessionE2ETest {
                 Harness(env + extra, tmp.resolve("bob")).use { bob ->
                     Harness(env + extra, tmp.resolve("stranger")).use { stranger ->
                         register(mgmt, "alice", alice)
-                        register(mgmt, "bob", bob)
                         peerHost = startedPeerHost()
+                        register(mgmt, "bob", bob)
                         check(alice, bob, stranger, bridge)
                     }
                 }
@@ -131,13 +131,13 @@ class PeerMcpSessionE2ETest {
         assertEquals(msgId, receipt.field("msgId"))
         assertTrue("delivered" in receipt.toString(), receipt.toString())
         val delivered = Files.readString(delivery)
-        assertTrue("hello from bob" in delivered && "bob" in delivered, delivered)
+        assertTrue("hello from bob" in delivered && "from-name=\"bob\"" in delivered, delivered)
 
         val refused = stranger.call(1, "list_peers", "{}")
         assertEquals("unavailable", refused.field("status"), refused.toString())
 
         bridge(alice)
-        alice.close()
+        alice.endInput()
         assertTrue(alice.ended(), "the server outlived its session's stdin")
     }
 
@@ -156,7 +156,8 @@ class PeerMcpSessionE2ETest {
         }
         val text = response.bodyAsText()
         assertTrue(response.status.value in 200..201, text)
-        harness.key = Files.readString(Path.of(json.parseToJsonElement(text).jsonObject.field("keyFile"))).trim()
+        val keyFile = Path.of(json.parseToJsonElement(text).jsonObject.field("keyFile"))
+        assertTrue(Files.readString(keyFile).isNotBlank(), "the registration of $name names a key file with no key")
     }
 
     /** The peer-host process the registrations started. */
@@ -215,8 +216,11 @@ class PeerMcpSessionE2ETest {
                     } finally {
                         daemon.stop()
                         // The peer host is detached to outlive the daemon, and writes under home until it exits.
-                        peerHost.destroy()
-                        peerHost.onExit().get(REPLY_WAIT_S, TimeUnit.SECONDS)
+                        // A test that failed before its first registration started none.
+                        peerHost?.let { host ->
+                            host.destroy()
+                            host.onExit().get(REPLY_WAIT_S, TimeUnit.SECONDS)
+                        }
                     }
                 }
             }
@@ -442,7 +446,6 @@ class PeerMcpSessionE2ETest {
         private val replies: BufferedReader = process.inputStream.bufferedReader()
         private val reading = Executors.newSingleThreadExecutor()
         val pid: Long = process.pid()
-        var key: String = ""
 
         fun tell(line: String) {
             process.outputStream.write((line + "\n").toByteArray())
@@ -464,6 +467,9 @@ class PeerMcpSessionE2ETest {
             return json.parseToJsonElement(text).jsonObject
         }
 
+        /** Ends the session as Claude Code does, by closing its server's stdin and nothing else. */
+        fun endInput() = process.outputStream.close()
+
         fun ended(): Boolean = process.waitFor(REPLY_WAIT_S, TimeUnit.SECONDS)
 
         /** The JVMs running under this session, by their executables. */
@@ -473,7 +479,7 @@ class PeerMcpSessionE2ETest {
             .toList()
 
         override fun close() {
-            process.outputStream.close()
+            endInput()
             if (!process.waitFor(REPLY_WAIT_S, TimeUnit.SECONDS)) process.descendants().forEach { it.destroyForcibly() }
             process.destroyForcibly()
             reading.shutdownNow()

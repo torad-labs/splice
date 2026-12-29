@@ -9,7 +9,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # A part of a failed batch is tested against the commit its batch started from (tools/gate/src/commands/batch.ts).
+    branches: [main, 'batch-base/**']
   workflow_dispatch:
 
 permissions:

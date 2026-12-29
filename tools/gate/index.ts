@@ -5,6 +5,7 @@ import { ci, usage as ciUsage } from "./src/commands/ci.ts";
 import { allowlist, usage as allowlistUsage } from "./src/commands/allowlist.ts";
 import { attribution, usage as attributionUsage } from "./src/commands/attribution.ts";
 import { audit, usage as auditUsage } from "./src/commands/audit.ts";
+import { batch, usage as batchUsage } from "./src/commands/batch.ts";
 import { hook, usage as hookUsage } from "./src/commands/hook.ts";
 import { landing, usage as landingUsage } from "./src/commands/landing.ts";
 import { moduleLaw, usage as moduleLawUsage } from "./src/commands/module-law.ts";
@@ -32,6 +33,7 @@ const VERBS = {
   "module-law": { usage: moduleLawUsage, exec: (argv: string[]) => moduleLaw(argv) },
   typecheck: { usage: typecheckUsage, exec: (argv: string[]) => typecheck(argv) },
   audit: { usage: auditUsage, exec: (argv: string[]) => audit(argv) },
+  batch: { usage: batchUsage, exec: (argv: string[]) => batch(argv) },
   hook: { usage: hookUsage, exec: (argv: string[]) => hook(argv) },
   allowlist: { usage: allowlistUsage, exec: (argv: string[]) => allowlist(argv) },
   landing: { usage: landingUsage, exec: (argv: string[]) => landing(argv) },

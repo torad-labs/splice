@@ -45,7 +45,15 @@ public class DirectToolSurface(
     /** The request as a re-send of it is recognised: its session and its messages. One with no session is never
      *  taken for a re-send. */
     internal val scope: TurnScope
-        get() = TurnScope(sessionId = asked, messagesHash = asked?.let { MessagesHash.of(body) })
+        get() = TurnScope(sessionId = asked, messagesHash = asked?.let { MessagesHash.of(dialogue()) })
+
+    /** Desktop drops environment notes when it retries without streaming. Keep every speaker block
+     * byte for byte, including corrections and tool IDs. Never modify the request the provider receives. */
+    private fun dialogue(): JsonObject {
+        val entries = body["messages"] as? JsonArray ?: return body
+        val spoken = entries.filterNot { JsonScalars.str(it as? JsonObject, "role") == "system" }
+        return JsonObject(mapOf("messages" to JsonArray(spoken)))
+    }
 
     public val auxiliary: Boolean
         get() = !call.request.headers[GATHERS_FOR_HEADER].isNullOrBlank() ||

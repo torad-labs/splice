@@ -58,16 +58,15 @@ internal class DoorAgySession(
         val prefix = ask.transcript.said.dropLast(1)
         if (running.isEmpty()) return
         if (ask.trailingToolResults.isNotEmpty() || ask.transcript.continuation) return
-        if (ask.tools.associateBy { it.name } != toolsAtStart) return
-        if (prefix.size in running.size..running.size + 1 && prefix.take(running.size) == running) {
+        if (!sameTools(ask)) return
+        if (prefix.size in running.size..running.size + 1 && ask.transcript.startsWith(running, opener.notes)) {
             steer.complete(prefix)
         }
     }
 
     private fun intervening(ask: DoorAgyAsk): Boolean =
         ask.trailingToolResults.isEmpty() && !ask.transcript.continuation &&
-            ask.transcript.said.take(pausedAt.size) == pausedAt &&
-            ask.tools.associateBy { it.name } == toolsAtStart
+            ask.transcript.startsWith(pausedAt, opener.notes) && sameTools(ask)
     private val bridge = DoorToolBridge(abandoned = AbandonedPrompt(::abandoned))
     private val state = DoorAgySessionState(bridge, log)
     private val owner = DoorOwner(resumeDir, io)
@@ -82,7 +81,8 @@ internal class DoorAgySession(
         keyring,
     )
     private val pages = opener.pages
-    private val toolsAtStart = initialTools.associateBy { it.name }
+    private val toolsAtStart = initialTools.map(AnthropicToolDef::contract)
+    private fun sameTools(ask: DoorAgyAsk): Boolean = ask.tools.map(AnthropicToolDef::contract) == toolsAtStart
     private val localAtStart = initialTools.filter { it.local }.associateBy { it.name }
 
     @Volatile
@@ -110,8 +110,8 @@ internal class DoorAgySession(
             // Never transfer a pending call between Desktop and a mode. agy caches descriptions at session/new.
             currentPrompt != null ->
                 localAtStart.keys != local.keys || !canContinuePause(currentPrompt, ask)
-            snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard) -> true
-            else -> ask.tools.associateBy { it.name } != toolsAtStart
+            snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard, opener.notes) -> true
+            else -> !sameTools(ask)
         }
     }
 
@@ -146,7 +146,7 @@ internal class DoorAgySession(
     private fun queueBesideTool(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink ->
         if (ask.transcript.said != pausedAt) {
             journal.queue(ask)
-            opener.updateContext(ask.transcript.turnContext)
+            opener.updateContext(ask)
         }
         if (awaitingTool) {
             sink.onText("[Splice] I queued your message with the current tool. It will go with the result.")
@@ -197,7 +197,7 @@ internal class DoorAgySession(
             driving = driver
             val outcome = driver.drive()
             lastUsedMs = clock()
-            finish(ask, driver, prompt, activeSession, outcome).also { settled = true }
+            finish(ask, driver, activeSession, outcome).also { settled = true }
         } catch (cancelled: CancellationException) {
             finishCancelled(ask, driving, openedMailbox)
             settled = true
@@ -224,16 +224,15 @@ internal class DoorAgySession(
     private fun finish(
         ask: DoorAgyAsk,
         driver: PromptDriver,
-        prompt: ActivePrompt,
         activeSession: AgySession,
         outcome: DoorAgyTurnResult,
     ): DoorAgyTurnResult {
         if (driver.interruptedAt != null) {
-            finishCancelled(ask, driver, prompt.mailbox)
+            finishCancelled(ask, driver, driver.active.mailbox)
             return outcome
         }
         if (outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse) pausedAt = ask.transcript.said
-        val settled = state.settle(outcome, ask, prompt, driver.answer)
+        val settled = state.settle(outcome, ask, driver.active, driver.answer)
         if (reusable(settled)) {
             journal.settled()
             resume.completed(ask.conversationKey, state.snapshot().heard, activeSession.id)
@@ -277,7 +276,7 @@ internal class DoorAgySession(
         val snap = state.snapshot()
         val existing = if (snap.closed) null else snap.activePrompt
         return if (existing != null && canResumePrompt(existing, ask)) {
-            opener.updateContext(ask.transcript.turnContext)
+            opener.updateContext(ask)
             bridge.deliverResults(existing.mailbox, ask, journal)
             DoorStep.Ready(existing)
         } else {
@@ -342,6 +341,11 @@ private class DoorSessionOpener(
     private var append = false
     private var resumed = false
     private var lastContext: String? = null
+    private var descriptions = initialTools.associate { it.name to it.description }
+
+    @Volatile
+    var notes: Map<Int, DoorNote> = emptyMap()
+        private set
 
     fun offer(tools: List<AnthropicToolDef>) {
         bridge.setTools(tools + pages.tool)
@@ -351,10 +355,11 @@ private class DoorSessionOpener(
 
     fun prepareWire(ask: DoorAgyAsk, fresh: Boolean): DoorAgyAsk {
         if (!fresh) {
-            updateContext(ask.transcript.turnContext)
+            updateContext(ask)
             return ask
         }
         val transcript = ask.transcript
+        notes = transcript.notes
         if (!append) {
             val prefix = combined(transcript.systemOnlyPrefix, transcript.turnContext)
             return ask.copy(transcript = transcript.copy(systemOnlyPrefix = prefix))
@@ -367,10 +372,19 @@ private class DoorSessionOpener(
 
     /** A changed Desktop note goes to agy's next invocation without rebuilding the chat or
      *  posting another prompt. A missing note does not erase the one already in the conversation. */
-    fun updateContext(context: String?) {
-        if (context == null || context == lastContext) return
-        bridge.armOpeningContext(context)
-        lastContext = context
+    fun updateContext(ask: DoorAgyAsk) {
+        val transcript = ask.transcript
+        val context = transcript.turnContext?.takeUnless { it == lastContext }
+        if (context != null) lastContext = context
+        val changes = ask.tools.filter { descriptions[it.name] != it.description }
+        descriptions = ask.tools.associate { it.name to it.description }
+        val docs = changes.takeIf { it.isNotEmpty() }?.joinToString("\n", "Updated tool descriptions:\n") {
+            "${it.name}: ${it.description}"
+        }
+        val revised = DoorNotes.revisions(transcript, notes)
+        notes = transcript.notes
+        val instructions = combined(context, docs)
+        if (instructions != null || revised != null) bridge.armOpeningContext(instructions, revised)
     }
 
     private fun combined(system: String?, context: String?): String? =

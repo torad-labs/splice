@@ -56,7 +56,7 @@ internal class DoorThrottle(
     /** Check during a quiet prompt only. Never race a second prompt against agy's own retry. */
     val probeAfter: Duration? get() = if (waiting || notified) null else file?.let { PROBE_INTERVAL }
 
-    suspend fun reportRetry(sink: DoorAgySink) {
+    suspend fun reportRetry(sink: DoorAgySink): Boolean {
         val retrying = withContext(io) {
             diagnostic().lineSequence().any { RETRY.containsMatchIn(it) && LIMIT.containsMatchIn(it) }
         }
@@ -65,6 +65,7 @@ internal class DoorThrottle(
             log("[antigravity] door upstream rate limit, agy is retrying the current prompt\n")
             sink.onNotice("[Splice] Gemini is limiting requests. Retrying in this chat. You can still steer or stop.")
         }
+        return retrying
     }
 
     fun limited(reply: JsonObject): Boolean {

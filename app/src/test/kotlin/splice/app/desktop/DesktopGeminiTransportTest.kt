@@ -7,6 +7,7 @@ import io.ktor.server.routing.routing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -138,6 +139,97 @@ class DesktopGeminiTransportTest {
         agy.says(1, 0, "7")
         agy.ends(1, 1)
         assertEquals("7", next.rest())
+    }
+
+    @Test
+    fun `a successful answer wins over a rate limit diagnostic in the prompt log`() =
+        chat(tempDir, waits = emptyList()) { desktop, agy ->
+            val reply = desktop.send(listOf("Finish the current work"))
+            agy.exhausted()
+            agy.says(0, 0, "Finished once.")
+            agy.ends(0, 1)
+            assertEquals("Finished once.", reply.rest())
+            assertEquals("", reply.failure)
+            val next = desktop.send(listOf("Finish the current work", "Finished once.", "Status?"))
+            assertEquals(listOf("Status?"), agy.given(1))
+            agy.says(1, 0, "Ready.")
+            agy.ends(1, 1)
+            assertEquals("Ready.", next.rest())
+        }
+
+    /** Three consecutive samples recorded with Helium, including its internal lookup before the Desktop call. */
+    @Test
+    fun `Desktop receives generation usage on both sides of a tool pause and never the accumulated prompt`() =
+        chat { desktop, agy ->
+            val tools = buildJsonArray {
+                addJsonObject {
+                    put("name", "get_marker")
+                    put("description", "Read a marker")
+                    putJsonObject("input_schema") { put("type", "object") }
+                }
+            }
+            val first = desktop.send(listOf("Read the marker"), tools = tools)
+            val lookup = counts(12274, 191, 0, 12465)
+            val tool = counts(14803, 256, 10002, 25061)
+            val answer = counts(17105, 344, 20484, 37933)
+            agy.sample(0, 12465, lookup)
+            agy.sample(1, 12596, tool)
+            agy.sample(2, 12596, tool)
+            agy.sample(3, 12465, lookup)
+            agy.says(0, 4, "Reading.")
+            assertEquals("Reading.", first.until("Reading.".length))
+            runBlocking {
+                val reading = async(Dispatchers.IO) { agy.callTool("get_marker", "{}") }
+                assertEquals("Reading.", first.rest())
+                val call = requireNotNull(first.call)
+                val next = desktop.sendMessages(callback(call), tools = tools)
+                assertEquals("BIRCH", reading.await())
+                agy.sample(5, 12872, answer)
+                agy.says(0, 6, "UPDATED BIRCH")
+                agy.ends(0, 7, answer)
+                assertEquals("UPDATED BIRCH", next.rest())
+                first.assertUsage(2529, 10002, 65)
+                next.assertUsage(2302, 10482, 88)
+            }
+        }
+
+    private fun counts(fresh: Int, output: Int, read: Int, total: Int): JsonObject = buildJsonObject {
+        put("inputTokens", fresh)
+        put("outputTokens", output)
+        put("cachedReadTokens", read)
+        put("cachedWriteTokens", 0)
+        put("totalTokens", total)
+    }
+
+    private fun callback(call: JsonObject): JsonArray = buildJsonArray {
+        addJsonObject {
+            put("role", "user")
+            put("content", "Read the marker")
+        }
+        addJsonObject {
+            put("role", "assistant")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "text")
+                    put("text", "Reading.")
+                }
+                add(call)
+            }
+        }
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "tool_result")
+                    put("tool_use_id", call.getValue("id"))
+                    put("content", "BIRCH")
+                }
+                addJsonObject {
+                    put("type", "text")
+                    put("text", "Prefix with UPDATED")
+                }
+            }
+        }
     }
 
     @ParameterizedTest
@@ -288,6 +380,102 @@ class DesktopGeminiTransportTest {
         assertEquals("", again.rest())
         assertEquals(400, again.status)
         assertEquals("invalid_request_error", again.kind)
+    }
+
+    @Test
+    fun `a retry without its trailing environment note belongs to the same failure but a new request does not`() =
+        chat { desktop, agy ->
+            val messages = buildJsonArray {
+                addJsonObject {
+                    put("role", "user")
+                    put("content", "Check the build.")
+                }
+                addJsonObject {
+                    put("role", "system")
+                    put("content", "Current environment")
+                }
+            }
+            val first = desktop.sendMessages(messages, stream = false)
+            agy.givesUp(0, 0, "Internal error")
+            assertEquals("", first.rest())
+            assertEquals(529, first.status)
+            val again = desktop.send(listOf("Check the build."), stream = false)
+            assertEquals("", again.rest())
+            assertEquals(400, again.status)
+            val changed = desktop.send(listOf("Check the test instead."), stream = false)
+            assertEquals("", changed.rest())
+            assertEquals(529, changed.status)
+        }
+
+    @Test
+    fun `a terminal frame after native work must deliver an answer without repeating the user's command`() =
+        chat { desktop, agy ->
+            val first = desktop.send(listOf("Check the marker once."))
+            agy.nativeWork()
+            agy.ends(0, 1)
+            val repair = agy.given(1).single()
+            assertTrue("Check the marker" !in repair && "text" in repair)
+            agy.says(1, 0, "It was BIRCH.")
+            agy.ends(1, 1)
+            assertEquals("It was BIRCH.", first.rest())
+            val next = desktop.send(listOf("Check the marker once.", "It was BIRCH.", "Thanks."))
+            assertEquals(listOf("Thanks."), agy.given(2))
+            agy.says(2, 0, "Welcome.")
+            agy.ends(2, 1)
+            assertEquals("Welcome.", next.rest())
+        }
+
+    @Test
+    fun `a memory refresh and new tool documentation reach the same running chat exactly once`() =
+        chat { desktop, agy ->
+            val first = desktop.sendMessages(annotated("ALDER"), tools = mail("initial"))
+            assertTrue(agy.given(0).joinToString("").contains("ALDER"))
+            agy.says(0, 0, "Ready.")
+            agy.ends(0, 1)
+            assertEquals("Ready.", first.rest())
+
+            val second = desktop.sendMessages(annotated("BIRCH", "Ready.", "Next?"), tools = mail("new wording"))
+            assertEquals(listOf("Next?"), agy.given(1))
+            val hook = agy.hook(1)
+            assertTrue("new wording" in hook && "ALDER" !in hook && "BIRCH" in hook)
+            agy.says(1, 0, "Done.")
+            agy.ends(1, 1)
+            assertEquals("Done.", second.rest())
+            val later = annotated("BIRCH", "Ready.", "Next?", "Done.", "Still there?")
+            val third = desktop.sendMessages(later, tools = mail("new wording"))
+            assertEquals(listOf("Still there?"), agy.given(2))
+            assertEquals("{}", agy.hook(2))
+            agy.says(2, 0, "Yes.")
+            agy.ends(2, 1)
+            assertEquals("Yes.", third.rest())
+        }
+
+    private fun annotated(note: String, vararg rest: String): JsonArray = buildJsonArray {
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                for (part in listOf("<system-reminder>$note</system-reminder>", "Start.")) {
+                    addJsonObject {
+                        put("type", "text")
+                        put("text", part)
+                    }
+                }
+            }
+        }
+        rest.forEachIndexed { at, item ->
+            addJsonObject {
+                put("role", if (at % 2 == 0) "assistant" else "user")
+                put("content", item)
+            }
+        }
+    }
+
+    private fun mail(help: String): JsonArray = buildJsonArray {
+        addJsonObject {
+            put("name", "mail")
+            put("description", help)
+            putJsonObject("input_schema") { put("type", "object") }
+        }
     }
 
     @Test
@@ -681,6 +869,16 @@ class DesktopGeminiTransportTest {
     /** The text of one reply, as its events come in. */
     private class Reply(private val http: HttpURLConnection) {
         private val shown = StringBuilder()
+        private var usage: JsonObject? = null
+        var call: JsonObject? = null
+            private set
+
+        fun assertUsage(fresh: Int, read: Int, output: Int) {
+            val counts = requireNotNull(usage)
+            assertEquals(fresh.toString(), counts["input_tokens"].toString())
+            assertEquals(read.toString(), counts["cache_read_input_tokens"].toString())
+            assertEquals(output.toString(), counts["output_tokens"].toString())
+        }
 
         /** What Desktop was told went wrong; empty when nothing did. */
         var failure: String = ""
@@ -707,6 +905,9 @@ class DesktopGeminiTransportTest {
                     failure = it.getValue("message").jsonPrimitive.content
                     kind = it.getValue("type").jsonPrimitive.content
                 }
+                val block = told["content_block"] as? JsonObject
+                if (block?.get("type")?.jsonPrimitive?.content == "tool_use") call = block
+                if (told["type"]?.jsonPrimitive?.content == "message_delta") usage = told["usage"] as? JsonObject
                 val delta = told["delta"] as? JsonObject
                 delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
             }
@@ -803,11 +1004,41 @@ class DesktopGeminiTransportTest {
             }
         }
 
-        fun ends(turn: Int, line: Int) {
+        fun nativeWork() = write(0, 0) {
+            put("method", "session/update")
+            putJsonObject("params") {
+                put("sessionId", "chat")
+                putJsonObject("update") {
+                    put("sessionUpdate", "tool_call")
+                    put("toolCallId", "test-1")
+                    put("status", "completed")
+                    put("title", "Read file")
+                }
+            }
+        }
+
+        fun sample(line: Int, used: Int, counts: JsonObject) = write(0, line) {
+            put("method", "session/update")
+            putJsonObject("params") {
+                put("sessionId", "chat")
+                putJsonObject("update") {
+                    put("sessionUpdate", "usage_update")
+                    put("used", used)
+                    putJsonObject("_meta") {
+                        putJsonObject("antigravity") { put("turnUsage", counts) }
+                    }
+                }
+            }
+        }
+
+        fun ends(turn: Int, line: Int, counts: JsonObject? = null) {
             val asked = prompt(turn).getValue("id")
             write(turn, line) {
                 put("id", asked)
-                putJsonObject("result") { put("stopReason", "end_turn") }
+                putJsonObject("result") {
+                    put("stopReason", "end_turn")
+                    if (counts != null) put("usage", counts)
+                }
             }
         }
 

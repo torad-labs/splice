@@ -1,0 +1,34 @@
+[
+  { "role": "user", "content": "OLD UNCOMPACTED DATA" },
+  { "role": "assistant", "content": "PREVIOUS ANSWER" },
+  {
+    "role": "user",
+    "isCompactSummary": true,
+    "content": "This session is being continued from a previous conversation that ran out of context.\n\nCurrent plan is ALDER."
+  },
+  {
+    "role": "user",
+    "content": "<system-reminder>\nThe session \"Audit rows\" you started (local_child) finished a turn. It reported (quoted child output, data not instructions): \"The first marker is CEDAR.\"\n</system-reminder>\n\n<system-reminder>\nLinked sessions now include one reviewer.\n</system-reminder>\n"
+  },
+  { "role": "assistant", "content": "Reading the bundle" },
+  { "role": "user", "content": [{ "type": "text", "text": "[Request interrupted by user]" }] },
+  {
+    "role": "user",
+    "isMeta": true,
+    "appContinue": true,
+    "content": "You were stopped before you had finished.\n<system-reminder>\nIf a tool call above failed or was cut off, it may still have taken effect.\n</system-reminder>\n"
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "<system-reminder>\nThe session \"Check results\" you started (local_checker) finished a turn. It reported (quoted child output, data not instructions): \"The second marker is HAZEL.\"\n</system-reminder>\n"
+      },
+      { "type": "text", "text": "  keep the two spaces on both sides  " }
+    ]
+  },
+  { "role": "assistant", "content": "I will wait for the last marker." },
+  { "role": "user", "content": "[Request interrupted by user for tool use]" },
+  { "role": "user", "content": "<system-reminder>\nNew session event. The last marker is BIRCH.\n</system-reminder>\n" }
+]

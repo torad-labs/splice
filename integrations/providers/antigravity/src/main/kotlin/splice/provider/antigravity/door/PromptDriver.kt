@@ -17,6 +17,8 @@ import splice.core.util.JsonWire
 import splice.provider.antigravity.AcpDispatch
 import splice.provider.antigravity.AcpIncoming
 import splice.provider.antigravity.AgySession
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 internal data class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJournal, val throttle: DoorThrottle)
 
@@ -36,11 +38,15 @@ internal class PromptDriver(
         private set
 
     private val mailbox = prompt.mailbox
-    private var promptId = prompt.id
+    var active = prompt
+        private set
     private var continuations = 0
-    private var inputTokens = 0L
+    private val inputTokens: Long get() = active.usage.context
     private val said = StringBuilder()
     private var pendingBanner = false
+    private var internalWork = false
+    private var requestedAnswer = false
+    private var firstOutputDue = if (sink.live) TimeSource.Monotonic.markNow() + FIRST_OUTPUT_WAIT else null
 
     /** What agy has said to the person in this HTTP turn. */
     val answer: String get() = said.toString()
@@ -171,7 +177,7 @@ internal class PromptDriver(
     private suspend fun cancellationAcknowledged(): Boolean {
         for (message in agy.incoming) {
             when (val incoming = acp.classify(message)) {
-                is AcpIncoming.Answer -> if (incoming.id == promptId) {
+                is AcpIncoming.Answer -> if (incoming.id == active.id) {
                     return acp.result(incoming.message).stopReason == "cancelled"
                 }
                 is AcpIncoming.Permission -> agy.answer(incoming.id, null)
@@ -194,9 +200,16 @@ internal class PromptDriver(
             val msg = res.getOrNull()
             if (msg == null) LoopStep.AcpClosed else LoopStep.AcpMessage(msg)
         }
+        firstOutputDue?.let { due ->
+            onTimeout(-due.elapsedNow()) {
+                firstOutputDue = null
+                sink.onNotice("[Splice] Still waiting for Gemini in this chat. You can steer or stop.")
+                null
+            }
+        }
         tools.throttle.probeAfter?.let {
             onTimeout(it) {
-                tools.throttle.reportRetry(sink)
+                if (tools.throttle.reportRetry(sink)) firstOutputDue = null
                 null
             }
         }
@@ -211,10 +224,14 @@ internal class PromptDriver(
 
     /** The turn's result; null while it goes on. */
     private suspend fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
-        if (incoming.id != promptId || tools.throttle.waiting) return null
+        if (incoming.id != active.id || tools.throttle.waiting) return null
         val result = DoorPromptReply.read(incoming.message, inputTokens, OUTPUT_UNREPORTED)
         val signedOut = result is DoorAgyTurnResult.Failed && result.signedOut
-        if (!signedOut && tools.throttle.limited(incoming.message)) {
+        // MCP work and previous attempts can leave a 429 in the same log. Only a failed reply
+        // or agy's exact terminal banner can corroborate it. Never resend a successful generation.
+        val failed = result is DoorAgyTurnResult.Failed || pendingBanner
+        if (failed && !signedOut && tools.throttle.limited(incoming.message)) {
+            firstOutputDue = null
             pendingBanner = false
             // A collected reply cannot say it is waiting, so only a live one waits.
             val wait = if (sink.live) tools.throttle.pause() else null
@@ -234,6 +251,15 @@ internal class PromptDriver(
             if (goOn("Read the remaining message pages before answering.")) return null
             return DoorAgyTurnResult.Failed("Gemini did not finish reading the message")
         }
+        if (result is DoorAgyTurnResult.Completed && !result.incomplete && internalWork && said.isBlank()) {
+            // agy can send end_turn after a native tool or a thought, without sending an answer.
+            // Ask for text once, on this very session. Never issue the command again.
+            if (!requestedAnswer && goOn(ANSWER_ONLY)) {
+                requestedAnswer = true
+                return null
+            }
+            return DoorAgyTurnResult.Failed("Gemini finished internal work without returning an answer")
+        }
         return if (DoorPromptReply.isBroken(result) && goOn()) null else result
     }
 
@@ -242,8 +268,8 @@ internal class PromptDriver(
     private fun continueParts(): DoorAgyTurnResult? {
         tools.throttle.begin()
         val next = agy.prompt(tools.pages.nextPart()) ?: return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
-        promptId = next
-        if (state.publishPrompt(ActivePrompt(next, mailbox))) return null
+        active = ActivePrompt(next, mailbox)
+        if (state.publishPrompt(active)) return null
         return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
     }
 
@@ -257,8 +283,8 @@ internal class PromptDriver(
     private fun continueTurn(instruction: String): Boolean {
         tools.throttle.begin()
         val next = agy.prompt(JsonPrimitive(instruction)) ?: return false
-        promptId = next
-        return state.publishPrompt(ActivePrompt(next, mailbox))
+        active = ActivePrompt(next, mailbox)
+        return state.publishPrompt(active)
     }
 
     private suspend fun handleSideEffect(incoming: AcpIncoming) {
@@ -285,6 +311,7 @@ internal class PromptDriver(
         if (text == LIMIT_BANNER) {
             pendingBanner = true
         } else {
+            firstOutputDue = null
             said.append(text)
             sink.onText(text)
         }
@@ -293,12 +320,14 @@ internal class PromptDriver(
     private suspend fun handleSessionUpdate(update: JsonObject) {
         acp.heard(agy, update)
         when (acp.sessionUpdate(update)) {
-            "agent_thought_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let { sink.onThinking(it) }
-            "agent_message_chunk" -> acceptText(acp.contentText(update))
-            "usage_update" -> {
-                val used = acp.usageUsed(update) ?: 0L
-                if (used > 0L) inputTokens = used
+            "tool_call", "tool_call_update" -> internalWork = true
+            "agent_thought_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let {
+                firstOutputDue = null
+                internalWork = true
+                sink.onThinking(it)
             }
+            "agent_message_chunk" -> acceptText(acp.contentText(update))
+            "usage_update" -> active.usage.observe(update, acp.usageUsed(update))
         }
     }
 
@@ -318,9 +347,11 @@ internal class PromptDriver(
     }
 }
 
+// why: one status during a slow first generation, without replaying the input or setting a generation deadline.
+private val FIRST_OUTPUT_WAIT = 15.seconds
 private const val LIMIT_BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
 
-/** agy says what a prompt wrote only in the reply that ends it: until then there is no count to give. */
+/** Default when a peer supplies neither generation counts nor terminal output. */
 private const val OUTPUT_UNREPORTED = 0L
 
 // why: short coalescing window to collect parallel MCP tool calls emitted together by agy into one tool_use turn.
@@ -329,6 +360,8 @@ private const val PARALLEL_TOOL_BATCH_MS = 40L
 // why: bound generation repair separately from rate limits, which DoorThrottle bounds. agy already retries each
 // prompt internally.
 private const val MAX_CONTINUATIONS = 3
+private const val ANSWER_ONLY = "The last step ended without a visible answer. Reply in text now using only what " +
+    "you already have. Do not run tools or repeat actions. Explain any unfinished work."
 private const val GO_ON = "Continue the interrupted turn from the last completed step. Use the existing conversation " +
     "and tool results. Do not repeat completed actions."
 internal const val PROMPT_REJECTED_MSG = "agy ended before accepting prompt"

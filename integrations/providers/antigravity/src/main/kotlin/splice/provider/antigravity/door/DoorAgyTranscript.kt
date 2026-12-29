@@ -21,13 +21,22 @@ internal data class DoorAgyTranscript(
     val turnRoot: String,
     val turnContext: String?,
     val continuation: Boolean,
+    val notes: Map<Int, DoorNote> = emptyMap(),
 ) {
     // The same history feeds sizing, direct prompts, resumed turns and the long-message bridge.
     val openingPrefix: String? = listOfNotNull(systemOnlyPrefix, history)
         .takeIf { it.isNotEmpty() }?.joinToString("\n\n")
 
     /** True when the last message is all of it that a session which has [heard] this much has not seen. */
-    fun continues(heard: List<String>): Boolean = said.dropLast(1) == heard
+    fun continues(heard: List<String>, previous: Map<Int, DoorNote> = emptyMap()): Boolean =
+        said.size == heard.size + 1 && startsWith(heard, previous)
+
+    /** Only previously delivered notes on the same words may change. A new report or edited message
+     * stays distinct. Disk resume, durable receipts and the input sent to agy always use exact content. */
+    fun startsWith(prefix: List<String>, previous: Map<Int, DoorNote>): Boolean =
+        said.size >= prefix.size && prefix.indices.all { at ->
+            prefix[at] == said[at] || notes[at]?.matches(previous[at], prefix[at]) == true
+        }
 }
 
 /** Digests what was said, so that the same words give the same digest however the client wraps them: as a string or as

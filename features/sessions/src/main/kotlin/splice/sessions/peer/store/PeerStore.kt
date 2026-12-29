@@ -25,11 +25,6 @@ internal const val WEBHOOK_SECRET = "webhook.secret"
 private const val WEBHOOK_BEARER = "webhook.bearer"
 internal const val FIRST_KEY_ID = "k1"
 
-/** What must not meet a registration: it runs while no peer has the name and none can take it. */
-internal fun interface UnregisteredWork {
-    operator fun invoke()
-}
-
 /**
  * The peers a user registered, under `<settings dir>/peers/<name>/` (spec 2 and 2.1): peer.json, the one copy of each
  * peer key, the webhook secret and bearer, the map from a key's sha256 to its peer that the PEER door admits by, the
@@ -280,6 +275,11 @@ public class PeerStore(
         if (free) work()
         free
     }
+}
+
+/** What must not meet a registration: it runs while no peer has the name and none can take it. */
+internal fun interface UnregisteredWork {
+    operator fun invoke()
 }
 
 /** The files under `peers/`: each peer's folder, its peer.json, its key and its webhook files. */

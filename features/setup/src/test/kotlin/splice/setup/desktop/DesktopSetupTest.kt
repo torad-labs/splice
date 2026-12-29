@@ -29,7 +29,9 @@ import splice.desktop.setup.DesktopPolicyDefaults
 import splice.desktop.setup.DesktopPrograms
 import splice.desktop.testing.DesktopFixtures
 import splice.sessions.command.hook.StreamTerminal
+import splice.setup.DaemonUp
 import splice.setup.beside.DesktopRetire
+import splice.setup.beside.SideBySideDesktop
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -334,7 +336,7 @@ class DesktopSetupTest {
     }
 
     @Test
-    fun `splice uninstall also reverts Splice managed settings wrapper when present`() = managedHere {
+    fun `splice uninstall reverts the managed settings wrapper even when Desktop cannot be taken out`() = managedHere {
         val managedDir = tmp.resolve("managed-code")
         val managed = ManagedSettings("Linux", platformDir = managedDir, policy = PlatformPolicy("Linux"))
         val installer = ManagedSettingsInstaller(
@@ -349,11 +351,18 @@ class DesktopSetupTest {
         val launch = DesktopPrograms(tmp.resolve("state")).launch
         assertTrue(installer.install(launch) is ManagedInstallResult.Installed)
         assertTrue(Files.exists(managed.file))
+        val quiet = TerminalOutput {}
+        val _ = SideBySideDesktop(env, quiet, quiet, DaemonUp { true }).prepareProfile("http://127.0.0.1:3096/door")
+        val helper = tmp.resolve("state/desktop-credential")
+        Files.delete(helper)
+        Files.createDirectories(helper.resolve("held"))
 
         val said = mutableListOf<String>()
         DesktopRetire(env, TerminalOutput { said += it }, installer, StreamTerminal { false }).retire()
         assertFalse(Files.exists(managed.file))
         assertTrue(said.any { "removed managed settings" in it }, said.toString())
+        assertTrue(said.any { "could not take all of Claude (Splice) out" in it }, said.toString())
+        assertTrue(records.get().on, "off is recorded only once all of it is out")
     }
 
     @Test

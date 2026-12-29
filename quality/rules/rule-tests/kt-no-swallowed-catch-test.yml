@@ -7,6 +7,10 @@ valid:
   - 'fun f() { try { work() } catch (e: IOException) { HandledFailures.record("work", e); val _ = Files.deleteIfExists(tmp) } }'
   - 'fun f() { try { work() } catch (e: IOException) { e.let { log(it) } } }'
   - 'fun f() { try { work() } catch (e: IOException) { run { log(e) } } }'
+  - 'fun f(): String = try { work() } catch (e: IOException) { "failed: $e" }'
+  - 'fun f(): String = try { work() } catch (e: IOException) { "failed: ${e.message}" }'
+  - 'fun f() { try { work() } catch (e: IOException) { log("${e::class.simpleName}") } }'
+  - 'fun f() { try { work() } catch (e: IOException) { report(cause = e) } }'
 invalid:
   - 'fun f() { try { work() } catch (_: IOException) { fallback() } }'
   - 'fun f() { try { work() } catch (ignored: IOException) { fallback() } }'
@@ -32,3 +36,8 @@ invalid:
   - 'fun f() { try { work() } catch (e: IOException) { Unit.also { e } } }'
   - 'fun f() { try { work() } catch (e: IOException) { Unit.let { e } } }'
   - 'fun f() { try { work() } catch (e: IOException) { run { e } } }'
+  # a conventional name the body never reads; a member or an argument label sharing it is not a read
+  - 'fun f(): String? { try { return work() } catch (e: IOException) { return null } }'
+  - 'fun f() { try { work() } catch (e: IOException) { fallback() } }'
+  - 'fun f() { try { work() } catch (e: IOException) { report(state.e) } }'
+  - 'fun f() { try { work() } catch (e: IOException) { report(e = true) } }'

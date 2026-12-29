@@ -21,7 +21,8 @@ import splice.sessions.registry.SessionClient
 // why: a peer's text is a message, not a file; the spec caps it at 32 KiB after defusing (1.1), in UTF-8 bytes.
 public const val PEER_MAX_TEXT_BYTES: Int = 32_768
 
-// why: one frame per line, and a 32 KiB text with its envelope and JSON escaping fits well inside 64 KiB (1.3).
+// why: the longest line an inbox reads (1.3). A 32 KiB text fits with its envelope unless JSON escapes most of it: a
+// quote, a backslash or a line end is two bytes there, and another control character six.
 public const val PEER_MAX_LINE_BYTES: Int = 65_536
 
 // why: a receipt's detail is a reason, not a body; the spec bounds it at 200 characters (1.2).
@@ -110,6 +111,18 @@ public object PeerWire {
         defuse(text).toByteArray(Charsets.UTF_8).size > PEER_MAX_TEXT_BYTES ->
             "a text is at most $PEER_MAX_TEXT_BYTES bytes"
         else -> null
+    }
+
+    /** Why the message [frame] may not be sent, or null when it may: no inbox reads a line past
+     *  [PEER_MAX_LINE_BYTES]. */
+    internal fun lineRefusal(frame: String): String? {
+        val bytes = frame.trimEnd('\n').toByteArray(Charsets.UTF_8).size
+        return if (bytes <= PEER_MAX_LINE_BYTES) {
+            null
+        } else {
+            "the message is $bytes bytes once written as JSON, where a quote, a backslash or a line end takes two, " +
+                "and one message carries at most $PEER_MAX_LINE_BYTES: split the text over several messages"
+        }
     }
 
     /** The auth line that opens a connection to a socket whose key file holds [token]. */

@@ -57,9 +57,9 @@ class ServerControlRoutesTest {
             val reply = rig.get("/api/server/status")
             assertEquals(HttpStatusCode.OK, reply.status)
             val body = reply.json()
-            assertFalse(body["enabled"]?.jsonPrimitive?.boolean == true)
-            assertFalse(body["running"]?.jsonPrimitive?.boolean == true)
-            assertFalse(body["share_conflict"]?.jsonPrimitive?.boolean == true)
+            assertFalse(body.getValue("enabled").jsonPrimitive.boolean)
+            assertFalse(body.getValue("running").jsonPrimitive.boolean)
+            assertFalse(body.getValue("share_conflict").jsonPrimitive.boolean)
             assertEquals(rig.configPath.toString(), body["config_path"]?.jsonPrimitive?.content)
 
             val eligible = body["eligible_commands"]?.jsonArray.orEmpty().map { it.jsonObject }
@@ -193,6 +193,14 @@ class ServerControlRoutesTest {
     fun `keys import accepts foreign prefix with team and device, and usage supports grouping by command`(
         @TempDir tempDir: Path,
     ) = withRig(tempDir, BASE_TOML) { rig ->
+        // One person's requests under two commands, in the ledger the server opens when it starts.
+        val rows = listOf(
+            ledgerRow("claude-lab", prompt = 7, completion = 1),
+            ledgerRow("claude-team", prompt = 100, completion = 10),
+            ledgerRow("claude-team", prompt = 200, completion = 20),
+        )
+        Files.createDirectories(tempDir.resolve(SERVER_STATE))
+        Files.write(tempDir.resolve(SERVER_STATE).resolve("ledger.jsonl"), rows)
         val start = rig.post(
             "/api/server/configure",
             """{"listen":"127.0.0.1:3443","commands":["claude-team"],"start":true}""",
@@ -226,7 +234,19 @@ class ServerControlRoutesTest {
         val usage = rig.get("/api/server/usage?by=command&since=7d")
         assertEquals(HttpStatusCode.OK, usage.status)
         assertEquals("command", usage.json()["by"]?.jsonPrimitive?.content)
+        val used = usage.json().getValue("groups").jsonArray.map { it.jsonObject }.map { group ->
+            group.getValue("key").jsonPrimitive.content to
+                listOf("requests", "prompt_tokens", "completion_tokens").map { group.getValue(it).jsonPrimitive.int }
+        }
+        assertEquals(listOf("claude-lab" to listOf(1, 7, 1), "claude-team" to listOf(2, 300, 30)), used)
     }
+
+    /** One served request of ada's an hour ago, as the server writes it in its ledger. */
+    private fun ledgerRow(command: String, prompt: Int, completion: Int): String =
+        """{"at":"${Instant.now().minusSeconds(SECONDS_PER_HOUR)}","person":"ada@team.example",""" +
+            """"device":"ri_Ab12Cd",""" +
+            """"command":"$command","route":"messages","status":200,"outcome":"ok",""" +
+            """"prompt_tokens":$prompt,"completion_tokens":$completion,"duration_ms":5}"""
 
     private fun withRig(tempDir: Path, toml: String, block: suspend (Rig) -> Unit) = runBlocking {
         val configPath = tempDir.resolve("splice.toml")
@@ -240,7 +260,7 @@ class ServerControlRoutesTest {
             config = ConfigService(paths),
             auth = ControlAuth(mgmtKey = mgmt, log = {}),
         )
-        val fakeSource = FakeServerSource(tempDir.resolve("state/server"), TopologyLoader.parse(toml))
+        val fakeSource = FakeServerSource(tempDir.resolve(SERVER_STATE), TopologyLoader.parse(toml))
         server.fixture.topology = TopologyWriter(
             configPath,
             paths.configBackupsDir,
@@ -322,6 +342,10 @@ class ServerControlRoutesTest {
 }
 
 private const val SHA256_HEX_LENGTH = 64
+private const val SECONDS_PER_HOUR = 3_600L
+
+// The folder the rig's server keeps its books in, under the test's own folder.
+private const val SERVER_STATE = "state/server"
 
 private val BASE_TOML = """
 # keep this operator comment

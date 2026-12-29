@@ -4,6 +4,7 @@ package splice.sessions.note
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -28,8 +29,6 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
 
 class PeerNoteSocketTest {
     private val gary = PeerSender("/run/user/1000/cc-socks/42.sock", "gary")
@@ -52,23 +51,31 @@ class PeerNoteSocketTest {
         client = SessionClient(kind = null, version = version, peerProtocol = protocol),
     )
 
-    /** A listening socket in a 0700 directory, 0600 itself, and what it was sent once the sender closed. */
-    private data class Inbox(val dir: Path, val socket: Path, val received: CompletableFuture<String>)
+    private val listeners = mutableListOf<ServerSocketChannel>()
+
+    @AfterEach
+    fun close() = listeners.forEach { it.close() }
+
+    /** A listening socket in a 0700 directory, 0600 itself. A send has connected, written and closed by the time it
+     *  returns, so who connected and what they wrote is known at once. */
+    private class Inbox(val dir: Path, val socket: Path, private val server: ServerSocketChannel) {
+        /** What the next sender wrote. */
+        fun received(): String = checkNotNull(server.accept()) { "nobody connected" }.use {
+            Channels.newInputStream(it).readBytes().toString(Charsets.UTF_8)
+        }
+
+        /** True when nobody has connected since the last [received]. */
+        fun untouched(): Boolean = server.accept() == null
+    }
 
     private fun inbox(root: Path, dirMode: String = "rwx------", socketMode: String = "rw-------"): Inbox {
         val dir = Files.createDirectory(root.resolve("cc"), PosixFilePermissions.asFileAttribute(perms(dirMode)))
         val socket = dir.resolve("1.sock")
-        val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+        val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX).also(listeners::add)
         server.bind(UnixDomainSocketAddress.of(socket))
+        server.configureBlocking(false)
         Files.setPosixFilePermissions(socket, perms(socketMode))
-        val received = CompletableFuture<String>()
-        // A plain thread, not the common pool: the test JVM may run that pool with no workers.
-        Thread {
-            received.complete(
-                server.use { s -> s.accept().use { Channels.newInputStream(it).readBytes().toString(Charsets.UTF_8) } },
-            )
-        }.apply { isDaemon = true }.start()
-        return Inbox(dir, socket, received)
+        return Inbox(dir, socket, server)
     }
 
     private fun send(target: SessionRecord): NoteOutcome = runBlocking {
@@ -87,7 +94,7 @@ class PeerNoteSocketTest {
         for (version in audited) {
             val inbox = inbox(root.resolve(version).also { Files.createDirectory(it) })
             assertEquals(NoteOutcome.Submitted, send(record(inbox.socket, version)))
-            assertEquals(PeerNoteFrame.encode("run the gate", "id-1"), inbox.received.get(5, TimeUnit.SECONDS))
+            assertEquals(PeerNoteFrame.encode("run the gate", "id-1"), inbox.received())
         }
     }
 
@@ -100,7 +107,7 @@ class PeerNoteSocketTest {
         for ((index, version) in listOf("2.1.305", "2.2.0", "grokbot-mailbox/0.1.0").withIndex()) {
             val inbox = inbox(root.resolve("v$index").also { Files.createDirectory(it) })
             assertEquals(NoteOutcome.Submitted, send(record(inbox.socket, version)))
-            assertEquals(PeerNoteFrame.encode("run the gate", "id-1"), inbox.received.get(5, TimeUnit.SECONDS))
+            assertEquals(PeerNoteFrame.encode("run the gate", "id-1"), inbox.received())
         }
     }
 
@@ -116,7 +123,7 @@ class PeerNoteSocketTest {
             record(inbox.socket, "grokbot-mailbox/0.1.0", protocol = 2),
         )
         for (target in refused) assertEquals(HttpStatusCode.UnprocessableEntity, refusal(target).status)
-        assertFalse(inbox.received.isDone)
+        assertTrue(inbox.untouched())
     }
 
     @Test
@@ -125,7 +132,7 @@ class PeerNoteSocketTest {
         assertEquals("the socket is open to other users", refusal(record(open.socket)).reason)
         Files.setPosixFilePermissions(open.dir, perms("rwxr-xr-x"))
         assertEquals("the socket's directory is open to other users", refusal(record(open.socket)).reason)
-        assertFalse(open.received.isDone)
+        assertTrue(open.untouched())
     }
 
     @Test
@@ -141,7 +148,7 @@ class PeerNoteSocketTest {
             "the socket's directory is a symbolic link",
             refusal(record(dirLink.resolve("1.sock"))).reason,
         )
-        assertFalse(inbox.received.isDone)
+        assertTrue(inbox.untouched())
     }
 
     @Test
@@ -173,7 +180,7 @@ class PeerNoteSocketTest {
         assertEquals(
             PeerWire.encodeAuth("0123456789abcdef0123456789abcdef") +
                 PeerWire.encodeMessage("id-1", "s-1", "PONG?", gary),
-            inbox.received.get(5, TimeUnit.SECONDS),
+            inbox.received(),
         )
     }
 
@@ -185,9 +192,9 @@ class PeerNoteSocketTest {
         val socket = PeerNoteSocket(Dispatchers.IO, newId = { "id-1" })
         val big = runBlocking { socket.send(record(inbox.socket), "x".repeat(PEER_MAX_TEXT_BYTES + 1), gary) }
         assertEquals(413, assertInstanceOf(SendOutcome.Refused::class.java, big).httpStatus)
-        assertFalse(inbox.received.isDone)
+        assertTrue(inbox.untouched())
         assertEquals(SendOutcome.Submitted("id-1"), runBlocking { socket.send(record(inbox.socket), "hi", gary) })
-        assertEquals(PeerWire.encodeMessage("id-1", "s-1", "hi", gary), inbox.received.get(5, TimeUnit.SECONDS))
+        assertEquals(PeerWire.encodeMessage("id-1", "s-1", "hi", gary), inbox.received())
     }
 
     @Test
@@ -204,7 +211,7 @@ class PeerNoteSocketTest {
         assertEquals(
             PeerWire.encodeAuth("feedfacefeedfacefeedfacefeedface") +
                 PeerWire.encodeReceipt("r-1", "m-1", DeliveryStatus.DELIVERED, null, self),
-            delivered.received.get(5, TimeUnit.SECONDS),
+            delivered.received(),
         )
         val denied = inbox(root.resolve("b").also { Files.createDirectory(it) })
         keyFile(registry, 998, denied.socket, "feedfacefeedfacefeedfacefeedface")
@@ -215,7 +222,7 @@ class PeerNoteSocketTest {
         )
         assertEquals(
             PeerWire.encodeReceipt("r-1", "m-2", DeliveryStatus.DENIED, "bad peer token", deniedSelf),
-            denied.received.get(5, TimeUnit.SECONDS),
+            denied.received(),
         )
     }
 
@@ -232,7 +239,7 @@ class PeerNoteSocketTest {
         assertTrue(runBlocking { socket.receipt(address, "m-1", DeliveryStatus.DELIVERED, null, self) })
         assertEquals(
             PeerWire.encodeReceipt("r-1", "m-1", DeliveryStatus.DELIVERED, null, self),
-            delivered.received.get(5, TimeUnit.SECONDS),
+            delivered.received(),
         )
     }
 
@@ -253,6 +260,6 @@ class PeerNoteSocketTest {
         for (address in addresses) {
             assertFalse(runBlocking { socket.receipt(address, "m-1", DeliveryStatus.DELIVERED, null, self) }, address)
         }
-        assertFalse(forge.received.isDone)
+        assertTrue(forge.untouched())
     }
 }

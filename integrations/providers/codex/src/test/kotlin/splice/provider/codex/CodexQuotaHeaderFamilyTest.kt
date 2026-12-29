@@ -42,7 +42,7 @@ class CodexQuotaHeaderFamilyTest {
     }
 
     @Test
-    fun `resets_at at 1e11 and above is milliseconds`() {
+    fun `a reset reads in seconds or milliseconds, and a number that counts neither states nothing`() {
         val millis = mapOf(
             "x-codex-primary-used-percent" to "1",
             "x-codex-primary-window-minutes" to "300",
@@ -56,5 +56,19 @@ class CodexQuotaHeaderFamilyTest {
             "x-codex-primary-reset-at" to "1788010000",
         )
         assertEquals(1_788_010_000L, family.snapshot(read(seconds), clock)!!.fiveHour!!.resetsAt)
+
+        val noUsage = mapOf("x-codex-primary-used-percent" to "NaN", "x-codex-primary-window-minutes" to "300")
+        assertNull(family.snapshot(read(noUsage), clock), "NaN is not a share of a window")
+        val largest = Long.MAX_VALUE.toString()
+        for (reset in listOf("reset-at" to "NaN", "reset-at" to "Infinity", "reset-after-seconds" to largest)) {
+            val odd = mapOf(
+                "x-codex-primary-used-percent" to "7",
+                "x-codex-primary-window-minutes" to largest,
+                "x-codex-primary-${reset.first}" to reset.second,
+            )
+            val window = family.snapshot(read(odd), clock)!!.fiveHour
+            assertEquals(7.0, window?.usedPercent, "a length that cannot be counted leaves the primary window its slot")
+            assertNull(window?.resetsAt, "${reset.first}: ${reset.second}")
+        }
     }
 }

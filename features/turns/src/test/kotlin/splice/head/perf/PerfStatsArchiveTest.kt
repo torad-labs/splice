@@ -24,30 +24,37 @@ import java.nio.file.attribute.FileTime
 private const val DAY_MS = 24L * 60 * 60 * 1000
 
 class PerfStatsArchiveTest {
+    private var now = 0L
 
     private fun meta() = PerfRowMeta(model = "m", outcome = "ok", compact = false)
     private fun row(stats: PerfStats) = stats.record(meta(), TurnPerf { 0L }.snapshot())
 
-    @Test
-    fun `the sweep evicts an archived generation past the window and keeps the rest`(@TempDir tmp: Path) {
-        val file = tmp.resolve("perf.jsonl")
-        val archiveDir = tmp.resolve("archive")
-        var now = 0L
+    /** Three rows a day apart, each of the last two rotating the log. The third archives the first generation, the one
+     *  file [archiveDir] then holds. The clock stands at the third row. */
+    private fun rotatedTwice(tmp: Path, archiveDir: Path, window: HistoryWindow): PerfStats {
         val stats = PerfStats(
-            file,
+            tmp.resolve("perf.jsonl"),
             clock = { now },
             archiveDir = archiveDir,
-            kept = KeptHistory { HistoryWindow(5) },
+            kept = KeptHistory { window },
             maxBytes = 1,
         )
-
         row(stats)
         now += DAY_MS
         row(stats) // rotates, no .1 yet
         now += DAY_MS
         row(stats) // rotates, archives the first generation
         assertTrue(AsyncFileIo.drain())
-        val firstArchived = Files.list(archiveDir).use { it.toList() }.single()
+        return stats
+    }
+
+    private fun archivedIn(archiveDir: Path): List<Path> = Files.list(archiveDir).use { it.toList() }
+
+    @Test
+    fun `the sweep evicts an archived generation past the window and keeps the rest`(@TempDir tmp: Path) {
+        val archiveDir = tmp.resolve("archive")
+        val stats = rotatedTwice(tmp, archiveDir, HistoryWindow(5))
+        val firstArchived = archivedIn(archiveDir).single()
 
         // Age that archived file past the 5-day window relative to where the clock is about to go,
         // then trigger one more rotation so sweepArchive runs again and must evict it.
@@ -56,7 +63,7 @@ class PerfStatsArchiveTest {
         row(stats) // rotates, archives the second generation, and sweeps
         assertTrue(AsyncFileIo.drain())
 
-        val remaining = Files.list(archiveDir).use { it.toList() }
+        val remaining = archivedIn(archiveDir)
         assertEquals(1, remaining.size, "the stale generation was evicted; the fresh one was kept")
         assertTrue(Files.notExists(firstArchived), "the specific stale file is gone, not just outnumbered")
         assertNotEquals(firstArchived.fileName, remaining.single().fileName, "the survivor is the NEW generation")
@@ -64,25 +71,9 @@ class PerfStatsArchiveTest {
 
     @Test
     fun `a person who keeps everything keeps every archived generation`(@TempDir tmp: Path) {
-        val file = tmp.resolve("perf.jsonl")
         val archiveDir = tmp.resolve("archive")
-        var now = 0L
-        val forever = HistoryWindow(null)
-        val stats = PerfStats(
-            file,
-            clock = { now },
-            archiveDir = archiveDir,
-            kept = KeptHistory { forever },
-            maxBytes = 1,
-        )
-
-        row(stats)
-        now += DAY_MS
-        row(stats)
-        now += DAY_MS
-        row(stats) // archives the first generation
-        assertTrue(AsyncFileIo.drain())
-        val archived = Files.list(archiveDir).use { it.toList() }.single()
+        val stats = rotatedTwice(tmp, archiveDir, HistoryWindow(null))
+        val archived = archivedIn(archiveDir).single()
 
         // A year on, with the file as old as the install: a window that keeps everything has no
         // horizon to compare it against, so the sweep must leave it where it is.
@@ -92,6 +83,6 @@ class PerfStatsArchiveTest {
         assertTrue(AsyncFileIo.drain())
 
         assertTrue(Files.exists(archived), "forever deletes nothing, however old the generation is")
-        assertEquals(2, Files.list(archiveDir).use { it.toList() }.size, "and the new generation lands beside it")
+        assertEquals(2, archivedIn(archiveDir).size, "and the new generation lands beside it")
     }
 }

@@ -100,7 +100,10 @@ internal class PerfDenseCodec(private val names: PerfFieldNames, keys: List<Stri
     private val noDrops = PerfDropsHint(candidate = false, count = null)
     private val candidateDrops = PerfDropsHint(candidate = true, count = null)
 
-    public val retainedBytes: Long get() = strings.retainedBytes
+    /** The bytes of the schemas only [schemas] holds; a shared one is charged by [names]. */
+    private var ownSchemaBytes = 0L
+
+    public val retainedBytes: Long get() = strings.retainedBytes + ownSchemaBytes
 
     public fun encode(entry: PerfCachedEntry, base: PerfDenseState): ByteArray {
         scratch.clear()
@@ -283,7 +286,10 @@ internal class PerfDenseCodec(private val names: PerfFieldNames, keys: List<Stri
     private fun schemaOf(mask: Long): PerfNumericSchema {
         schemas[mask]?.let { return it }
         val schema = names.schema(kept.filterIndexed { bit, _ -> mask and (1L shl bit) != 0L })
-        if (schemas.size < SCHEMAS_KEPT) schemas[mask] = schema
+        if (schemas.size < SCHEMAS_KEPT) {
+            schemas[mask] = schema
+            if (!schema.shared) ownSchemaBytes += schema.retainedBytes
+        }
         return schema
     }
 }

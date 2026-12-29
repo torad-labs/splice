@@ -1,7 +1,8 @@
 // In-cell driver for H4a.gemini: holds a Desktop Door Gemini SSE turn across a real `splice restart`,
 // verifies an unrelated turn on the successor, releases the tail, and resumes the chat on the successor.
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { traceIn } from "./gemini-handover-trace.ts";
 import { servingDaemon } from "./recut-rehearsal.ts";
 
 interface TraceEvent {
@@ -22,12 +23,7 @@ const doorHeaders = {
   "content-type": "application/json",
 };
 
-function mark(event: string, fields: Record<string, unknown> = {}): void {
-  appendFileSync(
-    `${out}/gemini-events.jsonl`,
-    JSON.stringify({ ms: Number(process.hrtime.bigint() / 1_000_000n), event, ...fields }) + "\n",
-  );
-}
+const mark = traceIn(out);
 
 function events(): TraceEvent[] {
   const path = `${out}/gemini-events.jsonl`;
@@ -96,11 +92,17 @@ async function waitForExit(pid: number): Promise<void> {
 async function waitForGeminiModel(): Promise<void> {
   const deadline = Date.now() + 15_000;
   let last: string[] = [];
-  while (Date.now() < deadline) {
-    const roster = await fetch(`${doorBase}models`, { headers: doorHeaders, keepalive: false });
-    assert.equal(roster.status, 200, "Desktop models");
-    const body = (await roster.json()) as { data: Array<{ id: string }> };
-    last = body.data.map((m) => m.id);
+  for (let left = 15_000; left > 0; left = deadline - Date.now()) {
+    try {
+      const roster = await fetch(`${doorBase}models`, { headers: doorHeaders, keepalive: false, signal: AbortSignal.timeout(left) });
+      assert.equal(roster.status, 200, "Desktop models");
+      const body = (await roster.json()) as { data: Array<{ id: string }> };
+      last = body.data.map((m) => m.id);
+    } catch (error) {
+      // The time is up in the middle of an answer: what the log says about it is below.
+      if ((error as Error).name !== "TimeoutError") throw error;
+      break;
+    }
     if (last.includes(model)) return;
     await Bun.sleep(150);
   }

@@ -16,42 +16,16 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.accounts.pool.HeadAccountPoolSource
-import splice.accounts.pool.HeadAccountPoolView
-import splice.accounts.pool.HeadAccountView
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.model.ModelRates
-import splice.core.perf.PerfKeys
 import splice.core.util.WallClock
 import splice.usage.UsageBilling
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
-import splice.usage.UsageHeadSinks
-import splice.usage.UsageHeadStatusline
-import splice.usage.UsageHeadWarn
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.UsageView
 
 class PerfPlanSplitTest {
-    private val pool = HeadAccountPoolSource {
-        HeadAccountPoolView(
-            "plan",
-            listOf(HeadAccountView("plan", true, true, true, "pro"), HeadAccountView("key", false, false, true, null)),
-            null,
-        )
-    }
-    private val tokens = mapOf(
-        PerfKeys.IN_TOKENS to 1_000L,
-        PerfKeys.CACHED_TOKENS to 900L,
-        PerfKeys.OUT_TOKENS to 100L,
-        PerfKeys.CACHE_WRITE_TOKENS to 0L,
-    )
-
     private fun row(ts: Long, account: String, model: String) = PerfRow(
         ts = ts,
         outcome = "ok",
-        fields = tokens,
+        fields = PerfFixtures.billedTokens,
         facts = PerfTurnFacts(model = model, account = account),
         transcript = PerfTranscriptLink(sessionId = "s"),
     )
@@ -62,25 +36,7 @@ class PerfPlanSplitTest {
     fun `a plan account's priced request is a plan request with a value, and a key account's is a cost`() =
         testApplication {
             val rows = listOf(row(1_001, "plan", "m"), row(1_002, "key", "m"), row(1_003, "plan", "free"))
-            val catalog = ModelCatalog(
-                discoveryPrefix = "synthetic--",
-                models = listOf(
-                    ModelEntry("m", contextWindow = 100_000, rates = ModelRates(1.0, 0.1, 4.0)),
-                    ModelEntry("free", contextWindow = 100_000),
-                ),
-                defaultContextWindow = 100_000,
-            )
-            val head = UsageHead(
-                key = "synthetic",
-                label = "Synthetic",
-                usage = HeadUsageSource { UsageView(0, 0, null) },
-                warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-                sinks = UsageHeadSinks(
-                    perfRows = PerfRowsSource { since -> PerfRowsWindow(rows.filter { it.ts >= since }) },
-                    accountPool = pool,
-                ),
-                statusline = UsageHeadStatusline(catalog = catalog),
-            )
+            val head = PerfFixtures.syntheticHead(rows, PerfFixtures.planAndKeyPool)
             val lookup = object : UsageHeadLookup {
                 override fun byName(name: String): List<UsageHead> = listOf(head)
 

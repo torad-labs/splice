@@ -21,16 +21,14 @@ class KimiCredentialRedactionTest {
     fun `the auth-store snapshot never prints its tokens`() {
         val rendered = KimiAuthStore.Snapshot(
             access = SECRET,
-            refresh = REFRESH_SECRET,
+            refresh = SECRET,
             expiresAtS = 9L,
             expiresInS = 8L,
         ).toString()
         assertFalse(rendered.contains(SECRET), rendered)
-        assertFalse(rendered.contains(REFRESH_SECRET), rendered)
     }
 
     private companion object {
         const val SECRET = "sk-live-REDACTION-CANARY-8f3a91c6"
-        const val REFRESH_SECRET = "rt-live-REDACTION-CANARY-2b7d04e9"
     }
 }

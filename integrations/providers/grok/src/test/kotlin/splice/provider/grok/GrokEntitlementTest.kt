@@ -95,10 +95,10 @@ class GrokEntitlementTest {
         assertTrue(auth.allowRefreshAfterFailure(deadCredential = true), "no file → no veto")
         assertTrue(log.isEmpty(), "an absent file is no read failure: $log")
 
-        Files.writeString(file, """{"tokens":{"access_token":"xai-UNREADABLE-CANARY"""")
+        Files.writeString(file, """{"tokens":{"access_token":"xai-CANARY"""")
         assertTrue(auth.allowRefreshAfterFailure(deadCredential = true), "no readable snapshot → no veto")
         assertTrue(log.single().contains("auth.json unreadable while judging a dead credential"), "$log")
-        assertFalse(log.single().contains("xai-UNREADABLE-CANARY"), "the diagnostic quotes no credential: $log")
+        assertFalse(log.single().contains("xai-CANARY"), "the diagnostic quotes no credential: $log")
     }
 
     /** A null [expiresAtMs] is the drifted shape G18/SH-01 exist for: a real grok auth.json with NO top-level

@@ -370,10 +370,10 @@ const SessionMods = (() => {
       const content = result?.content || [];
       const text = command ? result?.text : content.filter(c => c.type === 'text').map(c => c.text).join('\n');
       if (!ok) {
-        say(unknown ? 'splice sent no result, so this may have run already. Run it again?' : text || (res.ok ? 'The tool returned an error.' : why(res)), true);
+        say(unknown ? 'splice sent no result, so this may already have run.' : text || (res.ok ? 'The tool returned an error.' : why(res)), true);
         if (task.stale) { body.replaceChildren(); close.focus(); return; }
         send.disabled = false;
-        if (unknown) send.textContent = 'Run again';
+        if (unknown) send.textContent = 'Try again';
         field.readOnly = false;
         close.textContent = 'Cancel';
         (input ? field : send).focus();

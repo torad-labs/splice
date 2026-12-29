@@ -283,10 +283,10 @@ test("an action whose result did not come back is not called completed", async (
     state.resultLost = true;
     await button(page, "Approve").click();
     await button(page, "Confirm Approve").click();
-    await expect(sheet(page)).toContainText("splice sent no result, so this may have run already. Run it again?");
+    await expect(sheet(page)).toContainText("splice sent no result, so this may already have run.");
     await expect(sheet(page)).not.toContainText("Completed");
     state.resultLost = false;
-    await button(page, "Run again").click();
+    await button(page, "Try again").click();
     await expect(sheet(page)).toContainText("Review r1: approved");
   } finally { await page.close(); }
 }, 30_000);

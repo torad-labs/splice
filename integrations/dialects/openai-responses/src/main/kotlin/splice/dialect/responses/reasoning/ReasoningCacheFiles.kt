@@ -96,7 +96,7 @@ internal class ReasoningCacheFiles(
             if (Files.notExists(file)) created(file)
             val line = (lines.encodeToString(StoredRound.serializer(), round) + "\n").toByteArray(Charsets.UTF_8)
             val before = known.of(key)
-            JsonlSink.appendLine(file, line, Long.MAX_VALUE, JsonlSink.NO_ARCHIVE, force)
+            JsonlSink.appendLine(file, line, Long.MAX_VALUE, JsonlSink.NO_ARCHIVE, force, JsonlWhole.WAIT_MS)
             known.grown(key, file, before, line.size)
             true
         } catch (failure: IOException) {

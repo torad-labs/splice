@@ -55,7 +55,7 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
     private fun fromEarlier(mail: PeerMail, peer: String, sender: String, record: JsonObject): Boolean {
         val id = JsonScalars.str(record, "msgId").orEmpty()
         val sentAt = JsonScalars.long(record, "at") ?: 0L
-        val oldest = mail.inbox(peer, 0L, 1, INBOX_KINDS).items.singleOrNull()
+        val oldest = mail.inbox(peer, 0L, 1, inboxKinds).items.singleOrNull()
         val rolled = (JsonScalars.long(oldest, "at") ?: 0L) > sentAt
         val receiptAt = JsonScalars.long(record["receipt"] as? JsonObject, "at")
         val acknowledgedAt = mail.acknowledged(peer).lastOrNull { it.id == id && it.writer == sender }?.at

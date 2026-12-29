@@ -17,7 +17,7 @@ private const val DEFAULT_INBOX_LIMIT = 50
 // why: spec 3.3, 200 records of at most 32 KiB text each is the most one inbox read may return.
 private const val MAX_INBOX_LIMIT = 200
 
-internal val INBOX_KINDS: Set<String> = setOf("message", "receipt", "webhook", "codex")
+internal val inboxKinds: Set<String> = setOf("message", "receipt", "webhook", "codex")
 
 /** A valid inbox query (spec 3.3). */
 private data class InboxQuery(val after: Long, val limit: Int, val kinds: Set<String>, val unreadOnly: Boolean = false)
@@ -122,9 +122,9 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
         val query = call.request.queryParameters
         val after = bounded(query["after"], 0L, 0L..Long.MAX_VALUE)
         val limit = bounded(query["limit"], DEFAULT_INBOX_LIMIT.toLong(), 1L..MAX_INBOX_LIMIT.toLong())
-        val kinds = query["kinds"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: INBOX_KINDS
+        val kinds = query["kinds"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: inboxKinds
         val unreadOnly = query["unread"] == "true" || query["unread"] == "1"
-        val known = kinds.isNotEmpty() && INBOX_KINDS.containsAll(kinds)
+        val known = kinds.isNotEmpty() && inboxKinds.containsAll(kinds)
         return if (after == null || limit == null) {
             null
         } else {

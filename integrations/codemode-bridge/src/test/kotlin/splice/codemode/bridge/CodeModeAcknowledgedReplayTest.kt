@@ -2,10 +2,11 @@ package splice.codemode.bridge
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import splice.codemode.bridge.CodeModeWireItems.callback
+import splice.codemode.bridge.CodeModeWireItems.item
 import splice.codemode.bridge.history.CodeModeClientPrefix
 import splice.codemode.bridge.history.CodeModeDeliveredEchoes
 import splice.codemode.bridge.history.CodeModeOwnership
@@ -143,11 +144,4 @@ class CodeModeAcknowledgedReplayTest {
             copy(accepted = accepted.accepting(supplied, emptyMap()))
         }
     }
-
-    private fun callback(id: String): List<JsonElement> = listOf(
-        item("""{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"}"""),
-        item("""{"type":"function_call_output","call_id":"$id","output":"result"}"""),
-    )
-
-    private fun item(text: String): JsonElement = Json.parseToJsonElement(text)
 }

@@ -8,11 +8,16 @@ package splice.codemode.bridge
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.codemode.bridge.CodeModeWireItems.body
+import splice.codemode.bridge.CodeModeWireItems.output
+import splice.codemode.bridge.CodeModeWireItems.read
+import splice.codemode.bridge.CodeModeWireItems.user
+import splice.core.turn.TurnOutcome
 import splice.upstream.RoundResult
-import splice.upstream.codemode.CodeModeStep
 
 private const val OPENING = """{"role":"developer","content":"s"}"""
 private const val SIDE_NOTE = "the coordinator sent a message while you were working"
@@ -21,33 +26,43 @@ class BranchConversationTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `two requests on one branch still take turns`() = runTest {
-        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(script(), script()))))
+        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(readSteps(), readSteps()))))
         val main = listOf(OPENING, user("start"))
         val held = Held()
+        val firstSink = RecordingSink()
         val first = async {
             manager.interceptor(turn(), outer(), disableParallel = false)
-                .intercept(body(main), RecordingSink()) { held.answer { outerOutcome() } }
+                .intercept(body(main), firstSink) { held.answer { outerOutcome() } }
         }
         held.posted.await()
         val againPosted = CompletableDeferred<Unit>()
+        val againSink = RecordingSink()
         val again = async {
             manager.interceptor(turn(), outer(), disableParallel = false)
-                .intercept(body(main), RecordingSink()) {
+                .intercept(body(main), againSink) {
                     againPosted.complete(Unit)
                     RoundResult.Outcome(outerOutcome())
                 }
         }
         testScheduler.advanceUntilIdle()
-        val ranAtOnce = againPosted.isCompleted
+        val postedAtOnce = againPosted.isCompleted
+        val endedAtOnce = again.isCompleted
         held.release()
         first.await()
-        again.await()
-        assertFalse(ranAtOnce, "the same branch's second request waited for the first to finish")
+        val answer = again.await().turn()
+        assertFalse(postedAtOnce, "the same branch's second request posted while the first was still answering")
+        assertFalse(endedAtOnce, "the same branch's second request ended while the first was still answering")
+        assertTrue(answer is TurnOutcome.Success && answer.hasToolUse, answer.toString())
+        assertEquals(
+            firstSink.tools.single().id,
+            againSink.tools.single().id,
+            "the repeated request is given the call the first one's script made",
+        )
     }
 
     @Test
     fun `each branch's script resumes on its own branch's history`() = runTest {
-        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(script(), script()))))
+        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(readSteps(), readSteps()))))
         val main = listOf(OPENING, user("start"))
         val side = main + user(SIDE_NOTE)
         val held = Held()
@@ -83,6 +98,7 @@ class BranchConversationTest : CodeModeBridgeTestSupport() {
                 sideResumed = posted
                 RoundResult.Outcome(completedOutcome())
             }
+        assertTrue("outer-main" in mainResumed, "the main branch's script resumed on its own history")
         assertFalse(SIDE_NOTE in mainResumed, "the main branch's script resumed on the side branch's history")
         assertTrue(SIDE_NOTE in sideResumed, "the side branch's script resumed on its own history")
         assertFalse("outer-main" in sideResumed, "the side branch's history holds none of the main branch's script")
@@ -93,7 +109,7 @@ class BranchConversationTest : CodeModeBridgeTestSupport() {
         val posted = CompletableDeferred<Unit>()
         private val answered = CompletableDeferred<Unit>()
 
-        suspend fun answer(outcome: () -> splice.core.turn.TurnOutcome): RoundResult {
+        suspend fun answer(outcome: () -> TurnOutcome): RoundResult {
             posted.complete(Unit)
             answered.await()
             return RoundResult.Outcome(outcome())
@@ -103,20 +119,4 @@ class BranchConversationTest : CodeModeBridgeTestSupport() {
             answered.complete(Unit)
         }
     }
-
-    private fun script() = ArrayDeque<CodeModeStep>(
-        listOf(
-            CodeModeStep.Calls(listOf(call("runtime-1", "Read"))),
-            CodeModeStep.Completed("done"),
-        ),
-    )
-
-    private fun body(items: List<String>): String = """{"input":[${items.joinToString(",")}]}"""
-
-    private fun user(text: String): String = """{"role":"user","content":"$text"}"""
-
-    private fun read(id: String): String = """{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"}"""
-
-    private fun output(id: String, text: String): String =
-        """{"type":"function_call_output","call_id":"$id","output":"$text"}"""
 }

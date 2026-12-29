@@ -1282,7 +1282,7 @@ no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/CodeModeErrorBudgetTest.kt	4
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/CodeModeRestoreBudgetTest.kt	6
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/CodeModeSaveBudgetTest.kt	17
-no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/kept/CodeModeKeptStoreTest.kt	4
+no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/kept/CodeModeKeptStoreTest.kt	3
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/stream/CodeModeFlatNameSearchTest.kt	1
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/stream/CodeModeFreeformCallbackTest.kt	1
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/stream/CodeModeFunctionOutputTest.kt	10

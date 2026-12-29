@@ -28,11 +28,7 @@ import splice.upstream.codemode.CodeModeStep
 class CodexCodeModeInstructionsTest : CodeModeBridgeTestSupport() {
     @Test
     fun `eligible turns append guidance to the original developer item without moving history`() {
-        val builder = CodexCodeModeTurnBuilder(
-            bridge(ScriptedRuntime(ArrayDeque())),
-            media(),
-            codeModeOnly = backendCodeModeOnly,
-        )
+        val builder = markedBuilder()
         listOf("Caller instructions  \n", "", "<code_mode_orchestration>caller text</code_mode_orchestration>")
             .forEach { system ->
                 val (body, original) = request(system)
@@ -58,7 +54,6 @@ class CodexCodeModeInstructionsTest : CodeModeBridgeTestSupport() {
                     augmentedTools.map { it.jsonObject.getValue("name").jsonPrimitive.content },
                 )
                 val exec = augmentedTools.first().jsonObject
-                assertEquals("exec", exec.getValue("name").jsonPrimitive.content)
                 originalTools.forEach { tool ->
                     val name = tool.jsonObject.getValue("name").jsonPrimitive.content
                     assertTrue(exec.getValue("description").jsonPrimitive.content.contains("### `$name`"), name)
@@ -74,11 +69,7 @@ class CodexCodeModeInstructionsTest : CodeModeBridgeTestSupport() {
         val (body, original) = request("Caller instructions")
         val disabled = CodexCodeModeTurnBuilder(null, media()).prepare(body, "session", original)
         assertSame(original, disabled)
-        val builder = CodexCodeModeTurnBuilder(
-            bridge(ScriptedRuntime(ArrayDeque())),
-            media(),
-            codeModeOnly = backendCodeModeOnly,
-        )
+        val builder = markedBuilder()
         // 2026-09-21: a compaction is no longer excluded — it must build the same bytes as a turn, so its prefix stays
         // cached. 2026-10-09: the preparation no longer takes the compaction flag, so a compaction cannot build
         // anything else; what stays pinned here is the bytes an eligible body builds.
@@ -103,11 +94,7 @@ class CodexCodeModeInstructionsTest : CodeModeBridgeTestSupport() {
     @Test
     fun `the backend's marks cover Sol in both families and TOML models add to them`() {
         val (body, original) = request("Caller")
-        val marked = CodexCodeModeTurnBuilder(
-            bridge(ScriptedRuntime(ArrayDeque())),
-            media(),
-            codeModeOnly = backendCodeModeOnly,
-        )
+        val marked = markedBuilder()
         listOf(
             "gpt-6-astra",
             "gpt-6-sol",
@@ -143,11 +130,7 @@ class CodexCodeModeInstructionsTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `client parallel disable selects sequential guidance not the lite backend flag`() {
-        val builder = CodexCodeModeTurnBuilder(
-            bridge(ScriptedRuntime(ArrayDeque())),
-            media(),
-            codeModeOnly = backendCodeModeOnly,
-        )
+        val builder = markedBuilder()
         val (ordinaryBody, ordinary) = request("Caller")
         assertEquals("false", ordinary.requestBody.getValue("parallel_tool_calls").jsonPrimitive.content)
         val concurrent = builder.prepare(ordinaryBody, "session", ordinary)
@@ -210,6 +193,13 @@ class CodexCodeModeInstructionsTest : CodeModeBridgeTestSupport() {
         assertEquals(1, runtime.starts)
         assertEquals(3, runtime.cell.advances)
     }
+
+    /** A builder whose code-mode models are the ones the backend marks. */
+    private fun markedBuilder() = CodexCodeModeTurnBuilder(
+        bridge(ScriptedRuntime(ArrayDeque())),
+        media(),
+        codeModeOnly = backendCodeModeOnly,
+    )
 
     private fun request(
         system: String,

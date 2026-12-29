@@ -17,6 +17,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.codemode.bridge.CodeModeWireItems.body
+import splice.codemode.bridge.CodeModeWireItems.item
+import splice.codemode.bridge.CodeModeWireItems.logical
+import splice.codemode.bridge.CodeModeWireItems.output
+import splice.codemode.bridge.CodeModeWireItems.read
+import splice.codemode.bridge.CodeModeWireItems.reasoningEnvelope
+import splice.codemode.bridge.CodeModeWireItems.user
 import splice.core.reasoning.ReasoningReplay
 import splice.core.turn.CodeModeDivergenceMarker
 import splice.core.turn.TurnOutcome
@@ -40,11 +47,13 @@ class ActiveOwnerSideRequestTest : CodeModeBridgeTestSupport() {
                     canonicalSide = posted
                     RoundResult.Outcome(completedOutcome())
                 }
-            val expected = logical(parked.baseline)
-            val actual = logical(canonicalSide)
-            val firstDifferent = expected.indices.firstOrNull { expected[it] != actual.getOrNull(it) }
-            assertEquals(3, firstDifferent, "the earlier completed rewrite leaves this prefix in place")
-            assertEquals("user", (expected[3] as JsonObject)["role"]?.jsonPrimitive?.content)
+            val parkedPost = logical(parked.baseline)
+            assertEquals(item(user("start second")), parkedPost.last())
+            assertEquals(
+                parkedPost.dropLast(1) + item(user("another branch")),
+                logical(canonicalSide),
+                "the earlier completed rewrite stays in place and the side request adds its own message",
+            )
             assertEquals(1, parked.runtime.cells[1].advances, "the side request is not a client result")
             assertTrue(logLines.none { "abandoned record" in it }, logLines.joinToString("\n"))
 
@@ -175,42 +184,30 @@ class ActiveOwnerSideRequestTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `fork with a different accepted result goes upstream and leaves the original script intact`() = runTest {
-        val runtime = twoStepRuntime()
-        val manager = bridge(runtime)
-        val initial = body(listOf(DEVELOPER, user("start")))
-        val firstSink = RecordingSink()
-        manager.interceptor(turn(), outer(), disableParallel = false)
-            .intercept(initial, firstSink) { RoundResult.Outcome(outerOutcome()) }
-        val firstId = firstSink.tools.single().id
-        val x = body(listOf(DEVELOPER, user("start"), read(firstId), output(firstId, "X")))
-        val secondSink = RecordingSink()
-        manager.interceptor(turn(firstId, "X"), disableParallel = false)
-            .intercept(x, secondSink) { error("the accepted result is local") }
+        val fork = acceptFirst()
         var upstreamSends = 0
-        val y = body(listOf(DEVELOPER, user("start"), read(firstId), output(firstId, "Y")))
-        val side = manager.interceptor(turn(firstId, "Y"), disableParallel = false)
-            .intercept(y, RecordingSink()) {
+        val side = fork.manager.interceptor(turn(fork.firstId, "Y"), disableParallel = false)
+            .intercept(fork.changed, RecordingSink()) {
                 upstreamSends++
                 RoundResult.Outcome(completedOutcome())
             }.turn()
         assertTrue(side is TurnOutcome.Success)
         assertTrue((side as TurnOutcome.Success).usage.origin.codeModeDiverged, "the upstream fallback is marked")
         assertEquals(1, upstreamSends, "the divergent fork sends its own history upstream")
-        assertEquals(2, runtime.cells.single().advances, "the fork did not advance A's cell")
-        val secondId = secondSink.tools.single().id
+        assertEquals(2, fork.runtime.cells.single().advances, "the fork did not advance A's cell")
         val originalInput = body(
             listOf(
                 DEVELOPER,
                 user("start"),
-                read(firstId),
-                output(firstId, "X"),
-                read(secondId),
-                output(secondId, "Z"),
+                read(fork.firstId),
+                output(fork.firstId, "X"),
+                read(fork.secondId),
+                output(fork.secondId, "Z"),
             ),
         )
-        manager.interceptor(turn(secondId, "Z"), disableParallel = false)
+        fork.manager.interceptor(turn(fork.secondId, "Z"), disableParallel = false)
             .intercept(originalInput, RecordingSink()) { RoundResult.Outcome(completedOutcome()) }
-        assertEquals(3, runtime.cells.single().advances, "A's ordinary chain stays live")
+        assertEquals(3, fork.runtime.cells.single().advances, "A's ordinary chain stays live")
     }
 
     @Test
@@ -260,21 +257,11 @@ class ActiveOwnerSideRequestTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `divergent upstream tear keeps its branch marker on the thrown error`() = runTest {
-        val runtime = twoStepRuntime()
-        val manager = bridge(runtime)
-        val first = RecordingSink()
-        val input = body(listOf(DEVELOPER, user("start")))
-        manager.interceptor(turn(), outer(), disableParallel = false)
-            .intercept(input, first) { RoundResult.Outcome(outerOutcome()) }
-        val firstId = first.tools.single().id
-        val accepted = body(listOf(DEVELOPER, user("start"), read(firstId), output(firstId, "X")))
-        manager.interceptor(turn(firstId, "X"), disableParallel = false)
-            .intercept(accepted, RecordingSink()) { error("accepted result must stay local") }
-        val changed = body(listOf(DEVELOPER, user("start"), read(firstId), output(firstId, "Y")))
+        val fork = acceptFirst()
         val tear = IOException("upstream closed")
         val caught = try {
-            manager.interceptor(turn(firstId, "Y"), disableParallel = false)
-                .intercept(changed, RecordingSink()) { throw tear }
+            fork.manager.interceptor(turn(fork.firstId, "Y"), disableParallel = false)
+                .intercept(fork.changed, RecordingSink()) { throw tear }
             null
         } catch (error: IOException) {
             error
@@ -287,7 +274,7 @@ class ActiveOwnerSideRequestTest : CodeModeBridgeTestSupport() {
             tear.suppressed.any { it is CodeModeDivergenceMarker },
             "connection-reset telemetry needs provenance",
         )
-        assertEquals(2, runtime.cells.single().advances, "B cannot advance A's parked worker")
+        assertEquals(2, fork.runtime.cells.single().advances, "B cannot advance A's parked worker")
     }
 
     @Test
@@ -322,6 +309,29 @@ class ActiveOwnerSideRequestTest : CodeModeBridgeTestSupport() {
             ),
         )
         return QueuedRuntime(ArrayDeque(listOf(steps)))
+    }
+
+    /** A script whose first call was answered "X", and [changed], the same history with "Y" in its place. */
+    private data class AcceptedFirst(
+        val manager: CodexCodeModeBridge,
+        val runtime: QueuedRuntime,
+        val firstId: String,
+        val secondId: String,
+        val changed: String,
+    )
+
+    private suspend fun acceptFirst(): AcceptedFirst {
+        val runtime = twoStepRuntime()
+        val manager = bridge(runtime)
+        val firstSink = RecordingSink()
+        manager.interceptor(turn(), outer(), disableParallel = false)
+            .intercept(body(listOf(DEVELOPER, user("start"))), firstSink) { RoundResult.Outcome(outerOutcome()) }
+        val firstId = firstSink.tools.single().id
+        fun answered(text: String) = body(listOf(DEVELOPER, user("start"), read(firstId), output(firstId, text)))
+        val secondSink = RecordingSink()
+        manager.interceptor(turn(firstId, "X"), disableParallel = false)
+            .intercept(answered("X"), secondSink) { error("the accepted result is local") }
+        return AcceptedFirst(manager, runtime, firstId, secondSink.tools.single().id, answered("Y"))
     }
 
     private data class Parked(
@@ -383,28 +393,6 @@ class ActiveOwnerSideRequestTest : CodeModeBridgeTestSupport() {
                 RoundResult.Outcome(completedOutcome())
             }
     }
-
-    private fun logical(body: String): List<JsonElement> {
-        val codec = CodexCodeModeHistoryCodec(Json)
-        val input = checkNotNull(codec.root(body)).second
-        return codec.conversation(codec.projection.project(input)).body.logicalItems
-    }
-
-    private fun body(items: List<String>): String = """{"input":[${items.joinToString(",")}]}"""
-    private fun user(text: String): String = """{"role":"user","content":"$text"}"""
-    private fun read(id: String): String = """{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"}"""
-    private fun output(id: String, text: String): String =
-        """{"type":"function_call_output","call_id":"$id","output":"$text"}"""
-
-    private fun reasoningEnvelope(id: String): String = checkNotNull(
-        ReasoningReplay.encodeReasoningEnvelope(
-            buildJsonObject {
-                put("type", "reasoning")
-                put("id", id)
-                put("encrypted_content", "e-$id")
-            },
-        ),
-    )
 }
 
 class NativeAncestorPlacementTest : CodeModeBridgeTestSupport() {
@@ -498,20 +486,4 @@ class NativeAncestorPlacementTest : CodeModeBridgeTestSupport() {
         items.indexOfFirst {
             (it as? JsonObject)?.get("call_id")?.jsonPrimitive?.content == "outer-1"
         }
-
-    private fun body(items: List<String>): String = """{"input":[${items.joinToString(",")}]}"""
-    private fun user(text: String): String = """{"role":"user","content":"$text"}"""
-    private fun read(id: String): String = """{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"}"""
-    private fun output(id: String, text: String): String =
-        """{"type":"function_call_output","call_id":"$id","output":"$text"}"""
-
-    private fun reasoningEnvelope(id: String): String = checkNotNull(
-        ReasoningReplay.encodeReasoningEnvelope(
-            buildJsonObject {
-                put("type", "reasoning")
-                put("id", id)
-                put("encrypted_content", "e-$id")
-            },
-        ),
-    )
 }

@@ -20,14 +20,21 @@ internal enum class SpendScope(public val wire: String) {
 }
 
 internal class ServerSpend(private val clock: Clock, private val zone: ZoneId = ZoneId.systemDefault()) : RowWatch {
-    // USD by scope, name and day or month, as `person|ada@team.example|2026-11-16` and `team|core|2026-11`.
+    // USD by scope, name and day or month, as `person|ada@team.example|2026-11-16` and `team|core|2026-11`. Only today
+    // and this month are ever asked for, so a day or a month that has passed is dropped, and a row of one is not kept.
     private val spent = ConcurrentHashMap<String, Double>()
+
+    // The day [spent] was last cleared of passed days and months for.
+    @Volatile
+    private var clearedFor: LocalDate = clock.instant().atZone(zone).toLocalDate()
 
     override fun counted(row: LedgerRow) {
         val cost = row.costUsd ?: return
         val day = Instant.parse(row.at).atZone(zone).toLocalDate()
-        add(SpendScope.PERSON, row.person, day, cost)
-        row.team?.let { add(SpendScope.TEAM, it, day, cost) }
+        val today = today()
+        val month = YearMonth.from(day)
+        if (!day.isBefore(today)) add(row, day.toString(), cost)
+        if (!month.isBefore(YearMonth.from(today))) add(row, month.toString(), cost)
     }
 
     /** What [name] has spent today, in USD. */
@@ -37,12 +44,25 @@ internal class ServerSpend(private val clock: Clock, private val zone: ZoneId = 
     fun month(scope: SpendScope, name: String): Double =
         spent[key(scope, name, YearMonth.from(today()).toString())] ?: 0.0
 
-    private fun add(scope: SpendScope, name: String, day: LocalDate, cost: Double) {
-        spent.merge(key(scope, name, day.toString()), cost, Double::plus)
-        spent.merge(key(scope, name, YearMonth.from(day).toString()), cost, Double::plus)
+    private fun add(row: LedgerRow, period: String, cost: Double) {
+        spent.merge(key(SpendScope.PERSON, row.person, period), cost, Double::plus)
+        row.team?.let { spent.merge(key(SpendScope.TEAM, it, period), cost, Double::plus) }
     }
 
-    private fun today(): LocalDate = clock.instant().atZone(zone).toLocalDate()
+    /** Today on the server's clock. The first time it is a new day, the days and months before it are dropped. */
+    private fun today(): LocalDate {
+        val today = clock.instant().atZone(zone).toLocalDate()
+        if (today != clearedFor) {
+            clearedFor = today
+            val month = YearMonth.from(today).toString()
+            spent.keys.removeIf { passed(it.substringAfterLast('|'), today.toString(), month) }
+        }
+        return today
+    }
+
+    /** Whether [period], a day or a month as a key names it, is before [today] or before this [month]. */
+    private fun passed(period: String, today: String, month: String): Boolean =
+        period < if (period.length == today.length) today else month
 
     private fun key(scope: SpendScope, name: String, period: String): String = "${scope.wire}|$name|$period"
 }

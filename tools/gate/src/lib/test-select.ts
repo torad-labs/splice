@@ -5,43 +5,12 @@
 // does a file outside the directory that the leg names as its own input and that is no .ts file: a test reads such a
 // file from the disk (the secret-scan allowlist), and no import says which test. Until Nov 21, 2026 such a change ran
 // no test at all, so a push that changed the allowlist passed here and failed its test in CI.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, normalize, relative } from "node:path";
+import { join, relative } from "node:path";
+import { importsOf, tsFiles } from "./import-graph.ts";
 import type { Leg } from "./prepush-scope.ts";
 import { isMatchAll, matchesAny } from "./scope.ts";
 
-const IMPORT = /(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g;
 const TEST_FILE = /\.test\.ts$/;
-
-/** Every .ts file under [dir] (relative to [root]), as repo-relative paths. */
-function tsFiles(root: string, dir: string): string[] {
-  const out: string[] = [];
-  const walk = (rel: string): void => {
-    for (const name of readdirSync(join(root, rel))) {
-      if (name === "node_modules" || name === "build" || name.startsWith(".")) continue;
-      const next = join(rel, name);
-      // A link whose target is gone (a run's `latest` in an ignored receipts folder) names no file to select.
-      const stat = statSync(join(root, next), { throwIfNoEntry: false });
-      if (stat === undefined) continue;
-      if (stat.isDirectory()) walk(next);
-      else if (name.endsWith(".ts")) out.push(next);
-    }
-  };
-  if (existsSync(join(root, dir))) walk(dir);
-  return out;
-}
-
-/** The repo-relative file each relative import in [file] names, whether or not it still exists: a file that imports a deleted
- *  one is what the deletion breaks. An import without an extension names a .ts file. */
-function importsOf(root: string, file: string): string[] {
-  const text = readFileSync(join(root, file), "utf8");
-  const found: string[] = [];
-  for (const match of text.matchAll(IMPORT)) {
-    const target = normalize(join(dirname(file), match[1] ?? ""));
-    found.push(target, `${target}.ts`);
-  }
-  return found;
-}
 
 /** The leg narrowed to the test files [changed] affects, or `undefined` when none is affected so the leg has nothing to run.
  *  A leg that is not a single `bun test <dir>` run is returned as it is. */

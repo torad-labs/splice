@@ -73,7 +73,10 @@ class EmptyAnswerRetryTest {
         val ended = run.finished.single() as TurnOutcome.Success
         assertEquals(empty.text, ended.text)
         assertEquals(2, run.bodies.size)
-        assertEquals(200_000L, ended.usage.absorbed.inputTokens, "both empty requests are billed")
+        val billed = ended.usage
+        assertEquals(1, billed.absorbed.rounds, "the first empty request is metered as a request of its own")
+        assertEquals(200_000L, billed.absorbed.inputTokens, "the first empty request is billed")
+        assertEquals(200_000L, billed.inputTokens, "the empty request the turn ended on is billed too")
         assertEquals(1L, perf.count(PerfKeys.EMPTY_RETRIES))
     }
 

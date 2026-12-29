@@ -36,6 +36,10 @@
 package splice.head.transport
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -140,7 +144,7 @@ private const val REANCHORS_FIELD = "\"reanchors\":"
 private const val FROM_SCRATCH_FIELD = "\"reanchors_from_scratch\":"
 
 /** The re-sends the post made itself, below the round. */
-private const val RETRIES_FIELD = "\"retries\":"
+private const val RETRIES_FIELD = "retries"
 
 /** An Anthropic-shaped upstream that can die mid-response. [acts] is consumed by request index within
  *  the scenario marker carried by that turn, the last entry repeating, so an authorized retry from an
@@ -606,7 +610,8 @@ class MidStreamTearContinuesTest {
         // V4-444: and the ROW says which kind of re-POST that was: the post's own retry, which no
         // round controller made and no re-anchor budget paid for.
         val row = perfRow(honestPort, before, received)
-        assertTrue(row.contains(RETRIES_FIELD + "1"), "the re-send is one retry of the post, got: " + row)
+        val retries = Json.parseToJsonElement(row).jsonObject[RETRIES_FIELD]?.jsonPrimitive?.int
+        assertEquals(1, retries, "the re-send is one retry of the post, got: " + row)
         assertFalse(row.contains(REANCHORS_FIELD), "no round was started for it, got: " + row)
         assertFalse(row.contains(FROM_SCRATCH_FIELD), "and none was started over, got: " + row)
     }

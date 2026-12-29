@@ -175,15 +175,19 @@ public class HelperGateway(
         val binding = current(token) ?: return true
         val worker = binding.worker ?: return true
         val now = clock()
-        val bell = binding.bell
         return when {
             worker.phase != HelperPhase.WORKING -> true
             worker.allowance(now) != null -> false
-            now >= binding.renewAt -> true
-            // Rearming races the main's finish hook. Don't replace a wake before it can forward its target.
-            bell != null && !bell.forwarded -> false
-            else -> coordinator.dispatchable(binding)?.let { it.id != bell?.id } == true
+            else -> now >= binding.renewAt || pendingWake(binding)
         }
+    }
+
+    private fun pendingWake(binding: ProjectBinding): Boolean {
+        val bell = binding.bell
+        // Rearming races the main's finish hook. Don't replace a wake before it can forward its target.
+        if (bell != null && !bell.forwarded) return false
+        val pending = coordinator.dispatchable(binding) ?: return false
+        return pending.id != bell?.id
     }
 
     private fun ring(next: ProjectBinding, before: ProjectBinding): LocalTool? {

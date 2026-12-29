@@ -19,6 +19,7 @@ import splice.upstream.ReanchorPolicy
 import splice.upstream.ReanchorRound
 import splice.upstream.RetryNotice
 import splice.upstream.ToolSearchPolicy
+import splice.upstream.transport.HeaderRedaction
 
 internal class FoldRounds(
     private val key: String,
@@ -44,7 +45,7 @@ internal class FoldRounds(
     suspend fun noteReanchor(attempt: Int, failure: TurnOutcome.Failure) {
         // A planned socket rotation is no failure the person needs to hear of (2026-11-10).
         if (PlannedClose.isRotation(failure.cause)) {
-            val why = failure.evidence.message
+            val why = HeaderRedaction.redactText(failure.evidence.message)
             log("[$key] fold socket rotation ${attempt + 1}: $why; continuing on a fresh socket\n")
             return
         }

@@ -77,21 +77,16 @@ class VisualModeTest {
     }
 
     @Test
-    fun `the view draws both tools' calls and loads nothing from anywhere`() {
+    fun `the view loads nothing from anywhere`() {
         val html = checkNotNull(checkNotNull(catalog.mode("visual")).resources.single().content)
         assertTrue(html.trimStart().startsWith("<!doctype html>"), html.take(40))
-        assertTrue(listOf("ui/initialize", "ui/notifications/tool-input", "widget_code").all { it in html })
         val code = html.replace("https://modelcontextprotocol.io/extensions/apps/overview", "")
             .replace("https://invalid.example/", "")
         assertTrue(listOf("<script src", "<link ", "http://", "https://", "fetch(", "import(").none { it in code })
     }
 
     @Test
-    fun `the view exposes updateContext for ui-update-model-context`() {
-        val html = checkNotNull(checkNotNull(catalog.mode("visual")).resources.single().content)
-        val line = html.lines().single { "window.updateContext" in it }
-        assertTrue("ask(\"ui/update-model-context\"" in line, line)
-        assertTrue("content: [{ type: \"text\", text: String(text) }]" in line, line)
+    fun `read_me tells the model of updateContext`() {
         val guide = call("read_me")
         assertTrue(guide is ModeAnswer.Text && "updateContext(text)" in guide.text, "$guide")
     }

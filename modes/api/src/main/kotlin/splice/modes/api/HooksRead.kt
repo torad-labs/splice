@@ -75,11 +75,11 @@ internal class HooksRead(private val fault: ModeFaults) {
     }
 
     private fun worker(moment: ModeHookMoment, keys: ManifestKeys, table: JsonObject): ModeHookWorker? =
-        when (val kind = keys.string("kind")) {
+        when (keys.string("kind")) {
             "http" -> httpWorker(moment, keys, table)
             "mcp" -> mcpWorker(moment, keys, table)
             null -> null
-            else -> null.also { fault.report("hooks.${moment.wire}.worker.kind is neither http nor mcp (it is $kind)") }
+            else -> null.also { fault.report("hooks.${moment.wire}.worker.kind is neither http nor mcp") }
         }
 
     private fun httpWorker(moment: ModeHookMoment, keys: ManifestKeys, table: JsonObject): ModeHookWorker? {
@@ -90,9 +90,9 @@ internal class HooksRead(private val fault: ModeFaults) {
 
     private fun mcpWorker(moment: ModeHookMoment, keys: ManifestKeys, table: JsonObject): ModeHookWorker? {
         wrongKeys(moment, table, setOf("kind", "server", "tool"))
-        val server = keys.string("server") ?: return null
-        val tool = keys.string("tool") ?: return null
-        return ModeHookWorker.Mcp(server, tool)
+        val server = keys.string("server")
+        val tool = keys.string("tool")
+        return if (server != null && tool != null) ModeHookWorker.Mcp(server, tool) else null
     }
 
     /** A worker carrying a key its kind does not take is a finding, not silently dropped. */

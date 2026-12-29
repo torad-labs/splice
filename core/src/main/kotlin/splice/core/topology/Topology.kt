@@ -29,7 +29,7 @@ import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
 import splice.core.topology.catalog.FirstModelSelection
 import splice.core.topology.catalog.PoolCatalogRows
 import splice.core.topology.catalog.ProviderCatalogWindows
-import splice.core.topology.catalog.ServedWindows
+import splice.core.topology.catalog.RuntimeListedWindow
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.topology.telemetry.TelemetryConfig
 import splice.core.topology.toml.TomlKeys
@@ -622,7 +622,7 @@ private class ProviderWindowCaps(private val provider: ProviderConfig) {
     fun headWindow(entry: ModelEntry, window: Long, discovered: List<DiscoveredModel>): Long {
         val ceiling = when {
             provider.clientPicksModels -> entry.contextWindow.takeIf { it > 0 }
-            provider.isLocal -> ServedWindows(discovered).of(entry.id)
+            provider.isLocal -> RuntimeListedWindow(discovered).of(entry.id)
             provider.models.any { it.id == entry.id } -> null
             else -> publishedWindow(entry, discovered)
         }

@@ -28,13 +28,13 @@ internal class ProviderCatalogWindows(private val provider: ProviderConfig) {
 
     private fun cappedLocal(id: String, declared: Long, discovered: List<DiscoveredModel>): Long {
         if (!provider.isLocal) return declared
-        val served = ServedWindows(discovered).of(id)
+        val served = RuntimeListedWindow(discovered).of(id)
         return if (served != null) minOf(declared, served) else declared
     }
 }
 
 /** The window a runtime lists for a model. */
-internal class ServedWindows(private val discovered: List<DiscoveredModel>) {
+internal class RuntimeListedWindow(private val discovered: List<DiscoveredModel>) {
     /** What the first of [discovered] that [id] spells, tier suffix or not, says it serves; null when it says none. */
     fun of(id: String): Long? {
         val bare = ModelTierSuffix.strip(id)

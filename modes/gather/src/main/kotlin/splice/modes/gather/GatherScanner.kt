@@ -7,6 +7,7 @@ import splice.core.util.MonoClock
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.streams.asSequence
 
 /** why: terms shorter than 3 characters (like "to" or "in") create noisy path matches across every source tree. */
 private const val MIN_TERM_LEN = 3
@@ -53,7 +54,7 @@ internal class GatherScanner(
     fun scan(root: Path, promptText: String): WorkspaceScan {
         val startedMs = MonoClock.nowMs()
         val deadlineMs = startedMs + MAX_SCAN_MS
-        val topLevel = listTopLevel(root)
+        val topLevel = listTopLevel(root, deadlineMs)
         val gitSummary = git.inspect(root)
         val manifestSummaries = manifests.manifests(root)
         val docSummaries = manifests.docs(root)
@@ -71,15 +72,15 @@ internal class GatherScanner(
         )
     }
 
-    private fun listTopLevel(root: Path): List<String> {
-        val entries = listChildren(root).mapNotNull { child -> formatTopEntry(root, child) }
+    private fun listTopLevel(root: Path, deadlineMs: Long): List<String> {
+        val entries = listChildren(root, deadlineMs).mapNotNull { child -> formatTopEntry(root, child) }
         return entries.sortedWith(compareBy<String>({ !it.endsWith("/") }, { it })).take(MAX_TOP_LEVEL_ENTRIES)
     }
 
     private fun formatTopEntry(root: Path, child: Path): String? {
         val name = child.fileName?.toString() ?: return null
         val allowed = !policy.skipDir(name) && !policy.isSensitiveName(name)
-        val real = if (allowed) policy.confinedPath(root, child) else null
+        val real = if (allowed) policy.shownPath(root, child) else null
         return when {
             real == null -> null
             Files.isDirectory(real) -> "$name/"
@@ -97,7 +98,7 @@ internal class GatherScanner(
 
     private fun walkDir(root: Path, dir: Path, depth: Int, state: WalkState) {
         if (depth >= MAX_WALK_DEPTH || state.stopped()) return
-        for (child in listChildren(dir)) {
+        for (child in listChildren(dir, state.deadlineMs)) {
             if (state.stopped()) break
             visitChild(root, child, depth, state)
         }
@@ -106,22 +107,27 @@ internal class GatherScanner(
     private fun visitChild(root: Path, child: Path, depth: Int, state: WalkState) {
         val name = child.fileName?.toString() ?: return
         if (policy.isSensitiveName(name)) return
-        val real = policy.confinedPath(root, child) ?: return
+        val real = policy.shownPath(root, child) ?: return
         if (Files.isDirectory(real)) {
             if (!policy.skipDir(name) && state.seenDirs.add(real)) {
                 walkDir(root, real, depth + 1, state)
             }
         } else if (Files.isRegularFile(real)) {
             state.visited++
-            if (!policy.isBinaryName(name)) {
+            if (listOf(name, real.fileName.toString()).none(policy::isBinaryName)) {
                 state.paths.add(root.relativize(child).toString().replace('\\', '/'))
             }
         }
     }
 
-    private fun listChildren(dir: Path): List<Path> = try {
+    /** The entries of [dir] by name, of at most as many as a whole scan visits, read no later than [deadlineMs]. */
+    private fun listChildren(dir: Path, deadlineMs: Long): List<Path> = try {
         Files.list(dir).use { stream ->
-            stream.sorted(compareBy { it.fileName?.toString().orEmpty() }).toList()
+            stream.asSequence()
+                .take(MAX_FILES_VISITED)
+                .takeWhile { MonoClock.nowMs() < deadlineMs }
+                .sortedBy { it.fileName?.toString().orEmpty() }
+                .toList()
         }
     } catch (failure: IOException) {
         HandledFailures.record("modes.gather.scanner.listChildrenIo", failure)
@@ -167,7 +173,7 @@ internal class GatherScanner(
         return score
     }
 
-    private class WalkState(private val deadlineMs: Long) {
+    private class WalkState(val deadlineMs: Long) {
         val seenDirs: MutableSet<Path> = HashSet()
         val paths: MutableList<String> = ArrayList()
         var visited: Int = 0

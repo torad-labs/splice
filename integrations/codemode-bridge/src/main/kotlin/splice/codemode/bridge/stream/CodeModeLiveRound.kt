@@ -182,8 +182,6 @@ internal class CodeModeLiveRound(
         reader?.cancel()
     }
 
-    /** A cut can be consumed by one client step only, even after the record's execution lease was removed. */
-
     /** A cancelled first client step owns its cut, unless head replacement already ended this source. */
     fun stopClientStep() {
         synchronized(lifecycle) {

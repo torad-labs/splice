@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isErrno } from "../gate/src/lib/handled-error";
+import { alive } from "../lib/testing/alive.ts";
 import { freePort } from "../lib/testing/ports.ts";
 import { startOwnedDaemon } from "./interactive-gateway";
 
@@ -28,16 +28,6 @@ Bun.serve({ hostname: "127.0.0.1", port: Number(/^port = (\d+)/m.exec(toml)[1]),
 } });
 `;
 const KEY = "synthetic-management-key";
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    if (isErrno(err, "ESRCH")) return false;
-    throw err;
-  }
-}
 
 async function rig(honest: boolean) {
   const dir = mkdtempSync(join(tmpdir(), "probe-ownership-"));

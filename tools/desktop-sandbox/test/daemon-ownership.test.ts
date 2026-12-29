@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isErrno } from "../../gate/src/lib/handled-error.ts";
+import { alive } from "../../lib/testing/alive.ts";
 import { freePort } from "../../lib/testing/ports.ts";
 import { desktopOn, startDaemon, type SandboxState } from "../lib/runtime.ts";
 
@@ -20,16 +20,6 @@ Bun.serve({ hostname: "127.0.0.1", port, fetch(req) {
   return Response.json({ ok: true, pid: 1 });
 } });
 `;
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    if (isErrno(err, "ESRCH")) return false;
-    throw err;
-  }
-}
 
 test("a stranger on the control port is refused and the daemon the sandbox spawned is stopped", async () => {
   const root = mkdtempSync(join(tmpdir(), "sandbox-ownership-"));

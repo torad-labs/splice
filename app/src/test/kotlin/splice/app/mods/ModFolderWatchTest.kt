@@ -71,6 +71,27 @@ class ModFolderWatchTest {
     }
 
     @Test
+    fun `a folder whose manifest is deleted stops serving, and serves again once it is back`() = testApplication {
+        val rig = RunnerTestRig(home)
+        application { routing { rig.mount.register(this) } }
+        val manifest = move(fixture(rig, READER), READER).resolve(".splice-mod/mod.json")
+        rig.runner.start()
+        try {
+            val surface = live(rig)
+            val kept = Files.readString(manifest)
+            Files.delete(manifest)
+            rig.eventually { true.takeIf { rig.rows(client).isEmpty() } }
+            assertWithdrawn(surface)
+
+            Files.writeString(manifest, kept)
+            Files.setPosixFilePermissions(manifest, fileMode)
+            assertEquals(JsonPrimitive(ORIGINAL), answer(live(rig, surface)))
+        } finally {
+            rig.runner.stop()
+        }
+    }
+
+    @Test
     fun `failed import and failed start preserve the working snapshot until a good edit boots`() = testApplication {
         val rig = RunnerTestRig(home)
         val source = move(fixture(rig, READER), READER)

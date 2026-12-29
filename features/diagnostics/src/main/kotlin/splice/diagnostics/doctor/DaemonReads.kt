@@ -5,6 +5,7 @@
 package splice.diagnostics.doctor
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -30,6 +31,9 @@ import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.AccountRosterProjection
 import java.nio.file.Path
 
+private const val MODELS_ROUTE = "/api/models"
+internal const val CLAUDE_ROUTE = "/api/claude"
+
 /** One read of the daemon past /health: what it answered, or why it was not asked. Each section
  *  words the misses its own way, so the cause stays a case rather than a sentence. */
 internal sealed class DaemonRead<out T> {
@@ -46,6 +50,20 @@ internal sealed class DaemonRead<out T> {
 
     /** The daemon answered, but with a body doctor cannot read: it is up, so this is not [Unreachable]. */
     data object Unreadable : DaemonRead<Nothing>()
+
+    /** Why [route] gave nothing to read; null when it answered. */
+    fun missed(route: String): String? = when (this) {
+        is Answered -> null
+        is KeyUnreadable -> "mgmt-key unreadable: $reason"
+        KeyAbsent -> "mgmt-key not minted yet"
+        Unreadable -> "$route answered with a body doctor cannot read"
+        Unreachable -> "$route unreachable"
+    }
+}
+
+/** Reads the body of a route's answer, which may be one this build cannot read. */
+private fun interface AnswerRead<T> {
+    operator fun invoke(body: String): DaemonRead<T>
 }
 
 /** Everything doctor asks the running daemon. */
@@ -64,12 +82,16 @@ internal interface DaemonReads {
 
     /** What the gateway serves: its lineup, every provider served or left out with the gateway's reason. */
     fun gateway(port: Int, env: EnvReader): GatewayRead
+
+    /** What `splice claude --json` says of each provider. */
+    fun claudeProviders(port: Int, env: EnvReader): DaemonRead<List<JsonObject>>
 }
 
 /** The CLI's reads: over loopback, with the management key this shell's state dir holds. */
 internal class LoopbackDaemon(private val pools: AccountPoolRead) : DaemonReads {
     private val traceConfig = TraceConfigProbe()
     private val lineup = LoopbackGateway()
+    private val claude = ClaudeStateRead()
 
     override fun health(port: Int): HealthProbe = DaemonProbe.healthProbe(port)
 
@@ -104,15 +126,16 @@ internal class LoopbackDaemon(private val pools: AccountPoolRead) : DaemonReads 
     override fun accountPools(port: Int, env: EnvReader): AccountPoolsRead = pools(port, env)
 
     override fun unmappedTiers(port: Int, env: EnvReader): DaemonRead<Map<String, Map<String, String>>> =
+        asked(port, env, MODELS_ROUTE, DoctorTierChecks::read)
+
+    override fun claudeProviders(port: Int, env: EnvReader): DaemonRead<List<JsonObject>> =
+        asked(port, env, CLAUDE_ROUTE, claude::providers)
+
+    private fun <T> asked(port: Int, env: EnvReader, route: String, read: AnswerRead<T>): DaemonRead<T> =
         when (val key = MgmtKeyFile().read(env)) {
-            is MgmtKeyRead.Present -> {
-                val reply = ControlPlaneClient.send("http://127.0.0.1:$port/api/models", "GET", key.key)
-                if (reply == null || reply.status !in ControlPlaneClient.OK_RANGE) {
-                    DaemonRead.Unreachable
-                } else {
-                    DaemonRead.Answered(DoctorTierChecks.parse(reply.body))
-                }
-            }
+            is MgmtKeyRead.Present -> ControlPlaneClient.send("http://127.0.0.1:$port$route", "GET", key.key)
+                ?.takeIf { it.status in ControlPlaneClient.OK_RANGE }
+                ?.let { read(it.body) } ?: DaemonRead.Unreachable
             MgmtKeyRead.Absent -> DaemonRead.KeyAbsent
             is MgmtKeyRead.Unreadable -> DaemonRead.KeyUnreadable(key.reason)
         }
@@ -157,13 +180,22 @@ internal class AnsweredDaemon(private val answers: DaemonAnswers) : DaemonReads 
     override fun gateway(port: Int, env: EnvReader): GatewayRead =
         answers.gateway?.let(GatewayLineupJson()::parse)?.let(GatewayRead::Read)
             ?: GatewayRead.Unknown("the gateway is not open yet")
+
+    override fun claudeProviders(port: Int, env: EnvReader): DaemonRead<List<JsonObject>> =
+        answers.claude?.let(ClaudeStateRead()::providers) ?: DaemonRead.Unreachable
 }
 
 /** The running model answer and its doctor checks, kept beside both daemon read implementations. */
 internal object DoctorTierChecks {
     private val json = Json
 
-    fun parse(body: String): Map<String, Map<String, String>> =
+    fun read(body: String): DaemonRead<Map<String, Map<String, String>>> =
+        Cancellables.runCatchingCancellable { DaemonRead.Answered(parse(body)) }.getOrElse { failure ->
+            HandledFailures.record("daemon_reads.parse_models", failure)
+            DaemonRead.Unreadable
+        }
+
+    private fun parse(body: String): Map<String, Map<String, String>> =
         json.parseToJsonElement(body).jsonObject.getValue("heads").jsonArray.associate { entry ->
             val head = entry.jsonObject
             checkNotNull(JsonScalars.str(head, "head")) to head.getValue("models").jsonArray.mapNotNull { value ->
@@ -175,6 +207,18 @@ internal object DoctorTierChecks {
                     slot to checkNotNull(JsonScalars.str(row, "id"))
                 }
             }.toMap()
+        }
+
+    /** That the declared tiers went unchecked, when the daemon answered with a body this build cannot read. */
+    fun unread(read: DaemonRead<*>?): List<DoctorCheck> =
+        listOfNotNull(read?.takeIf { it == DaemonRead.Unreadable }?.missed(MODELS_ROUTE)).map {
+            DoctorCheck(
+                "model-slots",
+                CheckStatus.WARN,
+                "$it, so the declared model slots went unchecked",
+                FIX_RESTART,
+                fixKind = FixKind.COMMAND,
+            )
         }
 
     fun checks(unmapped: Map<String, Map<String, String>>?, configPath: Path): List<DoctorCheck> =

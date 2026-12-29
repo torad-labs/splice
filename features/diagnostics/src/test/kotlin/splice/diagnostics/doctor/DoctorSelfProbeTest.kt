@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.auth.COMMAND_STATE_HELD
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonHealth
@@ -113,11 +114,12 @@ class DoctorSelfProbeTest {
             trace = emptyMap(), // this fixture exercises pool and health, not a booted trace
             unmappedTiers = mapOf("codex" to mapOf("opus" to "fixture/absent")),
             accounts = """{"accounts":[{"heads":["codex"],"label":"roster-login","selected":true,"available":true}]}""",
+            claude = """{"providers":[{"provider":"vault","credential":{"state":"$COMMAND_STATE_HELD"}}]}""",
         )
         val reader = env(port)
         val config = tmp.resolve("config/splice/splice.toml")
         Files.createDirectories(config.parent)
-        Files.writeString(config, "[daemon]\ncontrol_port = $port\n")
+        Files.writeString(config, COMMAND_PROVIDER)
         val run = DoctorTestPorts.doctor().collect(reader, answers = answers)
         val sections = run.sections.toMap()
         assertEquals(
@@ -134,6 +136,8 @@ class DoctorSelfProbeTest {
         val missing = sections.getValue("configuration").single { it.name == "model-slot:codex:opus" }
         assertEquals(CheckStatus.WARN, missing.status)
         assertTrue(missing.detail.contains("fixture/absent"), missing.detail)
+        val vault = sections.getValue("accounts").first { it.name == "provider:vault" }
+        assertEquals(DoctorCheck("provider:vault", CheckStatus.OK, "vault: signed in"), vault)
         assertEquals(emptyList<String>(), asked, "the daemon asked itself over its own port")
     }
 

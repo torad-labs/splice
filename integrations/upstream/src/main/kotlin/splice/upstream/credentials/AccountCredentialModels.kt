@@ -209,24 +209,21 @@ internal data class State(
         )
     }
 
+    /** This state with [saved], a hold another route kept for this login, merged in where it still stands on this
+     *  credential, by the rule a restart uses ([Hold.standsOn]). An identity unknown on either side contradicts
+     *  nothing here, since both routes name the same live login. */
     fun adopted(saved: SavedLoginHold, source: CredentialEvidence, at: Long): State {
         val active = saved.untilEpochMillis > at || saved.block != null
         if (!credentialPresent || !active) return this
-        val currentAccount = source.account()
-        if (!matchesAdopted(saved, currentAccount)) return this
-        val merged = mergeHold(saved, currentAccount)
+        val sameFile = saved.identity == null || identity == null || saved.identity == identity
+        if (!Hold(saved.untilEpochMillis, saved.block, saved.account).standsOn(source, sameFile)) return this
+        val merged = mergeHold(saved, source.account())
         val failures = maxOf(failureCount, saved.failureCount)
         return if (hold == merged && failureCount == failures) {
             this
         } else {
             copy(failureCount = failures, hold = merged, probeToken = null, generation = generation + 1L)
         }
-    }
-
-    private fun matchesAdopted(saved: SavedLoginHold, currentAccount: String?): Boolean {
-        val accountOk = saved.account?.let { currentAccount == null || it == currentAccount } != false
-        val identityOk = saved.identity?.let { identity == null || it == identity } != false
-        return if (saved.block != null) accountOk && identityOk else identityOk
     }
 
     private fun mergeHold(saved: SavedLoginHold, currentAccount: String?): Hold = Hold(
@@ -248,7 +245,7 @@ internal data class Hold(val untilEpochMillis: Long, val block: AccountBlock? = 
     fun isLegacyBlock(saved: SavedLoginHold): Boolean =
         block != null && listOf(account, saved.identity).all { it == null }
 
-    /** Whether this restored hold still applies on [source]: account-matched for a block, or same file when the
+    /** Whether this kept hold still applies on [source]: account-matched for a block, or same file when the
      *  account is not contradicted by another proved account. */
     fun standsOn(source: CredentialEvidence, sameFile: Boolean): Boolean = when {
         block == null -> sameFile

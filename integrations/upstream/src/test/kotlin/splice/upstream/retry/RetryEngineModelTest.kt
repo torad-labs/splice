@@ -574,8 +574,31 @@ class RetryEngineModelTest {
             }
         }
         (runs + long).forEach { run ->
-            assertTrue(run.last().sends <= MAX_ATTEMPTS_OUTSIDE_HOLDS, "${run.last().sends} sends: $run")
+            val last = run.last()
+            assertTrue(last.sends <= MAX_ATTEMPTS_OUTSIDE_HOLDS, "${last.sends} sends: $run")
+            // A run stops where the engine leaves the model, so a send too many shows here and not in the count.
+            assertEquals(last.expected, last.step, "after ${last.sends} sends: $run")
         }
+
+        // Three budgets spent whole are 23 more sends, and the overload after them has every one of its waits left.
+        val before = Position(Moment.BEFORE_COMMIT, streamBegan = false)
+        val facts = TurnFacts(
+            pooled = false,
+            freeLogin = false,
+            warmWaitLeftMs = 0L,
+            continuesReasoning = false,
+            canContinue = false,
+            deadlines = TurnFacts.Deadlines(Long.MAX_VALUE),
+            earliestLift = null,
+        )
+        val overloaded = FailureCause.Provider.Overloaded(Lift.Unstated, loading = false)
+        val causes = List(MAX_SOCKET_ROTATIONS) { FailureCause.Path.Torn(Tear.ROTATED, toolOpen = false) } +
+            List(UNREACHABLE_WAITS) { FailureCause.Path.Unreachable(Unreach.entries.first(), local = false) } +
+            List(SERVER_RESENDS) { FailureCause.Provider.ServerError(ServerFault.entries.first()) } +
+            List(2) { overloaded }
+        val capped = run(causes.map { Met(it, before, facts) }, Random(0)).last()
+        assertEquals(24, capped.sends, "the budgets reach the cap: $capped")
+        assertEquals(RetryStep.End(overloaded), capped.step, "the cap ends a turn whose failure has waits left")
     }
 
     /** Nov 8: a 6.3-hour answer met the Responses websocket's 60-minute close six times, each spent as a failure, and

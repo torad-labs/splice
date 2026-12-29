@@ -152,7 +152,11 @@ function drainEvents(fds: number[], out: KeyEvent[]): void {
   }
 }
 
-function replayEvents(uinputFd: number, events: KeyEvent[]): void {
+/**
+ * Types the keys back in order, and says whether every one went in. It stops at the first that didn't: what follows a
+ * lost Shift or Ctrl would mean something else, and the kernel lets go of what is down once the device is gone.
+ */
+function replayEvents(uinputFd: number, events: KeyEvent[]): boolean {
   const tx = new Uint8Array(1024);
   const txPtr = ptr(tx);
   const view = new DataView(tx.buffer);
@@ -161,8 +165,9 @@ function replayEvents(uinputFd: number, events: KeyEvent[]): void {
     view.setUint16(16, ev.type, true);
     view.setUint16(18, ev.code, true);
     view.setInt32(20, ev.value, true);
-    libc.symbols.write(uinputFd, txPtr, BigInt(INPUT_EVENT_SIZE));
+    if (Number(libc.symbols.write(uinputFd, txPtr, BigInt(INPUT_EVENT_SIZE))) !== INPUT_EVENT_SIZE) return false;
   }
+  return true;
 }
 
 async function modeCheck(): Promise<number> {
@@ -207,16 +212,18 @@ async function modeHold(): Promise<number> {
     grabbed.length = 0;
   };
 
-  const cleanup = (replay: boolean, destroyNow = true) => {
-    if (cleaned) return;
+  /** Whether every key that was to be typed back was. */
+  const cleanup = (replay: boolean, destroyNow = true): boolean => {
+    if (cleaned) return true;
     cleaned = true;
+    let complete = true;
     if (replay) {
       drainEvents(grabbed, queue);
-      replayEvents(uinputFd, queue);
+      complete = replayEvents(uinputFd, queue);
       queue.length = 0;
       // Catch any events that arrived during replay and send them right behind in exact order.
       drainEvents(grabbed, queue);
-      replayEvents(uinputFd, queue);
+      complete = complete && replayEvents(uinputFd, queue);
       queue.length = 0;
     }
     ungrabAll();
@@ -225,6 +232,7 @@ async function modeHold(): Promise<number> {
       libc.symbols.ioctl(uinputFd, BigInt(UI_DEV_DESTROY), 0n);
       libc.symbols.close(uinputFd);
     }
+    return complete;
   };
 
   process.on("SIGTERM", () => { cleanup(false); process.exit(0); });
@@ -279,7 +287,7 @@ async function modeHold(): Promise<number> {
   }
   console.log("grabbed");
 
-  // Poll grabbed keyboards and stdin (fd 0) until "release", EOF, or hard 2s limit.
+  // Poll grabbed keyboards and stdin (fd 0) until a "release" line, EOF, or hard 2s limit.
   // Before the hard limit, emit "expiring" so the caller can return focus to the user's window and send "release".
   // Never replay buffered keys without an explicit "release" (which confirms focus is back off Claude).
   const pollCount = grabbed.length + 1;
@@ -325,7 +333,7 @@ async function modeHold(): Promise<number> {
         const n = Number(libc.symbols.read(0, stdinPtr, BigInt(stdinBuf.byteLength)));
         if (n <= 0) break;
         stdinText += Buffer.from(stdinBuf.subarray(0, n)).toString("utf8");
-        if (stdinText.includes("release")) {
+        if (stdinText.split("\n").slice(0, -1).includes("release")) {
           releaseRequested = true;
           break;
         }
@@ -333,8 +341,8 @@ async function modeHold(): Promise<number> {
     }
   }
 
-  cleanup(releaseRequested, false);
-  console.log(timedOut ? "timeout" : "released");
+  const complete = cleanup(releaseRequested, false);
+  console.log(timedOut ? "timeout" : complete ? "released" : "incomplete");
   // Let libinput / readers consume the replayed events before destroying the virtual keyboard.
   if (releaseRequested) await Bun.sleep(60);
   libc.symbols.ioctl(uinputFd, BigInt(UI_DEV_DESTROY), 0n);

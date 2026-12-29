@@ -27,6 +27,7 @@ internal class NativeGrpcWaits(
 ) {
     private val active = ConcurrentHashMap<Long, NativeGrpcWaitRun>()
     private val slots = NativeGrpcWaitSlots()
+    private val answers = NativeGrpcCellAnswers(sink)
     private val interrupts = NativeGrpcWaitInterrupts(channel, scope, sink, active)
 
     fun start(operation: Long, session: NativeGrpcSession, input: JsonObject, owner: NativeOperation?) {
@@ -137,22 +138,10 @@ internal class NativeGrpcWaits(
     }
 
     private suspend fun outcome(run: NativeGrpcWaitRun, response: NativeGrpcReply) {
-        val value = NativeGrpcResponses.wait(response)
-        val live = NativeGrpcFields.optional(response.message, "live_cell")
-        val outcome = live ?: NativeGrpcFields.message(response.message, "missing_cell")
-        val cell = NativeGrpcFields.identifier(outcome, WAIT_CELL_ID_FIELD)
-        val expected = NativeGrpcFields.text(run.request, WAIT_CELL_ID_FIELD)
-        if (cell != expected) {
-            throw NativeGrpcProtocolException(
-                "gRPC code-mode host returned cell $cell instead of $expected",
-                invalidatesSession = true,
-            )
-        }
-        if (NativeGrpcFields.optional(outcome, "yielded") == null) {
-            sink.settle(run.session, cell, NativeGrpcFields.optional(outcome, "terminated") != null)
-        }
-        run.span?.outcome(NativeGrpcResponses.performanceOutcome(outcome))
-        completed(run, NativeGrpcFrames.response(run.operation, value))
+        val cell = NativeGrpcFields.text(run.request, WAIT_CELL_ID_FIELD)
+        val answer = answers.settled(run.session, cell, response)
+        run.span?.outcome(NativeGrpcResponses.performanceOutcome(answer.outcome))
+        completed(run, NativeGrpcFrames.response(run.operation, answer.value))
     }
 
     private fun completed(run: NativeGrpcWaitRun, frame: JsonObject) {

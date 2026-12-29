@@ -65,7 +65,8 @@ public object ProviderWordsFilter {
         Regex("""(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"""),
         Regex("""[A-Za-z0-9_-]*\*{4,}[A-Za-z0-9_-]*"""),
         Regex("""[A-Za-z0-9_-]*[A-Za-z0-9]{24,}[A-Za-z0-9_-]*"""),
-        Regex("""\b[A-Za-z_]\w*(?:\.\w+){2,}\b|\b[A-Za-z_]\w*(?:\.\w+)*\.\d+(?:\.\w+)*\b"""),
+        // A dotted field path. A URL's host is dotted too, and `error_messages = "whole"` keeps a URL.
+        Regex("""(?<!://\S{0,300})(?:\b[A-Za-z_]\w*(?:\.\w+){2,}\b|\b[A-Za-z_]\w*(?:\.\w+)*\.\d+(?:\.\w+)*\b)"""),
     )
 
     /** What is left of a dump after the drops: braces, brackets, assignments, markup. */

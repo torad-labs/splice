@@ -14,7 +14,6 @@ counts-calls	features/usage/src/test/kotlin/splice/usage/sources/PerfTurnsProjec
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModeJournalRecoveryTest.kt	2
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodexCodeModeBridgeTest.kt	3
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodexCodeModeHistoryTest.kt	1
-counts-calls	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesCustomCallTest.kt	1
 counts-calls	integrations/providers/codex/src/test/kotlin/splice/provider/codex/auth/CodexAuthTest.kt	4
 counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokAuthProviderTest.kt	1
 counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokAuthRefreshRecoveryTest.kt	1
@@ -1425,7 +1424,6 @@ no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialec
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/LoopGuardTest.kt	12
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesAliasedToolStreamTest.kt	1
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesCallerCallsTest.kt	5
-no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesCustomCallTest.kt	8
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesFoldTest.kt	3
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesHeldReasoningTest.kt	4
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesHeldSummaryTest.kt	9

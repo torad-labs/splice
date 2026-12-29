@@ -2,10 +2,6 @@
 # class's behaviour nor an injectable collaborator, they are statics with a nicer name, and they
 # encourage the god class that owns them to keep growing.
 #
-# WHY THIS IS A GATE RULE AND NOT ONLY A WRITE-TIME HOOK — see kt-no-top-level-functions.yml. Same
-# outage, same month: hook disabled in 7589e19, second path wired to an unrouted directory, gate
-# green throughout while 58 companions accumulated.
-#
 # COMPLIANT FORMS, and note that "move it to the top level" is NOT one of them for behaviour, which
 # would only trade this violation for a kt-no-top-level-functions violation:
 #   - constants  -> a top-level `private const val` / `internal const val` in the same file

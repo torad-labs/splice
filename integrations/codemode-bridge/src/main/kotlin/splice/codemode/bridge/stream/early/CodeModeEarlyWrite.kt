@@ -33,9 +33,10 @@ internal class CodeModeEarlyWrite {
 
     private fun seek(chunk: String): List<Event> {
         opening.append(chunk)
-        val matcher = OPENING.matcher(opening)
+        // The bound holds however the script was cut into deltas; what follows the opening streams whatever its size.
+        val matcher = OPENING.matcher(opening).region(0, minOf(opening.length, MAX_OPENING))
         if (!matcher.lookingAt()) {
-            if (!matcher.hitEnd() || opening.length > MAX_OPENING) give()
+            if (!matcher.hitEnd() || opening.length >= MAX_OPENING) give()
             return emptyList()
         }
         val path = whole(matcher.group(1)) ?: return give()
@@ -78,5 +79,5 @@ private val OPENING: Pattern = Pattern.compile(
         "\\s*,\\s*(?:content|\"content\"|'content')\\s*:\\s*([`\"'])",
 )
 
-/** Past this many characters without the content's opening, the script is not one this reader streams. */
+/** A script whose first this many characters do not hold the content's opening quote is not one this reader streams. */
 private const val MAX_OPENING = 4096

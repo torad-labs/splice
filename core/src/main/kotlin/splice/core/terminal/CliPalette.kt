@@ -68,11 +68,7 @@ private const val TERM_256 = "256color"
 public class CliPalette(public val depth: ColorDepth) {
 
     /** splice's own voice, and any command the operator should type. */
-    public val signal: String = when (depth) {
-        ColorDepth.EXTENDED -> SIGNAL_X
-        ColorDepth.BASIC -> SIGNAL_BASIC
-        ColorDepth.NONE -> ""
-    }
+    public val signal: String = pick(SIGNAL_BASIC, SIGNAL_X)
 
     /** Carrying traffic. */
     public val live: String = pick(GREEN, LIVE_X)

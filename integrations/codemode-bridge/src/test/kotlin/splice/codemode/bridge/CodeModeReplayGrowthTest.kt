@@ -16,6 +16,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import splice.codemode.bridge.CodeModeRecordFixtures.reasoning
+import splice.codemode.bridge.CodeModeWireItems.callback
 import splice.codemode.bridge.history.CodeModeOwnership
 import splice.codemode.bridge.history.CodexCodeModeHistory
 import splice.codemode.bridge.state.CodeModeExtraContent
@@ -26,7 +28,6 @@ import splice.dialect.responses.request.ResponsesAssistantText
 import splice.dialect.responses.request.ResponsesCodeModeProjection
 import splice.dialect.responses.request.ResponsesCodeModeReplay
 import splice.dialect.responses.request.ResponsesContextMessage
-import splice.upstream.codemode.CodeModeResult
 
 private const val SCRIPTS = 6
 
@@ -160,50 +161,12 @@ internal class CodeModeReplayGrowthTest : CodeModeBridgeTestSupport() {
         completed: List<CodeModeRecord>,
     ): CodeModeRecord {
         val boundary = checkNotNull(CodeModeAnchorCapture.inputBoundary(body(baseline), completed, codec))
-        return CodeModeRecordState(
-            id = id,
-            key = "key",
-            phase = CodeModePhase.COMPLETED,
-            origin = CodeModeOrigin(
-                outer = outer(id).raw,
-                outerCallId = id,
-                source = "source",
-                baseline = CodeModeBaseline(
-                    inputCount = boundary.fullCount,
-                    inputDigest = "",
-                    logicalCount = boundary.logicalCount,
-                    logicalDigest = "",
-                    metadataVersion = CODE_MODE_METADATA_VERSION,
-                ),
-            ),
-            progress = CodeModeProgress(output = "done", updatedAt = 1_000, lastDigest = "request"),
-            carry = CodeModeNativeContinuity(
-                segments = boundary.nativeSegments,
-                continuity = emptyList(),
-                replay = listOf(CodeModeNativeSegment(0, listOf(reasoning("rs-$id")))),
-            ),
-        ).live().also { record ->
-            record.update { copy(replayAnchors = boundary.replayAnchors) }
-            record.update {
-                copy(accepted = accepted.accepting(mapOf(callback to CodeModeResult(callback, "result")), emptyMap()))
-            }
-            record.update {
-                val nextIssued = CodeModeIssuedStep(
-                    "request",
-                    listOf(CodeModePending("runtime", callback, "Read", JsonObject(emptyMap()), true)),
-                )
-                copy(issued = issued + nextIssued)
-            }
-        }
+        return CodeModeRecordFixtures.completed(
+            outer(id),
+            boundary,
+            replay = listOf(CodeModeNativeSegment(0, listOf(reasoning("rs-$id")))),
+        ).also { CodeModeRecordFixtures.answer(it, callback) }
     }
-
-    private fun callback(id: String): List<JsonElement> = listOf(
-        element("""{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"}"""),
-        element("""{"type":"function_call_output","call_id":"$id","output":"result"}"""),
-    )
-
-    private fun reasoning(id: String) =
-        element("""{"type":"reasoning","id":"$id","summary":[],"encrypted_content":"e"}""")
 
     private fun rewrite(input: List<JsonElement>, records: List<CodeModeRecord>): String {
         val result = CodexCodeModeHistory(Json).canonicalize(body(input), records)

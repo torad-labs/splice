@@ -3,8 +3,6 @@
 // highest-value producers used their own brackets — `[auth-probe:key]`, `[codex-auth]`,
 // `[daemon] head 'key' ...` — so auth, refresh and boot diagnostics never reached the head's
 // tail. Head-scoped sinks wrap here; the kt-head-log-prefix wall bans the legacy shapes.
-// Named object since the 2026-08-16 style migration (HD-M8): the wrapper takes a sink and returns
-// a sink, so there is no receiver type it could become a member of.
 package splice.core.util
 
 public object HeadScopedLogs {

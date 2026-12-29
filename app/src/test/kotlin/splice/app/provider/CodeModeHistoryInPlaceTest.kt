@@ -373,7 +373,9 @@ private class InPlaceSession(
         changed: Map<GptScript, String> = emptyMap(),
         dropped: List<GptScript> = emptyList(),
     ) {
-        val problems = ledger.reads().drop(from).flatMap { read ->
+        val reads = ledger.reads().drop(from)
+        assertTrue(reads.isNotEmpty()) { "$context: nothing went out to check\n${summary()}" }
+        val problems = reads.flatMap { read ->
             (problems(read.input, kept, changed) + dropped.flatMap { it.gone(read.input) })
                 .map { "request ${read.at} (${read.transport}): $it" }
         }
@@ -463,9 +465,13 @@ private class GeneratedHistory(private val session: InPlaceSession, private val 
             return null
         }
         val before = session.requests()
-        val done = step(interrupt && cut != InPlaceCut.COMPACTION)
+        val cuts = interrupt && cut != InPlaceCut.COMPACTION
+        val done = step(cuts)
         inspect(before)
-        if (done == null) story += "round $at ended the conversation"
+        if (done == null) {
+            story += "round $at ended the conversation"
+            if (!cuts) problems += "round $at was not interrupted and got no answer to go on with"
+        }
         return done
     }
 

@@ -57,8 +57,7 @@ internal class McpCompactProjector {
             trimmedList += trimTool(obj)
         }
         val trimmed = JsonArray(trimmedList)
-        val serializedBytes = json.encodeToString(JsonArray.serializer(), trimmed).toByteArray(Charsets.UTF_8).size
-        return if (trimmedList.size <= COMPACT_MAX_EAGER_TOOLS && serializedBytes <= COMPACT_MAX_EAGER_BYTES) {
+        return if (trimmed.size <= COMPACT_MAX_EAGER_TOOLS && serializedBytes(trimmed) <= COMPACT_MAX_EAGER_BYTES) {
             ProjectedTools(folded = false, tools = trimmed, catalog = catalog)
         } else {
             val foldedTools = JsonArray(
@@ -71,11 +70,15 @@ internal class McpCompactProjector {
         }
     }
 
+    private fun serializedBytes(tools: JsonArray): Int =
+        json.encodeToString(JsonArray.serializer(), tools).toByteArray(Charsets.UTF_8).size
+
+    /** The call [params] wrap, or null when they name no tool or give it arguments that are no object. */
     internal fun unwrapCallTool(params: JsonObject): UnwrappedToolCall? {
         val args = params["arguments"] as? JsonObject ?: return null
         val toolName = JsonScalars.str(args, "tool")?.takeIf(String::isNotBlank) ?: return null
-        val innerArgs = args["arguments"] as? JsonObject ?: JsonObject(emptyMap())
-        return UnwrappedToolCall(toolName, innerArgs)
+        val innerArgs = args["arguments"] ?: JsonObject(emptyMap())
+        return if (innerArgs is JsonObject) UnwrappedToolCall(toolName, innerArgs) else null
     }
 
     internal fun describeToolResult(
@@ -87,9 +90,7 @@ internal class McpCompactProjector {
         return if (spec != null) {
             textResult(json.encodeToString(JsonObject.serializer(), spec), isError = false)
         } else {
-            val available = catalogSummary(catalog.keys.toList())
-            val requested = toolName.orEmpty()
-            textResult("Unknown tool '$requested' on $serverName. Available tools: $available", isError = true)
+            unknownToolResult(serverName, toolName, catalog)
         }
     }
 

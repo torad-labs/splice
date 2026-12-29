@@ -15,7 +15,9 @@ internal class ClientCopies {
     /** The kept call of each of [messages] that is a copy of one, by its place among them. */
     fun of(messages: List<JsonObject>, kept: Map<String, KeptCall>): Map<Int, KeptCall> {
         val copies = messages.indices.filter { wire.role(messages[it]) == wire.assistant }
-        val same = copies.mapNotNull { at -> kept[marks.key(wire.content(messages[at]))]?.let { at to it } }.toMap()
+        // Two messages of one content cannot both be the answer the call was made in, and nothing says which one is.
+        val same = copies.groupBy { kept[marks.key(wire.content(messages[it]))] }
+            .mapNotNull { (call, at) -> call?.let { at.singleOrNull()?.to(it) } }.toMap()
         val found = same.values.mapTo(mutableSetOf()) { it.key }
         val left = kept.values.filterNot { it.key in found }.groupBy { gist(shown(it)) }
         val changed = copies.filterNot(same::containsKey).groupBy { copied(wire.content(messages[it])) }

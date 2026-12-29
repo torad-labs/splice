@@ -1,24 +1,17 @@
-// NEW: Oct 10, 2026 — every knob's LIVENESS is documented where the operator reads it, and the
-// marker is derived from the flag rather than remembered.
+// Every knob's LIVENESS is documented where the operator reads it, and the marker is derived from the
+// flag rather than remembered.
 //
 // WHY THIS EXISTS. `Knob.restartRequired` decides what /api/config answers for a knob: a knob
 // without the flag is reported `live`, which tells an operator that a PATCH reaches the running
 // daemon. The example config they are told to copy says the same thing in prose, with a `HOT`
-// marker on the knob's line. Nothing paired the two, and on Oct 10 the count was taken: twenty-one
-// knobs were live and six carried a marker. maxInflight, the oldest live knob in the tree and the
-// one the config route's own test uses as its example, was unmarked. Two knobs made live earlier the
-// same day were unmarked by the session that made them live — me.
+// marker on the knob's line. This law pairs the two. It takes its denominator and the flag from
+// [KnobKeysDocumented.parseKnobs], the knob-keys law's own parser, so the two cannot disagree.
 //
-// So the marker was a habit, and a habit is not a disposition. This is the liveness twin of the
-// knob-keys law (V4-87), whose parser, guards and red-proof idiom it reuses deliberately: it calls
-// [KnobKeysDocumented.parseKnobs] for the denominator rather than running a second parse that could
-// drift from it, which is also where the flag is read from.
-//
-// THE RULE, both directions. A knob WITHOUT restartRequired must carry `HOT` on at least one line
-// that documents it. A knob WITH the flag must carry it on NONE. At least one, not every, because a
-// knob may be documented more than once — maxInflight appears in an account example and again under
-// a head — and a per-head override lives in splice.toml, which is parsed once at start and never
-// re-read, so `HOT` on that line would be the opposite of true.
+// THE RULE, both directions. A knob WITHOUT restartRequired must carry `HOT`, as a word of the line's
+// trailing comment, on at least one line that documents it. A knob WITH the flag must carry it on NONE.
+// At least one, not every, because a knob may be documented more than once — maxInflight appears in an
+// account example and again under a head — and a per-head override lives in splice.toml, which is parsed
+// once at start and never re-read, so `HOT` on that line would be the opposite of true.
 //
 // NOT CAUGHT: whether the marker's own explanation is accurate (prose is not machine-checkable),
 // whether the knob is live in FACT rather than by its flag (that is Knob.kt's honesty note, counted
@@ -34,21 +27,25 @@ import java.io.File
 internal object KnobLivenessDocumented {
     const val MARKER = "HOT"
 
-    private fun snake(key: String): String = KnobKeysDocumented.snake(key)
+    private val MARKED = Regex("(?<![\\w-])$MARKER(?![\\w-])")
+    private val QUOTED = Regex("\"[^\"]*\"")
 
-    /** Every line of [text] that documents [key] in either operator spelling, live or commented. */
-    private fun documenting(key: String, text: String): List<String> {
-        val spellings = setOf(key, snake(key)).sorted()
-        val token = Regex("(?<![\\w-])(?:${spellings.joinToString("|") { Regex.escape(it) }})\\s*=")
-        return text.lines().filter { token.containsMatchIn(it) }
+    /** The trailing comment of every line of [text] that documents [key] in either operator spelling, live or
+     *  commented: what follows the first `#` after the value. */
+    private fun comments(key: String, text: String): List<String> {
+        val token = KnobKeysDocumented.keyToken(key)
+        return text.lines().mapNotNull { line ->
+            token.find(line)?.let { line.substring(it.range.last + 1).replace(QUOTED, "").substringAfter('#', "") }
+        }
     }
 
-    /** The marker problems for ONE knob, given every line that documents it. A key documented nowhere is the
-     *  KEYS law's finding (V4-87), reported there by name; reporting it twice would make one fix read as two. */
-    private fun markerProblems(knob: KnobKeysDocumented.KnobKey, lines: List<String>, surfaceRel: String): String? {
-        val marked = lines.count { it.contains(MARKER) }
+    /** The marker problems for ONE knob, given the comment of every line that documents it. A key documented
+     *  nowhere is the KEYS law's finding (V4-87), reported there by name; reporting it twice would make one fix
+     *  read as two. */
+    private fun markerProblems(knob: KnobKeysDocumented.KnobKey, comments: List<String>, surfaceRel: String): String? {
+        val marked = comments.count { MARKED.containsMatchIn(it) }
         return when {
-            lines.isEmpty() -> null
+            comments.isEmpty() -> null
             !knob.restartRequired && marked == 0 ->
                 "NOT MARKED LIVE: ${knob.key} (Knob.${knob.entry}) carries no restartRequired flag, so " +
                     "/api/config answers `live` for it — mark $MARKER on its line in $surfaceRel, or give the knob " +
@@ -75,7 +72,7 @@ internal object KnobLivenessDocumented {
             return problems
         }
         val text = surface.readText()
-        knobs.forEach { knob -> markerProblems(knob, documenting(knob.key, text), surfaceRel)?.let { problems += it } }
+        knobs.forEach { knob -> markerProblems(knob, comments(knob.key, text), surfaceRel)?.let { problems += it } }
         return problems
     }
 }
@@ -99,29 +96,9 @@ class KnobLivenessDocumentedLawTest {
         }
     }
 
-    /** The synthetic tree the red proof writes into, mirroring the keys law's fixture. */
-    private class Tree(root: File) {
-        val source = File(root, "core/src/main/kotlin/${KnobKeysDocumented.SOURCE_IN_CORE}")
-        val surface = File(root, KnobKeysDocumented.EXAMPLE_CONFIG)
-
-        fun write(src: String, doc: String) {
-            source.parentFile.mkdirs()
-            source.writeText(src)
-            surface.parentFile.mkdirs()
-            surface.writeText(doc)
-        }
-
-        fun audit() = KnobLivenessDocumented.audit(
-            source,
-            "core/src/main/kotlin/${KnobKeysDocumented.SOURCE_IN_CORE}",
-            surface,
-            KnobKeysDocumented.EXAMPLE_CONFIG,
-        )
-    }
-
     @Test
     fun `a compliant tree is green, and a missing or wrong marker is reported by name`(@TempDir root: File) {
-        with(Tree(root)) {
+        with(KnobTree(root, KnobLivenessDocumented::audit)) {
             write(SOURCE, DOC)
             assertEquals(emptyList<String>(), audit())
 
@@ -135,6 +112,12 @@ class KnobLivenessDocumentedLawTest {
             val unmarked = audit()
             assertTrue(unmarked.any { it.contains("NOT MARKED LIVE") && it.contains("maxInflight") }, "$unmarked")
 
+            // The marker is a word of the comment: another word that holds it is not one, nor is a value.
+            write(SOURCE, DOC.replace("(HOT)", "(SNAPSHOT)").replace("8080", "HOT"))
+            assertEquals(unmarked, audit())
+            write(SOURCE, DOC.replace("(HOT)", "").replace("\"64\"", "\"HOT\""))
+            assertEquals(unmarked, audit())
+
             write(SOURCE, DOC.replace("""port = "8080"""", """port = "8080" # (HOT)"""))
             val overmarked = audit()
             assertTrue(
@@ -146,6 +129,12 @@ class KnobLivenessDocumentedLawTest {
             // purpose, because splice.toml's layers are never re-read.
             write(SOURCE, "$DOC\n[heads.alt.overrides]\nmaxInflight = \"4\"\n")
             assertEquals(emptyList<String>(), audit(), "a second, unmarked line must not red a marked knob")
+
+            // The flag is the entry's own argument, passed by name or by place, never text inside another one.
+            write(TYPED_SOURCE, "port = \"8080\"\nnote = \"\"\n")
+            val typed = audit()
+            assertEquals(1, typed.size, "$typed")
+            assertHit(typed, "NOT MARKED LIVE", "Knob.NOTE") { "quoted text must not set the flag" }
         }
     }
 
@@ -160,6 +149,19 @@ class KnobLivenessDocumentedLawTest {
                 PORT("port", KnobKind.NUMBER, restartRequired = true),
                 MAX_INFLIGHT("maxInflight", KnobKind.NUMBER),
                 EFFORT("effort", KnobKind.STRING, restartRequired = true),
+            }
+        """.trimIndent()
+
+        val TYPED_SOURCE = """
+            package splice.core.config
+            public enum class Knob(
+                public val key: String,
+                public val envNames: List<String>,
+                private val typedDefault: KnobDefault,
+                public val restartRequired: Boolean = false,
+            ) {
+                PORT("port", listOf(), KnobDefault.Count(1L), true),
+                NOTE("note", listOf(), KnobDefault.Text("restartRequired = true")),
             }
         """.trimIndent()
 

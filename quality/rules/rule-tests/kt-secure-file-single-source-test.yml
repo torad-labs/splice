@@ -4,8 +4,10 @@ valid:
   - 'internal const val OWNER_ONLY_MODE: String = "rw-------"'
   - 'SecureFile.writeAtomic0600(path, content)'
   - 'Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"))'
+  - 'internal const val OWNER_ONLY_MODE: String = """rw-------"""'
 invalid:
   - 'Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rw-------"))'
+  - 'Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("""rw-------"""))'
   # EnumSet.of spelling of 0600, both argument orders
   - 'Files.setPosixFilePermissions(p, EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))'
   - 'Files.setPosixFilePermissions(p, EnumSet.of(PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_READ))'

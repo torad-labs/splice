@@ -8,13 +8,11 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.failure.Decline
 import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesRequestControlQuirks
 import splice.dialect.responses.ResponsesServiceTierSupport
 import splice.dialect.responses.admission.ResponsesLeftOut
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 class ResponsesRawRequestControlsTest {
     private val quirks = ResponsesQuirks(providerTag = "openai", lite = ResponsesLiteQuirks())
@@ -42,7 +40,7 @@ class ResponsesRawRequestControlsTest {
                 {"role":"user","content":"after"}]}""",
         )
 
-        val request = ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, options()).req
+        val request = ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, openAiOptions()).req
 
         assertEquals("low", request["reasoning"]?.jsonObject?.get("effort")?.jsonPrimitive?.content)
     }
@@ -57,7 +55,7 @@ class ResponsesRawRequestControlsTest {
                 {"role":"user","content":"after"}]}""",
         )
 
-        val request = ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, options()).req
+        val request = ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, openAiOptions()).req
 
         assertEquals("max", request["reasoning"]?.jsonObject?.get("effort")?.jsonPrimitive?.content)
     }
@@ -87,7 +85,7 @@ class ResponsesRawRequestControlsTest {
         val fields = ""","stop_sequences":["</block>","","END"]"""
         assertNull(declinedFeature(fields))
         val parsed = AnthropicParse.parseAnthropicBody(body(fields))
-        val built = ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, options())
+        val built = ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, openAiOptions())
         assertNull(built.req["stop_sequences"])
         assertNull(built.req["stop"])
         assertEquals(listOf("</block>", "END"), built.meta.route.stopSequences)
@@ -196,16 +194,9 @@ class ResponsesRawRequestControlsTest {
 
     private fun build(fields: String): JsonObject {
         val parsed = AnthropicParse.parseAnthropicBody(body(fields))
-        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, options()).req
+        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, openAiOptions()).req
     }
 
     private fun body(fields: String): String =
         """{"model":"m","messages":[{"role":"user","content":"hi"}]$fields}"""
-
-    private fun options(): BuildOptions = BuildOptions(
-        compact = false,
-        models = ModelIds(original = "claude-openai--gpt-4.1", upstream = "gpt-4.1"),
-        reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-        handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
-    )
 }

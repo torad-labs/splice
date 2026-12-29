@@ -34,15 +34,18 @@ afterAll(async () => {
   server.stop(true);
 });
 
-async function reading(page: string, frame: string, least: number) {
+/** [frames] are the parts the page stands in, each with how many of it there are at least. */
+async function reading(page: string, frames: Record<string, number>) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); // its own connections: held reads stay its own
   const p = await context.newPage();
   const errors: string[] = [];
   p.on("pageerror", (e) => errors.push(e.message));
   try {
     await p.goto(`http://127.0.0.1:${server.port}/${page}.html`, { waitUntil: "load" });
-    await p.locator(frame).first().waitFor({ timeout: 15_000 });
-    expect(await p.locator(frame).count()).toBeGreaterThanOrEqual(least);
+    for (const [frame, least] of Object.entries(frames)) {
+      await p.locator(frame).first().waitFor({ timeout: 15_000 });
+      expect(await p.locator(frame).count()).toBeGreaterThanOrEqual(least);
+    }
     await p.waitForTimeout(1_000);
     expect(await p.locator("main").innerText()).not.toMatch(/\bReading\b/);
     expect(errors).toEqual([]);
@@ -51,6 +54,6 @@ async function reading(page: string, frame: string, least: number) {
   }
 }
 
-test("activity stands in its figures and its list while it reads", () => reading("activity", "#figs, #rows", 1), 30_000);
-test("teams stands in its board while it reads", () => reading("teams", "#tm", 1), 30_000);
-test("settings stands in its parts while it reads", () => reading("settings", "[data-part]", 9), 30_000);
+test("activity stands in its figures and its list while it reads", () => reading("activity", { "#figs": 1, "#rows": 1 }), 30_000);
+test("teams stands in its board while it reads", () => reading("teams", { "#tm": 1 }), 30_000);
+test("settings stands in its parts while it reads", () => reading("settings", { "[data-part]": 9 }), 30_000);

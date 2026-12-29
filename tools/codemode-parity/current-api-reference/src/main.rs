@@ -50,10 +50,8 @@ fn augment_spec(v:&Value)->Value{json!({"spec":codex_tools::augment_tool_spec_fo
 // A tool that only knows its response item, so the trait's own conversion to a script value runs.
 struct Reply(codex_protocol::models::ResponseInputItem);
 impl codex_tools::ToolOutput for Reply{fn log_output(&self)->String{String::new()} fn success_for_logging(&self)->bool{true} fn to_response_item(&self,_:&str,_:&codex_tools::ToolPayload)->codex_protocol::models::ResponseInputItem{self.0.clone()}}
-fn handed_over<T:codex_tools::ToolOutput>(output:T,payload:&codex_tools::ToolPayload)->codex_code_mode::CodeModeToolResult{Box::new(output).into_code_mode_result(payload)}
-fn read<T:codex_tools::ToolOutput>(output:&T,payload:&codex_tools::ToolPayload)->codex_code_mode::CodeModeToolResult{output.code_mode_result(payload)}
 fn script_value(v:&Value)->Value{let payload=codex_tools::ToolPayload::Function{arguments:"{}".into()};
- let output:Box<dyn codex_tools::ToolOutput>=match optional(v,"mcp"){Some(result)=>Box::new(serde_json::from_value::<codex_protocol::mcp::CallToolResult>(result).unwrap()),None=>Box::new(Reply(serde_json::from_value::<codex_protocol::models::ResponseInputItem>(v["item"].clone()).unwrap()))};
- let seen=read(&output,&payload).into_json();let value=handed_over(output,&payload).into_json();assert_eq!(seen,value);json!({"value":value})}
+ type Output=Box<dyn codex_tools::ToolOutput>;let output:Output=match optional(v,"mcp"){Some(result)=>Box::new(serde_json::from_value::<codex_protocol::mcp::CallToolResult>(result).unwrap()),None=>Box::new(Reply(serde_json::from_value::<codex_protocol::models::ResponseInputItem>(v["item"].clone()).unwrap()))};
+ let seen=<Output as codex_tools::ToolOutput>::code_mode_result(&output,&payload).into_json();let value=<Output as codex_tools::ToolOutput>::into_code_mode_result(Box::new(output),&payload).into_json();assert_eq!(seen,value);json!({"value":value})}
 fn evaluate(v:&Value)->Value{match v["operation"].as_str().unwrap(){"prefixes"=>prefixes(v),"catalog_wait"=>catalog_wait(v),"tool_search_arguments"=>search_arguments::evaluate(v),"model_metadata"=>model_metadata(v),"protocol_shape"=>protocol_shape(v),"tool_spec_shape"=>tool_spec_shape(v),"tool_list"=>tool_list(v),"augment_spec"=>augment_spec(v),"script_value"=>script_value(v),_=>panic!("unknown core API operation")}}
 fn main(){for line in io::stdin().lock().lines(){let value:Value=serde_json::from_str(&line.unwrap()).unwrap();let result=evaluate(&value);println!("{}",json!({"id":value["id"],"result":result}));}}

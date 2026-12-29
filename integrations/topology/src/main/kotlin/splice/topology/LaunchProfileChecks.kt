@@ -82,7 +82,7 @@ internal class LaunchProfileChecks(
         )
         val blank = lists.filterValues { list -> list.any(String::isBlank) }.keys
             .map { TopologyFinding("launch.profiles.$name.$it", "has a blank entry; remove it") }
-        val marker = profile.dropBlocks.filter { marker -> marker.any { it in "\n<>" } }
+        val marker = profile.dropBlocks.filter { marker -> marker.any { it in "\r\n<>" } }
             .map { TopologyFinding("launch.profiles.$name.drop_blocks", MARKER_RULE) }.distinct()
         val prefix = profile.dropNames.filter { it.contains('/') }
             .map { TopologyFinding("launch.profiles.$name.drop_names", PREFIX_RULE) }.distinct()

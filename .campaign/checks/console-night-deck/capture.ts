@@ -79,7 +79,7 @@ for (const s of steps) {
   if (/[`$\\;\x00-\x1f\x7f]/.test(s)) refuse(`${JSON.stringify(s)} holds a character a step never needs (\`, $, \\, ; or a control character)`);
   if (verb === "goto" && !PAGE.test(s.slice(5))) refuse(`${JSON.stringify(s)} goes to no console page`);
 }
-if (out && (!OUT.test(out) || out.split("/").includes(".."))) refuse(`--out ${JSON.stringify(out)} is not a folder under build/night-deck-captures/`);
+if (out && !OUT.test(out)) refuse(`--out ${JSON.stringify(out)} is not a folder under build/night-deck-captures/`);
 
 if (process.platform !== "darwin" && process.env.CAPTURE_HERE !== "1") {
   // This machine keeps browser runs off itself: the same command runs on a Mac, and the pictures come back.

@@ -3,11 +3,13 @@
 // over OTLP/HTTP, with the person's key, as JSON or protobuf. The listener has checked that key before this sees the
 // request; the relay writes the key's person and their team on every resource (ResourceStamp), whatever the client
 // claimed, and posts the request to the collector under the same signal's path, in the same encoding, with none of
-// the client's headers but its content type: never the person's key. The collector's answer is handed back as it
-// came. A collector that fails or can't be reached is a 502, 503 or 504, which an OTLP exporter retries, and the log
-// says it once when it starts failing and once when it answers again. A server with no relay has no such route.
+// the client's headers but the encoding its content type names: never the person's key. The collector's answer is
+// handed back as it came. A collector that fails, can't be reached or gives an answer no exporter could read is a 502,
+// 503 or 504, which an OTLP exporter retries, and the log says it once when it starts failing and once when it answers
+// again. A server with no relay has no such route.
 package splice.server.telemetry
 
+import io.ktor.http.BadContentTypeFormatException
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -15,7 +17,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import io.ktor.server.response.respondBytes
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.topology.ServerTelemetry
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -27,6 +32,7 @@ import splice.http.HttpClients
 import splice.http.RefusalVoice
 import splice.server.profile.ServerCredentials
 import java.io.IOException
+import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -41,6 +47,8 @@ internal class TelemetryRelay(
     private val voice: RefusalVoice,
     private val log: LogSink,
     private val credentials: ServerCredentials,
+    /** Blocking work runs here: reading the body of a collector's answer. */
+    private val io: CoroutineDispatcher,
 ) {
     // Normalize configured TOML header keys once, rather than on every export.
     private val laneHeaders = telemetry.laneHeaders
@@ -54,15 +62,14 @@ internal class TelemetryRelay(
     suspend fun answer(call: ApplicationCall, rest: List<String>, person: String, team: String?) {
         val signal = OtlpSignal.entries.firstOrNull { rest == listOf(OTLP_VERSION, it.segment) }
             ?.takeIf { call.request.httpMethod == HttpMethod.Post }
-        val type = call.request.headers[HttpHeaders.ContentType].orEmpty()
-        val mediaType = type.substringBefore(';').trim().lowercase()
-        val asJson = mediaType == JSON_TYPE
+        val type = call.request.headers[HttpHeaders.ContentType].orEmpty().substringBefore(';').trim().lowercase()
+        val asJson = type == JSON_TYPE
         when {
             signal == null -> {
                 val routes = OtlpSignal.entries.joinToString(",") { it.segment }
                 voice.refuse(call, HttpStatus.NOT_FOUND, "no such path; OTLP is POST /server/otlp/v1/{$routes}")
             }
-            !asJson && mediaType !in PROTOBUF_TYPES ->
+            !asJson && type !in PROTOBUF_TYPES ->
                 voice.refuse(call, HttpStatus.BAD_REQUEST, "an OTLP request is $JSON_TYPE or ${PROTOBUF_TYPES[0]}")
             else -> relayed(call, signal, type, asJson, stamp(call, signal, person, team))
         }
@@ -129,21 +136,55 @@ internal class TelemetryRelay(
             .POST(HttpRequest.BodyPublishers.ofByteArray(body))
             .build()
         val sent = Cancellables.runCatchingCancellable {
-            http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()).await()
+            http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream()).await()
         }
         val answer = sent.getOrElse { failure ->
             val status = if (failure is HttpTimeoutException) HttpStatus.GATEWAY_TIMEOUT else HttpStatus.BAD_GATEWAY
             return failed(call, status, "can't be reached: ${SafeFailureText.render(failure)}")
         }
-        if (answer.statusCode() !in HttpStatus.OK..HttpStatus.MAX_SUCCESS) {
-            val retry = answer.statusCode() == HttpStatus.TOO_MANY_REQUESTS ||
-                answer.statusCode() == HttpStatus.SERVICE_UNAVAILABLE
+        val said = answer.statusCode()
+        if (said !in HttpStatus.OK..HttpStatus.MAX_SUCCESS) {
+            answer.body().close()
+            val retry = said == HttpStatus.TOO_MANY_REQUESTS || said == HttpStatus.SERVICE_UNAVAILABLE
             val status = if (retry) HttpStatus.SERVICE_UNAVAILABLE else HttpStatus.BAD_GATEWAY
-            return failed(call, status, "answered ${answer.statusCode()}")
+            return failed(call, status, "answered $said")
         }
-        if (failing.compareAndSet(true, false)) log("[server] the telemetry collector at $collector answers again\n")
-        val answered = answer.headers().firstValue(HttpHeaders.ContentType).orElse(type)
-        call.respondBytes(answer.body(), ContentType.parse(answered), HttpStatusCode.fromValue(answer.statusCode()))
+        handBack(call, said, bodyOf(answer), typeOf(answer.headers().firstValue(HttpHeaders.ContentType).orElse(type)))
+    }
+
+    /** The body of [answer], at most one byte past the most one may hold, or null when it broke off or did not end in
+     *  time: the request's own timeout ends with the headers. */
+    private suspend fun bodyOf(answer: HttpResponse<InputStream>): ByteArray? = Cancellables.runCatchingCancellable {
+        withTimeoutOrNull(COLLECTOR_ANSWER_MS) {
+            runInterruptible(io) { answer.body().use { it.readNBytes(MAX_ANSWER_BYTES + 1) } }
+        }
+    }.getOrElse { failure ->
+        HandledFailures.record("telemetry_relay.read_answer", failure, log)
+        null
+    }
+
+    /** Answers [call] the collector's [status], [body] and [type], unless one of them is no answer to an export. */
+    private suspend fun handBack(call: ApplicationCall, status: Int, body: ByteArray?, type: ContentType?) {
+        when {
+            body == null -> failed(call, HttpStatus.BAD_GATEWAY, "didn't finish its answer")
+            body.size > MAX_ANSWER_BYTES ->
+                failed(call, HttpStatus.BAD_GATEWAY, "answered more than $MAX_ANSWER_BYTES bytes")
+            type == null -> failed(call, HttpStatus.BAD_GATEWAY, "answered with a content type that can't be read")
+            else -> {
+                if (failing.compareAndSet(true, false)) {
+                    log("[server] the telemetry collector at ${telemetry.collector} answers again\n")
+                }
+                call.respondBytes(body, type, HttpStatusCode.fromValue(status))
+            }
+        }
+    }
+
+    /** [text] as a content type, or null for one Ktor cannot read. */
+    private fun typeOf(text: String): ContentType? = try {
+        ContentType.parse(text)
+    } catch (failure: BadContentTypeFormatException) {
+        HandledFailures.record("telemetry_relay.parse_content_type", failure, log)
+        null
     }
 
     /** Answers [call] [status] for a collector that [why], said in the log when it starts failing. */
@@ -170,6 +211,10 @@ private const val IDENTITY = "identity"
 // why: Claude Code exports a batch every few seconds of at most a few hundred records; 8 MiB is far past any batch it
 // sends and bounds what one request can make the server hold.
 private const val MAX_RELAY_BODY_BYTES = 8 * 1024 * 1024
+
+// why: an OTLP answer is an empty object or a short note of what was rejected; 1 MiB is far past either and bounds what
+// a wrong address makes the server hold.
+private const val MAX_ANSWER_BYTES = 1024 * 1024
 
 // why: a batch is sent whole in well under a second on any link; a body still arriving after 30 s is a stalled client.
 private const val BODY_READ_MS = 30_000L

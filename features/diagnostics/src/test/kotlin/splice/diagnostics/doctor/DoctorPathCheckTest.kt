@@ -20,6 +20,15 @@ import java.nio.file.Path
 
 class DoctorPathCheckTest {
 
+    /** What a running daemon with no heads answers. */
+    private val answers = DaemonAnswers(
+        health = """{"version":"0.4.0","heads":0,"readyHeads":0,"failedHeads":0}""",
+        heads = """{"heads":[]}""",
+        auth = "{}",
+        trace = emptyMap(),
+        unmappedTiers = emptyMap(),
+    )
+
     @Test
     fun `the console checks the user shell path while CLI doctor keeps its caller path`(@TempDir home: Path) {
         val bin = Files.createDirectories(home.resolve(".local/bin"))
@@ -38,13 +47,6 @@ class DoctorPathCheckTest {
             "SHELL" to shell.toString(),
         )
         val env = EnvReader { values[it] }
-        val answers = DaemonAnswers(
-            health = """{"version":"0.4.0","heads":0,"readyHeads":0,"failedHeads":0}""",
-            heads = """{"heads":[]}""",
-            auth = "{}",
-            trace = emptyMap(),
-            unmappedTiers = emptyMap(),
-        )
         UserHome.within(home) {
             val doctor = DoctorTestPorts.doctor()
             val report = doctor.reportJson(env, answers)
@@ -73,13 +75,6 @@ class DoctorPathCheckTest {
         assertTrue(shell.toFile().setExecutable(true))
         val values = mapOf("HOME" to home.toString(), "SHELL" to shell.toString(), "PATH" to "/daemon-only")
         val env = EnvReader { values[it] }
-        val answers = DaemonAnswers(
-            health = """{"version":"0.4.0","heads":0,"readyHeads":0,"failedHeads":0}""",
-            heads = """{"heads":[]}""",
-            auth = "{}",
-            trace = emptyMap(),
-            unmappedTiers = emptyMap(),
-        )
         UserHome.within(home) {
             val report = DoctorTestPorts.doctor().reportJson(env, answers)
             val checks = Json.parseToJsonElement(report).jsonObject.getValue("checks").jsonArray.map { it.jsonObject }

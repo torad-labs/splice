@@ -75,7 +75,7 @@ internal class ResponsesTerminalDecision(
      */
     private fun failedEvent(event: JsonObject, state: ResponsesTurnState): TurnOutcome.Failure {
         val cause = read(ResponsesReplies.FAILED_EVENT, event)
-        val partial = payload.partialOrNull(state)
+        val partial = payload.partialRound(state)
         val error = ResponsesReplies.error(event)
         // The journal keeps the event's own vocabulary: its code, else the event it came in, then the vendor's words.
         val code = error.code.ifEmpty { error.type }.ifEmpty { JsonScalars.strOrEmpty(event["type"]) }
@@ -142,7 +142,7 @@ internal class ResponsesTerminalDecision(
             TurnOutcome.ClientAbandoned()
         } else {
             val how = tear?.let(TransportFaultLine::tear)?.let { "truncated: ${it.take(ERR_SNIPPET)}" } ?: "truncated"
-            val partial = payload.partialOrNull(state)
+            val partial = payload.partialRound(state)
             val torn = FailureCause.Path.Torn(
                 if (tear != null) Tear.SOCKET_CLOSED else Tear.NO_TERMINAL,
                 toolOpen = partial.toolTearOpen,
@@ -156,29 +156,19 @@ internal class ResponsesTerminalDecision(
     // turn. TotalCap is the whole-turn wall: handing it a partial would invite the continuation it
     // exists to forbid. Before this, BOTH built a Failure with no partial, so a stalled round threw
     // away text the client had already been shown and could not continue even in principle.
-    private fun watchdogOutcome(fired: WatchdogFired, state: ResponsesTurnState): TurnOutcome {
-        val why = when (fired) {
+    private fun watchdogOutcome(fired: WatchdogFired, state: ResponsesTurnState): TurnOutcome = when (fired) {
+        is WatchdogFired.TotalCap -> failed(fired.cause, fired.retryMessage)
+        is WatchdogFired.Idle -> {
             // The tier that fired is named, not assumed: before any client frame the silence was
             // judged on the first-output cap (firstByteTimeoutMs), after it on streamIdle. An
             // operator reading "180s idle cap" on a 300s pre-output stall was reading a lie.
-            is WatchdogFired.Idle -> if (fired.sawClientFrame) {
+            val why = if (fired.sawClientFrame) {
                 "no completion within the ${fired.limitMs / MS_PER_S}s idle cap"
             } else {
                 "no first output within the ${fired.limitMs / MS_PER_S}s first-output cap"
             }
-            is WatchdogFired.TotalCap ->
-                "no upstream progress for ${fired.idleMs / MS_PER_S}s"
+            failed(fired.cause, "splice watchdog ended the round ($why); retry", payload.partialRound(state))
         }
-        val message = if (fired is WatchdogFired.TotalCap) {
-            fired.retryMessage
-        } else {
-            "splice watchdog ended the round ($why); retry"
-        }
-        val partial = when (fired) {
-            is WatchdogFired.Idle -> payload.partialOrNull(state)
-            is WatchdogFired.TotalCap -> null
-        }
-        return failed(fired.cause, message, partial)
     }
 
     /** A failure of this round's stream. A watchdog fires DURING a stream too; whether a client frame actually

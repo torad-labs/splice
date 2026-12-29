@@ -20,7 +20,6 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -29,6 +28,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -38,23 +38,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.ReadOnlyFolder
-import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
-import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.storage.config.ConfigService
 import splice.storage.config.KeyStore
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.upstream.credentials.ApiKeyAuthProvider
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
@@ -62,8 +52,8 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 private const val TIMEOUT_MS = 10_000L
-private const val POLL_MS = 25L
 private const val WINDOW = 8
+private const val DAY_SECONDS = 86_400L
 private const val STORED = "TEST_ROUTER_API_KEY"
 private const val SHADOWED = "TEST_SHADOWED_API_KEY"
 
@@ -95,8 +85,14 @@ class KeysRouteTest {
         control = controlServerFor(
             port = 0,
             heads = mapOf(
-                "router" to managedHead("router", ApiKeyAuthProvider(STORED, null, EnvReader { null }, store, log)),
-                "shadowed" to managedHead("shadowed", ApiKeyAuthProvider(SHADOWED, null, daemonEnv, store, log)),
+                "router" to managedStandIn(
+                    StandInHead("router"),
+                    ApiKeyAuthProvider(STORED, null, EnvReader { null }, store, log),
+                ),
+                "shadowed" to managedStandIn(
+                    StandInHead("shadowed"),
+                    ApiKeyAuthProvider(SHADOWED, null, daemonEnv, store, log),
+                ),
             ),
             config = ConfigService(paths),
             auth = ControlAuth(mgmtKey = mgmt, log = log),
@@ -113,7 +109,7 @@ class KeysRouteTest {
 
     @Test
     fun `a stored key is the one its head reads, the value never comes back or reaches a log`() = runBlocking<Unit> {
-        awaitPort()
+        control.awaitPort()
         val secret = "sk-test-" + UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID()
 
         val put = send("PUT", "/api/keys/$STORED", """{"value":"$secret"}""")
@@ -143,26 +139,29 @@ class KeysRouteTest {
     @Test
     fun `a replaced key keeps its fingerprint and first date, listed after the key that replaced it`() =
         runBlocking<Unit> {
-            awaitPort()
+            control.awaitPort()
             val first = "sk-test-" + UUID.randomUUID().toString().replace("-", "")
             val second = "sk-test-" + UUID.randomUUID().toString().replace("-", "")
             val a = obj(send("PUT", "/api/keys/$STORED", """{"value":"$first"}"""))
+            // The ledger's own record says splice first saw the first key a day earlier, so a date that moves shows.
+            val ledger = store.path.resolveSibling("key-ledger.json")
+            val firstSeen = seenAt(a) - DAY_SECONDS
+            Files.writeString(ledger, Files.readString(ledger).replace(seenAt(a).toString(), firstSeen.toString()))
             val b = obj(send("PUT", "/api/keys/$STORED", """{"value":"$second"}"""))
             val fa = a["fingerprint"]!!.jsonPrimitive.content
             val fb = b["fingerprint"]!!.jsonPrimitive.content
             assertTrue(fa != fb, "two keys, two fingerprints")
             val replaced = b.getValue("replaced").jsonArray.map { it.jsonObject }
             assertEquals(fa, replaced.first()["fingerprint"]!!.jsonPrimitive.content, "newest replaced key first")
-            assertEquals(a["first_seen_epoch_seconds"], replaced.first()["first_seen_epoch_seconds"])
+            assertEquals(firstSeen, seenAt(replaced.first()), "the replaced key keeps its day")
+            assertTrue(seenAt(b) > firstSeen, "the key that replaced it has a day of its own")
 
             val back = obj(send("PUT", "/api/keys/$STORED", """{"value":"$first"}"""))
             assertEquals(fa, back["fingerprint"]!!.jsonPrimitive.content)
-            val day = a["first_seen_epoch_seconds"]
-            assertEquals(day, back["first_seen_epoch_seconds"], "a key seen before keeps its day")
+            assertEquals(firstSeen, seenAt(back), "a key seen before keeps its day")
             val newest = back.getValue("replaced").jsonArray.first().jsonObject
             assertEquals(fb, newest["fingerprint"]!!.jsonPrimitive.content)
 
-            val ledger = store.path.resolveSibling("key-ledger.json")
             bodies += Files.readString(ledger)
             assertEquals(
                 setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
@@ -175,7 +174,7 @@ class KeysRouteTest {
 
     @Test
     fun `a key the daemon's environment sets reads as shadowed, never as applied`() = runBlocking<Unit> {
-        awaitPort()
+        control.awaitPort()
         val put = send("PUT", "/api/keys/$SHADOWED", """{"value":"sk-test-${UUID.randomUUID()}"}""")
         assertEquals(HttpStatusCode.OK, put.status, put.bodyAsText())
         assertEquals(listOf("shadowed" to "environment"), readers(obj(put)), "the environment wins over the store")
@@ -186,7 +185,7 @@ class KeysRouteTest {
     @Test
     fun `a read-only config folder still lists its keys, with the day a key was first seen unknown`() =
         runBlocking<Unit> {
-            awaitPort()
+            control.awaitPort()
             val folder = store.path.parent
             Files.createDirectories(folder)
             Files.deleteIfExists(folder.resolve("key-ledger.json"))
@@ -209,7 +208,7 @@ class KeysRouteTest {
 
     @Test
     fun `refusals carry their reason and the status that matches`() = runBlocking<Unit> {
-        awaitPort()
+        control.awaitPort()
         val badName = send("PUT", "/api/keys/lower_case", """{"value":"x"}""")
         assertRefused(badName, HttpStatusCode.BadRequest, "not an environment variable name")
         val blank = send("PUT", "/api/keys/$STORED", """{"value":"  "}""")
@@ -223,7 +222,7 @@ class KeysRouteTest {
 
     @Test
     fun `an unreadable store refuses the write and keeps what it holds`() = runBlocking<Unit> {
-        awaitPort()
+        control.awaitPort()
         Files.createDirectories(store.path.parent)
         Files.writeString(store.path, "$STORED = \"kept\"\n")
         // The store's name is a link to itself while the write is asked for, which no one can read, root included;
@@ -263,6 +262,8 @@ class KeysRouteTest {
             it.jsonObject["head"]!!.jsonPrimitive.content to it.jsonObject["source"]!!.jsonPrimitive.content
         }
 
+    private fun seenAt(row: JsonObject): Long = row.getValue("first_seen_epoch_seconds").jsonPrimitive.long
+
     private suspend fun obj(response: HttpResponse): JsonObject =
         json.parseToJsonElement(response.bodyAsText()).jsonObject
 
@@ -281,37 +282,5 @@ class KeysRouteTest {
         }
         bodies += response.bodyAsText()
         response
-    }
-
-    private fun managedHead(name: String, auth: AuthProvider): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = name
-            override val label: String = name
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = auth,
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-    )
-
-    private suspend fun awaitPort() {
-        val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (TestPorts.listening(port)) return
-            delay(POLL_MS)
-        }
-        error("the control server never bound :$port")
     }
 }

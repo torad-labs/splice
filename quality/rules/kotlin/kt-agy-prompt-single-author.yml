@@ -21,11 +21,12 @@ rule:
             inside:
               matches: single-source-declaration
               stopBy: end
-    - pattern: $PREFIX + $SUFFIX
-constraints:
-  PREFIX:
-    kind: string_literal
-    regex: '^"session/?"$'
-  SUFFIX:
-    kind: string_literal
-    regex: '^"/?prompt"$'
+    # the literal split in two, with exactly one slash between the halves
+    - kind: additive_expression
+      all:
+        - has: {nthChild: 1, kind: string_literal, regex: '^"session/"$'}
+        - has: {nthChild: 2, kind: string_literal, regex: '^"prompt"$'}
+    - kind: additive_expression
+      all:
+        - has: {nthChild: 1, kind: string_literal, regex: '^"session"$'}
+        - has: {nthChild: 2, kind: string_literal, regex: '^"/prompt"$'}

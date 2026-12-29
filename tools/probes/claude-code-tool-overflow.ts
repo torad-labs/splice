@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recordHandledError } from "../gate/src/lib/handled-error";
+import { freePorts } from "../lib/testing/ports";
 
 const limitChars = 20_000;
 const windowTokens = 272_000;
@@ -43,19 +44,13 @@ function tool(model: string, stream: boolean, n: number, bill = usage): Response
     tool_calls: [{ id, type: "function", function: { name: "Bash", arguments: args } }] },
     finish_reason: "tool_calls" }], usage: bill });
 }
-async function port(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("no loopback port");
-  await new Promise<void>((done) => server.close(() => done()));
-  return address.port;
-}
 async function ready(head: number, child: ReturnType<typeof spawn>, log: () => string): Promise<void> {
-  for (let i = 0; i < 120; i++) {
-    if (child.exitCode !== null) throw new Error("daemon exited: " + log().slice(-300));
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error("daemon exited: " + log().slice(-300));
     try {
-      if ((await fetch("http://127.0.0.1:" + head + "/health")).ok) return;
+      const signal = AbortSignal.timeout(Math.min(2_000, deadline - Date.now()));
+      if ((await fetch("http://127.0.0.1:" + head + "/health", { signal })).ok) return;
     } catch (err) {
       recordHandledError("probe.tool-overflow.health-poll", err);
     }
@@ -67,8 +62,7 @@ async function inside(client: string, jar: string, delayMs: number, profile: Pro
   const beganAt = performance.now();
   const measuredWindow = profile === "reserve" || profile === "oversize";
   const dir = mkdtempSync(join(tmpdir(), "splice-tool-overflow-"));
-  const headPort = await port();
-  const controlPort = await port();
+  const [headPort, controlPort] = (await freePorts(2)) as [number, number];
   let calls = 0;
   let summaries = 0;
   let summaryAttempts = 0;
@@ -93,7 +87,7 @@ async function inside(client: string, jar: string, delayMs: number, profile: Pro
       messageCount: messages.length, bytes: Buffer.byteLength(serialized), estimatedTokens,
       compact: summary });
     maxToolChars = Math.max(maxToolChars, toolChars);
-    const bill = measuredWindow && profile === "reserve"
+    const bill = profile === "reserve"
       ? { prompt_tokens: estimatedTokens, completion_tokens: 30, total_tokens: estimatedTokens + 30 }
       : usage;
     if (summaries) return reply(body.model ?? "mock-chat", Boolean(body.stream), "RECOVERED", bill);
@@ -335,12 +329,13 @@ async function main(): Promise<void> {
       const sawSummary = result.upstreamInputs.some((entry) => entry.compact);
       const progressBeforeOverflow = result.seen.some((reply) => reply.progressAtMs !== undefined
         && result.overflowAtMs !== null && reply.progressAtMs < result.overflowAtMs);
-      const valid = profile === "reserve" ? sawReserveTurn && sawSummary && result.compactBoundary
-        : profile === "oversize" ? sawOversizeTurn && sawSummary && result.compactBoundary
-          : result.maxToolChars >= limitChars && result.compactBoundary
-            && result.resultError === false && result.resultText === "RECOVERED"
-            && (delayMs > 0 ? progressBeforeOverflow : result.seen.some((reply) => reply.status === 400));
-      if (result.failure || !valid || result.clientExit === null) process.exitCode = 1;
+      const recovered = result.compactBoundary && result.resultError === false
+        && result.resultText === "RECOVERED" && result.clientExit === 0;
+      const valid = recovered && (profile === "reserve" ? sawReserveTurn && sawSummary
+        : profile === "oversize" ? sawOversizeTurn && sawSummary
+          : result.maxToolChars >= limitChars
+            && (delayMs > 0 ? progressBeforeOverflow : result.seen.some((reply) => reply.status === 400)));
+      if (result.failure || !valid) process.exitCode = 1;
     }
   }
 }

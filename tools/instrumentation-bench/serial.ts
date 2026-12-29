@@ -40,11 +40,13 @@ async function closeGroup(pid: number) {
   for (let attempt = 0; attempt < 20 && groupAlive(pid); attempt++) await Bun.sleep(100);
   return !groupAlive(pid);
 }
+/** Time for every repetition's phases, drains and evidence settlement, plus its desk's startup. */
+export const runDeadlineMs = (manifest: Manifest) => manifest.repetitions * (manifest.warmup_ms + manifest.duration_ms
+  + 2 * manifest.generator_limits.timeout_ms + (manifest.collection.evidence_settle_ms ?? 0) + 45_000) + 120_000;
 async function runChild(manifest: Manifest, manifestPath: string, output: string, logs: string) {
   const stdout = await open(join(logs, 'stdout.log'), 'wx', 0o600);
   const stderr = await open(join(logs, 'stderr.log'), 'wx', 0o600);
-  const timeoutMs = manifest.repetitions * (manifest.warmup_ms + manifest.duration_ms
-    + 2 * manifest.generator_limits.timeout_ms + 45_000) + 120_000;
+  const timeoutMs = runDeadlineMs(manifest);
   let reason: string | null = null;
   let ended = false;
   let child: ReturnType<typeof spawn> | undefined;

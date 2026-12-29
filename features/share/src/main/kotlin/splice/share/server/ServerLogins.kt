@@ -18,6 +18,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.storage.io.FileStateFile
 import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
 import splice.topology.TopologyStatePaths
 import java.net.URI
 import java.net.URISyntaxException
@@ -112,20 +113,23 @@ public class ServerLogins(
     /** Keeps [signedIn], the key in its own file first, so the helper hands it out from the next time it is asked. */
     public fun signedIn(server: String, device: String, signedIn: ServerSignedIn) {
         val files = requireNotNull(files(server)) { "not a server address" }
-        SecureFile.writeAtomic0600(files.key, signedIn.reveal() + "\n")
-        val kept = files.record.read()
-        files.record.write(
-            ServerLoginRecord(
-                server = requireNotNull(origin(server)),
-                device = device,
-                person = signedIn.person,
-                prefix = signedIn.prefix,
-                expiresAt = signedIn.expiresAt,
-                launches = kept?.launches.orEmpty(),
-                offered = kept?.offered,
-                telemetry = kept?.telemetry,
-            ),
-        )
+        Files.createDirectories(dir)
+        TopologyFileLock.held(files.record.path) {
+            SecureFile.writeAtomic0600(files.key, signedIn.reveal() + "\n")
+            val kept = files.record.read()
+            files.record.write(
+                ServerLoginRecord(
+                    server = requireNotNull(origin(server)),
+                    device = device,
+                    person = signedIn.person,
+                    prefix = signedIn.prefix,
+                    expiresAt = signedIn.expiresAt,
+                    launches = kept?.launches.orEmpty(),
+                    offered = kept?.offered,
+                    telemetry = kept?.telemetry,
+                ),
+            )
+        }
     }
 
     /** Who is signed in to [server] on this laptop, or null when nobody is. */
@@ -135,9 +139,8 @@ public class ServerLogins(
     public fun forget(server: String): Boolean {
         val files = files(server) ?: return false
         val held = Files.deleteIfExists(files.key)
-        val kept = files.record.read()
-        if (kept?.person != null) files.record.write(kept.copy(person = null, prefix = null, expiresAt = null))
-        return held || kept?.person != null
+        val signedOut = changed(files) { it.copy(person = null, prefix = null, expiresAt = null) }
+        return held || signedOut
     }
 
     /** The helpers a session of a command on [server] reads this laptop's key there through, or null when this laptop
@@ -153,10 +156,7 @@ public class ServerLogins(
 
     /** Keeps [launch] as what [command] on [server] answers, when this laptop signed in there and it changed. */
     internal fun keepLaunch(server: String, command: String, launch: JsonElement) {
-        val files = files(server) ?: return
-        val kept = files.record.read() ?: return
-        if (kept.launches[command] == launch) return
-        files.record.write(kept.copy(launches = kept.launches + (command to launch)))
+        files(server)?.let { files -> changed(files) { it.copy(launches = it.launches + (command to launch)) } }
     }
 
     /** The commands [server]'s profile listed when this laptop last linked them, or null when it never linked from
@@ -166,15 +166,24 @@ public class ServerLogins(
     /** Keeps what [server]'s profile offers now, on a server this laptop holds a login for: the [commands] it lists,
      *  and the [telemetry] relay it names, or null when it names none (F8). */
     public fun keepOffered(server: String, commands: List<String>, telemetry: String?) {
-        val files = files(server) ?: return
-        val kept = files.record.read() ?: return
-        val now = kept.copy(offered = commands, telemetry = telemetry)
-        if (now != kept) files.record.write(now)
+        files(server)?.let { files -> changed(files) { it.copy(offered = commands, telemetry = telemetry) } }
     }
 
     /** Where [server] relays Claude Code's own telemetry, as its profile named it when this laptop last linked from it;
      *  null when it relays none (F8). */
     public fun telemetry(server: String): String? = record(server)?.telemetry
+
+    /** Puts what [change] makes of the record in [files] in its place, when there is one and it differs; whether it
+     *  did. Every launch is a process of its own and two may start at once, so each reads and writes under one lock
+     *  and none puts back what another has just changed. */
+    private inline fun changed(files: LoginFiles, change: (ServerLoginRecord) -> ServerLoginRecord): Boolean {
+        if (!Files.exists(files.record.path)) return false
+        return TopologyFileLock.held(files.record.path) {
+            val kept = files.record.read()
+            val next = kept?.let(change)
+            (next != null && next != kept).also { if (it) files.record.write(checkNotNull(next)) }
+        }
+    }
 
     private fun record(server: String): ServerLoginRecord? = files(server)?.record?.read()
 

@@ -11,6 +11,23 @@ valid:
         log(ex)
     }
   - 'try { work() } catch (e: IOException) { log(e) }'
+  # the check as one side of ||, a braced rethrow and the when spelling all rethrow it
+  - |
+    try { work() } catch (e: Exception) {
+        if (e is CancellationException || !mine) throw e
+        log(e)
+    }
+  - |
+    try { work() } catch (e: Exception) {
+        if (e is CancellationException) { note(); throw e } else log(e)
+    }
+  - |
+    try { work() } catch (e: Exception) {
+        when {
+            e is CancellationException -> throw e
+            else -> log(e)
+        }
+    }
 invalid:
   - 'try { work() } catch (e: Exception) { log(e) }'
   - 'try { work() } catch (t: Throwable) { report(t) }'
@@ -30,4 +47,22 @@ invalid:
     try { work() } catch (e: Exception) {
         if (e is CancellationException) throw other
         recover()
+    }
+  # the rethrow sits on the other path: cancellation is the one failure swallowed
+  - 'try { work() } catch (e: Exception) { if (e is CancellationException) log(e) else throw e }'
+  - |
+    try { work() } catch (e: Exception) {
+        if (e is CancellationException) log(e)
+        if (e is IllegalStateException) throw e
+    }
+  # the check is only reached sometimes, or is about another variable
+  - 'try { work() } catch (e: Exception) { if (e is CancellationException && mine) throw e; log(e) }'
+  - 'try { work() } catch (e: Exception) { if (verbose) { if (e is CancellationException) throw e }; log(e) }'
+  - 'try { work() } catch (e: Exception) { if (other is CancellationException) throw other; log(e) }'
+  - |
+    try { work() } catch (e: Exception) {
+        when {
+            e is CancellationException -> log(e)
+            else -> throw e
+        }
     }

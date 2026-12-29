@@ -23,6 +23,8 @@ import { note, type Report } from "./context.ts";
 export const OVERLONG_MCP_SERVER = "plugin_desktop-commander_desktop-commander";
 export const OVERLONG_MCP_TOOL = "read_process_output";
 export const OVERLONG_TOOL_NAME = `mcp__${OVERLONG_MCP_SERVER}__${OVERLONG_MCP_TOOL}`;
+/** The longest tool name the upstream accepts. */
+const NAME_CAP = 64;
 export const OVERLONG_MCP_LOG_NAME = "mcp-handshake.jsonl";
 export const OVERLONG_MCP_SERVER_SCRIPT = "tools/e2e/fixtures/mcp_overlong_tool_server.ts";
 
@@ -72,9 +74,9 @@ export function plantOverlongMcp(scratch: string, root: string): void {
 
 /**
  * The receipt that proves the tool surface was REAL, read from the JSONL the planted server
- * appends per JSON-RPC method it serves. Two facts are asserted, and only these two are
- * observable: Claude Code completed the `initialize` handshake with the server, and it pulled
- * `tools/list` and was answered with OVERLONG_MCP_TOOL. Since Claude Code composes
+ * appends per JSON-RPC method it serves, and from the .mcp.json that named the server. The composed
+ * name must be over the 64-character cap, and two facts are observable: Claude Code completed the
+ * `initialize` handshake with the server, and it pulled `tools/list` and was answered with OVERLONG_MCP_TOOL. Since Claude Code composes
  * mcp__<server key>__<advertised tool>, a served tools/list IS the 68-char name entering this
  * session's tool surface — the surface the operator's muse turn carried when it 400d.
  *
@@ -134,11 +136,19 @@ export function mcpSurfaceOk(scratch: string): { ok: boolean; verdict: string } 
         `the composed name is no longer ${JSON.stringify(OVERLONG_TOOL_NAME)}`,
     };
   }
+  const planted = JSON.parse(readFileSync(join(scratch, ".mcp.json"), "utf8")) as { mcpServers: Record<string, unknown> };
+  const composed = `mcp__${Object.keys(planted.mcpServers).join()}__${OVERLONG_MCP_TOOL}`;
+  if (composed.length <= NAME_CAP) {
+    return {
+      ok: false,
+      verdict: `the planted tool composes to ${JSON.stringify(composed)}, ${composed.length} chars: not over the ${NAME_CAP}-char cap this arm exists to cross`,
+    };
+  }
   return {
     ok: true,
     verdict:
       `initialize + tools/list served; ${JSON.stringify(OVERLONG_MCP_TOOL)} advertised, so ` +
-      `${JSON.stringify(OVERLONG_TOOL_NAME)} (${OVERLONG_TOOL_NAME.length} chars) entered the session tool surface`,
+      `${JSON.stringify(composed)} (${composed.length} chars) entered the session tool surface`,
   };
 }
 

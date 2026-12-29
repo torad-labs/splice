@@ -16,7 +16,7 @@ import {
   EXPECTED_ROUNDS, TOGGLE_SYSTEM, TOGGLE_PROMPT, TOGGLE_RESPONSE, type MockState, counter, mockHandler,
 } from "./assertions.ts";
 import {
-  availablePorts, mockConfigure, startDaemon, stopDaemon, mockSeams, compareConfigure, stopProcess, stopServer,
+  availablePorts, mockConfigure, startDaemon, stopDaemon, isOwnHealth, mockSeams, compareConfigure, stopProcess, stopServer,
 } from "./daemon.ts";
 import { validatePromptExperiment, runComparison, finalizeReceipt } from "./receipts.ts";
 
@@ -158,6 +158,16 @@ export interface RunArgs {
 }
 
 export async function runCompare(args: RunArgs): Promise<void> {
+  const previous = process.env.SPLICE_PROBE_BEARER;
+  try {
+    await compareInDisposableDaemon(args);
+  } finally {
+    if (previous === undefined) delete process.env.SPLICE_PROBE_BEARER;
+    else process.env.SPLICE_PROBE_BEARER = previous;
+  }
+}
+
+async function compareInDisposableDaemon(args: RunArgs): Promise<void> {
   validatePromptExperiment(args);
   const artifact = resolve(args.artifact);
   const receipt = args.receipt;
@@ -173,7 +183,6 @@ export async function runCompare(args: RunArgs): Promise<void> {
   let server: PyServer | null = null;
   let loop: Promise<void> | null = null;
   let proc: Proc | null = null;
-  const previous = process.env.SPLICE_PROBE_BEARER;
   let phase = "startup";
   let category = "configuration_failure";
   let exitStatus: number | null = null;
@@ -221,6 +230,10 @@ export async function runCompare(args: RunArgs): Promise<void> {
               if (!(isPyObj(health) && typeof get(health, "ok") === "boolean" && isExactInt(get(health, "readyHeads")))) {
                 category = "invalid_health_response";
                 throw failure("isolated daemon returned invalid startup health");
+              }
+              if (!isOwnHealth(proc, health)) {
+                category = "foreign_control_port";
+                throw failure("the control port belongs to a different process");
               }
               if (get(health, "ok") === true && (get(health, "readyHeads") as { __pyNum: string }).__pyNum === "2") break;
             }
@@ -273,8 +286,6 @@ export async function runCompare(args: RunArgs): Promise<void> {
       if (!(isOSError(exc) || isValueError(exc) || isTypeError(exc))) throw exc;
       receiptError = exc as Error;
     }
-    if (previous === undefined) delete process.env.SPLICE_PROBE_BEARER;
-    else process.env.SPLICE_PROBE_BEARER = previous;
     if (primaryError === null) {
       // eslint-disable-next-line no-unsafe-finally
       if (cleanupError !== null) throw cleanupError;

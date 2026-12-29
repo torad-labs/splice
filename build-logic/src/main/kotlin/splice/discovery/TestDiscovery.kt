@@ -64,8 +64,8 @@ import java.io.StringReader
 import java.util.regex.Pattern
 import javax.xml.parsers.DocumentBuilderFactory
 
-/** One test class found in source: the Gradle project path it lives under, its (possibly
- *  nested-qualified, `Outer$Inner`) name, the path it was read from, and the test methods declared
+/** One test class found in source: the Gradle project path it lives under, its binary name with its
+ *  package (`splice.head.Outer$Inner`), the path it was read from, and the test methods declared
  *  at member depth. [count] is what the comparison calls the DENOMINATOR. [expandingMethods] is the
  *  subset of [methods] declared `@ParameterizedTest`, `@RepeatedTest` or `@TestFactory`: JUnit names
  *  their cases by argument or repetition, so they are matched by presence of extra cases, not by name. */
@@ -99,6 +99,9 @@ object SourceScan {
 
     private val CLASS_DECL_PATTERN: Pattern = Pattern.compile("""\bclass\s+(\w+)""")
 
+    // `package` is a hard keyword, so the first one in masked source is the file's own header.
+    private val PACKAGE_PATTERN: Pattern = Pattern.compile("""\bpackage\s+([\w.]+)""")
+
     // Short and fully qualified Jupiter annotations each declare one method, including repetitions.
     // group(1) stays the annotation NAME and group(2) the function name; every annotation but Test expands into cases.
     private val MEMBER_ITEM_PATTERN: Pattern =
@@ -114,7 +117,10 @@ object SourceScan {
     private const val PLAIN_ANNOTATION = "Test"
 
     // The JVM binary name of a nested class joins outer and inner with a dollar sign (Outer$Inner).
-    private const val NESTED_CLASS_JOIN = '$'
+    private const val NESTED_CLASS_JOIN = "$"
+
+    // The length of a block comment's opener and of its closer.
+    private const val COMMENT_MARK = 2
 
     private const val RAW_QUOTE = "\"\"\""
     private const val MASKED = 'x'
@@ -161,18 +167,39 @@ object SourceScan {
         // operator's servers...") read as a character literal would swallow the rest of the
         // line, braces and all, which is what made class bodies close early and counts read
         // as 1 in the original's own history.
-        source[at] == '`' -> HiddenSpan(closedBy(source, "`", at + 1), MASKED)
+        source[at] == '`' -> HiddenSpan(backtickEnd(source, at), MASKED)
         source.startsWith("//", at) -> HiddenSpan(source.indexOf('\n', at).takeIf { it >= 0 } ?: source.length, BLANK)
-        source.startsWith("/*", at) -> HiddenSpan(closedBy(source, "*/", at + 2), BLANK)
+        source.startsWith("/*", at) -> HiddenSpan(blockCommentEnd(source, at), BLANK)
         source.startsWith(RAW_QUOTE, at) -> HiddenSpan(rawStringEnd(source, at), MASKED)
         source[at] == '"' || source[at] == '\'' -> HiddenSpan(minOf(skipQuoted(source, at), source.length), MASKED)
         else -> null
     }
 
-    /** The index after the first [closer] at or past [from], or the end of the source when it never closes. */
-    private fun closedBy(source: String, closer: String, from: Int): Int {
-        val end = source.indexOf(closer, from)
-        return if (end < 0) source.length else end + closer.length
+    /** The index after the backtick that closes the one at [start], or the end of the source when it never closes. */
+    private fun backtickEnd(source: String, start: Int): Int {
+        val end = source.indexOf('`', start + 1)
+        return if (end < 0) source.length else end + 1
+    }
+
+    /** The index after the block comment starting at [start], or the end of the source when it never closes. Kotlin's
+     *  block comments nest, so the first closer ends only the innermost one. */
+    private fun blockCommentEnd(source: String, start: Int): Int {
+        var depth = 1
+        var i = start + COMMENT_MARK
+        while (i < source.length && depth > 0) {
+            i += when {
+                source.startsWith("/*", i) -> {
+                    depth += 1
+                    COMMENT_MARK
+                }
+                source.startsWith("*/", i) -> {
+                    depth -= 1
+                    COMMENT_MARK
+                }
+                else -> 1
+            }
+        }
+        return i
     }
 
     /** Kotlin closes a raw string on the LAST three quotes of a run: `""""a""""` holds `"a"`.
@@ -254,7 +281,7 @@ object SourceScan {
 
     /** The index after a raw string or quoted literal opening at [at], or null when none opens there. */
     private fun nestedLiteralEnd(source: String, at: Int): Int? = when {
-        source.startsWith(RAW_QUOTE, at) -> closedBy(source, RAW_QUOTE, at + RAW_QUOTE.length)
+        source.startsWith(RAW_QUOTE, at) -> rawStringEnd(source, at)
         source[at] == '"' || source[at] == '\'' -> skipQuoted(source, at)
         else -> null
     }
@@ -265,22 +292,37 @@ object SourceScan {
      *  DaemonConfig, ...)` — is followed by the next class's `{`, and taking that one would make a
      *  constructor-only data class look like a test class holding its neighbour's tests. */
     internal fun bodyRange(masked: String, start: Int): Pair<Int, Int>? {
-        var limit = masked.length
-        val boundaryMatcher = DECL_END_PATTERN.matcher(masked)
-        if (boundaryMatcher.find(start)) limit = boundaryMatcher.start()
-        val openAt = masked.indexOf('{', start)
-        if (openAt < 0 || openAt > limit) return null
-        var depth = 0
-        var i = openAt
+        val openAt = bodyOpen(masked, start) ?: return null
+        return closing(masked, openAt)?.let { openAt to it }
+    }
+
+    /** The index of the brace that opens the body of the declaration at [start], or null when it ends without one.
+     *  Parentheses are stepped over whole: a brace inside them is a default argument's lambda, not the body. One that
+     *  closes what [start] did not open means [start] is inside an expression, where nothing is declared. */
+    private fun bodyOpen(masked: String, start: Int): Int? {
+        val boundary = DECL_END_PATTERN.matcher(masked)
+        var i = start
         while (i < masked.length) {
             when (masked[i]) {
-                '{' -> depth += 1
-                '}' -> {
-                    depth -= 1
-                    if (depth == 0) return openAt to i
-                }
+                '{' -> return i
+                ')' -> return null
+                '(' -> i = closing(masked, i) ?: return null
+                '\n' -> if (boundary.region(i, masked.length).lookingAt()) return null
             }
             i += 1
+        }
+        return null
+    }
+
+    /** The index of the bracket that closes the brace or parenthesis at [openAt], or null when it never closes. */
+    private fun closing(masked: String, openAt: Int): Int? {
+        val open = masked[openAt]
+        val close = if (open == '(') ')' else '}'
+        var depth = 0
+        for (i in openAt until masked.length) {
+            if (masked[i] == open) depth += 1
+            if (masked[i] == close) depth -= 1
+            if (depth == 0) return i
         }
         return null
     }
@@ -373,12 +415,13 @@ object SourceScan {
      *  [path] only label the result ([TestClass.module], [TestClass.path]); neither is read back, so
      *  a fixture string exercises the identical code path a real file does (see TestDiscoveryTest).
      *
-     *  A nested class gets its outer name as a qualifier (`Outer$Inner`), because that is how JUnit
-     *  writes the row it produces — measured against app's `inner class Heads` inside
+     *  A class is named by its package and every class around it (`splice.app.Outer$Inner`), because that
+     *  is how JUnit writes the row it produces — measured against app's `inner class Heads` inside
      *  SetupCommandTest, which ran as SetupCommandTest$Heads. */
     fun classesIn(source: String, module: String, path: String): List<TestClass> {
         val masked = mask(source)
         val spans = classSpans(masked)
+        val prefix = packagePrefix(source, masked)
         return spans.mapNotNull { span ->
             val body = (span.open + 1)..<span.close
             val members = memberItems(source.substring(body), masked.substring(body))
@@ -387,7 +430,7 @@ object SourceScan {
             } else {
                 TestClass(
                     module = module,
-                    name = qualifiedName(span, spans),
+                    name = prefix + qualifiedName(span, spans),
                     path = path,
                     methods = members.map { it.name },
                     expandingMethods = members.filter { it.expands }.map { it.name }.toSet(),
@@ -411,11 +454,17 @@ object SourceScan {
             .toList()
     }
 
-    /** [span]'s name, led by the innermost class around it when there is one (`Outer$Inner`). */
-    private fun qualifiedName(span: ClassSpan, spans: List<ClassSpan>): String {
-        val outer = spans.lastOrNull { it.encloses(span) }
-        return if (outer != null) "${outer.name}$NESTED_CLASS_JOIN${span.name}" else span.name
+    /** The file's package and a dot, or nothing in the default package. Read from [source] where [masked] has it: a
+     *  backtick segment is masked. */
+    private fun packagePrefix(source: String, masked: String): String {
+        val matcher = PACKAGE_PATTERN.matcher(masked)
+        if (!matcher.find()) return ""
+        return source.substring(matcher.start(1), matcher.end(1)).replace("`", "") + "."
     }
+
+    /** [span]'s name, led by every class around it, outermost first (`Outer$Middle$Inner`): [spans] is in source order. */
+    private fun qualifiedName(span: ClassSpan, spans: List<ClassSpan>): String =
+        (spans.filter { it.encloses(span) } + span).joinToString(NESTED_CLASS_JOIN) { it.name }
 
     /** Every test class under [testSourceDir] (recursively), tagged with [module] — the I/O boundary
      *  around [classesIn]. Replaces the original's MODULE_HOMES glob: splice.test-discovery.gradle.kts
@@ -489,10 +538,10 @@ object JUnitXml {
     /** [parseJUnitXml] over a real file — the I/O boundary. */
     fun parseJUnitXml(file: File): ParsedJUnitXml = parseJUnitXml(file.readText(), file.path)
 
-    /** The simple class name and [XmlRow] one JUnit XML document describes. */
+    /** The class name, package included, and [XmlRow] one JUnit XML document describes. */
     fun xmlRowFrom(xml: String, sourceName: String): Pair<String, XmlRow> {
         val parsed = parseJUnitXml(xml, sourceName)
-        return parsed.rootName.substringAfterLast('.') to XmlRow(parsed.rootTests, parsed.testcaseNames.toSet())
+        return parsed.rootName to XmlRow(parsed.rootTests, parsed.testcaseNames.toSet())
     }
 
     /** [xmlRowFrom] over a real file — the I/O boundary. */
@@ -529,7 +578,7 @@ object JUnitXml {
 
 private const val STATUS_WIDTH = 20
 private const val MODULE_WIDTH = 26
-private const val CLASS_WIDTH = 44
+private const val CLASS_WIDTH = 80
 
 // ── the comparison ──
 
@@ -538,7 +587,7 @@ private const val CLASS_WIDTH = 44
 object TestDiscovery {
 
     /** Every problem between [classes] (the denominator) and [xmlByModule] (the observation, module ->
-     *  simple class name -> row), by name; empty means green. [moduleDispositions] defaults to the real
+     *  class name -> row), by name; empty means green. [moduleDispositions] defaults to the real
      *  [silentModules] table above but is a parameter, never module-level mutable state, so a test can
      *  supply its own (see TestDiscoveryTest). */
     fun audit(
@@ -556,7 +605,7 @@ object TestDiscovery {
             "no test class with a @Test method was parsed from any subproject's src/test/kotlin; " +
                 "refusing to pass vacuously, because a green over an empty denominator is the " +
                 "very signal this wall exists to distrust"
-        xmlByModule.isEmpty() ->
+        xmlByModule.values.all { it.isEmpty() } ->
             "no JUnit XML found under any subproject's test-results directory; a checker " +
                 "reading an empty results directory is the bug it is hunting; verifyTestDiscovery " +
                 "depends on every Test task, so an empty read here means that dependency itself " +
@@ -592,17 +641,25 @@ object TestDiscovery {
     }
 
     /** The class's problem when JUnit did not run everything it declares, or null. A plain method must be
-     *  among the XML testcase names; each expanding method must account for one case beyond the plain ones. */
+     *  among the XML testcase names; each expanding method must account for one case beyond the plain ones. And no
+     *  Test task may run fewer cases than the class declares: [row] holds the lowest count, so a task that dropped a
+     *  test is caught even when another task's XML supplies the name. */
     private fun notDiscovered(testClass: TestClass, row: XmlRow): String? {
         val plain = testClass.methods.filter { it !in testClass.expandingMethods }
         val missing = plain.filter { it !in row.names }
         val expanding = testClass.methods.filter { it in testClass.expandingMethods }
         val casesBeyondPlain = row.count - (plain.size - missing.size)
         val expansionLost = expanding.isNotEmpty() && casesBeyondPlain < expanding.size
-        if (missing.isEmpty() && !expansionLost) return null
+        val short = row.count < testClass.count
+        if (missing.isEmpty() && !short) return null
         val never = missing + if (expansionLost) expanding else emptyList()
+        val what = if (never.isEmpty()) {
+            "every name is in some Test task's XML, but one task ran fewer"
+        } else {
+            "never ran: ${never.joinToString(", ")}"
+        }
         return "NOT DISCOVERED: ${testClass.module}:${testClass.name} declares ${testClass.count} test " +
-            "method(s), the XML reports ${row.count}; never ran: ${never.joinToString(", ")} (${testClass.path})"
+            "method(s), the XML reports ${row.count}; $what (${testClass.path})"
     }
 
     // ── the census (the --report verb, ported as a function instead of a CLI arm) ──
@@ -616,12 +673,12 @@ object TestDiscovery {
         xmlByModule: Map<String, Map<String, XmlRow>>,
     ): String {
         val lines = classes.sortedWith(compareBy({ it.module }, { it.name })).map { testClass ->
-            val observed = xmlByModule[testClass.module]?.get(testClass.name)?.count
+            val row = xmlByModule[testClass.module]?.get(testClass.name)
             censusRow(
-                censusMark(testClass, xmlByModule[testClass.module]?.get(testClass.name)),
+                censusMark(testClass, row),
                 testClass.module,
                 testClass.name,
-                "declared=${testClass.count} xml=${observed?.toString() ?: "none"}",
+                "declared=${testClass.count} xml=${row?.count ?: "none"}",
             )
         }
         return "tests-are-discovered: ${classes.size} test class(es) parsed from source\n" +

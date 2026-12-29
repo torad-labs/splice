@@ -4,10 +4,6 @@
 // with no re-anchor tier armed.
 package splice.head
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
-import io.ktor.client.plugins.defaultRequest
-import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -18,10 +14,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
@@ -30,12 +29,7 @@ import splice.core.auth.RefreshableAuthProvider
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.head.turn.LiveTurns
-import splice.head.turn.LiveTurnsByHead
-import splice.head.turn.LiveTurnsRoutes
-import splice.head.turn.LiveTurnsSource
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -58,16 +52,8 @@ class LiveTurnWillResumeTest {
     private class Rig(tmp: Path, stallReanchor: Duration) {
         val mock = MockChatGptUpstream()
         val turns = LiveTurns()
-        private val routes = LiveTurnsRoutes(
-            heads = TurnsHeadLookup { name ->
-                if (name == "codex") listOf(TurnsHead("codex", NoCompaction)) else emptyList()
-            },
-            registry = LiveTurnsSource { LiveTurnsByHead().apply { put("codex", turns) } },
-        )
-        private val client = HttpClient(CIO) {
-            defaultRequest { bearerAuth("test-inference-token") }
-            expectSuccess = false
-        }
+        private val routes = codexLiveRoutes(turns)
+        private val client = sessionClient()
         val head = HeadServer(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
@@ -114,23 +100,27 @@ class LiveTurnWillResumeTest {
             )
         }.bodyAsText()
 
-        /** The route's answer for the one live turn, once [ready] holds of it. */
+        /** The route's answer for the one live turn, once [ready] holds of it. Both fields must be JSON booleans: a
+         *  missing or mistyped one must not read as false, which two of these tests expect. */
         suspend fun live(ready: (Boolean) -> Boolean): Boolean = withTimeout(WAIT_MS) {
             while (true) {
                 val listed = Json.parseToJsonElement(routes.live("codex").body).jsonObject["turns"]!!.jsonArray
                 val turn = listed.singleOrNull()?.jsonObject
-                val seen = turn?.get("seen_output")?.jsonPrimitive?.content == "true"
-                val will = turn?.get("will_resume")?.jsonPrimitive?.content == "true"
-                if (seen && ready(will)) return@withTimeout will
+                if (turn != null) {
+                    val will = turn.flag("will_resume")
+                    if (turn.flag("seen_output") && ready(will)) return@withTimeout will
+                }
                 delay(POLL_MS)
             }
             @Suppress("UNREACHABLE_CODE")
             false
         }
-    }
 
-    private object NoCompaction : HeadCompactSource {
-        override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
+        private fun JsonObject.flag(name: String): Boolean {
+            val value = getValue(name).jsonPrimitive
+            check(!value.isString) { "$name must be a JSON boolean: $this" }
+            return value.boolean
+        }
     }
 
     @Test
@@ -148,7 +138,8 @@ class LiveTurnWillResumeTest {
             assertEquals(false, rig.live { !it }, "a round that has opened a tool call would not be continued")
 
             rig.mock.releaseTool()
-            held.await()
+            val answer = held.await()
+            assertTrue("get_thing" in answer && "event: message_stop" in answer, answer)
         } finally {
             rig.close()
         }

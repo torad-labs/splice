@@ -33,6 +33,11 @@ class ParagraphStripTest {
                 "# Environment\n - The most recent Claude models are the Claude 5 family.",
             after,
         )
+        assertEquals(
+            Stripped("\n\nkeep", 1),
+            ParagraphStrip("DROP", source = "test").strip("\n\nkeep\n\nDROP"),
+            "the blank line a text opens with is kept when a later paragraph goes",
+        )
     }
 
     @Test

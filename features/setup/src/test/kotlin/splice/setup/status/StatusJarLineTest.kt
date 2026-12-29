@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
+import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.setup.TestHost
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,9 +33,10 @@ class StatusJarLineTest {
         )
         val jar = Files.writeString(spliceShare.resolve("splice.jar"), "jar-bytes")
         UserHome.within(tmp.resolve("home")) {
-            val healthy = StatusCommand(TestHost.out, TestHost.err, TestHost.jar).jarLine()
+            val status = StatusExtras(JdkAccountPoolRead(), TestHost.out, TestHost.jar)
+            val healthy = status.jarLine()
             assertTrue(healthy.endsWith("splice.jar"), healthy) // control: a readable jar is a path
-            val denied = withLoopedJar(jar) { StatusCommand(TestHost.out, TestHost.err, TestHost.jar).jarLine() }
+            val denied = withLoopedJar(jar) { status.jarLine() }
             assertTrue(denied.contains("unreadable"), denied)
         }
     }

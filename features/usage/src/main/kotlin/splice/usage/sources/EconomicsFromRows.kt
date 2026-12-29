@@ -75,33 +75,23 @@ internal class EconomicsRows {
     }
 }
 
-/** Reads one hour of economics back from the perf rows written inside it. */
-internal class EconomicsFromRows(private val price: TurnPrice, private val plans: AccountOnPlan = NoPlans) {
-    /** The hour [at] as its [rows] describe it, priced at the cards this daemon holds now. */
-    fun bucket(at: Long, rows: List<PerfRow>): EconomicsBucket {
+/** What an hour's rows sum to before anything is priced: its turns and local steps, tokens, bytes and tool partition. */
+internal class EconomicsSums {
+    fun of(at: Long, rows: List<PerfRow>): EconomicsBucket {
         val client = rows.filterNot { it.fields[PerfKeys.LOCAL_STEP] == 1L }
+        val absorbed = rows.map { TurnBill.absorbed(it.fields) }
         return EconomicsBucket(
             hour = at,
             counts = EconomicsTurnCounts(
                 turns = client.size.toLong(),
                 localSteps = (rows.size - client.size).toLong(),
-                // The same honesty the live rollup keeps: a turn whose billing never fully arrived is
-                // counted here and its observed values are summed, so the console says how many turns
-                // the hour could not bill rather than quietly reading the sum as complete.
-                unreportedUsageTurns = client.count { !TurnBill.fullyReported(it.fields) }.toLong(),
             ),
             // Input bills every round a turn absorbed beside its final one, the three sums the rollup
             // keeps; output has no absorbed half, so it is the plain sum.
             tokens = BucketTokens(
-                inTokens = rows.sumOf {
-                    (it.fields[PerfKeys.IN_TOKENS] ?: 0) + TurnBill.absorbed(it.fields).inputTokens
-                },
-                cachedTokens = rows.sumOf {
-                    (it.fields[PerfKeys.CACHED_TOKENS] ?: 0) + TurnBill.absorbed(it.fields).cachedTokens
-                },
-                cacheWriteTokens = rows.sumOf {
-                    (it.fields[PerfKeys.CACHE_WRITE_TOKENS] ?: 0) + TurnBill.absorbed(it.fields).cacheWriteTokens
-                },
+                inTokens = plain(rows, PerfKeys.IN_TOKENS) + absorbed.sumOf { it.inputTokens },
+                cachedTokens = plain(rows, PerfKeys.CACHED_TOKENS) + absorbed.sumOf { it.cachedTokens },
+                cacheWriteTokens = plain(rows, PerfKeys.CACHE_WRITE_TOKENS) + absorbed.sumOf { it.cacheWriteTokens },
                 outTokens = plain(rows, PerfKeys.OUT_TOKENS),
             ),
             bytes = BucketBytes(
@@ -114,6 +104,27 @@ internal class EconomicsFromRows(private val price: TurnPrice, private val plans
                 // Only turns that actually reported a partition, so a head that cannot defer averages
                 // over zero turns instead of being diluted by turns that never had the choice.
                 deferralTurns = client.count { it.fields[PerfKeys.TOOLS_EAGER] != null }.toLong(),
+            ),
+        )
+    }
+
+    private fun plain(rows: List<PerfRow>, key: String): Long = rows.sumOf { it.fields[key] ?: 0L }
+}
+
+/** Reads one hour of economics back from the perf rows written inside it. */
+internal class EconomicsFromRows(private val price: TurnPrice, private val plans: AccountOnPlan = NoPlans) {
+    private val sums = EconomicsSums()
+
+    /** The hour [at] as its [rows] describe it, priced at the cards this daemon holds now. */
+    fun bucket(at: Long, rows: List<PerfRow>): EconomicsBucket {
+        val client = rows.filterNot { it.fields[PerfKeys.LOCAL_STEP] == 1L }
+        val summed = sums.of(at, rows)
+        return summed.copy(
+            counts = summed.counts.copy(
+                // The same honesty the live rollup keeps: a turn whose billing never fully arrived is
+                // counted here and its observed values are summed, so the console says how many turns
+                // the hour could not bill rather than quietly reading the sum as complete.
+                unreportedUsageTurns = client.count { !TurnBill.fullyReported(it.fields) }.toLong(),
             ),
             // The turns the upstream refused with a named 429, the provider's own 429 relayed to the client
             // included (RATE_LIMIT_RELAYED, an attempted turn, so not a local refusal). A 429 that ended as a
@@ -163,9 +174,8 @@ internal class EconomicsFromRows(private val price: TurnPrice, private val plans
         )
     }
 
-    private fun plain(rows: List<PerfRow>, key: String): Long = rows.sumOf { it.fields[key] ?: 0L }
-
-    private fun signature(bucket: EconomicsBucket): List<Long> = listOf(
+    /** The counts and token sums an hour is known by. */
+    fun signature(bucket: EconomicsBucket): List<Long> = listOf(
         bucket.turns,
         bucket.localSteps,
         bucket.inTokens,

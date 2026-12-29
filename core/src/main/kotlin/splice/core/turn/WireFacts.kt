@@ -26,7 +26,7 @@ public class WireFacts {
 
     public fun noteTool(id: String) {
         tool.set(true)
-        if (id.isNotEmpty() && toolIds.size < MAX_TOOL_IDS) toolIds.add(id)
+        if (id.isNotBlank() && toolIds.size < MAX_TOOL_IDS) toolIds.add(id)
     }
 
     public fun noteText() {

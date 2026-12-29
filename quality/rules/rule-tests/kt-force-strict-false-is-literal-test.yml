@@ -14,6 +14,13 @@ valid:
             put(FIELD_DEFER_LOADING, true)
         }
     }
+  # the literal key and the if spelling, set to the literal false
+  - 'when { forceStrictFalse -> put("strict", false) }'
+  - 'if (forceStrictFalse) put(FIELD_STRICT, false)'
+  - 'if (forceStrictFalse) put(FIELD_DEFER_LOADING, true)'
+  # the other branch passes the tool's own value through
+  - 'if (!forceStrictFalse) strict?.let { put(FIELD_STRICT, it) }'
+  - 'if (forceStrictFalse) put(FIELD_STRICT, false) else put(FIELD_STRICT, t.strict)'
 invalid:
   # the bypass this widening closes: same guard, redundant `== true` spelling, non-literal value
   - 'when { forceStrictFalse == true -> put(FIELD_STRICT, t.strict == true) }'
@@ -21,3 +28,9 @@ invalid:
   - 'when { forceStrictFalse -> put(FIELD_STRICT, t.strict) }'
   - 'when { forceStrictFalse -> put(FIELD_STRICT, strict == true) }'
   - 'when { forceStrictFalse -> put(FIELD_STRICT, true) }'
+  # the key spelled as its literal
+  - 'when { forceStrictFalse -> put("strict", true) }'
+  # the guard spelled as an if
+  - 'if (forceStrictFalse) put(FIELD_STRICT, t.strict)'
+  - 'if (quirks.tools.forceStrictFalse) { put("strict", t.strict == true) }'
+  - 'if (!forceStrictFalse) put(FIELD_STRICT, t.strict) else put(FIELD_STRICT, true)'

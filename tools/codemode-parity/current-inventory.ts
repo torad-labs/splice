@@ -5,7 +5,7 @@ import { sha256 } from "./qualification";
 import { currentRecordPath, writeCurrentRecord } from "./current-records";
 import { resolveCurrentSource } from "./current-source";
 import { foreignMemberScope, type ForeignScope, type ForeignScopeIssue, type GeneratedScopeResolution, type RepresentationScope, type CompilerScopeTrace, type CompilerScopeFallback } from "./current-foreign-scope";
-import { projectReferenceTargets } from "./current-project-references";
+import { cargoCrateName, projectReferenceTargets, rustTestPath as testPath } from "./current-project-references";
 import { compilerScope, loadCompilerScopeIndex, unstagedCompilerFiles, type CompilerScope, type CompilerScopeIdentity } from "./current-compiler-scope";
 
 export type SourceUnit = {
@@ -29,7 +29,6 @@ export type CurrentInventory = {
   ownershipPolicy?: OwnershipPolicy;
 };
 const marker = /code[_-]mode|CodeMode|codeMode/;
-const testPath = /(?:^|\/)(?:tests?|benches|examples)(?:\/|\.)|(?:_tests|_test|_test_support|test_support)\.rs$/;
 const kinds = ["function_item", "function_signature_item", "struct_item", "enum_item", "enum_variant", "field_declaration",
   "ordered_field_declaration_list", "type_item", "const_item", "static_item", "trait_item", "mod_item", "macro_definition", "impl_item"];
 const jsKinds = ["function_declaration", "function_expression", "method_definition", "arrow_function", "class_declaration", "variable_declarator"];
@@ -82,7 +81,7 @@ async function extractMatches(repo: string, sources: Map<string, Buffer>): Promi
 }
 /** Imported source helpers can carry CodeMode behavior without mentioning CodeMode in their own names. */
 function dependencyClosure(blobs: GitFile[], primary: GitFile[]): Map<string, { names: Set<string>; owners: Set<"native-host" | "ported">; roots: Set<string> }> {
-  const manifests = blobs.filter(file => /\/Cargo\.toml$/.test(file.path)).map(file => ({ root: dirname(file.path), name: file.source.match(/\bname\s*=\s*"([^"]+)"/)?.[1]?.replaceAll("-", "_") }));
+  const manifests = blobs.filter(file => /\/Cargo\.toml$/.test(file.path)).map(file => ({ root: dirname(file.path), name: cargoCrateName(file.source) }));
   const owner = (path: string) => manifests.filter(crate => path.startsWith(crate.root + "/")).sort((left, right) => right.root.length - left.root.length)[0];
   const index = new Map<string, Array<{ file: GitFile; kind: string; name: string }>>();
   for (const file of blobs.filter(file => file.path.endsWith(".rs") && !testPath.test(file.path))) {
@@ -300,16 +299,8 @@ export async function generateCurrentInventory(sourceRepo: string, revision: str
       const tests = found.filter(item => item.ruleId === "mod_item" && (/^\s*(?:pub\s+)?mod\s+(?:tests|test)\b/.test(item.text) ||
         /#\[cfg\(test\)\]\s*$/.test(sourceBytes.subarray(Math.max(0, item.range.byteOffset.start - 100), item.range.byteOffset.start).toString())));
       const scoped = found.filter(item => (kinds.includes(item.ruleId) || jsKinds.includes(item.ruleId)) && !tests.some(test => test.range.byteOffset.start <= item.range.byteOffset.start && test.range.byteOffset.end >= item.range.byteOffset.end));
-      const roots = scoped.filter(item => (marker.test(item.text) || dependencies.get(file.path)?.names.has(unitLabel(item.ruleId, item.text))) && item.ruleId !== "impl_item" && item.ruleId !== "mod_item");
-      // Follow helper calls within a dependency file as well as its imported public entrypoint.
-      if (discovery === "dependency") for (let index = 0; index < roots.length; index++) {
-        for (const candidate of scoped) if (["function_item", "const_item", "static_item", "type_item", "struct_item", "enum_item", "impl_item"].includes(candidate.ruleId) && !roots.includes(candidate)) {
-          const name = unitLabel(candidate.ruleId, candidate.text);
-          if (candidate.ruleId === "impl_item") {
-            if (["struct_item", "enum_item", "type_item"].includes(roots[index]!.ruleId) && new RegExp(`\\b${unitLabel(roots[index]!.ruleId, roots[index]!.text)}\\b`).test(candidate.text.slice(0, candidate.text.indexOf("{")))) roots.push(candidate);
-          } else if (/^[A-Za-z_]\w*$/.test(name) && new RegExp(candidate.ruleId === "function_item" ? `(?<![.\\w])${name}\\s*\\(` : `\\b${name}\\b`).test(roots[index]!.text)) roots.push(candidate);
-        }
-      }
+      // Only JavaScript is selected by text. Every Rust declaration stays in the census, and its scope comes from the closure above.
+      const roots = file.path.endsWith(".rs") ? [] : scoped.filter(item => marker.test(item.text) || dependencies.get(file.path)?.names.has(unitLabel(item.ruleId, item.text)));
       const covers = (root: Match, item: Match) => {
         if (root.range.byteOffset.start > item.range.byteOffset.start || root.range.byteOffset.end < item.range.byteOffset.end) return false;
         // A shared Config/Feature enum can mention CodeMode without making its unrelated fields CodeMode behavior.
@@ -345,8 +336,8 @@ export async function generateCurrentInventory(sourceRepo: string, revision: str
         const declaration = /\b(rpc|message|enum|service|oneof)\s+(\w+)|\b(?:repeated\s+|optional\s+)?[.\w]+\s+(\w+)\s*=\s*\d+|\b(\w+)\s*=\s*\d+/g;
         for (const item of clean.matchAll(declaration)) {
           const kind = item[1] ? `proto-${item[1]}` : item[3] ? "proto-field" : "proto-enum-value";
-          const label = item[2] ?? item[3] ?? item[4]!; const start = item.index!;
-          emit(kind, item[0], start, start + item[0].length, clean.slice(0, start).split("\n").length);
+          const label = item[2] ?? item[3] ?? item[4]!, before = file.source.slice(0, item.index!);
+          emit(kind, item[0], Buffer.byteLength(before), Buffer.byteLength(file.source.slice(0, item.index! + item[0].length)), before.split("\n").length);
           units.at(-1)!.label = label; if (kind === "proto-rpc") grpcMethods.push(label);
         }
       }

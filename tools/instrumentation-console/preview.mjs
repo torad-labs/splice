@@ -7,9 +7,14 @@ let profile = null;
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1'), state = url.searchParams.get('state') || 'partial';
   if (url.pathname.startsWith('/api/')) {
-    const body = req.method === 'GET' ? null : await new Promise((done) => { let text = ''; req.on('data', (x) => { text += x; }); req.on('end', () => done(JSON.parse(text || '{}'))); });
+    let body = null;
+    if (req.method !== 'GET') {
+      let text = ''; for await (const x of req) text += x;
+      try { body = JSON.parse(text || '{}'); }
+      catch { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'malformed_json' })); return; }
+    }
     let data = response(req.url, state);
-    if (url.pathname === '/api/perf/objectives' && req.method === 'PUT') { Object.assign(settings, body); data = { status: 'ok', revision: 'canonical-fixture-r2' }; }
+    if (url.pathname === '/api/perf/objectives' && req.method === 'PUT') { Object.assign(settings, body, { revision: 'canonical-fixture-r2' }); data = { status: 'ok', revision: settings.revision }; }
     if (url.pathname === '/api/perf/profiles' && req.method === 'POST') { profile = { ...data, status: 'running', until_ms: null, artifact_available: false, settings: body }; data = profile; }
     if (url.pathname.endsWith('/stop')) { profile = { ...profile, status: 'aborted', until_ms: Date.now(), artifact_available: false }; data = profile; }
     if (req.method === 'GET' && profile && /\/profiles(?:\/fixture-profile)?$/.test(url.pathname)) data = profile;
@@ -29,4 +34,4 @@ const view=PERF_CONSOLE.create({document,API,setTimeout,clearTimeout,setInterval
   try { const bytes = await readFile(file); const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }; res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream' }); res.end(bytes); }
   catch { res.writeHead(404); res.end(); }
 });
-server.listen(Number(process.env.SPLICE_CONSOLE_FIXTURE_PORT || 4318), '127.0.0.1', () => console.log('Performance fixture http://127.0.0.1:4318/preview.html'));
+server.listen(Number(process.env.SPLICE_CONSOLE_FIXTURE_PORT || 4318), '127.0.0.1', () => console.log(`Performance fixture http://127.0.0.1:${server.address().port}/preview.html`));

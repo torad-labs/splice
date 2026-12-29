@@ -61,6 +61,15 @@ class TopologyWriterTest {
         WallClock { NOW },
     )
 
+    /** A writer that reads [FILE] alone, for a head whose endpoint served `m9` at start. */
+    private fun served(): TopologyWriter = TopologyWriter(
+        file,
+        tmp.resolve("backups"),
+        TopologyParse { text -> topology().also { require(text == FILE) { "unpredicted" } } },
+        WallClock { NOW },
+        discovered = { key -> if (key == "ex") listOf(DiscoveredModel("m9")) else emptyList() },
+    )
+
     /** [requested], built from what [FILE] decodes to, as every edit here is. */
     private fun TopologyWriter.edit(requested: Topology): TopologyWriteResult = write(requested, tree(topology()))
 
@@ -138,14 +147,7 @@ class TopologyWriterTest {
     @Test
     fun `a head roster naming a model its endpoint served is not refused as undeclared`() {
         val roster = head(PORT).copy(models = listOf(HeadModel("m1"), HeadModel("m9")))
-        val served = TopologyWriter(
-            file,
-            tmp.resolve("backups"),
-            TopologyParse { text -> topology().also { require(text == FILE) { "unpredicted" } } },
-            WallClock { NOW },
-            discovered = { key -> if (key == "ex") listOf(DiscoveredModel("m9")) else emptyList() },
-        )
-        val findings = untouched(served.edit(topology(head = roster)))
+        val findings = untouched(served().edit(topology(head = roster)))
         assertTrue(findings.none { it.path == "heads.ex.models" }, findings.toString())
         assertTrue(findings.single().message.startsWith("the edit would not parse"), findings.toString())
     }
@@ -162,17 +164,10 @@ class TopologyWriterTest {
         }
         val findings = untouched(writer(mapOf(FILE to topology())).edit(unlisting))
         assertTrue(findings.any { it.path == "heads.ex.model_slots" && "sonnet" in it.message }, findings.toString())
-        val served = TopologyWriter(
-            file,
-            tmp.resolve("backups"),
-            TopologyParse { text -> topology().also { require(text == FILE) { "unpredicted" } } },
-            WallClock { NOW },
-            discovered = { key -> if (key == "ex") listOf(DiscoveredModel("m9")) else emptyList() },
-        )
         val candidate = topology(head = mapped).let { t ->
             t.copy(providers = t.providers.mapValues { (_, p) -> p.copy(modelSlots = mapped.modelSlots) })
         }
-        val accepted = untouched(served.edit(candidate))
+        val accepted = untouched(served().edit(candidate))
         assertTrue(accepted.none { it.path == "heads.ex.model_slots" }, accepted.toString())
         assertTrue(accepted.single().message.startsWith("the edit would not parse"), accepted.toString())
     }

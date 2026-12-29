@@ -145,8 +145,12 @@ test("a refused choice keeps its reason across later reads; a failed read keeps 
     await expect(row(page, "antigravity").locator(".lr-why")).toHaveText("made-up refusal");
     await expect(row(page, "antigravity").getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
     fail = 500;
+    // the new version is drawn only once every read of that round, the failed one among them, has landed
+    s.answers["/api/upgrade"] = { installed: "1.2.4", latest: "1.2.4", rollback_target: null };
+    const failed = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/desktop/harnesses" && r.status() === 500);
     await page.evaluate(() => dispatchEvent(new CustomEvent("splice:signed-in")));
-    await page.waitForTimeout(800);
+    await failed;
+    await expect(page.locator('[data-part="splice"]')).toContainText("1.2.4");
     await expect(row(page, "antigravity").locator(".lr-why")).toHaveText("made-up refusal");
     await expect(row(page, "openai")).toBeVisible();
   } finally {

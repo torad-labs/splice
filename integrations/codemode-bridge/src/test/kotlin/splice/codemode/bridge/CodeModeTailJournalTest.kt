@@ -58,7 +58,7 @@ class CodeModeTailJournalTest : CodeModeTailJournalSupport() {
             val input = if (restart) {
                 manager.onHeadStop()
                 manager = bridge(EffectRuntime(effects))
-                restoredTailInput(manager, transcript(finished.calls, post.text))
+                restoredInput(manager, transcript(finished.calls, post.text))
             } else {
                 Json.parseToJsonElement(post.continuation.await()).jsonObject.getValue("input").jsonArray
             }
@@ -96,6 +96,7 @@ class CodeModeTailJournalTest : CodeModeTailJournalSupport() {
     private fun assertJournalBound(post: TailPost) {
         val tailBytes = JsonWire.byteSize(JsonArray(post.tail))
         val limit = tailBytes * TAIL_JOURNAL_FACTOR + TAIL_JOURNAL_METADATA_BYTES
+        assertTrue(post.journal.persisted > 0, "the journal was never measured")
         assertTrue(
             post.journal.persisted <= limit,
             "persisted=${post.journal.persisted} bytes for a $tailBytes-byte native tail; bound=$limit",

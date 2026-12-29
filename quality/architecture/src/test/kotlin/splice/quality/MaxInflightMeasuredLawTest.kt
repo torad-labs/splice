@@ -20,61 +20,56 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 internal object MaxInflightMeasured {
-    // The default is a typed count, `KnobDefault.Count(12L)`, or a bare literal from before the type.
-    private val KNOB = Regex(
-        "MAX_INFLIGHT\\(\\s*\"maxInflight\"[\\s\\S]*?,\\s*" +
-            "(?:KnobDefault\\.Count\\()?(\\d+)L\\s*\\)",
-    )
+    private val ENTRY = Regex("\\bMAX_INFLIGHT\\s*\\(")
+    private val COUNT = Regex("(?:typedDefault\\s*=\\s*)?KnobDefault\\.Count\\(([\\d_]+)L\\)")
     private val MEASURE = Regex("([\\d.]+)%\\s+turn failure at inflight\\s*<=\\s*(\\d+)")
 
-    /** One side's reading: the number, or why it could not be read. [detail] carries the measured
-     *  failure rate, which the verdict quotes back so a red says what the ceiling was measured from. */
-    private data class Read(val value: Long?, val problems: List<String>, val detail: String = "")
+    /** The measured-good ceiling, and the failure rate it was measured at, which the verdict quotes back. */
+    private data class Ceiling(val bound: Long, val failureRate: String)
 
-    private fun shippedDefault(source: String?, rel: String): Read {
-        if (source == null) return Read(null, listOf("$rel: missing — the knob enum carries the default under audit"))
-        val knob = KNOB.find(KotlinText.stripComments(source))
-            ?: return Read(
-                null,
-                listOf("$rel: MAX_INFLIGHT knob declaration not found (shape changed?) — refusing to pass vacuously"),
-            )
-        return Read(knob.groupValues[1].toLong(), emptyList())
+    /** The count the MAX_INFLIGHT entry itself declares, or null with the reason in [problems]. */
+    private fun shippedDefault(source: String?, rel: String, problems: MutableList<String>): Long? {
+        if (source == null) {
+            problems += "$rel: missing — the knob enum carries the default under audit"
+            return null
+        }
+        val code = KotlinText.stripComments(source)
+        val span = ENTRY.find(code)?.let { KotlinText.balancedSpan(code, it.range.last, '(', ')') }
+        val args = span?.let { KotlinText.splitTopLevel(code.substring(it.bodyStart, it.closerAt)) }.orEmpty()
+        val count = args.firstNotNullOfOrNull { COUNT.matchEntire(it.trim()) }
+        if (count == null) {
+            problems += "$rel: MAX_INFLIGHT knob declaration not found, or it declares no KnobDefault.Count (shape " +
+                "changed?) — refusing to pass vacuously"
+        }
+        return count?.groupValues?.get(1)?.replace("_", "")?.toLong()
     }
 
-    private fun measuredCeiling(example: String?, rel: String): Read {
+    private fun measuredCeiling(example: String?, rel: String, problems: MutableList<String>): Ceiling? {
         if (example == null) {
-            return Read(null, listOf("$rel: missing — the measured ceiling lives there and nowhere else"))
+            problems += "$rel: missing — the measured ceiling lives there and nowhere else"
+            return null
         }
         val measure = MEASURE.find(example)
-            ?: return Read(
-                null,
-                listOf(
-                    "$rel: no '<pct>% turn failure at inflight<=<n>' measurement line — the ceiling is read from " +
-                        "the config's own measurement, never hardcoded, so without it there is no ceiling to " +
-                        "grade against",
-                ),
-            )
-        return Read(measure.groupValues[2].toLong(), emptyList(), measure.groupValues[1])
+        if (measure == null) {
+            problems += "$rel: no '<pct>% turn failure at inflight<=<n>' measurement line — the ceiling is read from " +
+                "the config's own measurement, never hardcoded, so without it there is no ceiling to grade against"
+        }
+        return measure?.let { Ceiling(it.groupValues[2].toLong(), it.groupValues[1]) }
     }
 
     /** Pure: (knob source, example config text) -> problems. Both sides are read before either is
      *  judged, so a run where neither is readable says so about BOTH rather than about the first. */
     fun audit(knobSource: String?, knobRel: String, example: String?, exampleRel: String): List<String> {
-        val default = shippedDefault(knobSource, knobRel)
-        val ceiling = measuredCeiling(example, exampleRel)
-        val unreadable = default.problems + ceiling.problems
-        val shipped = default.value
-        val bound = ceiling.value
-        return when {
-            unreadable.isNotEmpty() -> unreadable
-            shipped == null || bound == null -> emptyList()
-            shipped <= bound -> emptyList()
-            else -> listOf(
-                "shipped maxInflight default $shipped exceeds the measured-good ceiling $bound " +
-                    "(${ceiling.detail}% turn failure at inflight<=$bound, $exampleRel). Re-measure, " +
-                    "or reconcile Knob.kt with splice's own measurement.",
-            )
-        }
+        val unreadable = mutableListOf<String>()
+        val shipped = shippedDefault(knobSource, knobRel, unreadable)
+        val ceiling = measuredCeiling(example, exampleRel, unreadable)
+        if (shipped == null || ceiling == null) return unreadable
+        if (shipped <= ceiling.bound) return emptyList()
+        return listOf(
+            "shipped maxInflight default $shipped exceeds the measured-good ceiling ${ceiling.bound} " +
+                "(${ceiling.failureRate}% turn failure at inflight<=${ceiling.bound}, $exampleRel). Re-measure, " +
+                "or reconcile Knob.kt with splice's own measurement.",
+        )
     }
 }
 
@@ -102,6 +97,10 @@ class MaxInflightMeasuredLawTest {
             "    // MAX_INFLIGHT(\"maxInflight\", KnobKind.NUMBER, listOf(\"CLAUDEX_MAX_INFLIGHT\"), 100L),\n" +
                 knob(12)
         val renamed = "enum class Knob { PORT(\"port\", KnobKind.NUMBER, listOf(), 1L) }"
+        // The next knob's default is never this one's.
+        val next = "    NEXT(\"next\", listOf(), KnobDefault.Count(1L)),\n"
+        val grouped = "    MAX_INFLIGHT(\"maxInflight\", listOf(), KnobDefault.Count(1_000L)),\n"
+        val uncounted = "    MAX_INFLIGHT(\"maxInflight\", listOf(), KnobDefault.NoCount),\n"
         // [problem count]: the boundary is green, one over is red, a commented-out old entry is history.
         listOf(
             audit(knob(12), EXAMPLE) to 0,
@@ -113,6 +112,8 @@ class MaxInflightMeasuredLawTest {
             audit(null, EXAMPLE) to 1,
             audit(knob(12), null) to 1,
             audit(renamed, EXAMPLE) to 1,
+            audit(grouped + next, EXAMPLE) to 1,
+            audit(uncounted + next, EXAMPLE) to 1,
         ).forEachIndexed { index, (hits, count) -> assertEquals(count, hits.size, "case $index: $hits") }
     }
 

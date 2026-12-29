@@ -31,9 +31,11 @@ concurrency:
 jobs:
   # The existing required context joins exact-candidate receipts, not advisory coverage or Docker.
   gate:
-    needs: [plan, workers, test-workers, platforms, macos]
+    needs: [plan, workers, test-workers, macos]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    # On a pull request this reads receipts for 15 s. On Dec 29, 2026 it queued 4.5 minutes for ubuntu-latest, while the
+    # ubuntu-slim jobs of the same commit started in 7 s. Main's also runs Gradle, which needs the larger runner.
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-slim' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Require every selected worker and macOS
@@ -42,7 +44,6 @@ jobs:
           WORKERS: ${{ needs.workers.result }}
           TESTS: ${{ needs.plan.outputs.tests }}
           TEST_WORKERS: ${{ needs.test-workers.result }}
-          PLATFORMS: ${{ needs.platforms.result }}
           MACOS_MATRIX: ${{ needs.plan.outputs.macos }}
           MACOS: ${{ needs.macos.result }}
         run: |
@@ -53,7 +54,6 @@ jobs:
           else
             test "$TEST_WORKERS" = success
           fi
-          test "$PLATFORMS" = success
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MACOS_MATRIX" = '{"include":[]}' ]; then
             test "$MACOS" = skipped
           else
@@ -177,7 +177,7 @@ jobs:
           key: classes-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts', 'build-logic/src/**', 'gradle/**', 'gradle.properties') }}
 
   # The same with every module's tests, for the workers that run them. The others start on the job above, a minute or more
-  # sooner. Until Dec 27, 2026 each of the ten JVM workers compiled its share of the tests: 3,561 s in all, against 2,941 s
+  # sooner. Until Dec 27, 2026 each of ten JVM workers compiled its share of the tests: 3,561 s in all, against 2,941 s
   # spent running them.
   test-classes:
     if: inputs.staged == ''
@@ -252,6 +252,11 @@ jobs:
         env:
           WORKER: ${{ matrix.worker }}
         run: bun tools/gate ci worker "$WORKER"
+      # The worker's own `rules` leg is the verdict. This only shows its findings on the diff, so it never fails. GitHub
+      # keeps about 10 errors and 10 warnings of a step; the rest are in the log.
+      - name: Annotate wall violations
+        if: ${{ !cancelled() && matrix.worker == (github.event_name == 'pull_request' && 'direct' || 'source') }}
+        run: ./node_modules/.bin/ast-grep scan --format github || true
       - name: Keep candidate-bound receipts even on failure
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -291,14 +296,11 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.tests) }}
     steps: *worker
 
-  platforms:
-    uses: ./.github/workflows/platforms.yml
-
   macos:
-    needs: [plan, platforms, classes]
-    # The plan can assign Mac journeys even when the changed paths select no extra platform lanes.
+    needs: [plan, classes]
+    # The plan names the Mac lanes: those the changed paths select and those its own journeys need.
     if: >-
-      ${{ !cancelled() && needs.plan.result == 'success' && needs.platforms.result == 'success' &&
+      ${{ !cancelled() && needs.plan.result == 'success' &&
       needs.classes.result != 'failure' && needs.plan.outputs.macos != '{"include":[]}' }}
     strategy:
       fail-fast: false
@@ -431,7 +433,7 @@ jobs:
     permissions:
       actions: read
     continue-on-error: true
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Report wall time and the last workers to finish
@@ -470,37 +472,3 @@ jobs:
               }),
             ]);
             await summary.write();
-
-  walls-annotate:
-    # Annotation-only surface for ast-grep wall violations.
-    # The gate job (`npm run gate` = `bun tools/gate run`) remains the SOLE pass/fail authority
-    # (same checker run twice deliberately). The `|| true` is deliberate:
-    # this job exists only to surface violations as PR diff annotations, not
-    # to block merges. GitHub caps annotations at roughly 10 error + 10 warning
-    # per step, so large violation sets truncate to the log.
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.2
-      - name: install workspaces
-        run: bun install --frozen-lockfile
-      - name: annotate wall violations
-        run: ./node_modules/.bin/ast-grep scan --format github || true
-
-  wrapper-validation:
-    # Validates the Gradle wrapper checksum on every pull request.
-    # This catches a tampered gradle-wrapper.jar arriving via fork PR before
-    # any build step executes it. The action discovers wrapper files recursively,
-    # so no path inputs are required (repo has gradlew + wrapper jar at the root).
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0

@@ -165,7 +165,7 @@ public class ClaudeFolderAuth(
         return when (val attempt = refresh.rotate(held.refreshToken)) {
             is RefreshAttempt.Granted -> {
                 val rotated = attempt.tokens
-                renewal.persist(document.rewrite(held.document, rotated))
+                renewal.persist(document.mergedAuthJson(held.document, rotated))
                 // Carry the verified account onto the renewed token and reprove in the background.
                 document.keyOf(rotated.accessToken)?.let { renewedKey ->
                     document.keyOf(held.accessToken)?.let { profiles?.read(it) }

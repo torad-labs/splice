@@ -10,7 +10,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.core.parse.AnthropicParse
@@ -18,10 +17,9 @@ import splice.core.reasoning.ReasoningReplay
 import splice.core.turn.TurnOutcome
 import splice.core.turn.TurnScope
 import splice.core.util.JsonScalars
-import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeStep
 
-class CodeModeClearedCallbackChainTest : CodeModeBridgeTestSupport() {
+class CodeModeClearedCallbackChainTest : CodeModeClearedChainSupport() {
     private data class Chain(
         val manager: CodexCodeModeBridge,
         val history: List<JsonObject>,
@@ -43,13 +41,11 @@ class CodeModeClearedCallbackChainTest : CodeModeBridgeTestSupport() {
             }
             val next = message("Inspect next.")
             val sent = exchange(manager, cleared + next, completedOutcome()).second
-            val results = cleared.filter { JsonScalars.str(it, "type") == "function_call_output" }
-            assertTrue(results.isNotEmpty())
-            results.forEach { result ->
-                assertTrue(result in sent, "${JsonScalars.str(result, "call_id")} goes out cleared")
-            }
-            val calls = chain.canonical.filter { JsonScalars.str(it, "type") == "custom_tool_call" }
-            val gpts = calls.mapNotNull { JsonScalars.str(it, "call_id") }.toSet()
+            val pairs = cleared.filter { JsonScalars.str(it, "type") in CLIENT_CALL_TYPES }
+            assertEquals(4, pairs.size, "both scripts' calls and results")
+            assertEquals(pairs, sent.filter { JsonScalars.str(it, "type") in CLIENT_CALL_TYPES })
+            val gpts = scriptIds(chain.canonical)
+            assertEquals(listOf("outer-chain-1", "outer-chain-2"), gpts, "GPT was sent both scripts before the clear")
             assertFalse(sent.any { JsonScalars.str(it, "call_id") in gpts })
             assertEquals(next, sent.last())
         }
@@ -126,13 +122,7 @@ class CodeModeClearedCallbackChainTest : CodeModeBridgeTestSupport() {
                 ),
             ),
         )
-        val sink = RecordingSink()
-        var sent = emptyList<JsonObject>()
-        checkNotNull(request.roundInterceptor).intercept(request.requestBody.toString(), sink) { posted ->
-            sent = Json.parseToJsonElement(posted).jsonObject.getValue("input").jsonArray.map { it.jsonObject }
-            RoundResult.Outcome(outcome)
-        }
-        return sink to sent
+        return post(request, outcome)
     }
 
     private fun clientMessage(item: JsonObject): JsonObject = when (JsonScalars.str(item, "type")) {
@@ -186,10 +176,6 @@ class CodeModeClearedCallbackChainTest : CodeModeBridgeTestSupport() {
             put("output", text)
         },
     )
-    private fun message(text: String): JsonObject = buildJsonObject {
-        put("role", "user")
-        put("content", text)
-    }
 
     private fun reasoning(n: Int): String = checkNotNull(
         ReasoningReplay.encodeReasoningEnvelope(
@@ -203,3 +189,4 @@ class CodeModeClearedCallbackChainTest : CodeModeBridgeTestSupport() {
 }
 
 private const val CHAIN_CLEAR_MARKER = "[Old tool result content cleared]"
+private val CLIENT_CALL_TYPES = setOf("function_call", "function_call_output")

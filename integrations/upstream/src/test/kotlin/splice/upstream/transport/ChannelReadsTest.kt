@@ -2,14 +2,12 @@
 // upstream-error-body readers, which carried the PRE-fix shape (review 2026-08-28, PR 99 comments
 // 2 and 6). SseReaderTest already pins the spurious-wakeup cap end to end THROUGH this primitive;
 // what it cannot reach is the other guard, so the cancellation property is pinned here directly.
-// The TornChannel double mirrors SseReaderTest's: readBuffer is always empty, so readAvailable
-// returns 0, and awaitContent lies, so the loop never suspends. That is the degenerate peer of the
-// 600%-CPU / "connection closed mid-response" incident, and the shape in which ensureActive() is
-// the ONLY cancellation point that exists.
+// TornChannel never suspends a reader. That is the degenerate peer of the 600%-CPU / "connection
+// closed mid-response" incident, and the shape in which ensureActive() is the ONLY cancellation
+// point that exists.
 package splice.upstream.transport
 
 import io.ktor.utils.io.ByteChannel
-import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.close
 import io.ktor.utils.io.writeFully
@@ -19,8 +17,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.Buffer
-import kotlinx.io.Source
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -80,18 +76,6 @@ class ChannelReadsTest {
         val channel = ByteChannel()
         channel.cancel(CancellationException("Request timeout has expired", IOException("timeout")))
         val _ = assertThrows<CancellationException> { ChannelReads.readAvailableOrEof(channel, ByteArray(16)) }
-    }
-
-    @OptIn(io.ktor.utils.io.InternalAPI::class)
-    private class TornChannel(private val onAwait: () -> Unit = {}) : ByteReadChannel {
-        override val closedCause: Throwable? = null
-        override val isClosedForRead: Boolean = false
-        override val readBuffer: Source = Buffer() // always empty -> readAvailable returns 0
-        override suspend fun awaitContent(min: Int): Boolean {
-            onAwait()
-            return true // lies: claims content, delivers none
-        }
-        override fun cancel(cause: Throwable?) { /* test double: nothing to cancel */ }
     }
 
     private companion object {

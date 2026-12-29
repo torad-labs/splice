@@ -29,10 +29,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.CredentialKey
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -46,6 +42,7 @@ import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.headDeps
 import splice.head.quotaFor
+import splice.head.syntheticSuccessWire
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -180,13 +177,6 @@ class ModelWeekHoldTurnTest {
  *  model when null. */
 private data class WeekRefusal(val claim: String, val resetIn: Long, val models: Set<String>?)
 
-private class WeekLogin(private val token: String) : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer(token)
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "synthetic")
-    override fun observedCredentialKey(): String? = CredentialKey.fromCredentials(Credentials.Bearer(token))
-}
-
 /** Three logins in the order two, four, eight, eight the primary; the upstream refuses each as [refusals] says. */
 private class WeekRig(directory: Path, refusals: Map<String, WeekRefusal>) {
     /** Each request the upstream received: the login it came on and the model it asked for. */
@@ -218,7 +208,7 @@ private class WeekRig(directory: Path, refusals: Map<String, WeekRefusal>) {
                 request.responseBody.use { it.write(bytes) }
             } else {
                 request.responseHeaders.add("Content-Type", "text/event-stream")
-                val bytes = success(model).toByteArray()
+                val bytes = syntheticSuccessWire(model).toByteArray()
                 request.sendResponseHeaders(200, bytes.size.toLong())
                 request.responseBody.use { it.write(bytes) }
             }
@@ -230,7 +220,7 @@ private class WeekRig(directory: Path, refusals: Map<String, WeekRefusal>) {
             PoolAccount(
                 label = label,
                 primary = label == "eight",
-                auth = WeekLogin(label),
+                auth = SyntheticLogin(label),
                 quota = AccountQuotaSource { null },
                 cooldown = RateLimitCooldown(
                     ElapsedClock { 0L },
@@ -254,7 +244,7 @@ private class WeekRig(directory: Path, refusals: Map<String, WeekRefusal>) {
                     defaultContextWindow = 200_000,
                 ),
                 pinnedModel = OPUS,
-                auth = WeekLogin("eight"),
+                auth = SyntheticLogin("eight"),
                 locations = ProviderLocations(baseUrl = "http://127.0.0.1:${server.address.port}"),
                 watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
             ),
@@ -306,16 +296,4 @@ private class WeekRig(directory: Path, refusals: Map<String, WeekRefusal>) {
         providerClient.close()
         server.stop(0)
     }
-}
-
-private fun success(model: String): String = listOf(
-    """{"type":"message_start","message":{"id":"msg_synthetic","type":"message",""" +
-        """"role":"assistant","model":"$model","usage":{"input_tokens":1,"output_tokens":0}}}""",
-    """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
-    """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"synthetic success"}}""",
-    """{"type":"content_block_stop","index":0}""",
-    """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}""",
-    """{"type":"message_stop"}""",
-).joinToString("\n\n", postfix = "\n\n") { event ->
-    "event: ${event.substringAfter("\"type\":\"").substringBefore('"')}\ndata: $event"
 }

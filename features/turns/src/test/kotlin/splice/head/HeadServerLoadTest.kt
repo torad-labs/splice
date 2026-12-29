@@ -76,8 +76,7 @@ private class HoldingSseUpstream {
      *  upstream again for it, and the connection left open is not the one its client was reading (Nov 13, 2026). */
     private val requests = ConcurrentHashMap<String, AtomicInteger>()
 
-    @Volatile
-    var release = CountDownLatch(1)
+    val release = CountDownLatch(1)
 
     val baseUrl: String get() = "http://127.0.0.1:${server.localPort}"
 
@@ -157,7 +156,6 @@ private class HoldingSseUpstream {
         // Record the peak BEFORE sending the "held" delta that the client uses to count down its
         // liveness latch — else the test can sample `peak` in the window between "delta on the wire"
         // and this increment for the last turn, reading n-1 despite all n being concurrently live.
-        val gate = release
         try {
             val now = held.incrementAndGet()
             peak.updateAndGet { maxOf(it, now) }
@@ -167,8 +165,8 @@ private class HoldingSseUpstream {
             // disconnect propagation) makes the next write throw, ending the hold — that is the
             // disconnect test's upstream-teardown observable.
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HOLD_CAP_S)
-            while (gate.count > 0 && System.nanoTime() < deadline) {
-                if (gate.await(KEEPALIVE_MS, TimeUnit.MILLISECONDS)) break
+            while (release.count > 0 && System.nanoTime() < deadline) {
+                if (release.await(KEEPALIVE_MS, TimeUnit.MILLISECONDS)) break
                 sse("""{"type":"noop"}""")
             }
         } finally {
@@ -277,7 +275,6 @@ class HeadServerLoadTest {
     @Test
     fun `holds N concurrent SSE turns simultaneously and finishes them all cleanly`() = runBlocking {
         val ramp = Semaphore(RAMP_CONCURRENCY)
-        mock.release = CountDownLatch(1) // re-arm regardless of test order
         val heldSeen = CountDownLatch(n)
 
         val turns = (1..n).map { i ->
@@ -329,7 +326,6 @@ class HeadServerLoadTest {
         // until the watchdog cap. This drives N real turns, kills the CLIENTS mid-hold, and
         // asserts both halves of the fix: gate slots return AND upstream connections die.
         val dn = DISCONNECT_N
-        mock.release = CountDownLatch(1) // re-arm regardless of test order
         val heldSeen = CountDownLatch(dn)
         val turns = (1..dn).map { i ->
             async(Dispatchers.IO) {
@@ -341,6 +337,9 @@ class HeadServerLoadTest {
         val allLive = withContext(Dispatchers.IO) { heldSeen.await(60, TimeUnit.SECONDS) }
         assertTrue(allLive, "expected $dn live streams before disconnecting")
         assertEquals(dn, gate.snapshot().inflight, "gate must hold $dn slots mid-stream")
+        // A client whose stream failed or ended by itself would free its slot without the disconnect under test.
+        val endedEarly = turns.filter { it.isCompleted }.map { it.await() }
+        assertEquals(emptyList<Result<String>>(), endedEarly, "every client still reads its stream when it leaves")
 
         // Kill every CLIENT — the gateway must notice and tear down its upstream legs.
         val cancelledMarkers = (1..dn).map { "hold $it" }.toSet()

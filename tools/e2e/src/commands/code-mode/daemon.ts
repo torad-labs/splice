@@ -1,6 +1,6 @@
 import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dumps, obj } from "../../compat/python-json.ts";
+import { dumps, obj, type PyValue } from "../../compat/python-json.ts";
 import { freePorts } from "../../../../lib/testing/ports.ts";
 import { type PyServer } from "../../compat/python-http.ts";
 import {
@@ -71,6 +71,11 @@ command = "claude-${name}"
   });
 }
 
+/** Whether [health] is [proc]'s own answer. The ports are picked and released before Java binds them, so another process
+ *  may answer there, and what follows carries a bearer. Our daemon counts a head ready only while it holds that head's
+ *  port, so its own readyHeads vouches for the heads too. */
+export const isOwnHealth = (proc: Proc, health: PyValue): boolean => pyEq(get(health, "pid"), int(proc.pid));
+
 export async function startDaemon(
   root: string, artifact: string, env: Record<string, string>, control: number, timeoutSeconds = DAEMON_READY_SECONDS,
 ): Promise<[Proc, number]> {
@@ -96,13 +101,15 @@ export async function startDaemon(
         return status !== null ? `exit ${status}` : null;
       },
       isReady: async () => {
+        let health: PyValue;
         try {
-          const health = await mockSeams.requestJson(control, "GET", "/health", undefined, null, 1);
-          return truthy(get(health, "ok")) && pyEq(get(health, "readyHeads"), int(2));
+          health = await mockSeams.requestJson(control, "GET", "/health", undefined, null, 1);
         } catch (e) {
           if (!(isOSError(e) || isValueError(e))) throw e;
           return false;
         }
+        if (!isOwnHealth(proc, health)) throw failure("the control port belongs to a different process");
+        return truthy(get(health, "ok")) && pyEq(get(health, "readyHeads"), int(2));
       },
     });
     return [proc, log];

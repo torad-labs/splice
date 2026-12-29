@@ -5,10 +5,7 @@ package splice.client.transcript
 
 import splice.core.session.transcript.KIND_TAKEN_BACK
 import splice.core.session.transcript.TranscriptRole
-import splice.storage.io.FileIdentity
-import splice.storage.io.FileStat
 import java.nio.file.Path
-import java.nio.file.attribute.FileTime
 
 // why: the first message is at the head of the file; the head is read in doubling windows so a transcript whose first
 // line is a large paste is still read whole, and no card poll ever walks past the ceiling.
@@ -40,60 +37,57 @@ internal class TranscriptTitle(
 
     fun read(file: Path): String? {
         val key = file.toRealPath()
-        val stamp = stamp(key)
+        val stamp = ReadStat(key).stamp
         val cached = synchronized(held) { held[key] }
-        if (cached != null && cached.stamp == stamp) return cached.title?.text
-        val next = if (cached != null && grew(cached.stamp, stamp)) {
+        if (cached != null && cached.stamp == stamp) return cached.found.title?.text
+        val found = if (cached != null && grew(cached.stamp, stamp)) {
             refresh(key, cached, stamp)
         } else {
             scan(key, stamp.size)
         }
-        val entry = Held(stamp, next)
+        val entry = Held(stamp, found)
         synchronized(held) {
             held.remove(key)
             held[key] = entry
             if (held.size > TITLE_HELD_FILES) held.remove(held.keys.first())
         }
-        return entry.title?.text
+        return entry.found.title?.text
     }
 
-    private fun grew(previous: Stamp, now: Stamp): Boolean =
+    private fun grew(previous: ReadStamp, now: ReadStamp): Boolean =
         previous.identity != null && previous.identity == now.identity && now.size > previous.size
 
-    private fun stamp(file: Path): Stamp {
-        val attrs = FileStat(file, "size,lastModifiedTime")
-        return Stamp(attrs["size"] as Long, attrs["lastModifiedTime"] as FileTime, attrs.identity)
+    /** Reads only the bytes after the last whole row read (capped at [TITLE_TAIL_BYTES]) to catch live renames or
+     *  summaries; falls back to a full scan only when no title has been found yet. A row the last poll caught half
+     *  written is read again from its start. */
+    private fun refresh(file: Path, cached: Held, now: ReadStamp): Reading {
+        val held = cached.found
+        val start = maxOf(held.next, now.size - TITLE_TAIL_BYTES)
+        val rows = readSlice(file, start, (now.size - start).toInt(), skipPartial = start > held.next) ?: return held
+        val title = records.prefer(records.metadataIn(rows.bytes), held.title) ?: return scan(file, now.size)
+        return Reading(title, rows.next ?: held.next)
     }
 
-    /** Reads only the newly appended bytes (capped at [TITLE_TAIL_BYTES]) to catch live renames or summaries;
-     *  falls back to a full scan only when no title has been found yet. */
-    private fun refresh(file: Path, cached: Held, now: Stamp): PickedTitle? {
-        val start = maxOf(cached.stamp.size, now.size - TITLE_TAIL_BYTES)
-        val delta = readSlice(file, start, (now.size - start).toInt(), skipPartial = start > cached.stamp.size)
-            ?: return cached.title
-        val merged = records.prefer(records.metadataIn(delta), cached.title)
-        return merged ?: scan(file, now.size)
-    }
-
-    private fun scan(file: Path, size: Long): PickedTitle? = when {
-        size <= 0L -> null
+    private fun scan(file: Path, size: Long): Reading = when {
+        size <= 0L -> Reading(null, 0L)
         size <= TITLE_FIRST_WINDOW_BYTES -> scanWhole(file, size.toInt())
         else -> scanTailThenHead(file, size)
     }
 
-    private fun scanWhole(file: Path, size: Int): PickedTitle? {
-        val bytes = readSlice(file, 0L, size, skipPartial = false) ?: return null
-        return records.metadataIn(bytes) ?: promptIn(bytes)
+    private fun scanWhole(file: Path, size: Int): Reading {
+        val rows = readSlice(file, 0L, size, skipPartial = false) ?: return Reading(null, 0L)
+        return Reading(records.metadataIn(rows.bytes) ?: promptIn(rows.bytes), rows.next ?: 0L)
     }
 
-    private fun scanTailThenHead(file: Path, size: Long): PickedTitle? {
-        val tailBytes = readSlice(file, size - TITLE_TAIL_BYTES, TITLE_TAIL_BYTES, skipPartial = true)
-        val tailMeta = tailBytes?.let(records::metadataIn)
-        return if (tailMeta?.source == TitleSource.CUSTOM_TITLE) {
+    private fun scanTailThenHead(file: Path, size: Long): Reading {
+        val tail = readSlice(file, size - TITLE_TAIL_BYTES, TITLE_TAIL_BYTES, skipPartial = true)
+        val tailMeta = tail?.let { records.metadataIn(it.bytes) }
+        val title = if (tailMeta?.source == TitleSource.CUSTOM_TITLE) {
             tailMeta
         } else {
             records.prefer(tailMeta, scanHead(file, size, needPrompt = tailMeta == null))
         }
+        return Reading(title, tail?.next ?: 0L)
     }
 
     private fun scanHead(file: Path, size: Long, needPrompt: Boolean): PickedTitle? {
@@ -128,16 +122,19 @@ internal class TranscriptTitle(
     private fun pickFromHead(clean: ByteArray, needPrompt: Boolean): PickedTitle? =
         records.metadataIn(clean) ?: if (needPrompt) promptIn(clean) else null
 
-    private fun readSlice(file: Path, offset: Long, count: Int, skipPartial: Boolean): ByteArray? {
-        if (count <= 0) return ByteArray(0)
-        val bytes = opener.open(file, offset).use { it.readNBytes(count) }
-        return if (bytes.size != count) {
-            null
-        } else if (!skipPartial) {
-            bytes
-        } else {
-            val nl = bytes.indexOf('\n'.code.toByte())
-            if (nl < 0) ByteArray(0) else bytes.copyOfRange(nl + 1, bytes.size)
+    /** The rows in [count] bytes from [offset], or null when the file was cut short. With [skipPartial] a row that began
+     *  before [offset] is left out; the byte before it says whether one did. */
+    private fun readSlice(file: Path, offset: Long, count: Int, skipPartial: Boolean): Rows? {
+        val before = if (skipPartial) 1 else 0
+        val bytes = opener.open(file, offset - before).use { it.readNBytes(count + before) }
+        if (bytes.size != count + before) return null
+        val last = bytes.lastIndexOf(TRANSCRIPT_NEWLINE)
+        val next = if (last < 0) null else offset - before + last + 1
+        val first = bytes.indexOf(TRANSCRIPT_NEWLINE)
+        return when {
+            !skipPartial -> Rows(bytes, next)
+            first < 0 -> Rows(ByteArray(0), null)
+            else -> Rows(bytes.copyOfRange(first + 1, bytes.size), next)
         }
     }
 
@@ -151,6 +148,12 @@ internal class TranscriptTitle(
             ?.let { PickedTitle(TitleSource.PROMPT, it) }
     }
 
-    private data class Stamp(val size: Long, val modified: FileTime, val identity: FileIdentity?)
-    private data class Held(val stamp: Stamp, val title: PickedTitle?)
+    /** The bytes of whole rows and of the one still being written; [next] is where that one starts, or null when no row
+     *  ends among them. */
+    private data class Rows(val bytes: ByteArray, val next: Long?)
+
+    /** A title, and the offset after the last whole row read for it; 0 when none was. */
+    private data class Reading(val title: PickedTitle?, val next: Long)
+
+    private data class Held(val stamp: ReadStamp, val found: Reading)
 }

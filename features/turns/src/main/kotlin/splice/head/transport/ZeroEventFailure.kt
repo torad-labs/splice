@@ -46,8 +46,6 @@ internal class ZeroEventFailure(
         telemetry: TurnTelemetry,
     ): TurnOutcome {
         if (outcome !is TurnOutcome.Failure) return outcome
-        // zero JSON frames parsed means a dead-head body; a blank body is a true stall (nothing to
-        // read) — either case keeps the translator's original verdict.
         if (eventsIn != 0L || snippet.isBlank()) return outcome
         val cause = read(snippet)
         // The body as it came, with a header it quotes losing that value (fix 4, Oct 27: a dead head's body naming

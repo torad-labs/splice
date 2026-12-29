@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { readRegistryKinds, type Report } from "../../../e2e/src/lib/signin-registry.ts";
+import { readRegistryKinds, type KindReport, type Report } from "../../../e2e/src/lib/signin-registry.ts";
 
 export const usage =
   "local [--jar PATH] [--signin-report FILE]   check every provider's sign-in on a local jar, or take the report of a " +
@@ -26,7 +26,9 @@ function reportGap(file: string, jar: string, repoRoot: string): string | null {
     return `it cannot be read: ${error instanceof Error ? error.message : String(error)}`;
   }
   if (report.jarSha256 !== sha256(jar)) return "it is about another jar";
-  const passed = new Set((report.kinds ?? []).filter((kind) => kind.ok).map((kind) => kind.kind));
+  const kinds: unknown = report.kinds;
+  if (!Array.isArray(kinds)) return "it has no list of sign-ins";
+  const passed = new Set((kinds as (Partial<KindReport> | null)[]).filter((kind) => kind?.ok === true).map((kind) => kind?.kind));
   const open = readRegistryKinds(repoRoot).filter((kind) => !passed.has(kind));
   if (open.length > 0) return `it shows no passing sign-in for ${open.join(", ")}`;
   return report.ok === true ? null : "the check it reports did not pass";
@@ -72,28 +74,29 @@ export async function localInstall(argv: readonly string[], repoRoot: string): P
     return 1;
   }
 
-  if (reportArg) {
-    const gap = reportGap(resolve(reportArg), jar, repoRoot);
-    if (gap) {
-      console.error(`release local: the sign-in report does not cover this jar: ${gap}; nothing was installed`);
-      return 1;
-    }
-    console.log("release local: this jar already passed the sign-in check, so it is not run again");
-  } else if (!signinPasses(jar, repoRoot)) {
-    console.error("release local: the sign-in check failed; nothing was installed");
-    return 1;
-  }
-
-  const shim = join(repoRoot, "app/src/main/dist/bin/splice-launch");
-  const installer = join(repoRoot, "install.sh");
-  if (!existsSync(shim) || !existsSync(installer)) {
-    console.error("release local: missing splice-launch or install.sh in repository");
-    return 1;
-  }
-
+  // Staged before the check, so that the bytes checked are the bytes installed: a build can replace the jar meanwhile.
   const stage = mkdtempSync(join(tmpdir(), "splice-release-local-"));
   try {
-    copyFileSync(jar, join(stage, "splice.jar"));
+    const staged = join(stage, "splice.jar");
+    copyFileSync(jar, staged);
+    if (reportArg) {
+      const gap = reportGap(resolve(reportArg), staged, repoRoot);
+      if (gap) {
+        console.error(`release local: the sign-in report does not cover this jar: ${gap}; nothing was installed`);
+        return 1;
+      }
+      console.log("release local: this jar already passed the sign-in check, so it is not run again");
+    } else if (!signinPasses(staged, repoRoot)) {
+      console.error("release local: the sign-in check failed; nothing was installed");
+      return 1;
+    }
+
+    const shim = join(repoRoot, "app/src/main/dist/bin/splice-launch");
+    const installer = join(repoRoot, "install.sh");
+    if (!existsSync(shim) || !existsSync(installer)) {
+      console.error("release local: missing splice-launch or install.sh in repository");
+      return 1;
+    }
     copyFileSync(shim, join(stage, "splice-launch"));
     chmodSync(join(stage, "splice-launch"), 0o755);
     copyFileSync(installer, join(stage, "install.sh"));
@@ -108,6 +111,7 @@ export async function localInstall(argv: readonly string[], repoRoot: string): P
       env: {
         ...Bun.env,
         SPLICE_RELEASE_BASE_URL: `file://${stage}`,
+        SPLICE_JAR: undefined, // install.sh takes a prebuilt jar named here ahead of the release address
       },
       stdout: "inherit",
       stderr: "inherit",

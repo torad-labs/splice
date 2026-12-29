@@ -15,11 +15,11 @@ import java.util.concurrent.Executors
 
 internal class McpReplies {
     /** Reads [body], one JSON object, into [into], which it closes after; an empty one (a 202) has no message, and one
-     *  past [MAX_ANSWER_BYTES] closes it with the failure. */
+     *  past [MAX_MCP_ANSWER_BYTES] closes it with the failure. */
     fun whole(body: InputStream, into: Channel<JsonObject>) = reading {
         try {
-            val bytes = body.readNBytes(MAX_ANSWER_BYTES + 1)
-            if (bytes.size > MAX_ANSWER_BYTES) {
+            val bytes = body.readNBytes(MAX_MCP_ANSWER_BYTES + 1)
+            if (bytes.size > MAX_MCP_ANSWER_BYTES) {
                 into.close(McpWireFailure("its answer is larger than 8 MiB"))
             } else {
                 val text = bytes.toString(StandardCharsets.UTF_8).trim()
@@ -66,4 +66,4 @@ internal class McpReplies {
 private const val SSE_DATA_PREFIX = "data:"
 
 /** why: a worker's answer is a text placed in a model's context, far smaller than this; the heap holds many turns. */
-private const val MAX_ANSWER_BYTES = 8 * 1024 * 1024
+private const val MAX_MCP_ANSWER_BYTES = 8 * 1024 * 1024

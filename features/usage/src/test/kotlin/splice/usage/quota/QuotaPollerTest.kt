@@ -1,13 +1,5 @@
-// NEW: QuotaPoller restart budget mirrors AuthProbeLoop — a loop-killing throwable is logged and
-// restarted; exhaustion announces permanently down.
-//
-// V4-117 REWROTE TWO OF THESE to the contract the poller actually implements. V4-118's census moved
-// pollOnce onto runCatchingBestEffort, which captures everything but CancellationException and
-// Error, so a THROWING PROBE is a log line rather than a loop death: the bars keep the last snapshot
-// and the next tick tries again. That is RETRY DEFAULT IS TOTAL applied to the poller, and a loop
-// that died five times and went permanently down was the opposite of it. The budget still guards the
-// seams runCatchingBestEffort does NOT wrap, and the ticker is one — so that half moved onto the
-// ticker rather than being deleted.
+// NEW: what ends the poll loop and what does not. A probe that throws is one log line and the next tick tries again; a
+// ticker that throws ends the loop, which is logged and restarted within a budget (MAX_RESTARTS), as AuthProbeLoop is.
 package splice.usage.quota
 
 import io.ktor.client.HttpClient
@@ -89,7 +81,7 @@ class QuotaPollerTest {
         val poller = QuotaPoller(
             scope = scope,
             head = "codex",
-            probe = NeverFailsProbe(),
+            probe = QuotaProbe { null },
             sink = QuotaSnapshotSink { },
             log = logs::add,
             cadence = QuotaCadence(
@@ -270,10 +262,6 @@ class QuotaPollerTest {
             3 -> QuotaSnapshot(updatedAt = 0L)
             else -> error("provider invariant blew up again")
         }
-    }
-
-    private class NeverFailsProbe : QuotaProbe {
-        override suspend fun probe(): QuotaSnapshot? = null
     }
 
     private class CountingProbe(

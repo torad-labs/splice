@@ -245,7 +245,11 @@ public class DesktopPeerDirectDelivery(
     private suspend fun tryHandoff(task: DeliveryTask, active: DesktopSteer?): Boolean {
         if (task.command == MailCommand.SUBMITTED) {
             task.waiting(QUEUED_REASON)
-            return confirmUnknown(task)
+            if (!task.audit.hasNativeCommand) return confirmUnknown(task)
+            // The host already took this input. A restart while the thread waits on a card must
+            // neither resend it nor abandon the matching command start when the card is answered.
+            while (!isAlreadyRead(task.peer, task.msgId) && !settled(task)) waiter.wait(timing.steerStatusPollMs)
+            return true
         }
         if (active == null) return false
         if (task.recovered && task.handoff == null) return false

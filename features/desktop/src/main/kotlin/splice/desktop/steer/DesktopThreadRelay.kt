@@ -62,7 +62,9 @@ public class DesktopThreadRelay internal constructor(
 
     internal fun remove(message: DesktopProjectMail) {
         synchronized(lock) {
-            if (pending.remove(message.steerId) != null) changes.update { it + 1 }
+            val removed = pending.remove(message.steerId) ?: return
+            removed.claim?.refused?.cancel()
+            changes.update { it + 1 }
         }
     }
 
@@ -116,8 +118,13 @@ public class DesktopThreadRelay internal constructor(
     }
 
     private suspend fun watch(item: Pending, claim: Claim) {
-        val refused = withTimeoutOrNull(timing.unknownAuditWaitMs) { claim.refused.await() }
+        var refused = withTimeoutOrNull(timing.unknownAuditWaitMs) { claim.refused.await() }
         var command = item.observe()
+        if (refused == null && command == MailCommand.ABSENT) {
+            // A cold host may still be starting. Keep the ticket, not an active retry loop.
+            refused = claim.refused.await()
+            command = item.observe()
+        }
         if (refused == true && command == MailCommand.ABSENT) {
             synchronized(lock) {
                 item.refusedTurn = claim.turn

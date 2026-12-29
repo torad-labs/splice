@@ -541,6 +541,34 @@ internal class DesktopSteerHttpTest {
             }
         }
 
+    @Test
+    fun `restart after a native enqueue waits for that command and then releases the next mail`() =
+        UserHome.within(tempDir.resolve("thread-enqueued")) {
+            val fx = threadFixture()
+            val first = "Message from the session eli (mail msg-busy):\n\nPlease review PR #42"
+            val queued = """{"type":"command_lifecycle","command_uuid":"in-thread","state":"queued"}"""
+            Files.writeString(fx.audit, fx.input(first) + queued + "\n")
+            fx.delivery().use { delivery ->
+                val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
+                testApplication {
+                    routing { rig.routes.register(this) }
+                    suspend fun request() = client.post("/hooks/steer/thread") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"session":"${fx.mainCli}","turn":"new-run","timeout_ms":750}""")
+                    }
+                    delivery.startRecovery()
+                    assertEquals(HttpStatusCode.NoContent, request().status)
+                    assertEquals(0L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
+                    val start = """{"type":"command_lifecycle","command_uuid":"in-thread","state":"started"}"""
+                    Files.writeString(fx.audit, start + "\n", java.nio.file.StandardOpenOption.APPEND)
+                    val next = Json.parseToJsonElement(request().bodyAsText()).jsonObject
+                    assertTrue(next.getValue("text").jsonPrimitive.content.contains("mail msg-idle"))
+                    assertEquals(1L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
+                }
+            }
+        }
+
     private data class SteerRig(
         val routes: DesktopRoutes,
         val steer: DesktopSteer,

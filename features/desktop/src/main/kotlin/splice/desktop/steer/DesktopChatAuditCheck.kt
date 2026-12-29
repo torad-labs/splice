@@ -44,6 +44,8 @@ internal class DesktopChatAuditCheck(
     private val nativeCommands = mutableSetOf<String>()
     private val main by lazy { DesktopProjectChatLiveness().thread(mail.peer, cwd)?.main }
 
+    val hasNativeCommand: Boolean get() = nativeCommands.isNotEmpty()
+
     fun confirmedAt(): Long? = deliveredWakeAt() ?: nativeStart()
 
     private fun nativeStart(): Long? {

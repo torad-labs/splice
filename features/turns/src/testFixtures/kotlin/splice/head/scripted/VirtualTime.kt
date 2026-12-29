@@ -39,7 +39,6 @@ public class VirtualTime(
     private val alarms = mutableListOf<Alarm>()
     private val parked = MutableStateFlow(0)
     private var parks = 0L
-    private val parksByDueMs = mutableMapOf<Long, Int>()
 
     /** Something a test does once the clock reads [dueMs]. */
     private data class Alarm(val dueMs: Long, val action: () -> Unit)
@@ -114,10 +113,6 @@ public class VirtualTime(
      *  [parkedNow] where it was; this count still moves, so a test can tell the loop answered its wake. */
     public fun parksSoFar(): Long = synchronized(lock) { parks }
 
-    /** How many waits have parked for [due] since the clock was made: a turn that drops its wait and parks again for the
-     *  same moment counts twice, so a test does not take the dropped wait for the new one. */
-    public fun parksFor(due: Duration): Int = synchronized(lock) { parksByDueMs[due.inWholeMilliseconds] ?: 0 }
-
     /** When each parked wait falls due, as time passed since the clock was made, earliest first: a test reads that a
      *  particular wait, such as a held turn's probe, is parked again before it moves the clock past it. */
     public fun parkedDues(): List<Duration> = synchronized(lock) { sleepers.map { it.dueMs.milliseconds }.sorted() }
@@ -155,7 +150,6 @@ public class VirtualTime(
                 else -> {
                     sleepers += sleeper
                     parks++
-                    parksByDueMs.merge(dueMs, 1, Int::plus)
                     null
                 }
             }

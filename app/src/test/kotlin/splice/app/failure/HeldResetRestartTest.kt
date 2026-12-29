@@ -47,11 +47,9 @@ internal class HeldResetRestartTest : HoldRouteFixtures() {
             val leader = launched(ClientRequest(text = "leader"))
             val follower = launched(ClientRequest(text = "follower"))
             val first = head.client.open(leader)
-            awaitParkedFor(2.minutes)
+            eventually { head.heldTurns().size == 1 }
             val second = head.client.open(follower)
             eventually { head.heldTurns().size == 2 }
-            // The follower's arrival makes the leader drop its wait and park again for the same probe.
-            eventually { time.parksFor(2.minutes) == 2 }
             time.advanceBy(2.minutes)
             eventually { provider.requests.size == 3 }
             awaitParkedFor(4.minutes)

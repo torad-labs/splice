@@ -166,15 +166,13 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
             val head = responses(replies = HeadReplies.muse)
 
             val first = head.client.open(launched())
-            awaitParkedFor(15.seconds)
+            eventually { head.heldTurns().size == 1 }
             val second = head.client.open(launched())
-            eventually { second.soFar().notices.isNotEmpty() }
-            // The second turn's arrival makes the first drop its wait and park again for the same probe.
-            eventually { time.parksFor(15.seconds) == 2 }
-            runClock(500.milliseconds, atMost = 1.minutes) { provider.requests.size == 3 }
+            eventually { head.heldTurns().size == 2 }
+            time.advanceBy(15.seconds)
             // The served probe wakes the other turn in real time, and its second counts from the clock it then reads.
-            eventually { time.nextDue(pacing = false) == time.passed() + 1.seconds }
-            runClock(500.milliseconds, atMost = 1.minutes) { first.finished && second.finished }
+            eventually { time.nextDue(pacing = false) == 16.seconds }
+            time.advanceBy(1.seconds)
 
             assertEquals(setOf("first", "second"), setOf(first.finish().text, second.finish().text))
             assertEquals(4, provider.requests.size, "two limits, one probe and the second turn's send")

@@ -153,7 +153,7 @@ internal class HeldTurn(
         val probeAt = registry.nextProbeMs(this)
         val roomAt = ask.moves.model?.let { now + MODEL_ROOM_CHECK_MS }
         val next = listOfNotNull(resetAt, probeAt, roomAt, wallEndMs, maxAt).min()
-        return when (race(next - now, registry.waitFor(this), lost)) {
+        return when (race(next, registry.waitFor(this), lost)) {
             Woke.Timer -> timerEnded(ask, resetAt, probeAt)
             Woke.ClientGone -> HoldEnd.CLIENT_GONE
             Woke.Signaled -> signaled(ask)
@@ -215,9 +215,10 @@ internal class HeldTurn(
         data object Signaled : Woke()
     }
 
-    /** The first of: [ms] on the head's clock, a wake, the client leaving. */
-    private suspend fun race(ms: Long, wake: Deferred<Unit>, lost: Deferred<Unit>): Woke = coroutineScope {
-        val timer = async { waiter.wait(ms.coerceAtLeast(0L)) }
+    /** The first of: the wall clock reaching [untilMs], a wake, the client leaving. What is left is read as the wait
+     *  begins, so a turn that was slow to get here does not wake that much late. */
+    private suspend fun race(untilMs: Long, wake: Deferred<Unit>, lost: Deferred<Unit>): Woke = coroutineScope {
+        val timer = async { waiter.wait((untilMs - wall()).coerceAtLeast(0L)) }
         try {
             select {
                 wake.onAwait { Woke.Signaled }

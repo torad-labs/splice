@@ -217,6 +217,8 @@ class ProjectToolCallTest {
         private var stopping = "daemon stop"
 
         suspend fun start() {
+            // As the daemon does before its port opens: the next one then reads this key, and mints none of its own.
+            key.get()
             runner.start()
             val listen = port ?: return
             val auth = ControlAuth(mgmtKey = key, log = LogSink {})
@@ -313,7 +315,7 @@ class ProjectToolCallTest {
 
     private fun trust(trusted: Boolean, others: List<Path> = emptyList()) {
         val file = home.resolve(".claude.json")
-        val granted = (others + project).joinToString(",") { """"$it":{"hasTrustDialogAccepted":$trusted}""" }
+        val granted = others.plusElement(project).joinToString(",") { """"$it":{"hasTrustDialogAccepted":$trusted}""" }
         Files.writeString(file, """{"projects":{$granted}}""")
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
     }

@@ -24,6 +24,13 @@ import kotlin.io.path.readText
 
 private const val SHIM = "app/src/main/dist/bin/splice-launch"
 private const val UNIT = "splice.service"
+
+/** Written out, not read from the code: a selector that stops counting there must fail here. */
+private val SELECTORS = listOf(
+    "SPLICE_CONFIG", "XDG_CONFIG_HOME", "SPLICE_JAR", "SPLICE_SHARE_DIR", "SPLICE_STATE_DIR", "CLAUDEX_STATE_DIR",
+    "SPLICE_CONTROL_PORT", "CONTROL_PROXY_PORT", "CONTROL_PORT",
+)
+
 class SupervisedStartTest {
     /** A systemctl that records every call; `cat` answers [unitPresent], `start` answers [startOk],
      *  `is-active` answers [active]. */
@@ -56,7 +63,7 @@ class SupervisedStartTest {
 
     @Test
     fun `every harness selector routes to the raw spawn without asking systemctl, whitespace included`() {
-        for (selector in harnessSelectors) {
+        for (selector in SELECTORS) {
             for (value in listOf("/x", " ")) {
                 val ctl = FakeSystemctl()
                 val route = SupervisedStart(ctl, env(selector to value), settings).route(UNIT)

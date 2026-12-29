@@ -108,7 +108,7 @@ internal class ClaudeDoorLaunch(
     private fun spec(lineup: DesktopLineup, selector: String?, layLogin: Boolean): DoorLaunchSpec {
         val model = selector?.let { ids.idFor(lineup, it) }
         // Side-by-side launches never touch ~/.claude.
-        val (loginHooks, answered) = if (layLogin) laidLogin() else LoginAnswer(overlayLoginHooks(), login.isLaid())
+        val (loginHooks, answered) = if (layLogin) laidLogin() else LaidLogin(overlayLoginHooks(), login.isLaid())
         val session = DoorSession(lane.door, lane.key.get(), lane.window(lineup), model, disableLogin = answered)
         val target = hookTarget
         val hooksHelper = doorHooks
@@ -138,11 +138,11 @@ internal class ClaudeDoorLaunch(
     /** splice's /login laid, and the hooks that answer it; none when the disk refuses, said in the log: the session
      *  starts without splice's /login rather than not at all. A /login of the person's in the way is left as it is,
      *  with no hook to catch what they typed, and `splice claude` says so. */
-    private fun laidLogin(): LoginAnswer = Cancellables.runCatchingCancellable {
-        LoginAnswer(if (login.lay() == null) login.hooks() else emptyMap(), answered = true)
+    private fun laidLogin(): LaidLogin = Cancellables.runCatchingCancellable {
+        LaidLogin(if (login.lay() == null) login.hooks() else emptyMap(), answered = true)
     }.getOrElse { failure ->
         log("[claude] splice's /login was not laid, so /login is not splice's: ${SafeFailureText.render(failure)}\n")
-        LoginAnswer(emptyMap(), login.isLaid())
+        LaidLogin(emptyMap(), login.isLaid())
     }
 
     /** Side-by-side /login hook in the `--settings` overlay alone: writes only into splice's state folder and never
@@ -159,7 +159,7 @@ internal class ClaudeDoorLaunch(
 
 /** The [hooks] a launch carries for `/login`, and whether a `commands/login.md` answers it ([answered]). Claude Code's
  *  built-in `/login` is turned off only then: with neither, a bare `/login` is an unknown command. */
-private data class LoginAnswer(val hooks: Map<String, List<JsonObject>>, val answered: Boolean)
+private data class LaidLogin(val hooks: Map<String, List<JsonObject>>, val answered: Boolean)
 
 // Known pre-0.7.0 head command aliases mapped to their provider keys so installed symlinks stay working with a
 // deprecation warning after upgrading to a providers-only topology.

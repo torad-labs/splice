@@ -5,12 +5,21 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Ran, type Splice, type Turn, jar, json, turn } from "../../server/lib/harness.ts";
+import { type Splice, type Turn, jar, json, turn } from "../../server/lib/harness.ts";
 
-/** Desktop's per-user configuration library, under the home's own config folder (Electron's appData on Linux). */
+/** The configuration library of Claude (Splice), the Desktop profile splice keeps beside the person's own. */
 export function library(s: Splice): string {
+  return join(s.home, ".config", "claude-splice", "Claude-3p", "configLibrary");
+}
+
+/** The configuration library of the person's own Claude Desktop, which splice leaves alone. */
+export function theirLibrary(s: Splice): string {
   return join(s.home, ".config", "Claude-3p", "configLibrary");
 }
+
+/** The window Claude (Splice) gives a Code tab session, and the one it gives a model picked as its 1M variant. */
+export const CODE_WINDOW = 200_000;
+export const CODE_WINDOW_1M = 1_000_000;
 
 export interface Meta {
   appliedId: string;
@@ -32,34 +41,21 @@ export function applied(s: Splice): Record<string, unknown> | null {
   return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>) : null;
 }
 
-/** Every file in the library, by name, with its text. */
-export function libraryFiles(s: Splice): Record<string, string> {
-  const dir = library(s);
+/** Every file in a library, by name, with its text: splice's own when none is named. */
+export function libraryFiles(s: Splice, dir = library(s)): Record<string, string> {
   if (!existsSync(dir)) return {};
   return Object.fromEntries(readdirSync(dir).sort().map((n) => [n, readFileSync(join(dir, n), "utf8")]));
 }
 
-/** A config of someone else's, applied, as Desktop's own window or another vendor's CLI leaves it. */
+/** A config of someone else's, applied in the person's own Desktop, as its window or another vendor's CLI leaves it. */
 export function theirConfig(s: Splice): { id: string; text: string; meta: string } {
   const id = "0b7f7f3e-2c1a-4c55-9a51-5f0d1e2a3b4c";
   const text = `${JSON.stringify({ inferenceProvider: "bedrock", inferenceBedrockRegion: "us-east-1" }, null, 2)}\n`;
   const m = `${JSON.stringify({ appliedId: id, entries: [{ id, name: "Work Bedrock" }] }, null, 2)}\n`;
-  mkdirSync(library(s), { recursive: true });
-  writeFileSync(join(library(s), `${id}.json`), text);
-  writeFileSync(join(library(s), "_meta.json"), m);
+  mkdirSync(theirLibrary(s), { recursive: true });
+  writeFileSync(join(theirLibrary(s), `${id}.json`), text);
+  writeFileSync(join(theirLibrary(s), "_meta.json"), m);
   return { id, text, meta: m };
-}
-
-/** `splice desktop on --app`, with more arguments. Nothing is asked: no terminal is attached. */
-export function appOn(s: Splice, ...args: string[]): Ran {
-  return s.cli(["desktop", "on", "--app", ...args]);
-}
-
-/** `splice desktop on --app --yes`, which must take. */
-export function appOnYes(s: Splice): Ran {
-  const r = appOn(s, "--yes");
-  if (r.code !== 0) throw new Error(`splice desktop on --app --yes exited ${r.code}:\n${r.out}\n${r.err}`);
-  return r;
 }
 
 /** The base URL the applied config gives Desktop. */

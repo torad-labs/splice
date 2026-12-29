@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { type Door, doorTurn, slottedHead, turnOn } from "../desktop/lib/desktop.ts";
-import { allModels, appOnYes, base, customHeaders, deskJson, gatewayTurn, modelsPage, runHelper, theirConfig } from "./lib/full.ts";
+import { allModels, base, customHeaders, deskJson, gatewayTurn, modelsPage, runHelper, theirConfig } from "./lib/full.ts";
 
 setDefaultTimeout(180_000);
 
@@ -57,7 +57,7 @@ describe("df-diagnostics", () => {
   });
 
   test("app mode: not reopened until Desktop asks the door after the change, and both say to quit and reopen it", async () => {
-    appOnYes(s);
+    turnOn(s, "--model", ASTRA);
     expect(deskJson(s).mode).toBe("app");
     expect(deskJson(s).relaunched).toBe(false);
     let w = said();

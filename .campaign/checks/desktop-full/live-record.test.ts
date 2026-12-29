@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { slottedHead, turnOn } from "../desktop/lib/desktop.ts";
-import { appOnYes, deskJson } from "./lib/full.ts";
+import { deskJson } from "./lib/full.ts";
 
 setDefaultTimeout(180_000);
 
@@ -17,7 +17,6 @@ beforeAll(async () => {
   astra = new Upstream("astra", "astra-large").start();
   s = await Splice.boot(slottedHead({ key: "astra", command: "claude-astra", port: await freePort(), url: astra.url, big: "astra-large", small: "astra-small" }));
   turnOn(s, "--model", "claude-astra--astra-large");
-  appOnYes(s);
 }, 300_000);
 
 afterAll(async () => {

@@ -19,6 +19,7 @@ const SWITCHES = [
   "ANTHROPIC_BEDROCK_BASE_URL",
   "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
   "AWS_BEARER_TOKEN_BEDROCK",
+  "ANTHROPIC_AUTH_TOKEN",
 ];
 
 let astra: Upstream;
@@ -44,8 +45,11 @@ describe("desktop-terminal", () => {
   });
 
   test("a head started from a shell inside a Code tab session runs on its head, not through the door", async () => {
-    // the shell of a Code tab session carries the variables set in Desktop's Code environment
-    const carried = d.env;
+    // the shell of a Code tab session carries the door's address and key, as splice's launcher starts Claude Code with them
+    const desktops = { ANTHROPIC_BASE_URL: d.url, CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "1", CLAUDE_CODE_HOST_AUTH_ENV_VAR: "ANTHROPIC_AUTH_TOKEN" };
+    const shell = s.cli(["desktop", "launch", "sh", "-c", 'printf %s "$ANTHROPIC_AUTH_TOKEN"'], undefined, desktops);
+    expect(shell.out).toBe(d.key);
+    const carried: Record<string, string> = { ...desktops, ANTHROPIC_AUTH_TOKEN: shell.out };
     const saved = Object.fromEntries(Object.keys(carried).map((k) => [k, process.env[k]]));
     Object.assign(process.env, carried);
     try {

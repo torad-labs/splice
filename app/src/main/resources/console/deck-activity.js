@@ -323,7 +323,7 @@
     const r = $('#read'); r.replaceChildren();
     if (i == null) {
       const missing = A.unread.figures.length ? could(A.unread.figures) : '';
-      if (!provs().length) { r.append(readOk === false ? 'splice is not answering' : A.loading ? 'Reading' : missing || `No requests in the last ${WINS[win].label}`); return; }
+      if (!provs().length) { r.append(readOk === false ? 'splice is not answering' : A.loading ? '' : missing || `No requests in the last ${WINS[win].label}`); return; }
       const busiest = Array.from({ length: COLS() }, (_, k) => k).sort((a, b) => hourTotal(b) - hourTotal(a))[0];
       r.append(WINS[win].byDay ? 'Busiest day ' : 'Busiest hour ', h('b', '', hourWord(tsOf(busiest))), ` · ${Deck.count(hourTotal(busiest), 'request')}`, A.partHours ? ' · drawn from the newest 2,000 requests' : '', missing && ` · ${missing}`);
       return;
@@ -423,7 +423,7 @@
     box.replaceChildren();
     const hd = h('div', 'rw-head'); [['Time'], [''], ['Model'], ['Session'], ['First token', 'r'], ['Duration'], ['Output', 'r'], ['API value', 'r'], ['']].forEach(([w, c]) => hd.append(h('span', c || '', w))); box.append(hd);
     if (readOk !== false && missing.length) { const part = h('div', 'ac-empty', could(missing) + '. '); part.append(readAgain()); box.append(part); }
-    if (!rows.length) { if (readOk === false || !missing.length) box.append(h('div', 'ac-empty', readOk === false ? 'splice is not answering' : A.loading ? 'Reading' : 'None')); return; }
+    if (!rows.length) { if (readOk === false || !(A.loading || missing.length)) box.append(h('div', 'ac-empty', readOk === false ? 'splice is not answering' : 'None')); return; }
     rows.forEach(r => {
       const b = h('button', 'rw press' + (isFailed(r.outcome) ? ' is-bad' : '')); b.type = 'button'; b.dataset.row = A.rows.indexOf(r); b.dataset.request = r.id || ''; b.setAttribute('role', 'listitem');
       const m = h('span', 'rw-m'); m.append(dot(pc(r.cmd)), modelName(r.model, r.cmd));
@@ -634,7 +634,7 @@
   function paint() {
     $('#acRange').textContent = `Last ${WINS[win].label} · ${new Date(A.since || A.edges[0]).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })} to ${new Date(A.readAt).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })}`;
     // the clock beside it says the time now; the read's own time shows only once it is no longer now, when splice stops answering
-    $('#acRunning').textContent = readOk === false ? (A.readAt ? `Not answering · last read ${clock(A.readAt)}` : 'Not answering') : A.loading ? 'Reading' : running == null ? 'Could not read what is running' : `${runningPart ? 'At least ' : ''}${Deck.count(running, 'request')} running`;
+    $('#acRunning').textContent = readOk === false ? (A.readAt ? `Not answering · last read ${clock(A.readAt)}` : 'Not answering') : A.loading ? '' : running == null ? 'Could not read what is running' : `${runningPart ? 'At least ' : ''}${Deck.count(running, 'request')} running`;
     if (!ins.open) { drawFigs(); drawStrip(); drawWhere(); }
     drawTools(); drawRows();
     openFromHash();

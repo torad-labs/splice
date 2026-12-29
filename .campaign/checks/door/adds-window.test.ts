@@ -1,8 +1,9 @@
 // adds-window: a `claude` session on its head holds Claude Code's own window for a model it does not know: 200,000
-// tokens, or 1,000,000 for a selector that ends in `[1m]`. The models of other accounts have windows of their own, so
-// a relayed turn's counts are reported as the same share of the window the session holds that they are of the
-// model's own, and the session compacts before its model's limit. A Claude model's counts are Anthropic's own,
-// untouched. (docs/specs/door-default.md, decision 9.)
+// tokens, or 1,000,000 for a selector that ends in `[1m]`. The models of other accounts have windows of their own. A
+// session is never told fewer tokens than it sent: a turn on a model narrower than the held window is reported as the
+// same share of that window as it is of the model's own, so the session compacts before the model's limit, and one on a
+// wider model reports its real tokens. A selector that ends in `[1m]` states its window, so its counts scale either
+// way. A Claude model's counts are Anthropic's own, untouched.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Provider } from "../harness/lib/capability.ts";
@@ -66,10 +67,15 @@ describe("adds-window", () => {
     expect(x.sets.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
   });
 
-  test("a turn that fills half of its model's window is reported as half of the 200,000 the session holds, on either model", async () => {
+  test("a turn that fills half of a narrower model's window is reported as half of the 200,000 the session holds", async () => {
     for (const stream of [false, true]) {
       expect(await share(NARROW.selector, crypto.randomUUID(), stream)).toBeCloseTo(0.5, 1);
-      expect(await share(WIDE.selector, crypto.randomUUID(), stream)).toBeCloseTo(0.5, 1);
+    }
+  });
+
+  test("a turn on a model wider than the session holds reports the tokens it sent, never fewer", async () => {
+    for (const stream of [false, true]) {
+      expect(await share(WIDE.selector, crypto.randomUUID(), stream)).toBe(WIDE.window / 2 / HELD);
     }
   });
 
@@ -81,15 +87,15 @@ describe("adds-window", () => {
 
   test("a session that switches model is reported against the model each turn ran on", async () => {
     const id = crypto.randomUUID();
-    expect(await share(WIDE.selector, id, true)).toBeCloseTo(0.5, 1);
+    expect(await share(WIDE.selector, id, true)).toBe(WIDE.window / 2 / HELD);
     expect(await share(NARROW.selector, id, true)).toBeCloseTo(0.5, 1);
     expect(await share(VAST.selector, id, true, HELD_1M)).toBeCloseTo(0.5, 1);
-    expect(await share(WIDE.selector, id, true)).toBeCloseTo(0.5, 1);
+    expect(await share(WIDE.selector, id, true)).toBe(WIDE.window / 2 / HELD);
   });
 
   test("a Claude model's counts are the ones Anthropic gave, in the same session too", async () => {
     const id = crypto.randomUUID();
-    expect(await share(WIDE.selector, id, true)).toBeCloseTo(0.5, 1);
+    expect(await share(NARROW.selector, id, true)).toBeCloseTo(0.5, 1);
     for (const stream of [false, true]) {
       const a = await turn(x, "claude-opus-5-5", { session: id, stream });
       expect(a.status).toBe(200);
@@ -98,7 +104,7 @@ describe("adds-window", () => {
     }
   });
 
-  test("count_tokens answers in the same measure: the same text is four times the share of a window a quarter the size", async () => {
+  test("count_tokens answers in the same measure: the narrow model's count is scaled up to the held window, the wide one's is not scaled down", async () => {
     const content = Array.from({ length: 6000 }, (_, i) => `word${i}`).join(" ");
     const onNarrow = await count(x, NARROW.selector, content);
     const onWide = await count(x, WIDE.selector, content);
@@ -106,7 +112,7 @@ describe("adds-window", () => {
     expect(onWide.status).toBe(200);
     expect(onWide.input_tokens).toBeGreaterThan(0);
     const ratio = onNarrow.input_tokens / onWide.input_tokens;
-    expect(ratio).toBeGreaterThan(3.6);
-    expect(ratio).toBeLessThan(4.4);
+    expect(ratio).toBeGreaterThan(HELD / NARROW.window - 0.2);
+    expect(ratio).toBeLessThan(HELD / NARROW.window + 0.2);
   });
 });

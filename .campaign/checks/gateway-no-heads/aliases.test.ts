@@ -120,8 +120,7 @@ describe("gnh-aliases", () => {
   });
 
   test("`splice claude door --model` takes an aliased selector", () => {
-    const r = s.cli(["claude", "door", "--model", `zeta--${SLATE}`]);
-    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
+    toDoor(s, "--model", `zeta--${SLATE}`);
   });
 
   test("with every head removed, the gateway lists and serves exactly the same", async () => {

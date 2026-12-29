@@ -8,6 +8,7 @@
 
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
+import { toDoor } from "../door/lib/claude.ts";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 
@@ -38,9 +39,7 @@ describe("cp-ready", () => {
       for (let i = 0; i < 3; i++) {
         const s = await Splice.boot(mockHead({ key: "acme", command: "claude-acme", port: await freePort(), url: model.url, model: "acme-model" }));
         try {
-          const door = s.cli(["claude", "door"]);
-          expect(said(door)).not.toContain("still shutting down");
-          expect(door.code, said(door)).toBe(0);
+          expect(toDoor(s)).not.toContain("still shutting down");
           const json = s.cli(["claude", "--json"]);
           expect(json.code, said(json)).toBe(0);
         } finally {

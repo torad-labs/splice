@@ -93,9 +93,7 @@ internal class ResponsesOutcomePayload(ctx: StreamTurnContext) {
      *  boundary (driveTurn closeAll precedes the terminal decision), and compact turns share the same
      *  re-anchor policy as ordinary turns (ResponsesProvider.reanchorPolicy), so their streamed summary
      *  text and reasoning envelopes must survive for continuation instead of restarting from scratch. */
-    fun partialOrNull(state: ResponsesTurnState): TurnOutcome.PartialRound = partialRound(state)
-
-    private fun partialRound(state: ResponsesTurnState): TurnOutcome.PartialRound = TurnOutcome.PartialRound(
+    fun partialRound(state: ResponsesTurnState): TurnOutcome.PartialRound = TurnOutcome.PartialRound(
         text = RoundText(
             thinkingText = state.thinkingBuf.toString(),
             // Schema JSON was delivered as tool input, not prose for an honesty fallback to emit again.

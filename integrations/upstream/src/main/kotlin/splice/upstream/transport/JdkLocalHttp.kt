@@ -64,8 +64,6 @@ public class JdkLocalHttp(
         null
     } catch (failure: InterruptedException) {
         HandledFailures.record("provider.local_http.interrupted", failure)
-        // The caller asks the next runtime after a null, so it has to see that its thread was told to stop.
-        Thread.currentThread().interrupt()
         null
     }
 

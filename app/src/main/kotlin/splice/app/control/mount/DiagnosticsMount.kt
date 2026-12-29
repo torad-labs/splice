@@ -23,9 +23,9 @@ import splice.diagnostics.playground.PlaygroundSource
 import splice.storage.config.ConfigService
 
 /** The daemon's own answers for its doctor, read in process (V4-230): the health payload, the heads roster,
- *  the auth body, each head's trace setting and tier gaps, the account roster, and the gateway's lineup. The reads
- *  belong to the mounts that serve them, so this assembles them from those mounts and never asks over loopback from
- *  inside the request the daemon is serving. */
+ *  the auth body, each head's trace setting and tier gaps, the account roster, the gateway's lineup, and what
+ *  `splice claude` reads. The reads belong to the mounts that serve them, so this assembles them from those mounts
+ *  and never asks over loopback from inside the request the daemon is serving. */
 internal class DaemonSelfAnswers(
     private val heads: Map<String, ManagedHead>,
     private val config: ConfigService,
@@ -44,6 +44,7 @@ internal class DaemonSelfAnswers(
         unmappedTiers = heads.mapValues { (_, head) -> head.statusline.catalog?.unmappedTiers.orEmpty() },
         accounts = accounts.accountsJson(),
         gateway = lineup(),
+        claude = ports.desktop?.opened?.claudeState()?.toString(),
     )
 
     /** The /api/gateway answer, in process; null until the daemon's providers are up and the gateway is open. */

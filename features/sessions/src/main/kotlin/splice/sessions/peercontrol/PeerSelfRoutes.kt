@@ -17,7 +17,7 @@ private const val DEFAULT_INBOX_LIMIT = 50
 // why: spec 3.3, 200 records of at most 32 KiB text each is the most one inbox read may return.
 private const val MAX_INBOX_LIMIT = 200
 
-private val INBOX_KINDS = setOf("message", "receipt", "webhook", "codex")
+internal val INBOX_KINDS: Set<String> = setOf("message", "receipt", "webhook", "codex")
 
 /** A valid inbox query (spec 3.3). */
 private data class InboxQuery(val after: Long, val limit: Int, val kinds: Set<String>, val unreadOnly: Boolean = false)

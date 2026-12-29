@@ -99,10 +99,10 @@ internal class DesktopChatAuditCheck(
         return commandState()
     }
 
-    /** When the command that carried the message started, or null while the chat's own files show no such start. */
+    /** When the newest command that carried the message started, or null while the chat's own files show no start. */
     fun startedAt(handoff: ProjectSteerHandoff?): Long? {
         check(handoff)
-        return commands.firstNotNullOfOrNull { started[it] }
+        return commands.mapNotNull { started[it] }.maxOrNull()
     }
 
     private fun commandState(): MailCommand {

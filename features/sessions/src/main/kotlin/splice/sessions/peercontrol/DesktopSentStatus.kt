@@ -11,9 +11,8 @@ import kotlinx.serialization.json.putJsonObject
 import splice.core.util.JsonScalars
 import splice.sessions.peer.journal.AcknowledgedMessage
 import splice.sessions.peer.journal.JournalRecords
+import splice.sessions.peer.store.PeerSubmission
 
-private const val DELIVERED = "delivered"
-private const val ACCEPTED = "accepted"
 private const val STATUS = "status"
 
 internal class DesktopSentStatus(private val parts: PeerParts) {
@@ -25,8 +24,15 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
         val peer = JsonScalars.str(target, "name")?.takeIf { it.startsWith("dp-") } ?: return record
         val seq = seqOf(mail, peer, id, sender)
         return when (JsonScalars.str(record, STATUS)) {
-            ACCEPTED, "queued" -> arrived(mail, peer, seq, sender, record)
-            DELIVERED -> if (seq != null && untouched(mail, peer, seq, id, sender)) unread(record) else record
+            PeerSubmission.ACCEPTED.wire, PeerSubmission.QUEUED.wire -> arrived(mail, peer, seq, sender, record)
+            PeerSubmission.DELIVERED.wire -> {
+                val earlier = if (seq == null) {
+                    fromEarlier(mail, peer, sender, record)
+                } else {
+                    untouched(mail, peer, seq, id, sender)
+                }
+                if (earlier) unread(record) else record
+            }
             else -> record
         }
     }
@@ -43,6 +49,21 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
     private fun untouched(mail: PeerMail, peer: String, seq: Long, id: String, sender: String): Boolean =
         seq > mail.readCursor(peer) && parts.desktopDelivery?.confirmedAt(peer, id, sender) == null
 
+    /** Whether the `delivered` receipt is for a message before this send, which the chat's journal does not hold: its
+     *  own is still on its way there, or the journal has rolled it away. A receipt can come late, so while nothing in
+     *  the journal is newer than the send, the chat's last acknowledgment under the id says whose the receipt is. */
+    private fun fromEarlier(mail: PeerMail, peer: String, sender: String, record: JsonObject): Boolean {
+        val id = JsonScalars.str(record, "msgId").orEmpty()
+        val sentAt = JsonScalars.long(record, "at") ?: 0L
+        val oldest = mail.inbox(peer, 0L, 1, INBOX_KINDS).items.singleOrNull()
+        val rolled = (JsonScalars.long(oldest, "at") ?: 0L) > sentAt
+        val receiptAt = JsonScalars.long(record["receipt"] as? JsonObject, "at")
+        val acknowledgedAt = mail.acknowledged(peer).lastOrNull { it.id == id && it.writer == sender }?.at
+        val settledAt =
+            if (rolled) listOfNotNull(acknowledgedAt, receiptAt).maxOrNull() else acknowledgedAt ?: receiptAt
+        return settledAt != null && settledAt < sentAt
+    }
+
     /** The chat got the message when its command started, or when the chat acknowledged it: the receipt says which. */
     private fun arrived(mail: PeerMail, peer: String, seq: Long?, sender: String, record: JsonObject): JsonObject {
         val id = JsonScalars.str(record, "msgId").orEmpty()
@@ -50,10 +71,10 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
         val at = started ?: acknowledgedAt(mail.acknowledged(peer), id, seq, sender, record) ?: return record
         return buildJsonObject {
             record.forEach { (key, value) -> put(key, value) }
-            put(STATUS, DELIVERED)
+            put(STATUS, PeerSubmission.DELIVERED.wire)
             put("reason", JsonNull)
             putJsonObject("receipt") {
-                put(STATUS, DELIVERED)
+                put(STATUS, PeerSubmission.DELIVERED.wire)
                 put("source", if (started != null) "desktop" else "inbox")
                 put("at", at)
             }
@@ -77,7 +98,7 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
     /** Nothing happened to the message yet, so the `delivered` receipt that came is for an earlier one under its id. */
     private fun unread(record: JsonObject): JsonObject = buildJsonObject {
         record.forEach { (key, value) -> put(key, value) }
-        put(STATUS, ACCEPTED)
+        put(STATUS, PeerSubmission.ACCEPTED.wire)
         put("reason", JsonNull)
         put("receipt", JsonNull)
     }

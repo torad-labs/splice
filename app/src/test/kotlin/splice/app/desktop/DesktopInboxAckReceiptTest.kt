@@ -275,7 +275,8 @@ class DesktopInboxAckReceiptTest {
             SessionProcess(null, null, null, null, null),
             SessionClient(null, null),
         )
-        PeerMailbox(store, dir.resolve("state"), log) { at }.recordSend(WRITER, SentRecord(id, chat, 1, SendOutcome.Submitted(id)))
+        PeerMailbox(store, dir.resolve("state"), log) { at }
+            .recordSend(WRITER, SentRecord(id, chat, 1, SendOutcome.Submitted(id)))
     }
 
     /** What the writer reads of its send of [id]: the word for how far it got. */

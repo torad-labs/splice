@@ -290,6 +290,7 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
         val record = CodeModeRecords.of("synthetic-disposal-key", 0, config.clock.millis()).also {
             it.update { copy(origin = origin.copy(source = "")) }
             assertTrue(registry.add(it))
+            registry.startup.release(it)
             it.update { copy(phase = CodeModePhase.ACTIVE) }
         }
         val outcome = TurnOutcome.Success(

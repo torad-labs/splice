@@ -20,9 +20,23 @@ import splice.storage.config.StatePaths
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 
 private const val POOLED = """{"codex":{"account_pool":{"accounts":[{"label":"work"}],"selected_label":"work"}}}"""
+
+/** A provider whose key a command supplies, and a state_dir no path can be made of. */
+private val COMMAND_PROVIDER = """
+    [daemon]
+    state_dir = "bad\u0000dir"
+    [providers.vault]
+    dialect = "openai-chat"
+    base_url = "https://vault.example/v1"
+    auth = { kind = "command", credential_command = "true" }
+    [[providers.vault.models]]
+    id = "m"
+    context_window = 8192
+""".trimIndent()
 
 class DoctorSelfProbeTest {
 
@@ -82,9 +96,15 @@ class DoctorSelfProbeTest {
 
     @Test
     fun `the daemon's own doctor reads the answers it gave itself, never its own port`() {
-        // Its port answers late, as a daemon busy serving this very request answered itself; and this
-        // state dir holds no management key, so over loopback the runtime and accounts reads would skip.
+        // Its port answers late, as a daemon busy serving this very request answered itself.
         val port = healthHeld()
+        val asked = CopyOnWriteArrayList<String>()
+        checkNotNull(daemon).createContext("/") { exchange ->
+            asked += exchange.requestURI.path
+            exchange.sendResponseHeaders(404, -1)
+            exchange.close()
+        }
+        MgmtKey(StatePaths(baseOverride = tmp.resolve("state"))).get()
         val version = DaemonHealth().cliVersion()
         val answers = DaemonAnswers(
             health = """{"version":"$version","heads":1,"readyHeads":1,"failedHeads":0}""",
@@ -114,6 +134,39 @@ class DoctorSelfProbeTest {
         val missing = sections.getValue("configuration").single { it.name == "model-slot:codex:opus" }
         assertEquals(CheckStatus.WARN, missing.status)
         assertTrue(missing.detail.contains("fixture/absent"), missing.detail)
+        assertEquals(emptyList<String>(), asked, "the daemon asked itself over its own port")
+    }
+
+    /** RED before: the unreadable model list ended the whole report, and the sign-in was called missing. */
+    @Test
+    fun `what doctor could not read is said, and every other section still stands`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        MgmtKey(StatePaths(baseOverride = tmp.resolve("state"))).get()
+        mapOf("/health" to """{"version":"test","heads":0}""", "/api/models" to "{}").forEach { (path, body) ->
+            server.createContext(path) { exchange ->
+                exchange.sendResponseHeaders(200, body.length.toLong())
+                exchange.responseBody.use { it.write(body.toByteArray()) }
+            }
+        }
+        server.start()
+        daemon = server
+        val config = tmp.resolve("config/splice/splice.toml")
+        Files.createDirectories(config.parent)
+        Files.writeString(config, COMMAND_PROVIDER)
+
+        val live = DoctorTestPorts.doctor().collect(env(server.address.port)).sections.toMap()
+        val models = live.getValue("configuration").single { "/api/models" in it.detail }
+        assertEquals(CheckStatus.WARN, models.status, models.detail)
+        val unread = live.getValue("accounts").single { it.name == "provider:vault" }
+        assertEquals(CheckStatus.INFO, unread.status, unread.detail)
+        assertTrue("/api/claude" in unread.detail, unread.detail)
+
+        val stopped = DoctorTestPorts.doctor().collect(env(TestPorts.reserve())).sections.toMap()
+        val unasked = stopped.getValue("accounts").single { it.name == "provider:vault" }
+        assertEquals("vault: sign-in not read (daemon stopped)", unasked.detail)
+        // The rows about this configuration name the folders this run reads, not the process's own.
+        val fallback = stopped.getValue("configuration").single { "is not a usable path" in it.detail }
+        assertTrue(tmp.resolve("state").toString() in fallback.detail, fallback.detail)
     }
 
     @Test

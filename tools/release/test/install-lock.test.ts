@@ -209,7 +209,7 @@ describe("a machine whose perl cannot take the lock", () => {
   for (const [perl, does, said] of [
     ["says the platform is unsupported", "echo unsupported", "cannot take the lock"],
     ["fails without a word", "exit 1", "could not take the install lock"],
-  ]) {
+  ] as const) {
     test(`a perl that ${perl} stops the install before it changes anything`, async () => {
       const box = sandbox();
       flatInstall(box, "9.8.0");

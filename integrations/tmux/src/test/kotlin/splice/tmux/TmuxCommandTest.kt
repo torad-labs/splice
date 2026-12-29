@@ -37,9 +37,15 @@ class TmuxCommandTest {
         TmuxCommand("tmux", socket, DEADLINE_MS).run(listOf("kill-server"))
     }
 
-    /** What the console shows of a session whose screen is bigger than a pipe: all of it, not a failed read. */
     @Test
-    fun `a screen bigger than a pipe holds is read whole`() {
+    fun `a call reads its client's whole answer and ends with its deadline or its caller`() {
+        aScreenBiggerThanAPipeIsReadWhole()
+        aProcessLeftHoldingTheOutputDoesNotOutlastTheDeadline()
+        anInterruptedCallerLeavesNoClientBehind()
+    }
+
+    /** What the console shows of a session whose screen is bigger than a pipe: all of it, not a failed read. */
+    private fun aScreenBiggerThanAPipeIsReadWhole() {
         val tmux = TmuxCommand("tmux", socket, DEADLINE_MS)
         val row = "x".repeat(ROW_WIDTH)
         tmux.must(
@@ -60,15 +66,13 @@ class TmuxCommandTest {
     }
 
     /** `sh` stands in for a client here, since tmux cannot be told to hang: what is under test is how a call ends. */
-    @Test
-    fun `a call ends at its deadline though a process the client left behind still holds its output`() {
+    private fun aProcessLeftHoldingTheOutputDoesNotOutlastTheDeadline() {
         assertTimeoutPreemptively(Duration.ofMillis(DEADLINE_MS)) {
             assertThrows<IOException> { TmuxCommand("sh", null, 500).run(listOf("-c", "sleep 30 & echo started")) }
         }
     }
 
-    @Test
-    fun `a caller interrupted while the client runs leaves no client behind`() {
+    private fun anInterruptedCallerLeavesNoClientBehind() {
         val started = tmp.resolve("client.pid")
         val script = "echo \$\$ > \"\$0.part\"; mv \"\$0.part\" \"\$0\"; exec sleep 60"
         val stalled = listOf("-c", script, started.toString())

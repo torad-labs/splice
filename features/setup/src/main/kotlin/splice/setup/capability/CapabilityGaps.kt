@@ -35,10 +35,14 @@ internal class CapabilityGaps(private val facts: Capabilities, private val claud
     /** The gaps an upgrade says: all but auto_update, which is a choice, not something the release left undone. */
     fun afterUpgrade(): List<Gap> = all().filterNot { it.kind == GapKind.AUTO_UPDATE } + listOfNotNull(seatd())
 
-    private fun seatd(): Gap? = Gap(
-        GapKind.SEATD,
-        "seatd is not installed. ${SeatdAdvice.about} ${SeatdAdvice.WITHOUT}",
-    ).takeUnless { facts.seatdReady || facts.seatdChoice == SeatdChoice.DECLINED }
+    private fun seatd(): Gap? {
+        if (facts.seatdReady || facts.seatdChoice == SeatdChoice.DECLINED) return null
+        val said = facts.seatd?.let {
+            "seatd here is an older copy of splice's (${it.version ?: it.seatd}), not this release's. " +
+                SeatdAdvice.TO_ADD
+        } ?: "seatd is not installed. ${SeatdAdvice.about} ${SeatdAdvice.WITHOUT}"
+        return Gap(GapKind.SEATD, said)
+    }
 
     private fun desktop(): Gap? = Gap(
         GapKind.DESKTOP_STANDARD,

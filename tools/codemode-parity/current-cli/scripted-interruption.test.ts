@@ -27,10 +27,29 @@ test("the owned post-yield request stays open until cancellation before the resu
     expect(receipt.cellId).toBe("actual-native-cell"); expect(receipt.abortedAt).toBeUndefined();
     controller.abort();
     await expect(reader.read()).rejects.toThrow();
+    while (upstream.interruptionReady()) await Bun.sleep(5);
     expect(await (await post([])).text()).toContain('text(\\"resumed\\");');
     expect(await (await post([])).text()).toContain(upstream.finalText);
     expect(upstream.counts().taskRequests).toBe(4);
-    expect(upstream.counts().failure).toBeUndefined();
+    expect(upstream.counts().failure).toBeUndefined(); expect(upstream.interruptionReady()).toBe(false);
+    await upstream.flush();
+    expect(JSON.parse(await readFile(join(directory, "interruption-hold.json"), "utf8")).abortedAt).toBeGreaterThanOrEqual(receipt.startedAt);
+  } finally { upstream.server.stop(true); await upstream.flush(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test("a resumed request that arrives while the held one is still open is refused and sends no action", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "codemode-scripted-interruption-"));
+  const upstream = startScriptedUpstream(scenario, directory, "fixed");
+  const post = (input: object[]) => fetch(`http://127.0.0.1:${upstream.server.port}/v1/responses`, { method: "POST", body: JSON.stringify({ input }) });
+  try {
+    await (await post([])).text();
+    const held = await post([{ type: "custom_tool_call_output", call_id: "probe-interrupt-guard-0",
+      output: "Script running with cell ID actual-native-cell\nWall time 0.0 seconds\nOutput:\n" }]);
+    const early = await post([]);
+    expect(early.status).toBe(500); expect(await early.text()).not.toContain("resumed");
+    expect(upstream.counts().failure).toContain("before the held interruption was aborted");
+    expect(upstream.counts().taskRequests).toBe(2); expect(upstream.interruptionReady()).toBe(true);
+    await held.body!.cancel();
   } finally { upstream.server.stop(true); await upstream.flush(); await rm(directory, { recursive: true, force: true }); }
 });
 

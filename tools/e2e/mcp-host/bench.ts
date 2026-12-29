@@ -35,28 +35,28 @@
  *    "the loop has not returned" — which is all stop_sampler's contract needs.
  *
  *    NODE HAS NO os.getpgid. getpgid reads field 5 (pgrp) of /proc/<pid>/stat, measured equal to
- *    Python's os.getpgid, and a missing pid raises ProcessLookupError as the original's did. A spawn
- *    of a missing binary returns pid === undefined with only an ASYNC ENOENT, where Popen raised
- *    synchronously — so the spawn seam throws FileNotFoundError synchronously on an absent pid.
+ *    Python's os.getpgid, and a missing pid raises ProcessLookupError as the original's did.
  *
  *  Not exercisable from a build session: a real run spawns paid `claude -p` sessions against the
  *  operator's account and needs a live splice daemon. What IS exercised: --selftest (every arm), and
  *  a differential of every pure function against the Python original on generated inputs.
  */
-import { spawn as nodeSpawn } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import {
-  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync,
-  rmSync, symlinkSync, writeFileSync,
+  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync,
+  realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { dumps, dumpsIndent, floatRepr, isPyNum, isPyObj, loads, obj, type PyValue } from "../src/compat/python-json.ts";
 import {
-  AssertionError, AttributeError, FileNotFoundError, KeyboardInterrupt, KeyError, OSError, ProcessLookupError,
-  TimeoutExpired,
+  AssertionError, AttributeError, cpCompare, FileNotFoundError, has, iter, KeyboardInterrupt, KeyError,
+  numValue as num, OSError, popen, ProcessLookupError, pyEq, pySplitlines, TimeoutExpired, truthy, typeName,
+  type Proc as PopenProc,
 } from "../src/compat/python-values.ts";
+
+export { pyEq, pySplitlines };
 
 const PROMPT = "List the names of every MCP tool you have available, one per line, then stop. Do not call any tool.";
 const SAMPLE_S = 0.5;
@@ -75,11 +75,7 @@ export type ProcRow = [number, number | null, number | null, string | null];
 type Mapping = [string, PyValue][];
 
 /** The slice of subprocess.Popen this benchmark uses. `wait` may be sync in a fake; callers await. */
-export interface Proc {
-  pid: number;
-  poll(): number | null;
-  wait(timeout?: number): Promise<number> | number;
-}
+export type Proc = Pick<PopenProc, "pid" | "poll" | "wait">;
 
 interface SpawnOpts {
   cwd: string;
@@ -115,25 +111,6 @@ function pySplitWs(s: string): string[] {
   if (cur) out.push(cur);
   return out;
 }
-/** str.splitlines() — splits on \r\n and on every one of Python's line boundaries, including
- *  \x0b, \x0c, \x1c-\x1e, \x85,   and  , which a raw JSON string may legally carry. */
-export function pySplitlines(s: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i]!;
-    if (ch === "\r" && s[i + 1] === "\n") {
-      out.push(cur);
-      cur = "";
-      i++;
-    } else if ("\n\r\x0b\x0c\x1c\x1d\x1e\x85  ".includes(ch)) {
-      out.push(cur);
-      cur = "";
-    } else cur += ch;
-  }
-  if (cur) out.push(cur);
-  return out;
-}
 /** int() of a /proc token: optional sign, digits, single underscores between digits. */
 function pyInt(tok: string | undefined): number {
   if (tok === undefined) throw new RangeError("IndexError");
@@ -159,16 +136,6 @@ function toOSError(e: unknown): OSError {
   if (code === "ESRCH") return new ProcessLookupError(String((e as Error).message));
   return new OSError(String((e as Error).message));
 }
-/** Code-point order, which is Python's string order; JS's default sort is UTF-16 unit order. */
-function cpCompare(a: string, b: string): number {
-  const x = Array.from(a);
-  const y = Array.from(b);
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const d = (x[i]!.codePointAt(0) as number) - (y[i]!.codePointAt(0) as number);
-    if (d !== 0) return d;
-  }
-  return x.length - y.length;
-}
 
 // ---------------------------------------------------------------------------------------------
 // Python value helpers over python-json's tagged tree.
@@ -187,52 +154,11 @@ function sub(m: PyValue, key: string): PyValue {
   if (hit === undefined) throw new KeyError(`'${key}'`);
   return hit[1];
 }
-function has(m: PyValue, key: string): boolean {
-  return isPyObj(m) && m.__pyObj.some(([k]) => k === key);
-}
 /** `d[k] = v`: a new key appends, an existing key keeps its position. */
 function setKey(pairs: Mapping, key: string, value: PyValue): void {
   const at = pairs.findIndex(([k]) => k === key);
   if (at >= 0) pairs[at]![1] = value;
   else pairs.push([key, value]);
-}
-function typeName(v: PyValue): string {
-  if (v === null) return "NoneType";
-  if (typeof v === "boolean") return "bool";
-  if (typeof v === "string") return "str";
-  if (Array.isArray(v)) return "list";
-  if (isPyNum(v)) return v.isFloat ? "float" : "int";
-  return "dict";
-}
-/** Iterating a value the way `for x in v` does: a dict yields its keys, a str its characters. */
-function iter(v: PyValue): PyValue[] {
-  if (Array.isArray(v)) return v;
-  if (typeof v === "string") return Array.from(v);
-  if (isPyObj(v)) return v.__pyObj.map(([k]) => k);
-  throw new TypeError(`'${typeName(v)}' object is not iterable`);
-}
-const num = (v: PyValue): number => (typeof v === "boolean" ? (v ? 1 : 0) : Number((v as { __pyNum: string }).__pyNum));
-/** Python truthiness. */
-function truthy(v: PyValue): boolean {
-  if (v === null || v === false) return false;
-  if (v === true) return true;
-  if (typeof v === "string" || Array.isArray(v)) return v.length > 0;
-  if (isPyNum(v)) return num(v) !== 0;
-  return (v as { __pyObj: Mapping }).__pyObj.length > 0;
-}
-/** Python ==: dicts compare regardless of key order, 1 == 1.0 == True. */
-export function pyEq(a: PyValue, b: PyValue): boolean {
-  const numeric = (v: PyValue) => typeof v === "boolean" || isPyNum(v);
-  if (numeric(a) && numeric(b)) return num(a) === num(b);
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return a === b;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => pyEq(x, b[i]!));
-  }
-  if (isPyObj(a) && isPyObj(b)) {
-    if (a.__pyObj.length !== b.__pyObj.length) return false;
-    return a.__pyObj.every(([k, v]) => has(b, k) && pyEq(v, get(b, k)));
-  }
-  return false;
 }
 /** Python repr() — the shape every f-string of a list, dict, tuple or None renders. */
 export function pyRepr(v: PyValue | PyTuple): string {
@@ -431,45 +357,6 @@ function killpg(pgid: number, sig: Sig): void {
   }
 }
 
-/** subprocess.Popen for this benchmark's one launch shape. */
-function spawnProc(argv: string[], opts: SpawnOpts): Proc {
-  const child = nodeSpawn(argv[0] as string, argv.slice(1), {
-    cwd: opts.cwd,
-    env: opts.env,
-    stdio: ["inherit", opts.stdoutFd, opts.stdoutFd],
-    detached: opts.startNewSession,
-  });
-  if (child.pid === undefined) {
-    // Popen raises synchronously; node only emits an async 'error'. Swallow that event (it would
-    // otherwise be an unhandled error) and raise the synchronous one the original raised.
-    child.on("error", () => {});
-    throw new FileNotFoundError(`[Errno 2] No such file or directory: '${argv[0]}'`);
-  }
-  let returncode: number | null = null;
-  const exited = new Promise<number>((res) => {
-    child.on("exit", (code, signal) => {
-      returncode = code ?? -(os.constants.signals[signal as NodeJS.Signals] ?? 0);
-      res(returncode);
-    });
-  });
-  const pid = child.pid;
-  return {
-    pid,
-    poll: () => returncode,
-    wait: (timeout?: number) => {
-      if (returncode !== null) return Promise.resolve(returncode);
-      if (timeout === undefined) return exited;
-      return new Promise<number>((res, rej) => {
-        const t = setTimeout(() => rej(new TimeoutExpired(argv, timeout)), timeout * 1000);
-        exited.then((rc) => {
-          clearTimeout(t);
-          res(rc);
-        });
-      });
-    },
-  };
-}
-
 export const seams = {
   procTable: (): ProcRow[] => procTable(),
   sleep: (s: number): Promise<void> | void => Bun.sleep(s * 1000),
@@ -479,7 +366,8 @@ export const seams = {
   ownedGroupAlive: (proc: Proc, owned: Set<number>): boolean => ownedGroupAlive(proc, owned),
   terminateOwnedChildren: (procs: Proc[], owned?: Set<number> | null, graceS?: number, snap?: () => ProcRow[]) =>
     terminateOwnedChildren(procs, owned, graceS, snap),
-  spawn: spawnProc as (argv: string[], opts: SpawnOpts) => Proc,
+  /** subprocess.Popen for this benchmark's one launch shape. */
+  spawn: (argv: string[], { startNewSession, ...opts }: SpawnOpts): Proc => popen(argv, { ...opts, detached: startNewSession }),
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -594,7 +482,8 @@ function resolveLoose(p: string): string {
   }
 }
 
-/** The jar the daemon actually runs — resolving relative `-jar` paths from its own cwd. */
+/** The jar the daemon actually runs, read through the descriptor the JVM holds on it: a replacement leaves the `-jar`
+ *  path naming a build this process never loaded. A relative path is resolved from the daemon's own cwd. */
 export function daemonJarSha256(pid: number, procRoot = "/proc"): string | null {
   try {
     const proc = join(procRoot, String(pid));
@@ -622,9 +511,12 @@ export function daemonJarSha256(pid: number, procRoot = "/proc"): string | null 
     }
     let path = jar ? jar : null;
     if (path && !isAbsolute(path)) path = join(cwd, path);
-    if (!path || !existsSync(path)) return null;
+    if (!path) return null;
+    const jarPath = resolveLoose(path);
     try {
-      return createHash("sha256").update(readFileSync(path)).digest("hex");
+      const held = readdirSync(join(proc, "fd")).map((fd) => join(proc, "fd", fd))
+        .find((fd) => [jarPath, `${jarPath} (deleted)`].includes(readlinkSync(fd)));
+      return held === undefined ? null : createHash("sha256").update(readFileSync(held)).digest("hex");
     } catch (e) {
       throw toOSError(e);
     }
@@ -681,14 +573,12 @@ export function serverStatus(init: PyValue): PyValue {
   return obj(pairs);
 }
 
-export function waitForClients(procs: Proc[]): Promise<void> {
+export async function waitForClients(procs: Proc[]): Promise<void> {
   // One deadline bounds the whole client workload, not one unbounded wait per client.
-  return (async () => {
-    const deadline = seams.monotonic() + SESSION_TIMEOUT_S;
-    for (const proc of procs) {
-      await proc.wait(Math.max(0, deadline - seams.monotonic()));
-    }
-  })();
+  const deadline = seams.monotonic() + SESSION_TIMEOUT_S;
+  for (const proc of procs) {
+    await proc.wait(Math.max(0, deadline - seams.monotonic()));
+  }
 }
 
 /** Whether a group still has a direct child or a sampled descendant we created. */
@@ -751,7 +641,10 @@ export async function terminateOwnedChildren(
       }
     }
   }
-  await waitForOwnedGroups(stubborn, ownedPids, graceS);
+  const left = await waitForOwnedGroups(stubborn, ownedPids, graceS);
+  if (left.length > 0) {
+    throw new Error(`process groups still running after SIGKILL: ${left.map((proc) => proc.pid).join(", ")}`);
+  }
 }
 
 export async function stopSampler(sampler: Sampler): Promise<void> {
@@ -769,8 +662,9 @@ export async function runSessions(n: number, mcpConfig: PyValue, model: string, 
     const outputFds: number[] = [];
     let sampler: Sampler | null = null;
     let samplerStarted = false;
-    let t0 = 0;
+    let wallS = 0;
     try {
+      const t0 = seams.monotonic();
       for (let i = 0; i < n; i++) {
         const fd = openSync(join(tmp, `out${i}.txt`), "w");
         outputFds.push(fd);
@@ -790,14 +684,19 @@ export async function runSessions(n: number, mcpConfig: PyValue, model: string, 
       sampler = new Sampler(new Set(procs.map((p) => p.pid)), daemonPid);
       sampler.start();
       samplerStarted = true;
-      t0 = Date.now() / 1000;
       await waitForClients(procs);
+      wallS = seams.monotonic() - t0;
     } finally {
-      if (samplerStarted && sampler !== null) await stopSampler(sampler);
-      await seams.terminateOwnedChildren(procs, sampler ? sampler.sessionDescendantsSeen : new Set());
-      for (const fd of outputFds) closeSync(fd);
+      try {
+        if (samplerStarted && sampler !== null) await stopSampler(sampler);
+      } finally {
+        try {
+          await seams.terminateOwnedChildren(procs, sampler ? sampler.sessionDescendantsSeen : new Set());
+        } finally {
+          for (const fd of outputFds) closeSync(fd);
+        }
+      }
     }
-    if (sampler === null) throw new Error("sampler did not start");
     const full = Array.from({ length: n }, (_, i) => readText(join(tmp, `out${i}.txt`)));
     const inits = full.map(initEvent);
     const outputs = full.map((o) => Array.from(o).slice(0, 400).join(""));
@@ -808,7 +707,7 @@ export async function runSessions(n: number, mcpConfig: PyValue, model: string, 
       ["mcp_servers", inits.map(serverStatus)],
       ["mcp_tools", tools],
       ["mcp_tools_listed", tools.map((t) => int((t as { __pyObj: Mapping }).__pyObj.reduce((acc, [, v]) => acc + (v as PyValue[]).length, 0)))],
-      ["wall_s", float(pyRound(Date.now() / 1000 - t0, 1))],
+      ["wall_s", float(pyRound(wallS, 1))],
       ["peak_server_rss_kb", int(sampler.peakServers)],
       ["peak_workload_rss_kb", int(sampler.peakWorkload)],
       ["peak_daemon_rss_kb", int(sampler.peakDaemon)],
@@ -911,6 +810,9 @@ export async function selftest(): Promise<number> {
       throw new AssertionError("tool parser or server status");
     }
 
+    const big = (token: string): PyValue => ({ __pyNum: token, isFloat: false });
+    assert(!pyEq([big("9007199254740992")], [big("9007199254740993")]), "adjacent integers above 2^53 compared equal");
+
     const rawSecret: string = "bench-fixture-management-secret";
     const bearer = mcpAccessBearer(rawSecret);
     assert(
@@ -933,8 +835,18 @@ export async function selftest(): Promise<number> {
       writeFileSync(jar, "fixture jar");
       writeFileSync(join(proc, "cmdline"), Buffer.from("java\0-jar\0app-all.jar\0daemon\0", "latin1"));
       symlinkSync(daemonCwd, join(proc, "cwd"), "dir");
-      const expected = createHash("sha256").update(readFileSync(jar)).digest("hex");
-      assert(daemonJarSha256(77, root) === expected, "relative daemon jar hash");
+      const digest = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
+      assert(daemonJarSha256(77, root) === null, "a jar the daemon does not hold open was reported as its build");
+      mkdirSync(join(proc, "fd"));
+      const held = join(proc, "fd", "4");
+      symlinkSync(jar, held);
+      assert(daemonJarSha256(77, root) === digest("fixture jar"), "relative daemon jar hash");
+      // /proc names the descriptor of a replaced file "<path> (deleted)" and still reads the old bytes through it.
+      writeFileSync(`${jar} (deleted)`, "fixture jar");
+      writeFileSync(jar, "replacement jar");
+      rmSync(held);
+      symlinkSync(`${jar} (deleted)`, held);
+      assert(daemonJarSha256(77, root) === digest("fixture jar"), "replaced daemon jar hash");
     });
 
     withTemp((tmp) => {
@@ -1091,6 +1003,19 @@ export async function selftest(): Promise<number> {
       eqSignals(signals, [[101, "SIGTERM"], [101, "SIGKILL"]]),
       `surviving owned group cleanup signals ${reprSignals(signals)}`,
     );
+
+    let residual = "";
+    try {
+      seams.killpg = () => {};
+      seams.getpgid = () => 101;
+      await terminateOwnedChildren([leader], new Set([202]), 0, () => []);
+    } catch (e) {
+      residual = (e as Error).message;
+    } finally {
+      seams.killpg = oldKillpg;
+      seams.getpgid = oldGetpgid;
+    }
+    assert(residual.includes("101"), "a group that survived SIGKILL was reported as cleaned up");
 
     signals = [];
     try {

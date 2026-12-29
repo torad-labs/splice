@@ -12,8 +12,15 @@ const mockCsp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsa
 const sizeBridge = `<script>
 (() => {
   let last = 0;
+  // The root's scrollHeight is never less than the frame, which has the last height posted, so a page that got shorter
+  // would keep it. The body's has no such floor, and as a positioned box it also counts absolute content below the text.
   const measure = () => {
-    const height = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+    const { body, documentElement: root } = document;
+    const position = body.style.position;
+    body.style.position = "relative";
+    const top = body.getBoundingClientRect().top - root.getBoundingClientRect().top;
+    const height = Math.ceil(Math.max(root.getBoundingClientRect().height, top + body.scrollHeight));
+    body.style.position = position;
     if (height !== last) {
       last = height;
       parent.postMessage({ type: "screen-review:size", height }, "*");

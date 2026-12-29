@@ -35,7 +35,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.Socket
 import java.nio.file.Path
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
 
@@ -54,7 +53,6 @@ class HeadServerHeartbeatTest {
     private val mock = MockChatGptUpstream()
     private val port: Int get() = head.port
     private val gate = InflightGate({ 0 })
-    private val lines = CopyOnWriteArrayList<String>()
     private lateinit var tmp: Path
     private val ticks = Channel<Unit>(Channel.UNLIMITED)
 
@@ -82,7 +80,6 @@ class HeadServerHeartbeatTest {
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 900_000),
                 gate = gate,
-                log = { lines += it },
                 // 15 silent ticks = one heartbeat. The TEST supplies the ticks (V4-139): the pinger is
                 // the ticker's only consumer (ClientChannel.launchClientPinger), so each tick sent is
                 // one cadence step, with no wall-clock pacing at all.
@@ -127,6 +124,23 @@ class HeadServerHeartbeatTest {
         }
     }
 
+    /** One turn posted on a raw socket, closed when [exercise] ends, even by a failed assertion. [exercise] is handed a
+     *  look at everything the socket has delivered so far. */
+    private suspend fun <T> withRawTurn(exercise: suspend (text: () -> String) -> T): T =
+        Socket("127.0.0.1", port).use { socket ->
+            val request = "POST /v1/messages HTTP/1.1\r\n" +
+                "Host: 127.0.0.1:$port\r\n" +
+                "Authorization: Bearer test-inference-token\r\n" +
+                "Content-Type: application/json\r\n" +
+                "Content-Length: ${body.toByteArray().size}\r\n" +
+                "Connection: close\r\n\r\n" + body
+            socket.getOutputStream().write(request.toByteArray())
+            socket.getOutputStream().flush()
+            val received = StringBuilder()
+            drain(socket.getInputStream(), received)
+            exercise { synchronized(received) { received.toString() } }
+        }
+
     /** One counter out of a perf row, a flat JSON object. */
     private fun counter(row: String, name: String): Long? =
         Regex("\"${Regex.escape(name)}\":(\\d+)").find(row)?.groupValues?.get(1)?.toLong()
@@ -147,50 +161,39 @@ class HeadServerHeartbeatTest {
     fun `a wire silent after its first delta carries ping events until the upstream resumes`() = runBlocking {
         mock.resetHold()
         val rowsBefore = perfRows(tmp.resolve("perf.jsonl")).size
-        val socket = Socket("127.0.0.1", port)
-        val request = "POST /v1/messages HTTP/1.1\r\n" +
-            "Host: 127.0.0.1:$port\r\n" +
-            "Authorization: Bearer test-inference-token\r\n" +
-            "Content-Type: application/json\r\n" +
-            "Content-Length: ${body.toByteArray().size}\r\n" +
-            "Connection: close\r\n\r\n" + body
-        socket.getOutputStream().write(request.toByteArray())
-        socket.getOutputStream().flush()
-        val received = StringBuilder()
-        drain(socket.getInputStream(), received)
-        fun text() = synchronized(received) { received.toString() }
-        fun pingsAfterDelta(): Int {
-            val t = text()
-            val delta = t.indexOf("event: content_block_delta")
-            if (delta < 0) return 0
-            return pingFrame.findAll(t.substring(delta)).count()
+        val wire = withRawTurn { text ->
+            fun pingsAfterDelta(): Int {
+                val t = text()
+                val delta = t.indexOf("event: content_block_delta")
+                if (delta < 0) return 0
+                return pingFrame.findAll(t.substring(delta)).count()
+            }
+            assertTrue(
+                waitFor(15_000) { text().contains("event: content_block_delta") },
+                "the first delta must arrive: ${text()}",
+            )
+            // The upstream is parked after that delta, so every tick from here on is a silent one:
+            // five heartbeats' worth, for an assertion that needs three pings.
+            repeat(SILENT_TICKS_SENT) { ticks.trySend(Unit) }
+            assertTrue(
+                waitFor(10_000) { pingsAfterDelta() >= 3 },
+                "the silent wire must carry ping events: ${text()}",
+            )
+            assertEquals(1L, mock.holdRelease.count, "the upstream is still parked: the pings are the proxy's own")
+            mock.releaseHold()
+            assertTrue(
+                waitFor(15_000) { text().contains("event: message_stop") },
+                "the turn still ends cleanly: ${text()}",
+            )
+            assertTrue(waitFor(5_000) { gate.snapshot().inflight == 0 })
+            text()
         }
-        assertTrue(
-            waitFor(15_000) { text().contains("event: content_block_delta") },
-            "the first delta must arrive: ${text()}",
-        )
-        // The upstream is parked after that delta, so every tick from here on is a silent one:
-        // five heartbeats' worth, for an assertion that needs three pings.
-        repeat(SILENT_TICKS_SENT) { ticks.trySend(Unit) }
-        assertTrue(
-            waitFor(10_000) { pingsAfterDelta() >= 3 },
-            "the silent wire must carry ping events: ${text()}",
-        )
-        assertEquals(1L, mock.holdRelease.count, "the upstream is still parked: the pings are the proxy's own")
-        mock.releaseHold()
-        assertTrue(
-            waitFor(15_000) { text().contains("event: message_stop") },
-            "the turn still ends cleanly: ${text()}",
-        )
-        assertTrue(waitFor(5_000) { gate.snapshot().inflight == 0 })
-        socket.close()
         val perf = awaitPerfRow(tmp.resolve("perf.jsonl"), rowsBefore) { it.contains("\"outcome\":\"ok\"") }
         assertTrue(perf != null, "this turn's perf row: ${perfRows(tmp.resolve("perf.jsonl"))}")
 
         // The wait is VISIBLE: the same silence that carries the pings carries splice's own line,
         // and it names what is actually true here — the client has already seen a delta, so this
         // turn is paused mid-answer rather than not started.
-        val wire = text()
         assertTrue("[splice] claudex has paused mid-answer" in wire, "the line names the wait it is actually in: $wire")
 
         // And it costs the model's accounting NOTHING. Every frame the pinger wrote is counted in
@@ -212,31 +215,20 @@ class HeadServerHeartbeatTest {
     fun `the status line follows the knob while the turn waits, with no restart`() = runBlocking {
         mock.resetHold()
         statusLineOn = false
-        val socket = Socket("127.0.0.1", port)
-        val request = "POST /v1/messages HTTP/1.1\r\n" +
-            "Host: 127.0.0.1:$port\r\n" +
-            "Authorization: Bearer test-inference-token\r\n" +
-            "Content-Type: application/json\r\n" +
-            "Content-Length: ${body.toByteArray().size}\r\n" +
-            "Connection: close\r\n\r\n" + body
-        socket.getOutputStream().write(request.toByteArray())
-        socket.getOutputStream().flush()
-        val received = StringBuilder()
-        drain(socket.getInputStream(), received)
-        fun text() = synchronized(received) { received.toString() }
-        assertTrue(waitFor(15_000) { text().contains("event: content_block_delta") }, "first delta: ${text()}")
-        repeat(SILENT_TICKS_SENT) { ticks.trySend(Unit) }
-        assertTrue(waitFor(10_000) { pingFrame.findAll(text()).count() >= 3 }, "pings while off: ${text()}")
-        assertTrue("[splice]" !in text(), "the line is off, so the silent wire carries pings only: ${text()}")
-        // The operator turns it on while this very turn is still parked; the next heartbeat obeys.
-        statusLineOn = true
-        repeat(SILENT_TICKS_SENT) { ticks.trySend(Unit) }
-        assertTrue(
-            waitFor(10_000) { "[splice] claudex has paused mid-answer" in text() },
-            "turned on mid-turn, the line must reach this turn: ${text()}",
-        )
-        mock.releaseHold()
-        assertTrue(waitFor(15_000) { text().contains("event: message_stop") }, "ends cleanly: ${text()}")
-        socket.close()
+        withRawTurn { text ->
+            assertTrue(waitFor(15_000) { text().contains("event: content_block_delta") }, "first delta: ${text()}")
+            repeat(SILENT_TICKS_SENT) { ticks.trySend(Unit) }
+            assertTrue(waitFor(10_000) { pingFrame.findAll(text()).count() >= 3 }, "pings while off: ${text()}")
+            assertTrue("[splice]" !in text(), "the line is off, so the silent wire carries pings only: ${text()}")
+            // The operator turns it on while this very turn is still parked; the next heartbeat obeys.
+            statusLineOn = true
+            repeat(SILENT_TICKS_SENT) { ticks.trySend(Unit) }
+            assertTrue(
+                waitFor(10_000) { "[splice] claudex has paused mid-answer" in text() },
+                "turned on mid-turn, the line must reach this turn: ${text()}",
+            )
+            mock.releaseHold()
+            assertTrue(waitFor(15_000) { text().contains("event: message_stop") }, "ends cleanly: ${text()}")
+        }
     }
 }

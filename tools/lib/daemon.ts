@@ -1,6 +1,6 @@
 // Shared Splice daemon process launcher, health/readiness polling, and shutdown helpers.
 import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
 export interface DaemonHealthBody {
@@ -90,7 +90,7 @@ export interface StartDaemonOptions {
   readonly stopOnFailure?: boolean;
   /** Human-readable label for timeout/early-exit diagnostics. */
   readonly label?: string;
-  /** Max trailing characters kept for error messages (default 3_000). */
+  /** Max trailing characters kept for error messages (default 3_000); 0 keeps none. */
   readonly logTailChars?: number;
 }
 
@@ -124,54 +124,103 @@ export function isProcessAlive(pid: number | null | undefined): boolean {
   return true;
 }
 
-function signalProcessOrGroup(pid: number, signal: NodeJS.Signals, tag: string): void {
+/** Returns true while the process group `pgid` has a live (non-zombie) member this user may signal. */
+function isGroupAlive(pgid: number): boolean {
   try {
-    process.kill(-pid, signal);
-  } catch (groupErr) {
-    if (!isErrno(groupErr, "ESRCH", "EPERM")) recordHandledError(`${tag}.group`, groupErr);
+    process.kill(-pgid, 0);
+  } catch (err) {
+    // macOS answers EPERM for a group of nothing but zombies.
+    if (isErrno(err, "ESRCH", "EPERM")) return false;
+    throw err;
+  }
+  // Linux also signals zombies, and a leader this process has not reaped yet is one.
+  if (process.platform !== "linux" || isProcessAlive(pgid)) return true;
+  return readdirSync("/proc").some((entry) => {
+    if (!/^\d+$/.test(entry)) return false;
     try {
-      process.kill(pid, signal);
-    } catch (procErr) {
-      if (!isErrno(procErr, "ESRCH")) recordHandledError(`${tag}.proc`, procErr);
+      const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+      const [state, , pgrp] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      return Number(pgrp) === pgid && state !== "Z";
+    } catch (err) {
+      if (isErrno(err, "ENOENT", "ESRCH")) return false;
+      throw err;
     }
+  });
+}
+
+/**
+ * What a stop signals and waits for, as `process.kill` takes it: the group `pid` leads (negative), else `pid` alone.
+ * Chosen once, before the first signal: a group outlives its leader, and the leader's own pid may be reused.
+ */
+function stopTarget(pid: number): number | null {
+  if (isGroupAlive(pid)) return -pid;
+  return isProcessAlive(pid) ? pid : null;
+}
+
+function isTargetAlive(target: number): boolean {
+  return target < 0 ? isGroupAlive(-target) : isProcessAlive(target);
+}
+
+function signalTarget(target: number, signal: NodeJS.Signals, tag: string): void {
+  try {
+    process.kill(target, signal);
+  } catch (err) {
+    if (!isErrno(err, "ESRCH")) recordHandledError(tag, err);
   }
 }
 
-/** Synchronously stops a PID (or its process group when detached): SIGTERM, wait up to `graceMs`, then SIGKILL. */
+function survivedKill(target: number): Error {
+  return new Error(`${target < 0 ? "process group" : "process"} ${Math.abs(target)} is still running after SIGKILL`);
+}
+
+/**
+ * Synchronously stops a PID (or its whole process group when it leads one): SIGTERM, wait up to `graceMs`, then
+ * SIGKILL. Throws if anything is still running after that.
+ */
 export function stopProcessSync(pid: number | null | undefined, graceMs = 3_000): void {
-  if (!isProcessAlive(pid)) return;
-  const target = pid!;
-  signalProcessOrGroup(target, "SIGTERM", "tools-lib.daemon.sigtermSync");
-  const deadline = Date.now() + graceMs;
-  while (Date.now() < deadline && isProcessAlive(target)) {
-    Bun.sleepSync(50);
-  }
-  if (isProcessAlive(target)) {
-    signalProcessOrGroup(target, "SIGKILL", "tools-lib.daemon.sigkillSync");
-  }
+  if (!pid) return;
+  const target = stopTarget(pid);
+  if (target === null) return;
+  const waitUntilGone = (ms: number): boolean => {
+    const deadline = Date.now() + ms;
+    while (isTargetAlive(target)) {
+      if (Date.now() >= deadline) return false;
+      Bun.sleepSync(50);
+    }
+    return true;
+  };
+  signalTarget(target, "SIGTERM", "tools-lib.daemon.sigtermSync");
+  if (waitUntilGone(graceMs)) return;
+  signalTarget(target, "SIGKILL", "tools-lib.daemon.sigkillSync");
+  if (!waitUntilGone(3_000)) throw survivedKill(target);
 }
 
-/** Gracefully stops a ChildProcess or PID: SIGTERM, wait up to `graceMs`, then SIGKILL. */
-export async function stopProcess(target: ChildProcess | number, graceMs = 5_000): Promise<void> {
-  if (typeof target === "number") {
-    if (!isProcessAlive(target)) return;
-    signalProcessOrGroup(target, "SIGTERM", "tools-lib.daemon.sigtermPid");
-    const deadline = Date.now() + graceMs;
-    while (Date.now() < deadline && isProcessAlive(target)) {
+async function stopPid(pid: number, graceMs: number): Promise<void> {
+  const target = stopTarget(pid);
+  if (target === null) return;
+  const waitUntilGone = async (ms: number): Promise<boolean> => {
+    const deadline = Date.now() + ms;
+    while (isTargetAlive(target)) {
+      if (Date.now() >= deadline) return false;
       await Bun.sleep(50);
     }
-    if (isProcessAlive(target)) {
-      signalProcessOrGroup(target, "SIGKILL", "tools-lib.daemon.sigkillPid");
-    }
-    return;
-  }
+    return true;
+  };
+  signalTarget(target, "SIGTERM", "tools-lib.daemon.sigtermPid");
+  if (await waitUntilGone(graceMs)) return;
+  signalTarget(target, "SIGKILL", "tools-lib.daemon.sigkillPid");
+  if (!(await waitUntilGone(3_000))) throw survivedKill(target);
+}
+
+/**
+ * Gracefully stops a ChildProcess, or a PID with the process group it leads: SIGTERM, wait up to `graceMs`, then
+ * SIGKILL. For a PID it throws if anything is still running after that.
+ */
+export async function stopProcess(target: ChildProcess | number, graceMs = 5_000): Promise<void> {
+  if (typeof target === "number") return stopPid(target, graceMs);
 
   if (target.exitCode !== null || target.signalCode !== null) return;
   const exited = new Promise<void>((resolve) => {
-    if (target.exitCode !== null || target.signalCode !== null) {
-      resolve();
-      return;
-    }
     target.once("exit", () => resolve());
   });
   try {
@@ -190,7 +239,10 @@ export async function stopProcess(target: ChildProcess | number, graceMs = 5_000
   }
 }
 
-/** Probes `GET http://127.0.0.1:<controlPort>/health`, returning the parsed JSON body on HTTP 2xx or null otherwise. */
+/**
+ * Probes `GET http://127.0.0.1:<controlPort>/health`, returning the parsed JSON body on HTTP 2xx. Null for any other
+ * status, no answer, or a body that is not JSON.
+ */
 export async function probeHealth(
   controlPort: number,
   timeoutMs = 1_500,
@@ -205,7 +257,7 @@ export async function probeHealth(
       return (await res.json()) as DaemonHealthBody;
     } catch (parseErr) {
       recordHandledError(`${errorTag}.json`, parseErr);
-      return {};
+      return null;
     }
   } catch (err) {
     recordHandledError(errorTag, err);
@@ -215,7 +267,8 @@ export async function probeHealth(
 
 /**
  * Polls `isReady` until it returns true, the process exits early (`checkExited`), or `timeoutMs` elapses.
- * Throws `DaemonStartError` on early exit or timeout.
+ * Throws `DaemonStartError` on early exit or timeout. The budget covers `isReady` itself, which is not waited for past
+ * it, and a process that exits while `isReady` runs is not ready whatever it answers.
  */
 export async function waitForReady(options: WaitForReadyOptions): Promise<void> {
   const timeoutMs = options.timeoutMs ?? 30_000;
@@ -227,15 +280,26 @@ export async function waitForReady(options: WaitForReadyOptions): Promise<void> 
 
   const started = now();
   const deadline = started + timeoutMs;
+  const throwIfExited = () => {
+    const exitReason = options.checkExited?.();
+    if (exitReason === null || exitReason === undefined) return;
+    const log = tail();
+    const suffix = log ? `\n${log}` : "";
+    throw new DaemonStartError(`${label} exited early (${exitReason})${suffix}`, "early_exit", now() - started, log);
+  };
   for (;;) {
     options.beforePoll?.();
-    const exitReason = options.checkExited?.();
-    if (exitReason !== null && exitReason !== undefined) {
-      const log = tail();
-      const suffix = log ? `\n${log}` : "";
-      throw new DaemonStartError(`${label} exited early (${exitReason})${suffix}`, "early_exit", now() - started, log);
+    throwIfExited();
+    const budget = Promise.withResolvers<false>();
+    const timer = setTimeout(() => budget.resolve(false), deadline - now());
+    let ready: boolean;
+    try {
+      ready = await Promise.race([options.isReady(), budget.promise]);
+    } finally {
+      clearTimeout(timer);
     }
-    if (await options.isReady()) return;
+    throwIfExited();
+    if (ready && now() <= deadline) return;
     if (now() >= deadline) {
       const log = tail();
       const suffix = log ? `\n${log}` : "";
@@ -246,7 +310,21 @@ export async function waitForReady(options: WaitForReadyOptions): Promise<void> 
         log,
       );
     }
-    await sleep(pollIntervalMs);
+    await sleep(Math.min(pollIntervalMs, deadline - now()));
+  }
+}
+
+/** The last `chars` characters of `file`, read from its end: a daemon log can be any size. */
+function readTail(file: string, chars: number): string {
+  const fd = openSync(file, "r");
+  try {
+    const { size } = fstatSync(fd);
+    // At most 3 UTF-8 bytes per UTF-16 unit; the fourth leaves room for a character cut at the start.
+    const bytes = Buffer.alloc(Math.min(size, chars * 4));
+    const read = readSync(fd, bytes, 0, bytes.length, size - bytes.length);
+    return bytes.toString("utf8", 0, read).slice(-chars);
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -276,15 +354,17 @@ export async function startDaemon(options: StartDaemonOptions): Promise<StartedD
   const maxTailChars = options.logTailChars ?? 3_000;
   let capturedOutput = "";
   const appendCaptured = (chunk: Buffer) => {
+    if (maxTailChars === 0) return;
     capturedOutput = (capturedOutput + chunk.toString("utf8")).slice(-maxTailChars);
   };
 
+  const logFile = options.stdio === undefined ? options.logFile : undefined;
   let openedLogFd: number | undefined;
   let stdio: StdioOptions;
   if (options.stdio !== undefined) {
     stdio = options.stdio;
-  } else if (options.logFile !== undefined) {
-    openedLogFd = openSync(options.logFile, options.logMode ?? "a");
+  } else if (logFile !== undefined) {
+    openedLogFd = openSync(logFile, options.logMode ?? "a");
     stdio = ["ignore", openedLogFd, openedLogFd];
   } else {
     stdio = ["ignore", "pipe", "pipe"];
@@ -323,7 +403,6 @@ export async function startDaemon(options: StartDaemonOptions): Promise<StartedD
   }
 
   if (options.detached) proc.unref();
-  options.onSpawn?.(proc);
 
   const pid = proc.pid;
   if (!pid) {
@@ -331,9 +410,9 @@ export async function startDaemon(options: StartDaemonOptions): Promise<StartedD
   }
 
   const logTail = (): string => {
-    if (options.logFile !== undefined && existsSync(options.logFile)) {
+    if (maxTailChars > 0 && logFile !== undefined && existsSync(logFile)) {
       try {
-        return readFileSync(options.logFile, "utf8").slice(-maxTailChars);
+        return readTail(logFile, maxTailChars);
       } catch (err) {
         recordHandledError("tools-lib.daemon.readLogTail", err);
       }
@@ -359,6 +438,7 @@ export async function startDaemon(options: StartDaemonOptions): Promise<StartedD
   };
 
   try {
+    options.onSpawn?.(proc);
     await waitForReady({
       isReady,
       beforePoll: options.beforePoll ? () => options.beforePoll!(proc) : undefined,
@@ -396,5 +476,5 @@ export async function startDaemon(options: StartDaemonOptions): Promise<StartedD
     throw err;
   }
 
-  return { proc, pid, logFile: options.logFile, logTail, stop };
+  return { proc, pid, logFile, logTail, stop };
 }

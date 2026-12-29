@@ -39,11 +39,6 @@ internal val compactMarkers: List<String> = listOf(
     "summarize this portion of a claude code session transcript",
 )
 
-// CompactProbe + CompactClassifier + ShadowClassifier live in CompactClassifier.kt
-// (concentration, 2026-08-19 / 2026-08-20).
-
-// Was CompactStats' companion `DEFAULT_TAIL`. RENAMED because ShadowClassifier's companion carried
-// a DIFFERENT value under the same name, and one file scope cannot hold two `DEFAULT_TAIL`s.
 private const val STATS_DEFAULT_TAIL = 50
 
 // ~256 KiB of trailing JSONL is plenty for the HUD window and bounds parse cost.

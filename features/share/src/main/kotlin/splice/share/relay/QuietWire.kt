@@ -72,7 +72,7 @@ internal class QuietWire(private val out: ByteWriteChannel, every: Duration?, pr
     private val everyMs: Long? = every?.inWholeMilliseconds?.let { it - minOf(it / AHEAD_SHARE, AHEAD_MAX_MS) }
 
     // What the head wrote past its last whole event: the start of the next one, held until its blank line comes.
-    private var held = ByteArray(0)
+    private val held = HeldEvents()
 
     /** What [wait] answers, with a keepalive written each time it has taken one more interval. */
     suspend fun <T> during(wait: HeadWait<T>): T {
@@ -84,7 +84,6 @@ internal class QuietWire(private val out: ByteWriteChannel, every: Duration?, pr
         }
     }
 
-    /** One keepalive now. */
     suspend fun keepalive() {
         out.writeStringUtf8(SseFraming.KEEPALIVE_COMMENT)
         out.flush()
@@ -93,43 +92,22 @@ internal class QuietWire(private val out: ByteWriteChannel, every: Duration?, pr
     /** The next [count] of the head's [bytes]: every event they end goes to the client at once, and what follows the
      *  last of them is held for the bytes that end it. */
     suspend fun write(bytes: ByteArray, count: Int) {
-        val heldBefore = held.size
-        val pending = held + bytes.copyOfRange(0, count)
-        val whole = wholeEvents(pending, heldBefore)
-        held = pending.copyOfRange(whole, pending.size)
-        if (whole == 0) return
-        out.writeFully(pending, 0, whole)
+        held.add(bytes, count)
+        val whole = held.whole() ?: return
+        out.writeFully(whole)
         out.flush()
-    }
-
-    /** How many of [bytes] the events they end take: all of them up to and with the last blank line (`\n\n`, or
-     *  `\n\r\n` where lines end in `\r\n`); 0 while they end none. The first [heldBefore] were held because they
-     *  ended none, so a blank line can only end past them. */
-    private fun wholeEvents(bytes: ByteArray, heldBefore: Int): Int {
-        for (at in bytes.size - 1 downTo maxOf(heldBefore, 1)) {
-            if (bytes[at] != LINE_FEED) continue
-            val before = bytes[at - 1]
-            if (before == LINE_FEED) return at + 1
-            if (before == CARRIAGE_RETURN && bytes.getOrNull(at - 2) == LINE_FEED) return at + 1
-        }
-        return 0
     }
 
     /** The head's stream reached its end: true when it ended whole, at the blank line that ends its last event; false
      *  when it ended with an event that blank line never came for, a stream cut short of which nothing more is passed
      *  on: an SSE reader acts on an event only at its blank line. The relay ends that one with its error event
      *  ([error]). */
-    fun end(): Boolean {
-        val whole = held.all { it == LINE_FEED || it == CARRIAGE_RETURN }
-        held = ByteArray(0)
-        return whole
-    }
+    fun end(): Boolean = held.end()
 
     /** [event], an error as the stream's client reads one (RefusalVoice.event), which ends a stream that cannot go
      *  on: one opened before its head answered, one its server broke off, or one that fell silent past its deadline.
-     *  Whatever the head left half written is dropped: no reader could have acted on it. */
+     *  Whatever the head left half written stays held: no reader could have acted on it. */
     suspend fun error(event: String) {
-        held = ByteArray(0)
         out.writeStringUtf8("$event${SseFraming.FRAME_SUFFIX}")
         out.flush()
     }
@@ -145,12 +123,6 @@ internal class StreamedBodies {
         false
     }
 }
-
-// The byte of `\n`, which ends an SSE line.
-internal const val LINE_FEED: Byte = 10
-
-// The byte of `\r`, which a line's end may carry beside its `\n`: it is stepped over, and only a `\n` counts.
-internal const val CARRIAGE_RETURN: Byte = 13
 
 // why: a keepalive goes out a tenth of the interval early: enough for the write to reach the client inside the
 // interval, and next to nothing more traffic than the interval asks for.

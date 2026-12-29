@@ -20,8 +20,6 @@ import splice.sessions.peer.codex.CodexReturns
 import splice.sessions.peer.helper.RunningHelper
 import splice.sessions.peer.journal.PeerJournal
 
-private const val STATUS_CHANGED = "thread/status/changed"
-private const val CLOSED = "thread/closed"
 private const val ACTIVE = "active"
 
 /** The parts a codex peer's run works with: its helper, its journal, where refusals go, and the log. */
@@ -72,9 +70,9 @@ internal class CodexPeerRun(private val binding: CodexBinding, private val parts
             val status = JsonScalars.str(event.params?.get("status") as? JsonObject, "type")
             when {
                 !mine -> Unit
-                event.method == CLOSED -> return "the thread closed"
-                event.method == STATUS_CHANGED && status == NOT_LOADED -> return "the thread unloaded"
-                event.method == STATUS_CHANGED && status != null -> parts.helper.busy(status == ACTIVE)
+                event.method == THREAD_CLOSED -> return "the thread closed"
+                event.method == THREAD_STATUS_CHANGED && status == NOT_LOADED -> return "the thread unloaded"
+                event.method == THREAD_STATUS_CHANGED && status != null -> parts.helper.busy(status == ACTIVE)
                 else -> Unit
             }
         }

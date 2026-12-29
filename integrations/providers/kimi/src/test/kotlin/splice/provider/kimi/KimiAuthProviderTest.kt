@@ -446,7 +446,9 @@ class KimiPersistMergeDiagnosticsTest {
 class KimiTornReadCacheTest {
 
     @Test
-    fun `a same-mtime rewrite is not served from the cache`(@TempDir dir: Path) = runTest {
+    fun `a peer's rewrite is never hidden by the cache, at the same mtime or during an adoption`(
+        @TempDir dir: Path,
+    ) = runTest {
         val file = dir.resolve(".kimi").resolve("credentials").resolve("kimi-code.json")
         Files.createDirectories(file.parent)
         // Explicitly Unit: Files.writeString returns Path, and an inferred lambda type makes
@@ -460,11 +462,15 @@ class KimiTornReadCacheTest {
             )
         }
         write("token-A", "coding")
+        var whileReading: () -> Unit = {}
         val auth = KimiAuthProvider(
             authPath = file,
             // A generous TTL is the POINT: the arm must fail on staleness, never on expiry.
             authCacheMs = 600_000,
-            clock = { 1000L },
+            clock = {
+                whileReading()
+                1000L
+            },
             refreshCall = { RefreshAttempt.Denied("test-denied") },
         )
         assertEquals("token-A", (auth.credentials() as Credentials.ApiKey).key)
@@ -477,6 +483,20 @@ class KimiTornReadCacheTest {
             "token-B",
             (auth.credentials() as Credentials.ApiKey).key,
             "a same-mtime rewrite of a DIFFERENT size must miss the cache, not serve the dead token",
+        )
+
+        // The peer rotates to token-C, and to token-D while that one is being read. A file with no expires_at asks the
+        // clock for its ceiling right after its text is read, which is where the second rotation lands.
+        Files.writeString(file, """{"access_token":"token-C","refresh_token":"kimi-refresh"}""")
+        whileReading = {
+            whileReading = {}
+            write("token-D", "coding")
+        }
+        assertEquals("token-C", (auth.refresh() as Credentials.ApiKey).key)
+        assertEquals(
+            "token-D",
+            (auth.credentials() as Credentials.ApiKey).key,
+            "the pair on file, not the one it replaced",
         )
     }
 }

@@ -5,7 +5,7 @@ export const generatedPhoto = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE
 
 type ModelRequest = { nativeInput: any[] };
 
-function toolOutputs(requests: ModelRequest[]): any[] {
+export function toolOutputs(requests: ModelRequest[]): any[] {
   const latest = new Map<string, any>();
   for (const request of requests) for (const item of request.nativeInput) {
     if (["custom_tool_call_output", "function_call_output"].includes(item.type)) latest.set(`${item.type}:${item.call_id}`, item);
@@ -24,6 +24,15 @@ export function assertNativeTypedMedia(requests: ModelRequest[]): void {
     "generated image absent from protocol output content arrays");
   assert.ok(typed.some(item => item?.type === "input_text" && item.text === "native-generated"),
     "generated image hint absent from protocol output content arrays");
+}
+
+/** The real wait's own typed output completes the source; the source text that names the suffix proves nothing. */
+export function assertNativeWaitCompleted(requests: ModelRequest[]): void {
+  const waited = toolOutputs(requests).filter(item => item.type === "function_call_output" && /^wait_call_/.test(item.call_id)).at(-1);
+  assert.ok(Array.isArray(waited?.output), "real native wait never produced its typed model output");
+  assert.match(waited.output[0]?.text ?? "", /^Script completed\n/, "native wait was steered/terminated instead of completed");
+  assert.ok(waited.output.some((item: any) => item.type === "input_text" && item.text === "native-suffix"), "native suffix never executed after the callback");
+  assert.equal(waited.output.some((item: any) => item.type === "input_text" && item.text === "native-prefix"), false, "wait repeated the already yielded prefix");
 }
 
 /** The callback's non-JSON stdout must stay text across Claude, the gateway, and native V8. */

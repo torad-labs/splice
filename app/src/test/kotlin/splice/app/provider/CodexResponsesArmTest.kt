@@ -3,7 +3,6 @@
 package splice.app.provider
 
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -40,7 +39,6 @@ import splice.core.turn.RoundText
 import splice.core.turn.TurnOutcome
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ResponsesFunctionNamespace
-import splice.oauth.OAuthAccountFiles
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.upstream.BuiltTurn
@@ -53,7 +51,7 @@ class CodexResponsesArmTest {
 
     @Test
     fun `codex oauth path pins responses url routing quirks accounts and code-mode on`(@TempDir tmp: Path) = runTest {
-        val primaryFile = writeAccounts(tmp)
+        val primaryFile = writeCodexAccounts(tmp)
         // V4-441: exec comes from the backend's own mark, which discovery carried from its model list.
         val ctx = context(tmp, primaryFile, listOf(ASTRA_LISTED))
         assertTrue(ctx.providerCfg.codeModeEnabled)
@@ -79,7 +77,7 @@ class CodexResponsesArmTest {
             backgroundScope,
             log = {},
             refreshCall = TokenUrlRefreshCall { _, _ -> RefreshAttempt.Denied("test-denied") },
-        ).codexOAuthProvider(context(tmp, writeAccounts(tmp)), "claude-codex")
+        ).codexOAuthProvider(context(tmp, writeCodexAccounts(tmp)), "claude-codex")
         try {
             val standardBody = TOOL_BODY.replace("gpt-6-astra", "gpt-5-codex")
             val built = wired.provider.buildTurn(AnthropicParse.parseAnthropicBody(standardBody), false, "session-1")
@@ -112,7 +110,7 @@ class CodexResponsesArmTest {
     ) = runTest {
         var roster = emptyList<DiscoveredModel>()
         val logged = mutableListOf<String>()
-        val ctx = context(tmp, writeAccounts(tmp), discovered = HeadDiscoveredModels { roster })
+        val ctx = context(tmp, writeCodexAccounts(tmp), discovered = HeadDiscoveredModels { roster })
         val wired = CodexResponsesArm(
             StatePaths(baseOverride = tmp.resolve("state")).also { Files.createDirectories(it.stateDir) },
             backgroundScope,
@@ -133,23 +131,6 @@ class CodexResponsesArmTest {
         assertTrue(after.requestBody.toString().contains("\"name\":\"exec\""), "the refreshed roster marks it")
         assertEquals(1, logged.count { it.contains("[code-mode]") }, "said once, at start: $logged")
         wired.provider.onHeadStop()
-    }
-
-    private fun writeAccounts(tmp: Path): Path {
-        val primaryFile = tmp.resolve("auth.json")
-        Files.writeString(
-            primaryFile,
-            """{"tokens":{"access_token":"synthetic-primary","account_id":"primary-id"}}""",
-        )
-        OAuthAccountFiles().writeLabeled(
-            AuthKind.ChatgptOAuth,
-            primaryFile,
-            "backup",
-            Json.parseToJsonElement(
-                """{"tokens":{"access_token":"synthetic-backup","account_id":"backup-id"}}""",
-            ).jsonObject,
-        )
-        return primaryFile
     }
 
     private suspend fun pinAccounts(wired: Wired) {

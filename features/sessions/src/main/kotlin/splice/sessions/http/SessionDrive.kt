@@ -198,9 +198,7 @@ public class SessionDrive(
         val obj = JsonScalars.objectOrNull(Json, body)
         return answer(
             session,
-            obj?.let {
-                JsonScalars.long(it, "choice")
-            }?.toInt() ?: 0,
+            JsonScalars.int(obj, "choice") ?: 0,
             obj?.let { JsonScalars.str(it, "label") },
             obj?.get(PANEL)?.let(::shown),
             obj?.let { JsonScalars.str(it, "asked") },

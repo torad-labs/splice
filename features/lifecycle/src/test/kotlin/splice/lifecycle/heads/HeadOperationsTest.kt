@@ -33,13 +33,13 @@ class HeadOperationsTest {
         val response = client.post("/api/heads/claudex/stop")
 
         assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals("{\"running\":false}", response.bodyAsText())
+        assertEquals("{\"running\":false,\"generation\":1}", response.bodyAsText())
         assertEquals(listOf("claudex:stop"), audited)
     }
 
     @Test
-    fun `a restart brings the head back, answers its live status and is audited`() = testApplication {
-        val target = RecordingTarget(running = false)
+    fun `a restart replaces a running head, answers its live status and is audited`() = testApplication {
+        val target = RecordingTarget(running = true)
         val audited = mutableListOf<String>()
         val operations = operations(audited, target)
         application {
@@ -51,7 +51,7 @@ class HeadOperationsTest {
         val response = client.post("/api/heads/claudex/restart")
 
         assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals("{\"running\":true}", response.bodyAsText())
+        assertEquals("{\"running\":true,\"generation\":2}", response.bodyAsText())
         assertEquals(listOf("claudex:restart"), audited)
     }
 
@@ -179,9 +179,13 @@ class HeadOperationsTest {
         var tailAsked: Int = 0
             private set
 
+        /** Which run of the head this is: a start leaves a running head alone, a restart always replaces it. */
+        private var generation = if (running) 1 else 0
+
         fun isRunning(): Boolean = running
 
         override suspend fun start() {
+            if (!running) generation++
             running = true
         }
 
@@ -190,10 +194,14 @@ class HeadOperationsTest {
         }
 
         override suspend fun restart() {
+            generation++
             running = true
         }
 
-        override fun status(): JsonObject = buildJsonObject { put("running", running) }
+        override fun status(): JsonObject = buildJsonObject {
+            put("running", running)
+            put("generation", generation)
+        }
 
         override fun tailLogs(tail: Int): List<String> {
             tailAsked = tail

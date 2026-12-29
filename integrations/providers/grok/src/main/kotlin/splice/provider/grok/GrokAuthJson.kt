@@ -159,35 +159,16 @@ internal class GrokAuthJson(
         return RenewalPair(
             access = JsonScalars.str(tokens, FIELD_ACCESS_TOKEN),
             refresh = JsonScalars.str(tokens, FIELD_REFRESH_TOKEN),
-            adopt = { access -> adopt(Snapshot(access, JsonScalars.long(raw, FIELD_EXPIRES))) },
+            adopt = ::adopt,
             persist = persist,
         )
     }
 
-    private fun adopt(snap: Snapshot): RefreshOutcome.Refreshed? {
-        // A peer can replace the file between the read and either stat. Cache only a complete snapshot.
-        return Cancellables.runCatchingCancellable {
-            val mtime = Files.getLastModifiedTime(authPath).toMillis()
-            val size = Files.size(authPath)
-            // DR-145: adopt through the SAME synthesized-expiry policy readSnapshot applies. This
-            // is a second writer of the cache, and it used to store `snap` verbatim — so a peer
-            // token from the drifted shape G18/SH-01 exist for (no top-level `expires`) was cached
-            // with a NULL expiry and then served as never-expiring: no proactive refresh, no stale
-            // floor, no shape-drift warning, until a mid-turn 401. The kimi twin never had this
-            // because it synthesizes inside parseSnapshot.
-            val adopted = snap.copy(expiresAtMs = snap.expiresAtMs ?: synthesizeExpiry(mtime, clock()))
-            Cache(adopted, mtime, clock(), size)
-        }
-            .onFailure {
-                log(
-                    "[grok-auth] stat of $authPath failed: ${SafeFailureText.render(it)}; " +
-                        "skipping peer rotation, refreshing instead",
-                )
-            }
-            .getOrNull()
-            ?.let { fresh ->
-                cache = fresh
-                RefreshOutcome.Refreshed(Credentials.Bearer(fresh.snapshot.access, null))
-            }
+    /** Serves a peer's token as the pair was read and caches nothing. A peer can replace the file again between that read
+     *  and a stat, and the older token under the newer file's stamp would then be served for the whole cache window. The
+     *  next lookup reads the file, its expiry by the one policy [readSnapshot] applies. */
+    private fun adopt(access: String): RefreshOutcome.Refreshed {
+        clearCache()
+        return RefreshOutcome.Refreshed(Credentials.Bearer(access, null))
     }
 }

@@ -9,7 +9,6 @@ package splice.setup.capability
 
 import splice.core.config.UserHome
 import splice.core.install.HostSystem
-import splice.core.mcp.McpHarness
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -61,10 +60,9 @@ public class CapabilityLook(
         val discovery = Cancellables.runCatchingBestEffort { McpHarnessDiscovery(home, env, osName) }
             .onFailure { HandledFailures.record("capability.look.mcp_discovery", it) }
             .getOrNull()
-        val synced = buildSet {
-            if (discovery != null && pointsAtSplice(discovery.agyConfigFile())) add(McpHarness.AGY)
-            if (discovery != null && pointsAtSplice(discovery.codexConfigFile())) add(McpHarness.CODEX)
-        }
+        val synced = Cancellables.runCatchingBestEffort { discovery?.syncedHarnesses() }
+            .onFailure { HandledFailures.record("capability.look.synced_harnesses", it) }
+            .getOrNull().orEmpty()
         val codex = onPath(CODEX_BIN)
         val codexHooks = codex?.let {
             Cancellables.runCatchingBestEffort {
@@ -82,11 +80,6 @@ public class CapabilityLook(
         return HubFacts(host.os == HostSystem.Os.LINUX, on, tools)
     }
 
-    /** Whether [file] holds an MCP server on splice's loopback `/mcp/` route, as harness sync writes it. */
-    private fun pointsAtSplice(file: Path): Boolean = Cancellables.runCatchingBestEffort {
-        Files.isRegularFile(file) && SPLICE_MCP_URL.containsMatchIn(Files.readString(file))
-    }.onFailure { HandledFailures.record("capability.look.points_at_splice", it) }.getOrDefault(false)
-
     private fun topology(): Topology? = Cancellables.runCatchingBestEffort {
         val path = TopologyLoader.configPath(env)
         if (Files.isRegularFile(path)) TopologySnapshot(path).read() else null
@@ -100,6 +93,3 @@ private const val CODEX_BIN = "codex"
 private const val SYSTEMCTL_BIN = "systemctl"
 private const val SYSTEMD_RUN_BIN = "systemd-run"
 private const val HUB_FRONT_BIN = "splice-mcp-front"
-
-// What harness sync writes for a Splice MCP server: the hub front's or the control plane's loopback `/mcp/` route.
-private val SPLICE_MCP_URL = Regex("""http://127\.0\.0\.1:\d+/mcp/""")

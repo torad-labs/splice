@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -78,6 +79,7 @@ import splice.client.wrap.WrapStateRead
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
+import splice.core.config.UserHome
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.diagnostics.logs.HeadLogSource
@@ -161,16 +163,22 @@ class ClaudeConsoleSignInAddsTest {
 
     @Test
     fun `Sign in on the Claude Code login card adds an account while sessions on the head, unknown and direct run`() {
-        rig.sessions("head", "unknown", "direct")
+        rig.close()
+        val place = root.resolve("registry")
+        // The daemon finds a session's launch record under the process's own home, so the whole test runs on this one.
+        UserHome.within(place.resolve("home")) {
+            rig = Rig(place)
+            rig.sessions("head", "unknown", "direct")
 
-        rig.plan("paste")
-        val first = rig.signIn("claude", code = "uuid-first")
-        rig.plan("ok uuid-second")
-        val second = rig.signIn("claude")
+            rig.plan("paste")
+            val first = rig.signIn("claude", code = "uuid-first")
+            rig.plan("ok uuid-second")
+            val second = rig.signIn("claude")
 
-        assertEquals("signed_in", first.state, "the card's Sign in: $first")
-        assertEquals("signed_in", second.state, "the card's Sign in again: $second")
-        assertEquals(setOf("uuid-first", "uuid-second"), rig.accountUuids(), "both are the command's accounts now")
+            assertEquals("signed_in", first.state, "the card's Sign in: $first")
+            assertEquals("signed_in", second.state, "the card's Sign in again: $second")
+            assertEquals(setOf("uuid-first", "uuid-second"), rig.accountUuids(), "both are the command's accounts now")
+        }
     }
 
     @Test
@@ -416,7 +424,24 @@ class ClaudeConsoleSignInAddsTest {
     }
 
     @Test
-    fun `Cancel then Sign in again on the same card starts a new sign-in instead of refusing`() {
+    fun `Cancel ends the sign-in, and Sign in again on the same card starts a new one`() {
+        rig.plan("wait uuid-stopped")
+        val stopped = rig.startCard("claude")
+        rig.awaitCard(stopped) { it.state == "waiting" }
+
+        val cancelled = rig.cancelCard(stopped)
+
+        assertEquals("failed" to "cancelled", cancelled.state to cancelled.kind, "$cancelled")
+        assertEquals(cancelled, rig.awaitCard(stopped) { it.state in ENDED }, "the card reads the same end")
+        assertEquals(emptyList<String>(), rig.pendingLeft())
+        rig.plan("ok uuid-again")
+        val again = rig.signIn("claude")
+        assertEquals("signed_in", again.state, again.toString())
+        assertEquals(setOf<String?>("uuid-again"), rig.accountUuids())
+    }
+
+    @Test
+    fun `Sign in again on a card whose sign-in is still open starts a new sign-in instead of refusing`() {
         rig.plan("wait uuid-walked-away")
         val walkedAway = rig.startCard("claude")
         rig.awaitCard(walkedAway) { it.state == "waiting" }
@@ -472,7 +497,6 @@ private class Rig(
     private val key: String
     private val client = HttpClient(CIO) { expectSuccess = false }
     private val running = mutableListOf<Process>()
-    private val launched = mutableListOf<Path>()
 
     init {
         Files.createDirectories(bin)
@@ -531,9 +555,8 @@ private class Rig(
             val process = builder.start()
             running += process
             if (route == "head") {
-                val launches = StatePaths().stateDir
-                LaunchOwners(launches).write(process.pid(), HEAD, "http://127.0.0.1:$HEAD_PORT", "session", "other")
-                launched.add(launches.resolve("launch-owners").resolve("${process.pid()}.json"))
+                LaunchOwners(StatePaths().stateDir)
+                    .write(process.pid(), HEAD, "http://127.0.0.1:$HEAD_PORT", "session", "other")
             }
             Files.writeString(
                 registry.resolve("${process.pid()}.json"),
@@ -562,6 +585,7 @@ private class Rig(
     /** The live login files, as they read now. */
     fun live(): Map<String, String?> = listOf(
         nativeDir.resolve(".credentials.json"),
+        nativeDir.resolve(".claude.json"),
         home.resolve(".claude.json"),
     ).associate { it.toString() to if (Files.exists(it)) Files.readString(it) else null }
 
@@ -629,6 +653,17 @@ private class Rig(
     fun awaitCard(started: Seen, done: (Seen) -> Boolean): Seen =
         if (started.state in ENDED) started else pump({ Seen.of(get("/api/auth/$HEAD/login/${started.id}")) }, done)
 
+    /** The card's Cancel. Its route answers once the sign-in has let go, which takes the daemon's coroutines: they run
+     *  on this thread while the request waits on another. */
+    fun cancelCard(started: Seen): Seen {
+        val answer = probes.async {
+            client.delete("http://127.0.0.1:${control.listeningPort}/api/auth/$HEAD/login/${started.id}") {
+                header("Authorization", "Bearer $key")
+            }.bodyAsText()
+        }
+        return pump({ if (answer.isCompleted) Seen.of(runBlocking { answer.await() }) else started }) { it !== started }
+    }
+
     /** + Add account: the port its route hands a Claude command's add to. */
     fun add(): Seen = startTile().let { started -> awaitTile(started) { it.state in ENDED } }
 
@@ -676,7 +711,6 @@ private class Rig(
         daemon.cancel()
         probes.cancel()
         running.forEach { it.destroyForcibly() }
-        launched.forEach { Files.deleteIfExists(it) }
         control.stop()
         client.close()
     }

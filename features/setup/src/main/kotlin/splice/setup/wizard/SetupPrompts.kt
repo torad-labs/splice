@@ -47,7 +47,7 @@ internal data class SetupPrompts(
     /** Optional side-by-side launchers (`claude-splice` CLI shortcut + OS Applications folder launcher). */
     val pickLaunchers: HeadPicker = HeadPicker { options, initial ->
         MultiSelectPrompt(KeyReader(System.`in`), TerminalMode(), System.out)
-            .ask("Optional side-by-side launchers (Enter to skip)", options, initial, minimum = 0)
+            .ask("Side-by-side launchers (Enter installs what is ticked, Space unticks)", options, initial, minimum = 0)
     },
     /** Optional harnesses to sync Splice MCP servers to (`claude`, `agy`, `codex`). */
     val pickMcpHarnesses: HeadPicker = HeadPicker { options, initial ->

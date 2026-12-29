@@ -74,8 +74,12 @@ public class ListenerSockets(
      *  longer has go, each socket is laid and started, and the restart that follows starts the daemon on them. */
     override fun prepare(unit: String, listeners: Map<String, ListenerSocketTarget>) {
         if (unit != DAEMON_UNIT_NAME) return
-        val wanted = templatesFor(listeners)
-        val stale = staleSockets(wanted)
+        val named = templatesFor(listeners)
+        val wanted = ownable(named)
+        (named - wanted.keys).keys.mapNotNull(units::overriding).forEach {
+            output.line("splice: $it is not splice's, so this restart leaves that socket to its owner")
+        }
+        val stale = staleSockets(named)
         if (heldAsWanted(wanted, stale) || !releasePorts(wanted.keys + stale)) return
         if (stale.isNotEmpty()) {
             units.systemctl(listOf("disable") + stale)
@@ -99,18 +103,26 @@ public class ListenerSockets(
 
     /** [prepare]'s own decision, asked before the restart picks which compactions to wait for. */
     override fun stopsDaemon(unit: String, listeners: Map<String, ListenerSocketTarget>): Boolean {
-        val wanted = templatesFor(listeners)
-        return unit == DAEMON_UNIT_NAME && !heldAsWanted(wanted, staleSockets(wanted)) && !insideDaemonUnit()
+        if (unit != DAEMON_UNIT_NAME) return false
+        val named = templatesFor(listeners)
+        return !heldAsWanted(ownable(named), staleSockets(named)) && !insideDaemonUnit()
     }
 
-    /** The sockets laid for listeners splice.toml no longer has. */
-    private fun staleSockets(wanted: Map<String, ByteArray>): List<String> =
-        units.laid().filter(::isListenerSocket) - wanted.keys
+    /** The sockets splice may lay, stop and start: not one the person's own file of that name decides. */
+    private fun ownable(named: Map<String, ByteArray>): Map<String, ByteArray> =
+        named.filterKeys { units.overriding(it) == null }
+
+    /** The sockets splice laid for listeners splice.toml no longer has; a file without its marker is another's. */
+    private fun staleSockets(named: Map<String, ByteArray>): List<String> =
+        (units.laid().filter(::isListenerSocket) - named.keys).filter { units.markedBytes(it) != null }
 
     private fun heldAsWanted(wanted: Map<String, ByteArray>, stale: List<String>): Boolean =
         stale.isEmpty() && wanted.all { (name, bytes) -> units.holds(name, bytes) && running(name) }
 
-    private fun insideDaemonUnit(): Boolean = UNIT_CGROUP in cgroup.read()
+    /** Each line of /proc/self/cgroup ends in a path whose folders are the units the process is in. */
+    private fun insideDaemonUnit(): Boolean = cgroup.read().lineSequence().any { line ->
+        DAEMON_UNIT_NAME in line.substringAfterLast(':').split('/')
+    }
 
     /** Why no daemon started on the sockets systemd holds now would serve: every boot refuses a `server` socket on an
      *  address that is not [server]'s, by the same [ExpectedEndpoint] asked here. Null when there is no such socket. */
@@ -221,4 +233,3 @@ private val CARRIED = Regex("[A-Za-z0-9_.-]{1,200}")
 // why: the highest TCP port; a socket unit for a port past it would be refused by systemd, so none is laid.
 private const val HIGHEST_PORT = 65_535
 private val PORTS = 1..HIGHEST_PORT
-private const val UNIT_CGROUP = "/$DAEMON_UNIT_NAME"

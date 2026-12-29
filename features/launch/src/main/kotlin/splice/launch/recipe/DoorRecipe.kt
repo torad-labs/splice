@@ -18,6 +18,7 @@ import splice.client.desktop.DoorOverlayMerge
 import splice.client.desktop.GATEWAY_BASE_URL
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
+import splice.core.client.LAUNCH_PROVIDER_HEADER
 import splice.core.client.NO_HOLD_HEADER
 import splice.core.config.UserHome
 import splice.core.process.LaunchMarker
@@ -78,7 +79,10 @@ internal class DoorRecipe(
                 val own = LaunchMarker.settingsArgs(settingsArg) + servers.args
                 val argv = arguments(claude, dangerouslySkipPermissions, own, plugin, merged.args)
                 val wallMs = door.wallMs?.let { LaunchClientTimers.wallMs(it, noHold) }
-                val ownHeaders = if (noHold) listOf("$NO_HOLD_HEADER: 1") else emptyList()
+                val ownHeaders = listOfNotNull(
+                    "$NO_HOLD_HEADER: 1".takeIf { noHold },
+                    door.provider?.let { "$LAUNCH_PROVIDER_HEADER: $it" },
+                )
                 val headers = ambient.customHeaders(
                     wallMs,
                     ownHeaders,

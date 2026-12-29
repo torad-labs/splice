@@ -142,7 +142,8 @@ class RetiredUsageWindowTest {
         }
     }
 
-    /** A streamed turn the upstream holds after its first delta, read to its end; [answering] completes at that delta. */
+    /** A streamed turn the upstream holds after its first delta, read to its end.
+     *  [answering] completes at that delta. */
     private suspend fun HttpClient.heldTurn(port: Int, answering: CompletableDeferred<Unit>): String =
         preparePost("http://127.0.0.1:$port/v1/messages") {
             header("Content-Type", "application/json")

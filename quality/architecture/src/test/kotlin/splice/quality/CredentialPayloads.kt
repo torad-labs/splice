@@ -21,15 +21,21 @@ internal class CredentialPayloads(private val sources: Map<String, String>) {
     fun writes(path: String, direct: Boolean): List<Write> {
         val source = sources.getValue(path)
         val wraps = Shapes.WRAPPERS.keys.any { "class $it(" in source }
-        val calls = buildList {
-            if (direct || wraps) addAll(Shapes.DIRECT.findAll(scopesOf(path).code).map { it.range.last })
+        return buildList {
+            if (direct || wraps) {
+                Shapes.DIRECT.findAll(scopesOf(path).code).forEach { match ->
+                    add(writeAt(path, match.range.last, "content", 1))
+                }
+            }
             for ((type, method) in Shapes.WRAPPERS) {
-                if (".$method(" in source) addAll(wrapped(path, type, method))
+                if (".$method(" in source) addAll(wrapped(path, type, method).map { writeAt(path, it, "document", 0) })
             }
         }
-        return calls.map { open ->
-            Write(KotlinText.lineOf(source, open), scopesOf(path).arguments(open).lastOrNull() ?: IntRange.EMPTY)
-        }
+    }
+
+    private fun writeAt(path: String, open: Int, name: String, index: Int): Write {
+        val given = argument(path, scopesOf(path).arguments(open), name, index) ?: IntRange.EMPTY
+        return Write(KotlinText.lineOf(sources.getValue(path), open), given)
     }
 
     /** The calls of [method] on a value of [type]: declared so in this file, or not bound here but in another one. */
@@ -88,7 +94,11 @@ internal class CredentialPayloads(private val sources: Map<String, String>) {
 
     private fun argument(path: String, arguments: List<IntRange>, name: String, index: Int): IntRange? {
         val named = Regex("\\s*$name\\s*=(?!=)")
-        return arguments.firstOrNull { named.matchesAt(scopesOf(path).text(it), 0) } ?: arguments.getOrNull(index)
+        for (range in arguments) {
+            val label = named.matchAt(scopesOf(path).text(range), 0) ?: continue
+            return (range.first + label.value.length)..range.last
+        }
+        return arguments.getOrNull(index)
     }
 
     /** Whether everything [function] returns, null aside, is a merged document. */

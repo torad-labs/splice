@@ -29,8 +29,8 @@ internal object CodeModeHoldFiles {
      *  file it locks, so a lock on a file [hold] no longer names holds nothing and is taken again. */
     fun take(hold: Path): FileLock? {
         while (true) {
-            if (Files.notExists(hold)) Files.write(hold, ByteArray(0), StandardOpenOption.CREATE)
-            val named = identity(hold)
+            // Taking a hold nobody had made only makes its file; the next pass locks it under the name it has.
+            val named = if (Files.exists(hold)) identity(hold) else null
             val lock = lock(hold)
             if (named != null && identity(hold) == named) return lock
             lock?.channel()?.close()

@@ -177,7 +177,7 @@ internal class CodeModeCellRetention(
             if (reclaim && lease.owed) lease.release() else CodeModeSourceEnds.defer(lease)
         }
         record.live.sourceEnd = null
-        cleanup.rejected(cells.remove(record.id))
+        cleanup.dispose(cells.remove(record.id))
         record.live.cellIdleSince = null
         val live = CodeModeRecordKeys.of(records, record.key).any { it.phase == CodeModePhase.ACTIVE }
         if (!live) closeSession(record.key)

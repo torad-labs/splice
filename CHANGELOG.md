@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **`splice claude door` no longer refuses because your shell reads another `claude` first**, or has Splice's folder
+  off its PATH. It makes the move and gives you the one `export PATH=…` line that points that shell at it.
+
 ## splice v0.9.0: Gemini continuity and Desktop switching - 2026-12-27
 
 ### Changed

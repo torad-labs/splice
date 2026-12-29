@@ -335,6 +335,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Codex peer hooks installed or migrated by `splice setup` / `splice setup --update`, in the ~/.codex/hooks.json disk page row.
     "features/sessions/src/main/kotlin/splice/sessions/peercontrol/CodexPeerHooks.kt" to
         mapOf("writeAtomic0600(" to 2),
+    // An added account's hold file, renamed once from the name an earlier splice gave it.
+    "features/auth/src/main/kotlin/splice/auth/ProviderHoldMigration.kt" to mapOf("Files.move(" to 1),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeAccountFolders.kt" to mapOf("writeAtomic0600(" to 4),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeAccountMigration.kt" to mapOf(
         "Files.move(" to 1,

@@ -52,6 +52,7 @@ import splice.app.provider.CredentialChanged
 import splice.app.provider.ProviderBuild
 import splice.app.server.DaemonServer
 import splice.app.share.DaemonShare
+import splice.auth.ProviderHoldMigration
 import splice.auth.claude.ClaudeAccountMigration
 import splice.auth.claude.ClaudeLoginLocations
 import splice.client.desktop.DesktopAppConfig
@@ -433,6 +434,7 @@ public class Daemon internal constructor(
 
     private suspend fun startRosters(legacySolo: Set<String>) {
         ClaudeAccountMigration(statePaths.stateDir, log).beforeDiscovery(topology)
+        ProviderHoldMigration(statePaths, log).beforePools(topology)
         val rosterProviders = rosterProviders(legacySolo).filterKeys { it !in poolCatalogKeys }
         controlPlane.modelRosters.resolve(rosterProviders)
         controlPlane.modelRosters.start(

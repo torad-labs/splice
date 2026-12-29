@@ -178,7 +178,7 @@ class ProviderLoginEditsDaemonTest {
     /** Asking again lifts spare's hold, and removing it takes it out of the live provider: no file, hold, row or
      *  choice. */
     private suspend fun removeSpareLogin() {
-        val holdFile = statePaths.stateDir.resolve("gamma-spare-provider-hold-login.json")
+        val holdFile = statePaths.stateDir.resolve("gamma%spare-provider-hold-login.json")
         assertTrue(Files.exists(holdFile), "the refused spare login keeps its hold")
         val asked = post("/api/auth/gamma/ask", """{"label":"spare"}""")
         assertEquals(200, asked.first, asked.second)

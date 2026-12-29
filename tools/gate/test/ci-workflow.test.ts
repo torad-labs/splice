@@ -1,11 +1,12 @@
 import {expect,test} from 'bun:test';
-import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {layout} from '../src/lib/repo.ts';
 import { macMatrix, splitJourneys } from '../src/ci/journey-shards.ts';
 import { partitionGraph, verifyReceipts, type Receipt } from '../src/ci/plan.ts';
 import { macLanes } from '../src/ci/platforms.ts';
+import { gradleModules } from '../src/lib/modes.ts';
 const workflow=Bun.YAML.parse(readFileSync(join(layout().repoRoot,'.github/workflows/ci.yml'),'utf8')) as {jobs:Record<string,any>};
 test('the required gate joins all worker results without advisory workflows, and every check main requires reports on every pull request',()=>{
  expect(workflow.jobs.gate.needs).toEqual(['plan','workers','test-workers','macos']);
@@ -57,6 +58,16 @@ test("a pull request is excused from the Kotlin analysis only when it changes no
     for (const path of ["app/src/main/kotlin/A.kt", "gradle/libs.versions.toml", "build.gradle.kts", "features/desktop/mods/desktoppeers/src/A.kt", ".github/workflows/codeql.yml", "new/x"]) {
       expect(excused("README.md", path), path).toBe(false);
     }
+    // No module and no Kotlin source folder a module names may sit under a path the step leaves out.
+    const { repoRoot } = layout();
+    const modules = ["build-logic", ...gradleModules(repoRoot).map(({ dir }) => dir)];
+    expect(modules.length).toBeGreaterThan(40);
+    const named = modules.flatMap((dir) => {
+      const script = join(repoRoot, dir, "build.gradle.kts");
+      return existsSync(script) ? [...readFileSync(script, "utf8").matchAll(/\bkotlin\.srcDir\("([^"]+)"\)/g)].map((found) => `${dir}/${found[1]}`) : [];
+    });
+    expect(named).toContain("features/desktop/mods/desktoppeers/src");
+    for (const folder of [...modules.map((dir) => `${dir}/src/main/kotlin`), ...named]) expect(excused(`${folder}/A.kt`), folder).toBe(false);
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
 test("a merge lets main's running check finish, and a pull request's new push replaces its own", () => {

@@ -38,6 +38,7 @@ class DoctorWireTapCheckTest {
 
         assertEquals(CheckStatus.FAIL, row.status)
         assertTrue(row.detail.contains("not a number"), row.detail)
+        assertFalse(row.detail.contains("lots"), "what was typed there may be anything: ${row.detail}")
     }
 
     private fun wireRows(toml: String) = DoctorTestPorts.configChecks()

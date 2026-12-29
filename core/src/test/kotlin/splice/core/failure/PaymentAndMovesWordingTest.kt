@@ -87,7 +87,6 @@ class PaymentAndMovesWordingTest {
                 "turn stopped. Send the message again later.",
             stoppedText,
         )
-        assertFalse("goes on under a model that has room" in stoppedText, stoppedText)
     }
 
     @Test

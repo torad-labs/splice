@@ -19,18 +19,12 @@ class ClientAuthProviderTest {
     @Test
     fun `describe reports a present, client-native credential without inventing fields`() = runTest {
         val described = provider.describe()
-        assertTrue(described.present)
+        assertTrue(described.present, "unverified is not known to be missing")
         assertEquals("client", described.kind)
         assertEquals("claude-splice", described.fields["head"])
         assertEquals("inbound request", described.fields["source"])
-    }
-
-    // V4-220 item 6b: before any forwarded turn is answered splice cannot know, and says so.
-    @Test
-    fun `a head no forwarded turn was answered on is unverified, not missing`() = runTest {
-        val described = provider.describe()
+        // V4-220 item 6b: before any forwarded turn is answered splice cannot know, and says so.
         assertEquals(CredentialVerdict.Unverified, described.verdict)
-        assertTrue(described.present, "unverified is not known to be missing")
     }
 
     @Test

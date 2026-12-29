@@ -113,6 +113,11 @@ public class KeyApi(
         }
         if (refused != null) return refused
         val row = keys.importKey(asked) ?: return held
+        return imported(row, asked, actor)
+    }
+
+    /** Records that [row] was imported as [asked], and answers it. */
+    private suspend fun imported(row: ServerKey, asked: KeyImport, actor: AuditActor): ServerAnswer {
         audit?.record(
             actor,
             "key.import",

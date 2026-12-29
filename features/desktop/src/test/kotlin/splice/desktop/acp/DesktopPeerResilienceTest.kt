@@ -59,7 +59,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 import kotlin.coroutines.CoroutineContext
 
 class DesktopPeerResilienceTest {
@@ -177,7 +176,7 @@ class DesktopPeerResilienceTest {
             // The inbox takes the connection and hands it to a coroutine that has not run when the session ends.
             step()
             inbox.close()
-            thread(isDaemon = true) { while (true) turns.take().run() }
+            Thread { while (true) turns.take().run() }.apply { isDaemon = true }.start()
             client.configureBlocking(false)
             Selector.open().use { selector ->
                 client.register(selector, SelectionKey.OP_READ)

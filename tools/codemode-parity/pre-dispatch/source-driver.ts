@@ -101,6 +101,7 @@ const environment: Record<string, string | undefined> = { ...process.env, CODEX_
 for (const name of ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_INTERNAL_API_KEY", "OPENAI_BASE_URL", "CHATGPT_BASE_URL"]) delete environment[name];
 const gdb = Bun.spawn([configuration.gdb.path, "-nx", "--interpreter=mi2", "--quiet"], { cwd: workspace, env: environment, stdin: "pipe", stdout: "pipe", stderr: Bun.file(join(directory, "gdb-stderr.txt")) });
 const debuggerIdentity = await identity(`/proc/${gdb.pid}/exe`); assert.equal(debuggerIdentity.sha256, configuration.gdb.sha256);
+const gdbStartTicks = startTicksOf(gdb.pid);
 event("owned_gdb", { pid: gdb.pid, identity: debuggerIdentity, stat: readFileSync(`/proc/${gdb.pid}/stat`, "utf8") });
 let token = 0, inferior: number | undefined, inferiorStartTicks: string | undefined, ended: string | undefined, streamError: unknown;
 const pending = new Map<number, { resolve(value: string): void; reject(error: Error): void }>(), stops: string[] = [];
@@ -144,6 +145,17 @@ function descendants(pid: number) {
     for (const raw of children.trim().split(/\s+/)) { const next = Number(raw); if (next > 0 && !found.has(next)) { found.add(next); queue.push(next); } }
   } } catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.pre-dispatch.list-tasks", err); } } return [...found];
 }
+function startTicksOf(pid: number): string | undefined {
+  try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"); return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]; }
+  catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.pre-dispatch.read-start-ticks", err); return undefined; }
+}
+/** Every process this run started, with the start time that tells it from a later process of the same number. */
+const owned = new Map<number, string>();
+/** Adds the tree below [root] while [root] is still the process that began at [ticks]; a reused number adds nothing. */
+function own(root: number, ticks: string | undefined): void {
+  if (!ticks || startTicksOf(root) !== ticks) return;
+  for (const pid of [root, ...descendants(root)]) { const started = startTicksOf(pid); if (started) owned.set(pid, started); }
+}
 function interruption() {
   const directory = join(home, "sessions");
   let files: string[];
@@ -156,7 +168,7 @@ function interruption() {
   const session = rows.find(row => row.type === "session_meta" && typeof row.payload?.id === "string");
   const called = rows.findIndex(row => row.type === "response_item" && row.payload?.type === "custom_tool_call" && row.payload.name === "exec" && row.payload.call_id === "probe-pre-ready-1");
   if (!session || called < 0) return;
-  const notified = rows.some((row, index) => index > called && row.type === "response_item" && row.payload?.type === "custom_tool_call_output" && row.payload.call_id === "probe-pre-ready-1" && row.payload.output === NOTICE);
+  const notified = rows.some((row, index) => index > called && row.type === "response_item" && row.payload?.type === "custom_tool_call_output" && row.payload.call_id === "probe-pre-ready-1" && JSON.stringify(row.payload.output).includes(NOTICE));
   const aborted = rows.some((row, index) => index > called && row.type === "event_msg" && row.payload?.type === "turn_aborted");
   return { sourceFile, sessionId: session.payload.id, called, notified, aborted };
 }
@@ -194,7 +206,7 @@ try {
   event("gate_wait_false_observed", { readyStop, waitStop, threadNames });
   const hosts = [];
   for (const pid of descendants(inferior)) { try { if (!basename(readlinkSync(`/proc/${pid}/exe`)).startsWith("codex-code-mode-host")) continue; const value = await identity(`/proc/${pid}/exe`); assert.equal(value.sha256, HOST_SHA); hosts.push({ pid, ...value }); } catch(error) { if (error instanceof assert.AssertionError) throw error; } }
-  assert.ok(hosts.length, "the actual native host child must be attested");
+  assert.ok(hosts.length, "the actual native host child must be attested"); own(inferior, inferiorStartTicks);
   await command(`-exec-continue --thread ${waitThread}`);
   assert.ok((await command(`-thread-info ${readyThread}`)).includes('state="stopped"'));
   event("pty_interrupt_before_ready", { raw_base64: Buffer.from("\x03").toString("base64"), readyThread }); terminal.write("\x03");
@@ -232,15 +244,11 @@ try {
   throw error;
 } finally {
   server.stop(true);
-  const owned = new Map<number, string>();
-  for (const pid of [...descendants(gdb.pid), ...(inferior ? [inferior, ...descendants(inferior)] : [])]) {
-    try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"); owned.set(pid, stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]!); }
-    catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.pre-dispatch.snapshot-owned-proc", err); }
-  }
+  own(gdb.pid, gdbStartTicks); owned.delete(gdb.pid); if (inferior) own(inferior, inferiorStartTicks);
   if (gdb.exitCode === null) { try { gdb.stdin.write(`${++token}-gdb-exit\n`); await gdb.stdin.flush(); } catch (err) { recordHandledError("parity.pre-dispatch.gdb-exit-write", err); } await Promise.race([gdb.exited, Bun.sleep(1000)]); if (gdb.exitCode === null) { gdb.kill("SIGKILL"); await gdb.exited; } }
   for (const [pid, ticks] of [...owned].reverse()) {
-    try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"), current = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]; if (current === ticks && (pid !== inferior || !inferiorStartTicks || current === inferiorStartTicks)) process.kill(pid, "SIGKILL"); }
-    catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.pre-dispatch.kill-owned-proc", err); }
+    try { if (startTicksOf(pid) === ticks) process.kill(pid, "SIGKILL"); }
+    catch (err) { if (!isErrno(err, "ESRCH")) recordHandledError("parity.pre-dispatch.kill-owned-proc", err); }
   }
   await reader;
   const observed = interruption(); if (observed) await writeFile(join(directory, "native-events.jsonl"), await readFile(observed.sourceFile));

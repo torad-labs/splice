@@ -18,22 +18,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.sessions.peer.helper.HelperSetup
 import splice.sessions.peer.helper.HelperStart
 import splice.sessions.peer.helper.PeerHelper
 import splice.sessions.peer.helper.RunningHelper
-import splice.storage.process.ProcessRunner
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import java.util.concurrent.ConcurrentHashMap
 
 // why: a frame already in hand finishes its journal append and receipt; this bounds that wait at a peer's stop.
 private const val DRAIN_MS = 3_000L
-
-/** The script an anchor runs: SIGHUP ignored, which exec keeps, then `cat` until the host's pipe closes. */
 
 /** The peers this host serves, by name. */
 internal class PeerHost(
@@ -42,6 +37,7 @@ internal class PeerHost(
     private val clock: WallClock,
 ) {
     private val dispatchers = ProcessDispatchers()
+    private val anchors = PeerAnchor("peer.host.start_anchor")
     private val hosted = ConcurrentHashMap<String, Hosted>()
 
     public fun count(): Int = hosted.size
@@ -53,7 +49,7 @@ internal class PeerHost(
             running.done.join()
         }
         val setup = args.setup(name) ?: return
-        val anchor = anchor() ?: return
+        val anchor = anchors.start() ?: return
         when (val start = PeerHelper(setup.copy(anchor = anchor.pid()), clock).start()) {
             is HelperStart.Started -> Hosted(name, setup, anchor, start.helper).also { hosted[name] = it }.run()
             HelperStart.Unregistered, HelperStart.AlreadyRunning, is HelperStart.Failed -> anchor.destroy()
@@ -71,16 +67,6 @@ internal class PeerHost(
         all.forEach { it.stop.complete(Unit) }
         all.map { it.done }.joinAll()
     }
-
-    private fun anchor(): Process? = Cancellables.runCatchingCancellable {
-        ProcessRunner().anchor()
-    }.fold(
-        onSuccess = { it },
-        onFailure = { failure ->
-            HandledFailures.record("peer.host.start_anchor", failure)
-            null
-        },
-    )
 
     /** One served peer: its helper's loops in a scope of their own, ended by a stop or by its anchor's exit. */
     private inner class Hosted(

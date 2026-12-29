@@ -39,7 +39,8 @@ internal object MacAppRetirement {
      *  rename if an external writer replaced it before isolation. */
     public fun removeLinuxDesktop(target: Path): Boolean = displaceManagedDesktop(target) {}
 
-    /** Verify the moved entry, not the old name. Restore it without replacement if publication cannot complete. */
+    /** Verify the moved entry, not the old name. Restore it without replacement if publication cannot complete; once it
+     *  has, the new entry stands, whether or not the old one can be deleted. */
     public fun displaceManagedDesktop(target: Path, publication: DesktopPublication): Boolean {
         val parent = target.parent?.takeIf(MacAppBundleFiles::isRealDir)
         if (parent == null || !MacAppMarker.isManagedDesktopFile(target)) {
@@ -50,15 +51,17 @@ internal object MacAppRetirement {
         try {
             if (MacAppMarker.isManagedDesktopFile(staged)) {
                 publication.publish()
-                Files.delete(staged)
-                return true
+            } else {
+                restoreDesktopEntry(staged, target)
+                return false
             }
         } catch (failure: IOException) {
             restoreDesktopEntry(staged, target)
             throw failure
         }
-        restoreDesktopEntry(staged, target)
-        return false
+        Cancellables.runCatchingBestEffort { Files.delete(staged) }
+            .onFailure { HandledFailures.record("desktop.launchers.delete_displaced", it) }
+        return true
     }
 
     private fun restoreDesktopEntry(staged: Path, target: Path) {

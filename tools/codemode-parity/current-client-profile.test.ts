@@ -59,7 +59,7 @@ test("ambiguous containing macros and changed whole-file or macro bytes cannot a
 // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("a closure in a function's attribute is audited under that function and credits nothing",async()=>{
   const closure="|id| shown(id.0)",body="pub fn getter() -> u32 { 7 }";
-  const f=await fixture(`// λ #[ "not an attribute"\n#[doc = "a ] and \\" quote"]\n#[instrument(fields(id = value.map(${closure}), list = [1, ']' as u8]))]\n// a note\n#[inline]\n${body}\n`);
+  const f=await fixture(`// λ #[ "not an attribute"\n#[doc = "a ] and \\" quote"]\n#[instrument(fields(id = value.map(${closure}), list = [1, ']' as u8]))]\n// a note\n#[inline] /* a /* nested */ note */\n${body}\n`);
   const result=await f.decode([f.counter(closure,"closure")]),getter=f.units.find((unit:any)=>unit.kind==="function_item")!;
   expect(result.linked).toEqual([]);expect(result.mappings).toEqual([]);expect(result.uncreditedBodies).toHaveLength(1);
   expect(result.uncreditedBodies[0]!.owner).toEqual({id:getter.id,sha256:getter.sha256});expect(result.uncreditedBodies[0]!.behavioralCoverage).toBe(false);

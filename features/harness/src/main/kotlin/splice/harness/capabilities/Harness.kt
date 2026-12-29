@@ -86,11 +86,17 @@ internal class Harness(
     override suspend fun around(request: HarnessRequest?, turn: HarnessTurn): HarnessEnd {
         if (request == null) return ruled(null, turn, first = false, start = HookStarts.Start())
         val thread = request.thread
-        val first = thread != null && records.firstTurn(thread, request.turn, request.answered)
-        val end = decided(request, turn, first)
-        // A refused turn was not the thread's first turn, whatever refused it: the next request is.
-        if (first && end is HarnessEnd.Refused) records.update(checkNotNull(thread)) { it.undone() }
-        return end
+        if (thread == null || !records.firstTurn(thread, request.turn, request.answered)) {
+            return decided(request, turn, first = false)
+        }
+        return try {
+            // A refused turn was not the thread's first turn, whatever refused it: the next request is.
+            decided(request, turn, first = true).also { end ->
+                if (end is HarnessEnd.Refused) records.update(thread) { it.undone() }
+            }
+        } finally {
+            records.decided(thread)
+        }
     }
 
     /** What the modes' hooks and the capabilities make of [request], which is its thread's first turn when [first]. */

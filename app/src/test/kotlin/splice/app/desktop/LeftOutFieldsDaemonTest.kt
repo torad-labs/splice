@@ -25,7 +25,6 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.topology.TopologyLoader
-import java.nio.file.Files
 import java.nio.file.Path
 
 class LeftOutFieldsDaemonTest {
@@ -122,8 +121,8 @@ class LeftOutFieldsDaemonTest {
 
     private fun toml(): String = buildString {
         appendLine("[daemon]\ncontrol_port = $controlPort\n")
-        appendLine(provider("open", open))
-        appendLine(provider("strict", strict))
+        appendLine(chatProviderToml(tmp, "open", open))
+        appendLine(chatProviderToml(tmp, "strict", strict))
         appendLine(head("open", openPort))
         appendLine(head("strict", strictPort))
         appendLine("[heads.claude-strict.overrides]\nleaveOutUnknownFields = \"false\"")
@@ -137,17 +136,4 @@ class LeftOutFieldsDaemonTest {
         pinned_model = "$provider-1"
         claude = { command = "claude-$provider" }
     """.trimIndent()
-
-    private fun provider(name: String, server: FormatProvider): String {
-        val file = tmp.resolve("$name.json").also { Files.writeString(it, """{"api_key":"fixture-$name"}""") }
-        return """
-            [providers.$name]
-            dialect = "openai-chat"
-            base_url = "${server.baseUrl}"
-            auth = { kind = "api-key", file = "${file.toString().replace("\\", "/")}" }
-            [[providers.$name.models]]
-            id = "$name-1"
-            context_window = 200000
-        """.trimIndent()
-    }
 }

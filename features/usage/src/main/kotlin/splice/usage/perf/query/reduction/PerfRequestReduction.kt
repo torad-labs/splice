@@ -90,7 +90,7 @@ internal class PerfRequestReduction(
             !data.truncated,
             !points.truncated,
             !membershipUnknown,
-            receipt.coverage.observedMs >= query.untilMs - query.fromMs,
+            observedMs(receipt) >= query.untilMs - query.fromMs,
         ).all {
             it
         }
@@ -113,9 +113,10 @@ internal class PerfRequestReduction(
         while (iterator.hasNext()) {
             val (key, state) = iterator.next()
             val events = state.events()
-            if (events.isNotEmpty() && PerfEvidenceMembership.unknown(events, query, filter)) membershipUnknown = true
+            val undecided = events.isNotEmpty() && PerfEvidenceMembership.unknown(events, query, filter)
+            if (undecided) membershipUnknown = true
             val selected = state.hasRequestedEvidence && PerfEvidenceSelection.matches(events, filter)
-            workload.add(events, selected)
+            workload.add(events, selected, undecided)
             if (selected) {
                 matching++
                 points.add(events); totals.add(events); timeline.select(key)
@@ -129,8 +130,14 @@ internal class PerfRequestReduction(
             }
             iterator.remove()
         }
-        requests.clear()
         return matching
+    }
+
+    /** How much of the period was observed, at least. The read goes on past the period for late completions and says
+     *  only how much it observed in all, so everything after the period is taken off. */
+    private fun observedMs(receipt: PerfEvidenceReceipt): Long {
+        val after = receipt.coverage.requestedUntilMs - query.untilMs
+        return (receipt.coverage.observedMs - after).coerceIn(0L, query.untilMs - query.fromMs)
     }
 
     private fun apply(receipt: PerfEvidenceReceipt, complete: Boolean) {
@@ -142,7 +149,7 @@ internal class PerfRequestReduction(
         if (membershipUnknown) data.issue("request_cohort_membership_unknown", EVIDENCE)
         val coverage = receipt.coverage.copy(
             requestedUntilMs = query.untilMs,
-            observedMs = minOf(receipt.coverage.observedMs, query.untilMs - query.fromMs),
+            observedMs = observedMs(receipt),
         )
         data.populationCoverage["request_scope_resolved_at_terminal_or_latest_checkpoint"] = JsonObject(
             PerfQueryJson.coverageJson(coverage, complete) + receiptMetadata(receipt),

@@ -7,11 +7,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -32,8 +31,10 @@ class StopSealTest {
         val deps = headDeps(tmp, log = {})
         val engine = dispatchEngine(dispatchProvider("http://127.0.0.1:1"), deps)
         val dispatcher = HeldCallDispatcher(Dispatchers.IO)
-        // Each poll of the wait takes one tick the test hands it, so the test decides how many times it has looked.
-        val ticks = Channel<Unit>(Channel.UNLIMITED)
+        // Each poll of the wait announces itself and takes one tick the test hands it, so the test decides how many times
+        // it has looked. Neither channel holds anything: a wait that stalls or ends early leaves no backlog behind.
+        val polls = Channel<Unit>()
+        val ticks = Channel<Unit>()
         engine.start(callThreads = 1, callDispatcher = dispatcher)
         try {
             val reply = async(Dispatchers.IO) {
@@ -46,24 +47,25 @@ class StopSealTest {
             assertEquals(1, engine.activeCalls, "the call is inside its route handler")
             assertEquals(0, deps.traffic.gate.snapshot().inflight, "and holds no gate slot")
 
-            val polls = Channel<Unit>(Channel.UNLIMITED)
             val seal = StopSeal(deps.traffic.gate, engine, Waiter { polls.send(Unit); ticks.receive() })
-            val settling = async { seal.settle(System.nanoTime() + ONE_HOUR_NS) }
-            repeat(3) {
-                polls.receive()
-                ticks.send(Unit)
-            }
-            yield()
-            assertFalse(settling.isCompleted, "the wait must not end while a call is still inside a route")
-
-            dispatcher.release.countDown()
             withTimeout(HOLD_WAIT_MS) {
-                while (!settling.isCompleted) {
-                    ticks.trySend(Unit)
-                    yield()
+                val settling = async { seal.settle(System.nanoTime() + ONE_HOUR_NS) }
+
+                // True when the wait looks again, false when it ends instead.
+                suspend fun looksAgain() = select<Boolean> {
+                    polls.onReceive { true }
+                    settling.onJoin { false }
                 }
+                repeat(3) {
+                    assertTrue(looksAgain(), "the wait must not end while a call is still inside a route")
+                    ticks.send(Unit)
+                }
+                assertTrue(looksAgain(), "the wait must not end while a call is still inside a route")
+
+                dispatcher.release.countDown()
+                assertTrue(reply.await().contains("input_tokens"), "the held call was answered whole")
+                do ticks.send(Unit) while (looksAgain())
             }
-            assertTrue(reply.await().contains("input_tokens"), "the held call was answered whole")
             assertEquals(0, engine.activeCalls)
         } finally {
             dispatcher.release.countDown()

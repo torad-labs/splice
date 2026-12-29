@@ -6,7 +6,6 @@ package splice.dialect.responses.request
 
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
@@ -50,6 +49,5 @@ class ResponsesAttributionBlockTest {
 
         assertEquals("You are a Claude agent. Be terse.", first)
         assertEquals(first, instructions("a36"))
-        assertFalse(first.contains("x-anthropic-billing-header"))
     }
 }

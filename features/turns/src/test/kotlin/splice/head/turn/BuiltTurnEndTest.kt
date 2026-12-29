@@ -16,21 +16,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
 import splice.core.auth.ForeignHostLog
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.HeadVoice
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.TurnPerf
 import splice.core.prompt.HeadSystemPrompt
 import splice.core.prompt.SystemPromptLayers
 import splice.core.prompt.SystemPromptMode
-import splice.core.turn.WatchdogBudget
-import splice.dialect.anthropic.PassthroughProvider
-import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.AnthropicBodyParse
 import splice.head.ClientAuth
 import splice.head.HeadDeps
@@ -39,20 +31,10 @@ import splice.head.admission.AdmissionResponses
 import splice.head.headDeps
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.TurnEnd
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
-
-private class EndTestAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("token", "account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-}
 
 class BuiltTurnEndTest {
 
@@ -64,12 +46,12 @@ class BuiltTurnEndTest {
             base.buildTurn(body, compact, sessionId).copy(onEnd = TurnEnd { ended += 1 })
 
         override fun withSystemPrompt(turn: BuiltTurn, prompt: String, mode: SystemPromptMode): BuiltTurn =
-            if (failPrompt) error("system prompt layer failed") else base.withSystemPrompt(turn, prompt, mode)
+            if (failPrompt) error(PROMPT_FAILURE) else base.withSystemPrompt(turn, prompt, mode)
     }
 
     @Test
     fun `a turn handed to the drive still holds what it built`(@TempDir tmp: Path) {
-        val provider = Holding(base(), failPrompt = false)
+        val provider = Holding(kimiTestProvider(), failPrompt = false)
         val result = prepare(tmp, provider)
 
         assertTrue(result is Preparation.Ready, "$result")
@@ -78,9 +60,10 @@ class BuiltTurnEndTest {
 
     @Test
     fun `a build that fails after the provider gives back what it held`(@TempDir tmp: Path) {
-        val provider = Holding(base(), failPrompt = true)
-        prepare(tmp, provider)
+        val provider = Holding(kimiTestProvider(), failPrompt = true)
+        val failure = prepare(tmp, provider)
 
+        assertTrue(failure is IllegalStateException && failure.message == PROMPT_FAILURE, "$failure")
         assertEquals(1, provider.ended)
     }
 
@@ -126,26 +109,10 @@ class BuiltTurnEndTest {
         }
         return outcome
     }
-
-    private fun base() = PassthroughProvider(
-        ProviderTuning(
-            name = ProviderName(key = "kimi", label = "kimix"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-kimi--",
-                models = listOf(ModelEntry(MODEL, "Kimi", contextWindow = 200_000)),
-                defaultContextWindow = 200_000,
-            ),
-            pinnedModel = MODEL,
-            auth = EndTestAuth(),
-            locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
-            watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-        ),
-        PassthroughQuirks(providerTag = "test-passthrough"),
-    )
 }
 
-private const val MODEL = "kimi-k2"
+private const val PROMPT_FAILURE = "system prompt layer failed"
 
 private const val REQUEST =
-    """{"model":"claude-kimi--$MODEL","stream":false,"max_tokens":16,""" +
+    """{"model":"claude-kimi--$KIMI_MODEL","stream":false,"max_tokens":16,""" +
         """"system":[{"type":"text","text":"house rules"}],"messages":[{"role":"user","content":"hello"}]}"""

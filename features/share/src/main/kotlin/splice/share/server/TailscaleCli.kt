@@ -103,14 +103,15 @@ public class TailscaleCli(
     private fun answered(process: Process, output: FutureTask<ByteArray>, verb: String): TailscaleReply {
         val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         val bytes = output.get(timeoutMs, TimeUnit.MILLISECONDS)
+        // Said before the exit is looked at: a CLI cut off in the middle of its answer fails for that alone.
+        if (bytes.size > TAILSCALE_MAX_ANSWER_BYTES) {
+            return TailscaleReply.Failed("tailscale $verb answered too much to read")
+        }
         if (!process.waitFor(end - System.nanoTime(), TimeUnit.NANOSECONDS)) return timedOut(verb)
         val json = JsonScalars.objectOrNull(SpliceJson.ignoreUnknown, bytes.decodeToString())
         return when {
             process.exitValue() != 0 ->
                 TailscaleReply.Failed("tailscale $verb failed (exit ${process.exitValue()}); is Tailscale up here?")
-            bytes.size > TAILSCALE_MAX_ANSWER_BYTES -> TailscaleReply.Failed(
-                "tailscale $verb answered too much to read",
-            )
             json == null -> TailscaleReply.Failed("tailscale $verb answered something that is not JSON")
             else -> TailscaleReply.Answered(json)
         }

@@ -202,14 +202,16 @@ class SessionHistoryRouteTest {
             }
         }
         val history = route(accounts)
-        val first = json(history.page(null, null, 2).body)
-        val ids = first.getValue("sessions").jsonArray.map {
-            it.jsonObject.getValue("session_id").jsonPrimitive.content
+        fun page(cursor: String?) = json(history.page(null, cursor, 2).body).getValue("sessions").jsonArray
+            .map { it.jsonObject }
+        fun accountsOf(rows: List<JsonObject>) = rows.map {
+            it.getValue("session_id").jsonPrimitive.content to it.getValue("account").jsonPrimitive.content
         }
-        assertEquals(listOf(BOTH, REGISTRY_ONLY), ids)
+        val first = page(null)
+        assertEquals(listOf(BOTH to "login-$BOTH", REGISTRY_ONLY to "login-$REGISTRY_ONLY"), accountsOf(first))
         assertEquals(
-            "login-$BOTH",
-            first.getValue("sessions").jsonArray[0].jsonObject.getValue("account").jsonPrimitive.content,
+            listOf(HISTORY_ONLY to "login-$HISTORY_ONLY", TRANSCRIPT_ONLY to "login-$TRANSCRIPT_ONLY"),
+            accountsOf(page(cursorAfter(first.last()))),
         )
     }
 

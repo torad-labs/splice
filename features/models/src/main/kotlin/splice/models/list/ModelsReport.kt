@@ -74,7 +74,8 @@ internal class ModelsReporter(
         val roster = probed.roster
         val rows = if (roster is UpstreamRoster.Published) {
             val authoritative = provider.isLocal && listAuthority(provider.baseUrl)
-            diff.of(provider.models, roster.models, provider.isLocal, provider.discovery, authoritative)
+            val discovers = !provider.isLocal || provider.discovery.enabled(provider)
+            diff.of(provider.models, roster.models, provider.isLocal, provider.discovery, authoritative, discovers)
         } else {
             emptyList()
         }

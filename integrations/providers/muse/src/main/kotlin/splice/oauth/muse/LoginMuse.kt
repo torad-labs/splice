@@ -56,6 +56,9 @@ public class LoginMuse(
     private val authJson = AuthJsonFromResponse { body -> museAuthJson(body) }
     private val mintPersistence = MuseMintPersistence()
 
+    /** What a sign-in keeps of Meta's token answer, in the order the file holds it. */
+    private val keptFields = listOf("access_token", "token_type", "schema", "schema_version")
+
     public fun spec(head: String, authPath: Path, label: String? = null): DeviceLoginSpec =
         loginReservations.withReservedAccount(
             kind = AuthKind.MuseOAuth,
@@ -98,30 +101,20 @@ public class LoginMuse(
     }
 
     private fun museAuthJson(responseBody: String): AuthJsonResult {
-        val token = oauth.parseMuseAccessToken(responseBody)
+        val answer = oauth.parseMuseTokenResponse(responseBody)
             ?: return AuthJsonResult.Refused("token endpoint returned no access token; NOT signed in, nothing written")
-        // Optional extra fields only: the access token itself was already read above.
-        val obj = try {
-            json.parseToJsonElement(responseBody) as? JsonObject
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("oauth.muse.parse_token_response", failure)
-            null
-        }
         return AuthJsonResult.Credential(
             buildJsonObject {
-                put("access_token", JsonPrimitive(token))
-                keptString(obj, "token_type")?.let { put("token_type", JsonPrimitive(it)) }
-                keptString(obj, "schema")?.let { put("schema", JsonPrimitive(it)) }
-                keptString(obj, "schema_version")?.let { put("schema_version", JsonPrimitive(it)) }
+                keptFields.forEach { field ->
+                    JsonScalars.strIfString(answer[field]).takeIf(String::isNotBlank)
+                        ?.let { put(field, JsonPrimitive(it)) }
+                }
             },
             // The previous account's key goes with it: kept, it would serve, and bill, the old account whenever the
             // mint below grants none.
             drops = mintPersistence.mintedFields,
         )
     }
-
-    private fun keptString(obj: JsonObject?, field: String): String? =
-        obj?.let { JsonScalars.strIfString(it[field]) }?.takeIf(String::isNotBlank)
 
     private suspend fun mintAfterLogin(authPath: Path, account: OAuthLoginAccount?) {
         val target = writtenPath(authPath, account)

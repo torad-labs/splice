@@ -10,5 +10,6 @@ invalid:
   - '@Suppress("SwallowedException") fun f() {}'
   - '@Suppress("EmptyCatchBlock") fun f() {}'
   - '@file:Suppress("EmptyCatchBlock")'
-  - '@file:Suppress("LongMethod", "TooManyFunctions")'
+  # a banned name behind an allowed one: every argument is read, not the first
+  - '@file:Suppress("UNCHECKED_CAST", "TooManyFunctions")'
   - '@kotlin.Suppress("LongMethod") class Foo'

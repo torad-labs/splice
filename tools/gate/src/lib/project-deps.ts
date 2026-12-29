@@ -51,9 +51,7 @@ export function withBuildDeps(
 /** The configuration call wrapped around the `(` at [open], skipping project() and testFixtures(). */
 function configurationOf(script: string, open: number): string | undefined {
   let at = open;
-  const seen = new Set<number>();
-  while (!seen.has(at)) {
-    seen.add(at);
+  for (;;) {
     let cursor = at - 1;
     while (cursor >= 0 && /\s/.test(script[cursor] ?? "")) cursor--;
     const name = /([A-Za-z_][\w]*)$/.exec(script.slice(0, cursor + 1));
@@ -66,7 +64,6 @@ function configurationOf(script: string, open: number): string | undefined {
     if (before < 0 || script[before] !== "(") return undefined;
     at = before;
   }
-  return undefined;
 }
 
 /** The text inside the paren that opens at [open]. */
@@ -82,5 +79,5 @@ function argsOf(script: string, open: number): string {
 
 /** The project path a project() argument list names, or undefined when it names none. */
 function projectPath(args: string): string | undefined {
-  return /(?:^|path\s*=\s*)["'](:[^"']+)["']/.exec(args)?.[1];
+  return /(?:^\s*|path\s*=\s*)["'](:[^"']+)["']/.exec(args)?.[1];
 }

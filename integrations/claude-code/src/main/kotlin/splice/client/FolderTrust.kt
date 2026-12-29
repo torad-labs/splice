@@ -28,6 +28,7 @@ public data class TrustedLaunch(val cwd: Path, val headConfigDirs: List<Path>, v
 
 internal class FolderTrust(private val home: Path, private val reads: JsonStateReads) {
     private val realPath = RealPathOrSelf()
+    private val grants = ClaudeFolderGrant()
 
     /** [state] with every record carried for [launch] trusted in its `projects`, and every other key
      *  and entry as it was. [operator] is the operator's own ~/.claude.json, already read.
@@ -64,7 +65,7 @@ internal class FolderTrust(private val home: Path, private val reads: JsonStateR
     private fun carried(launch: TrustedLaunch, operator: JsonObject): Set<String> {
         val lineage = lineage(launch.cwd)
         val heads = launch.headConfigDirs.map { reads.tolerant(it.resolve(Keys.CLAUDE_JSON)) }
-        val granted = (listOf(operator) + heads).flatMap(::trustedPaths).filter { it in lineage }
+        val granted = (listOf(operator) + heads).flatMap(grants::accepted).filter { it in lineage }
         val moving = launch.moving
             ?.takeIf { it.isAbsolute }
             ?.let { setOf(it.normalize().toString(), realPath(it).toString()) }
@@ -82,10 +83,5 @@ internal class FolderTrust(private val home: Path, private val reads: JsonStateR
             .filter { it.parent != null && it !in homes }
             .map(Path::toString)
             .toSet()
-    }
-
-    private fun trustedPaths(state: JsonObject): List<String> {
-        val projects = state[PROJECTS_FIELD] as? JsonObject ?: return emptyList()
-        return projects.filterValues { (it as? JsonObject)?.get(TRUST_ACCEPTED) == JsonPrimitive(true) }.keys.toList()
     }
 }

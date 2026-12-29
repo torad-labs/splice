@@ -40,14 +40,29 @@ import java.nio.file.Paths
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.util.UUID
 import kotlin.io.path.isSymbolicLink
 
 private const val SHIM_NAME = "splice-launch"
 
 /** Puts a pre-V4-445 wrap's backed-up operator files back. */
 private object WrapBackups {
-    fun restore(target: Path, backupFrom: Path) {
-        if (!Files.exists(backupFrom, NOFOLLOW_LINKS)) {
+    /** The end of an unwrap. A wrap made before V4-445 copied the operator's settings.json and .claude.json aside and
+     *  rewrote both in [home]; its backups go back. A wrap now records none. The state goes last: while a backup cannot
+     *  be put back it still names it, so the next unwrap tries again. */
+    fun finish(home: Path, state: WrapState?, store: WrapStateStore) {
+        if (state != null) {
+            restore(home.resolve(Keys.SETTINGS_FILE_NAME), state.settingsBackupPath)
+            restore(home.resolve(Keys.CLAUDE_JSON), state.claudeJsonBackupPath)
+        }
+        store.clear()
+    }
+
+    private fun restore(target: Path, backup: String) {
+        if (backup.isBlank()) return
+        val backupFrom = Paths.get(backup)
+        // Only a backup known to be gone says there was no file before the wrap; one that cannot be read throws below.
+        if (Files.notExists(backupFrom, NOFOLLOW_LINKS)) {
             HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable { Files.deleteIfExists(target) },
                 "wrapped_head.restore_to_absence",
@@ -56,7 +71,16 @@ private object WrapBackups {
         }
         // Keep the backup available if the process exits before wrap-state removal; retries can then restore
         // the same original bytes instead of interpreting a consumed backup as original absence.
-        Files.copy(backupFrom, target, REPLACE_EXISTING, COPY_ATTRIBUTES)
+        val staged = target.resolveSibling(".${target.fileName}.splice-restore-${UUID.randomUUID()}")
+        try {
+            Files.copy(backupFrom, staged, COPY_ATTRIBUTES)
+            Files.move(staged, target, ATOMIC_MOVE, REPLACE_EXISTING)
+        } finally {
+            HandledFailures.recordResult(
+                Cancellables.runCatchingCleanup { Files.deleteIfExists(staged) },
+                "wrapped_head.staged_restore_cleanup",
+            )
+        }
     }
 }
 
@@ -226,7 +250,7 @@ public class WrappedHead(
     public fun unwrap(path: Path? = null): Unwrapped = stateStore.locked {
         val state = stateStore.read().state
         if (!links.isWrapShim(commandPath, shimPath)) {
-            if (state != null) stateStore.clear()
+            if (state != null) WrapBackups.finish(vanillaDir, state, stateStore)
             Unwrapped(status(), "claude already runs directly")
         } else {
             val target = path ?: restoreTarget(state)
@@ -302,15 +326,7 @@ public class WrappedHead(
 
     private fun performUnwrap(cmd: Path, state: WrapState?, target: Path?): Unwrapped {
         if (target == null) Files.deleteIfExists(cmd) else links.atomicSymlink(cmd, target)
-        // A wrap made before V4-445 copied the operator's settings.json and .claude.json aside and rewrote
-        // both; its backups go back. A wrap now records none.
-        if (state != null && state.settingsBackupPath.isNotBlank()) {
-            WrapBackups.restore(vanillaDir.resolve(Keys.SETTINGS_FILE_NAME), Paths.get(state.settingsBackupPath))
-        }
-        if (state != null && state.claudeJsonBackupPath.isNotBlank()) {
-            WrapBackups.restore(vanillaDir.resolve(Keys.CLAUDE_JSON), Paths.get(state.claudeJsonBackupPath))
-        }
-        stateStore.clear()
+        WrapBackups.finish(vanillaDir, state, stateStore)
         val result = status()
         val said = result.resolvesTo?.let { "claude runs Claude Code directly again ($it)" }
             ?: "removed splice's claude link; your shell now uses PATH"

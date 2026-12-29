@@ -20,12 +20,7 @@ internal suspend fun <T> UpstreamClient.posted(
     ctx: PostContext,
     bodyJson: String,
     block: suspend (UpstreamResponse) -> T,
-): T = when (val posted = post(ctx, RoundBody.Text(bodyJson)) { StreamRead.Read(block(it)) }) {
-    is UpstreamPost.Delivered -> posted.value
-    is UpstreamPost.Refused -> throw EndedWith(posted.failure)
-    is UpstreamPost.Ended -> throw EndedWith(posted.ending)
-    UpstreamPost.TurnWaitExhausted -> error("the turn-wait budget refused a post this test expected to go out")
-}
+): T = postedRead(ctx, bodyJson) { StreamRead.Read(block(it)) }
 
 /** [posted] for a handler that reports how the body ended: a value, a re-issuable tear, or an oversized frame. */
 internal suspend fun <T> UpstreamClient.postedRead(

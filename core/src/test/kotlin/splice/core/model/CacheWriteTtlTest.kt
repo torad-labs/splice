@@ -53,15 +53,9 @@ class CacheWriteTtlTest {
     @Test
     fun `a row from before the counter prices exactly as it did`() {
         val price = claudeHead("claude-sonnet-5")
-        val old = mapOf(
-            PerfKeys.IN_TOKENS to 1_000_000L,
-            PerfKeys.OUT_TOKENS to 0L,
-            PerfKeys.CACHED_TOKENS to 0L,
-            PerfKeys.CACHE_WRITE_TOKENS to 1_000_000L,
-        )
 
         // Sonnet 5's five-minute write is $2.50, which is what a row with no reported TTL has always paid.
-        assertEquals(2.5, price.usd("claude-sonnet-5", old)!!, 1e-9)
+        assertEquals(2.5, price.usd("claude-sonnet-5", writeRow(1_000_000, hourly = 0))!!, 1e-9)
     }
 
     @Test

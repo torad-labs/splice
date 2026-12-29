@@ -27,10 +27,16 @@ public data class ServerTeams(
     @SerialName("by_domain") val byDomain: Map<String, String> = emptyMap(),
 ) {
     // why: a domain has dots, so it is written quoted, and ktoml hands a quoted key back with its quotes.
-    private val domains: Map<String, String> by lazy {
+    private val written: List<Pair<String, String>> by lazy {
         val keys = TomlKeys()
-        byDomain.mapKeys { (domain, _) -> keys.unquote(domain).trim().lowercase() }
+        byDomain.map { (domain, team) -> keys.unquote(domain).trim().lowercase() to team }
     }
+
+    private val domains: Map<String, String> by lazy { written.toMap() }
+
+    /** The domains two spellings of one name put on different teams. */
+    internal val contested: Set<String>
+        get() = written.distinct().groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }.keys
 
     /** The team [person]'s domain is on, or null when no domain of theirs is listed. */
     public fun ofDomain(person: String): String? =

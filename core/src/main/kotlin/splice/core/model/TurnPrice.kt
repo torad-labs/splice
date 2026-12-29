@@ -14,30 +14,27 @@ public class TurnPrice(private val catalog: ModelCatalog?, private val cost: Tok
     /** USD for the row's accounted requests, at the card for the hour [atMs] they ran in (a vendor that bills
      *  by the hour, [PeakHours]). Only an empty no-request bill needs no model rate card. */
     public fun usd(model: String?, counters: Map<String, Long>, atMs: Long? = null): Double? =
-        TurnBill.usd(counters, model?.let(::ratesFor)?.at(atMs), cost)
+        TurnBill.usd(counters, model?.let(::cardOf)?.at(atMs), cost)
 
     /** The reported tokens' lower-bound charge, even when a failed stream omitted its output. */
     public fun lowerBoundUsd(model: String?, counters: Map<String, Long>, atMs: Long? = null): Double? =
-        TurnBill.lowerBoundUsd(counters, model?.let(::ratesFor)?.at(atMs), cost)
+        TurnBill.lowerBoundUsd(counters, model?.let(::cardOf)?.at(atMs), cost)
 
     /** Whether [model] has a rate card, so that a request on it with token counts gets a price. */
-    public fun declares(model: String?): Boolean = model?.let(::ratesFor) != null
+    public fun declares(model: String?): Boolean = model?.let(::cardOf) != null
 
-    /** The card [model] is priced at now, or null when it has none: what a price kept across a restart is keyed on. */
-    public fun cardOf(model: String): ModelRates? = ratesFor(model)
-
-    /** A row's own card, else the card the vendor publishes for the model id itself.
+    /** The card [model] is priced at now, or null when it has none: what a price kept across a restart is keyed on.
+     *  A row's own card, else the card the vendor publishes for the model id itself.
      *
      *  A Claude head's catalog accepts any model the client asks for (ClientModelPolicy.open,
      *  ProviderConfig.clientPicksModels), so a turn runs on ids no roster row names — and reading the card
      *  off the rows alone left every one of those turns unpriced while its published card shipped in the
      *  binary. A budget then stayed open on spending it could not see. The order is unchanged where a row
      *  exists: a head card and a row card still win, since the row is consulted first. */
-    private fun ratesFor(model: String): ModelRates? {
+    public fun cardOf(model: String): ModelRates? {
         val c = catalog?.live() ?: return null
         val key = c.stripSuffixes(model)
         val row = c.models.firstOrNull { c.stripSuffixes(it.id) == key }?.rates
-        val shipped = c.vendorBaseUrl.takeIf(String::isNotEmpty)?.let { PublishedRates.of(it, key) }
-        return cost.ratesFor(null, key, row ?: shipped)
+        return row ?: c.vendorBaseUrl.takeIf(String::isNotEmpty)?.let { PublishedRates.of(it, key) }
     }
 }

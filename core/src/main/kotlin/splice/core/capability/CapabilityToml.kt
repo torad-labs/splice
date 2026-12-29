@@ -12,20 +12,25 @@ import splice.core.topology.toml.TomlKind
 import splice.core.topology.toml.TomlScan
 
 /** One capability's table as written: its keys, each read as a JSON value ([JsonNull] for one that cannot be read),
- *  the line of each top-level key, and the line its table starts on. [listed] is a `[[capabilities.<name>]]`. */
+ *  the line of each top-level key, and the line its table starts on. [listed] is a `[[capabilities.<name>]]`, whose
+ *  last element is read. [repeated] holds the dotted path of each key written twice: no value of it counts, so it
+ *  reads as [JsonNull]. */
 public data class CapabilityTable(
     val name: String,
     val keys: JsonObject,
     val line: Int,
     val lines: Map<String, Int>,
     val listed: Boolean = false,
+    val repeated: Set<String> = emptySet(),
 )
 
 /** splice.toml with its capability tables taken out ([rest], same line count), and those tables in file order. */
 public data class CapabilityText(val rest: String, val tables: List<CapabilityTable>)
 
 public object CapabilityToml {
-    /** Splits [text] into what the schema decodes and the capability tables; a file without any comes back as it is. */
+    /** Splits [text] into what the schema decodes and the capability tables; a file without any comes back as it is.
+     *  A root written as anything but a table (`capabilities = 42`) holds no named one, so it stays in the text for
+     *  the schema to refuse. */
     public fun split(text: String): CapabilityText = split(text, ROOT)
 
     /** The same split for another family of tables named `[<root>.<name>]` (splice.toml's `[modes.<name>]`). */
@@ -34,36 +39,52 @@ public object CapabilityToml {
         if (entries.isEmpty()) return CapabilityText(text, emptyList())
         val blanked = text.toCharArray()
         val tables = LinkedHashMap<String, Building>()
-        for (entry in entries) {
-            blank(blanked, entry)
+        for (entry in entries.filter { it.path.size > 1 || it.kind == TomlKind.TABLE }) {
+            entry.blank(blanked)
             val name = entry.path.getOrNull(1) ?: continue
-            val line = lineOf(text, entry.start)
+            val line = entry.line(text)
             val table = tables.getOrPut(name) { Building(line) }
+            val path = entry.path.drop(2)
             when (entry.kind) {
-                TomlKind.ARRAY_TABLE -> table.listed = true
-                TomlKind.TABLE -> {}
-                TomlKind.KEY -> table.put(entry.path.drop(2), value(text, entry), line)
+                TomlKind.ARRAY_TABLE -> table.element(path, line)
+                TomlKind.TABLE -> table.open(path, line)
+                TomlKind.KEY -> table.put(path, value(text, entry), line)
             }
         }
         return CapabilityText(String(blanked), tables.map { (name, b) -> b.table(name) })
     }
 
-    /** The entry's characters as spaces, its line breaks kept, so every other line keeps its number. */
-    private fun blank(chars: CharArray, entry: TomlEntry) {
-        for (i in entry.start until entry.end) if (chars[i] != '\n' && chars[i] != '\r') chars[i] = ' '
-    }
-
     private fun value(text: String, entry: TomlEntry): JsonElement =
         TomlValueRead(text.substring(entry.valueStart, entry.valueEnd)).read() ?: JsonNull
-
-    private fun lineOf(text: String, offset: Int): Int = 1 + (0 until offset).count { text[it] == '\n' }
 
     /** A table while its keys are read: `[capabilities.x.when]`, `when.turn = ...` and `when = { ... }` all land in
      *  one tree, and `[capabilities] x = { ... }` gives the table its keys whole. */
     private class Building(val line: Int) {
-        val tree = Branch()
-        val lines = LinkedHashMap<String, Int>()
-        var listed = false
+        private var tree = Branch()
+        private val lines = LinkedHashMap<String, Int>()
+        private val repeated = LinkedHashSet<String>()
+        private var listed = false
+
+        /** The sub-table at [path], made where it is new, so an empty one is still a key; null where a value holds one
+         *  of its names. */
+        fun open(path: List<String>, at: Int): Branch? {
+            path.firstOrNull()?.let { lines.putIfAbsent(it, at) }
+            var node = tree
+            path.forEachIndexed { depth, segment ->
+                if (segment in node.leaves) {
+                    repeat(node, path.take(depth + 1))
+                    return null
+                }
+                node = node.branches.getOrPut(segment) { Branch() }
+            }
+            return node
+        }
+
+        /** One more element of a list of tables: its keys start afresh, so none repeats one of the element before. */
+        fun element(path: List<String>, at: Int) {
+            listed = true
+            if (path.isEmpty()) tree = Branch() else open(path.dropLast(1), at)?.branches?.set(path.last(), Branch())
+        }
 
         fun put(path: List<String>, value: JsonElement, at: Int) {
             if (path.isEmpty()) {
@@ -75,12 +96,18 @@ public object CapabilityToml {
                 return
             }
             lines.putIfAbsent(path.first(), at)
-            var node = tree
-            for (segment in path.dropLast(1)) node = node.branches.getOrPut(segment) { Branch() }
-            node.leaves[path.last()] = value
+            val node = open(path.dropLast(1), at) ?: return
+            val key = path.last()
+            if (key in node.leaves || key in node.branches) repeat(node, path) else node.leaves[key] = value
         }
 
-        fun table(name: String) = CapabilityTable(name, tree.json(), line, lines, listed)
+        private fun repeat(node: Branch, path: List<String>) {
+            node.branches.remove(path.last())
+            node.leaves[path.last()] = JsonNull
+            repeated += path.joinToString(".")
+        }
+
+        fun table(name: String) = CapabilityTable(name, tree.json(), line, lines, listed, repeated)
     }
 
     /** A table under construction: its plain values and its sub-tables, merged when it is read whole. */

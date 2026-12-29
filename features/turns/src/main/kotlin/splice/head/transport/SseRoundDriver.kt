@@ -42,17 +42,14 @@ internal class SseRoundDriver(
         // Per-ROUND baselines (code-review 2026-07-24): drive.perf is one cumulative TurnPerf
         // shared across re-anchor rounds — the global FIRST_FRAME mark and EVENTS_IN counter go
         // permanently stale after round 1, which (a) denied continuation rounds the safe
-        // pre-frame reissue and (b) skipped the G2 zero-event reclassifier for them. Frame/event
-        // facts for reissue and zero-event classification are judged against THIS round only.
+        // pre-frame reissue and (b) skipped the G2 zero-event reclassifier for them. Frame facts for
+        // reissue are judged against THIS round only, and the reclassifier's events against its attempt
+        // (SseRoundConsume).
         // CONTENT frames, not all frames: message_start now lands at upstream-handoff, so keying
         // G5 off FRAMES_OUT would report "client saw output" before a single token existed and
         // silently kill pre-content reissue (HeadServerReviewTest: torn-before-client must stay a
         // retryable overloaded_error, not a raw api_error).
         val framesBase = drive.perf.count(PerfKeys.CONTENT_FRAMES_OUT)
-        // DR-90: this capture feeds the WS overlay only (at most one ws attempt per round, always
-        // first); the SSE consume re-baselines per ATTEMPT internally, because UpstreamClient
-        // reuses these inputs across G5 stream reissues.
-        val eventsBase = drive.perf.count(PerfKeys.EVENTS_IN)
         // V4-67: the same per-round discipline for the upstream BYTES this round read. Only the
         // 2xx body path adds to this counter (SseReader.onBytes, inside consume), so a round whose
         // count moved is a round the upstream handed a stream to — the fact [tearOutcome] needs and
@@ -64,7 +61,7 @@ internal class SseRoundDriver(
         // both land on the unchanged post() below, so SSE keeps sole ownership of retry, the
         // single-flight 401 refresh and the shared 429 cooldown (L5). With the quirk off,
         // provider.wsRunner is null and not one line of this executes.
-        val inputs = WsRoundInputs(drive, body, sink, self, turnJob, frameEmittedThisRound, eventsBase)
+        val inputs = WsRoundInputs(drive, body, sink, self, turnJob, frameEmittedThisRound)
         wsDriver.run(inputs)?.let { return RoundResult.Outcome(it) }
         val posted = try {
             ssePost.post(inputs)

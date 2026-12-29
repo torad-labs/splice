@@ -134,7 +134,6 @@ class LiveTurnProviderActivityTest {
             scope,
             Job(),
             ClientFrameEmitted { false },
-            0L,
         )
     }
 
@@ -201,7 +200,7 @@ class LiveTurnProviderActivityTest {
             }
         }
         try {
-            WsRoundDrive(rig.provider, ZeroEventClassifier { _, outcome, _, _ -> outcome })
+            WsRoundDrive(rig.provider)
                 .drive(rig.inputs(turn, this), Terminals, events)
             rig.now += 25L
             assertEquals(25L, rig.turns.list().single().silence.idleMs)
@@ -219,7 +218,7 @@ class LiveTurnProviderActivityTest {
             emit(Json.parseToJsonElement("""{"type":"response.failed"}""").jsonObject)
         }
         try {
-            val outcome = WsRoundDrive(rig.provider, ZeroEventClassifier { _, result, _, _ -> result })
+            val outcome = WsRoundDrive(rig.provider)
                 .drive(rig.inputs(turn, this), Terminals, events)
             assertTrue(outcome is WsRoundResult.NeedsSse)
             rig.now += 25L

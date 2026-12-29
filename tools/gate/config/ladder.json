@@ -126,7 +126,7 @@
     },
     {
       "task": "scriptModTests",
-      "inputs": ["features/desktop/src/main/resources/splice-scripts/**","features/desktop/test/**","features/desktop/types/**","features/desktop/tsconfig.json","package.json","bun.lock"],
+      "inputs": ["features/desktop/src/main/resources/splice-scripts/**","features/desktop/src/main/resources/splice-steer/**","features/desktop/test/**","features/desktop/types/**","features/desktop/tsconfig.json","package.json","bun.lock"],
       "why": "The Claude Code mod that runs GPT's scripts in a session, against a stand-in for Claude Code. Claude Code skips a hook for every call made inside it, so on Dec 22, 2026 a /code-review that GPT started from a script had each of its own scripts go unanswered, and it reported an empty list of findings.",
       "command": ["bun", "test", "features/desktop"]
     },

@@ -294,6 +294,6 @@ public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
     private fun data(body: JsonObject): List<JsonObject>? = when (val data = body["data"]) {
         is JsonArray -> data.filterIsInstance<JsonObject>().takeIf { it.size == data.size }
         JsonNull -> emptyList()
-        else -> null
+        is JsonObject, is JsonPrimitive, null -> null
     }
 }

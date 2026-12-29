@@ -71,13 +71,17 @@ class WireRoutesTest {
         val all = routes.read(HEAD, null)
         assertEquals(HttpStatusCode.OK, all.status)
         assertEquals(tap.json(HEAD, 0), all.body)
-        val bodies = Json.parseToJsonElement(all.body).jsonObject.getValue("records").jsonArray
-            .map { it.jsonObject.getValue("body").jsonPrimitive.content }
-        assertEquals(listOf("""{"n":0}""", """{"n":1}""", """{"n":2}"""), bodies)
+        assertEquals(listOf("""{"n":0}""", """{"n":1}""", """{"n":2}"""), bodies(all.body))
 
-        assertEquals(tap.json(HEAD, 1), routes.read(HEAD, "1").body)
+        val last = routes.read(HEAD, "1").body
+        assertEquals(tap.json(HEAD, 1), last)
+        assertEquals(listOf("""{"n":2}"""), bodies(last), "the newest body alone")
         assertEquals(tap.json(HEAD, 0), routes.read(HEAD, " ").body, "a blank last is no last")
     }
+
+    private fun bodies(payload: String): List<String> =
+        Json.parseToJsonElement(payload).jsonObject.getValue("records").jsonArray
+            .map { it.jsonObject.getValue("body").jsonPrimitive.content }
 
     @Test
     fun `a head with no tap answers the head's own sentence, never an empty list`() {

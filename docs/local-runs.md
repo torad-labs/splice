@@ -36,7 +36,8 @@ here in its place. With a runner named,
 tasks that need a local path or make an artifact the slot cannot return require an explicit `SPLICE_GRADLE_HERE=1`.
 
 `bun tools/gate rules` goes through the same runner whoever starts it, with the same output and exit code. `bun tools/gate run`
-sends its Gradle phase, its release rehearsal and, with `--since`, the direct legs that do not read the history. A runner that
+sends its Gradle phase, its release rehearsal and, with `--since`, the direct legs that do not read the history. The two that read it, `prTitle`
+and `attribution`, run here, because a runner's copy of the tree has none. A runner that
 is missing or ends without a result is named, with the command that runs it here.
 
 Checks of seconds stay on this machine: `typecheck`, `tests`, `dead-ends`, `no-python` and the linters a push runs over its

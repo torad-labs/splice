@@ -33,7 +33,7 @@
 // printed home, and asserts javaMajor reports 21 for its `bin/java`.
 import { join } from "node:path";
 import { ciChanges, ciSelection } from "../lib/ci-selection.ts";
-import { commandElsewhere } from "../lib/elsewhere.ts";
+import { commandElsewhere, keptOffThisMachine } from "../lib/elsewhere.ts";
 import { jdkEnvironment, resolveJdk21 } from "../lib/jdk.ts";
 import { utf8Env } from "../lib/locale.ts";
 import { GATE_TREE, type PrePushTree, preparePrePushTree } from "../lib/prepush-tree.ts";
@@ -177,7 +177,14 @@ export async function run(argv: readonly string[]): Promise<number> {
       return RUN_ALREADY_OPEN_EXIT;
     }
     const verdicts: [string, number][] = [];
-    const slotExit = await runUnderSlot({ layout: where, label: GATE_OF_RECORD_LABEL, args: [...GATE_OF_RECORD_TASKS], env: { JAVA_HOME: jdk.javaHome, ...lockEnv } });
+    // A runner gets a copy of the tree without its history, so the legs that read the history run here.
+    const hook = await import("./hook.ts");
+    const offHere = keptOffThisMachine({ buildRoot: where.repoRoot, env: Bun.env });
+    const readsHistory = offHere ? hook.readLadder(where.repoRoot).filter((leg) => leg.on === "push") : [];
+    const failed = await hook.runDirectLegs(where.repoRoot, readsHistory);
+    for (const leg of readsHistory) verdicts.push([leg.task, failed.includes(leg) ? 1 : 0]);
+    const args = [...GATE_OF_RECORD_TASKS, ...readsHistory.map((leg) => `--exclude-task=${leg.task}`)];
+    const slotExit = await runUnderSlot({ layout: where, label: GATE_OF_RECORD_LABEL, args, env: { JAVA_HOME: jdk.javaHome, ...lockEnv } });
     if (cancelledBySignal(slotExit)) {
       console.error(`gate: cancelled — gradle gateOfRecord ended by signal (exit ${slotExit}); nothing runs after a cancellation`);
       return slotExit;

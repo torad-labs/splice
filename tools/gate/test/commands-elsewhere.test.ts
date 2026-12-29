@@ -43,18 +43,32 @@ function checkout(answer?: string) {
     });
     return { status: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString(), sent: existsSync(marks[0]!), grouped: existsSync(marks[1]!) };
   };
-  return gate;
+  const git = (...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args]);
+  return { gate, git };
 }
 
 describe("a gate command in a checkout that names a runner and a checks group", () => {
   test("rules over the whole tree runs on the runner and answers here", () => {
-    const ran = checkout()(["rules"]);
+    const ran = checkout().gate(["rules"]);
     expect(ran).toMatchObject({ status: 3, stdout: "asked: rules\n", sent: true, grouped: false });
     expect(ran.stderr).toContain("said on stderr");
   });
 
+  test("a full run keeps the legs that read the history here, where the history is, and sends the rest", () => {
+    const { gate, git } = checkout();
+    for (const system of ["Linux", "Macos"]) git("config", "--local", `splice.gradleRunner${system}`, "job-runner --kind this --");
+    git("add", "tools", "settings.gradle.kts");
+    git("-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "not a conventional subject");
+    const ran = gate(["run"], { JAVA_HOME: Bun.env.JAVA_HOME ?? "" });
+    expect(ran.status).toBe(1);
+    expect(ran.stdout).toMatch(/^asked: slot .* gateOfRecord .*--exclude-task=prTitle --exclude-task=attribution/m);
+    expect(ran.stderr).toContain('not a conventional subject');
+    expect(ran.stderr).toContain("✗ prTitle (exit 1)");
+    expect(ran.stderr).toContain("bun tools/release verify runs through job-runner --kind this");
+  });
+
   test("a check of seconds runs here, in the group, with its own output and exit code", () => {
-    const gate = checkout();
+    const { gate } = checkout();
     for (const verb of ["typecheck", "tests", "dead-ends"]) {
       const ran = gate([verb, "--no-such-option"]);
       expect(ran).toMatchObject({ status: 2, sent: false, grouped: true });
@@ -63,7 +77,7 @@ describe("a gate command in a checkout that names a runner and a checks group", 
   });
 
   test("a run told to stay runs here in the group, and one already there is not put there again", () => {
-    const gate = checkout();
+    const { gate } = checkout();
     const args = ["rules", "--stdin", "no-such-lifecycle"];
     expect(gate(args)).toMatchObject({ status: 2, sent: false, grouped: false });
     expect(gate(args, { SPLICE_GRADLE_HERE: "1" })).toMatchObject({ status: 2, sent: false, grouped: true });
@@ -73,7 +87,7 @@ describe("a gate command in a checkout that names a runner and a checks group", 
 
   test("RED: a runner that queues the job, breaks or is missing is no verdict, and the message names the way to run it here", () => {
     for (const answer of ["echo job-17 submitted", "echo no machine >&2; exit 1", "absent"]) {
-      const ran = checkout(answer)(["rules"]);
+      const ran = checkout(answer).gate(["rules"]);
       expect(ran.status).not.toBe(0);
       expect(ran.stderr).toContain("SPLICE_GRADLE_HERE=1 bun tools/gate rules");
     }

@@ -70,14 +70,14 @@ internal class BucketTarget(
 /** How one PUT went. */
 private data class PutTried(val why: String?, val again: Boolean)
 
-/** What an S3 error body says, in a line: its `<Code>` and `<Message>`, or the start of whatever it is. */
+/** The start of what an S3 error body says, in a line: its `<Code>` and `<Message>`, or whatever it is. */
 private object BucketWords {
     private val code = Regex("<Code>([^<]*)</Code>")
     private val message = Regex("<Message>([^<]*)</Message>")
 
     fun of(body: String): String {
         val said = listOfNotNull(code.find(body)?.groupValues?.get(1), message.find(body)?.groupValues?.get(1))
-        return said.joinToString(": ").ifBlank { body.take(SHOWN_CHARS).ifBlank { "no reason given" } }
+        return said.joinToString(": ").ifBlank { body }.take(SHOWN_CHARS).ifBlank { "no reason given" }
     }
 }
 
@@ -94,5 +94,5 @@ private const val PUT_ATTEMPTS = 3
 // why: the wait before the second try; the third waits twice as long.
 private const val RETRY_MS = 2_000L
 
-// why: a refusal names the bucket's own words in the log and to the CLI; a body past this is not a reason, it is a page.
+// why: a refusal names the bucket's own words in the log and to the CLI; one past this is not a reason, it is a page.
 private const val SHOWN_CHARS = 200

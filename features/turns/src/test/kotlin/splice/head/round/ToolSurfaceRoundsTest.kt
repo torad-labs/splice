@@ -4,6 +4,7 @@
 package splice.head.round
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -61,7 +62,10 @@ class ToolSurfaceRoundsTest {
 
     @Test
     fun `a denied call of a torn attempt is not reported beside the clean answer`() = runTest {
-        val result = rounds().post(RoundBody.Tree(request), sink()) { _, guarded ->
+        val client = sink()
+        var posts = 0
+        val result = rounds().post(RoundBody.Tree(request), client) { _, guarded ->
+            posts++
             guarded.roundBegins()
             guarded.closeBlock(guarded.openTool("toolu_1", "Bash"))
             guarded.discard()
@@ -71,6 +75,10 @@ class ToolSurfaceRoundsTest {
 
         val outcome = (result as RoundResult.Outcome).outcome as TurnOutcome.Success
         assertEquals("", outcome.text.bodyText, "no tool policy error is added")
+        assertEquals(1, posts, "the clean answer is not asked again")
+        client.emitTerminal(hasToolUse = outcome.hasToolUse, incomplete = outcome.incomplete, usage = outcome.usage)
+        val shown = Json.parseToJsonElement("""[{"type":"text","text":"done"}]""")
+        assertEquals(shown, client.responseBody()["content"], "the client gets the clean answer and nothing else")
     }
 
     private fun tornAfter(usage: Usage) = TurnOutcome.Failure(

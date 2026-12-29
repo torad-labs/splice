@@ -58,6 +58,10 @@ class PerfAggregateStoreTest {
         append(store, directory, snapshot(2 * minute, 3, 170_000L))
         now = 27L * PERF_HOUR_MS
         append(store, directory, snapshot(now, 1, now + 1_000))
+        assertTrue(Files.exists(directory.resolve("hour-0.json")), "the hour was not folded on disk")
+        for (from in listOf(minute, 2 * minute)) {
+            assertFalse(Files.exists(directory.resolve("minute-$from.json")), "minute $from stayed beside its hour")
+        }
         val result = store.read(0L, PERF_HOUR_MS)
         try {
             assertEquals(PERF_HOUR_MS, result.resolutionMs)
@@ -261,20 +265,21 @@ class PerfAggregateStoreTest {
         val store = PerfAggregateStore(directory, identity, WallClock { 200_000L })
         append(store, directory, snapshot(minute, 1, 100_000L))
         store.close()
-        val offline = PerfAggregateStore(directory, identity, WallClock { 40L * PERF_DAY_MS })
-        val expired = offline.read(minute, 120_000L)
-        try {
-            assertTrue(expired.snapshots.isEmpty())
-            assertTrue(expired.coverage.issues.any { it.code == "retention_expired" })
-        } finally {
-            PerfWorkBudget.release(expired)
+        PerfAggregateStore(directory, identity, WallClock { 40L * PERF_DAY_MS }).use { offline ->
+            val expired = offline.read(minute, 120_000L)
+            try {
+                assertTrue(expired.snapshots.isEmpty())
+                assertTrue(expired.coverage.issues.any { it.code == "retention_expired" })
+            } finally {
+                PerfWorkBudget.release(expired)
+            }
+            val enormous = snapshot(minute, 1, 100_000L).let { value ->
+                value.copy(points = List(10_000) { value.points.single() })
+            }
+            assertFalse(offline.append(enormous))
+            assertEquals(1L, offline.status().dropped)
+            assertEquals(0L, offline.status().enqueued)
         }
-        val enormous = snapshot(minute, 1, 100_000L).let { value ->
-            value.copy(points = List(10_000) { value.points.single() })
-        }
-        assertFalse(offline.append(enormous))
-        assertEquals(1L, offline.status().dropped)
-        assertEquals(0L, offline.status().enqueued)
     }
 
     /** Writes one minute's file as the recorder leaves it, each of [series] counted twice. */

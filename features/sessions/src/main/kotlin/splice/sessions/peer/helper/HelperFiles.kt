@@ -77,10 +77,8 @@ public class HelperFiles(
 internal class HelperLock(private val channel: FileChannel, private val lock: FileLock) {
     fun release() {
         HandledFailures.recordResult(
-            Cancellables.runCatchingCancellable {
-                lock.release()
-                channel.close()
-            },
+            // Closing the channel lets the lock go too, so it closes whatever the release came to.
+            Cancellables.runCatchingCancellable { channel.use { lock.release() } },
             "helper_lock.release",
         )
     }

@@ -38,5 +38,7 @@ invalid:
   # with a foreign one, nor be claimable from a generic type ARGUMENT position
   - 'val v = raw as JsonlSinkHandle'
   - 'val table = verbs as Map<String, JsonObject>'
-  # nullability is not the exemption — only the `null` LITERAL operand is
+  # the ascription exemption needs both halves: the `null` literal and a nullable target
   - 'val s = head as String?'
+  - 'val failure = null as TurnOutcome.Failure'
+  - 'val failure = null as Failure'

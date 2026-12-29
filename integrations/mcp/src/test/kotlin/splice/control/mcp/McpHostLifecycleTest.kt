@@ -278,10 +278,10 @@ class McpHostLifecycleTest : McpHostFixture() {
             call(session, 9, "crash")
             if (index > 0) {
                 val refused = json.parseToJsonElement(host.post("fake", session, MCP_HOST_LIST).body!!).jsonObject
-                assertTrue(refused.containsKey("error"), "crash ${index + 1} respawned without backoff")
+                assertTrue("keeps crashing" in refused.toString(), "crash ${index + 1} respawned at once: $refused")
             }
             clock.now += 61_000L
-            call(session, 1, "echo")
+            assertTrue(text(call(session, 1, "echo", "$index")).endsWith("echo=$index"), "still down after the wait")
         }
     }
 
@@ -298,6 +298,7 @@ class McpHostLifecycleTest : McpHostFixture() {
             val refused = json.parseToJsonElement(host.post("fake", a, MCP_HOST_LIST).body!!).jsonObject
             val message = refused["error"]!!.jsonObject["message"]!!.jsonPrimitive.content
             assertTrue(message.contains("keeps crashing"), message)
+            assertTrue(message.endsWith("next restart in 5 s"), message)
             clock.now += 6_000L
             assertTrue(text(call(a, 2, "echo", "y")).endsWith("echo=y"), "respawned once the backoff passed")
         }

@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -47,6 +48,8 @@ class PeerStoreSnapshotAndRotateTest {
                 async(Dispatchers.Default) {
                     while (!done.get()) {
                         checkSnapshotInvariants(store.snapshot, violations)
+                        // The writer that ends this loop may have no other worker to run on.
+                        yield()
                     }
                     checkSnapshotInvariants(store.snapshot, violations)
                 }
@@ -137,31 +140,47 @@ class PeerStoreSnapshotAndRotateTest {
         assertNull(reloaded.principal("Bearer $badKey"))
     }
 
+    /** The peer `alpha`, registered in a store of its own, and the key it was given. */
+    private inner class Alpha(val settings: Path, val store: PeerStore, val registration: PeerRegistration.Registered) {
+        val firstKey: String = key()
+
+        /** What its key file holds now. */
+        fun key(): String = Files.readString(registration.keyFile).trim()
+
+        /** The store as a restart reads it. */
+        fun reloaded(): PeerStore = PeerStore(settings, clock = fixedClock)
+    }
+
+    private suspend fun alpha(dir: Path): Alpha {
+        val settings = dir.resolve("settings")
+        val store = PeerStore(settings, clock = fixedClock)
+        val request = PeerRequest("alpha", dir.toString(), listOf("*"), owner)
+        return Alpha(settings, store, registered(store.register(request, emptySet())))
+    }
+
     @Test
     fun `rotate failure before pending metadata write leaves old key intact in memory and across reload`(
         @TempDir dir: Path,
     ) = runBlocking {
-        val settings = dir.resolve("settings")
-        val store = PeerStore(settings, clock = fixedClock)
-        val reg = registered(store.register(PeerRequest("alpha", dir.toString(), listOf("*"), owner), emptySet()))
-        val oldKey = Files.readString(reg.keyFile).trim()
+        val alpha = alpha(dir)
+        val store = alpha.store
+        val oldKey = alpha.firstKey
         store.folder.ioGuard = PeerIoGuard { step, _ ->
             if (step == PeerIoStep.WRITE_METADATA) throw IOException("pending write failed")
         }
 
         assertThrows(IOException::class.java) { runBlocking { store.rotate("alpha") } }
         assertEquals("alpha", store.principal("Bearer $oldKey")?.name)
-        assertEquals("alpha", PeerStore(settings, clock = fixedClock).principal("Bearer $oldKey")?.name)
+        assertEquals("alpha", alpha.reloaded().principal("Bearer $oldKey")?.name)
     }
 
     @Test
     fun `rotate failure after pending metadata write fails closed in memory and across reload`(
         @TempDir dir: Path,
     ) = runBlocking {
-        val settings = dir.resolve("settings")
-        val store = PeerStore(settings, clock = fixedClock)
-        val reg = registered(store.register(PeerRequest("alpha", dir.toString(), listOf("*"), owner), emptySet()))
-        val oldKey = Files.readString(reg.keyFile).trim()
+        val alpha = alpha(dir)
+        val store = alpha.store
+        val oldKey = alpha.firstKey
         store.folder.ioGuard = PeerIoGuard { step, _ ->
             if (step == PeerIoStep.WRITE_KEY) throw IOException("key write failed")
         }
@@ -170,10 +189,10 @@ class PeerStoreSnapshotAndRotateTest {
         assertNull(store.get("alpha"))
         assertNull(store.principal("Bearer $oldKey"))
 
-        val reloaded = PeerStore(settings, clock = fixedClock)
+        val reloaded = alpha.reloaded()
         assertNull(reloaded.get("alpha"))
         assertNull(reloaded.principal("Bearer $oldKey"))
-        assertNull(reloaded.ownedKeys.read("alpha", reg.config.sessionId, owner))
+        assertNull(reloaded.ownedKeys.read("alpha", alpha.registration.config.sessionId, owner))
         assertTrue(reloaded.revoke("alpha"))
         assertFalse(Files.exists(reloaded.dir("alpha")))
     }
@@ -182,10 +201,9 @@ class PeerStoreSnapshotAndRotateTest {
     fun `rotate failure after key write fails closed without resurrecting old or uncommitted new key`(
         @TempDir dir: Path,
     ) = runBlocking {
-        val settings = dir.resolve("settings")
-        val store = PeerStore(settings, clock = fixedClock)
-        val reg = registered(store.register(PeerRequest("alpha", dir.toString(), listOf("*"), owner), emptySet()))
-        val oldKey = Files.readString(reg.keyFile).trim()
+        val alpha = alpha(dir)
+        val store = alpha.store
+        val oldKey = alpha.firstKey
         val metadataWrites = AtomicInteger(0)
         store.folder.ioGuard = PeerIoGuard { step, _ ->
             if (step == PeerIoStep.WRITE_METADATA && metadataWrites.incrementAndGet() == 2) {
@@ -194,18 +212,18 @@ class PeerStoreSnapshotAndRotateTest {
         }
 
         assertThrows(IOException::class.java) { runBlocking { store.rotate("alpha") } }
-        val newKey = Files.readString(reg.keyFile).trim()
+        val newKey = alpha.key()
         assertNotEquals(oldKey, newKey)
         assertNull(store.get("alpha"))
         assertNull(store.principal("Bearer $oldKey"))
         assertNull(store.principal("Bearer $newKey"))
-        assertNull(store.ownedKeys.read("alpha", reg.config.sessionId, owner))
+        assertNull(store.ownedKeys.read("alpha", alpha.registration.config.sessionId, owner))
 
-        val reloaded = PeerStore(settings, clock = fixedClock)
+        val reloaded = alpha.reloaded()
         assertNull(reloaded.get("alpha"))
         assertNull(reloaded.principal("Bearer $oldKey"))
         assertNull(reloaded.principal("Bearer $newKey"))
-        assertNull(reloaded.ownedKeys.read("alpha", reg.config.sessionId, owner))
+        assertNull(reloaded.ownedKeys.read("alpha", alpha.registration.config.sessionId, owner))
         assertNull(reloaded.setWebhook("alpha", "https://example.com/hook", null))
         assertFalse(reloaded.clearWebhook("alpha"))
         assertNull(reloaded.rotate("alpha"))

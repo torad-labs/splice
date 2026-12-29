@@ -1,16 +1,12 @@
 // NEW (review 2026-07-23): HTTP-level integration coverage the PR review flagged as missing —
-//   E: a waiter promoted from the InflightGate queue DURING a stop/restart drain is bounced with
-//      a 529 whose line says the head is shutting down (never starts a doomed upstream turn);
+//   E: a waiter promoted from the InflightGate queue DURING a stop/restart drain meets a closed
+//      connection with no HTTP answer, and nothing goes upstream for it;
 //   G: count_tokens fast-fails 529, saying splice is short of memory, when the materialization gate is saturated
 //      (proves the HTTP route is wired to tryWithLease, not just the primitive);
 //   I: upstream x-ratelimit-* headers survive to durable UsageStore state through TurnDriver.
 // Each test builds an ISOLATED head so it can stop/restart/hold without disturbing a shared one.
 package splice.head
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
-import io.ktor.client.plugins.defaultRequest
-import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.preparePost
@@ -22,7 +18,6 @@ import io.ktor.utils.io.readLine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -38,8 +33,6 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.memory.HeapBudget
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
@@ -50,13 +43,10 @@ import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import splice.upstream.Ticker
-import splice.upstream.Waiter
-import splice.upstream.codemode.ProcessWaiter
 import splice.upstream.memory.JvmHeap
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 
@@ -69,30 +59,18 @@ private class ReviewFakeAuth : RefreshableAuthProvider {
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class HeadServerReviewTest {
 
-    private val mock = MockChatGptUpstream()
-    private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private lateinit var tmp: Path
-
-    private val catalog = ModelCatalog(
-        discoveryPrefix = "claude-codex--",
-        models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-        defaultContextWindow = 272_000,
-    )
+    private lateinit var rig: MockHeadRig
+    private val mock get() = rig.mock
+    private val client get() = rig.client
+    private val tmp get() = rig.tmp
 
     @BeforeAll
     fun setUp(@TempDir tempDir: Path) {
-        tmp = tempDir
+        rig = MockHeadRig(tempDir)
     }
 
     @AfterAll
-    fun tearDown() {
-        client.close()
-        mock.stop()
-    }
-
-    /** Heads built so far: each one's store files are keyed by it, since the port it binds (0, so
-     *  the OS assigns one with no lease-then-bind window) is not known until it starts. */
-    private var built = 0
+    fun tearDown() = rig.close()
 
     private fun buildHead(
         gate: InflightGate,
@@ -103,7 +81,7 @@ class HeadServerReviewTest {
         val provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
-                catalog = catalog,
+                catalog = rig.catalog,
                 pinnedModel = "gpt-5.6-sol",
                 auth = ReviewFakeAuth(),
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
@@ -112,7 +90,7 @@ class HeadServerReviewTest {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         )
-        val id = ++built
+        val id = rig.nextHead()
         return HeadServer(
             provider = provider,
             listenPort = 0,
@@ -155,7 +133,7 @@ class HeadServerReviewTest {
                 val before = mock.upstreamBodies.count { it.first == "holdstart" }
                 val scenario = if (compact) "holdstart tasked with summarizing conversations" else "holdstart"
                 val turn = async(Dispatchers.IO) { readTurn(head.port, scenario, opened, 0L, progressSeen) }
-                assertTrue(waitFor(5_000) { mock.upstreamBodies.count { it.first == "holdstart" } > before })
+                assertTrue(becomesTrue(5_000) { mock.upstreamBodies.count { it.first == "holdstart" } > before })
                 assertTrue(!opened.isCompleted, "the structural opener is still staged")
                 elapsed.set(29_000L)
                 tickGate.complete(Unit)
@@ -185,11 +163,7 @@ class HeadServerReviewTest {
         val sb = StringBuilder()
         client.preparePost("http://127.0.0.1:$port/v1/messages") {
             header("Content-Type", "application/json")
-            setBody(
-                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":64,
-                    "system":"You are a test. SCENARIO:$scenario",
-                    "messages":[{"role":"user","content":"go"}]}""",
-            )
+            setBody(scenarioBody(scenario))
         }.execute { resp ->
             val ch = resp.bodyAsChannel()
             while (true) {
@@ -206,26 +180,15 @@ class HeadServerReviewTest {
         return sb.toString()
     }
 
-    // A deadline poll, the rule's sanctioned shape: gate state changes server-side, with no signal
-    // to await.
-    private suspend fun waitFor(capMs: Long, cond: () -> Boolean): Boolean {
-        val pollMs = 50L
-        val deadline = System.currentTimeMillis() + capMs
-        while (System.currentTimeMillis() < deadline) {
-            if (cond()) return true
-            delay(pollMs)
-        }
-        return cond()
-    }
+    private fun scenarioBody(scenario: String) =
+        """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":64,
+            "system":"You are a test. SCENARIO:$scenario",
+            "messages":[{"role":"user","content":"go"}]}"""
 
     private suspend fun turn(port: Int, scenario: String): HttpResponse =
         client.post("http://127.0.0.1:$port/v1/messages") {
             header("Content-Type", "application/json")
-            setBody(
-                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":64,
-                    "system":"You are a test. SCENARIO:$scenario",
-                    "messages":[{"role":"user","content":"go"}]}""",
-            )
+            setBody(scenarioBody(scenario))
         }
 
     private suspend fun countTokens(port: Int): HttpResponse =
@@ -240,21 +203,12 @@ class HeadServerReviewTest {
     @Test
     fun `a waiter promoted during the stop drain is bounced with a closed connection and never runs`() = runBlocking {
         val gate = InflightGate(maxInflight = { 1 }, maxQueued = { 1 })
-        // The stop drain's FIRST wait is the event "accepting is already false": HeadServer.stopLocked
-        // closes the window before its drain loop ever waits. Armed only for the restart, because the
-        // same seam paces every backoff on the turn path; the wait itself stays real.
-        val drainArmed = AtomicBoolean(false)
-        val draining = CompletableDeferred<Unit>()
-        val processWaiter = ProcessWaiter()
-        val drainWaiter = Waiter { ms ->
-            if (drainArmed.get()) draining.complete(Unit)
-            processWaiter.wait(ms)
-        }
+        val drain = DrainSignal()
         val head = buildHead(
             gate,
             RequestMaterializationGate(),
             tmp.resolve("rl-e.json"),
-            HeadDeps.HeadSeams(waiter = drainWaiter),
+            HeadDeps.HeadSeams(waiter = drain),
         )
         head.start()
         // Read once, before the restart below rebinds a fresh OS-assigned port: both turns go to this one.
@@ -262,20 +216,19 @@ class HeadServerReviewTest {
         try {
             // req1 holds the one inflight slot until we release the mock latch.
             val req1 = async(Dispatchers.IO) { turn(port, "hold").bodyAsText() }
-            assertTrue(waitFor(5_000) { gate.snapshot().inflight == 1 }, "req1 should hold the slot")
+            assertTrue(becomesTrue(5_000) { gate.snapshot().inflight == 1 }, "req1 should hold the slot")
             // req2 passes the accepting front-door (still accepting), then queues on the full gate.
-            val req2 = async(Dispatchers.IO) { runCatching { turn(port, "basic") } }
-            assertTrue(waitFor(5_000) { gate.snapshot().queued == 1 }, "req2 should fill the queue")
+            val req2 = async(Dispatchers.IO) { rawMessagesAnswer(port, scenarioBody("basic")) }
+            assertTrue(becomesTrue(5_000) { gate.snapshot().queued == 1 }, "req2 should fill the queue")
 
-            // Restart flips accepting=false and drains; once the drain is WAITING (the flag is set),
-            // release req1 so req2 is promoted DURING the drain — it must be bounced, not run.
-            drainArmed.set(true)
+            // Restart flips accepting=false and drains; once the drain is WAITING, release req1 so req2 is
+            // promoted DURING the drain — it must be bounced, not run.
+            drain.arm()
             val restart = async(Dispatchers.IO) { head.restart() }
-            withTimeout(10_000) { draining.await() }
+            drain.awaitDrain()
             mock.holdRelease.countDown()
 
-            val bounced = req2.await()
-            assertTrue(bounced.isFailure, "a draining head answers no HTTP status, got ${bounced.getOrNull()?.status}")
+            assertEquals("", req2.await(), "a draining head closes the connection and answers no HTTP status")
             val upstream = mock.upstreamBodies.map { (_, body) -> body }
             assertTrue(upstream.none { it.contains("SCENARIO:basic") }, "the bounced turn never went upstream")
 
@@ -360,7 +313,6 @@ class HeadServerReviewTest {
                 // honest `event: error` frame (StreamTornBeforeClient -> emitConnReset in
                 // TurnDriver), never an escaped/truncated 200 with no terminal.
                 assertEquals(200, resp.status.value)
-                assertTrue(body.contains("event: error"), "expected an error event in: $body")
                 assertTrue(body.contains("overloaded_error"), "expected overloaded_error in: $body")
                 assertEquals(1, body.split("event: error").size - 1, "exactly one error event: $body")
                 assertTrue(!body.contains("message_stop"), "a torn turn must NOT emit message_stop: $body")

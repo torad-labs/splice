@@ -57,11 +57,11 @@ import splice.sessions.peer.store.InboxHandler
 import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SenderCheck
+import splice.sessions.peerhost.PeerAnchor
 import splice.share.client.ListedPeer
 import splice.share.client.RemotePeer
 import splice.share.client.SessionNames
 import splice.share.client.TailnetPeerReply
-import splice.storage.process.ProcessRunner
 import splice.upstream.Ticker
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessDispatchers
@@ -89,7 +89,6 @@ public class TailnetStandIns(
     private val rate = PeerSendRate(clock)
     private val peerName = Regex(PEER_NAME_PATTERN)
     private val sessions = SessionNames()
-    private val callerId = Regex(CALLER_ID_PATTERN)
     private val random = SecureRandom()
     private val losses = TailnetLosses(parts.log, tailnet, waiter)
 
@@ -186,7 +185,7 @@ public class TailnetStandIns(
     private fun open(places: StandInPlaces, listed: ListedPeer): StandIn? {
         if (held.size >= MAX_STAND_INS) held.entries.firstOrNull { !it.value.record.listed }?.let { remove(it.key) }
         if (held.size >= MAX_STAND_INS) return null
-        val anchor = anchor() ?: return null
+        val anchor = PeerAnchor("peers.stand_ins.start_anchor").start() ?: return null
         val pid = anchor.pid()
         val socket = places.sockets.pathFor(pid)
         val bound = when (val bind = places.sockets.bind(socket)) {
@@ -235,17 +234,6 @@ public class TailnetStandIns(
         )
         anchor.destroy()
     }
-
-    /** The pid a stand-in's record names: `cat` on a pipe only the daemon holds, so it ends with the daemon. */
-    private fun anchor(): Process? = Cancellables.runCatchingCancellable {
-        ProcessRunner().anchor()
-    }.fold(
-        onSuccess = { it },
-        onFailure = { failure ->
-            HandledFailures.record("peers.stand_ins.start_anchor", failure)
-            null
-        },
-    )
 
     /** What came of sending a message on: [word] for the log, and, unless the other machine said that it took it, what
      *  its writer's receipt says of it. */
@@ -301,11 +289,12 @@ public class TailnetStandIns(
             origin.id?.let { put("fromSession", it) }
             put("to", peer.target)
             put("text", frame.text)
-            frame.msgId?.takeIf(callerId::matches)?.let { put("id", it) }
+            // a msg_id the send routes would refuse as a caller's id is not passed on as one
+            frame.msgId?.takeIf(callerIdShape::matches)?.let { put("id", it) }
         }
         return when (val reply = tailnet.send(peer.machine, body)) {
-            is TailnetPeerReply.Answered -> PeerReplies.string(reply.body, "error")
-                ?.let { Forwarded(it, DeliveryStatus.REFUSED) } ?: Forwarded("HTTP ${reply.status}")
+            is TailnetPeerReply.Answered ->
+                reply.refusal?.let { Forwarded(it, DeliveryStatus.REFUSED) } ?: Forwarded("HTTP ${reply.status}")
             is TailnetPeerReply.Unavailable ->
                 Forwarded(reply.reason, if (reply.sent) DeliveryStatus.UNCONFIRMED else DeliveryStatus.DROPPED)
         }
@@ -369,13 +358,8 @@ private const val SESSION_ONLY = "session-only"
 // Code sessions, then named peers' helpers, then anything else.
 private val TRANSPORT_ORDER = listOf("native", "native-pipe", "helper", "codex")
 
-// why: as peer-host's anchors: SIGHUP ignored, which exec keeps, then `cat` until the daemon's pipe closes.
-
 // why: the size of a helper's peerToken; the key file holds it 0600 and only this user's processes read it.
 private const val TOKEN_BYTES = 32
-
-// why: a caller's id as the send routes take one; a msg_id of another shape is not passed on as one.
-private const val CALLER_ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
 
 // why: the rate key of a sender the registry names nothing for.
 private const val UNNAMED_SENDER = "unnamed"

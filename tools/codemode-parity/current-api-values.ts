@@ -34,18 +34,22 @@ export async function apiMemberValues(jobs: ApiJob[], expected: any[], actual: a
     return result;
   };
   const mainImports = imports(main);
+  const crateOf = (file: string) => "codex_" + file.match(/^codex-rs\/(.+?)\/src\//)?.[1]?.replace(/[/-]/g, "_");
   const resolveType = async (name: string, fromFile?: string, visited = new Set<string>()): Promise<SourceUnit | undefined> => {
     const visit = `${fromFile ?? "driver"}:${name}`; if (visited.has(visit)) return undefined; const seen = new Set(visited); seen.add(visit);
     const short = name.split("::").at(-1)!; let candidates = declarations.filter(unit => unit.label === short);
-    if (fromFile && !name.includes("::")) {
+    // A label alone names no owner: a bare name is its file's own declaration or import, a path names its crate.
+    if (!name.includes("::")) {
       const local = candidates.filter(unit => unit.file === fromFile); if (local.length === 1) return local[0];
-      for (const target of imports((await source(fromFile)).toString()).get(name) ?? []) { const found = await resolveType(target, fromFile, seen); if (found) return found; }
-    } else if (!name.includes("::")) for (const target of mainImports.get(name) ?? []) { const found = await resolveType(target, undefined, seen); if (found) return found; }
+      for (const target of (fromFile ? imports((await source(fromFile)).toString()) : mainImports).get(name) ?? []) { const found = await resolveType(target, fromFile, seen); if (found) return found; }
+      return undefined;
+    }
     if (name.startsWith("codex_protocol::models::")) candidates = candidates.filter(unit => unit.file === "codex-rs/protocol/src/models.rs");
     else if (name.startsWith("codex_protocol::openai_models::")) candidates = candidates.filter(unit => unit.file === "codex-rs/protocol/src/openai_models.rs");
-    else if (name.startsWith("codex_protocol::")) candidates = candidates.filter(unit => unit.file.startsWith("codex-rs/protocol/"));
     else if (name.startsWith("codex_code_mode::") || name.startsWith("codex_code_mode_protocol::")) candidates = candidates.filter(unit => unit.file.startsWith("codex-rs/code-mode-protocol/"));
-    else if (name.startsWith("codex_tools::")) candidates = candidates.filter(unit => unit.file.startsWith("codex-rs/tools/"));
+    else if (/^codex_\w+::/.test(name)) candidates = candidates.filter(unit => crateOf(unit.file) === name.split("::")[0]);
+    else if (/^(?:crate|self|super)::/.test(name)) candidates = candidates.filter(unit => fromFile && crateOf(unit.file) === crateOf(fromFile));
+    else { const module = fromFile?.replace(/(?:\/(?:mod|lib|main))?\.rs$/, "") + "/" + name.split("::").slice(0, -1).join("/"); candidates = candidates.filter(unit => [module + ".rs", module + "/mod.rs"].includes(unit.file)); }
     if (!candidates.length && /^codex_\w+::/.test(name)) {
       const parts = name.split("::"), crate = parts[0]!.slice(6).replaceAll("_", "-"), module = parts.slice(1, -1).join("/"), base = `codex-rs/${crate}/src/`;
       const moduleFile = inventory.files.find(file => [base + (module || "lib") + ".rs", base + module + "/mod.rs"].includes(file.path));
@@ -74,6 +78,18 @@ export async function apiMemberValues(jobs: ApiJob[], expected: any[], actual: a
     const resolved = await Promise.all(names.map(name => resolveType(name, member.file)));
     const types = [...new Map(resolved.filter((unit): unit is SourceUnit => !!unit).map(unit => [unit.id, unit])).values()];
     return { text: typeText, ...(types.length === 1 ? { type: types[0] } : {}) };
+  };
+  /** Whether the object holds a key that this type, or one of its variants, writes. */
+  const serialized = async (type: SourceUnit, value: object): Promise<boolean> => {
+    for (const owner of [type, ...children(type, ["enum_variant"])]) {
+      const all = (owner === type ? await attributes(type) : await attributes(owner, type)).match(/\brename_all\s*=\s*"([^"]+)"/)?.[1];
+      for (const field of children(owner, ["field_declaration"])) {
+        const own = await attributes(field, owner); if (/\b(?:skip|skip_serializing)\b/.test(own)) continue;
+        if (!/\bflatten\b/.test(own)) { if (Object.hasOwn(value, rename(field.label, own, all))) return true; continue; }
+        const nested = await memberType(field); if (nested.type && await serialized(nested.type, value)) return true;
+      }
+    }
+    return false;
   };
   for (const [index, job] of jobs.entries()) {
     assert.equal(job.observations?.length ?? 0, 0, "manual API member claims cannot replace a derived typed value path");
@@ -123,9 +139,13 @@ export async function apiMemberValues(jobs: ApiJob[], expected: any[], actual: a
         if (/\b(?:skip|skip_serializing)\b/.test(memberAttributes)) continue;
         const nested = await memberType(member), flattened = /\bflatten\b/.test(memberAttributes);
         const key = rename(member.label, memberAttributes, fieldRule); if (!flattened && !Object.hasOwn(value, key)) continue;
-        const memberPath = flattened ? path : [...path, key]; emit(member, memberPath);
+        if (flattened) {
+          // The flattened child shares its parent's object: only a key of its own shows that it was serialized.
+          if (nested.type && await serialized(nested.type, value)) { emit(member, path); await walk(nested.type, value, path, depth + 1); }
+          continue;
+        }
+        const memberPath = [...path, key]; emit(member, memberPath);
         if (!nested.type) continue;
-        if (flattened) { await walk(nested.type, value, path, depth + 1); continue; }
         const child = value[key];
         if (/\bVec\s*</.test(nested.text) && Array.isArray(child)) for (const [childIndex, item] of child.entries()) await walk(nested.type, item, [...memberPath, childIndex], depth + 1);
         else if (/\b(?:BTreeMap|HashMap)\s*</.test(nested.text) && child && typeof child === "object") for (const [childKey, item] of Object.entries(child)) await walk(nested.type, item, [...memberPath, childKey], depth + 1);
@@ -182,9 +202,13 @@ export async function apiMemberValues(jobs: ApiJob[], expected: any[], actual: a
       assert.ok(main.includes("from_value::<codex_protocol::mcp::CallToolResult>(result)") && main.includes("from_value::<codex_protocol::models::ResponseInputItem>(v[\"item\"]"), "script values must come from the actual typed results");
       if (job.reference_input.mcp) { const type = await resolveType("codex_protocol::mcp::CallToolResult"); assert.ok(type); await walk(type, expected[index].result.value, ["value"]); }
       // An uploaded file reaches a script as its ID inside the joined text, so the member is seen as that exact fragment.
-      for (const item of Array.isArray(job.reference_input.item?.output) ? job.reference_input.item.output : []) {
-        const owner = await resolveType(`codex_protocol::models::${item.type === "input_audio" ? "AudioReference" : "ImageReference"}`); assert.ok(owner);
+      const items: any[] = Array.isArray(job.reference_input.item?.output) ? job.reference_input.item.output : [];
+      // Codex joins every item that is not blank by a line break, so a file's line is the one its place in that order gives it.
+      const texts = items.map(item => item.text ?? item.image_url ?? item.audio_url ?? item.file_id).map(text => typeof text === "string" && text.trim() ? text : undefined);
+      for (const [place, item] of items.entries()) {
         if (!["input_audio", "input_image"].includes(item.type) || typeof item.file_id !== "string") continue;
+        if (expected[index].result.value !== texts.filter(text => text !== undefined).join("\n") || texts[place] !== item.file_id) continue;
+        const owner = await resolveType(`codex_protocol::models::${item.type === "input_audio" ? "AudioReference" : "ImageReference"}`); assert.ok(owner);
         const variant = children(owner, ["enum_variant"]).find(unit => unit.label === "File"); assert.ok(variant);
         const field = children(variant, ["field_declaration"]).find(unit => unit.label === "file_id"); assert.ok(field);
         for (const unit of [variant, field]) emit(unit, ["value"], item.file_id);

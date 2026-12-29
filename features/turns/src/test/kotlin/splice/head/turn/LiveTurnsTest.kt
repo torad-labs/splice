@@ -29,7 +29,9 @@ import splice.core.util.ElapsedClock
 import splice.head.admission.admittedSlot
 import splice.head.wire.TurnIdMint
 import splice.upstream.retry.InflightGate
-import kotlin.concurrent.thread
+import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class LiveTurnsTest {
 
@@ -103,20 +105,32 @@ class LiveTurnsTest {
 
     @Test
     fun `reading the list never fails as the one live turn ends`() {
-        var failure: Throwable? = null
-        val ending = thread {
-            repeat(ENDING_TURNS) {
+        val reading = AtomicBoolean(true)
+        val sawTheTurn = AtomicInteger()
+        val ending = FutureTask<Unit> {
+            var ended = 0
+            // Turns go on ending until enough reads have landed inside one, however late the reader starts.
+            while (reading.get()) {
+                if (ended >= ENDING_TURNS && sawTheTurn.get() >= READS_INSIDE_A_TURN) break
                 val only = slot()
                 turns.admit(only, meta(null), null)
                 only.release()
+                ended++
             }
         }
-        while (ending.isAlive && failure == null) {
-            failure = runCatching { turns.list() + turns.sayings() }.exceptionOrNull()
+        Thread(ending).start()
+        var failure: Throwable? = null
+        while (!ending.isDone && failure == null) {
+            failure = runCatching {
+                turns.sayings()
+                if (turns.list().isNotEmpty()) sawTheTurn.incrementAndGet()
+            }.exceptionOrNull()
         }
-        ending.join()
+        reading.set(false)
+        ending.get() // a turn that failed to start or end fails the test here
 
         assertNull(failure, "the console reads the turns while one of them ends: $failure")
+        assertTrue(sawTheTurn.get() >= READS_INSIDE_A_TURN, "the reads and the endings overlapped: $sawTheTurn")
     }
 
     @Test
@@ -124,16 +138,24 @@ class LiveTurnsTest {
         val slot = slot()
         turns.admit(slot, meta("sess-a"), hash("go"))
         val job = Job()
-        val other = Job()
         turns.driving(slot, job)
+        val otherSlot = slot()
+        turns.admit(otherSlot, meta("sess-b"), hash("go"))
+        val other = Job()
+        turns.driving(otherSlot, other)
 
         assertTrue(turns.stop("turn-1"))
 
         assertTrue(job.isCancelled, "the stopped turn's job is cancelled")
         assertTrue(causeOf(job) is OperatorStop, "${causeOf(job)}")
-        assertFalse(other.isCancelled, "no other job is touched")
-        assertEquals(listOf(true), turns.list().map { it.stopped }, "listed as stopped until the slot goes")
+        assertTrue(other.isActive, "no other turn's job is touched")
+        assertEquals(
+            mapOf("turn-1" to true, "turn-2" to false),
+            turns.list().associate { it.id to it.stopped },
+            "listed as stopped until the slot goes, and the other turn runs on",
+        )
         slot.release()
+        otherSlot.release()
         assertFalse(turns.stop("turn-1"), "a released turn is no longer live")
     }
 
@@ -361,3 +383,6 @@ class LiveTurnsTest {
 
 /** Turns that start and end one after another while the list is read, enough for a read to land inside an ending. */
 private const val ENDING_TURNS = 100_000
+
+/** How many reads must have listed the turn before it ended, so the endings never pass unread. */
+private const val READS_INSIDE_A_TURN = 100

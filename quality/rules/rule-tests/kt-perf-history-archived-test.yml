@@ -7,3 +7,9 @@ invalid:
   - 'val stats = PerfStats(statePaths.perfStatsFile(key))'
   - 'val rows = PerfRowsFileSource(statePaths.perfStatsFile(key))'
   - 'summary.summarize(PerfRowsFileSource(statePaths.perfStatsFile(key)), window)'
+  # spacing does not hide the construction, and a comment or a string naming the directory does not pass it
+  - 'val stats = PerfStats (statePaths.perfStatsFile(key))'
+  - 'val stats = PerfStats(statePaths.perfStatsFile(key) /* perfArchiveDir */)'
+  - 'val rows = PerfRowsFileSource (statePaths.perfStatsFile(key))'
+  - 'val rows = PerfRowsFileSource(statePaths.perfStatsFile(key) /* perfArchiveDir */)'
+  - 'val rows = PerfRowsFileSource(statePaths.resolve("perfArchiveDir"))'

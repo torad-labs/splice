@@ -40,6 +40,7 @@ import splice.core.turn.TurnLifecycleKind
 import splice.core.turn.TurnLifecycleOutcome
 import splice.core.turn.TurnLifecycleStart
 import splice.core.turn.TurnTransport
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
@@ -81,6 +82,8 @@ import splice.modeshost.ModeRawRouteCall
 import splice.modeshost.ModesNow
 import splice.mods.sessions.InstalledModNames
 import splice.mods.sessions.ModLaunches
+import java.net.ConnectException
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 class GenericModeApisTest {
@@ -264,6 +267,33 @@ class GenericModeApisTest {
         assertEquals("text/plain", stream.headers["Content-Type"])
         assertEquals("yes", stream.headers["X-Stream"])
         assertEquals("first\nsecond\n", stream.bodyAsText())
+    }
+
+    @Test
+    fun `a mode's stream that fails is logged by its exception's name and never its words`() = testApplication {
+        val thrown = mapOf(
+            "file" to NoSuchFileException("plumcat9-file"),
+            "network" to ConnectException("plumcat9 network"),
+        )
+        val failing = rawRoute(
+            ModeRawRoute("GET", "/api/demo/{kind}") { request ->
+                val failure = thrown.getValue(request.params.getValue("kind"))
+                ModeRawResponse.Stream(200, "text/plain", ModeStream { _, _ -> throw failure })
+            },
+            MemoryStore(),
+        )
+        application {
+            routing {
+                route("/api/{modePath...}") { handle { failing.answer(call) } }
+            }
+        }
+        for (kind in thrown.keys) client.get("/api/demo/$kind").bodyAsText()
+
+        val said = HandledFailures.recent().filter { it.operation.startsWith("modes.route.stream_closed") }
+            .joinToString("\n") { "${it.operation} ${it.detail}${it.site}" }
+        assertFalse("plumcat9" in said, said)
+        assertTrue("NoSuchFileException" in said, said)
+        assertTrue("ConnectException" in said, said)
     }
 
     private class LaunchMode(private val result: (ModeLaunchRequest) -> String?) : Mode, ModeLaunchClaims {

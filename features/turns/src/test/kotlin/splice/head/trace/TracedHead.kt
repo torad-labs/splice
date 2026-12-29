@@ -1,4 +1,4 @@
-// NEW: a real head that saves a trace, over a local upstream that answers every request with one refusal.
+// NEW: a real head that saves a trace, over a local upstream that answers every request with one reply.
 package splice.head.trace
 
 import com.sun.net.httpserver.HttpServer
@@ -11,11 +11,13 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import org.junit.jupiter.api.Assertions.assertTrue
+import splice.core.auth.RefreshableAuthProvider
 import splice.core.memory.HeapBudget
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
+import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
@@ -54,6 +56,8 @@ internal class TracedHead(
     body: String,
     heap: HeapBudget = syntheticHeapBudget(),
     maxBodyChars: Int = 4_096,
+    login: RefreshableAuthProvider = SignedInAuth(),
+    log: LogSink = LogSink { },
 ) {
     private val trace = TraceStore(
         ActivityDays(tmp.resolve("trace"), TRACED_HEAD, 7, TRACED_AT, ownerOnly = true),
@@ -84,7 +88,7 @@ internal class TracedHead(
                     defaultContextWindow = 272_000,
                 ),
                 pinnedModel = "gpt-5.6-sol",
-                auth = SignedInAuth(),
+                auth = login,
                 locations = ProviderLocations(baseUrl = "http://127.0.0.1:${upstream.address.port}"),
                 watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
             ),
@@ -94,6 +98,7 @@ internal class TracedHead(
         deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 30_000, pacing = RetryPacing(waiter = Waiter { })),
+            log = log,
         ).copy(stores = headStores(tmp, trace = trace)),
     )
 

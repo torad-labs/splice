@@ -106,8 +106,46 @@ class HeaderRedactionTest {
     }
 
     @Test
+    fun `at every nesting a secret array loses its values and what follows it stays`() {
+        repeat(NESTINGS) { nesting ->
+            val quote = "\\".repeat((1 shl nesting) - 1) + "\""
+            val members = "{${quote}x-api-key$quote:[${quote}a]b$quote,${quote}$TOKEN$quote]," +
+                "${quote}$KEPT$quote:[${quote}$KEPT_VALUE$quote]}"
+            val masked = "{${quote}x-api-key$quote:${quote}${HeaderRedaction.REDACTED}$quote," +
+                "${quote}$KEPT$quote:[${quote}$KEPT_VALUE$quote]}"
+
+            assertEquals(
+                """{"message":"the headers $masked name no login","code":7}""",
+                HeaderRedaction.redactText("""{"message":"the headers $members name no login","code":7}"""),
+                "nesting $nesting",
+            )
+        }
+        val short = "\\\""
+        val cut = """{"message":"sent {${short}x-api-key$short:[${short}$TOKEN"""
+        assertEquals(
+            """{"message":"sent {${short}x-api-key$short:$short[redacted]$short""",
+            HeaderRedaction.redactText(cut),
+        )
+        assertEquals(
+            """{"message":"sent {${short}x-api-key$short:$short[redacted]$short","code":7}""",
+            HeaderRedaction.redactText("""{"message":"sent {${short}x-api-key$short:[7","code":7}"""),
+            "an array the quoted text cut ends with that text",
+        )
+    }
+
+    @Test
+    fun `a secret header inside a kept header's array is masked`() {
+        assertEquals(
+            """{"sent-headers":[{"authorization":"[redacted]","$KEPT":"$KEPT_VALUE"}]}""",
+            HeaderRedaction.redactText(
+                """{"sent-headers":[{"authorization":"Bearer $TOKEN","$KEPT":"$KEPT_VALUE"}]}""",
+            ),
+        )
+    }
+
+    @Test
     fun `kept matches consume overlapping members but do not block the next pass`() {
-        val kept = """"$KEPT":["x-key":"inside"],"$KEPT":"x-key":"overlap""""
+        val kept = """"$KEPT":["inside"],"$KEPT":"x-key":"overlap""""
         val quoted = """\"x-key\":\"inside\""""
         val nestedOverlap = """\"$KEPT\":\"x-key\":\"overlap\""""
         assertEquals(

@@ -12,8 +12,9 @@
 // THE SWITCH APPLIES TO THE NEXT REQUEST, NO RESTART (V4-444). Each head's TraceStore always exists and carries a
 // TraceSwitch, seeded from the config at boot. A successful write moves that switch, the turn path reads it as each
 // request arrives, and so turning capture on saves the very next request and turning it off stops the next one. A turn
-// already in flight finishes the way it began. The retention and body-cap keys are still read when the store is built,
-// so changing THEM reports `restart_required: true`; `enabled` alone never does.
+// already in flight finishes the way it began. The body cap is still read when the store is built, so the answer says
+// `restart_required: true` for as long as the store keeps bodies at another length than the config asks for. A write
+// that changes the retention says so too. `enabled`, and a size sent back as it already was, never do.
 //
 // THE WRITE GOES THROUGH THE SAME TopologyWriter GET/PUT /api/topology ALREADY USES — the ONE seam
 // that edits splice.toml (structure-preserving, backed up first, verified by re-parsing). This
@@ -184,21 +185,24 @@ public class CaptureRoutes(
         val provider = current.heads[key]?.provider ?: key.removePrefix(PROVIDER_LAYER_PREFIX)
         if (provider !in current.providers) return unknownHead(key)
         val edit = CaptureEdit(current, provider, key, heads, config)
+        val keptDays = config.getConfig(found.configKey).traceKeptDays
         val requested = edit.requested(parsed.settings())
         return when (val result = writer.write(requested, base)) {
             is TopologyWriteResult.Written -> {
                 // Persist first; refused writes change neither held config nor capture state.
                 edit.publish(requested)
-                JsonReply(HttpStatusCode.OK, writtenJson(found.configKey, parsed))
+                JsonReply(HttpStatusCode.OK, writtenJson(found, keptDays))
             }
             is TopologyWriteResult.Refused -> refuse(HttpStatusCode.BadRequest, refusalMessage(result))
         }
     }
 
-    private fun writtenJson(key: String, parsed: CaptureWrite): String {
-        val effective = config.getConfig(key)
-        val sizing = parsed.retentionDays != null || parsed.maxBodyChars != null
-        return captureJson(effective.trace, effective.traceKeptDays, sizing)
+    /** The answer to a write on [found], whose history was kept [keptDays] before it. */
+    private fun writtenJson(found: TurnsHead, keptDays: Int): String {
+        val effective = config.getConfig(found.configKey)
+        val storeCap = found.trace?.maxBodyChars
+        val resized = storeCap != null && storeCap != effective.traceMaxBodyChars
+        return captureJson(effective.trace, effective.traceKeptDays, resized || effective.traceKeptDays != keptDays)
     }
 
     private fun refusalMessage(result: TopologyWriteResult.Refused): String =
@@ -215,7 +219,7 @@ public class CaptureRoutes(
             buildJsonObject {
                 put("enabled", enabled)
                 put("retention_days", retentionDays)
-                // True only when this write changed a size the store reads at construction (the file header).
+                // True while the running store keeps another size than the config asks for (the file header).
                 put("restart_required", restartRequired)
             },
         )

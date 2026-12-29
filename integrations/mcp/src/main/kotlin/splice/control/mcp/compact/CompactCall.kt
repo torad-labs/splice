@@ -23,6 +23,9 @@ internal class CompactCall(
 ) {
     val gate = entry.activeSurface?.let { McpToolSurface(name, it) }
 
+    /** The same call in the session its last reply came from: a server gives its pages out in one session. */
+    fun inSession(id: String?): CompactCall = CompactCall(backend, name, id ?: sessionId, protocolVersion, entry)
+
     // Hosted backends filter after their raw cache. HTTP has no such front.
     fun visible(tools: JsonArray): JsonArray =
         if (backend is CompactBackend.Http) gate?.visible(tools) ?: tools else tools

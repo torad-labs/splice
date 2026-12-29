@@ -33,11 +33,17 @@ import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.storage.process.LaunchOwners
 import splice.storage.process.LaunchProcess
+import splice.storage.process.ProcessOutcome
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import java.io.RandomAccessFile
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 // why: the person's own Anthropic login, which a head that forwards the caller's credential leaves in the session
 private const val OWN_LOGIN = "sk-ant-oat01-the-persons-own-login"
@@ -48,6 +54,8 @@ private const val RELAUNCHED = """{"session_id":"s-101","head":"relay"}"""
 private const val USER_SERVERS = """{"mcpServers": {"exa": {"command": "npx", "args": ["-y", "exa-mcp"]}}}"""
 
 private const val HOUR = 3600L
+
+private const val MKFIFO_MS = 10_000L
 
 private const val WORKING = """{"error":"it is working; relaunch it once its turn ends","reason":"working"}"""
 
@@ -178,7 +186,40 @@ class SessionsRelaunchCommandTest {
 
         assertEquals(0, exit, "$said")
         assertTrue(stand.asked.isEmpty())
-        assertTrue(said.isNotEmpty(), "it says there is nothing to relaunch")
+        val nothing = "no running session splice launched holds one of splice's keys; nothing to do"
+        assertTrue(nothing in said.single(), "$said")
+    }
+
+    @Test
+    fun `a session that could not be read fails the run, which does not say that no session holds a key`() {
+        val sessions = listOf(
+            session("builder", 101, SessionRoute.Head("relay"), planted()),
+            session("hidden", 102, SessionRoute.Head("relay"), "HOME=/h"),
+        )
+        Files.delete(environ(102))
+        val stand = standIn(mapOf("s-101" to (200 to RELAUNCHED)))
+
+        assertEquals(1, relaunch(sessions.drop(1), ownPids = emptySet()), "$said")
+        assertTrue(stand.asked.isEmpty(), "what is not known is not relaunched: ${stand.asked}")
+        assertTrue(said.any { "could not read" in it && "hidden" in it }, "$said")
+        assertTrue(said.none { "nothing to do" in it }, "$said")
+
+        said.clear()
+        assertEquals(1, relaunch(sessions, ownPids = emptySet()), "$said")
+        assertEquals(listOf("s-101"), stand.asked, "$said")
+        assertTrue("relaunched 1" in said.last() && "any more" !in said.last(), "$said")
+    }
+
+    @Test
+    fun `a session that ends before its launch proof is read is not taken for one that holds no key`() {
+        val sessions = listOf(session("ending", 101, SessionRoute.Head("relay"), "HOME=/h"))
+        val stand = standIn(emptyMap())
+
+        val exit = readableOnce(environ(101), "HOME=/h") { relaunch(sessions, ownPids = emptySet()) }
+
+        assertEquals(1, exit, "$said")
+        assertTrue(stand.asked.isEmpty())
+        assertTrue(said.any { "could not read the environment" in it && "ending" in it }, "$said")
     }
 
     @Test
@@ -250,6 +291,28 @@ class SessionsRelaunchCommandTest {
     private fun startedWith(pid: Long, arguments: List<String>) {
         val line = (listOf("claude") + arguments).joinToString("") { "$it\u0000" }
         Files.write(tmp.resolve("proc").resolve(pid.toString()).resolve("cmdline"), line.toByteArray())
+    }
+
+    private fun environ(pid: Long): Path = tmp.resolve("proc").resolve(pid.toString()).resolve("environ")
+
+    /** What [run] answers while [environ] holds [text] for the first read and nothing for any later one, as /proc
+     *  shows a process that ends in between. A named pipe gives each read what its writer wrote for it. */
+    private fun readableOnce(environ: Path, text: String, run: Callable<Int>): Int {
+        Files.delete(environ)
+        val made = ProcessRunner().run(ProcessRequest(listOf("mkfifo", environ.toString()), MKFIFO_MS))
+        check((made as? ProcessOutcome.Exited)?.code == 0) { "mkfifo: $made" }
+        val done = AtomicBoolean()
+        val writer = Thread.ofPlatform().daemon().start {
+            Files.newOutputStream(environ).use { it.write(text.toByteArray()) }
+            while (!done.get()) Files.newOutputStream(environ).close()
+        }
+        return try {
+            run.call()
+        } finally {
+            done.set(true)
+            // The writer waits for a reader; a pipe opened both ways is one, and does not wait itself.
+            RandomAccessFile(environ.toFile(), "rw").use { writer.join() }
+        }
     }
 
     private fun standIn(answers: Map<String, Pair<Int, String>>): StandInDaemon =

@@ -35,7 +35,8 @@ private object NoAuth : RefreshableAuthProvider {
     override suspend fun refresh(): Credentials = credentials()
 }
 
-private fun provider(
+/** The one passthrough provider as the daemon builds it, given [quirks]. */
+internal fun passthroughHead(
     quirks: PassthroughQuirks,
     staticHeaders: Map<String, String> = emptyMap(),
     identityHeaders: () -> Map<String, String> = { emptyMap() },
@@ -59,7 +60,7 @@ class PassthroughProviderTest {
     // The old KimiProvider hardcoded these; they are TOML now, and the wire must not notice.
     @Test
     fun `kimi's header set is reproduced from declared data alone`() {
-        val headers = provider(
+        val headers = passthroughHead(
             quirks = KimiProfileFixture().kimi("kimi"),
             staticHeaders = mapOf("anthropic-version" to "2023-06-01", "User-Agent" to "KimiCLI/1.5"),
             identityHeaders = { mapOf("X-Msh-Device-Id" to "dev-1", "X-Msh-Platform" to "linux") },
@@ -77,7 +78,7 @@ class PassthroughProviderTest {
 
     @Test
     fun `static headers ride without an identity supplier`() {
-        val headers = provider(
+        val headers = passthroughHead(
             quirks = PassthroughQuirks(providerTag = "claude-splice"),
             staticHeaders = mapOf("anthropic-version" to "2023-06-01"),
         ).extraHeaders(creds)
@@ -86,7 +87,7 @@ class PassthroughProviderTest {
 
     @Test
     fun `the wrapped picker id is stripped to the upstream model`() {
-        val built = provider(KimiProfileFixture().kimi("kimi")).buildTurn(
+        val built = passthroughHead(KimiProfileFixture().kimi("kimi")).buildTurn(
             AnthropicParse.parseAnthropicBody(
                 """{"model":"claude-kimi--k3[1m]","messages":[{"role":"user","content":"hi"}]}""",
             ),
@@ -105,7 +106,7 @@ class PassthroughProviderTest {
     // malformed-tolerant regex, and a [1m]-only regex each red exactly one shape.
     @Test
     fun `only a valid trailing numeric tier strips before the wire`() {
-        fun built(id: String) = provider(PassthroughQuirks(providerTag = "claude-splice")).buildTurn(
+        fun built(id: String) = passthroughHead(PassthroughQuirks(providerTag = "claude-splice")).buildTurn(
             AnthropicParse.parseAnthropicBody(
                 """{"model":"$id","messages":[{"role":"user","content":"hi"}]}""",
             ),
@@ -130,7 +131,7 @@ class PassthroughProviderTest {
 
     @Test
     fun `reasoning display is off so the text mirror never double-renders thinking`() = runTest {
-        val p = provider(KimiProfileFixture().kimi("kimi"))
+        val p = passthroughHead(KimiProfileFixture().kimi("kimi"))
         assertEquals(ReasoningDisplay.OFF, p.showReasoning)
         assertFalse(p.replayReasoning)
     }

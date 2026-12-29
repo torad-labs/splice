@@ -259,8 +259,4 @@ class SessionCommandTest {
         )
         return Rig(command, stdout, stderr, peers)
     }
-
-    private fun fixedLocator(path: Path?): SeatdLocator = object : SeatdLocator {
-        override fun find(): Path? = path
-    }
 }

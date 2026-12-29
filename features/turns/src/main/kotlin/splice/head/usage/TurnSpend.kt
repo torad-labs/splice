@@ -6,7 +6,6 @@ package splice.head.usage
 import splice.core.budget.HeadBudget
 import splice.core.budget.NoHeadBudget
 import splice.core.model.TurnPrice
-import splice.core.perf.PerfSnapshot
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.head.perf.RetiredRows
@@ -44,35 +43,20 @@ internal class TurnSpend(
         )
     }
 
-    /** Fold this turn into the hourly quota rollup. The perf snapshot is the single source for
-     *  BOTH the JSONL row and this store, so the dashboard can never disagree with the log line.
+    /** Fold this turn into the hourly quota rollup. The perf snapshot [turn] is read from is the single source for
+     *  BOTH the JSONL row and this store, so the dashboard can never disagree with the log line. For the same reason
+     *  the turn goes into the hour of [rowTs], its row's time, at that hour's price: it is counted once its row is on
+     *  disk, which can be after the hour, and one a retired head finished is counted only when a turn of the next
+     *  daemon ends, which on a quiet head can be hours later.
      *  Wrapped because recordPerf's contract is never-throws and telemetry must not fail a turn. */
-    fun economics(
-        snap: PerfSnapshot,
-        model: String,
-        rateLimited: Boolean,
-        account: String?,
-        outcome: String,
-    ) {
-        rollup(SnapshotEconomics().of(snap, model, rateLimited), account, outcome, null)
-    }
-
-    /** A turn a retired head finished, counted by this daemon: it goes into the hour of [rowTs], its row's time, at
-     *  that hour's price. The next daemon counts it only when one of its own turns ends, which on a quiet head can be
-     *  hours later. A turn that finished after its head retired was already answering, so it was never refused at a
-     *  limit. */
-    fun retiredEconomics(rowTs: Long, snap: PerfSnapshot, model: String, account: String?, outcome: String) {
-        rollup(SnapshotEconomics().of(snap, model, false), account, outcome, rowTs)
-    }
-
-    private fun rollup(turn: TurnEconomics, account: String?, outcome: String, atMs: Long?) {
+    fun economics(rowTs: Long, turn: TurnEconomics, account: String?, outcome: String) {
         val store = economics ?: return
         HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
                 if (price == null) {
-                    store.record(turn, account, outcome, atMs)
+                    store.record(turn, account, outcome, rowTs)
                 } else {
-                    store.record(turn, account, outcome, atMs, price)
+                    store.record(turn, account, outcome, rowTs, price)
                 }
             },
             "turn_spend.economics_rollup",

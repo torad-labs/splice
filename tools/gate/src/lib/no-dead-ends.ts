@@ -11,8 +11,8 @@
 //      Older ones are counted per file in DEAD_ENDS_BASELINE, which only shrinks: `bun tools/gate dead-ends`.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { isErrno, recordHandledError } from "./handled-error.ts";
-import { stripKotlinCommentsAndStrings } from "./hygiene-ratchets.ts";
+import { isErrno } from "./handled-error.ts";
+import { lineNumberAt, stripKotlinCommentsAndStrings } from "./hygiene-ratchets.ts";
 
 export const NO_DEAD_ENDS_RULE = "no-dead-ends-wall";
 
@@ -108,7 +108,7 @@ const IS_REGEX = /\(\?[:i]|\\[bds]/;
 const TOOLING = /^(?:tools\/(?!cowork\/)|\.\w+\/skills\/|\.campaign\/|quality\/)/;
 
 const ZERO_WAIT_TRYLOCK_RE =
-  /\bif\s*\(\s*![A-Za-z_][A-Za-z0-9_.\[\]()]*\.tryLock\s*\(\s*\)\s*\)\s*return\s+(?:SendOutcome\.Failed|AccountMutation\.Refused|WrapResult\.Refused|DoorStep\.Failed|AcquireStep\.Busy)\b/;
+  /\bif\s*\(\s*![A-Za-z_][A-Za-z0-9_.\[\]()]*\.tryLock\s*\(\s*\)\s*\)\s*return\s+(?:SendOutcome\.Failed|AccountMutation\.Refused|WrapResult\.Refused|DoorStep\.Failed|AcquireStep\.Busy)\b/g;
 
 /** Extract string literals (double-quoted, triple-quoted, single-quoted JS/TS, and template literals) while skipping
  *  line and block comments and tracking exact 1-based starting line numbers. */
@@ -241,23 +241,14 @@ export function scanNoDeadEndsInFile(relPath: string, content: string): DeadEndH
 
   if (isKotlin && PROD_KOTLIN.test(normalized)) {
     const codeOnly = stripKotlinCommentsAndStrings(content);
-    const lines = codeOnly.split("\n");
-    for (let idx = 0; idx < lines.length; idx += 1) {
-      const single = ZERO_WAIT_TRYLOCK_RE.test(lines[idx]!);
-      const twoLine =
-        !single &&
-        idx + 1 < lines.length &&
-        !ZERO_WAIT_TRYLOCK_RE.test(lines[idx + 1]!) &&
-        ZERO_WAIT_TRYLOCK_RE.test(`${lines[idx]!} ${lines[idx + 1]!}`);
-      if (single || twoLine) {
-        hits.push({
-          ruleId: NO_DEAD_ENDS_RULE,
-          file: normalized,
-          line: idx + 1,
-          message:
-            "Zero-wait tryLock() returning an immediate failure/refusal is a dead end; suspend on withLock or await a bounded deadline.",
-        });
-      }
+    for (const match of codeOnly.matchAll(ZERO_WAIT_TRYLOCK_RE)) {
+      hits.push({
+        ruleId: NO_DEAD_ENDS_RULE,
+        file: normalized,
+        line: lineNumberAt(codeOnly, match.index),
+        message:
+          "Zero-wait tryLock() returning an immediate failure/refusal is a dead end; suspend on withLock or await a bounded deadline.",
+      });
     }
   }
 
@@ -292,7 +283,8 @@ export function deadEndsBaselineOf(hits: readonly DeadEndHit[]): string {
 export function deadEndsAllowed(repoRoot: string): Map<string, number> {
   const rows = readFileSync(join(repoRoot, DEAD_ENDS_BASELINE), "utf8").split("\n").filter((row) => row !== "" && !row.startsWith("#"));
   return new Map(rows.map((row): [string, number] => {
-    const [file = "", count] = row.split("\t");
+    const [, file, count] = /^([^\t]+)\t(\d+)$/.exec(row) ?? [];
+    if (file === undefined) throw new Error(`gate dead-ends: a row of ${DEAD_ENDS_BASELINE} is not a file and a count: ${JSON.stringify(row)}`);
     return [file, Number(count)];
   }));
 }
@@ -315,7 +307,8 @@ function collectScannedFiles(repoRoot: string): string[] {
     try {
       entries = readdirSync(dir).sort();
     } catch (err) {
-      if (!isErrno(err, "ENOENT", "ENOTDIR", "EACCES")) recordHandledError("noDeadEnds.readDir", err);
+      // A folder that went away during the scan holds nothing; one that cannot be read would be judged unseen.
+      if (!isErrno(err, "ENOENT")) throw err;
       return;
     }
     for (const name of entries) {
@@ -325,7 +318,7 @@ function collectScannedFiles(repoRoot: string): string[] {
       try {
         st = statSync(full);
       } catch (err) {
-        if (!isErrno(err, "ENOENT", "ENOTDIR", "ELOOP", "EACCES")) throw err;
+        if (!isErrno(err, "ENOENT", "ENOTDIR", "ELOOP")) throw err;
         continue;
       }
       if (st.isDirectory()) {

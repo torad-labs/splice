@@ -2,8 +2,14 @@ id: js-no-swallowed-catch
 valid:
   - 'try { run(); } catch (error) { console.error(error); }'
   - 'try { run(); } catch (err) { renderError(err); }'
+  - 'try { run(); } catch (err) { report({ err }); }'
+  - 'try { run(); } catch ({ message }) { report(message); }'
 invalid:
   - 'try { run(); } catch { return; }'
+  # a name the body never reads
+  - 'try { run(); } catch (err) { return; }'
+  - 'try { run(); } catch (e) { return null; }'
+  - 'try { run(); } catch (err) { report(last.err); }'
   - 'try { run(); } catch { /* ignore */ }'
   - 'try { run(); } catch (_) { return; }'
   - 'try { run(); } catch (_err) { return; }'

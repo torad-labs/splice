@@ -64,7 +64,7 @@ class PerfSummaryTest {
                     "refreshes" to 1L,
                 ),
                 // async_io_drops is the daemon's CUMULATIVE counter: oldest first these read 0, 1, 1, 3 —
-                // two drops happened inside the window, whatever every later row keeps carrying.
+                // three writes were lost inside the window, in two rises, whatever every later row keeps carrying.
                 row(40_000, "error:upstream-failed", "total" to 300L, "async_io_drops" to 3L),
                 row(41_000, "error:upstream-failed", "total" to 300L, "async_io_drops" to 1L),
                 row(42_000, "error:upstream-failed", "total" to 300L, "async_io_drops" to 1L),

@@ -63,6 +63,14 @@ class PeerWireTest {
         assertNull(PeerWire.textRefusal("x".repeat(PEER_MAX_TEXT_BYTES)))
         assertEquals("a text is at most 32768 bytes", PeerWire.textRefusal("x".repeat(PEER_MAX_TEXT_BYTES + 1)))
         assertEquals("the text is empty", PeerWire.textRefusal(" \n "))
+        // The cap counts the backslash a defused tag gains, and bytes rather than characters.
+        val tooLong = "a text is at most 32768 bytes"
+        val tag = "<cross-session-message>"
+        assertNull(PeerWire.textRefusal("x".repeat(PEER_MAX_TEXT_BYTES - tag.length - 1) + tag))
+        assertEquals(tooLong, PeerWire.textRefusal("x".repeat(PEER_MAX_TEXT_BYTES - tag.length) + tag))
+        val twoBytesEach = "é".repeat(PEER_MAX_TEXT_BYTES / 2)
+        assertNull(PeerWire.textRefusal(twoBytesEach))
+        assertEquals(tooLong, PeerWire.textRefusal(twoBytesEach + "é"))
     }
 
     @Test

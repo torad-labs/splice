@@ -7,7 +7,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 
 private const val META = """{"type":"user","isMeta":true,"message":{"role":"user","content":"caveat nobody typed"}}"""
 private const val RESULT =
@@ -47,6 +49,9 @@ class TranscriptTitleTest {
         val cut = title().orEmpty()
         assertEquals(80, cut.length)
         assertEquals('…', cut.last())
+
+        fixture.append(customTitle("a".repeat(78) + "\uD83D\uDE00x"))
+        assertEquals("a".repeat(78) + "…", title(), "a character of two halves is never cut in half")
     }
 
     @Test
@@ -86,6 +91,13 @@ class TranscriptTitleTest {
         fixture.write(lines)
         assertEquals("Console timeline polish", title())
         assertTrue(fixture.bytes <= 70 * 1024, "tail read should stay bounded: read ${fixture.bytes} bytes")
+
+        // The rename starts exactly at the tail's first byte, behind more than one tail of new rows.
+        val rename = customTitle("Console timeline shipped")
+        repeat(20) { fixture.append(filler) }
+        fixture.append(rename)
+        fixture.append(person("x".repeat((64 shl 10) - (rename + "\n" + person("") + "\n").length)))
+        assertEquals("Console timeline shipped", title())
     }
 
     @Test
@@ -104,5 +116,11 @@ class TranscriptTitleTest {
 
         fixture.append(summary("Summarized work in progress"))
         assertEquals("Summarized work in progress", title())
+
+        val rename = customTitle("Renamed while it was read")
+        Files.writeString(fixture.file, rename.take(30), StandardOpenOption.APPEND)
+        assertEquals("Summarized work in progress", title(), "half a row names nothing")
+        fixture.append(rename.drop(30))
+        assertEquals("Renamed while it was read", title(), "and is read again from its start when it is whole")
     }
 }

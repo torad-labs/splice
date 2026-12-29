@@ -63,6 +63,11 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
 # are in splice.example.toml.
 """
 
+    /** What a splice.toml that is not there yet starts as, for a caller that must decide before one is written. */
+    public fun starter(): Topology = parse(starterText())
+
+    private fun starterText(): String = DEFAULT_TOML.trimIndent() + "\n"
+
     /** The same file selection that locates the installation's key store. */
     public fun configPath(env: EnvReader = EnvReader(System::getenv)): Path = ConfigPaths().topology(env)
 
@@ -98,7 +103,7 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
 
     internal fun loadOrMaterializeWithDigest(path: Path, write: StarterWrite): LoadedTopology {
         val bytes = readOrMaterialize(path, write)
-        return LoadedTopology(parse(bytes.toString(Charsets.UTF_8)), sha256Hex(bytes))
+        return LoadedTopology(parse(TopologyBytes(bytes).text()), sha256Hex(bytes))
     }
 
     /** A start or a restart: the topology without the parts that cannot serve, each named in [Topology.off], or a
@@ -121,7 +126,7 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
         beside: BootSettings = BootSettings(),
     ): LoadedTopology {
         val dir = path.toAbsolutePath().parent ?: path
-        return when (val read = StartConfig(dir, runtimes, beside).read(bytes.toString(Charsets.UTF_8))) {
+        return when (val read = StartConfig(dir, runtimes, beside).read(TopologyBytes(bytes).text())) {
             is StartRead.Serves -> LoadedTopology(read.topology, sha256Hex(bytes), read.warnings, read.declared)
             is StartRead.Refused -> throw TopologyRefusal(read.findings)
         }
@@ -143,7 +148,7 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
     /** First-run creation NEVER truncates an unobserved path: the exclusive claim loses to any
      *  concurrent creator, whose file then wins and is read back instead. */
     private fun materializeStarter(path: Path, write: StarterWrite): ByteArray {
-        val starter = (DEFAULT_TOML.trimIndent() + "\n").toByteArray(Charsets.UTF_8)
+        val starter = starterText().toByteArray(Charsets.UTF_8)
         path.parent?.let(Files::createDirectories)
         return Cancellables.runCatchingCancellable {
             write.claim(path, starter)

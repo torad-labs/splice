@@ -184,12 +184,18 @@ class ModRunnerTest {
         val registry = Files.createDirectory(root.resolve("registrations"))
         val pid = ProcessHandle.current().pid()
         Files.writeString(registry.resolve("1.json"), """{"pid":$pid,"sessionId":"quiet","name":"Opted out"}""")
-        Files.writeString(registry.resolve("2.json"), """{"pid":$pid,"sessionId":"shown","name":"Shown session"}""")
+        val socket = root.resolve("shown-session.sock").toString()
+        Files.writeString(
+            registry.resolve("2.json"),
+            """{"pid":$pid,"sessionId":"shown","name":"Shown session","messagingSocketPath":"$socket"}""",
+        )
         val launches = ModLaunches(rig.paths.modsDir, LogSink {}, rig.mods)
         val settings = LaunchModSettings(modsOff = ModsOff(names = setOf("lists")))
         launches.launched(LaunchNotice("owner", null, null, settings))
         launches.forTurn("quiet", "owner")
         val sessions = SessionRegistry(registry, RouteOfPid { SessionRoute.Unknown })
+        val sockets = sessions.list().sessions.mapNotNull { it.process.messagingSocketPath }
+        assertEquals(listOf(socket), sockets, "the registry itself knows the socket")
         val source = rig.fixture(
             "lists",
             """
@@ -205,6 +211,7 @@ class ModRunnerTest {
             assertTrue(log.contains("Shown session"), log)
             assertFalse(log.contains("Opted out"), log)
             assertFalse(log.contains("messagingSocketPath"), log)
+            assertFalse(log.contains("shown-session.sock"), "a mod is not told where a session listens: $log")
             val handle = ProcessHandle.of(row.field("pid").toLong()).orElseThrow()
             rig.runner.stop()
             assertFalse(handle.isAlive)
@@ -242,7 +249,7 @@ class ModRunnerTest {
     }
 
     @Test
-    fun `a damaged entry or corrupt mods-json does not block healthy mods or new installs`() = testApplication {
+    fun `a damaged entry in mods-json does not block healthy mods or new installs`() = testApplication {
         val modsFile = Files.createDirectories(root.resolve("state/mods")).resolve("mods.json")
         Files.writeString(modsFile, """[{"manifest":{"name":"NOT VALID"},"source":"/nope"}]""")
         val rig = RunnerTestRig(root)
@@ -254,6 +261,27 @@ class ModRunnerTest {
             val installed = rig.install(client, healthy, linked = true)
             assertEquals("running", installed.field("state"))
             assertEquals(listOf("healthy"), rig.rows(client).map { it.field("name") })
+        } finally {
+            rig.runner.stop()
+        }
+    }
+
+    @Test
+    fun `a mods-json cut off midway is said and kept aside, and a new install still runs`() = testApplication {
+        val modsFile = Files.createDirectories(root.resolve("state/mods")).resolve("mods.json")
+        val cutOff = """[{"manifest":{"name":"earlier","""
+        Files.writeString(modsFile, cutOff)
+        val rig = RunnerTestRig(root)
+        application { routing { rig.mount.register(this) } }
+        rig.runner.start()
+        try {
+            val warning = rig.mods.rosterWarning.orEmpty()
+            assertTrue(warning.contains("could not read the installed mod roster at $modsFile"), warning)
+            val healthy = rig.fixture("healthy", "export function register() {}")
+            val installed = rig.install(client, healthy, linked = true)
+            assertEquals("running", installed.field("state"))
+            assertEquals(listOf("healthy"), rig.rows(client).map { it.field("name") })
+            assertEquals(cutOff, Files.readString(modsFile.resolveSibling("mods.json.bak")))
         } finally {
             rig.runner.stop()
         }

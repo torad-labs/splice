@@ -262,18 +262,23 @@ public class LiveTurns(
     private fun mark(turn: Live) {
         val session = turn.session ?: return
         val messages = turn.messages ?: return
+        dropExpired()
+        marks[Mark(session, messages)] = clock()
+    }
+
+    /** Forgets the marks whose re-send can no longer come. */
+    private fun dropExpired() {
         val now = clock()
         marks.entries.removeIf { now - it.value > STOP_RESEND_WINDOW_MS }
-        marks[Mark(session, messages)] = now
     }
 
     /** True exactly once: for [sessionId]'s non-streaming request whose messages hash matches a turn
      *  of that session stopped inside the window. The hash is only computed when the session holds a
-     *  mark, so no other request pays for it. */
+     *  mark still inside the window, so no other request pays for it. */
     internal fun refusesResend(sessionId: String?, request: JsonObject): Boolean {
+        dropExpired()
         if (sessionId == null || marks.keys.none { it.session == sessionId }) return false
-        val at = MessagesHash.of(request)?.let { marks.remove(Mark(sessionId, it)) }
-        return at != null && clock() - at <= STOP_RESEND_WINDOW_MS
+        return MessagesHash.of(request)?.let { marks.remove(Mark(sessionId, it)) } != null
     }
 }
 

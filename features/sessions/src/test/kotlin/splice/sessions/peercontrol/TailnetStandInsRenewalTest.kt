@@ -16,6 +16,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
@@ -53,7 +54,7 @@ import java.nio.file.Path
 
 private const val THERE = "build-box"
 
-// The longest a forwarded message, or a killed anchor's end, is waited for.
+// The longest a forwarded message, a killed anchor's end or a connection's close is waited for.
 private const val WAIT_MS = 10_000L
 
 /** The other machines: the sessions they list, the machine over its rate if one is, and what each was posted. */
@@ -255,15 +256,21 @@ class TailnetStandInsRenewalTest {
         put("from", "uds:${dir.resolve("here.sock")}")
     }
 
-    /** Writes [frame] to [socket], and returns once the stand-in read it and closed the connection. */
-    private fun write(socket: Path, frame: JsonObject) {
-        SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
-            channel.connect(UnixDomainSocketAddress.of(socket))
-            val line = ByteBuffer.wrap("$frame\n".toByteArray(Charsets.UTF_8))
-            while (line.hasRemaining()) channel.write(line)
-            channel.shutdownOutput()
-            channel.read(ByteBuffer.allocate(1))
+    /** Writes [frame] to [socket], and returns once the stand-in read it and closed the connection, which it answers
+     *  nothing on. */
+    private fun write(socket: Path, frame: JsonObject) = runBlocking {
+        val end = withTimeout(WAIT_MS) {
+            runInterruptible(Dispatchers.IO) {
+                SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
+                    channel.connect(UnixDomainSocketAddress.of(socket))
+                    val line = ByteBuffer.wrap("$frame\n".toByteArray(Charsets.UTF_8))
+                    while (line.hasRemaining()) channel.write(line)
+                    channel.shutdownOutput()
+                    channel.read(ByteBuffer.allocate(1))
+                }
+            }
         }
+        assertEquals(-1, end, "the stand-in closes the connection and writes nothing on it")
     }
 
     /** One step of the daemon's, and the one stand-in record it leaves. */

@@ -121,6 +121,7 @@ class DaemonLogTest {
 
         log("second line whose rotate now fails because the source is gone")
         drainToDisk()
+        assertFalse(Files.exists(logs.resolve("daemon.log.1")), "nothing was there to roll")
         log("third line must land")
         drainToDisk()
 
@@ -145,16 +146,10 @@ class DaemonLogTest {
         drainToDisk()
         Files.delete(logs.resolve("daemon.log")) // external logrotate removed the file
 
-        val captured = java.io.ByteArrayOutputStream()
-        val realErr = System.err
-        System.setErr(java.io.PrintStream(captured, true))
-        try {
+        val stderr = capturingStderr {
             log("second line whose rotate now fails because the source is gone")
             drainToDisk()
-        } finally {
-            System.setErr(realErr)
         }
-        val stderr = captured.toString()
         assertTrue(stderr.contains("[daemon-log] write/rotate failed"), "the failure is announced, got: $stderr")
         assertTrue(stderr.contains("size reconciled to 0"), "the reconciled size is named, got: $stderr")
     }
@@ -196,8 +191,11 @@ class DaemonLogTest {
     fun `a line daemon-log could not take still reaches the boot log`(@TempDir tmp: Path) {
         val notADir = tmp.resolve("logs").also { Files.writeString(it, "a file where the logs dir belongs") }
 
+        // Once the boot has ended no line is copied to stderr, so what is read there is the refused line's own way out.
+        val process = DaemonProcess(listOf("daemon", BOOT_LOG_FLAG)).also { it.bootEnded() }
+
         val stderr = capturingStderr {
-            DaemonProcess(listOf("daemon", BOOT_LOG_FLAG)).persistentLogger(notADir)("[v4-258] nowhere else")
+            process.persistentLogger(notADir)("[v4-258] nowhere else")
             drainToDisk()
         }
 

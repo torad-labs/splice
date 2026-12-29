@@ -45,6 +45,7 @@ internal class WorkerBridge(private val allowedTools: Set<String>) {
     private val outboundCalls: MutableList<CodeModeCall> = mutableListOf()
     private val issuedIds: MutableSet<String> = mutableSetOf()
     private val logs: StringBuilder = StringBuilder()
+    private var logBytes: Int = 0
     private var truncatedChars: Int = 0
     private var callCount: Int = 0
     private var completion: WorkerCompletion? = null
@@ -111,10 +112,13 @@ internal class WorkerBridge(private val allowedTools: Set<String>) {
      *  calls must not lose them to a verbose console.log (a four-call cell on 2026-09-20 did). */
     private fun appendLog(value: String) {
         val separator = if (logs.isEmpty()) "" else "\n"
-        val room = MAX_CELL_LOG_BYTES - logs.toString().encodeToByteArray().size - separator.length
+        val room = MAX_CELL_LOG_BYTES - logBytes - separator.length
         val kept = fitBytes(value, room.coerceAtLeast(0))
         truncatedChars += value.length - kept.length
-        if (kept.isNotEmpty()) logs.append(separator).append(kept)
+        if (kept.isNotEmpty()) {
+            logs.append(separator).append(kept)
+            logBytes += separator.length + kept.encodeToByteArray().size
+        }
     }
 
     /** A failure carries the evidence logged before it as its output and its reason as its error, apart,

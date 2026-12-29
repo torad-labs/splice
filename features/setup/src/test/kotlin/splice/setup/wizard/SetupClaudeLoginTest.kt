@@ -15,6 +15,7 @@ import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonRestart
 import splice.desktop.setup.DesktopMode
+import splice.lifecycle.CapturedStdout
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.onboarding.DaemonUpProbe
@@ -27,8 +28,6 @@ import splice.terminal.ConfirmPrompt
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner
 import splice.terminal.WizardFrame
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -87,7 +86,7 @@ class SetupClaudeLoginTest {
         )
         val env = setupEnv(home, deadPort)
         val run = SetupRun()
-        withHome(home) {
+        UserHome.within(home) {
             seedShim(home)
             runBlocking {
                 val facts = setupFacts(env, deadPort, caps)
@@ -155,8 +154,8 @@ class SetupClaudeLoginTest {
         val deadPort = TestPorts.reserve()
         val env = setupEnv(home, deadPort)
         val run = SetupRun()
-        run.log = captureStdout {
-            withHome(home) {
+        run.log = CapturedStdout.of {
+            UserHome.within(home) {
                 seedShim(home)
                 runBlocking {
                     val facts = setupFacts(env, deadPort, capabilities = null)
@@ -269,20 +268,6 @@ class SetupClaudeLoginTest {
     private fun seedShim(home: Path) {
         val share = home.resolve(".local").resolve("share").resolve("splice")
         Files.createDirectories(share)
-        Files.writeString(share.resolve("splice-launch"), "#!/usr/bin/env bash\n")
-    }
-
-    private fun <T> withHome(home: Path, block: () -> T): T = UserHome.within(home) { block() }
-
-    private fun captureStdout(block: () -> Unit): String {
-        val buf = ByteArrayOutputStream()
-        val prev = System.out
-        System.setOut(PrintStream(buf, true))
-        return try {
-            block()
-            buf.toString()
-        } finally {
-            System.setOut(prev)
-        }
+        Files.writeString(share.resolve("splice-launch"), "#!/usr/bin/env bash\n").toFile().setExecutable(true)
     }
 }

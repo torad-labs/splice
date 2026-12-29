@@ -111,9 +111,6 @@ class CodexProviderTest {
             """"messages":[{"role":"user","content":"hi"}]}""",
     )
 
-    /** Runs [block] with stderr captured, restoring the original stream in [finally] — same
-     *  idiom as DoctorCommandTest's System.setOut capture. */
-
     // review 2026-07-25 (PR top-level comment 7): the latch-close path (amendBodyOnFailure ->
     // dropToolSearchTool -> ToolSurfaceLatch.close) had no direct test — every existing test
     // exercises dropToolSearchTool as a free function (ToolSurfaceTest.kt) or the partition in

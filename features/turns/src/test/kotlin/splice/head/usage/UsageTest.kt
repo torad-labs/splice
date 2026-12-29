@@ -47,6 +47,18 @@ private fun obj(json: String) = Json.parseToJsonElement(json).jsonObject
 private val hud = UsageHud()
 private val usageJson = UsageJson()
 
+/** Grok's three rows, each with its own window, launched on the 256k one. */
+private val xai = ModelCatalog(
+    discoveryPrefix = "claude-grok--",
+    models = listOf(
+        ModelEntry(id = "grok-4.6", contextWindow = 256_000),
+        ModelEntry(id = "grok-4.6[500k]", contextWindow = 500_000),
+        ModelEntry(id = "grok-4.3[1m]", contextWindow = 1_000_000),
+    ),
+    defaultContextWindow = 256_000,
+    pinnedModel = "grok-4.6",
+)
+
 class UsageTest {
 
     @Test
@@ -176,8 +188,9 @@ class UsageTest {
         store.observeProviderAnswer(second, 200, 200L)
         assertEquals(403, store.providerAnswer(first)?.status, "another login's success cannot clear this refusal")
         assertEquals(200, store.providerAnswer()?.status, "Models reads the same owner's head-wide latest answer")
-        for (status in listOf(429, 500, 503, 200)) {
-            store.observeProviderAnswer(first, status, 300L + status)
+        listOf(429, 500, 503, 200).forEachIndexed { index, status ->
+            store.observeProviderAnswer(first, status, 300L + index)
+            assertEquals(status, store.providerAnswer(first)?.status, "each answer is newer than the one before")
             assertEquals(false, store.providerAnswer(first)?.refused, "an ordinary $status is not a login refusal")
         }
         store.observeProviderAnswer(first, 429, 1000L, quotaRefused = true)
@@ -262,7 +275,7 @@ class UsageTest {
         val first = Usage(inputTokens = 1000, outputTokens = 50, cachedTokens = 800, cacheWrite = CacheWrite(100))
         val second = Usage(inputTokens = 1500, outputTokens = 30, cachedTokens = 1200)
         val third = Usage(outputTokens = 5, reported = setOf(UsageField.OUTPUT))
-        val usage = RoundUsage().plusRound(first).plusRound(second).plusTerminal(third).toUsage()
+        val usage = RoundUsage().plusRound(first).plusRound(second).plusRound(third).toUsage()
         val firstRound = AbsorbedRounds(rounds = 1, inputTokens = 1000, cachedTokens = 800, cacheWriteTokens = 100)
             .copy(outputTokens = 50)
         val secondRound = AbsorbedRounds(rounds = 1, inputTokens = 1500, cachedTokens = 1200, outputTokens = 30)
@@ -417,9 +430,10 @@ class UsageTest {
     // failure streak; this pins the same contract for the ratelimit lane.
     @Test
     fun `a failing ratelimit write retains the payload for the next flush`(@TempDir tmp: Path) {
-        val roDir = tmp.resolve("ro")
-        Files.createDirectories(roDir)
-        val rateFile = roDir.resolve("ratelimit.json")
+        // A folder with a file in it where the state file goes: no write can replace it, whoever runs this and
+        // whichever flush comes first.
+        val rateFile = Files.createDirectories(tmp.resolve("ratelimit.json"))
+        val occupant = Files.writeString(rateFile.resolve("occupant"), "x")
         val store = UsageStore(tmp.resolve("usage.json"), rateFile)
         store.persistRateLimit { name ->
             mapOf(
@@ -428,18 +442,13 @@ class UsageTest {
                 "x-ratelimit-reset-tokens" to "6m0s",
             )[name]
         }
-        Files.setPosixFilePermissions(roDir, PosixFilePermissions.fromString("r-x------"))
-        try {
-            store.flushNow()
-            val retained = store.readRateLimit()
-            assertEquals(
-                1200,
-                retained?.remainingTokens,
-                "the failed write must not consume the newest snapshot",
-            )
-        } finally {
-            Files.setPosixFilePermissions(roDir, PosixFilePermissions.fromString("rwx------"))
-        }
+        store.flushNow()
+        assertTrue(Files.exists(occupant), "the write failed: nothing replaced the folder")
+        val retained = store.readRateLimit()
+        assertEquals(1200, retained?.remainingTokens, "the failed write must not consume the newest snapshot")
+
+        Files.delete(occupant)
+        Files.delete(rateFile)
         store.flushNow()
         val fresh = UsageStore(tmp.resolve("usage.json"), rateFile).readRateLimit()
         assertEquals(1200, fresh?.remainingTokens, "the retained payload must land on disk once the writer recovers")
@@ -476,17 +485,6 @@ class UsageTest {
 class UsageScalingTest {
 
     private val wiring = TurnWiring()
-
-    private val xai = ModelCatalog(
-        discoveryPrefix = "claude-grok--",
-        models = listOf(
-            ModelEntry(id = "grok-4.6", contextWindow = 256_000),
-            ModelEntry(id = "grok-4.6[500k]", contextWindow = 500_000),
-            ModelEntry(id = "grok-4.3[1m]", contextWindow = 1_000_000),
-        ),
-        defaultContextWindow = 256_000,
-        pinnedModel = "grok-4.6",
-    )
 
     private fun payload(model: String, input: Long, cached: Long) =
         wiring.usagePayloadBuilder(model, WindowUsage(xai).of(model, ClientWindow.Stated(256_000)))(
@@ -665,17 +663,6 @@ class UsageScalingTest {
 // against it, so a window edited after its launch still compacts it at the row's real window — live,
 // no relaunch — and never against a window its process does not have.
 class SessionWindowUsageTest {
-
-    private val xai = ModelCatalog(
-        discoveryPrefix = "claude-grok--",
-        models = listOf(
-            ModelEntry(id = "grok-4.6", contextWindow = 256_000),
-            ModelEntry(id = "grok-4.6[500k]", contextWindow = 500_000),
-            ModelEntry(id = "grok-4.3[1m]", contextWindow = 1_000_000),
-        ),
-        defaultContextWindow = 256_000,
-        pinnedModel = "grok-4.6",
-    )
 
     private fun payload(model: String, input: Long, cached: Long, sessionWindow: Long?) =
         TurnWiring().usagePayloadBuilder(model, WindowUsage(xai).of(model, ClientWindow.Hint(sessionWindow)))(

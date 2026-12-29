@@ -16,8 +16,8 @@ import splice.http.JsonReply
 import splice.sessions.http.Refusal
 import splice.sessions.http.Refusals
 import splice.sessions.http.teams.ARRIVAL_SECONDS
-import splice.sessions.http.teams.SCREEN_TAIL_LINES
 import splice.sessions.http.teams.SessionDriver
+import splice.sessions.http.teams.UnregisteredPane
 import splice.sessions.prompt.ScreenChoices
 import splice.sessions.registry.SessionAvailability
 import java.nio.file.Path
@@ -38,13 +38,13 @@ internal class ManagerLaunch(private val ports: ManagerDrive, private val lookup
     /** How a screen is read for a question asked before the session registers: the drive's own reading. */
     private val choices = ScreenChoices()
 
-    /** Opens [argv] in [folder] with its pane remembered under [session], and waits for it. */
+    /** How a start that never registered ends. */
+    private val unregistered = UnregisteredPane()
+
+    /** Opens [argv] in [folder] with its pane recorded under [session], and waits for it. */
     suspend fun open(driving: SessionDriver, session: String, argv: List<String>, folder: Path): ManagerUp =
-        Cancellables.runCatchingCleanup { driving.terminal.open(session, argv, folder.toString()) }.fold(
-            onSuccess = { pane ->
-                driving.panes.remember(session, pane)
-                await(driving, session, pane, folder)
-            },
+        Cancellables.runCatchingCleanup { driving.openRecorded(session, argv, folder.toString()) }.fold(
+            onSuccess = { pane -> await(driving, session, pane, folder) },
             onFailure = {
                 ManagerUp.Missed(
                     Refusals.reply(
@@ -78,23 +78,16 @@ internal class ManagerLaunch(private val ports: ManagerDrive, private val lookup
         return if (asked.getOrDefault(false)) ManagerUp.Asked(session) else null
     }
 
-    /** The bottom of the screen, blank lines dropped, because the reason is usually on it; then the pane is closed. */
+    /** The refusal, with the bottom of the screen because the reason is usually on it; the pane is closed. */
     private fun didNotComeUp(driving: SessionDriver, session: String, pane: SessionPane): JsonReply {
-        val screen = Cancellables.runCatchingCleanup { driving.terminal.screen(pane) }
-            .fold(
-                { it.lines().filter(String::isNotBlank).takeLast(SCREEN_TAIL_LINES).joinToString("\n") },
-                { "(the screen could not be read: ${it.message})" },
-            )
-        val closing = Cancellables.runCatchingCleanup { driving.terminal.close(pane) }
-            .fold({ "" }, { "; its terminal would not close: ${it.message}" })
-        driving.panes.forget(session)
+        val ended = unregistered.end(driving, session, pane)
         val said = "the manager did not start: Claude Code had not registered after ${ARRIVAL_SECONDS}s"
         return JsonReply(
             HttpStatusCode.Conflict,
             buildJsonObject {
-                put("error", said + closing)
+                put("error", said + ended.closing)
                 put("reason", Refusal.LAUNCH_FAILED.key)
-                put("screen", screen)
+                put("screen", ended.screen)
             }.toString(),
         )
     }

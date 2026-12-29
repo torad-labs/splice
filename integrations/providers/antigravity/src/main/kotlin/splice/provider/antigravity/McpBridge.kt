@@ -6,7 +6,6 @@ package splice.provider.antigravity
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.FormEncoding
@@ -41,7 +40,7 @@ internal class McpBridge(
         .joinToString("") { "%02x".format(it) }
     private val servers: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val wire = McpBridgeWire("Bearer $tokenHex".toByteArray(StandardCharsets.UTF_8), servers)
-    private val pending = ConcurrentHashMap<String, PendingRpc>()
+    private val pending = ConcurrentHashMap<String, CompletableFuture<JsonObject>>()
     private val ids = AtomicLong(0)
     private val executor = Executors.newCachedThreadPool { run ->
         Executors.defaultThreadFactory().newThread(run).apply {
@@ -71,12 +70,12 @@ internal class McpBridge(
     fun answered(response: JsonObject?): Boolean {
         val id = JsonScalars.str(response, "request_id")?.takeIf { it.startsWith(BRIDGE_ID_PREFIX) }
         if (response == null || id == null) return false
-        pending.remove(id)?.future?.complete(response)
+        pending.remove(id)?.complete(response)
         return true
     }
 
     override fun close() {
-        pending.values.forEach { it.future.cancel(true) }
+        pending.values.forEach { it.cancel(true) }
         pending.clear()
         server.stop(0)
         executor.shutdownNow()
@@ -102,11 +101,11 @@ internal class McpBridge(
             return
         }
         val isInit = JsonScalars.str(msg, "method") == "initialize"
-        val rpc = PendingRpc(rpcId, CompletableFuture())
-        pending[requestId] = rpc
+        val answer = CompletableFuture<JsonObject>()
+        pending[requestId] = answer
         val reply = try {
             out(wire.controlRequest(requestId, serverName, msg))
-            awaitReply(rpc)
+            awaitReply(answer)
         } finally {
             pending.remove(requestId)
         }
@@ -121,8 +120,8 @@ internal class McpBridge(
         }
     }
 
-    private fun awaitReply(rpc: PendingRpc): JsonObject? = try {
-        rpc.future.get(BRIDGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    private fun awaitReply(answer: CompletableFuture<JsonObject>): JsonObject? = try {
+        answer.get(BRIDGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
     } catch (failure: InterruptedException) {
         HandledFailures.record("antigravity.mcp_bridge.await_interrupted", failure)
         null
@@ -139,8 +138,6 @@ internal class McpBridge(
         )
         null
     }
-
-    private data class PendingRpc(val rpcId: JsonElement, val future: CompletableFuture<JsonObject>)
 }
 
 // why: 32 random bytes encode to a 64-hex-character bearer token for the loopback MCP bridge.

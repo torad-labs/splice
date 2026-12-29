@@ -31,10 +31,10 @@ private const val LOADING_SAID = "Loading model"
 /** Its decode failure when every slot's share of one context pool is spent (server-context.cpp:3610). */
 private const val DECODE_SAID = "Context size has been exceeded."
 
-/** Ollama's answer for a model it does not hold yet. */
-private val PULL_FIRST = listOf(
-    """model "qwen3:32b" not found, try pulling it first""",
-    """model 'deepseek-v4' not found, try pulling it first""",
+/** Ollama's answer for a model it does not hold yet, in both quote styles, and the model each names. */
+private val PULL_FIRST = mapOf(
+    """model "qwen3:32b" not found, try pulling it first""" to "qwen3:32b",
+    """model 'deepseek-v4' not found, try pulling it first""" to "deepseek-v4",
 )
 
 /** Answers the Chat standard already reads. */
@@ -110,11 +110,8 @@ class LocalRuntimeRepliesPropertyTest {
     @Test
     fun `a model the runtime does not hold is a missing model, named as the runtime named it`() {
         val random = Random(373)
-        repeat(RUNS) {
-            val said = PULL_FIRST.random(random)
+        PULL_FIRST.forEach { (said, named) ->
             val body = localBody(404, "not_found_error", said)
-            val named = said.substringAfter('"', "").substringBefore('"', "")
-                .ifEmpty { said.substringAfter('\'', "").substringBefore('\'', "") }
 
             assertEquals(
                 FailureCause.Provider.ModelMissing(named, ProviderWordsFilter.of(said)),

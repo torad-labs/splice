@@ -40,9 +40,8 @@ internal class IdTokens(
     /** The person [token] names, once each check passes, for the sign-in that sent [nonce]. */
     suspend fun person(token: String, nonce: String): IdVerdict {
         val jwt = jwt(token) ?: return refused("the ID token is not a signed JWT")
-        val why = unsigned(jwt) ?: tokenFault(jwt.claims, nonce) ?: emailFault(jwt.claims)
-        val email = JsonScalars.str(jwt.claims, "email")?.let(PersonEmails::read)
-        return if (why == null && email != null) IdVerdict.Person(email) else refused(why ?: NO_EMAIL)
+        val why = unsigned(jwt) ?: tokenFault(jwt.claims, nonce)
+        return if (why == null) admitted(jwt.claims) else refused(why)
     }
 
     /** Why [jwt] is not signed by the provider, or null when it is. */
@@ -77,16 +76,16 @@ internal class IdTokens(
         }
     }
 
-    /** Why the email [claims] name is not one this server admits: none, not verified, or in another domain. */
-    private fun emailFault(claims: JsonObject): String? {
-        val email = JsonScalars.str(claims, "email")?.let(PersonEmails::read)
+    /** The person whose email [claims] name, or why it is not one this server admits: none, not verified, or in
+     *  another domain. */
+    private fun admitted(claims: JsonObject): IdVerdict {
+        val email = JsonScalars.str(claims, "email")?.let(PersonEmails::read) ?: return refused(NO_EMAIL)
         val verified = (claims["email_verified"] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.content == "true") }
         return when {
-            email == null -> NO_EMAIL
-            verified != true -> "the email is not verified at the identity provider"
-            !signin.admits(email) -> "the email is not in a domain this server admits"
-            !hostedDomainMatches(claims) -> "the ID token is missing the required hosted-domain claim"
-            else -> null
+            verified != true -> refused("the email is not verified at the identity provider")
+            !signin.admits(email) -> refused("the email is not in a domain this server admits")
+            !hostedDomainMatches(claims) -> refused("the ID token is missing the required hosted-domain claim")
+            else -> IdVerdict.Person(email)
         }
     }
 
@@ -97,19 +96,21 @@ internal class IdTokens(
     }
 
     /** Whether [iss] is the configured issuer. Google's tokens may name it without its scheme
-     *  (`accounts.google.com`), which OpenID Connect's discovery for it allows, so that spelling is the same issuer. */
+     *  (`accounts.google.com`), which OpenID Connect's discovery for it allows, so that spelling is the same issuer
+     *  when Google is the one configured. */
     private fun issuedHere(iss: String?): Boolean {
         val named = iss?.trimEnd('/') ?: return false
-        return named == configured || "https://$named" == configured
+        return named == configured || (configured == GOOGLE_ISSUER && named == GOOGLE_ISSUER_NO_SCHEME)
     }
 
-    /** Whether the token's audience is this server's client: `aud` names it, and when `aud` names others too, the
-     *  party it was issued to (`azp`) is this client. */
+    /** Whether the token's audience is this server's client: `aud` names it, the party it was issued to (`azp`) is
+     *  this client whenever the token names one, and it names one when `aud` names others too. */
     private fun forThisClient(claims: JsonObject): Boolean {
         val aud = claims["aud"]
         val audiences = (aud as? JsonArray)?.mapNotNull(JsonScalars::str) ?: listOfNotNull(JsonScalars.str(aud))
         val azp = JsonScalars.str(claims, "azp")
-        return signin.clientId in audiences && (audiences.size == 1 || azp == null || azp == signin.clientId)
+        val party = if (azp == null) audiences.size == 1 else azp == signin.clientId
+        return signin.clientId in audiences && party
     }
 
     /** [token]'s three parts, or null when it is not a JWT whose header and claims are JSON. */
@@ -139,6 +140,9 @@ internal class IdTokens(
 // why: a signed JWT in compact form is three parts, header, claims and signature (RFC 7515, section 7.1).
 private const val JWT_PARTS = 3
 private const val NO_EMAIL = "the ID token names no email"
+
+private const val GOOGLE_ISSUER = "https://accounts.google.com"
+private const val GOOGLE_ISSUER_NO_SCHEME = "accounts.google.com"
 
 // The JWS algorithms an identity provider signs ID tokens with, by the JDK's name for each. `none` and the HMAC ones
 // are absent: a token the server can't verify with the provider's published key is not believed.

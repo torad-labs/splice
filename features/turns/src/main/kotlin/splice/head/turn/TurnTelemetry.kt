@@ -39,17 +39,13 @@ import splice.head.perf.UsageObservation
 import splice.head.usage.RetiredTurns
 import splice.head.usage.ServedTurnReport
 import splice.head.usage.ServedWay
+import splice.head.usage.SnapshotEconomics
 import splice.head.usage.TurnCacheLine
 import splice.head.usage.TurnSpend
 import splice.head.wire.TurnTrace
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.FileIoTask
-
-// V4-122: ERR_SNIPPET lives in splice.core.util now, at the same 200 this declaration carried.
-// It was declared three times — here at 200, in UpstreamClient.kt and WsLogKeys.kt at 160 — for one
-// meaning, so the same upstream message appeared at two lengths in one investigation. This value
-// was the one KEPT because it is what FailureText.kt and TurnKnownEnd.kt use for text the client
-// can SEE, and those bytes are oracle-pinned; the two log-only surfaces widened to match.
+import java.time.Instant
 
 /** Renders the per-turn observability: the turn line, error lines, the perf row+line, and the
  *  cache log line. Split out so the driver stays drive-only (the audit's god-file finding). */
@@ -82,7 +78,7 @@ internal class TurnTelemetry(
     val localAnswers = LocalAnswerRows(headKey, perfStats, log, clock)
 
     /** Drain the paced tail before the sole perf snapshot; publish even if cleanup throws cancellation.
-     *  [rateLimited] marks the one turn the upstream refused with a 429 — see [TurnSpend.economics]. [ending] is the
+     *  [rateLimited] marks the one turn the upstream refused with a 429 — see [SnapshotEconomics.of]. [ending] is the
      *  cause a row written ahead of its error frame ends on (DR-128), so its trace records the line the terminal is
      *  about to write; null where the terminal wrote its ending first, or the turn ends with no line. */
     suspend fun recordPerf(
@@ -112,16 +108,17 @@ internal class TurnTelemetry(
         failure: PerfFailure,
         cause: FailureCause?,
     ) {
-        recordEndingTimes(drive, cause)
+        recordEndingTimes(drive, cause?.resumeAt, cause)
         drive.perf.mark(PerfKeys.TOTAL)
-        drive.perf.setCount(PerfKeys.ATTEMPTS, drive.perfCounter(PerfKeys.ATTEMPTS))
+        drive.perf.setCount(PerfKeys.ATTEMPTS, drive.perf.count(PerfKeys.ATTEMPTS))
         val ending = RowEnding(outcomeTag, rateLimited, failure, perfStats.clock(), cause)
         held.write(drive.sourceRow, drive.meta) { usage -> writeRow(drive, ending, usage) }
     }
 
-    /** A retry horizon also schedules a held session, but only an actual quota reset describes a spent window. */
-    private fun recordEndingTimes(drive: TurnDrive, cause: FailureCause?) {
-        cause?.resumeAt?.epochSecond?.let { resume ->
+    /** When the turn [resumes], and the quota reset [cause] proves: a retry horizon also schedules a held session, but
+     *  only an actual quota reset describes a spent window. */
+    private fun recordEndingTimes(drive: TurnDrive, resumes: Instant?, cause: FailureCause?) {
+        resumes?.epochSecond?.let { resume ->
             drive.perf.setCount(PerfKeys.RESUME_AT_EPOCH_SECONDS, resume)
         }
         HeldCauseTimes.quotaResetEpochSeconds(cause)?.let { reset ->
@@ -132,12 +129,7 @@ internal class TurnTelemetry(
     /** A restart retains the exact active hold's wake horizon and its separately proved quota reset, where stated. */
     fun recordHeldTimes(drive: TurnDrive) {
         val ledger = drive.retry?.ledger ?: return
-        ledger.resumeAt?.epochSecond?.let { resume ->
-            drive.perf.setCount(PerfKeys.RESUME_AT_EPOCH_SECONDS, resume)
-        }
-        HeldCauseTimes.quotaResetEpochSeconds(ledger.heldCause)?.let { reset ->
-            drive.perf.setCount(PerfKeys.EARLIEST_RESET_EPOCH_SECONDS, reset)
-        }
+        recordEndingTimes(drive, ledger.resumeAt, ledger.heldCause)
     }
 
     /** Every row still waiting on a source round, written with what is known: a head stop calls this once its
@@ -203,7 +195,8 @@ internal class TurnTelemetry(
             // The hourly rollup counts this turn only once its request-log line is whole on disk, so a
             // stop or halt never leaves a rollup ahead of the log it is read against.
             whole = FileIoTask {
-                spend.economics(snap, drive.upstreamModel, ending.rateLimited, accountLabel, outcomeTag)
+                val turn = SnapshotEconomics().of(snap, drive.upstreamModel, ending.rateLimited)
+                spend.economics(ending.at, turn, accountLabel, outcomeTag)
             },
         )
         account?.headSwitch?.let { switched ->

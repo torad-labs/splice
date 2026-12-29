@@ -103,7 +103,8 @@ internal class WireBlockOpens(
         writes.seen.add(idx)
         val native = writes.native
         val sourceBlock = native.current(BLOCK_START)?.get("content_block") as? JsonObject
-        val initial = native.merge(contentBlock, sourceBlock ?: contentBlock)
+        val initial =
+            if (sourceBlock == null) native.merge(null, contentBlock) else native.merge(contentBlock, sourceBlock)
         val normalized = if (JsonScalars.strOrEmpty(contentBlock[TYPE]) == "tool_use") {
             native.merge(initial, native.extensions(contentBlock, "input"))
         } else {

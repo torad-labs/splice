@@ -81,6 +81,19 @@ private data class Scenario(
 private data class Ended(val atMs: Long, val end: HoldEnd)
 
 private object Scenarios {
+    /** What [generate] never draws, its acts being five seconds apart or more: a wall, or a client that leaves, inside
+     *  the seconds a served login's turns wait apart. */
+    val inTheStagger: List<Scenario> = listOf(
+        Scenario(Kind.UNSTATED, turns = 1, untilMs = null, wallMs = 6_250, acts = listOf(Act.Served(5_537, LOGIN))),
+        Scenario(
+            Kind.UNSTATED,
+            turns = 3,
+            untilMs = null,
+            wallMs = null,
+            acts = listOf(Act.Served(5_537, LOGIN), Act.Close(6_000, turn = 2)),
+        ),
+    )
+
     fun generate(random: Random): Scenario {
         val kind = Kind.entries.random(random)
         val untilMs = when (kind) {
@@ -234,13 +247,13 @@ class HoldPropertyTest {
     @Test
     fun `a login's held turns go on at the first of their reset, a probe or a wake, and end at a close or a bound`() {
         val random = Random(20261027)
-        val misses = (1..SCENARIOS).mapNotNull {
-            val s = Scenarios.generate(random)
+        val scenarios = Scenarios.inTheStagger + List(SCENARIOS) { Scenarios.generate(random) }
+        val misses = scenarios.mapNotNull { s ->
             val expected = Model.ends(s)
             val actual = Run.ends(s)
             if (actual == expected) null else "$s\n  expected $expected\n  actual   $actual"
         }
-        assertEquals(emptyList<String>(), misses.take(5), "${misses.size} of $SCENARIOS scenarios differ")
+        assertEquals(emptyList<String>(), misses.take(5), "${misses.size} of ${scenarios.size} scenarios differ")
     }
 
     /** A held compaction never outlives its timer: whatever the conversation's size and the session's client timeout,

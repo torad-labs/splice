@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
+import java.io.IOException
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
@@ -49,16 +50,23 @@ internal class DesktopSkillsSync(
         val manifest = files.read(manifestFile) ?: JsonObject(emptyMap())
         val listed = manifest[MANIFEST_SKILLS] as? JsonArray ?: return false
         val held = listed.mapNotNull { JsonScalars.str(it as? JsonObject, SKILL_NAME) }.toSet()
-        val given = offered.filter { skill ->
-            skill.name !in held && tree.copy(skill.folder, plugin.resolve(SKILLS_FOLDER).resolve(skill.name))
+        val given = mutableListOf<DesktopSkill>()
+        try {
+            offered.filter { it.name !in held }.filterTo(given) { tree.copy(it.folder, folderOf(plugin, it)) }
+            if (given.isEmpty()) return false
+            val now: Instant = clock.instant()
+            val entries = JsonArray(listed + given.map { entry(it, now.toString()) })
+            val added = mapOf(MANIFEST_SKILLS to entries, MANIFEST_UPDATED to JsonPrimitive(now.toEpochMilli()))
+            files.write(manifestFile, JsonObject(manifest + added))
+        } catch (failure: IOException) {
+            // A folder already there is never copied again, so one left unlisted would stay unlisted.
+            given.forEach { tree.removeTree(folderOf(plugin, it)) }
+            throw failure
         }
-        if (given.isEmpty()) return false
-        val now: Instant = clock.instant()
-        val entries = JsonArray(listed + given.map { entry(it, now.toString()) })
-        val updated = JsonPrimitive(now.toEpochMilli())
-        files.write(manifestFile, JsonObject(manifest + mapOf(MANIFEST_SKILLS to entries, MANIFEST_UPDATED to updated)))
         return true
     }
+
+    private fun folderOf(plugin: Path, skill: DesktopSkill): Path = plugin.resolve(SKILLS_FOLDER).resolve(skill.name)
 
     /** [skill] as Desktop lists a skill the person made. */
     private fun entry(skill: DesktopSkill, updatedAt: String): JsonElement = buildJsonObject {

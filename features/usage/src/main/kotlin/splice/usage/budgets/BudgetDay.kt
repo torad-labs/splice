@@ -6,6 +6,16 @@ package splice.usage.budgets
 /** A head's budget as enforcement reads it: only a row with a daily_usd is a budget at all. */
 internal data class Limit(val usd: Double, val action: String)
 
+/** One reading of a [DayTally], for a refusal made outside the ledger's lock: every figure in it is of one moment. */
+internal data class DayFigures(
+    val day: Long,
+    val usd: Double,
+    val unpriced: Long,
+    val inexactRows: Long,
+    val seeded: Boolean,
+    val historyReadable: Boolean,
+)
+
 /** One local day's spend on one head: the priced USD, and the turns that had no price. */
 internal class DayTally(val day: Long) {
     var usd: Double = 0.0
@@ -17,7 +27,7 @@ internal class DayTally(val day: Long) {
     var failed: Long = 0L
         private set
 
-    /** Rows whose usage was incomplete, so a refusal must not attribute every missing price to a rate card. */
+    /** Rows whose usage was incomplete, so the day's spend is only a lower bound. */
     var inexactRows: Long = 0
         private set
 
@@ -52,6 +62,8 @@ internal class DayTally(val day: Long) {
         inexactRows++
         historyReadable = false
     }
+
+    fun figures(): DayFigures = DayFigures(day, usd, unpriced, inexactRows, seeded, historyReadable)
 
     /** Folds [before] in, once: the second fold of a racing pair is a no-op. */
     fun seed(before: DayTally) {

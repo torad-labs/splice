@@ -142,7 +142,7 @@ class SplicePluginTest {
             assertFalse(Files.exists(agentsDir.resolve("splice-usage")), "retired standalone skill must be removed")
             assertTrue(Files.isRegularFile(pluginDir.resolve("skills/splice/SKILL.md")))
             assertTrue(Files.isRegularFile(agentsDir.resolve("splice/SKILL.md")))
-            assertTrue(plugin.statusDefaults(env).all { it.state == PluginTargetState.Installed })
+            assertStatus(home, env, PluginTargetState.Installed)
 
             // A user-authored splice-usage without the splice-managed sentinel must never be touched.
             val userLegacyDir = Files.createDirectories(agentsDir.resolve("splice-usage"))
@@ -231,13 +231,13 @@ class SplicePluginTest {
     fun `defaults install, report status, detect outdated, and retire`(@TempDir home: Path) {
         val env = EnvReader { if (it == "HOME") home.toString() else null }
         UserHome.within(home) {
-            assertTrue(plugin.statusDefaults(env).all { it.state == PluginTargetState.NotInstalled })
+            assertStatus(home, env, PluginTargetState.NotInstalled)
 
             val laid = plugin.layDefaults(env)
             assertEquals(PluginLayResult.Written(home.resolve(".claude/skills/splice")), laid.plugin)
             assertEquals(4, laid.agentSkills.size)
             assertTrue(laid.agentSkills.all { it is PluginLayResult.Written })
-            assertTrue(plugin.statusDefaults(env).all { it.state == PluginTargetState.Installed })
+            assertStatus(home, env, PluginTargetState.Installed)
 
             Files.writeString(
                 home.resolve(".claude/skills/splice/skills/splice-mods/SKILL.md"),
@@ -248,8 +248,19 @@ class SplicePluginTest {
 
             val retired = plugin.retireDefaults(env)
             assertEquals(PluginRetireResult.Removed(home.resolve(".claude/skills/splice")), retired.plugin)
-            assertTrue(retired.agentSkills.all { it is PluginRetireResult.Removed })
-            assertTrue(plugin.statusDefaults(env).all { it.state == PluginTargetState.NotInstalled })
+            assertEquals(agentSkillDirs(home).map(PluginRetireResult::Removed), retired.agentSkills)
+            assertStatus(home, env, PluginTargetState.NotInstalled)
         }
     }
+
+    /** `splice plugin status` names the plugin folder and each standalone skill's, every one of them [state]. */
+    private fun assertStatus(home: Path, env: EnvReader, state: PluginTargetState) {
+        val targets = listOf(home.resolve(".claude/skills/splice")) + agentSkillDirs(home)
+        assertEquals(targets.map { it to state }, plugin.statusDefaults(env).map { it.dir to it.state })
+    }
+
+    /** The standalone skills' folders, in the order splice lays them. */
+    private fun agentSkillDirs(home: Path): List<Path> =
+        listOf("splice", "splice-peer", "splice-mods", "splice-desktop-policy")
+            .map { home.resolve(".agents/skills").resolve(it) }
 }

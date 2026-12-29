@@ -94,6 +94,6 @@ public class DirectToolSurface(
 
     public suspend fun serve(direct: DirectAnthropicTurn, model: String, stream: Boolean, drive: DirectTurnDrive) {
         val guarded = active?.let { GuardedDrive(it, drive) } ?: drive
-        direct.serve(this, model, stream) { wire -> guarded(wire) }
+        direct.serve(this, model, stream, guarded)
     }
 }

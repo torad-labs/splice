@@ -92,7 +92,7 @@ internal class StatusCommand(
         out.line("")
         // Paths sink below the table: they are reference, not the answer.
         out.line("  " + palette.paint(palette.quiet, "config   ${TopologyLoader.configPath(envReader)}"))
-        out.line("  " + palette.paint(palette.quiet, "jar      ${jarLine()}"))
+        out.line("  " + palette.paint(palette.quiet, "jar      ${extras.jarLine()}"))
         // Nov 12, 2026: the daemon fetches its price table once an hour, so the table in use and where it came from
         // are said where a person looks.
         val prices = PriceTableLine(
@@ -165,7 +165,4 @@ internal class StatusCommand(
     private fun modes(port: Int, envReader: EnvReader) {
         modeLines.lines(port, envReader).also { if (it.isNotEmpty()) out.line("") }.forEach(out::line)
     }
-
-    /** DR-86 twin of doctor's jarCheck; lives on StatusExtras, kept here for the permanent arm's callers. */
-    internal fun jarLine(): String = extras.jarLine()
 }

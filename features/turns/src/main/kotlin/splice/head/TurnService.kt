@@ -53,6 +53,7 @@ internal class TurnService(
 ) {
     val compactionReplay = CompactionReplay(
         deps.stores.compaction.compactionRecordings,
+        clock = deps.seams.clock,
         heap = deps.seams.requestMaterializationGate.heap,
     )
 

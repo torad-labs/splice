@@ -12,9 +12,6 @@ import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.diagnostics.CodeModeGatewayBridgeSink
 import splice.codemode.bridge.diagnostics.CodeModeGatewayProbeSupport
-import splice.core.turn.RoundHandoffs
-import splice.core.turn.TurnOutcome
-import splice.core.turn.noRequestUsage
 import splice.core.util.JsonWire
 import splice.upstream.RoundResult
 import splice.upstream.codemode.NativeCodeModeLifecycle
@@ -66,14 +63,7 @@ internal class CodeModeGatewayToolOutputProbe(
             } else {
                 null
             }
-            RoundResult.Outcome(
-                TurnOutcome.Success(
-                    false,
-                    false,
-                    noRequestUsage,
-                    handoffs = RoundHandoffs(customCalls = listOfNotNull(call)),
-                ),
-            )
+            RoundResult.Outcome(CodeModeGatewayCalls.response(call))
         }
         sink.callbackIds.forEachIndexed { index, id ->
             callbacks += buildJsonObject {

@@ -3,12 +3,8 @@ package splice.codemode.probes
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import splice.codemode.bridge.CODE_MODE_FIELD_INPUT
 import splice.core.turn.GatewayCustomCall
 import splice.core.util.JsonScalars
-import splice.core.util.JsonWire
 
 /** Model-free FIFO responses; every next source is chosen only after its preceding native output arrives. */
 internal class CodeModeGatewayNativePlan(private val family: String, private val nonce: String) {
@@ -45,30 +41,11 @@ internal class CodeModeGatewayNativePlan(private val family: String, private val
         }
     }
 
-    private fun exec(suffix: String, source: String): GatewayCustomCall = call("$suffix-$nonce", "exec", source)
+    private fun exec(suffix: String, source: String): GatewayCustomCall =
+        CodeModeGatewayCalls.exec("$suffix-$nonce", source)
 
-    private fun wait(suffix: String): GatewayCustomCall = call(
-        "$suffix-$nonce",
-        "wait",
-        JsonWire.string(
-            buildJsonObject {
-                put("cell_id", checkNotNull(cellId)); put("yield_time_ms", 1000)
-            },
-        ),
-    )
-
-    private fun call(id: String, name: String, source: String): GatewayCustomCall = GatewayCustomCall(
-        id,
-        name,
-        source,
-        buildJsonObject {
-            put("type", if (name == "exec") "custom_tool_call" else "function_call")
-            put(
-                "call_id",
-                id,
-            ); put("name", name); put(if (name == "exec") CODE_MODE_FIELD_INPUT else "arguments", source)
-        },
-    )
+    private fun wait(suffix: String): GatewayCustomCall =
+        CodeModeGatewayCalls.wait("$suffix-$nonce", checkNotNull(cellId))
 }
 
 internal enum class NativeGatewayAction { STORE, LOAD, YIELD, SIBLING, WAIT_SUFFIX, WAIT_EXHAUSTED }

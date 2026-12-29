@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -31,11 +33,17 @@ import splice.head.port.VerifiedProject
 import splice.modeshost.DaemonModes
 import splice.modeshost.ModeBoot
 import splice.modeshost.ModeTools
+import splice.modeshost.PROJECT_CALL_PATH
+import splice.modeshost.ProjectToolCall
 import splice.modeshost.ProjectTools
 import splice.mods.ModProjects
 import splice.mods.run.ModRunner
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -47,6 +55,7 @@ class ProjectToolCallTest {
     @TempDir
     lateinit var temp: Path
 
+    private val http = HttpClient.newHttpClient()
     private val log = CopyOnWriteArrayList<String>()
     private val now = AtomicLong(1_000L)
     private var verified: VerifiedProject? = null
@@ -93,6 +102,23 @@ class ProjectToolCallTest {
         served(port) { assertEquals(PONG, answer.await()) }
 
         assertEquals(1, Files.readAllLines(runs).size)
+    }
+
+    @Test
+    fun `a call asked for again runs once, however many other calls came between`() {
+        val port = TestPorts.reserve()
+        served(port) { daemon ->
+            daemon.ping()
+            val runs = temp.resolve("runs")
+            val lost = handedOver("lost", project, buildJsonObject { put("runs", "$runs") })
+            val answered = daemon.handed(port, lost)
+            assertEquals("""{"text":"pong","error":false}""", answered)
+
+            repeat(CALLS_BETWEEN) { daemon.handed(port, handedOver("other-$it", home, JsonObject(emptyMap()))) }
+
+            assertEquals(answered, daemon.handed(port, lost))
+            assertEquals(1, Files.readAllLines(runs).size)
+        }
     }
 
     @Test
@@ -150,8 +176,12 @@ class ProjectToolCallTest {
             Files.createDirectories(temp.resolve("other-$it/.splice/mods")).parent.parent.toRealPath()
         }
         trust(true, others)
-        served { daemon ->
+        val port = TestPorts.reserve()
+        val runs = temp.resolve("runs")
+        served(port) { daemon ->
             daemon.ping()
+            daemon.handed(port, handedOver("first", project, buildJsonObject { put("runs", "$runs") }))
+            val mod = ProcessHandle.of(Files.readString(runs).trim().toLong()).orElseThrow()
             for (other in others.dropLast(1)) {
                 verified = VerifiedProject(other, "folder")
                 daemon.offered()
@@ -161,7 +191,7 @@ class ProjectToolCallTest {
             verified = VerifiedProject(others.last(), "folder")
             daemon.offered()
 
-            daemon.rig.eventually { true.takeIf { daemon.withdrawn() } }
+            assertTrue(daemon.rig.eventually { true.takeIf { !mod.isAlive } }, "the dropped project's mod ended")
         }
     }
 
@@ -211,6 +241,14 @@ class ProjectToolCallTest {
             copies.noneMatch { it.fileName.toString().startsWith(".generation-") }
         }
 
+        /** What this daemon's HTTP door answers [call], as the daemon before it asks. */
+        fun handed(port: Int, call: ProjectToolCall): String {
+            val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$PROJECT_CALL_PATH"))
+                .header("Authorization", "Bearer ${key.get()}")
+                .POST(HttpRequest.BodyPublishers.ofString(Json.encodeToString(call))).build()
+            return http.send(request, HttpResponse.BodyHandlers.ofString()).body()
+        }
+
         fun handOver(next: Int) {
             runner.beginHandover(next, key)
             runner.leave()
@@ -233,6 +271,9 @@ class ProjectToolCallTest {
                 daemon.stop()
             }
         }
+
+    private fun handedOver(id: String, folder: Path, input: JsonObject) =
+        ProjectToolCall(id, "$folder", PING, input, "s1", "$folder", "claude", "opus", "door")
 
     /** Calls the tool, which writes a line to [runs] as it begins and waits for [release] where one is given. */
     private suspend fun AgentOfferedTool.call(runs: Path? = null, release: Path? = null): AgentToolAnswer {
@@ -281,6 +322,7 @@ class ProjectToolCallTest {
 private const val PING = "mcp__project_toolkit__ping"
 private const val IDLE_MS = 31 * 60 * 1_000L
 private const val STEPS = 20
+private const val CALLS_BETWEEN = 300
 private const val FOLDER_LIMIT = 64 // why: a daemon watches this many projects at once (ModProjectFolders)
 private const val FOLDER_LOOK_MS = 750L // why: a served folder is looked at this often (ModFolderWatch)
 private val PONG = AgentToolAnswer("pong", false)

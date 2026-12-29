@@ -64,7 +64,8 @@ describe("cp-output", () => {
   });
 
   test("a turn asking for less asks for what it asked", async () => {
-    expect(await askedFor(`claude-acme--${MODEL}`, 4000)).toBe(4000);
+    // above the 4,096 tokens splice leaves a reasoning request at the least (ReasoningRoom)
+    expect(await askedFor(`claude-acme--${MODEL}`, 5000)).toBe(5000);
   });
 
   test("a model that declares no max_output_tokens is asked for what the turn asked", async () => {

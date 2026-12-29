@@ -57,10 +57,10 @@ describe("heads-deprecated", () => {
     expect(status.out + status.err).not.toContain("claude-astra");
   }, 240_000);
 
-  test("on the door, splice status says claude is on the door, and its launch carries no such notice", async () => {
+  test("on the door, splice status says to start claude, and its launch carries no such notice", async () => {
     toDoor(s);
     const r = s.cli(["status"]);
-    expect(r.out + r.err).toMatch(/claude\b.*\bdoor/i);
+    expect((r.out + r.err).replace(/\x1b\[[0-9;]*m/g, "")).toMatch(/start\s+`claude`, then \/model/);
     expect(r.out + r.err).not.toContain(MOVE);
     expect(await notice("claude")).not.toMatch(/deprecated/i);
     // a head's own command still says it

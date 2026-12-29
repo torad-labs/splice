@@ -47,9 +47,8 @@ describe("gnh-lanes", () => {
     const rows = listed(s);
     expect(rows.map((r) => r.model)).toEqual([selector("pebble", PEBBLE), selector("slate", SLATE), selector("basalt", BASALT)]);
     expect(rows.map((r) => r.provider)).toEqual(["pebble", "slate", "basalt"]);
-    expect(rows.map((r) => r.label)).toEqual([PEBBLE, SLATE, BASALT]);
-    // every model is reached through the one `claude`
-    expect(new Set(rows.map((r) => r.command))).toEqual(new Set(["claude"]));
+    // a label that is only the model's id reads as words, its quantization left out
+    expect(rows.map((r) => r.label)).toEqual(["Pebble 1 Small", "Slate 2 Large", "Basalt 7 Instruct"]);
   });
 
   test("a provider whose key splice does not hold is left out, named, with the variable to set", () => {

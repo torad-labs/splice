@@ -31,13 +31,31 @@ private fun line(name: String) = """{"ids":["call_$name"],"envelopes":["cipher-$
 internal object OtherDaemon {
     @JvmStatic
     fun main(args: Array<String>) {
-        val files = ReasoningCacheFiles(Path.of(args.single())) { System.err.println(it) }
+        val dir = Path.of(args.single())
+        val files = ReasoningCacheFiles(dir) { System.err.println(it) }
         generateSequence(::readlnOrNull).forEach { command ->
             val (verb, keys) = command.split(' ', limit = 2)
             keys.split(',').forEach { key ->
-                if (verb == "append") check(files.append(key, round("theirs"))) else files.drop(key)
+                when (verb) {
+                    "append" -> check(files.append(key, round("theirs")))
+                    "drop" -> files.drop(key)
+                    "mend" -> mendStalling(dir.resolve("$key.jsonl"))
+                }
             }
             println("done")
+        }
+    }
+
+    /** Mends [file] as a daemon does, stalled between its read and its replacement until the next line comes in. */
+    private fun mendStalling(file: Path) {
+        val lock = file.resolveSibling("${file.fileName}$JSONL_LOCK_SUFFIX")
+        FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use {
+                val mended = Files.writeString(file.resolveSibling("mended"), "${file.readText()}\n")
+                println("stalled")
+                readln()
+                Files.move(mended, file, StandardCopyOption.ATOMIC_MOVE)
+            }
         }
     }
 }
@@ -100,24 +118,19 @@ class ReasoningCacheTwoDaemonsTest(@param:TempDir private val state: Path) {
         assertEquals(keys.associateWith { setOf("cipher-first", "cipher-second", "cipher-theirs") }, restarted())
     }
 
-    /** The other daemon here is this test, holding the file's lock on a channel of its own. It stalls between its read
-     *  and its replacement until the record is in, or for longer than a telemetry line would wait for the lock. */
+    /** The other daemon stalls until the record is in, or for longer than a telemetry line would wait for the lock. */
     @Test
     fun `a record added while the other daemon stalls in mending the file is kept`() {
-        val file = dir.resolve("conv-a.jsonl").apply { writeText(line("first")) }
+        dir.resolve("conv-a.jsonl").writeText(line("first"))
+        tell("mend conv-a")
+        assertEquals("stalled", answers.readLine())
         val added = CountDownLatch(1)
-        val lock = dir.resolve("conv-a.jsonl$JSONL_LOCK_SUFFIX")
-        val adding = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
-            channel.lock().use {
-                val mended = Files.writeString(state.resolve("mended"), "${file.readText()}\n")
-                val append = CompletableFuture.supplyAsync {
-                    files.append("conv-a", round("ours")).also { added.countDown() }
-                }
-                val _ = added.await(STALL_MS, TimeUnit.MILLISECONDS)
-                Files.move(mended, file, StandardCopyOption.ATOMIC_MOVE)
-                append
-            }
+        val adding = CompletableFuture.supplyAsync {
+            files.append("conv-a", round("ours")).also { added.countDown() }
         }
+        val _ = added.await(STALL_MS, TimeUnit.MILLISECONDS)
+        tell("go on")
+        awaitOther()
 
         assertTrue(adding.join())
         assertEquals(mapOf("conv-a" to setOf("cipher-first", "cipher-ours")), restarted())

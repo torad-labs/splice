@@ -29,6 +29,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -41,7 +43,9 @@ import org.junit.jupiter.api.Test
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.upstream.ClientFrameEmitted
+import splice.upstream.PathEvidence
 import splice.upstream.PathLiveness
+import splice.upstream.ProviderProbe
 import splice.upstream.Ticker
 import splice.upstream.WsPathPulse
 import java.util.concurrent.atomic.AtomicBoolean
@@ -424,6 +428,90 @@ class WatchdogTest {
             readerCap.cancel()
             client.cancel()
             reader.cancel()
+            slot.release()
+        }
+
+        bytesDuringTheProbeKeepTheRound()
+        aHoldDuringTheProbeKeepsTheTurn()
+    }
+
+    /** A probe that says when it was asked and refuses once [refused] completes. */
+    private class SlowRefusal {
+        val asked = CompletableDeferred<Unit>()
+        val refused = CompletableDeferred<Unit>()
+        val path = PathLiveness(
+            WsPathPulse { 0 },
+            PathEvidence.OPEN_CONNECTION,
+            ProviderProbe {
+                asked.complete(Unit)
+                refused.await()
+                false
+            },
+        )
+    }
+
+    /** The round is past its tier when the probe is asked, and the upstream speaks before the refusal comes back. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.bytesDuringTheProbeKeepTheRound() {
+        val start = testScheduler.currentTime
+        val clock = ElapsedClock { testScheduler.currentTime - start }
+        val slot = InflightGate({ 0 }, clock = clock).admittedSlot()
+        val probes = StandardTestDispatcher(testScheduler)
+        val dog = TurnWatchdog(budget(firstByteMs = 300, idleMs = 300, capMs = 30_000), clock, probeDispatcher = probes)
+        val round = Job()
+        val slow = SlowRefusal()
+        val poller = dog.launchIn(this, slot, round, ClientFrameEmitted { true }, slow.path)
+        try {
+            advanceTimeBy(501)
+            assertTrue(slow.asked.isCompleted, "setup: 500ms of silence is past the 300ms tier")
+            slot.touch()
+            slow.refused.complete(Unit)
+            runCurrent()
+            assertNull(dog.fired, "the silence the probe was asked about ended before its answer")
+            assertTrue(round.isActive)
+
+            advanceTimeBy(500)
+            runCurrent()
+            val fired = dog.fired as WatchdogFired.Idle
+            assertEquals(500L, fired.idleMs, "the next silence is reaped on its own length")
+            assertTrue(round.isCancelled)
+        } finally {
+            poller.cancel()
+            round.cancel()
+            slot.release()
+        }
+    }
+
+    /** The cap is spent when the probe is asked, and the turn starts to wait for its cause before the refusal. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.aHoldDuringTheProbeKeepsTheTurn() {
+        val start = testScheduler.currentTime
+        val clock = ElapsedClock { testScheduler.currentTime - start }
+        val slot = InflightGate({ 0 }, clock = clock).admittedSlot()
+        val probes = StandardTestDispatcher(testScheduler)
+        val dog = TurnWatchdog(budget(9_000, idleMs = 9_000, capMs = 600), clock, probeDispatcher = probes)
+        val turn = Job()
+        val slow = SlowRefusal()
+        val poller = dog.launchIn(this, slot, turn, ClientFrameEmitted { true }, slow.path)
+        val cap = dog.launchTotalCap(this, turn)
+        try {
+            advanceTimeBy(751)
+            assertTrue(slow.asked.isCompleted, "setup: 750ms without progress is past the 600ms cap")
+            dog.holdStarted()
+            slow.refused.complete(Unit)
+            runCurrent()
+            advanceTimeBy(5_000)
+            assertNull(dog.fired, "a held turn spends none of its cap")
+            assertTrue(turn.isActive)
+
+            dog.holdEnded()
+            advanceTimeBy(1_000)
+            assertTrue(dog.fired is WatchdogFired.TotalCap, "the cap counts again once the hold ends: ${dog.fired}")
+            assertTrue(turn.isCancelled)
+        } finally {
+            poller.cancel()
+            cap.cancel()
+            turn.cancel()
             slot.release()
         }
     }

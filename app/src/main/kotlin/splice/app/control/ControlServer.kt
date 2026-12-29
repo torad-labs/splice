@@ -65,7 +65,6 @@ import splice.app.retire.RetirementMount
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.desktop.steer.DesktopPeerDirectDelivery
-import splice.desktop.steer.ProcessCoworkWakeRunner
 import splice.desktop.steer.RecoveredReceiptFactory
 import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.diagnostics.logs.LogFileSource
@@ -201,7 +200,6 @@ internal class ControlServer(
             DesktopPeerDirectDelivery(
                 steer = { ports.desktop?.opened?.steer },
                 mail = { peerServices.mail },
-                wake = ProcessCoworkWakeRunner(config.statePaths.envReader, log),
                 log = log,
                 store = store,
                 receiptFor = RecoveredReceiptFactory { peer, id, sender, address ->

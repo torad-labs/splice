@@ -6,7 +6,7 @@ import splice.core.util.Utf8Digest
 
 private const val PEER_STEER_DIGEST_CHARS = 32
 
-/** The same ID and words on the live, journal and splice-cowork paths. The ID distinguishes identical sends. */
+/** The same ID and words on the live and journal paths. The ID distinguishes identical sends. */
 internal class DesktopProjectMail(
     val peer: String,
     val id: String,

@@ -41,10 +41,7 @@ internal class DesktopChatAuditCheck(
     private val link = Regex("""\[([^\]\s]+)]\((?:https?://|mailto:)\1/?\)""")
     private val expected = normalize(mail.formatted)
 
-    /** Let the helper reconcile its existing per-ID receipt (including old, untagged wakes) before a new steer. */
-    fun hasWakeRecord(): Boolean = wakeFile() != null
-
-    /** The helper only records delivered after a matching UUID starts. Validate both its ID key and payload. */
+    /** Read-only reconciliation of receipts left by older versions. Never submit a command. */
     fun deliveredWakeAt(): Long? = try {
         wakeFile()?.let { file ->
             val row = JsonScalars.strictObjectOrNull(Json, Files.readString(file))
@@ -53,7 +50,7 @@ internal class DesktopChatAuditCheck(
             when (JsonScalars.str(row, "status")) {
                 "delivered" -> Files.getLastModifiedTime(file, NOFOLLOW_LINKS).toMillis()
                 "submitted" -> {
-                    submitted(uuid)
+                    commands += uuid
                     check(null)
                     started[uuid]
                 }
@@ -88,10 +85,6 @@ internal class DesktopChatAuditCheck(
             paths.filter { it.fileName.toString().endsWith(".jsonl") && Files.isRegularFile(it, NOFOLLOW_LINKS) }
                 .map { DesktopAuditLines(it, recovering) }.toList()
         }
-    }
-
-    fun submitted(uuid: String) {
-        commands += uuid
     }
 
     fun check(handoff: ProjectSteerHandoff?): MailCommand {

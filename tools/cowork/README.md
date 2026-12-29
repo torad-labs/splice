@@ -19,12 +19,9 @@ Or take the files from an installed [Project mod](../../features/desktop/mods/de
 them: `unzip ~/.splice/mods/desktoppeers.jar 'cowork/*' -d <private folder>`, then `bun <private folder>/cowork/main.ts`.
 
 Use the full Desktop local_ ID, CLI session UUID or Project dp- peer ID.
-For agent mail, send **once** through Splice peers. The daemon runs
-`splice-cowork wake <peer> --id=<original-send-id> --managed` if the chat needs
-waking. Do not follow a peer send with a manual wake. The helper verifies the
-Project inbox entry and includes its sender and ID. In managed mode the daemon
-returns the final receipt before advancing the inbox cursor. Check the original
-ID with `splice peer status` for the waiting reason or final result.
+Agent mail does not use this command. Send once through Splice peers. Mail
+that cannot enter an active chat stays in its inbox for the next turn.
+Use `splice peer status` with the original ID to check the receipt.
 
 ## Phone replies and options
 
@@ -49,7 +46,7 @@ open decision card even after its turn has ended.
   follows the exact thread link if Desktop landed on the thread list. For own
   words it can borrow the keyboard and clipboard to paste into an empty box,
   even if Desktop automatically focused it. If a draft is open in that chat,
-  a signed card reply or peer message can use the thread's separate, empty
+  a signed card reply can use the thread's separate, empty
   reply box. It never pastes into the project's main composer. After a pause
   in typing, Desktop returns to the original chat by its exact link, without
   copying or clearing the draft.
@@ -65,8 +62,8 @@ open decision card even after its turn has ended.
   continuing. Retrying the ID does not submit a second copy.
 
 Read newline-delimited JSON on stdout. While something holds a request back, as
-a question in the chat, a draft with a file, a dialog in front of a press or, for
-a wake, somebody at the computer, the running command keeps it and reports
+a question in the chat, a draft with a file, or a dialog in front of a press,
+the running command keeps it and reports
 `waiting` with a reason. Leave it running to send when clear. Keep the signed
 payload on the bridge until confirmed. A `submitted` message has appeared in
 the original chat audit; `delivered` requires the matching turn-start event.
@@ -75,16 +72,6 @@ Neither means the agent answered. Repeat the same ID and input to recover a rece
 Receipts under the profile's splice-wake directory store a digest, audit offset
 and message UUID, not reply text. If a send is unconfirmed, inspect the chat
 and any unsent draft before using a new ID.
-
-## Agent mail only
-
-A `wake` may open the chat, record a user turn and incur model usage. When
-a GNOME Wayland keyboard guard is available, mail waits for a half-second gap
-since the last input before opening a chat. Without a guard, mail waits one
-minute on Wayland or with Desktop in front, five seconds on X11 with a different
-application active. If a guard cannot be acquired, the ordinary typing pause
-still applies. Mail leaves drafts alone and uses
-Desktop's Back action if it switched chats. A prompt holds mail until answered.
 
 ## Pasting at rest
 

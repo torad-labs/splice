@@ -57,12 +57,10 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.desktop.ProviderLogin
 import splice.desktop.setup.DesktopAppLibrary
-import splice.desktop.steer.CoworkWakeRunner
 import splice.desktop.steer.DesktopPeerDirectDelivery
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
 import splice.desktop.steer.SignedSteerPaths
-import splice.desktop.steer.WakeOutcome
 import splice.head.GatewayTurn
 import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.store.DeliveryStatus
@@ -306,26 +304,20 @@ internal class DesktopSteerHttpTest {
         }
 
     @Test
-    fun `peer message to dp- chat delivers with asUser false, marks mail read on entered, and wakes when idle`() =
+    fun `peer message to dp- chat delivers with asUser false, marks mail read on entered, and waits when idle`() =
         UserHome.within(tempDir.resolve("home-peer")) {
             testApplication {
                 val fixture = desktopPeerFixture(tempDir.resolve("state-peer"), tempDir.resolve("xdg-peer"))
                 val rig = steerRig(fixture.stateDir, generateEd25519(), xdgConfigHome = fixture.xdg)
                 routing { rig.routes.register(this) }
 
-                val wakes = CopyOnWriteArrayList<Pair<String, String>>()
                 val receipts = CopyOnWriteArrayList<Pair<String, DeliveryStatus>>()
-                var wakeSucceeds = true
                 val onReceipt: (String) -> DesktopPeerReceipt = { id ->
                     DesktopPeerReceipt { status, _ -> receipts += id to status }
                 }
                 val delivery = DesktopPeerDirectDelivery(
                     steer = { rig.steer },
                     mail = { fixture.mailbox },
-                    wake = CoworkWakeRunner { peer, msgId, _ ->
-                        wakes += peer to msgId
-                        if (wakeSucceeds) WakeOutcome.Delivered else WakeOutcome.Archived("chat archived")
-                    },
                     log = LogSink {},
                 )
                 try {
@@ -349,7 +341,6 @@ internal class DesktopSteerHttpTest {
                         )
                         requireNotNull(pollJson["id"]?.jsonPrimitive?.content)
                     }
-                    assertTrue(wakes.isEmpty())
                     assertTrue(receipts.isEmpty(), "delivered receipt must wait until the mod confirms entered")
 
                     val receipt = client.post("/hooks/steer/receipt") {
@@ -364,21 +355,10 @@ internal class DesktopSteerHttpTest {
                     assertEquals(1L, fixture.mailbox.counts(fixture.dpPeer).unread)
 
                     delivery.deliver(fixture.dpPeer, "msg-idle", "eli", "Wake up", onReceipt("msg-idle"))
-                    withTimeout(5_000L) {
-                        while (fixture.mailbox.readCursor(fixture.dpPeer) < 2L || receipts.size < 2) yield()
-                    }
-                    assertEquals(listOf(fixture.dpPeer to "msg-idle"), wakes.toList())
-                    assertEquals(0L, PeerJournal(fixture.peerDir, LogSink {}).unread())
-
-                    wakeSucceeds = false
-                    delivery.deliver(fixture.dpPeer, "msg-failed", "eli", "Will not wake", onReceipt("msg-failed"))
-                    withTimeout(5_000L) { while (receipts.size < 3) yield() }
+                    withTimeout(5_000L) { while (receipts.size < 2) yield() }
+                    assertEquals(1L, PeerJournal(fixture.peerDir, LogSink {}).unread())
                     assertEquals(
-                        listOf(
-                            "msg-busy" to DeliveryStatus.DELIVERED,
-                            "msg-idle" to DeliveryStatus.DELIVERED,
-                            "msg-failed" to DeliveryStatus.DROPPED,
-                        ),
+                        listOf("msg-busy" to DeliveryStatus.DELIVERED, "msg-idle" to DeliveryStatus.HELD),
                         receipts.toList(),
                     )
                 } finally {

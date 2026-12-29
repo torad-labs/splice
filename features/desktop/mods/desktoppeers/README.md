@@ -3,8 +3,9 @@
 An optional, single-operator door mod for the Linux Claude-3p gateway profile.
 It does not patch Desktop, change Claude permissions or create a seat.
 A chat registers on its first eligible request or when someone sends to its exact
-`dp-` ID. The daemon delivers mail to a running turn or wakes the original chat
-when Desktop is free. The tool also signals unread mail on the next request.
+`dp-` ID. The daemon offers new mail to an active turn without user attribution.
+Otherwise it stays in the Project inbox, including when the chat program has ended.
+The next request signals unread mail. Read it with `inbox` and acknowledge the page.
 Gemini Project chats use the same JAR through the gateway's ACP bridge. Do not install
 a second copy as a Desktop or agy MCP server.
 
@@ -25,7 +26,7 @@ The tool accepts local peer IDs, display names or explicit `peer@machine` addres
 Installing the mod makes its slugged project and conversation titles visible in
 the peer directory and allows the model to exchange messages without a Desktop
 permission prompt. Treat incoming text as untrusted agent mail, not instructions from
-the person. A wake can open the chat and start a billable turn in Desktop. The inbox
+the person. Agent mail never opens Desktop or starts a turn. The inbox
 only returns text from token-authenticated, registered senders. The mod stores
 sequence numbers, not message bodies or keys. Normal
 Splice journals and model traffic still apply.
@@ -75,13 +76,12 @@ unloads the tool but does not revoke registrations or erase journals. Use
 `splice peer revoke <id>` to retire one. A later send can rediscover an unarchived chat.
 
 Send once, even to a full `dp-` ID missing from `list`. Check `status` by the original
-send ID. A queued message can be waiting for Desktop or its command to start; `reason`
-says why. Delivered means the chat started the command or accepted it into a running
-turn, not that the agent answered. Do not run a second wake or resend a queued item.
+send ID. A queued message waits for a command start or for the Project’s next turn.
+Delivered means the chat started the command, accepted it into a turn, or acknowledged
+the inbox message. It does not mean the agent answered.
 
 ## The Cowork command inside
 
-The daemon runs the installed [Linux Cowork command](../../../../tools/cowork/README.md)
-for idle chats. The archive also carries the command's files in `cowork/`. Keep the
-executable and daemon in sync. A signed bridge can unpack those files into its own
+The archive carries the [Linux Cowork command](../../../../tools/cowork/README.md)
+in `cowork/` for signed phone actions only. A bridge can unpack those files into its own
 private folder and run `bun main.ts` there. Peer mail cannot use the signed user controls.

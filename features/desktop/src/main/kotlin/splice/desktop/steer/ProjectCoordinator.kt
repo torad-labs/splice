@@ -28,6 +28,10 @@ public class ProjectCoordinator internal constructor(
 
     private class Permission(val turn: String, val owner: ProcessHandle) {
         val exit = owner.onExit()
+
+        fun stopWatching() {
+            exit.cancel(false)
+        }
     }
 
     private data class Observed(val binding: ProjectBinding, val owner: ProcessHandle)
@@ -203,8 +207,9 @@ public class ProjectCoordinator internal constructor(
         val waiting = permission[session] ?: return
         // A new authenticated turn supersedes a lost finish. A late clear cannot release its successor.
         val clears = if (event.event == "start") waiting.turn != event.turn else waiting.turn == event.turn
-        if (clears && observedBinding(poll, session) != null && permission.remove(session, waiting)) {
-            waiting.exit.cancel(false)
+        if (!clears || observedBinding(poll, session) == null) return
+        if (permission.remove(session, waiting)) {
+            waiting.stopWatching()
             inbox.notifySession(session)
         }
     }
@@ -233,7 +238,7 @@ public class ProjectCoordinator internal constructor(
         val binding = observed.binding
         if (event.event == PERMISSION_EVENT) {
             val waiting = Permission(event.turn, observed.owner)
-            permission.put(event.session, waiting)?.exit?.cancel(false)
+            permission.put(event.session, waiting)?.stopWatching()
             // A crashed CLI cannot send a clear. Wake the held helper even if no new poll arrives.
             waiting.exit.thenRun {
                 if (permission.remove(event.session, waiting)) changed()

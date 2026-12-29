@@ -38,22 +38,18 @@ internal data class SpawnResult(
 internal class CcdTaskQueue {
     /** Apply the same dismissal on a lost claim as on a failed dispatch. Never stop a launched task. */
     fun releaseLapsed(bucket: SessionBucket, now: Instant) {
-        val lapsed = bucket.active.indices.filter { index ->
-            bucket.active[index].claim?.at?.plusSeconds(CLAIM_LEASE_SECONDS)?.let { it <= now } == true
+        val lapsed = bucket.active.filter { task ->
+            task.claim?.at?.plusSeconds(CLAIM_LEASE_SECONDS)?.let { it <= now } == true
         }
-        lapsed.asReversed().forEach { resolveActive(bucket, it, "released", null) }
+        lapsed.forEach { resolveActive(bucket, bucket.active.indexOf(it), "released", null) }
     }
 
+    /** Makes room for one more pending task, dismissing the oldest ones past the cap. A claimed task is never one. */
     fun evictIfFull(bucket: SessionBucket): List<SuggestedTask> {
-        val evicted = mutableListOf<SuggestedTask>()
-        while (bucket.active.size >= MAX_PENDING_SUGGESTIONS) {
-            val victimIdx = bucket.active.indexOfFirst { it.state == TaskState.PENDING }
-            if (victimIdx < 0) break
-            val victim = bucket.active.removeAt(victimIdx).copy(state = TaskState.DISMISSED)
-            recordResolved(bucket, victim)
-            evicted.add(victim)
-        }
-        return evicted
+        val pending = bucket.active.filter { it.state == TaskState.PENDING }
+        val victims = pending.dropLast(MAX_PENDING_SUGGESTIONS - 1)
+        bucket.active.removeAll(victims)
+        return victims.map { it.copy(state = TaskState.DISMISSED) }.onEach { recordResolved(bucket, it) }
     }
 
     fun recordResolved(bucket: SessionBucket, task: SuggestedTask) {
@@ -76,8 +72,9 @@ internal class CcdTaskQueue {
             return waiting
         }
         if (outcome == "released" && task.claim?.dismissOnRelease != true) {
+            evictIfFull(bucket)
             val pending = task.copy(state = TaskState.PENDING, claim = null)
-            bucket.active[activeIdx] = pending
+            bucket.active[bucket.active.indexOf(task)] = pending
             return pending
         }
         val nextState = resolvedState(outcome) ?: return null

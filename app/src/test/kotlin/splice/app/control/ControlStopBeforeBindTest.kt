@@ -86,6 +86,23 @@ class ControlStopBeforeBindTest {
         assertFalse(listens(adopted.listeningPort)) { "close must stop the adopted server" }
     }
 
+    @Test
+    fun `a start that fails before it asks for the port does not blame another process`(@TempDir tmp: Path) {
+        // The state folder's name is taken by a file, so the management key can be neither read nor written.
+        val paths = StatePaths(baseOverride = Files.writeString(tmp.resolve("state"), ""))
+        val port = TestPorts.reserve()
+        val lines = mutableListOf<String>()
+        val auth = ControlAuth(MgmtKey(paths, LogSink { }), LogSink { })
+        val ownership = ControlOwnership(DaemonBoundary(), LogSink { lines += it }, ShutdownDaemon { })
+        val server = controlServerFor(port, emptyMap(), ConfigService(StatePaths(baseOverride = tmp)), auth)
+
+        assertFalse(runBlocking { ownership.bind(server, port) })
+
+        assertTrue("failed before it opened" in lines.single(), "$lines")
+        assertFalse("another owns it" in lines.single(), "$lines")
+        ownership.close()
+    }
+
     private fun listens(port: Int): Boolean = try {
         Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), CONNECT_TIMEOUT_MS) }
         true

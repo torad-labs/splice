@@ -82,6 +82,17 @@ class ControlAuditTest {
     }
 
     @Test
+    fun `settings with a space before the brace are summarized too`() {
+        val (audit, lines) = audit()
+
+        val joined = """--settings= {"env":{"KEY":"SECRET-1"}}"""
+        audit.launch("codex", listOf("claude", joined, "--settings", """ {"a":"SECRET-2"}"""))
+
+        assertFalse("SECRET" in lines.single(), lines.single())
+        assertEquals(2, Regex("<json \\d+ bytes sha256:").findAll(lines.single()).count(), lines.single())
+    }
+
+    @Test
     fun `a carriage return in a head action is escaped`() {
         val (audit, lines) = audit()
 

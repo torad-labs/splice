@@ -20,7 +20,7 @@ internal class UpgradeWrapper(private val output: TerminalOutput, private val pr
 
     /** Activates [release] at [live], whose bytes [keep] put in [previous]. */
     fun activate(live: Path, pristine: Path?, release: Path, previous: Path?) {
-        LiveFile.replace(release, live)
+        LiveFile().replace(release, live)
         report(live, release, pristine, previous)
         keptEdit(live, release)
     }

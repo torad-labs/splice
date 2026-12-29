@@ -94,7 +94,9 @@ internal class UpgradeActivation(
         }
         if (shim != null && Files.exists(shim)) {
             attempt(failed, layout.liveShim.fileName.toString()) {
-                Files.copy(shim, layout.liveShim, StandardCopyOption.REPLACE_EXISTING)
+                // An activation that stopped before it replaced the shim left nothing to put back.
+                val untouched = Files.exists(layout.liveShim) && Files.mismatch(shim, layout.liveShim) == -1L
+                if (!untouched) Files.copy(shim, layout.liveShim, StandardCopyOption.REPLACE_EXISTING)
             }
         } else if (!hadShim) {
             // No shim before this activation: the one the wrapper wrote is the new release's, and a

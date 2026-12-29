@@ -39,7 +39,7 @@ internal class UpgradeHub(
         val hadLive = pair.associateWith { Files.isRegularFile(share.resolve(it)) }
         pair.forEach { keep(it, fromDir) }
         pair.forEach {
-            LiveFile.replace(dir.resolve(it), share.resolve(it))
+            LiveFile().replace(dir.resolve(it), share.resolve(it))
             swapped[it] = hadLive.getValue(it)
         }
     }
@@ -47,7 +47,7 @@ internal class UpgradeHub(
     /** Puts back what [swap] replaced for [name]: the copy kept in [fromDir], or no program when none was live. */
     fun restore(name: String, hadLive: Boolean, fromDir: Path) {
         val live = share.resolve(name)
-        if (hadLive) LiveFile.replace(fromDir.resolve(name), live) else Files.deleteIfExists(live)
+        if (hadLive) LiveFile().replace(fromDir.resolve(name), live) else Files.deleteIfExists(live)
     }
 
     /** Says the pair went in, and has a running front take it by reload over splice's own units only. */
@@ -63,6 +63,6 @@ internal class UpgradeHub(
         val kept = fromDir.resolve(name)
         if (Files.isRegularFile(kept) && Files.mismatch(live, kept) == -1L) return
         Files.createDirectories(fromDir)
-        LiveFile.replace(live, kept)
+        LiveFile().replace(live, kept)
     }
 }

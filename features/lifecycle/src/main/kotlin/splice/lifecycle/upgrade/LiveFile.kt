@@ -6,7 +6,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
-internal object LiveFile {
+internal class LiveFile {
     fun replace(from: Path, to: Path) {
         val tmp = to.resolveSibling(".${to.fileName}.upgrade-${ProcessHandle.current().pid()}-${System.nanoTime()}.tmp")
         try {

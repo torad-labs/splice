@@ -96,20 +96,9 @@ class TranscriptHistoryReplayTest {
         assertListed(sessions(0..newest), refresh(index, listOf(root)))
     }
 
-    /** Overwrites each line of the root's history with a row of the same length for a session Claude Code never wrote,
-     *  keeping the file's newlines, its length and its stamp. A refresh has no reason to read these bytes again, and
-     *  one that did would list that session. A line too short for the row, such as "{not json", is left as it was;
-     *  every generated line that names a session is longer. */
     private fun overwrite(root: SessionHistoryRoot) {
         val file = root.dir.resolve("history.jsonl")
-        if (!Files.exists(file)) return
-        val stamp = Files.getLastModifiedTime(file)
-        val lines = Files.readString(file).split('\n').map { line ->
-            val room = line.encodeToByteArray().size - READ_AGAIN_ROW.length
-            if (room < 0) line else READ_AGAIN_ROW.dropLast(1) + " ".repeat(room) + "}"
-        }
-        Files.writeString(file, lines.joinToString("\n"))
-        Files.setLastModifiedTime(file, stamp)
+        if (Files.exists(file)) ReadHistory(file).overwrite()
     }
 
     private fun refresh(index: TranscriptHistoryIndex, roots: List<SessionHistoryRoot>): SessionHistoryScan {
@@ -152,13 +141,8 @@ class TranscriptHistoryReplayTest {
         )
     }
 
-    /** Compares entry by entry, so a miss names the session and does not print both lists of sixty thousand. */
-    private fun assertListed(expected: List<SessionHistoryEntry>, scan: SessionHistoryScan) {
-        assertEquals(emptyList<String>(), scan.errors)
-        assertEquals(expected.size, scan.sessions.size, "sessions listed")
-        val wrong = expected.indices.firstOrNull { expected[it] != scan.sessions[it] }
-        assertEquals(null, wrong?.let { "session $it: expected ${expected[it]}, listed ${scan.sessions[it]}" })
-    }
+    private fun assertListed(expected: List<SessionHistoryEntry>, scan: SessionHistoryScan) =
+        ExpectedSessions(expected).assertListedBy(scan)
 }
 
 /** History rows as Claude Code writes them, built by hand: each draws what the real file repeats or leaves out. */
@@ -202,9 +186,6 @@ private val JUNK = listOf(
     "{\"display\":\"a prompt that names no session\",\"timestamp\":3}\n",
     "{\"sessionId\":\"not an id\",\"display\":\"a session id that cannot be one\",\"timestamp\":4}\n",
 )
-
-/** A row for a session Claude Code never wrote, padded with spaces before its brace to fill a line already read. */
-private const val READ_AGAIN_ROW = """{"sessionId":"read-again"}"""
 
 private const val PROJECT = "/work/atlas"
 private const val ID_DIGITS = 12

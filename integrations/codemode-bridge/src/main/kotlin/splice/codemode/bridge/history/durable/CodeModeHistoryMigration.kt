@@ -24,7 +24,7 @@ internal class CodeModeHistoryMigration(
     fun migrate(key: String): Pair<CodeModeHistoryState, CodeModeJournaled> {
         val old = paths.legacy(key)
         val live = paths.journal(key)
-        val staging = live.resolveSibling("${live.fileName}.migrating")
+        val staging = paths.migrating(live)
         val migrated = HeapText.Reader.read(old, heap).use { stage ->
             val legacy = json.decodeFromString<CodeModeHistoryState>(stage.text)
             CodeModeHistoryValidation.legacy(legacy, key)

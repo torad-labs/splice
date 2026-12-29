@@ -96,7 +96,8 @@ step "head contract + packaging: mockchat2 (claude-mockchat2--mock-chat-2 @64k, 
 # it reports so any other row compacts at its own window, so the blob Claude Code pipes back is in
 # client units. The daemon reads a post back to real units only from a reply it served, so the
 # scaled check drives a real turn on the 128k row of the 64k mockchat2 session first, naming the
-# session's window as a launch does (x-splice-client-window): the mock bills 12 input tokens, the reply
+# session's window as a launch does (x-splice-client-window) and the row by its own id, since Claude Code sizes a
+# claude- id from its own table whatever the launch said. The mock bills 12 input tokens, the reply
 # must report 6 (64k client / 128k row), and posting those 6 back must read "12/128k" under the row's
 # label, not the client's 6/64k. A post that matches no served reply
 # carries no factor the daemon can trust and is shown as sent: the pinned row is that control.
@@ -119,7 +120,7 @@ scaled_row() {
   usage="$(curl_mgmt -f -X POST "http://127.0.0.1:$CHAT2_HEAD_PORT/v1/messages" \
     -H 'Content-Type: application/json' -H "x-claude-code-session-id: $session" \
     -H 'x-splice-client-window: 64000' \
-    -d '{"model":"claude-mockchat2--mock-chat-2-big","max_tokens":16,"stream":false,"messages":[{"role":"user","content":"hi"}]}' |
+    -d '{"model":"mock-chat-2-big","max_tokens":16,"stream":false,"messages":[{"role":"user","content":"hi"}]}' |
     bun -e 'const u = JSON.parse(await Bun.stdin.text()).usage ?? {}; console.log(JSON.stringify({input_tokens: u.input_tokens ?? 0, cache_read_input_tokens: u.cache_read_input_tokens ?? 0, cache_creation_input_tokens: u.cache_creation_input_tokens ?? 0}))')" || {
     echo "no turn on the 128k row"; return 1; }
   echo "reply usage: $usage"

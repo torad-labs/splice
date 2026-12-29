@@ -11,7 +11,12 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.ForeignHostLog
@@ -43,17 +48,46 @@ class SuggestionMarkedLiveTest {
     private val hub = LiveReplies(HeapBudget(heapLimitBytes = Long.MAX_VALUE, budgetBytes = Long.MAX_VALUE / 4))
 
     @Test
-    fun `the request for the person's next message is a suggestion`() {
-        assertEquals(true, suggested("""{"role":"user","content":[{"type":"text","text":"$SUGGESTION"}]}"""))
+    fun `a suggestion is told apart from a reply and stands for who joins later, until the session's next turn`() {
+        val asking = """{"role":"user","content":[{"type":"text","text":"$SUGGESTION"}]}"""
+        val suggested = answered(asking, "run the tests")
+        val late = events()
+        assertEquals(listOf("hello", "turn", "text", "end"), late.map { it.first })
+        assertEquals("true", late[1].second["suggestion"].toString())
+        assertEquals("\"run the tests\"", late[2].second["delta"].toString())
+        assertEquals("[]", late[0].second["live"].toString(), "it is no turn in flight")
+        assertEquals(suggested.id, late[1].second["turn"]?.jsonPrimitive?.content)
+
+        val history = """$asking,{"role":"assistant","content":"run it"}"""
+        val own = answered("""$history,{"role":"user","content":"hello"}""", "On it.")
+        assertFalse(own.facts.suggestion, "an earlier request for a suggestion is history")
+        assertEquals(listOf("hello"), events().map { it.first })
     }
 
-    @Test
-    fun `the person's own message after one is a reply`() {
-        val history = """{"role":"user","content":"$SUGGESTION"},{"role":"assistant","content":"run it"}"""
-        assertEquals(false, suggested("""$history,{"role":"user","content":"hello"}"""))
+    /** The turn of [messages], answered with [text] while nobody follows, and over. */
+    private fun answered(messages: String, text: String): LiveReply {
+        val reply = requireNotNull(hub.begin(request(messages), "x"))
+        reply.frame(frame("message_start", """"message":{"id":"msg","content":[]}"""))
+        reply.frame(frame("content_block_start", """"index":0,"content_block":{"type":"text","text":""}"""))
+        reply.frame(frame("content_block_delta", """"index":0,"delta":{"type":"text_delta","text":"$text"}"""))
+        reply.frame("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+        reply.close(errorFollows = false)
+        reply.settle()
+        return reply
     }
 
-    private fun suggested(messages: String): Boolean? = hub.begin(request(messages), "x")?.facts?.suggestion
+    private fun frame(type: String, fields: String) = "event: $type\ndata: {\"type\":\"$type\",$fields}\n\n"
+
+    /** What someone who follows the session now is sent at once. */
+    private fun events(): List<Pair<String, JsonObject>> {
+        val follow = hub.follow(SESSION) {}
+        val sent = listOf(follow.hello) + generateSequence { follow.events.tryReceive().getOrNull() }
+        follow.leave()
+        return sent.map { event ->
+            val (name, data) = event.trim().lines()
+            name.removePrefix("event: ") to Json.parseToJsonElement(data.removePrefix("data: ")).jsonObject
+        }
+    }
 
     /** A streamed request with [messages], prepared by the preparation a head runs. */
     private fun request(messages: String): Preparation.Ready {

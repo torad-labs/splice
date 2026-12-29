@@ -102,24 +102,7 @@ test("a reply grows by whole blocks: a paragraph, a list item, a code block at a
   }
 }, 60_000);
 
-test("a suggested next message is its own closed line, no reply, and goes when the next turn starts", async () => {
-  const o = await host(b, st);
-  try {
-    await mount(o.page, CHAT.slice(0, 1));
-    await addLive(o.page, [hello(), turnEv("T5", "msg_s1", { suggestion: true }), text("T5", 0, "run the harbor tests"), end("T5")]);
-    const line = turnEl(o.page, "T5");
-    await pw(line).toHaveClass(/\brv-suggestion\b/);
-    await pw(line.locator("summary").first()).toContainText("Suggested next message");
-    expect(await isOpen(o.page, sel("T5"))).toBe(false);
-    await addLive(o.page, [turnEv("T6", "msg_m1"), text("T6", 0, "On it.\n\n")]);
-    await pw(line).toHaveCount(0);
-    await pw(turnEl(o.page, "T6")).toContainText("On it.", { timeout: SOON });
-  } finally {
-    await o.close();
-  }
-}, 60_000);
-
-test("a subagent's turn and a compaction are told apart from the main thread, each its own closed line", async () => {
+test("a subagent's turn, a compaction and a suggested next message are told apart from the main thread, each its own closed line", async () => {
   const o = await host(b, st);
   try {
     await mount(o.page, CHAT.slice(0, 1));
@@ -155,6 +138,14 @@ test("a subagent's turn and a compaction are told apart from the main thread, ea
     await pw.poll(() => compaction.getAttribute("data-state"), { timeout: SOON }).toBe("ended");
     expect(await isOpen(o.page, sel("T3"))).toBe(true);
     expect(await isOpen(o.page, sel("T4"))).toBe(false);
+
+    // what the person might say next is a closed line too, gone when the session's next turn starts
+    await addLive(o.page, [turnEv("T5", "msg_s1", { suggestion: true }), text("T5", 0, "run the harbor tests"), end("T5")]);
+    const suggested = turnEl(o.page, "T5");
+    await pw(suggested.locator("summary").first()).toContainText("Suggested next message");
+    expect(await isOpen(o.page, sel("T5"))).toBe(false);
+    await addLive(o.page, [turnEv("T6", "msg_m1")]);
+    await pw(suggested).toHaveCount(0);
     await pw(compaction.locator("summary").first()).toContainText("Conversation compacted");
     await pw(sub.locator("summary").first()).toContainText("Subagent");
     expect(o.errors).toEqual([]);

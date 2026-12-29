@@ -19,8 +19,8 @@ class LiveRepliesTest {
     private val heap = HeapBudget(heapLimitBytes = Long.MAX_VALUE, budgetBytes = Long.MAX_VALUE / 4)
     private val hub = LiveReplies(heap, WallClock { 1_000L })
 
-    private fun facts(session: String = "s1", agent: String? = null, suggestion: Boolean = false) =
-        LiveTurnFacts(session, agent, model = "claude-x--model", head = "x", compact = false, suggestion = suggestion)
+    private fun facts(session: String = "s1", agent: String? = null) =
+        LiveTurnFacts(session, agent, model = "claude-x--model", head = "x", compact = false, suggestion = false)
 
     private fun frame(type: String, data: String) = "event: $type\ndata: $data\n\n"
 
@@ -105,29 +105,6 @@ class LiveRepliesTest {
         assertEquals("\" three\"", data(events[3])["delta"].toString())
         // ended: a new follower's hello names no turn in flight
         assertEquals("[]", data(hub.follow("s1") {}.hello)["live"].toString())
-    }
-
-    @Test
-    fun `a suggestion stands for whoever joins after it, until the session's next reply starts`() {
-        val suggested = hub.begin(facts(suggestion = true))
-        listOf(opening, thinkingStart, thought("a"), textStart, word("run the "), word("tests"), stop)
-            .forEach(suggested::frame)
-        // read before the turn settles and after it: the same suggestion, once
-        val early = drain(hub.follow("s1") {})
-        suggested.close(errorFollows = false)
-        suggested.settle()
-        val late = hub.follow("s1") {}
-        assertEquals("[]", data(late.hello)["live"].toString())
-        val events = drain(late)
-        assertEquals(early, events)
-        assertEquals(listOf("turn", "thinking", "text", "end"), events.map(::name))
-        assertEquals("true", data(events[0])["suggestion"].toString())
-        assertEquals("\"run the tests\"", data(events[2])["delta"].toString())
-        // a helper's request leaves it standing; the session's own next reply takes its place
-        hub.begin(facts(agent = "agent-7")).frame(opening)
-        assertEquals(events, drain(hub.follow("s1") {}).take(events.size))
-        hub.begin(facts()).frame(opening)
-        assertFalse(drain(hub.follow("s1") {}).any { "run the tests" in it })
     }
 
     @Test

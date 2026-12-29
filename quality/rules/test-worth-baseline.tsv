@@ -682,7 +682,7 @@ no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddRefusalText
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddRequestReaderTest.kt	4
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddSecondProviderTest.kt	3
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddWriteOwnerOnlyTest.kt	1
-no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/ApiRateCardsTest.kt	4
+no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/ApiRateCardsTest.kt	3
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/DeepSeekProfileTest.kt	5
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/OpenRouterProfileTest.kt	3
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/SpeedRateCardsTest.kt	5

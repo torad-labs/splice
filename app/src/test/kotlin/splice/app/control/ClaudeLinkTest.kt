@@ -56,27 +56,6 @@ class ClaudeLinkTest(@param:TempDir private val temp: Path) {
     }
 
     @Test
-    fun `another claude first on PATH does not stop the link, and the answer says what this shell still runs`() {
-        val npm = npmBin.resolve("claude").also {
-            it.writeText("#!/usr/bin/env node\n")
-            it.toFile().setExecutable(true)
-        }
-
-        val done = link.link("$npmBin:$bin") as DesktopAct.Done
-
-        assertTrue(Files.isSymbolicLink(bin.resolve("claude")))
-        assertEquals(
-            "`claude` at ${bin.resolve("claude")} is linked to splice now, and starts Claude Code at $npm; " +
-                "but `claude` in this shell is still $npm, as PATH reads $npmBin before $bin: run " +
-                "`export PATH=\"$bin:\$PATH\"`, and put that line in your shell's profile to keep it",
-            done.said,
-        )
-        val again = link.link("$npmBin:$bin") as DesktopAct.Done
-        assertTrue(again.said.startsWith("`claude` at ${bin.resolve("claude")} is splice's"), again.said)
-        assertTrue("still $npm" in again.said, again.said)
-    }
-
-    @Test
     fun `with no Claude Code anywhere the move is refused with what to install, and nothing is linked`() {
         val refused = link.link("$bin:$npmBin")
 

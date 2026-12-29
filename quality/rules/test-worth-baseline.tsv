@@ -1955,4 +1955,4 @@ no-entrance	tools/release/test/website.test.ts	21
 no-entrance	tools/release/test/workflow.test.ts	10
 no-entrance	tools/release/test/zip.test.ts	3
 no-entrance	tools/screen-review/browser.test.ts	7
-no-entrance	tools/screen-review/server.test.ts	6
+no-entrance	tools/screen-review/server.test.ts	5

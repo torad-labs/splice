@@ -180,6 +180,31 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
         }
 
     @Test
+    fun `permission waits stay on the computer and hold signed input without answering the prompt`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                calls.start()
+                val event = ProjectHook(target.session, "t", "permission")
+                assertEquals(HttpStatusCode.NoContent, calls.hook(event).status)
+                calls.queue(target, "waiting")
+                val receipt = client.get("$PHONE_API/waiting") {
+                    header(HttpHeaders.Authorization, "Bearer ${daemon.mgmtToken}")
+                }.json()
+                assertEquals("queued", receipt.str("delivery"))
+                assertEquals(
+                    "A permission question is open in Claude Desktop; answer it at the computer.",
+                    receipt.str("reason"),
+                )
+                assertEquals(HttpStatusCode.NoContent, calls.poll(target).status)
+                assertEquals(HttpStatusCode.NoContent, calls.hook(event.copy(event = "clear")).status)
+                assertEquals(PHONE_WORDS, calls.poll(target).json().str("text"))
+            }
+        }
+
+    @Test
     fun `a clean continuation reserves a successor but a deliberate Stop prevents rearm`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {

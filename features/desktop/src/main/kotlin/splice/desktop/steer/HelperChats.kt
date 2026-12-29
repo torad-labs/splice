@@ -57,11 +57,17 @@ internal class HelperChats(private val paths: SignedSteerPaths) {
         return row[MAIN_PARENT] == JsonPrimitive(main.target) && row["spaceId"] == JsonPrimitive(main.space)
     }
 
-    fun thread(main: ProjectAddress, local: String): ProjectAddress? {
-        val file = paths.projectFile(local) ?: return null
-        val session = JsonScalars.str(read(file), "cliSessionId") ?: return null
-        val address = ProjectAddress(main.space, local, session)
-        return address.takeIf { it != main && member(main, it) != null }
+    /** A permission can be waiting in an ordinary child, not just in the coordinator or its helper. */
+    fun owner(main: ProjectAddress, cli: String): Path? {
+        val parent = mainFile(main) ?: return null
+        if (main.session == cli) return parent
+        return Files.newDirectoryStream(parent.parent, "local_*.json").use { records ->
+            records.asSequence().filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }
+                .filter { read(it)?.get("cliSessionId") == JsonPrimitive(cli) }
+                .map { it.fileName.toString().removeSuffix(".json") }
+                .mapNotNull { member(main, ProjectAddress(main.space, it, cli)) }
+                .singleOrNull()
+        }
     }
 
     fun stopped(worker: HelperThread): Boolean {

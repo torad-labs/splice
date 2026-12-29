@@ -54,8 +54,9 @@ public class ProjectCoordinator internal constructor(
     /** Never accept an instruction or target from the mod. It reports facts or asks for a reserved operation. */
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
+        if (event.event in setOf("clear", "abort", "finish")) clearPermission(event)
         val reply = when (event.event) {
-            "permission", "clear", "ready", "abort" -> {
+            "permission", "ready", "abort" -> {
                 observe(poll, event)
                 null
             }
@@ -65,10 +66,14 @@ public class ProjectCoordinator internal constructor(
         return reply
     }
 
-    internal fun dispatchable(binding: ProjectBinding): ProjectMessage? =
-        inbox.queued(binding.main.space).firstOrNull { message ->
-            message.target != binding.worker?.target && chats.member(binding.main, message.address()) != null
-        }
+    internal fun needsComputer(cli: String): Boolean = permission.containsKey(cli)
+
+    internal fun dispatchable(binding: ProjectBinding): ProjectMessage? {
+        if (needsComputer(binding.main.session)) return null
+        return inbox.queued(binding.main.space).asSequence()
+            .filterNot { needsComputer(it.session) || it.target == binding.worker?.target }
+            .firstOrNull { chats.member(binding.main, it.address()) != null }
+    }
 
     internal fun accepted(bell: HelperBell): Boolean {
         val target = bell.destination ?: return false
@@ -87,6 +92,7 @@ public class ProjectCoordinator internal constructor(
     }
 
     private fun status(main: ProjectAddress): HelperStatus {
+        if (needsComputer(main.session)) return HelperStatus("permission", reason = PERMISSION)
         val binding = book.read().singleOrNull { it.main == main } ?: return HelperStatus("disabled")
         return statusOf(binding)
     }
@@ -112,12 +118,13 @@ public class ProjectCoordinator internal constructor(
         return HelperStatus("limited", worker.target, "Waiting for the next Desktop wake slot.", retry)
     }
 
+    private fun clearPermission(event: ProjectHook) {
+        if (permission.remove(event.session, event.turn)) inbox.notifySession(event.session)
+        if (event.event != "clear") ready.remove(event.session)
+    }
+
     private fun observe(poll: ProjectPoll, event: ProjectHook) {
         val cli = event.session
-        if (event.event == "clear") {
-            permission.remove(cli, event.turn)
-            return
-        }
         if (event.event == "ready") {
             val ticket = event.token ?: return
             if (inbox.confirmedBy(ticket, cli, poll)) {
@@ -131,14 +138,10 @@ public class ProjectCoordinator internal constructor(
     }
 
     private fun observedBinding(poll: ProjectPoll, cli: String): ProjectBinding? {
-        val binding = book.read().firstOrNull { it.worker?.session == cli || it.main.session == cli } ?: return null
-        val address = if (cli == binding.main.session) {
-            binding.main
-        } else {
-            binding.worker?.target?.let { chats.thread(binding.main, it) } ?: return null
+        return book.read().singleOrNull { binding ->
+            val file = chats.owner(binding.main, cli)
+            file != null && poll.owns(file, cli)
         }
-        val file = chats.member(binding.main, address) ?: return null
-        return binding.takeIf { poll.owns(file, cli) }
     }
 
     private fun observeBound(binding: ProjectBinding, event: ProjectHook) {

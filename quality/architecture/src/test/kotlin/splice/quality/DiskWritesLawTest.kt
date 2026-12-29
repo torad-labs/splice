@@ -728,7 +728,10 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/MaterializeFiles.kt" to mapOf(
         "Files.move(" to 1,
     ),
-    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf("writeAtomic0600(" to 3),
+    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf(
+        "Files.move(" to 1,
+        "writeAtomic0600(" to 1,
+    ),
     // splice's /login, the one file it lays in the person's Claude folder: created only where nothing is there, and
     // one of splice's own written again (door-default, decision 5).
     "integrations/claude-code/src/main/kotlin/splice/client/login/DoorLogin.kt" to mapOf(

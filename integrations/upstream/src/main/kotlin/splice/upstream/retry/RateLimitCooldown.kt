@@ -96,6 +96,15 @@ public class RateLimitCooldown public constructor(
         onAttributedLimit?.run()
     }
 
+    /** Runs after each refusal this cooldown recorded, once what it said is in place. */
+    internal var onRefused: Runnable? by holds::onRefused
+
+    /** Whether anything a refusal left is still in force: the horizon, the selection cooldown, the provider's reset or a
+     *  plan window. */
+    internal val standing: Boolean
+        get() = maxOf(remainingMs(), unavailableForMs(), providerUnavailableForMs()) > 0L ||
+            planHold.models().isNotEmpty()
+
     /** A terminal refusal from this credential, only while its existing cooldown is active. Never persisted. */
     internal val terminalLimit: FailureCause.Provider.Limited?
         get() = synchronized(holds) { terminalCause.takeIf { clock() < terminalUntilMs && remainingMs() > 0L } }

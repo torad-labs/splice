@@ -13,7 +13,6 @@
 // live 2026-09-16 on claude-deepseek, attempts=1, 234ms) used to end a turn that a retry would have completed.
 package splice.upstream.transport
 
-import splice.core.util.Cancellables
 import splice.core.util.WallClock
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
@@ -105,11 +104,6 @@ public class TransportFailures {
         if (e is CancellationException) throw e
         return classifyTransport(e) ?: TransportFailurePhase.POST_SEND
     }
-
-    /** Inline so a suspend execute inside [block] inlines into the caller's coroutine
-     *  (Cancellables.runCatchingCancellable takes a non-suspend lambda). */
-    internal inline fun <R> catchCancellable(block: () -> R): Result<R> =
-        Cancellables.runCatchingCancellable(block)
 }
 
 internal const val MAX_CAUSE_DEPTH = 8
@@ -118,14 +112,9 @@ internal const val MAX_CAUSE_DEPTH = 8
  *  sleeps it. HD-19: every sleep goes through [waiter], so a test replaces the WAIT without re-authoring what decides
  *  it, and a recording waiter turns a schedule into an assertion on a list. */
 public class RetryPacing(
-    private val waiter: Waiter = ProcessWaiter(),
+    internal val waiter: Waiter = ProcessWaiter(),
     /** The wall clock this client dates a failed answer by (failure-handling slice 3): a Retry-After date or a reset a
      *  provider names is read against the instant the answer came, and so is the hold it arms. One clock, so a head
      *  on a test's virtual time reads a recorded reset as the provider meant it. */
     internal val wall: WallClock = WallClock(System::currentTimeMillis),
-) {
-    /** Sleeps a wait RetryEngine named, for a post with no turn around it. */
-    internal suspend fun wait(ms: Long) {
-        waiter.wait(ms)
-    }
-}
+)

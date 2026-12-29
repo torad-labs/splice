@@ -40,6 +40,10 @@ public data class FailedReply(
     val answeredAt: Instant,
     val bodyRefusedAsTooLarge: Boolean = false,
 ) {
+    /** The provider's own message in [body], parsed once for the cause and the evidence. Unmasked: whoever shows it
+     *  masks it with [sent] first. */
+    internal val providerMessage: String? = ErrorMessage.of(body)
+
     /** The header named [name], whatever case the reply spelled it in. */
     public fun header(name: String): String? =
         headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value

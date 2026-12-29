@@ -32,6 +32,7 @@ import splice.core.failure.Position
 import splice.core.usage.PlanLimit
 import splice.core.usage.PlanLimits
 import splice.core.util.LocalTimeText
+import splice.upstream.CLIENT_STOP_PHRASES
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.ProviderDeviation
 import splice.upstream.failure.Replies
@@ -234,16 +235,6 @@ class UpstreamClientPlanLimitTest {
 // The words which end a persistent client's wait when they reach it.
 private const val PLAN_BODY =
     """{"type":"error","error":{"type":"rate_limit_error","message":"Extra usage is required to keep going."}}"""
-
-// Claude Code 2.1.257's stop phrases.
-private val CLIENT_STOP_PHRASES = listOf(
-    "service_spend_limit_reached",
-    "exceeded_limit",
-    "credits_required",
-    "usage credits are required",
-    "extra usage is required",
-    "out_of_credits",
-)
 
 private const val HOUR_S = 3_600L
 private const val TOO_MANY_REQUESTS = 429

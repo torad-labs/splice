@@ -31,7 +31,7 @@ internal sealed class CodexPlan {
 
     data class Update(val file: PeerFile) : CodexPlan()
 
-    data class Same(val file: PeerFile) : CodexPlan()
+    data object Same : CodexPlan()
 
     data class Refused(val why: PeerRefusal, val reason: String) : CodexPlan()
 }
@@ -87,7 +87,7 @@ internal class CodexPeers {
             harness = null,
             generation = if (previousOwner != nextCodex.owner) current.generation + 1L else current.generation,
         )
-        return if (next == current) CodexPlan.Same(current) else CodexPlan.Update(next)
+        return if (next == current) CodexPlan.Same else CodexPlan.Update(next)
     }
 
     private fun updateConflict(current: PeerFile, request: CodexRequest, owner: PeerFileOwner?): String? = when {

@@ -56,7 +56,8 @@ private const val MAX_TOKEN_CHARS = 256
 // why: the scheme Claude Code writes before a socket path in every `from` address.
 private const val ADDRESS_SCHEME = "uds:"
 
-private val OTHERS = setOf(
+/** The modes a peer's socket and its folder may not have: each is this user's alone. */
+internal val groupOrOthers: Set<PosixFilePermission> = setOf(
     PosixFilePermission.GROUP_READ,
     PosixFilePermission.GROUP_WRITE,
     PosixFilePermission.GROUP_EXECUTE,
@@ -212,7 +213,7 @@ public class PeerNoteSocket(
 
     private fun onlyThisUser(path: Path): Boolean {
         if (Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).name != user) return false
-        return Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS).none { it in OTHERS }
+        return Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS).none { it in groupOrOthers }
     }
 }
 

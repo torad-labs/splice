@@ -79,6 +79,6 @@ internal class DoorConversationReader {
                 else -> false
             }
         }
-        else -> false
+        null, is JsonObject -> false
     }
 }

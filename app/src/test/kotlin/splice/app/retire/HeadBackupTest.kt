@@ -22,7 +22,7 @@ class HeadBackupTest {
         val before = snapshot(folder)
         val backup = HeadBackup(root.resolve("backups"))
 
-        val done = backup.retire("astra", "claude-astra", plan(folder), lane = null)
+        val done = backup.retire("astra", "claude-astra", plan(folder), lane = null) {}
 
         assertFalse(Files.exists(folder.resolve("settings.json")))
         assertFalse(Files.exists(folder.resolve("commands"), NOFOLLOW_LINKS))
@@ -43,7 +43,7 @@ class HeadBackupTest {
     fun `a file changed since retiring is named, and restore writes over none of it`(@TempDir root: Path) {
         val folder = seeded(root)
         val backup = HeadBackup(root.resolve("backups"))
-        val done = backup.retire("astra", "claude-astra", plan(folder), lane = null)
+        val done = backup.retire("astra", "claude-astra", plan(folder), lane = null) {}
         folder.resolve("settings.json").writeText("""{"mine":true}""")
 
         val manifest = requireNotNull(backup.manifest(done.backup))

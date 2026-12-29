@@ -112,17 +112,19 @@ internal class HeadRetirement(
             contents?.state,
         )
         val done = try {
-            backup.retire(head.key, head.command, plan, onLane)
+            backup.retire(head.key, head.command, plan, onLane) { dir ->
+                val at = LocalDateTime.now().toString()
+                records.retire(CommandRetirement(head.key, head.command, head.selector, dir.toString(), at))
+            }
         } catch (failure: IOException) {
             val why = SafeFailureText.render(failure)
-            said.add("`${head.command}` is not retired: its backup could not be written ($why); nothing of it changed")
+            said.add("`${head.command}` is not retired: its backup could not be kept ($why); nothing of it changed")
             return false
         }
-        val at = LocalDateTime.now().toString()
-        records.retire(CommandRetirement(head.key, head.command, head.selector, done.backup.toString(), at))
         said.add("retired `${head.command}`: its command and splice's settings are in the backup at ${done.backup}")
         if (onLane == HEAD_LANE) said.add(lane.toGateway())
         contents?.others?.forEach { said.add("left as it is, not splice's: $it") }
+        done.changed.forEach { said.add("left as it is, written to while it was being retired: $it") }
         done.stuck.forEach { said.add("$it could not be removed; the backup holds it too") }
         if (head.command != CLAUDE_COMMAND) said.add(modelsStay(head))
         return true

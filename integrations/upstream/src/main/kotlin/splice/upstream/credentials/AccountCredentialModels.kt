@@ -85,7 +85,6 @@ internal data class Observation(
     val renewable: Boolean,
 ) {
     fun initialPresence(configured: Boolean): Boolean = when {
-        identity != null -> true
         presence == AccountCredentialIdentitySource.CredentialPresence.PRESENT -> true
         presence == AccountCredentialIdentitySource.CredentialPresence.MISSING -> false
         else -> configured

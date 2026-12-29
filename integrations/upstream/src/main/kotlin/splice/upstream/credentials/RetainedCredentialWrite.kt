@@ -31,6 +31,16 @@ public fun interface CredentialFileState {
     public fun identity(path: Path): CredentialFileIdentity
 }
 
+/** The state of the file on disk now, which every reader of it takes the same way and each answers for in its own words
+ *  when the read fails. */
+internal class DiskCredentialFileState : CredentialFileState {
+    override fun identity(path: Path): CredentialFileIdentity = CredentialFileIdentity(
+        Files.getLastModifiedTime(path).toMillis(),
+        Files.size(path),
+        CredentialFileDigest.of(path),
+    )
+}
+
 /** A credential document whose write failed, kept and served in the file's place until it is written (codex, grok, kimi
  *  and Claude through [TokenRenewal]; Muse's minted key on its own). [state] reads the file's state; a seam so a test
  *  can land a write between a reader's look at the waiting document and its judgment of it. */
@@ -38,13 +48,7 @@ public class RetainedCredentialWrite(
     private val path: Path,
     private val tag: String,
     private val log: LogSink,
-    private val state: CredentialFileState = CredentialFileState { file ->
-        CredentialFileIdentity(
-            Files.getLastModifiedTime(file).toMillis(),
-            Files.size(file),
-            CredentialFileDigest.of(file),
-        )
-    },
+    private val state: CredentialFileState = DiskCredentialFileState(),
 ) : CredentialText {
     /** The document a failed write was for, and the file as it stood then (null: unknown). A file that can be read and
      *  is not proved to stand so wins. */
@@ -74,7 +78,7 @@ public class RetainedCredentialWrite(
         val before = retained.get()
         // The file as it stands before this write, which a failed write leaves it as: taken first, so a peer's write
         // that lands between the failure and this read is never taken for the state the document stands over.
-        val stood = Cancellables.runCatchingCancellable { identity() }.fold(
+        val stood = Cancellables.runCatchingCancellable { state.identity(path) }.fold(
             onSuccess = { it },
             onFailure = { failure ->
                 HandledFailures.record("upstream.retained_credential.read_stood_identity", failure)
@@ -128,10 +132,9 @@ public class RetainedCredentialWrite(
 
     /** Whether the file is the one [waiting] replaces; null when it cannot be read to tell. One that is gone was signed
      *  out. */
-    private fun stands(waiting: Retained): Boolean? = Cancellables.runCatchingCancellable { identity() }.fold(
-        onSuccess = { it == waiting.stood },
-        onFailure = { if (it is NoSuchFileException) false else null },
-    )
-
-    private fun identity(): CredentialFileIdentity = state.identity(path)
+    private fun stands(waiting: Retained): Boolean? =
+        Cancellables.runCatchingCancellable { state.identity(path) }.fold(
+            onSuccess = { it == waiting.stood },
+            onFailure = { if (it is NoSuchFileException) false else null },
+        )
 }

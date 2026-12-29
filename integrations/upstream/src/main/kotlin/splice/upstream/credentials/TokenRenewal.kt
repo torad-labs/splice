@@ -21,7 +21,6 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.StateMemory
 import splice.core.util.WallClock
-import splice.storage.auth.CredentialFileDigest
 import splice.storage.auth.CredentialFileIdentity
 import splice.storage.auth.InvalidGrantLatch
 import splice.upstream.retry.SingleFlight
@@ -64,6 +63,7 @@ public class TokenRenewal(
     private val flight = SingleFlight<RefreshOutcome>()
     private val background = prefetchScope?.let { BackgroundCredentialRefresh(it, tag, log) }
     private val statFailures = StateMemory()
+    private val fileState = DiskCredentialFileState()
 
     /** G15: a confirmed invalid_grant against this exact file state is not posted again; a new file state lifts it. */
     public val latch: InvalidGrantLatch = InvalidGrantLatch()
@@ -145,11 +145,7 @@ public class TokenRenewal(
     /** The credential file's identity (DR-176, V4-70: its mtime, size and content digest), or null when it cannot be
      *  read, which the latch treats as unknown and never suppresses on. One line per change of failure. */
     public fun identity(): CredentialFileIdentity? = Cancellables.runCatchingCancellable {
-        CredentialFileIdentity(
-            Files.getLastModifiedTime(authPath).toMillis(),
-            Files.size(authPath),
-            CredentialFileDigest.of(authPath),
-        )
+        fileState.identity(authPath)
     }.onSuccess {
         statFailures.clear()
     }.onFailure {

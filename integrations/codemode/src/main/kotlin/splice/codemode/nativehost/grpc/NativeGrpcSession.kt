@@ -16,6 +16,11 @@ internal interface NativeGrpcSessionSink {
 
 internal interface NativeGrpcRunSink {
     fun emit(frame: JsonObject)
+
+    /** Offers a session that a failure ends to no new request. It comes before the failure is reported, because whoever
+     *  hears of it may ask again at once and must then get a new session. [invalidate] comes after the report, because
+     *  it answers everything still waiting with "session closed" instead of what went wrong. */
+    fun withdraw(session: NativeGrpcSession)
     fun invalidate(session: NativeGrpcSession, error: Throwable)
 
     /** The session was closed on purpose. */

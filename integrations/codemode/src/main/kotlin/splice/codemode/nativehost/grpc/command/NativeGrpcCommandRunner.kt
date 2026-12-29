@@ -38,11 +38,10 @@ internal class NativeGrpcCommandRunner(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: StatusRuntimeException) {
-                sink.emit(NativeGrpcFrames.failed(id, NativeGrpcErrors.render(error, activity)))
-                NativeGrpcErrors.invalidate(sink, session, error)
+                val lost = session?.takeIf { NativeGrpcErrors.endsSession(it, error) }
+                failed(id, NativeGrpcErrors.render(error, activity), lost, error)
             } catch (error: NativeGrpcProtocolException) {
-                sink.emit(NativeGrpcFrames.failed(id, error.diagnostic))
-                NativeGrpcErrors.invalidate(sink, session, error)
+                failed(id, error.diagnostic, session?.takeIf { error.invalidatesSession }, error)
             } catch (error: IOException) {
                 sink.emit(NativeGrpcFrames.failed(id, NativeGrpcErrors.render(error, activity)))
             } catch (error: IllegalArgumentException) {
@@ -59,6 +58,13 @@ internal class NativeGrpcCommandRunner(
             if (owner?.response?.isCancelled == true) owner.discard()
         }
         task.start()
+    }
+
+    /** Reports a failure that may also have ended a session, the [lost] one. */
+    private fun failed(id: Long, message: String, lost: NativeGrpcSession?, error: Throwable) {
+        lost?.let(sink::withdraw)
+        sink.emit(NativeGrpcFrames.failed(id, message))
+        lost?.let { sink.invalidate(it, error) }
     }
 
     private fun traceContext(owner: NativeOperation?): NativeTraceElement =

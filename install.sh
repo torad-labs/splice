@@ -1150,6 +1150,8 @@ restore_previous_artifacts() {
 # roll_back <what failed> — restore the previous installation, say which outcome actually happened,
 # and exit 1. A restore that failed keeps the backups and names the commands that finish it by hand.
 roll_back() {
+  # A signal while the install is being put back must not stop the put-back halfway (the EXIT trap would then drop the backups).
+  trap '' INT TERM HUP QUIT
   MUTATING=0
   if restore_previous_artifacts; then
     echo "splice: $1; previous installation restored" >&2

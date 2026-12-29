@@ -10,7 +10,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
 import splice.core.client.SESSION_HEADER
-import splice.core.json.SpliceJson
 import splice.core.topology.Topology
 import splice.core.turn.TERMINAL_DOOR
 import splice.core.util.JsonScalars
@@ -18,13 +17,11 @@ import splice.core.util.JsonWire
 import splice.core.wire.AutoModeReviewMarker
 import splice.core.wire.HttpStatus
 import splice.desktop.catalog.DOOR_MODEL_WAITING
-import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DesktopProviders
 import splice.desktop.catalog.DoorCatalog
 import splice.head.GatewayRead
 import splice.head.GatewayTurn
 import splice.head.ListenerSays
-import splice.http.CappedBodies
 import splice.http.JsonReply
 import splice.http.RefusalVoice
 import splice.server.relay.ProviderFilter
@@ -33,7 +30,7 @@ import splice.server.relay.TeamGateway
 import splice.server.relay.TeamTurnMeta
 
 public class TeamDoor : TeamGateway {
-    private val json = SpliceJson.ignoreUnknown
+    private val body = DoorBody()
     private val routing = DoorRouting()
 
     @Volatile
@@ -66,7 +63,7 @@ public class TeamDoor : TeamGateway {
         scope: TurnProviders,
     ): RoutedTeamTurn? {
         val lineup = open.providers.lineup().serving { open.allows(it, scope.serves) }
-        val request = read(call, voice, lineup) ?: return null
+        val request = body.read(call, voice, lineup.providers, NO_PROVIDER) ?: return null
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
         val ask = DoorAsk(
             request,
@@ -93,15 +90,6 @@ public class TeamDoor : TeamGateway {
     override suspend fun providerModels(serves: ProviderFilter): List<JsonObject>? {
         val open = opened ?: return null
         return DoorCatalog(open.providers.lineup().serving { open.allows(it, serves) }).forwarded
-    }
-
-    /** [call]'s body as a JSON object, under the widest bound a served provider takes; null once [call] is answered. */
-    private suspend fun read(call: ApplicationCall, voice: RefusalVoice, lineup: DesktopLineup): JsonObject? {
-        val widest = lineup.providers.maxByOrNull { it.maxRequestBytes }
-            ?: return refused(call, voice, HttpStatus.BAD_REQUEST, "no provider is served on this server's door")
-        val body = CappedBodies(voice).read(call, widest.maxRequestBytes, widest.requestReadTimeoutMs) ?: return null
-        return JsonScalars.objectOrNull(json, body.decodeToString())
-            ?: refused(call, voice, HttpStatus.BAD_REQUEST, "the request body is not a JSON object")
     }
 
     private suspend fun refused(call: ApplicationCall, voice: RefusalVoice, status: Int, why: String): Nothing? {
@@ -143,11 +131,12 @@ public class TeamDoor : TeamGateway {
                     meta.streamIdleMs,
                 ),
                 withheldHeaders = meta.withheldHeaders,
-                read = GatewayRead(request = request),
+                read = GatewayRead(route.askedModel(ask), request = request),
             )
             if (counting) route.provider.countTokens(call, turn) else route.provider.serve(call, turn)
         }
     }
 }
 
+private const val NO_PROVIDER = "no provider is served on this server's door"
 private const val STARTING = "this server's door opens once its providers are up"

@@ -86,11 +86,12 @@ internal class ResponsesToolResultRenderer(
         is TextBlock -> listOf(text(content.text))
         is ImageBlock -> listOf(imagePart(result, content))
         is DocumentBlock -> documents.toolResult(content, result.toolUseId).parts
-        is UnknownBlock -> listOf(text(omission.text(content)))
-        is ThinkingBlock -> listOf(text(unsupportedText(result, "thinking")))
-        is RedactedThinkingBlock -> listOf(text(unsupportedText(result, "redacted_thinking")))
-        is ToolUseBlock -> listOf(text(unsupportedText(result, "tool_use")))
-        is ToolResultBlock -> listOf(text(unsupportedText(result, "tool_result")))
+        is UnknownBlock,
+        is ThinkingBlock,
+        is RedactedThinkingBlock,
+        is ToolUseBlock,
+        is ToolResultBlock,
+        -> listOf(text(fallbackText(result, content)))
     }
 
     private fun imagePart(result: ToolResultBlock, content: ImageBlock): JsonObject {

@@ -14,6 +14,9 @@ internal class TomlStructurePreflightTest {
     fun `a legal header-first config still passes preflight`() {
         val text = "[daemon]\ncontrol_port = 4400\n\n[providers.x]\ndialect = \"openai-chat\"\n"
         assertEquals(emptyList<IllegalArgumentException>(), TomlStructurePreflight.failures(text))
+
+        val folders = "[projects.\"/aa\"]\nsystem_prompt = \"x\"\n[projects.\"/bb\"]\nsystem_prompt = \"y\"\n"
+        assertEquals(emptyList<IllegalArgumentException>(), TomlStructurePreflight.failures(folders))
     }
 
     // The finding reaches the refusal and the daemon log, so it names a table and a line and never a value. A
@@ -37,5 +40,8 @@ internal class TomlStructurePreflightTest {
         val said = said(doctored)
 
         assertTrue("table [daemon] (line 4) is defined twice" in said, said)
+
+        val folder = "[projects.\"/aa\"]\nsystem_prompt = \"x\"\n[projects.'/aa'] # again\n"
+        assertTrue("table [projects.'/aa'] (line 3) is defined twice" in said(folder), said(folder))
     }
 }

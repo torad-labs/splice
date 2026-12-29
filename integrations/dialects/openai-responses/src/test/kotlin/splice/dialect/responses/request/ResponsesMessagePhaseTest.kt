@@ -14,10 +14,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 private val LITE = ResponsesQuirks(
     providerTag = "claudex",
@@ -40,23 +38,7 @@ private const val HISTORY = """{"model":"claude-codex--gpt-6-sol","stream":true,
 
 private fun input(body: String, upstreamModel: String): List<JsonObject> {
     val parsed = AnthropicParse.parseAnthropicBody(body)
-    val opts = BuildOptions(
-        compact = false,
-        models = ModelIds(
-            original = "claude-codex--$upstreamModel",
-            upstream = upstreamModel,
-        ),
-        reasoning = RequestedReasoning(
-            effort = "high",
-            summary = "detailed",
-            display = ReasoningDisplay.TEXT,
-        ),
-        handoff = ReasoningHandoff(
-            replay = InjectPriorReasoning(false),
-            decode = { null },
-        ),
-    )
-    val req = ResponsesRequestBuilder(LITE).build(parsed.typed, parsed.raw, opts).req
+    val req = ResponsesRequestBuilder(LITE).build(parsed.typed, parsed.raw, codexOptions(upstreamModel)).req
     return req["input"]!!.jsonArray.map { it.jsonObject }
 }
 

@@ -1,10 +1,6 @@
-// NEW: V4-156 — the statusline route's per-head renderer cache, moved verbatim out of
-// StatuslineRoute.kt, which carried it as two of its five declared types. The route grew into
-// concentration band HIGH (own growth, V4-37/V4-45 session cost and perf skips); the cache is a
-// self-contained unit with its own lock and no reference back to the route, so it stands alone.
 package splice.usage.statusline
 
-import splice.core.model.ModelCatalog
+import splice.usage.UsageHead
 
 /** Builds the renderer for a head whose cached one no longer matches — the miss branch of
  *  [RendererCache.get], named for that role rather than its `() -> StatuslineRenderer` shape. */
@@ -16,32 +12,32 @@ internal fun interface BuildRenderer {
  *  captured at its construction still hold; a change rebuilds it. Thread-safe: ticks for many
  *  heads land concurrently on Ktor dispatcher threads. */
 internal class RendererCache {
-    // Label is part of the match (DR-22a): the renderer captures it at construction, so a
-    // roots-only check rendered a runtime-renamed head's stale label for the daemon's life.
+    // Everything the renderer captures at construction is part of the match (DR-22a): what is left out
+    // here stays stale on the line, for the daemon's life, once the head is renamed or replaced.
     private class Entry(
-        val roots: List<String>,
-        val label: String,
-        val catalog: ModelCatalog?,
+        private val roots: List<String>,
+        private val head: UsageHead,
         val renderer: StatuslineRenderer,
     ) {
-        fun matches(roots: List<String>, label: String, catalog: ModelCatalog?): Boolean =
-            this.roots == roots && this.label == label && this.catalog === catalog
+        fun matches(roots: List<String>, head: UsageHead): Boolean = listOf(
+            this.roots == roots,
+            this.head.label == head.label,
+            this.head.anthropicUpstream == head.anthropicUpstream,
+            this.head.statusline.catalog === head.statusline.catalog,
+            this.head.statusline.clientWindows === head.statusline.clientWindows,
+            this.head.sinks.accountPool === head.sinks.accountPool,
+            this.head.sinks.perf === head.sinks.perf,
+        ).all { it }
     }
 
     private val entries = HashMap<String, Entry>()
 
-    fun get(
-        key: String,
-        label: String,
-        roots: List<String>,
-        catalog: ModelCatalog? = null,
-        create: BuildRenderer,
-    ): StatuslineRenderer = synchronized(entries) {
-        val cached = entries[key]
-        if (cached != null && cached.matches(roots, label, catalog)) {
+    fun get(head: UsageHead, roots: List<String>, create: BuildRenderer): StatuslineRenderer = synchronized(entries) {
+        val cached = entries[head.key]
+        if (cached != null && cached.matches(roots, head)) {
             cached.renderer
         } else {
-            create().also { entries[key] = Entry(roots.toList(), label, catalog, it) }
+            create().also { entries[head.key] = Entry(roots.toList(), head, it) }
         }
     }
 }

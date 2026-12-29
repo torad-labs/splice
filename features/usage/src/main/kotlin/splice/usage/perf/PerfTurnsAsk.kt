@@ -39,4 +39,11 @@ internal data class AskedWindow(
     val asks: List<AskedWindow> = emptyList(),
     /** The project snapshot this request's rows are tagged from. */
     val tags: ProjectTags = NoProjectTags,
-)
+) {
+    /** Reads the session tags of every project this request asks about, its further questions included. Called once
+     *  the request is known to read rows, and before any head's row lock is held. */
+    fun takeProjects() {
+        filter.attribution.sessions?.take()
+        asks.forEach { it.takeProjects() }
+    }
+}

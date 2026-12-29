@@ -21,6 +21,7 @@ import kotlinx.serialization.json.putJsonObject
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.storage.io.PathProbe
 import java.nio.file.Path
 
 /** Where Desktop keeps its 3P configuration, and what splice's own configuration and its `_meta.json` entry hold. */
@@ -91,7 +92,7 @@ public class DesktopAppConfig(
             put("inferenceProvider", "gateway")
             put(APP_GATEWAY_BASE_URL, door)
             put("inferenceGatewayAuthScheme", "bearer")
-            put("inferenceCredentialHelper", helper)
+            put(CREDENTIAL_HELPER, helper)
             put("inferenceCredentialHelperTtlSec", HELPER_TTL_SEC)
             putJsonObject(APP_HEADERS) { put(APP_MODE_HEADER, APP_MODE) }
         }
@@ -111,6 +112,9 @@ public class DesktopAppConfig(
     /** The door address configuration [config] gives Desktop, or null when it gives none. */
     public fun door(config: JsonObject): String? = JsonScalars.str(config, APP_GATEWAY_BASE_URL)
 
+    /** The program configuration [config] has Desktop run for its credential, or null when it names none. */
+    public fun credentialHelper(config: JsonObject): String? = JsonScalars.str(config, CREDENTIAL_HELPER)
+
     /** The configuration [meta] applies, or null when it applies none. */
     public fun applied(meta: JsonObject): String? = JsonScalars.str(meta, APPLIED_ID)?.ifEmpty { null }
 
@@ -118,19 +122,21 @@ public class DesktopAppConfig(
     public fun nameOf(meta: JsonObject, id: String): String? =
         entries(meta).firstOrNull { JsonScalars.str(it, ENTRY_ID) == id }?.let { JsonScalars.str(it, ENTRY_NAME) }
 
-    /** [meta] (or a new one, when there is none) with splice's entry [id] listed once and applied. Every other entry
+    /** [meta] (or a new one, when there is none) with splice's entry [id] listed once, the first where it was listed
+     *  already, and applied. Every other entry
      *  and field is kept as it was, except any stale `hybridPointer`, which Claude Desktop prefers over `appliedId`
      *  and clears itself when applying a library entry. An [id] Desktop does not read is refused: applying it would
      *  leave Desktop off the door with nothing said. */
     public fun withSplice(meta: JsonObject?, id: String): JsonObject {
         require(DesktopConfigId.valid(id)) { "Claude Desktop does not read a configuration named $id" }
         val before = JsonObject((meta ?: JsonObject(emptyMap())) - HYBRID_POINTER_KEY)
-        val listed = entries(before).any { JsonScalars.str(it, ENTRY_ID) == id }
         val entry = buildJsonObject {
             put(ENTRY_ID, id)
             put(ENTRY_NAME, SPLICE_NAME)
         }
-        val entries = if (listed) before[ENTRIES] ?: JsonArray(listOf(entry)) else JsonArray(entries(before) + entry)
+        val listed = (before[ENTRIES] as? JsonArray).orEmpty() + entry
+        val first = listed.indexOfFirst { listsAs(it, id) }
+        val entries = JsonArray(listed.filterIndexed { at, held -> at == first || !listsAs(held, id) })
         return JsonObject(applying(before, id) + (ENTRIES to entries))
     }
 
@@ -156,6 +162,9 @@ public class DesktopAppConfig(
         if (APPLIED_ID !in meta) return mapOf(APPLIED_ID to JsonPrimitive(id)) + meta
         return meta.mapValues { (key, value) -> if (key == APPLIED_ID) JsonPrimitive(id) else value }
     }
+
+    private fun listsAs(entry: JsonElement, id: String): Boolean =
+        JsonScalars.str(entry as? JsonObject, ENTRY_ID) == id
 
     private fun entries(meta: JsonObject): List<JsonObject> =
         (meta[ENTRIES] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
@@ -187,6 +196,7 @@ private const val DESKTOP_MAC_MANAGED_PREFS_DIR = "/Library/Managed Preferences"
 private const val DESKTOP_MAC_MANAGED_PLIST = "com.anthropic.claudefordesktop.plist"
 private const val LIBRARY_FILE_SUFFIX = ".json"
 private const val APP_GATEWAY_BASE_URL = "inferenceGatewayBaseUrl"
+private const val CREDENTIAL_HELPER = "inferenceCredentialHelper"
 
 /** Desktop's key for the headers every request of its carries, [APP_MODE_HEADER] among them. */
 internal const val APP_HEADERS: String = "inferenceCustomHeaders"
@@ -208,11 +218,11 @@ public object DesktopConfigId {
     /** Whether [id] matches the 36-character lowercase UUID shape Claude Desktop accepts for `appliedId`. */
     public fun valid(id: String): Boolean = pattern.matches(id)
 
-    /** Resolves `<id>.json` inside [config]'s library only when [id] is a bare single-segment name contained within
-     *  the library and distinct from `_meta.json`. */
+    /** Resolves `<id>.json` inside [config]'s library only when [id] is a bare single-segment name, spelled as a path
+     *  can be, contained within the library and distinct from `_meta.json`. */
     public fun safeFile(config: DesktopAppConfig, id: String): Path? {
         val bare = safeSegment.matches(id) && id != "." && id != ".."
-        if (!bare) return null
+        if (!bare || PathProbe.spelled(id) == null) return null
         val resolved = config.file(id).normalize()
         return resolved.takeIf { it.parent == config.library.normalize() && it != config.meta.normalize() }
     }

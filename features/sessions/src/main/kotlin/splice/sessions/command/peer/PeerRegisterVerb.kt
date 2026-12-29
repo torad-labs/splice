@@ -4,7 +4,6 @@ package splice.sessions.command.peer
 
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
-import splice.core.util.JsonScalars
 import splice.daemonclient.command.ControlAnswer
 import splice.daemonclient.command.ControlRequest
 import splice.daemonclient.command.VerbArgsParser
@@ -36,11 +35,7 @@ internal class PeerRegisterVerb(
     private fun registered(answer: ControlAnswer): Int = when (answer) {
         is ControlAnswer.Exit -> answer.code
         is ControlAnswer.Ok -> {
-            val reply = answer.body
-            out.line("registered ${JsonScalars.str(reply, "name")}")
-            out.line("  session id  ${JsonScalars.str(reply, "sessionId")}")
-            out.line("  key file    ${JsonScalars.str(reply, "keyFile")}")
-            out.line("  socket      ${JsonScalars.str(reply, "socket") ?: "not yet: the peer is still starting"}")
+            PeerLines(out).registration("registered", answer.body)
             VerbExit.DONE
         }
     }

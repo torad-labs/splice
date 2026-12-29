@@ -245,6 +245,7 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
 
         init {
             assertTrue(registry.add(record))
+            registry.startup.release(record)
             record.update { copy(phase = CodeModePhase.ACTIVE) }
             runBlocking {
                 round.switching.customToolSource(

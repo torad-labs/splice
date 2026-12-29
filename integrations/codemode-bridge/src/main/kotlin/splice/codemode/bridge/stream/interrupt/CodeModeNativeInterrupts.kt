@@ -18,6 +18,9 @@ internal class CodeModeNativeInterrupts {
         active.putIfAbsent(key to held.cell.cellId, held)
     }
 
+    fun holds(key: String, cell: splice.upstream.codemode.NativeCodeModeCell): Boolean =
+        active[key to cell.cellId]?.cell === cell
+
     /** Public ids can be reused. An old observer must never release its replacement. */
     fun release(key: String, cell: splice.upstream.codemode.NativeCodeModeCell): Boolean {
         val id = key to cell.cellId

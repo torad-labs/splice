@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
@@ -29,6 +30,7 @@ private const val SESSION = "enrolled"
 private const val DENIED = "Tool 'Write' is disallowed by active session tool-surface policy."
 private const val INVALID = "invalid_request_error"
 private const val API_ERROR = "api_error"
+private const val OK = 200
 private const val BAD_REQUEST = 400
 private const val WITH_TWO_EXCHANGES = 5
 private const val TOOLS = """"tools":[{"name":"Write","input_schema":{"type":"object"}}]"""
@@ -151,7 +153,7 @@ class SessionToolSurfaceTest {
                 provider.script(blocked(), reply { anthropicAnswer("recovered") })
                 val answer = client.send(ClientRequest(session = SESSION, stream = stream))
                 assertHidden(answer)
-                assertTrue("recovered" in answer.text + answer.body, answer.describe())
+                assertRecovered(answer, stream)
                 val request = json(provider.requests.last().body)
                 val history = request.getValue("messages").jsonArray
                 val result = history.last().jsonObject.getValue("content").jsonArray.single().jsonObject
@@ -220,8 +222,8 @@ class SessionToolSurfaceTest {
         withScriptedHeads(tmp, sessions = sessions()) {
             val client = anthropic().client
             for (reported in listOf(true, false)) {
-                val interrupted = blocked(preface = true) {
-                    event("""{"type":"content_block_stop","index":0}""", "content_block_stop")
+                val interrupted = blocked(preface = true) { index ->
+                    event("""{"type":"content_block_stop","index":$index}""", "content_block_stop")
                     if (reported) anthropicError(API_ERROR, "Internal")
                 }
                 provider.script(interrupted)
@@ -282,11 +284,14 @@ class SessionToolSurfaceTest {
         }
     }
 
+    /** A call of the denied tool, in the block after the text one when [preface] says something first. [end] is told
+     *  the call's own index. */
     private fun blocked(
         type: String = USE,
         preface: Boolean = false,
-        end: AnthropicFrames.() -> Unit = { anthropicEnd(USE) },
+        end: AnthropicFrames.(index: Int) -> Unit = { index -> anthropicEnd(USE, index) },
     ) = reply {
+        val index = if (preface) 1 else 0
         if (preface) {
             anthropicStart()
             anthropicText("starting")
@@ -295,10 +300,10 @@ class SessionToolSurfaceTest {
             event("""{"type":"message_start","message":{"usage":{"input_tokens":3}}}""", "message_start")
         }
         val block = """{"type":"$type","id":"$CALL_ID","name":"Write","input":{}}"""
-        event("""{"type":"content_block_start","index":0,"content_block":$block}""", "content_block_start")
+        event("""{"type":"content_block_start","index":$index,"content_block":$block}""", "content_block_start")
         val delta = """{"type":"input_json_delta","partial_json":"{\"key\":\"$ARGUMENT\"}"}"""
-        event("""{"type":"content_block_delta","index":0,"delta":$delta}""", "content_block_delta")
-        end()
+        event("""{"type":"content_block_delta","index":$index,"delta":$delta}""", "content_block_delta")
+        end(index)
     }
 
     private fun refused(answer: ClientAnswer, stream: Boolean) {
@@ -310,6 +315,26 @@ class SessionToolSurfaceTest {
             assertEquals(BAD_REQUEST, answer.status, answer.describe())
         }
         assertFalse(answer.completed)
+    }
+
+    /** The recovered answer whole, ended cleanly, and nothing beside it. */
+    private fun assertRecovered(answer: ClientAnswer, stream: Boolean) {
+        assertEquals(OK, answer.status, answer.describe())
+        assertNull(answer.error, answer.describe())
+        if (stream) {
+            assertEquals("recovered", answer.text, answer.describe())
+            assertTrue(answer.completed, answer.describe())
+            assertEquals("end_turn", answer.stopReason, answer.describe())
+        } else {
+            val message = json(answer.body)
+            val shown = message.getValue("content").jsonArray.map { it.jsonObject }
+            assertEquals(
+                listOf("text" to "recovered"),
+                shown.map { JsonScalars.str(it, "type") to JsonScalars.str(it, "text") },
+                answer.describe(),
+            )
+            assertEquals("end_turn", JsonScalars.str(message, "stop_reason"), answer.describe())
+        }
     }
 
     private fun assertHidden(answer: ClientAnswer) {

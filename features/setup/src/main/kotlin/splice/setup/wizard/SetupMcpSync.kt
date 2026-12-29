@@ -4,7 +4,6 @@
 // Dec 21, 2026: the first question moves all of it at once (McpMoveAll); a no goes on to picking apps one by one.
 package splice.setup.wizard
 
-import kotlinx.coroutines.CancellationException
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
@@ -99,8 +98,6 @@ internal class SetupMcpSync(
                 McpMoveAll(home, paths, env, seams).run(move)
             }
             said(report, frame)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (failure: IOException) {
             frame.step("MCP servers were not moved or synced (${failure::class.simpleName})")
             SyncResult(done = 0, failed = 1)
@@ -111,7 +108,6 @@ internal class SetupMcpSync(
         val options = detected.sortedBy { it.wire }.map { harness ->
             SelectOption(value = harness.wire, label = harness.displayName, hint = harnessHint(harness))
         }
-        if (options.isEmpty()) return emptySet()
         return when (val picked = prompts.pickMcpHarnesses(options, emptySet())) {
             is MultiSelectOutcome.Chosen -> picked.values.mapNotNull(::harnessFromWire).toSet()
             MultiSelectOutcome.Cancelled -> null

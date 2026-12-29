@@ -27,6 +27,7 @@ import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.readText
 
@@ -247,6 +248,93 @@ class ServerRemoteCliTest {
         val back = remote("set", "claude-team", "--window", "server")
         assertEquals(0, back.code, back.toString())
         assertNull(remotes.getValue("claude-team").window)
+    }
+
+    /** Runs [act] while splice.toml's folder takes no write, as a full or read-only disk refuses one. */
+    private fun unwritable(act: () -> Said): Said {
+        val writable = Files.getPosixFilePermissions(dir)
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-x------"))
+        return try {
+            act()
+        } finally {
+            Files.setPosixFilePermissions(dir, writable)
+        }
+    }
+
+    @Test
+    fun `a remove or a refresh splice cannot save leaves every command listed and linked`() {
+        laptop()
+        login(KEY)
+        remote("add", server)
+        offered = emptyList()
+
+        for (args in listOf(arrayOf("remove", "claude-two"), arrayOf("refresh", server))) {
+            val refused = unwritable { remote(*args) }
+            assertNotEquals(0, refused.code, refused.toString())
+            assertEquals(setOf("claude-team", "claude-two"), remotes.keys, refused.toString())
+            assertTrue(linked("claude-team") && linked("claude-two"), refused.toString())
+        }
+    }
+
+    @Test
+    fun `the list says whether the server still runs a command it offers`() {
+        laptop()
+        login(KEY)
+        remote("add", server)
+        box.createContext("/") { exchange ->
+            val body = """{"machine":"team-box","commands":[""" +
+                """{"command":"claude-team","head":"team","running":true,"models":["a","b"],"logins":[]},""" +
+                """{"command":"claude-two","head":"two","running":false,"models":[],"logins":[]}]}"""
+            exchange.sendResponseHeaders(200, body.length.toLong())
+            exchange.responseBody.use { it.write(body.toByteArray()) }
+        }
+
+        val listed = remote().out
+
+        assertTrue("ready on team-box, 2 models" in listed, listed)
+        assertTrue("claude-two is not running on team-box now" in listed, listed)
+        assertFalse("no longer shares" in listed, listed)
+    }
+
+    @Test
+    fun `a key that no request can carry is refused in words that never repeat it`() {
+        laptop()
+
+        val refused = login("spk_bad\u0000secret")
+
+        assertNotEquals(0, refused.code)
+        assertTrue("no key" in refused.err, refused.toString())
+        assertFalse("secret" in refused.out + refused.err, refused.toString())
+    }
+
+    @Test
+    fun `replacing a first-build relay claims its token went only when it did`() {
+        laptop()
+        login(KEY)
+        val relay = """
+
+            [providers.team]
+            dialect = "anthropic-passthrough"
+            base_url = "http://127.0.0.1:1/team"
+            auth = { kind = "api-key" }
+
+            [providers.team.quirks]
+            forward_client_identity = true
+
+            [heads.claude-team]
+            provider = "team"
+            port = ${TestPorts.reserve()}
+            discovery_prefix = "claude-team--"
+        """.trimIndent()
+        Files.writeString(config, config.readText() + "\n" + relay + "\n")
+        val keys = Files.writeString(dir.resolve("keys.toml"), "TEAM_API_KEY = \"share-token\"\n")
+        Files.setPosixFilePermissions(keys, PosixFilePermissions.fromString("---------"))
+
+        val added = remote("add", server)
+
+        assertTrue("replaced the first LAN-share build's relay for claude-team" in added.out, added.toString())
+        assertTrue("share token is still in" in added.err, added.toString())
+        assertFalse("took its share token out" in added.out, added.toString())
     }
 
     @Test

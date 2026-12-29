@@ -33,6 +33,8 @@ internal class CodexDesktopStandIn(
     private val dropStartTurnReply: Boolean = false,
     /** The thread stream's schema version, 13 as ChatGPT Desktop 26.1111 publishes it. */
     private val streamVersion: Int = 13,
+    /** The status the owner's first snapshot gives the thread: `notLoaded` for one the desktop only lists. */
+    private val status: String = "idle",
 ) : AutoCloseable {
     val requests = LinkedBlockingQueue<JsonObject>()
 
@@ -171,7 +173,7 @@ internal class CodexDesktopStandIn(
                         put("type", "snapshot")
                         put("revision", 1)
                         putJsonObject("conversationState") {
-                            putJsonObject("threadRuntimeStatus") { put("type", "idle") }
+                            putJsonObject("threadRuntimeStatus") { put("type", status) }
                         }
                     }
                 }

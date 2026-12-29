@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir, writeFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { CLIENT, interactiveScenario } from "./interactive-gateway";
-import { assertNativeTypedMedia, assertAcceptedCallbackText, assertInterruptedCallbackText } from "./interactive-output";
+import { assertNativeTypedMedia, assertAcceptedCallbackText, assertInterruptedCallbackText, assertNativeWaitCompleted, toolOutputs } from "./interactive-output";
 import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatch } from "./interactive-batch";
 import { assertNativeSequential } from "./interactive-sequential";
 import { artifact, identity, type CaseEvidence, type CaseId } from "./qualification";
@@ -25,13 +25,6 @@ async function allFiles(directory: string): Promise<string[]> {
 function epoch(result: any, event: string): number {
   const value = result.marks.find((mark: any) => mark.event === event)?.epochMs;
   assert.ok(Number.isFinite(value), `missing raw ${event} timestamp`); return value;
-}
-function modelOutputs(result: any): any[] {
-  const latest = new Map<string, any>();
-  for (const request of result.upstreamRequests) for (const item of request.nativeInput) {
-    if (["custom_tool_call_output", "function_call_output"].includes(item.type)) latest.set(`${item.type}:${item.call_id}`, item);
-  }
-  return [...latest.values()];
 }
 async function validate(result: any, root: string): Promise<void> {
   assert.equal(result.errors.length, 0, result.errors.join("\n"));
@@ -120,13 +113,8 @@ export async function runInteractiveCases(jar: string, evidence: string, runId: 
     assert.ok(value.timing.terminalThinkingAt !== null && value.timing.terminalThinkingAt < value.timing.terminalAt);
     const lifecycle = results.get("native-lifecycle")!;
     assert.ok(lifecycle.marks.some((mark: any) => mark.event === "wait_item_done"));
-    const outputs = modelOutputs(lifecycle);
-    assert.ok(outputs.some(item => item.call_id === "call_probe" && item.output === "native-progress"), "native notification lost its original call ownership");
-    const waited = outputs.filter(item => item.type === "function_call_output" && /^wait_call_/.test(item.call_id)).at(-1);
-    assert.ok(Array.isArray(waited?.output), "real native wait never produced its typed model output");
-    assert.match(waited.output[0]?.text ?? "", /^Script completed\n/, "native wait was steered/terminated instead of completed");
-    assert.ok(waited.output.some((item: any) => item.type === "input_text" && item.text === "native-suffix"), "native suffix never executed after the callback");
-    assert.equal(waited.output.some((item: any) => item.type === "input_text" && item.text === "native-prefix"), false, "wait repeated the already yielded prefix");
+    assert.ok(toolOutputs(lifecycle.upstreamRequests).some(item => item.call_id === "call_probe" && item.output === "native-progress"), "native notification lost its original call ownership");
+    assertNativeWaitCompleted(lifecycle.upstreamRequests);
   });
   const restartCheck = (name: ScenarioName = "restart") => {
     const value = results.get(name)!;
@@ -142,6 +130,7 @@ export async function runInteractiveCases(jar: string, evidence: string, runId: 
     assertNativeRestartBatch(results.get("native-batch-restart")!);
   });
   record("delivery.late-failure-recovery", ["late-failure", "restart"], () => {
+    epoch(results.get("late-failure")!, "late_failure_sent");
     restartCheck();
     const value = results.get("restart")!;
     assert.ok(epoch(value, "late_failure_sent") <= epoch(value, "restart_before_callback_delivery"), "combined failure→restart recovery was not executed");

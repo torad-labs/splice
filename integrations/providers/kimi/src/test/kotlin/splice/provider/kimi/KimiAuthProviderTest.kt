@@ -196,12 +196,16 @@ class KimiAuthProviderTest {
     @Test
     fun `refresh writes the auth file with 0600 permissions`(@TempDir dir: Path) = runTest {
         val file = authFile(dir, expiresAtS = 0L)
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"))
         val auth = KimiAuthProvider(
             authPath = file,
             authCacheMs = 30_000L,
             refreshCall = { RefreshAttempt.Granted(KimiRefreshedTokens("a", "r", 3600)) },
         )
         auth.refresh()
+        val onDisk = Json.parseToJsonElement(Files.readString(file)).jsonObject
+        assertEquals("a", onDisk["access_token"]?.jsonPrimitive?.content)
+        assertEquals("r", onDisk["refresh_token"]?.jsonPrimitive?.content)
         assertEquals(
             "rw-------",
             PosixFilePermissions.toString(Files.getPosixFilePermissions(file)),

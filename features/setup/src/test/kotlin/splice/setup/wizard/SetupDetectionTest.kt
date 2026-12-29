@@ -42,6 +42,8 @@ class SetupDetectionTest {
         assertTrue(facts.openRouterKey)
         assertTrue(facts.daemonUp)
         assertEquals(allOwnedWires(), facts.spliceOwned)
+        val vendorAlone = detect(env = emptyEnv(), files = allVendorPaths(), daemonUp = false)
+        assertEquals(allVendorWires(), vendorAlone.vendorCli)
     }
 
     @Test
@@ -121,6 +123,9 @@ class SetupDetectionTest {
 
     private fun allVendorPaths(): Set<String> =
         AuthKindRegistry.knownKinds().mapNotNull { (it as? AuthKind.OAuth)?.nativeAppFile }.toSet()
+
+    private fun allVendorWires(): Set<String> =
+        AuthKindRegistry.knownKinds().filterIsInstance<AuthKind.OAuth>().map { it.wire }.toSet()
 
     private fun allOwnedWires(): Set<String> =
         AuthKindRegistry.knownKinds().mapNotNull { kind ->

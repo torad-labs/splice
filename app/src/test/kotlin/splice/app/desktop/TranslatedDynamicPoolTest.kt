@@ -23,10 +23,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.core.testing.TestPorts
-import splice.head.awaitListening
 import splice.storage.config.FileHeldKey
 import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.milliseconds
@@ -75,29 +73,7 @@ private class TranslatedDoorPool(private val root: Path) {
     private var daemon: Daemon? = null
 
     suspend fun start() {
-        val key = Files.writeString(root.resolve("box.key"), "fixture-provider-key")
-        val config = Files.writeString(
-            root.resolve("splice.toml"),
-            """
-                [daemon]
-                control_port = $control
-                [server]
-                listen = "127.0.0.1:$team"
-                commands = ["box"]
-                [server.upstreams.box]
-                file = "upstreams.json"
-                every_seconds = 1
-                [providers.box]
-                dialect = "openai-chat"
-                auth = { kind = "api-key", file = "$key" }
-                health_seconds = 1
-            """.trimIndent(),
-        )
-        val topology = TopologyLoader.loadForBoot(config).topology
-        val opened = Daemon(topology, statePaths = paths, log = {}, topologyPath = config)
-        daemon = opened
-        opened.start()
-        awaitListening(control, team)
+        daemon = bootBoxPool(root, paths, control, team)
     }
 
     fun publish(first: FormatProvider, second: FormatProvider) {

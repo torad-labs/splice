@@ -318,7 +318,6 @@
   --comp-line: 2.6rem;
   --comp-text-max: 14rem;
   --pdot: 0.55rem;
-  --chev: 0.85rem;
   --ctx-h: 1.6rem;
   --suggest-w: 26rem;
   --suggest-h: 22rem;
@@ -908,6 +907,7 @@ body.locked .centre > :not(.head):not(.lock-glass), body.locked .rail, body.lock
 .lock-say { color: var(--ink-quiet); }
 .lock-said { font-family: var(--font-data); font-size: var(--fs-small); color: var(--verdigris); }
 .lock-said[data-tone="bad"] { color: var(--vermilion); }
+.lock-blocked { grid-column: 1 / -1; margin: 0; color: var(--ormolu-text); }
 @media (max-width: 70rem) { .lock-glass, .lock-steps { grid-template-columns: 1fr; } }
 
 /* What this daemon left out of splice.toml. Keep this in the document flow, above the page it explains. */

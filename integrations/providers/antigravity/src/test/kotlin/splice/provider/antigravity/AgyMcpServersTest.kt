@@ -230,12 +230,6 @@ internal class AgyMcpServersTest {
     private fun JsonObject.array(key: String): JsonArray = getValue(key).jsonArray
 }
 
-private const val FILES =
-    """"files":{"command":"/usr/local/bin/files-mcp","args":["--root","/w"],"env":{"T":"sekret-1"}}"""
-private const val FILES_ACP =
-    """{"name":"files","command":"/usr/local/bin/files-mcp","args":["--root","/w"],""" +
-        """"env":[{"name":"T","value":"sekret-1"}]}"""
-
 /** `session/new` refused while it names the files server, quoting its secret back, and opened without it. */
 private const val REFUSES_FILES = """      case "${'$'}l" in
       *files-mcp*)

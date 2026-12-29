@@ -10,6 +10,7 @@ import io.ktor.http.URLParserException
 import splice.core.failure.FailureCause
 import splice.core.perf.OutcomeTag
 import splice.core.util.LogSink
+import splice.core.util.SafeFailureText
 import splice.head.HeadHealthCounters
 import splice.upstream.transport.NoPlaceLeft
 import splice.upstream.transport.SseFrameTooLarge
@@ -41,7 +42,7 @@ internal class TurnEnding(
 
     /** One honest error frame per failure class; anything that is not a known turn failure and
      *  not an Exception (i.e. an Error) rethrows — never swallowed. Every Exception, checked ones included, ends here
-     *  since the turn boundary became total (TurnFailures, 2026-11-09): a URISyntaxException or an ExecutionException
+     *  since the turn boundary became total (SealedDrive, 2026-11-09): a URISyntaxException or an ExecutionException
      *  out of a drive is the same defect class as an IllegalStateException. */
     suspend fun emitFailure(drive: TurnDrive, e: Throwable) {
         if (connEnd.tryEmit(drive, e)) return
@@ -50,16 +51,18 @@ internal class TurnEnding(
                 // e.g. a URL-parse error from a bad base_url, an IllegalState out of Ktor
                 // internals. Previously ESCAPED: truncated 200, no error frame, no perf row.
                 //
-                // The throwable renders ITSELF (`Throwable.toString()` = runtime class + message).
+                // The line names the runtime class and the splice line it came from, never the message, which
+                // can quote a header or a body (SafeFailureText).
                 // A `when` over IllegalArgumentException/IllegalStateException was tried and is
                 // wrong (HD-18 review): the BASE classes the boundary converts are a closed set,
                 // but the SUBCLASSES that actually arrive are not, and it is the subclass that
                 // names the bug source. io.ktor.http.URLParserException IS an IllegalStateException
                 // and kotlinx.serialization.SerializationException IS an IllegalArgumentException —
                 // the two shapes the comment above names — so the `when` erased precisely the
-                // identity this L3-honesty line exists to report. No reflection is involved here;
-                // the JVM's own diagnostic rendering is not a runtime type lookup in this source.
-                log(telemetry.errTurn("unexpected", drive, ": $e"))
+                // identity this L3-honesty line exists to report.
+                val kind = e::class.simpleName ?: "unnamed failure"
+                val said = SafeFailureText.render(e) + SafeFailureText.site(e)
+                log(telemetry.errTurn("unexpected", drive, ": $kind: $said"))
                 // DR-128: account BEFORE the emit — a dead-client write makes emitError rethrow
                 // after sealing, and the turn must not vanish from the perf JSONL and G20
                 // counters. Same law on every failure surface (TurnConnEnd, TurnKnownEnd).

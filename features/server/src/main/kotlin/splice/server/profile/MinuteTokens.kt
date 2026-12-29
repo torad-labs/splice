@@ -22,10 +22,15 @@ internal class MinuteTokens(private val clock: Clock) : RowWatch {
     override fun counted(row: LedgerRow) {
         val tokens = row.promptTokens + row.completionTokens
         val at = Instant.parse(row.at).toEpochMilli() + row.durationMs
+        val now = clock.millis()
         // A row read at boot from long ago, or a turn that billed nothing, counts toward no minute.
-        if (tokens <= 0 || clock.millis() - at >= minute) return
+        if (tokens <= 0 || now - at >= minute) return
         val theirs = ended.computeIfAbsent(row.person) { MinuteStarts() }
-        synchronized(theirs) { theirs.add(at, tokens) }
+        synchronized(theirs) {
+            // Nobody asks about a person with no cap, so their minute is let go here.
+            theirs.forget(now)
+            theirs.add(at, tokens)
+        }
     }
 
     /** Why [person]'s next turn is refused under [cap], and when it may be retried; null while the
@@ -33,8 +38,9 @@ internal class MinuteTokens(private val clock: Clock) : RowWatch {
     fun refusal(person: String, cap: TokenCap): LimitVerdict.Refused? {
         val theirs = ended[person] ?: return null
         val now = clock.millis()
-        val (used, wait) = synchronized(theirs) { theirs.count(now) to theirs.waitFor(cap.tokens, now) }
-        wait ?: return null
+        val (used, wait) = synchronized(theirs) {
+            theirs.waitFor(cap.tokens, now)?.let { wait -> theirs.count(now) to wait }
+        } ?: return null
         val why = "$person's turns that ended in the last minute used $used tokens, the most one person may use in a " +
             "minute here (${cap.tokens}, ${cap.named}); the next turn can start in $wait s"
         return LimitVerdict.Refused(why, wait)

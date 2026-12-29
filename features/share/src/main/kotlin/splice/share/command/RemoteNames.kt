@@ -1,8 +1,7 @@
 // NEW: LAN share (docs/specs/lan-share.md) and server mode (docs/specs/server-mode.md, F7). The rules that
 // `splice remote add` and `splice remote refresh` share, moved out of RemoteAdd when refresh came to link the commands
-// a server starts offering as add links them: whether a name is free for a command another machine serves, how an
-// address names a server alone, the commands a team server's profile lists as entries at `<server>/<command>`, and
-// how a refusal is said.
+// a server starts offering as add links them: whether a name is free for a command another machine serves, the commands
+// a team server's profile lists as entries at `<server>/<command>`, and how a refusal is said.
 package splice.share.command
 
 import splice.core.server.RemoteAnswer
@@ -14,7 +13,6 @@ import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.RemoteConfig
 import splice.core.topology.Topology
-import splice.share.client.ShareAddress
 
 internal class RemoteNames(
     private val err: TerminalOutput,
@@ -28,7 +26,6 @@ internal class RemoteNames(
     // splice's own command. `claude` may name another machine's command once `claude` is wrapped: the wrapped `claude`
     // launches there, and its link stays Claude Code's (Topology.remoteLinks).
     private val reserved = setOf("splice", CLAUDE_SPLICE_COMMAND)
-    private val addresses = ShareAddress()
 
     fun conflict(command: String?): String? = command?.takeIf { it in reserved }?.let {
         "'$it' is reserved for the local launcher. Choose another name, e.g. --as claude-remote"
@@ -82,15 +79,6 @@ internal class RemoteNames(
             else -> null
         }
     }
-
-    /** [server] on the share port where it names none over http (ShareAddress). */
-    fun onSharePort(server: String): String = addresses.onSharePort(server)
-
-    /** [text] as an address, over http where it names no scheme (ShareAddress). */
-    fun address(text: String): String = addresses.address(text)
-
-    /** [address] when it names a server and nothing after it; null otherwise (ShareAddress). */
-    fun serverOnly(address: String): String? = addresses.serverOnly(address)
 
     private fun quoted(command: String): String = "'$command'"
 }

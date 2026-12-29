@@ -18,6 +18,12 @@ import splice.core.util.WallClock
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+// Ends the test when a tick never comes back, such as one kept waiting for the cache lock.
+private const val WAIT_S = 30L
 
 class StatuslineLatePublishTest {
 
@@ -34,28 +40,27 @@ class StatuslineLatePublishTest {
         val releaseEarly = CountDownLatch(1)
         val renderer = latchedRenderer(tmpDir, earlyEntered, releaseEarly)
 
-        val earlyResult = arrayOf("")
-        val lateResult = arrayOf("")
-        val early = Thread(
-            { earlyResult[0] = renderer.render(stdin, usage = null, StatuslineWarn(0, 0)) },
-            earlyName,
-        )
-        val late = Thread(
-            { lateResult[0] = renderer.render(stdin, usage = null, StatuslineWarn(0, 0)) },
-            lateName,
-        )
+        val early = tick(renderer, stdin)
+        val late = tick(renderer, stdin)
+        val lateLine = try {
+            val _ = thread(isDaemon = true, name = earlyName) { early.run() }
+            // early stamped observedAt=1000 and is blocked BEFORE it can publish; one that ended instead says why.
+            if (!earlyEntered.await(WAIT_S, TimeUnit.SECONDS)) early.get(0, TimeUnit.SECONDS)
+            val _ = thread(isDaemon = true, name = lateName) { late.run() }
+            late.get(WAIT_S, TimeUnit.SECONDS) // observed at 2000, published (lateBranch, 2000+TTL) into an empty slot
+        } finally {
+            releaseEarly.countDown()
+        }
+        // early resumes with its stale 1000 read; revalidation must keep the fresher entry
+        val earlyLine = early.get(WAIT_S, TimeUnit.SECONDS)
 
-        early.start()
-        earlyEntered.await() // early stamped observedAt=1000 and is blocked BEFORE it can publish
-        late.start()
-        late.join() // late observed at 2000, published (lateBranch, 2000+TTL) into an empty slot
-        releaseEarly.countDown()
-        early.join() // early resumes with its stale 1000 read; revalidation must keep the fresher entry
-
-        assertTrue(lateResult[0].contains("⎇ $lateBranch"), lateResult[0])
-        assertTrue(earlyResult[0].contains("⎇ $lateBranch"), earlyResult[0])
-        assertFalse(earlyResult[0].contains(earlyBranch), earlyResult[0])
+        assertTrue(lateLine.contains("⎇ $lateBranch"), lateLine)
+        assertTrue(earlyLine.contains("⎇ $lateBranch"), earlyLine)
+        assertFalse(earlyLine.contains(earlyBranch), earlyLine)
     }
+
+    private fun tick(renderer: StatuslineRenderer, stdin: String) =
+        FutureTask { renderer.render(stdin, usage = null, StatuslineWarn(0, 0)) }
 
     // The early tick blocks inside its lookup — after it has stamped its older observedAt — until
     // releaseEarly fires; the late tick returns immediately. The clock keys observedAt per thread so

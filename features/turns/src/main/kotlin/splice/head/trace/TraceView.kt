@@ -103,10 +103,16 @@ internal class TraceView(private val output: TerminalOutput) {
 
     /** The outcome columns: from the turn record when the turn has ended, else what the attempts say. */
     private fun ending(turn: TracedTurn): String {
-        val open = turn.attempts.size
-        val ending = turn.ending ?: return "(open)  rounds=$open attempts=$open  total=-ms"
+        val ending = turn.ending
+            ?: return "(open)  rounds=${openRounds(turn.attempts)} attempts=${turn.attempts.size}  total=-ms"
         val total = ending.totalMs ?: "-"
         return "${ending.outcome}  rounds=${ending.rounds} attempts=${ending.attempts}  total=${total}ms"
+    }
+
+    /** How many rounds [attempts] name, a round sent again counting once; `-` when one of them names none. */
+    private fun openRounds(attempts: List<JsonObject>): String {
+        val rounds = attempts.map { JsonScalars.str(it, "round") }
+        return if (null in rounds) "-" else rounds.distinct().size.toString()
     }
 
     private fun printAttempt(attempt: JsonObject) {

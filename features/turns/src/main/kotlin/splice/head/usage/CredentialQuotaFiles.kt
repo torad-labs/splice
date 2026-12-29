@@ -20,7 +20,6 @@ public class CredentialQuotaFiles(private val base: Path, private val log: LogSi
     /** A missing observation is unknown; an unreadable one is named without revealing its private join key. */
     public fun read(key: String): QuotaSnapshot? {
         val file = file(key)
-        if (!Files.exists(file)) return null
         return try {
             codec.decode(Files.readString(file)).also { snapshot ->
                 if (snapshot == null) log("[quota] credential observation malformed; standing is unknown\n")

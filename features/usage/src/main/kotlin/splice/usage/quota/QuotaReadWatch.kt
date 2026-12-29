@@ -3,6 +3,9 @@
 // reason is told from the failure's type, never from its text, so no body, token or vendor message rides along.
 package splice.usage.quota
 
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import splice.core.usage.QuotaReadFailure
 import splice.core.usage.QuotaReadOutcome
 import splice.core.usage.QuotaReadReason
@@ -18,7 +21,7 @@ public class QuotaReadWatch(
     private val outcome: QuotaReadOutcome,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) : QuotaProbe {
-    override suspend fun probe(): QuotaSnapshot? = Cancellables.runCatchingCancellable { probe.probe() }.fold(
+    override suspend fun probe(): QuotaSnapshot? = read().fold(
         onSuccess = { snapshot ->
             outcome.read(null)
             snapshot
@@ -29,12 +32,20 @@ public class QuotaReadWatch(
         },
     )
 
+    private suspend fun read(): Result<QuotaSnapshot?> = try {
+        Cancellables.runCatchingCancellable { probe.probe() }
+    } catch (timeout: TimeoutCancellationException) {
+        // The read's own time limit is a failed read; the same exception from a cancelled caller is not.
+        currentCoroutineContext().ensureActive()
+        Result.failure(timeout)
+    }
+
     private fun reason(failure: Throwable): QuotaReadReason = when (failure) {
         is QuotaUnreadable -> failure.reason
         is QuotaEndpointRefused ->
             if (failure.status in SIGNED_OUT_STATUSES) QuotaReadReason.SIGNED_OUT else QuotaReadReason.REFUSED
         is UsageAnswerError -> QuotaReadReason.REFUSED
-        is IOException -> QuotaReadReason.NOT_ANSWERING
+        is IOException, is TimeoutCancellationException -> QuotaReadReason.NOT_ANSWERING
         else -> QuotaReadReason.REFUSED
     }
 }

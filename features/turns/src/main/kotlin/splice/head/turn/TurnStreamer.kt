@@ -95,7 +95,7 @@ internal class TurnStreamer(
             write = pending.modelWrite,
             streaming = StreamWiring(
                 pending::progress,
-                ContentReached { (perf.snapshot().counters[PerfKeys.CONTENT_FRAMES_OUT] ?: 0L) > 0 },
+                ContentReached { perf.count(PerfKeys.CONTENT_FRAMES_OUT) > 0 },
                 perf.wire,
                 retryWrite = pending::retryProgress,
                 ending = pending::ending,
@@ -121,7 +121,6 @@ internal class TurnStreamer(
      * is the durable cancellation-path signal, and this return reports the same handoff. */
     suspend fun stream(call: ApplicationCall, inputs: TurnInputs): Boolean {
         val built = inputs.built
-        val perf = inputs.perf
         detachTurns.supersede(inputs, provider.key, deps.log)
         val replayKey = if (built.meta.compact) {
             replay.key(built.meta, built.requestBody, inputs.slot.reply.usage, inputs.policyDigest)

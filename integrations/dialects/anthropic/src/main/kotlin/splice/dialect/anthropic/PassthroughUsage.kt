@@ -1,6 +1,3 @@
-// PORT-OF: PassthroughStreamTranslator.kt @ 71a203c — invariants unchanged: CX-18's usage alias
-// reads, on their own type with the four buckets they fill and the disjoint-usage projection that
-// reads them back, moved verbatim.
 package splice.dialect.anthropic
 
 import kotlinx.serialization.json.JsonObject

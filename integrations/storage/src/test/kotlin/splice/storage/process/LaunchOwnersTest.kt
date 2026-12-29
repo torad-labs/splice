@@ -23,6 +23,10 @@ class LaunchOwnersTest(@param:TempDir private val state: Path) {
         assertNull(reused.read(42))
         assertNull(LaunchOwners(state, LaunchProcessIdentity { LaunchProcess(null) }).read(42))
         assertEquals("fixture", owners.read(42)?.head, "an unknown start instant must not reap a live record")
+        assertThrows<IllegalArgumentException>("a record too long to be read back is never written") {
+            owners.write(42, "x".repeat(4096), "http://127.0.0.1:3101", "session", "other")
+        }
+        assertEquals("fixture", owners.read(42)?.head)
     }
 
     @Test

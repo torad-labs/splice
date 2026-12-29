@@ -15,9 +15,20 @@ import splice.core.prompt.SYSTEM_PROMPT_CWD_UNRESOLVED
 import splice.core.prompt.SYSTEM_PROMPT_LAYERS
 import splice.core.prompt.SystemPromptMode
 import splice.core.turn.TurnSystemPrompt
+import splice.core.util.JsonScalars
 import splice.head.HeadDeps
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
+
+/** The request fields that are system text whole: Anthropic's `system` and Responses' `instructions`. */
+private val SYSTEM_FIELDS = listOf("system", "instructions")
+
+/** The request fields that hold the conversation, where a dialect with no system field puts system text as an item of
+ *  its own: Chat's `messages` and Responses' `input`. */
+private val CONVERSATION_FIELDS = listOf("messages", "input")
+
+/** The roles a conversation item speaks as the system in. */
+private val SYSTEM_ROLES = setOf("system", "developer")
 
 internal class TurnPrompts(private val provider: Provider, private val deps: HeadDeps) {
 
@@ -91,7 +102,7 @@ internal class TurnPrompts(private val provider: Provider, private val deps: Hea
      *  matches the newline the body carries. Searching the SERIALISED request instead read every
      *  multi-line append as deleted until its needle was escaped too (v0.4.0 prompt-review), and it
      *  cost one body-sized String per round on any head configured with a strip layer. */
-    private fun survived(layer: EffectiveSystemPrompt, body: JsonElement): Boolean =
+    private fun survived(layer: EffectiveSystemPrompt, body: JsonObject): Boolean =
         layer.mode != SystemPromptMode.APPEND || PromptSurvival.present(body, layer.text)
 
     /** A strip layer can delete text an earlier APPEND layer placed, so an append whose text is no
@@ -116,11 +127,21 @@ internal class TurnPrompts(private val provider: Provider, private val deps: Hea
  *  append's real newline never matched the `\n` the serialiser wrote (v0.4.0 prompt-review). A string
  *  primitive's content is already unescaped, so raw matches raw. */
 internal object PromptSurvival {
-    /** True when some string value anywhere in [body] contains [text]. Walks the tree and copies no
+    /** True when some string value in [body]'s system text contains [text]. The rest of the conversation does not
+     *  count: a person who quotes a stripped prompt does not put it back. Walks the tree and copies no
      *  value: a primitive's content is the stored String. A key or a number never matches. */
-    fun present(body: JsonElement, text: String): Boolean = when (body) {
-        is JsonPrimitive -> body.isString && body.content.contains(text)
-        is JsonObject -> body.values.any { present(it, text) }
-        is JsonArray -> body.any { present(it, text) }
+    fun present(body: JsonObject, text: String): Boolean =
+        SYSTEM_FIELDS.any { holds(body[it], text) } || CONVERSATION_FIELDS.any { inSystemItem(body[it], text) }
+
+    private fun inSystemItem(conversation: JsonElement?, text: String): Boolean =
+        (conversation as? JsonArray).orEmpty().filterIsInstance<JsonObject>().any {
+            JsonScalars.str(it, "role") in SYSTEM_ROLES && holds(it["content"], text)
+        }
+
+    private fun holds(value: JsonElement?, text: String): Boolean = when (value) {
+        null -> false
+        is JsonPrimitive -> value.isString && value.content.contains(text)
+        is JsonObject -> value.values.any { holds(it, text) }
+        is JsonArray -> value.any { holds(it, text) }
     }
 }

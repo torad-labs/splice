@@ -228,6 +228,13 @@ const SessionMods = (() => {
     return { mods, lists: mods.some(m => serves(m, 'sessions.list')), error: res.ok ? '' : why(res) };
   }
 
+  /** Says why Mods were not read, and forgets the revision, so the next read that lands draws them again. */
+  function failed(said) {
+    revision = undefined;
+    $('#modNotice').textContent = 'Could not load Mods: ' + said;
+    work.hidden = false;
+  }
+
   // Only the revision is polled. Discover a row handler before paying for a second session listing.
   // Once serving rows, read the catalog *after* the listing: that is where it reports lost parents.
   async function read() {
@@ -235,7 +242,10 @@ const SessionMods = (() => {
     const id = ++generation;
     const probe = await API.get('/api/mods/ui/revision');
     const next = probe.body?.revision;
-    if (id !== generation || next == null || next === revision) return;
+    if (id !== generation) return;
+    // a splice that does not answer at all is the page's own status to say
+    if (!probe.ok && probe.status !== 0) { failed(why(probe)); return; }
+    if (next == null || next === revision) return;
     let installed = listingEnabled ? null : await catalog();
     if (id !== generation) return;
     let listing;
@@ -246,11 +256,7 @@ const SessionMods = (() => {
       if (id !== generation) return;
     }
     const failure = installed.error || (listing && !listing.ok && why(listing));
-    if (failure) {
-      $('#modNotice').textContent = 'Could not load Mods: ' + failure;
-      work.hidden = false;
-      return;
-    }
+    if (failure) { failed(failure); return; }
     revision = listing?.body.revision ?? next;
     listingEnabled = installed.lists;
     draw(installed.mods, listing?.body.rows || []);
@@ -354,17 +360,20 @@ const SessionMods = (() => {
         ? await post(mod, 'command', { command: command.name, args: field.value })
         : await post(mod, 'action', { tool: action.tool, arguments: { ...action.arguments, ...(input && { [input.name]: field.value }) } });
       const result = res.body;
-      const ok = res.ok && !result?.isError;
+      // an answer that holds no result says nothing of the outcome: the work may have been done
+      const unknown = res.ok && result === null;
+      const ok = res.ok && !unknown && !result.isError;
       task.pending = false;
-      if (ok && action) refresh();
-      else if (ok) read();
+      if ((ok || unknown) && action) refresh();
+      else if (ok || unknown) read();
       if (!current(task)) return;
       const content = result?.content || [];
       const text = command ? result?.text : content.filter(c => c.type === 'text').map(c => c.text).join('\n');
       if (!ok) {
-        say(text || (res.ok ? 'The tool returned an error.' : why(res)), true);
+        say(unknown ? 'splice sent no result, so this may already have run.' : text || (res.ok ? 'The tool returned an error.' : why(res)), true);
         if (task.stale) { body.replaceChildren(); close.focus(); return; }
         send.disabled = false;
+        if (unknown) send.textContent = 'Try again';
         field.readOnly = false;
         close.textContent = 'Cancel';
         (input ? field : send).focus();

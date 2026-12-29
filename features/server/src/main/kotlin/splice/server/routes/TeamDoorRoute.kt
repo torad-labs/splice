@@ -27,7 +27,6 @@ import splice.server.relay.ProviderBound
 import splice.server.relay.ProviderCommand
 import splice.server.relay.ProviderFilter
 import splice.server.relay.RoutedTeamTurn
-import splice.server.relay.ServedCommand
 import splice.server.relay.TeamGateway
 import splice.server.relay.TeamTurnMeta
 import splice.server.relay.TurnAdmission
@@ -44,6 +43,7 @@ internal class TeamDoorRoute(
     private val voice: RefusalVoice,
     private val bound: ProviderBound,
 ) {
+    private val upgrade = MessagesUpgrade(admission, minimum, voice)
     private val countPath = ServerTurnPaths.messages + "count_tokens"
     private val modelsPath = listOf(HEAD_API_ROOT, "models")
 
@@ -102,19 +102,9 @@ internal class TeamDoorRoute(
         val person = TurnIdentity.of(call, key).person
         val routed = gateway.routed(call, voice, counting = false, served(), mayInspect(person)) ?: return
         val provider = ProviderCommand(routed.provider, routed.names)
-        if (!refusesUpgrade(call, key, provider, notice)) {
+        if (!upgrade.refuses(call, key, provider, notice)) {
             routed.serve(TeamTurnMeta(notice = notice, withheldHeaders = withheld(call)))
         }
-    }
-
-    private suspend fun refusesUpgrade(
-        call: ApplicationCall,
-        key: ServerKey,
-        command: ServedCommand,
-        notice: String,
-    ): Boolean {
-        val denied = if (key.service == null) false else admission.refusesAccess(call, key, command)
-        return denied || admission.refusesNotice(call, key, command) || minimum.refused(call, voice, notice)
     }
 
     private fun withheld(call: ApplicationCall): Set<String> = bound.withheld(call) + ON_BEHALF_OF_HEADER

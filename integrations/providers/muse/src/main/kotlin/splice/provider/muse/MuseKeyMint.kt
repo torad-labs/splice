@@ -31,7 +31,11 @@ public sealed class MuseMintAttempt {
 
     public data class RateLimited(
         public val retryAfterMs: Long? = null,
-    ) : MuseMintAttempt()
+    ) : MuseMintAttempt() {
+        /** How long this answer holds the mint: the wait Meta asked for, between a minute and an hour. */
+        internal val holdMs: Long
+            get() = (retryAfterMs ?: DEFAULT_RATE_HOLD_MS).coerceIn(DEFAULT_RATE_HOLD_MS, MAX_MINT_HOLD_MS)
+    }
 
     public data class Denied(
         public val detail: String,

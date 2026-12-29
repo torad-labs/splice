@@ -17,8 +17,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.control.mcp.McpChildFrame
+import splice.control.mcp.McpChildLines
 import splice.core.util.LogSink
-import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -39,7 +40,7 @@ internal class NativeCodexMcpRpcSession(
     private val log: LogSink,
 ) {
     private val json: Json = Json
-    private val reader: BufferedReader = process.inputStream.bufferedReader(StandardCharsets.UTF_8)
+    private val lines = McpChildLines(process.inputStream)
     private val writer: BufferedWriter = process.outputStream.bufferedWriter(StandardCharsets.UTF_8)
     private val ownedProcess = NativeCodexMcpOwnedProcess(log)
     private val closed = AtomicBoolean(false)
@@ -113,7 +114,8 @@ internal class NativeCodexMcpRpcSession(
     }
 
     private suspend fun readMessage(): JsonObject {
-        val line = blockingIo { reader.readLine() } ?: fail(CODEX_RPC_PROTOCOL_REASON)
+        val frame = blockingIo { lines.next() }
+        val line = (frame as? McpChildFrame.Line)?.text ?: fail(CODEX_RPC_PROTOCOL_REASON)
         return try {
             json.parseToJsonElement(line) as? JsonObject ?: fail(CODEX_RPC_PROTOCOL_REASON)
         } catch (failure: SerializationException) {
@@ -158,7 +160,7 @@ internal class NativeCodexMcpRpcSession(
             throw NativeCodexMcpRpcFailure(CODEX_RPC_TIMEOUT_REASON, timeout)
         } catch (cancelled: CancellationException) {
             close()
-            rethrow(cancelled)
+            throw cancelled
         }
 
     public suspend fun close() {
@@ -167,8 +169,6 @@ internal class NativeCodexMcpRpcSession(
             ownedProcess.close(process)
         }
     }
-
-    private fun rethrow(cancelled: CancellationException): Nothing = throw cancelled
 
     private fun fail(reason: String, cause: Throwable? = null): Nothing =
         throw NativeCodexMcpRpcFailure(reason, cause)

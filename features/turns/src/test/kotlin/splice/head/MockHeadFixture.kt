@@ -7,14 +7,10 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.bearerAuth
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import java.net.Socket
@@ -26,13 +22,6 @@ internal const val RAW_READ_TIMEOUT_MS = 10_000
 
 // why 10s: a stop starts to wait within milliseconds; this only bounds one that never drains.
 private const val DRAIN_ENTRY_MS = 10_000L
-
-/** A login that always answers the same bearer. */
-internal class FixedBearerAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 /** What a class that builds an isolated head per test keeps for all of them. */
 internal class MockHeadRig(val tmp: Path) : AutoCloseable {
@@ -78,17 +67,6 @@ internal fun rawMessagesAnswer(port: Int, body: String): String = Socket("127.0.
         flush()
     }
     socket.getInputStream().readAllBytes().toString(Charsets.UTF_8)
-}
-
-/** Whether [cond] came true within [capMs], looked at every [pollMs] and once more at the end: for gate, mock and file
- *  state that changes server-side with no signal to await. */
-internal suspend fun becomesTrue(capMs: Long, pollMs: Long = 50L, cond: () -> Boolean): Boolean {
-    val deadline = System.currentTimeMillis() + capMs
-    while (System.currentTimeMillis() < deadline) {
-        if (cond()) return true
-        delay(pollMs)
-    }
-    return cond()
 }
 
 /** A head's waiter that tells when its stop drains. A stop refuses new turns before it first waits, so its first wait

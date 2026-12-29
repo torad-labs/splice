@@ -213,15 +213,20 @@ function idleMillis() {
   return elapsed;
 }
 
-/** What Desktop logged since this began, up to this moment. */
-function logged() {
+/** What Desktop logged from an offset on, up to this moment: since this began, where none is given. */
+function logged(from = log.from) {
   const file = Gio.File.new_for_path(log.path).read(null);
-  file.seek(log.from, GLib.SeekType.SET, null);
+  file.seek(from, GLib.SeekType.SET, null);
   const all = Gio.MemoryOutputStream.new_resizable();
   all.splice(file, 3, null);
   return rowsOf(new TextDecoder().decode(all.steal_as_bytes().get_data() ?? new Uint8Array()));
 }
 const isOver = () => Boolean(act) && over(act, logged());
+/**
+ * The same right before a press or a send. A prompt is also over once its call has a result, and only the whole log says
+ * which call that is: too much to read at every look.
+ */
+const isOverNow = () => isOver() || (Boolean(act?.request) && openRequests(logged(0))[0]?.uuid !== act.request);
 
 let pieceStep = "menu";
 
@@ -233,7 +238,7 @@ function perform(app, editor) {
     if (!send || !enabled(send)) return false;
     // A question is in the log before it is on screen, and words sent then would answer it.
     if (inTheWay(app) || (!act?.request && openRequests(logged()).length)) { outcome = INTERRUPTED; return true; }
-    if (isOver()) { outcome = OVER; return true; }
+    if (isOverNow()) { outcome = OVER; return true; }
     if (!isHere(documentUri(entry)) || !isHere(documentUri(send)) || hasFile(app) || !matches()) { outcome = EDITED; return true; }
     click(send);
     return true;
@@ -241,7 +246,6 @@ function perform(app, editor) {
   if (action === "ready") return true;
   if (action === "paste-piece") {
     if (pieceStep === "menu") {
-      if (!draft && !isEmpty(entry)) { outcome = EDITED; return true; }
       if (!holds(entry, draft ?? "")) { outcome = EDITED; return true; }
       if (input()) { outcome = INTERRUPTED; return true; }
       contextMenu(entry, true);
@@ -281,10 +285,20 @@ function back(app) {
 // ---- Presses. Each looks for the one thing it is tied to, waits until it has stood still, and asks the log again right before it presses.
 
 const plain = label => label.replace(/\s*\(recommended\)\s*$/i, "");
+/** Words as an accessible name has them: single spaces, no invisible characters. */
+const spoken = words => words.replace(/\s+/g, " ").replace(/\p{C}/gu, "").trim();
+/** Whether a row's name is this label. After it, and a space, Desktop says that it is recommended, and its description. */
+const named = (name, label) => name === label || name.startsWith(label + " ");
+/** Whether these rows' names are these labels, in their order. Desktop can say each row's letter first, on all of them. */
+function areNamed(names, labels) {
+  const letters = names.map((_, i) => String.fromCharCode(65 + i) + " ");
+  return names.every((name, i) => named(name, labels[i])) ||
+    names.every((name, i) => name.startsWith(letters[i]) && named(name.slice(2), labels[i]));
+}
 /** The rows of a question's options, when they are the ones he was shown, in their order. */
 function optionRows(panel, options) {
   const rows = find(panel, node => ["toggle button", "check box"].includes(node.get_role_name()) && node.get_attributes().class?.includes("cds-question-row"));
-  return rows.length === options.length && rows.every((row, i) => nameOf(row).includes(plain(options[i]))) ? rows : undefined;
+  return rows.length === options.length && areNamed(rows.map(row => spoken(nameOf(row))), options.map(label => spoken(plain(label)))) ? rows : undefined;
 }
 
 const picked = new Set();
@@ -361,7 +375,7 @@ function press(app) {
   if (steady.key !== key) { steady = { key, from: Date.now() }; later(STEADY_MS); return false; }
   if (Date.now() - steady.from < STEADY_MS) return false;
   if (!enabled(node) || !showing(node) || !isHere(documentUri(node))) return false;
-  if (isOver()) { outcome = pressedAny ? 0 : OVER; return true; }
+  if (isOverNow()) { outcome = pressedAny ? 0 : OVER; return true; }
   pressedAny = true;
   click(node);
   node.done?.();
@@ -433,7 +447,7 @@ function phone(app) {
       "Waiting for a running turn; Desktop has no background text entry");
     if (action === "ready") return true;
     if (!isHere(documentUri(entry)) || value()) return blocked("The reply box changed");
-    if (isOver()) { outcome = OVER; return true; }
+    if (isOverNow()) { outcome = OVER; return true; }
     inserted = editable.insert_text(0, text, new TextEncoder().encode(text).length);
     if (!inserted) return blocked("Desktop did not accept background text entry");
     later(80);
@@ -441,7 +455,7 @@ function phone(app) {
   }
   // An empty box could mean the person pressed Enter. Never put the text back or cut a concurrent edit.
   if (value() !== text || !send || !enabled(send)) return false;
-  if (isOver() || !isHere(documentUri(send)) || !isHere(documentUri(entry)) || value() !== text) {
+  if (isOverNow() || !isHere(documentUri(send)) || !isHere(documentUri(entry)) || value() !== text) {
     outcome = PENDING;
     return true;
   }

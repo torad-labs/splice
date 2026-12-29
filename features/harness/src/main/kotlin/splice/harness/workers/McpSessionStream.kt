@@ -29,10 +29,11 @@ internal class McpSessionStream(private val replies: McpReplies) {
     }
 
     /** The next message the server sends: on the stream, or in [answer], a request's answer. What the stream already
-     *  holds comes first, so a line sent there before the answer is heard before it. Null once the answer has ended. */
+     *  holds comes first, so a line sent there before the answer is heard before it. Null once the answer has ended;
+     *  one that could not be read throws why. */
     suspend fun next(answer: Channel<JsonObject>): JsonObject? = select {
         if (pushing) pushed.onReceiveCatching { it.getOrNull() ?: ended(answer) }
-        answer.onReceiveCatching { it.getOrNull() }
+        answer.onReceiveCatching { got -> got.exceptionOrNull()?.let { throw it } ?: got.getOrNull() }
     }
 
     /** The stream ended: the answer alone is heard from now on. */

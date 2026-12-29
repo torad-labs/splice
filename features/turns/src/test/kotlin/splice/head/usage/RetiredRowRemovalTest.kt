@@ -17,9 +17,6 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.ModelRates
@@ -33,6 +30,7 @@ import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
+import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.awaitListening
 import splice.head.headDeps
@@ -79,12 +77,6 @@ private val PRICE = TurnPrice(
         pinnedModel = LEFT_MODEL,
     ),
 )
-
-private class LeftRowAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 class RetiredRowRemovalTest {
 
@@ -180,7 +172,7 @@ class RetiredRowRemovalTest {
                 defaultContextWindow = 272_000,
             ),
             pinnedModel = "gpt-5.6-sol",
-            auth = LeftRowAuth(),
+            auth = SignedInAuth(),
             locations = ProviderLocations(baseUrl = baseUrl),
             watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
         ),

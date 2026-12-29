@@ -9,12 +9,14 @@
 #
 # So links go one at a time, none while another waits there, and one that isn't taken in 10 s is ended. A start that
 # holds the lock itself is the Desktop now, and runs on as this very process.
+#
+# A link that was never handed over ends with 75: ask again. A systemd unit of Type=notify is ready once its link goes.
 lock=$1 gate=$2
 shift 2
 now() { date +%s; }
 running() { held=$(readlink "$lock"); pid=${held##*-}; [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
 queued() { ss -Hxl | awk -v at="$(readlink -f "${lock%Lock}Socket")" '$5 == at { n = $3 } END { exit !n }'; }
-unanswered() { echo "Claude Desktop ($pid) isn't answering; it takes the link that waits there once it does" >&2; exit 0; }
+unanswered() { echo "Claude Desktop ($pid) isn't answering, and another link waits there; this one was not sent" >&2; exit 75; }
 
 until=$(($(now) + 10))
 exec 9>"$gate"
@@ -26,4 +28,8 @@ link=$$
   while [ "$(now)" -lt $until ] && kill -0 $link 2>/dev/null && { ! running || [ "$pid" != $link ]; }; do sleep 1; done
   if kill -0 $link 2>/dev/null && running && [ "$pid" != $link ]; then kill -KILL $link; fi
 ) &
+if [ -n "$NOTIFY_SOCKET" ]; then
+  systemd-notify --ready || exit 75
+  unset NOTIFY_SOCKET
+fi
 exec "$@" 9>&-

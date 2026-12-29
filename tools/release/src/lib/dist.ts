@@ -46,6 +46,7 @@ export function readManifest(distDir: string): StagedManifest | Error {
     if (line === "") continue;
     const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
     if (!match) return new Error(`release accept: ${SUMS} has a line that is not a checksum: ${line}`);
+    if (sums.has(match[2]!)) return new Error(`release accept: ${SUMS} names ${match[2]} twice`);
     assets.push(match[2]!);
     sums.set(match[2]!, match[1]!);
   }
@@ -58,7 +59,7 @@ export function readManifest(distDir: string): StagedManifest | Error {
 // match is on the whole normalized reason, never a substring, so a substantive reason that merely
 // MENTIONS one of these words ("see TODO-1234 for the port plan") still dispositions.
 const PLACEHOLDER_REASONS: ReadonlySet<string> = new Set([
-  "todo", "tbd", "tba", "fixme", "wip", "xxx", "n/a", "na", "none", "null", "placeholder", "?", "-", "--", "...",
+  "todo", "tbd", "tba", "fixme", "wip", "xxx", "n/a", "na", "none", "null", "placeholder",
 ]);
 
 /** `reason` trimmed, lowercased and stripped of the punctuation set " .:;!?-" at both ends, as the old checker did. */

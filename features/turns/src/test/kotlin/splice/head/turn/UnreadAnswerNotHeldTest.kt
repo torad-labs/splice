@@ -12,9 +12,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
@@ -22,6 +19,7 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
+import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
 import splice.head.scripted.ClientReader
@@ -52,12 +50,6 @@ private val ANSWER = listOf(
     """{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[],""" +
         """"usage":{"input_tokens":12,"output_tokens":5}}}""",
 ).joinToString("") { "data: $it\n\n" }
-
-private object UnreadAnswerAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("synthetic-token")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "synthetic")
-}
 
 class UnreadAnswerNotHeldTest {
     private val asked = AtomicInteger()
@@ -148,7 +140,7 @@ class UnreadAnswerNotHeldTest {
                     defaultContextWindow = 272_000,
                 ),
                 pinnedModel = MODEL,
-                auth = UnreadAnswerAuth,
+                auth = SignedInAuth(),
                 locations = ProviderLocations(baseUrl = "http://127.0.0.1:${upstream.address.port}"),
                 watchdog = WatchdogBudget(60.seconds, 60.seconds, 120.seconds),
             ),

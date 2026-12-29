@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { type Manifest, loopback, hash } from './manifest';
-import { sleep } from './fixture';
 import { wireFingerprintScheme, type WireFingerprintScheme } from './wire-fingerprint';
 export interface Sample {
   sequence: number; repetition: number; phase: 'warmup' | 'steady'; scheduled_at_ms: number;
@@ -27,6 +27,7 @@ export class WireObserver {
   private readonly fingerprintScheme: WireFingerprintScheme;
   private fingerprintValid = true; private messageStartCount = 0; private messageId: string | null = null;
   private jsonFingerprintAdded = false;
+  private openBlocks = new Set<unknown>();
   // Keep an initial BOM visible: stripping it would make distinct raw streams share a canonical hash.
   private decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   constructor(private m: Manifest, private now: () => number) { this.fingerprintScheme = wireFingerprintScheme(m); }
@@ -34,12 +35,18 @@ export class WireObserver {
     this.events++;
     if (value?.type === 'error' || value?.type === 'response.failed' || value?.type === 'response.incomplete') this.errored = true;
     if (value?.type === 'message_start' || value?.type === 'response.created') this.started = true;
+    const block = value?.index ?? value?.output_index;
+    if (value?.type === 'content_block_start' || value?.type === 'response.output_item.added') {
+      if (!this.started || this.openBlocks.has(block)) this.malformed = true;
+      this.openBlocks.add(block);
+    }
+    if ((value?.type === 'content_block_stop' || value?.type === 'response.output_item.done') && !this.openBlocks.delete(block)) this.malformed = true;
     const d = value?.delta;
     const content = value?.type === 'content_block_delta' ? d?.text ?? d?.thinking ?? d?.partial_json
       : ['response.output_text.delta', 'response.reasoning_summary_text.delta', 'response.function_call_arguments.delta'].includes(value?.type) ? d : null;
     const toolStart = value?.type === 'content_block_start' && value?.content_block?.type === 'tool_use';
     if ((typeof content === 'string' && content.length > 0) || toolStart) {
-      if (this.terminalCount) this.malformed = true;
+      if (this.terminalCount || !this.openBlocks.has(block)) this.malformed = true;
       this.first ??= this.now(); this.contentEvents++;
       if (typeof content === 'string') this.content.update(content);
     }
@@ -47,6 +54,7 @@ export class WireObserver {
     const usage = value?.usage ?? value?.response?.usage;
     if (Number.isSafeInteger(usage?.output_tokens) && usage.output_tokens >= 0) this.tokens = usage.output_tokens;
     if (value?.type === 'message_stop' || value?.type === 'response.completed') {
+      if (this.openBlocks.size) this.malformed = true;
       this.terminalCount++; this.terminal = this.now();
       if (value.type === 'response.completed') this.stopReason = value.response?.status === 'completed';
     }
@@ -124,6 +132,7 @@ export class WireObserver {
     if (this.m.streaming) this.drainFrames();
     if (!this.m.streaming) {
       const v = JSON.parse(this.pending); this.events = 1;
+      const delivered = this.now(); // One buffered body: its content and its end arrive together.
       if (this.fingerprintScheme === 'anthropic-json-message-id-v1') {
         const raw = this.pending; const id = v?.id; const token = typeof id === 'string' ? JSON.stringify(id) : '';
         const idPrefix = '{"id":'; const tokenAt = idPrefix.length;
@@ -136,11 +145,11 @@ export class WireObserver {
         }
       }
       const okay = this.m.protocol === 'anthropic' ? v.type === 'message' && ['end_turn', 'tool_use', 'max_tokens', 'stop_sequence'].includes(v.stop_reason) : v.status === 'completed';
-      if (okay) { this.started = true; this.stopReason = true; this.terminalCount = 1; this.terminal = this.now(); }
+      if (okay) { this.started = true; this.stopReason = true; this.terminalCount = 1; this.terminal = delivered; }
       const blocks = this.m.protocol === 'anthropic' ? v.content : v.output?.flatMap((item: any) => item.content ?? [item]);
       for (const block of blocks ?? []) {
-        if (typeof block.text === 'string' && block.text) { this.first ??= this.now(); this.content.update(block.text); this.contentEvents++; }
-        if (block.type === 'tool_use' || block.type === 'function_call') { this.first ??= this.now(); this.content.update(typeof block.arguments === "string" ? block.arguments : JSON.stringify(block.input)); this.contentEvents++; }
+        if (typeof block.text === 'string' && block.text) { this.first ??= delivered; this.content.update(block.text); this.contentEvents++; }
+        if (block.type === 'tool_use' || block.type === 'function_call') { this.first ??= delivered; this.content.update(typeof block.arguments === "string" ? block.arguments : JSON.stringify(block.input)); this.contentEvents++; }
       }
       if (Number.isSafeInteger(v.usage?.output_tokens)) this.tokens = v.usage.output_tokens;
       this.pending = '';
@@ -187,8 +196,9 @@ export async function observe(m: Manifest, target: string, bytes: Uint8Array, sa
       }
       if (!response.body) throw new Error('empty_body');
       const reader = response.body.getReader();
-      while (true) { const next = await reader.read(); if (next.done) break; observer.chunk(next.value); if (m.fixture.slow_read_ms) await sleep(m.fixture.slow_read_ms); }
+      while (true) { const next = await reader.read(); if (next.done) break; observer.chunk(next.value); if (m.fixture.slow_read_ms) await delay(m.fixture.slow_read_ms, undefined, { signal: controller.signal }); }
     }
+    controller.signal.throwIfAborted();
     observer.finish(sample);
   } catch (error) {
     observer.partial(sample); sample.terminal_at_ms = now();

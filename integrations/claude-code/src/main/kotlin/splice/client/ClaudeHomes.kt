@@ -74,15 +74,15 @@ internal class ClaudeHomes(
 }
 
 /** Every distinct `plugins` directory across every Claude identity's CLAUDE_CONFIG_DIR
- *  (deduplicated by real path — see [RealPathOrSelf]), the common root PLUGIN_MCP_JSON and
- *  PLUGIN_INLINE both walk from. */
+ *  (as its real path, which a walk goes into where it stops at a link — see [RealPathOrSelf]), the
+ *  common root PLUGIN_MCP_JSON and PLUGIN_INLINE both walk from. */
 internal class PluginRoots(homeParent: Path) {
     private val homes = ClaudeHomes(homeParent)
     private val realPath = RealPathOrSelf()
 
     fun roots(): List<Path> {
         val candidates = homes.configDirs().map { it.resolve(PLUGINS_DIR) }.filter { Files.isDirectory(it) }
-        return candidates.distinctBy { realPath(it) }.sortedBy { it.toString() }
+        return candidates.map { realPath(it) }.distinct().sortedBy { it.toString() }
     }
 }
 

@@ -859,7 +859,8 @@ body.no-comp .scroll-edge.bottom { --bottom-edge-solid: var(--nocomp-edge-solid)
 .lens .lr-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .lens .lr-ask { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-3); font-family: var(--font-data); font-size: var(--fs-small); color: var(--vermilion); }
 .lens .lr-ask span { flex: 1; }
-.lens .lr-why { grid-column: 1 / -1; font-size: var(--fs-small); color: var(--vermilion); }
+.lens .lr-why, .lens .lr-problem { grid-column: 1 / -1; font-size: var(--fs-small); color: var(--vermilion); }
+.lens .lr-problem { overflow-wrap: anywhere; }
 .lens .kvs { display: grid; gap: var(--sp-2); }
 .lens .kvs div { display: flex; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-small); color: var(--ink-quiet); }
 .lens .kvs b { font-family: var(--font-data); font-weight: var(--w-reg); color: var(--ink); text-align: right; overflow-wrap: anywhere; }

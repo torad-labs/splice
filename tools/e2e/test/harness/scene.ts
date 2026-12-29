@@ -43,8 +43,12 @@ export class Scene implements Disposable {
     chmodSync(join(this.bin, name), 0o755);
   }
 
+  start(args: string[], env: Record<string, string> = {}): Bun.Subprocess<"ignore", "pipe", "pipe"> {
+    return Bun.spawn([process.execPath, CLI, ...args], { env: { ...this.env, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  }
+
   async run(args: string[], env: Record<string, string> = {}): Promise<Outcome> {
-    const child = Bun.spawn([process.execPath, CLI, ...args], { env: { ...this.env, ...env }, stdout: "pipe", stderr: "pipe" });
+    const child = this.start(args, env);
     const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     return { code, text: stdout + stderr };
   }

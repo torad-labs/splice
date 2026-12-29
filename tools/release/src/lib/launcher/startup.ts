@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveJdk21 } from "../../../../gate/src/lib/jdk.ts";
+import { exitStatusOf } from "../../../../gate/src/lib/status.ts";
 import { type Arm, type Ctx, SELECTORS, read, javaRuns, delegated, selectorValue } from "./environment.ts";
 
 export const HEAP_BOUNDS_ARM =
@@ -18,7 +19,8 @@ const REAL_JDK = resolveJdk21();
 
 /** The heap sizes a real JVM settles on when started with `flags`, as -XX:+PrintFlagsFinal prints them, run behind
  *  `limit` (a command prefix, empty for none). Spawned, never run synchronously, for the same reason as REAL_JDK: each of
- *  the rehearsals running side by side would wait for a /health that cannot be answered while the JVM starts. */
+ *  the rehearsals running side by side would wait for a /health that cannot be answered while the JVM starts. A JVM that
+ *  prints its flags and then fails has settled on nothing, so it is the arm's red. */
 async function finalFlags(
   java: string,
   flags: readonly string[],
@@ -27,15 +29,30 @@ async function finalFlags(
   const proc = Bun.spawn([...limit, java, ...flags, "-XX:+PrintFlagsFinal", "-version"], {
     stdin: "ignore",
     stdout: "pipe",
-    stderr: "ignore",
+    stderr: "pipe",
   });
-  const printed = await new Response(proc.stdout).text();
+  const [printed, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   await proc.exited;
+  if (proc.exitCode !== 0) throw new Error(`the JVM asked for its heap sizes exited ${exitStatusOf(proc)}: ${stderr}`);
   const value = (name: string): number | undefined => {
     const match = new RegExp(`^\\s*\\S+\\s+${name}\\s+:?=\\s+(\\d+)`, "m").exec(printed);
     return match ? Number(match[1]) : undefined;
   };
   return { MinHeapSize: value("MinHeapSize"), MaxHeapSize: value("MaxHeapSize"), G1HeapRegionSize: value("G1HeapRegionSize") };
+}
+
+/** An arm whose lifecycle refuses to replace an old daemon: the launch ends there, in lifecycle's own words. */
+function refusedReplacement(name: string, refusal: string, said: readonly string[]): Arm {
+  return {
+    name,
+    run: async (ctx) => {
+      ctx.cold();
+      writeFileSync(ctx.daemonState, "old\n");
+      const run = await ctx.launch({ ...ctx.harness, LAUNCHER_REFUSAL: refusal });
+      if (run.code === 0 || ctx.daemon.launches || read(ctx.daemonState) !== "old") return "the launch went on past lifecycle's refusal";
+      return said.every((words) => run.stderr.includes(words)) ? null : `the launch must print the refusal: ${run.output}`;
+    },
+  };
 }
 
 export const startupArms: readonly Arm[] = [
@@ -89,17 +106,8 @@ export const startupArms: readonly Arm[] = [
       return delegated(ctx, await ctx.launch(ctx.harness), ctx.daemon.state);
     },
   },
-  {
-    name: "a stale launch refused by lifecycle reports config findings without replacing or launching",
-    run: async (ctx) => {
-      ctx.cold();
-      writeFileSync(ctx.daemonState, "old\n");
-      const run = await ctx.launch({ ...ctx.harness, LAUNCHER_REFUSAL: "heads.one.provider (line 9): daemon was not stopped" });
-      if (run.code === 0 || ctx.daemon.launches || read(ctx.daemonState) !== "old") return "the launch bypassed the config refusal";
-      return run.stderr.includes("heads.one.provider") && run.stderr.includes("was not stopped")
-        ? null : `the launch must print the findings: ${run.output}`;
-    },
-  },
+  refusedReplacement("a stale launch refused by lifecycle reports config findings without replacing or launching",
+    "heads.one.provider (line 9): daemon was not stopped", ["heads.one.provider", "was not stopped"]),
   {
     // A daemon of the same release number from before this launcher's line form answers the handshake and then
     // cannot read the launch request. The launcher says so and how to fix it; it never sends the request.
@@ -114,17 +122,8 @@ export const startupArms: readonly Arm[] = [
       return ctx.daemon.launches === 0 ? null : "the launch request was sent to a daemon that cannot read it";
     },
   },
-  {
-    name: "a lifecycle failure never falls through to the old daemon",
-    run: async (ctx) => {
-      ctx.cold();
-      writeFileSync(ctx.daemonState, "old\n");
-      const run = await ctx.launch({ ...ctx.harness, LAUNCHER_REFUSAL: "could not check splice.toml; daemon was not stopped" });
-      if (run.code === 0 || ctx.daemon.launches || read(ctx.daemonState) !== "old") return "the launch ignored a failed lifecycle command";
-      return run.stderr.includes("could not check splice.toml") && run.stderr.includes("was not stopped")
-        ? null : `the launch must print the failure: ${run.output}`;
-    },
-  },
+  refusedReplacement("a lifecycle failure never falls through to the old daemon",
+    "could not check splice.toml; daemon was not stopped", ["could not check splice.toml", "was not stopped"]),
   {
     name: "a malformed recipe env key is dropped, never executed",
     run: async (ctx) => {
@@ -156,6 +155,7 @@ export const startupArms: readonly Arm[] = [
     name: "JW-04 a stale topology warns and still launches",
     run: async (ctx) => {
       writeFileSync(ctx.daemonState, "up\n");
+      ctx.daemon.forget();
       ctx.daemon.topologyStale = true;
       const run = await ctx.launch(ctx.harness);
       ctx.daemon.topologyStale = false;
@@ -163,7 +163,7 @@ export const startupArms: readonly Arm[] = [
         return `expected the stale-topology warning, got: ${run.stderr}`;
       }
       if (!run.stderr.includes("splice restart")) return `the warning must name the fix, got: ${run.stderr}`;
-      return run.code === 0 ? null : `the launch must still proceed, exit was ${run.code}`;
+      return delegated(ctx, run, ctx.daemon.state);
     },
   },
   {
@@ -260,9 +260,10 @@ export const startupArms: readonly Arm[] = [
       const archive = join(ctx.dir, "home", ".local", "share", "splice", "splice.jsa");
       const passed = async (command: string): Promise<string | undefined> => {
         rmSync(ctx.captures.javaArgv, { force: true });
-        await ctx.launch({ SPLICE_HEAD: "splice" }, [command]);
-        const run = javaRuns(ctx).find((args) => args.includes(command));
-        return run?.slice(0, run.indexOf("-jar")).find((flag) => flag.startsWith("-XX:SharedArchiveFile="));
+        const launched = await ctx.launch({ SPLICE_HEAD: "splice" }, [command]);
+        const run = javaRuns(ctx).find((args) => args[args.indexOf("-jar") + 2] === command);
+        if (launched.code !== 0 || !run) throw new Error(`splice ${command} did not start java: ${launched.output}`);
+        return run.slice(0, run.indexOf("-jar")).find((flag) => flag.startsWith("-XX:SharedArchiveFile="));
       };
       ctx.cold();
       const want = `-XX:SharedArchiveFile=${archive}`;

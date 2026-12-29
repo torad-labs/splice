@@ -10,10 +10,10 @@ import { runCliScenario } from "./current-cli/run";
 import { availabilityCatalog, availabilityScenario } from "./current-cli/availability-contract";
 import { assertTerminalWarnings } from "./current-cli/terminal-warning-proof";
 import { compareGatewayScenario } from "./current-cli/gateway";
-import { candidateOutcomesMatch, compareControlPackets, sourceGatewayInputBytes } from "./current-cli/compare";
+import { assertCandidateLaunch, candidateRunFiles, sourceRunFiles } from "./current-cli/case-evidence";
+import { compareControlPackets, sourceGatewayInputBytes } from "./current-cli/compare";
 import { expectedTaskRequests, isTitleRequest } from "./current-cli/scripted-upstream";
 import { nativeCompletion } from "./current-cli/native-events";
-import { candidateCommand } from "./candidate-command";
 import type { CliRun } from "./current-cli/types";
 import type { CurrentInventory } from "./current-inventory";
 import type { CurrentReference } from "./current-readiness";
@@ -23,7 +23,6 @@ import { verifyArtifact } from "./current-cli/file-identity";
 import { interruptionScenario } from "./current-cli/interruption-contract";
 import { cliResponseMemberValues } from "./current-cli-response-values";
 import { cliSearchMemberValues } from "./current-cli-search-values";
-import { recordHandledError } from "../gate/src/lib/handled-error";
 import type { CoreValueWitness } from "./current-core-values";
 import { assertReviewProviderRun, reviewFinalText, reviewProviderScenario, reviewProbeFile } from "./current-cli/review-contract";
 import { nativeReviewCompletion } from "./current-cli/review-native-events";
@@ -43,17 +42,15 @@ export type CliSourceCaseWitness = {
   freeformTool?: FreeformTool;
 };
 type Metadata = { workspace_root: string; packages: Array<{ name: string; version: string; source: string | null; manifest_path: string }> };
-const sourceNames = ["case-input.json", "catalog.json", "launch.json", "requests.json", "frames.json", "observations.json", "native-events.jsonl", "client-state/config.toml", "terminal/terminal.raw", "terminal/terminal-events.jsonl", "terminal/terminal-screen.txt", "terminal/process.json"];
-const candidateNames = ["scenario.json", "launch.json", "process.json", "stderr.txt", "comparison.json"];
 function sourceFileNames(source: Pick<CliRun, "scenario">): string[] {
-  return [...sourceNames, ...(source.scenario.mcp ? ["mcp-peer.jsonl"] : []), ...(source.scenario.applyPatch ? [`workspace/${freeformFile}`] : []), ...(source.scenario.interruption ? ["interruption-hold.json"] : []), ...(source.scenario.availability ? ["availability-catalog-projection.json", "terminal/availability-warning-view.json", "terminal/terminal-rows.json"] : []),
+  return [...sourceRunFiles, ...(source.scenario.mcp ? ["mcp-peer.jsonl"] : []), ...(source.scenario.applyPatch ? [`workspace/${freeformFile}`] : []), ...(source.scenario.interruption ? ["interruption-hold.json"] : []), ...(source.scenario.availability ? ["availability-catalog-projection.json", "terminal/availability-warning-view.json", "terminal/terminal-rows.json"] : []),
     ...(source.scenario.review ? ["native-review-events.jsonl", "review-workspace.json", "review-attestation.json", `workspace/${reviewProbeFile}`] : [])];
 }
 function candidateFileNames(source: CliRun, candidate: any): string[] {
-  if (!source.scenario.applyPatch) return candidateNames;
+  if (!source.scenario.applyPatch) return candidateRunFiles;
   assert.ok(Array.isArray(candidate.freeformEffects) && candidate.freeformEffects.length === 1);
   const pid = candidate.freeformEffects[0]?.pid; assert.ok(Number.isSafeInteger(pid) && pid > 0);
-  return [...candidateNames, `workspace/${freeformFile}`, "freeform-tool-stdout.txt", "freeform-tool-stderr.txt", `freeform-tool-profile/${pid}.profraw`];
+  return [...candidateRunFiles, `workspace/${freeformFile}`, "freeform-tool-stdout.txt", "freeform-tool-stderr.txt", `freeform-tool-profile/${pid}.profraw`];
 }
 
 export function sourceCliPlans() {
@@ -244,15 +241,8 @@ export async function sourceCliWitnessFindings(cases: CliSourceCaseWitness[], in
     const candidateDirectory = dirname(witness.candidate.path), candidateFile = async (name: string) => { const files = witness.candidateFiles.filter(file => file.path === resolve(candidateDirectory, name)); assert.equal(files.length, 1); return checked(files[0]!); };
     const candidateRawNames = candidateFileNames(source, candidate);
     assert.equal(witness.candidateFiles.length, candidateRawNames.length); for (const name of candidateRawNames) await candidateFile(name);
-    assert.equal((await candidateFile("scenario.json")).toString(), sourceGatewayInputBytes(source));
-    const candidateLaunch = JSON.parse((await candidateFile("launch.json")).toString()), candidateProcess = JSON.parse((await candidateFile("process.json")).toString());
-    assert.deepEqual(candidateLaunch.jar, candidateJar); assert.deepEqual(candidateLaunch.probeRunner, probeRunner); assert.equal(sha256(await readFile(candidateJar.path)), candidateJar.sha256); assert.equal(candidateLaunch.nonce, source.nonce);
-    assert.deepEqual(candidateLaunch.argv.slice(1), candidateCommand("java", candidateJar.path, probeRunner, "--native-gateway-fixture", "runtime.current-scenario", source.nonce, candidateDirectory, source.reference.host.path).slice(1));
-    assert.equal(candidateProcess.exitCode, 0); assert.equal(candidateProcess.failure, undefined); assert.ok(Number.isSafeInteger(candidateProcess.pid) && candidateProcess.pid > 0); assert.equal(candidate.pid, candidateProcess.pid);
-    assert.equal(candidate.caseId, "runtime.current-scenario"); assert.equal(candidate.scope, source.scenario.availability ? "production-gateway-unavailable-provider" : "real-native-runtime-through-production-gateway"); assert.ok(candidateOutcomesMatch(source, candidate));
-    const stderr = (await candidateFile("stderr.txt")).toString(), launches = stderr.split("\n").flatMap(line => { try { const event = JSON.parse(line); return event.type === "parity/identity" ? [event] : []; } catch (err) { recordHandledError("parity.cli-source-profile.parse-stderr-line", err); return []; } });
-    if (source.scenario.availability) assert.deepEqual(launches, [], "unavailable candidate launched a native host");
-    else assert.ok(launches.some(event => Number.isSafeInteger(event.nativeHostPid) && event.nativeHostPid > 0));
+    assert.equal(sha256(await readFile(candidateJar.path)), candidateJar.sha256);
+    await assertCandidateLaunch({ source, candidate, directory: candidateDirectory, input: sourceGatewayInputBytes(source), jar: candidateJar, probeRunner, hostPath: source.reference.host.path, read: candidateFile });
     compareControlPackets(source, candidate, candidateDirectory);
     assert.deepEqual(witness.referenceValues, [...cliResponseMemberValues(source, candidate, inventory), ...cliSearchMemberValues(source, candidate, inventory)], "CLI DTO claims differ from raw compared model input values");
     const profile: ClientProfileProof = JSON.parse((await checked(witness.profile)).toString()); assert.equal(profile.schema, 1);

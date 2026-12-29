@@ -10,6 +10,8 @@ import java.math.BigInteger
 
 /** ExecWaitArgs' serde visitor, including tuple form, duplicate fields and nullable max_tokens. */
 internal object CodeModeWaitArguments {
+    private val strings = CodeModeStringField()
+
     fun read(source: String): CodeModeNativeInvocation {
         val values = CodeModeStructArguments(
             "ExecWaitArgs",
@@ -30,7 +32,7 @@ internal object CodeModeWaitArguments {
     }
 
     private fun field(reader: CodeModeArgumentJson, field: String): Any? = when (field) {
-        WAIT_CELL_ID -> string(reader)
+        WAIT_CELL_ID -> strings.read(reader)
         CODE_MODE_WAIT_ARGUMENTS_TERMINATE -> boolean(reader)
         WAIT_YIELD_FIELD, WAIT_TOKEN_FIELD -> {
             val expected = if (field == WAIT_YIELD_FIELD) "u64" else "usize"
@@ -45,13 +47,6 @@ internal object CodeModeWaitArguments {
             }
         }
         else -> error("Not an ExecWaitArgs field")
-    }
-
-    private fun string(reader: CodeModeArgumentJson): String {
-        val value = reader.value("a string")
-        val primitive = value as? JsonPrimitive
-        if (primitive == null || !primitive.isString) reader.invalid(value, "a string")
-        return primitive.content
     }
 
     private fun boolean(reader: CodeModeArgumentJson): Boolean {

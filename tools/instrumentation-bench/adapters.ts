@@ -15,8 +15,9 @@ export function collector(enabled: boolean, maxBytes: number, fault: CollectorFa
   const server = enabled ? Bun.serve({ hostname: '127.0.0.1', port: 0, maxRequestBodySize: maxBytes, async fetch(req) {
     const path = new URL(req.url).pathname; const signal = path.slice('/v1/'.length) as OtlpSignal;
     if (!['/v1/metrics', '/v1/traces', '/v1/logs'].includes(path) || req.method !== 'POST') return new Response(null, { status: 404 });
+    counts.requests++;
     if (counts.active >= fault.max_active) { counts.failed++; counts.refused++; return new Response(null, { status: 503 }); }
-    counts.requests++; counts.active++; counts.max_active = Math.max(counts.max_active, counts.active); const start = performance.now();
+    counts.active++; counts.max_active = Math.max(counts.max_active, counts.active); const start = performance.now();
     try {
       if (!req.headers.get('content-type')?.startsWith('application/x-protobuf') || req.headers.get('content-encoding')) throw new Error('otlp_media_type_unsupported');
       const bytes = await boundedBody(new Response(req.body), maxBytes); counts.bytes += bytes.byteLength;

@@ -22,6 +22,7 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
+import java.util.function.BiFunction
 
 /** Where a thread's first turn stands. */
 @Serializable
@@ -97,13 +98,14 @@ internal fun interface RecordChange {
 /** Every thread's record, kept in memory and written under [dir] (one file a thread) when the daemon has one, as long
  *  as [upkeep] says. */
 internal class ThreadRecords(private val dir: Path?, private val log: LogSink, private val upkeep: RecordUpkeep) {
+    /** Each thread's record by the name of its file, which one change at a time reads and writes. */
     private val records = ConcurrentHashMap<String, Live>()
 
     /** The threads whose first turn is being decided. */
     private val deciding = ConcurrentHashMap.newKeySet<String>()
 
     fun of(thread: String): ThreadRecord {
-        val record = live(thread) { it }
+        val record = live(digest(thread)) { _, held -> held }
         if (upkeep.due()) upkeep.scope.launch { clean() }
         return record
     }
@@ -130,16 +132,14 @@ internal class ThreadRecords(private val dir: Path?, private val log: LogSink, p
     }
 
     /** Replaces [thread]'s record with what [change] makes of it, on disk before it returns. */
-    fun update(thread: String, change: RecordChange): ThreadRecord {
-        val next = live(thread, change)
-        file(thread)?.let { write(it, next) }
-        return next
+    fun update(thread: String, change: RecordChange): ThreadRecord = live(digest(thread)) { name, record ->
+        change(record).also { next -> file(name)?.let { write(it, next) } }
     }
 
-    /** [thread]'s record as [change] leaves it in memory, read from its file where memory holds none. */
-    private fun live(thread: String, change: RecordChange): ThreadRecord {
-        val live = records.compute(thread) { key, prior ->
-            Live(change(prior?.record ?: loaded(key) ?: ThreadRecord()), upkeep.nowMs())
+    /** The record called [name] as [step] leaves it, read from its file where memory holds none. */
+    private fun live(name: String, step: BiFunction<String, ThreadRecord, ThreadRecord>): ThreadRecord {
+        val live = records.compute(name) { key, prior ->
+            Live(step.apply(key, prior?.record ?: loaded(key) ?: ThreadRecord()), upkeep.nowMs())
         }
         return checkNotNull(live).record
     }
@@ -151,15 +151,24 @@ internal class ThreadRecords(private val dir: Path?, private val log: LogSink, p
         records.values.removeIf { upkeep.idle(it.usedMs) }
         val cleaned = Cancellables.runCatchingCancellable {
             records.keys.mapNotNull(::file).forEach(upkeep::used)
-            upkeep.unused(folder).forEach { path -> write(path, (read(path) ?: ThreadRecord()).mark()) }
+            upkeep.unusedIn(folder).forEach(::forget)
         }
         HandledFailures.recordResult(cleaned, "harness.thread_records.clean", log)
     }
 
-    private fun file(thread: String): Path? = dir?.resolve("${digest(thread)}.json")
+    /** Keeps only the mark of the record at [path], unless a request has used it since it was listed. One that cannot
+     *  be read stays as it is: nothing else says whether its first turn came. */
+    private fun forget(path: Path) {
+        records.compute(path.fileName.toString().removeSuffix(RECORD_SUFFIX)) { _, live ->
+            if (live == null && upkeep.unused(path)) read(path)?.let { write(path, it.mark()) }
+            live
+        }
+    }
 
-    private fun loaded(thread: String): ThreadRecord? {
-        val path = file(thread)?.takeIf(Files::isRegularFile) ?: return null
+    private fun file(name: String): Path? = dir?.resolve("$name$RECORD_SUFFIX")
+
+    private fun loaded(name: String): ThreadRecord? {
+        val path = file(name)?.takeIf(Files::isRegularFile) ?: return null
         upkeep.used(path)
         return read(path)
     }

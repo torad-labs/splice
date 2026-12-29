@@ -130,7 +130,7 @@ export async function inspectCurrentReceipt(receipt: CurrentReceipt | undefined,
   findings.push(...await apiWitnessFindings(caseWitnesses.filter(witness => witness.producer === "core-api-llvm") as ApiCaseWitness[], inventory, receipt.runId, receipt.candidateJar, receipt.probeRunner));
   if (receipt.probeRunner) {
     findings.push(...await sourceCliWitnessFindings(caseWitnesses.filter(witness => witness.producer === "core-cli-llvm") as CliSourceCaseWitness[], inventory, receipt.runId, receipt.candidateJar, lock, receipt.probeRunner));
-    findings.push(...await cliControlFindings(receipt.executions?.find(entry => entry.id === "current.gateway-history"), receipt.runId, lock, receipt.candidateJar, receipt.reference, receipt.probeRunner, inventory));
+    findings.push(...await cliControlFindings(receipt.executions?.find(entry => entry.id === "current.gateway-history"), receipt.runId, lock, receipt.candidateJar, receipt.reference, receipt.probeRunner));
   }
   findings.push(...await clientWitnessFindings(caseWitnesses.filter(witness => witness.producer === "rust-client-llvm") as ClientCaseWitness[], inventory, receipt.runId, receipt.candidateJar, { execution: receipt.executions?.find(entry => entry.id === "current.rust-client")?.known_soft_spots ?? [], receipt: receipt.known_soft_spots ?? [] }));
   findings.push(...await evidenceFindings(receipt.nativeProvenance, "native provenance"), ...await evidenceFindings(receipt.regressionFloor, "current regression floor"));

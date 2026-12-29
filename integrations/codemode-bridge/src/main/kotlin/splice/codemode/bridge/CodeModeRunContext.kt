@@ -4,6 +4,7 @@ import splice.codemode.bridge.stream.CodeModeLiveRound
 import splice.codemode.bridge.stream.CodeModeRecoveryHistory
 import splice.codemode.bridge.stream.CodeModeUpstreamPost
 import splice.core.turn.HeadStopSignal
+import splice.upstream.codemode.CodeModePerfContext
 import splice.upstream.sse.WireSink
 
 /** State owned by one coordinated client step while its branch lock is held. */
@@ -28,6 +29,10 @@ internal data class CodeModeRunContext(
     /** Placement rejection removes execution while preserving this step's source bill. */
     val abandonedSources: MutableList<CodeModeRecord> = mutableListOf()
     var scripts: Int = 0
+
+    /** Where the runtime reports what it measures for this step. */
+    fun perfContext(): CodeModePerfContext =
+        CodeModePerfContext(link.post.perf?.observations, link.post.perf?.upstream?.observations?.links)
 
     /** Forked accepted results still name calls owned by the client. */
     var conflicts: Set<String> = emptySet()

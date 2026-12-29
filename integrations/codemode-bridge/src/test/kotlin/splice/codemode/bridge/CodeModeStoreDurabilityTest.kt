@@ -301,7 +301,7 @@ class CodeModeStoreDurabilityTest {
 
     @Test
     fun `a complete append with a refused force cannot survive source rollback and a later save`() {
-        val (store, record) = refusedForce()
+        val (store, record) = refusedForce(refused = "a;b;")
         record.update { copy(origin = origin.copy(source = "a;"), error = "lost") }
         store.save(listOf(record), emptyList(), changedRecord = record)
         val restored = store().load().records.single()
@@ -311,16 +311,16 @@ class CodeModeStoreDurabilityTest {
 
     @Test
     fun `a retry repairs uncertain disk even when every live field equals the last successful state`() {
-        val (store, record) = refusedForce()
+        val (store, record) = refusedForce(refused = "a;b;")
         record.update { copy(origin = origin.copy(source = "a;")) }
         store.save(listOf(record), emptyList(), retryOnly = true)
         assertEquals("a;", store().load().records.single().source)
         assertTrue(store.pendingKeys.isEmpty())
     }
 
-    /** A store that saved its record's source "a;", then appended the whole line of "a;b;" and had its force refused:
+    /** A store that saved its record's source "a;", then appended the whole line of [refused] and had its force refused:
      *  the disk may hold either. Its writer works again from here on. */
-    private fun refusedForce(): Pair<CodexCodeModeStore, CodeModeRecord> {
+    private fun refusedForce(refused: String): Pair<CodexCodeModeStore, CodeModeRecord> {
         var refuse = false
         val store = store(
             CodeModeStateWrite { path, text ->
@@ -335,7 +335,7 @@ class CodeModeStoreDurabilityTest {
         val record = CodeModeRecords.of("alpha", 1).apply { update { copy(origin = origin.copy(source = "a;")) } }
         store.load()
         store.save(listOf(record), emptyList())
-        record.update { copy(origin = origin.copy(source = "a;b;")) }
+        record.update { copy(origin = origin.copy(source = refused)) }
         refuse = true
         assertThrows<CodeModePersistenceException> { store.save(listOf(record), emptyList(), changedRecord = record) }
         refuse = false

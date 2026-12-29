@@ -18,7 +18,7 @@ class LadderLeg(
     fun readsJar(): Boolean = APP_JAR_TASK in dependsOn
 }
 
-/** What a leg reads and writes on disk: the globs it reads, the directory it needs and the one file it owns. */
+/** What a leg reads and writes on disk: the globs it reads beside its imports, the directory it needs and the one file it owns. */
 class LegFiles(val inputs: List<String>, private val creates: String?, private val owns: String?) {
     /** Makes the leg's directory and clears the file it owns, so a rerun never finds its own previous output. */
     fun prepare(root: File) {

@@ -5,6 +5,7 @@ package splice.lifecycle.upgrade
 
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.storage.install.ReleaseOrder
 
 internal class UpgradeCheckLine(
     private val output: TerminalOutput,

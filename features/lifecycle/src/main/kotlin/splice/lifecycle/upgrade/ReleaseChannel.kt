@@ -11,6 +11,7 @@ import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.lifecycle.release.ReleaseDirectories
+import splice.storage.install.ReleaseOrder
 
 public class ReleaseChannel internal constructor(
     private val env: EnvReader,

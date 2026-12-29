@@ -117,6 +117,33 @@ internal class CodeModeCanonicalOrderTest {
             first.bodyJson == second.bodyJson,
             "no-capture raw callback-free history must emit identical bytes on both passes",
         )
+        val image = item("""{"role":"user","content":[{"type":"input_image","image_url":"data:synthetic"}]}""")
+        val notices = listOf("one", "two").map { text ->
+            item("""{"type":"custom_tool_call_output","call_id":"parent","name":"exec","output":"$text"}""")
+        }
+        val (parent, child) = fixture(emptyList(), 2).completed
+        parent.update {
+            val read = "callback-parent-0"
+            val result = mapOf(read to CodeModeResult(read, "synthetic result"))
+            copy(
+                accepted = accepted.accepting(result, mapOf(read to listOf(image))),
+                progress = progress.copy(nativeNotifications = notices),
+            )
+        }
+        val calls = callbacks(parent)
+        val shown = prefix + calls.take(2) + image + calls.drop(2)
+        val whole = prefix + emitted(parent, emptyList()) + image + notices + emitted(child, earlierNative)
+        for (history in listOf(shown, whole)) {
+            val rewritten = this.history.canonicalize(body(history), listOf(parent, child))
+            assertEquals(emptyList<CodeModeOmission>(), rewritten.omitted)
+            assertEquals(bodyText(whole), rewritten.bodyJson, "an image and notices keep their one place")
+        }
+        val forged = whole.take(prefix.size + 2) + notices[0] + notices[0] + whole.drop(prefix.size + 5)
+        assertEquals(
+            listOf(parent),
+            this.history.canonicalize(body(forged), listOf(parent, child)).omitted.map { it.record },
+            "a repeated notice the script never sent is not its history",
+        )
     }
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).

@@ -8,22 +8,17 @@ import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodexCodeModeHistoryCodec
 import splice.codemode.bridge.TYPE_CUSTOM_OUTPUT
 import splice.codemode.bridge.state.CodeModeHistoryIndex
+import splice.codemode.bridge.state.CodeModeOffsets
 
 /** Validates captured callback identity and payloads before canonical history selects placements. */
 internal class CodeModeCanonicalValidation(private val codec: CodexCodeModeHistoryCodec) {
+    private val offsets = CodeModeOffsets()
+
     fun problem(
         index: CodeModeHistoryIndex,
         record: CodeModeRecord,
         media: Map<String, List<JsonElement>>,
-    ): String? = metadataProblem(record) ?: replayProblem(index, record, media)
-
-    private fun metadataProblem(record: CodeModeRecord): String? = when {
-        record.carry.segments.any { it.logicalOffset !in 0..record.origin.baseline.logicalCount } ->
-            "code-mode replay metadata has an invalid native offset"
-        record.carry.replay.any { it.logicalOffset !in 0..record.carry.continuity.size } ->
-            "code-mode replay metadata has an invalid continuity offset"
-        else -> null
-    }
+    ): String? = offsets.problem(record) ?: replayProblem(index, record, media)
 
     private fun replayProblem(
         index: CodeModeHistoryIndex,
@@ -37,9 +32,13 @@ internal class CodeModeCanonicalValidation(private val codec: CodexCodeModeHisto
     }
 
     private fun callbackProblem(index: CodeModeHistoryIndex, record: CodeModeRecord): String? {
-        val calls = index.owned(record).mapNotNull { index.items[it] as? JsonObject }
-        val duplicate = calls.groupBy { codec.callId(it) to codec.string(it, CODE_MODE_FIELD_TYPE) }
+        val (outputs, calls) = index.owned(record).mapNotNull { index.items[it] as? JsonObject }
+            .partition { codec.string(it, CODE_MODE_FIELD_TYPE) == TYPE_CUSTOM_OUTPUT }
+        val repeated = calls.groupBy { codec.callId(it) to codec.string(it, CODE_MODE_FIELD_TYPE) }
             .values.any { it.size > 1 }
+        // A rewritten history holds the script's output and then each notice it sent by then, all under its one id.
+        val sent = listOf(codec.customOutput(record)) + record.progress.nativeNotifications
+        val duplicate = repeated || outputs.size > 1 && outputs != sent.take(outputs.size)
         val issued = record.issued.flatMap { it.calls }.associateBy { it.clientId }
         val edited = calls.any { item ->
             val expected = issued[codec.callId(item)]

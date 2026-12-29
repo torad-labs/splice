@@ -15,6 +15,8 @@ private const val START_TIMEOUT_MS = 60_000L
 
 /** Plain user input inherits the existing desktop thread's model, effort, permissions and workspace. */
 internal class CodexDesktopTurn(private val rpc: CodexIpcRpc, private val thread: String, private val owner: String) {
+    private val turns = CodexTurnRequest(thread)
+
     public suspend fun start(clientId: String, text: String): TurnStart {
         val answer = rpc.request(
             "thread-follower-start-turn",
@@ -37,7 +39,7 @@ internal class CodexDesktopTurn(private val rpc: CodexIpcRpc, private val thread
     private fun params(clientId: String, text: String): JsonObject = buildJsonObject {
         put("conversationId", thread)
         putJsonObject("turnStart") {
-            put("request", CodexTurnRequest.params(thread, clientId, text))
+            put("request", turns.params(clientId, text))
             putJsonObject("context") { put("inheritThreadSettings", true) }
         }
     }

@@ -129,6 +129,8 @@ internal class CodexAppServers(private val io: CoroutineDispatcher) {
 
 /** The thread on its app-server, as the delivery and the helper's watch use it. */
 internal class CodexAppThread(private val rpc: CodexRpc, private val thread: String) : CodexLiveThread {
+    private val turns = CodexTurnRequest(thread)
+
     override val notifications: ReceiveChannel<CodexEvent> get() = rpc.notifications
 
     /** Reads every message until the connection ends; why it ended. Runs alongside everything else. */
@@ -161,7 +163,7 @@ internal class CodexAppThread(private val rpc: CodexRpc, private val thread: Str
     }
 
     override suspend fun startTurn(clientId: String, text: String): TurnStart {
-        val params = CodexTurnRequest.params(thread, clientId, text)
+        val params = turns.params(clientId, text)
         return when (val answer = rpc.request("turn/start", params, TURN_TIMEOUT_MS)) {
             is CodexAnswer.Result -> {
                 val turn = (answer.value as? JsonObject)?.get("turn") as? JsonObject

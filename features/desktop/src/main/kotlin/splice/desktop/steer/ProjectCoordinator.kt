@@ -7,6 +7,7 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 private const val OPEN_HELPER = "Your message is saved; open Phone messages (automatic) once at the computer."
+private const val PERMISSION_EVENT = "permission"
 private const val PERMISSION = "A permission question is open in Claude Desktop; answer it at the computer."
 
 /** One durable enrollment per explicitly selected main. Presence in Desktop or a signed send is not enrollment. */
@@ -56,7 +57,7 @@ public class ProjectCoordinator internal constructor(
         if (event.session.isBlank() || event.turn.isBlank()) return null
         if (event.event in setOf("clear", "abort", "finish")) clearPermission(event)
         val reply = when (event.event) {
-            "permission", "ready", "abort" -> {
+            PERMISSION_EVENT, "ready", "abort" -> {
                 observe(poll, event)
                 null
             }
@@ -92,7 +93,7 @@ public class ProjectCoordinator internal constructor(
     }
 
     private fun status(main: ProjectAddress): HelperStatus {
-        if (needsComputer(main.session)) return HelperStatus("permission", reason = PERMISSION)
+        if (needsComputer(main.session)) return HelperStatus(PERMISSION_EVENT, reason = PERMISSION)
         val binding = book.read().singleOrNull { it.main == main } ?: return HelperStatus("disabled")
         return statusOf(binding)
     }
@@ -101,7 +102,7 @@ public class ProjectCoordinator internal constructor(
         val worker = binding.worker
             ?: return HelperStatus("enrolled", reason = "Waiting for the next Project main turn.")
         return when {
-            permission.containsKey(binding.main.session) -> HelperStatus("permission", worker.target, PERMISSION)
+            permission.containsKey(binding.main.session) -> HelperStatus(PERMISSION_EVENT, worker.target, PERMISSION)
             worker.phase == HelperPhase.STOPPED -> HelperStatus("stopped", worker.target, "The helper was stopped.")
             worker.phase == HelperPhase.FAILED -> HelperStatus("failed", worker.target, OPEN_HELPER)
             worker.phase == HelperPhase.RINGING -> HelperStatus("waking", worker.target)
@@ -145,7 +146,7 @@ public class ProjectCoordinator internal constructor(
     }
 
     private fun observeBound(binding: ProjectBinding, event: ProjectHook) {
-        if (event.event == "permission") {
+        if (event.event == PERMISSION_EVENT) {
             permission[event.session] = event.turn
         } else {
             val worker = binding.worker ?: return

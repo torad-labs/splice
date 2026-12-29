@@ -188,6 +188,15 @@ class McpSharingTest {
         ).jsonObject
         assertEquals(setOf("exa"), restarted.plan(changed).hosted.keys)
         assertFalse(Files.readString(file).contains("EXA_API_KEY"))
+
+        // A retiring daemon and the next one, each started before the other's verdict: the file keeps both.
+        val next = started()
+        restarted.rootsAsked(restarted.plan(changed).hosted.getValue("exa"))
+        val other = Json.parseToJsonElement("""{"exa": {"command": "npx", "args": ["-y", "exa-mcp@3"]}}""").jsonObject
+        next.rootsAsked(next.plan(other).hosted.getValue("exa"))
+        val after = started()
+        assertEquals("roots", after.plan(changed).why.getValue("exa").key)
+        assertEquals("roots", after.plan(other).why.getValue("exa").key)
     }
 
     @Test

@@ -116,7 +116,8 @@ object Checks {
 
     private fun verifyMail(projects: Projects, a: Fixture, b: Fixture) {
         val store = Store()
-        val route = MailRoute { project, path, _ ->
+        val acknowledged = mutableListOf<String>()
+        val route = MailRoute { project, path, body ->
             check(project.owner == a.owner)
             when {
                 path.startsWith("/self/inbox?") -> json(
@@ -125,7 +126,10 @@ object Checks {
                      "id":"a","text":"content"},
                     {"seq":2,"auth":"none","from":{"name":"test"},"text":"forged"}]}""",
                 )
-                path == "/self/inbox/ack" -> json("""{"read":2}""")
+                path == "/self/inbox/ack" -> {
+                    acknowledged += checkNotNull(body).getValue("through").toString()
+                    json("""{"read":2}""")
+                }
                 else -> error("Unexpected route")
             }
         }
@@ -150,6 +154,7 @@ object Checks {
         check(invoke(mode, b.session, store, ack) is ModeAnswer.Error)
         check(invoke(mode, a.session, store, """{"action":"ack","through":42}""") is ModeAnswer.Error)
         check(invoke(mode, a.session, store, """{"action":"ack"}""") is ModeAnswer.Text)
+        check(acknowledged == listOf("1", "2")) { acknowledged }
         verifyRegistry(projects, a)
     }
 

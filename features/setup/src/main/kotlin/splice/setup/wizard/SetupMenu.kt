@@ -2,6 +2,7 @@
 // confirms. Split from SetupCommand, which runs the flow.
 package splice.setup.wizard
 
+import splice.core.topology.API_KEY_WIRE
 import splice.core.topology.AuthKindRegistry
 import splice.desktop.setup.DesktopMode
 import splice.onboarding.AddProfiles
@@ -66,7 +67,7 @@ internal class SetupMenu(private val frame: WizardFrame, private val profiles: A
                 "Their models run in Claude Code on splice: splice launch claude, then /model",
             )
         }
-        val keys = if (heads.any { name -> profiles.find(name)?.provider?.authKind == API_KEY_KIND }) {
+        val keys = if (heads.any { name -> profiles.find(name)?.provider?.authKind == API_KEY_WIRE }) {
             listOf("API keys written by splice add (keys.toml, 0600)")
         } else {
             emptyList()

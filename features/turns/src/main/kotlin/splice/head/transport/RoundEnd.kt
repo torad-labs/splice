@@ -11,8 +11,6 @@
 // The websocket path takes the same shape for its re-serve (SseReserve).
 package splice.head.transport
 
-import kotlinx.serialization.json.JsonObject
-import splice.core.index.WireBlockIndex
 import splice.upstream.StreamRead
 import splice.upstream.sse.WireSink
 import splice.upstream.transport.SseFrameTooLarge
@@ -20,71 +18,20 @@ import java.io.IOException
 
 /** Per attempt: SseRoundConsume makes one for each stream it reads, because a re-issued request is a new attempt.
  *  It holds when the attempt's request was posted and, once the stream stops early, how it ended. */
-internal class RoundEnd(val postedAtMs: Long? = null) {
+internal class RoundEnd(val postedAtMs: Long? = null) : AttemptEnd {
     @Volatile
     var torn: IOException? = null
 
     @Volatile
     var oversized: SseFrameTooLarge? = null
 
-    private val ended: Boolean get() = torn != null || oversized != null
+    override val over: Boolean get() = torn != null || oversized != null
 
-    /** The sink the translator writes to: closing is the one write it makes on a flow that ended early, and it must
-     *  not reach a client whose turn ends on the recorded ending instead. */
-    fun gate(inner: WireSink): WireSink = GatedSink(inner, this)
+    /** The sink the translator writes to: what it writes on a flow that ended early must not reach a client whose turn
+     *  ends on the recorded ending instead. */
+    fun gate(inner: WireSink): WireSink = EndGatedSink(inner, this)
 
     /** How the attempt's stream ended early, or null when it ran to its end and the translator's outcome stands. */
     fun early(): StreamRead<Nothing>? =
         torn?.let { StreamRead.Torn(it) } ?: oversized?.let { StreamRead.Oversized(it) }
-
-    /** Writes once the attempt has ended early go nowhere: an opener answers with an index no later write can name. */
-    private class GatedSink(private val inner: WireSink, private val end: RoundEnd) : WireSink by inner {
-        private val notOpened = WireBlockIndex(-1)
-
-        override suspend fun openText(): WireBlockIndex = if (end.ended) notOpened else inner.openText()
-
-        override suspend fun openThinking(): WireBlockIndex = if (end.ended) notOpened else inner.openThinking()
-
-        override suspend fun openTool(id: String, name: String): WireBlockIndex =
-            if (end.ended) notOpened else inner.openTool(id, name)
-
-        override suspend fun openRawBlock(contentBlock: JsonObject): WireBlockIndex? =
-            if (end.ended) notOpened else inner.openRawBlock(contentBlock)
-
-        override suspend fun textDelta(index: WireBlockIndex, text: String) {
-            if (!end.ended) inner.textDelta(index, text)
-        }
-
-        override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) {
-            if (!end.ended) inner.thinkingDelta(index, thinking)
-        }
-
-        override suspend fun signatureDelta(index: WireBlockIndex, signature: String) {
-            if (!end.ended) inner.signatureDelta(index, signature)
-        }
-
-        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) {
-            if (!end.ended) inner.inputJsonDelta(index, partialJson)
-        }
-
-        override suspend fun rawDelta(index: WireBlockIndex, delta: JsonObject) {
-            if (!end.ended) inner.rawDelta(index, delta)
-        }
-
-        override suspend fun addTextBlock(text: String) {
-            if (!end.ended) inner.addTextBlock(text)
-        }
-
-        override suspend fun addRedactedThinking(data: String) {
-            if (!end.ended) inner.addRedactedThinking(data)
-        }
-
-        override suspend fun closeBlock(index: WireBlockIndex) {
-            if (!end.ended) inner.closeBlock(index)
-        }
-
-        override suspend fun closeAll() {
-            if (!end.ended) inner.closeAll()
-        }
-    }
 }

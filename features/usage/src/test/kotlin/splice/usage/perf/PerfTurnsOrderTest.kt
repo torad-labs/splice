@@ -14,17 +14,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.model.ModelRates
 import splice.core.util.WallClock
-import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
-import splice.usage.UsageHeadSinks
-import splice.usage.UsageHeadStatusline
-import splice.usage.UsageHeadWarn
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.UsageView
 
 class PerfTurnsOrderTest {
     private fun row(ts: Long, inTokens: Long?) = PerfRow(
@@ -43,27 +34,7 @@ class PerfTurnsOrderTest {
     // Oldest is dearest, the middle one is cheap, the newest has no token counts to price.
     private val rows = listOf(row(1_000, 9_000_000), row(2_000, 1_000_000), row(3_000, 5_000_000), row(4_000, null))
 
-    private val head = UsageHead(
-        key = "kimi",
-        label = "claude-kimi",
-        usage = HeadUsageSource { UsageView(0, 0, null) },
-        warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-        sinks = UsageHeadSinks(perfRows = PerfRowsSource { PerfRowsWindow(rows) }),
-        statusline = UsageHeadStatusline(
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-kimi--",
-                models = listOf(
-                    ModelEntry(
-                        "m",
-                        "M",
-                        contextWindow = 256_000,
-                        rates = ModelRates(input = 1.0, cacheRead = 0.1, output = 4.0),
-                    ),
-                ),
-                defaultContextWindow = 256_000,
-            ),
-        ),
-    )
+    private val head = PerfFixtures.kimiHead(rows)
 
     private val routes =
         PerfRoutes(UsageHeadLookup { name -> if (name == "kimi") listOf(head) else emptyList() }, WallClock { 5_000 })

@@ -103,8 +103,7 @@
 .cmp > b.none { color: var(--ink-faint); }
 .cmp .pickbtn { width: 100%; justify-content: space-between; }
 .cmp .pickbtn-v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmp-h { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: var(--btn-h); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-btn); background: var(--fill); color: var(--ink-quiet); font: inherit; font-size: var(--fs-small); cursor: pointer; }
-.cmp-h { min-height: var(--cmp-h-h); padding: var(--sp-2) var(--sp-3); text-align: left; }
+.cmp-h { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: var(--cmp-h-h); padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-btn); background: var(--fill); color: var(--ink-quiet); font: inherit; font-size: var(--fs-small); text-align: left; cursor: pointer; }
 .cmp-h span { min-width: 0; line-height: var(--lh-tight); }
 .cmp-h i, .cmp-find i { flex: none; width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--pc); }
 .cmp-h.is-on { background: var(--fill-on); color: var(--ink); }

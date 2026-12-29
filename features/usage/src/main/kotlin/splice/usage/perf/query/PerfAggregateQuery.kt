@@ -40,7 +40,9 @@ internal class PerfAggregateQuery(private val sources: PerfQuerySources) {
     private fun live(snapshot: PerfAggregateSnapshot, share: Share, filter: PerfQueryFilter, data: QueryData) {
         val query = share.query
         if (share.files == null) {
+            val shared = data.coverage.issues
             data.coverage = liveCoverage(snapshot, query.fromMs, query.untilMs)
+            shared.forEach { data.issue(it.code, it.source) }
         } else if (share.liveTail) {
             // The files were read up to the live minutes, which observed the rest of the period.
             val tail = liveCoverage(snapshot, share.liveFloor, query.untilMs)
@@ -111,6 +113,10 @@ internal class PerfAggregateQuery(private val sources: PerfQuerySources) {
         try {
             read.snapshots.filter { it.identity != live.identity }
                 .forEach { accept(it, minute, share.query, filter, data) }
+            // An issue with a time is what a recorder lost, and the snapshots carry their own. One without is what
+            // this read could not give, except the gap: the live recorder observed that time.
+            read.coverage.issues.filter { it.fromMs == null && it.code != HISTORY_GAP }
+                .forEach { data.issue(it.code, it.source) }
         } finally {
             PerfWorkBudget.release(read)
         }
@@ -188,6 +194,9 @@ internal class PerfAggregateQuery(private val sources: PerfQuerySources) {
         }
     }
 }
+
+// What the files report for time that none of them holds.
+private const val HISTORY_GAP = "coverage_gap"
 
 // Stop retained aggregate projection at 4,096 points and expose partial coverage instead of growing without bound.
 internal const val MAX_POINTS = 4_096

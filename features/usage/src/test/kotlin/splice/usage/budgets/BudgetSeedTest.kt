@@ -3,6 +3,7 @@ package splice.usage.budgets
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -114,15 +115,7 @@ class BudgetSeedTest {
         val file = directory.resolve("budgets.json")
         BudgetStore(file, {}).replace(listOf(Budget("head", 0.0, KnobWords.BUDGET_BLOCK)))
         val store = BudgetStore(file, {})
-        val owner = BudgetEnforcement(
-            store,
-            BudgetAlert { _, _ -> },
-            emptyHistory(),
-            {},
-            WallClock { SEED_BOOT_MS },
-            BudgetSeedRuntime(backgroundScope, StandardTestDispatcher(testScheduler)),
-            ZoneOffset.UTC,
-        )
+        val owner = emptyDayOwner(store)
         val head = owner.forHead("head", null)
         assertNotNull(head.admit(), "not yet refreshed cannot masquerade as no cap at startup")
         store.replace(listOf(Budget("head", 10.0, KnobWords.BUDGET_BLOCK)))
@@ -134,15 +127,7 @@ class BudgetSeedTest {
         val file = directory.resolve("budgets.json")
         val store = BudgetStore(file, {})
         store.replace(listOf(Budget("head", 5.0, KnobWords.BUDGET_BLOCK)))
-        val owner = BudgetEnforcement(
-            store,
-            BudgetAlert { _, _ -> },
-            emptyHistory(),
-            {},
-            WallClock { SEED_BOOT_MS },
-            BudgetSeedRuntime(backgroundScope, StandardTestDispatcher(testScheduler)),
-            ZoneOffset.UTC,
-        )
+        val owner = emptyDayOwner(store)
         val head = owner.forHead("head", null)
         assertNull(head.admit())
         runCurrent()
@@ -158,15 +143,7 @@ class BudgetSeedTest {
         val logs = mutableListOf<String>()
         val store = BudgetStore(file, { logs.add(it) })
         store.replace(listOf(Budget("head", 0.0, KnobWords.BUDGET_BLOCK)))
-        val owner = BudgetEnforcement(
-            store,
-            BudgetAlert { _, _ -> },
-            emptyHistory(),
-            {},
-            WallClock { SEED_BOOT_MS },
-            BudgetSeedRuntime(backgroundScope, StandardTestDispatcher(testScheduler)),
-            ZoneOffset.UTC,
-        )
+        val owner = emptyDayOwner(store)
         val head = owner.forHead("head", null)
         assertNotNull(head.admit())
         runCurrent()
@@ -243,7 +220,16 @@ class BudgetSeedTest {
         assertEquals(BudgetSpend(0.0, 0), owner.spending("head"))
     }
 
-    private fun emptyHistory(): HeadPerfHistory = HeadPerfHistory { PerfRowsSource { PerfRowsWindow(emptyList()) } }
+    /** Enforcement over [store] on a day with no earlier spend, its background work on this test's scheduler. */
+    private fun TestScope.emptyDayOwner(store: BudgetStore) = BudgetEnforcement(
+        store,
+        BudgetAlert { _, _ -> },
+        HeadPerfHistory { PerfRowsSource { PerfRowsWindow(emptyList()) } },
+        {},
+        WallClock { SEED_BOOT_MS },
+        BudgetSeedRuntime(backgroundScope, StandardTestDispatcher(testScheduler)),
+        ZoneOffset.UTC,
+    )
 
     private fun tokens(usd: Long): Map<String, Long> = mapOf(
         PerfKeys.IN_TOKENS to usd * 1_000_000L,

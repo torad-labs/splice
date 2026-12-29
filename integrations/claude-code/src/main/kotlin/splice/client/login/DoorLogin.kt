@@ -27,9 +27,10 @@ public class DoorLogin(private val claudeDir: Path, private val hookDir: Path) {
      *  writes it. Returns the person's own `/login` when it is in the way, which is left as it is. Throws the disk's
      *  IOException. */
     public fun lay(): Path? {
-        theirs()?.let { return it }
+        val found = current()
+        theirs(found)?.let { return it }
         val text = login.command()
-        when (current()) {
+        when (found) {
             text -> Unit
             // Created only where nothing is there, so a /login the person writes meanwhile is never written over.
             null -> SecureFile.createNew0600(
@@ -42,10 +43,14 @@ public class DoorLogin(private val claudeDir: Path, private val hookDir: Path) {
     }
 
     /** The person's own `/login` in their Claude folder, a command or a skill; null when there is none. */
-    public fun theirs(): Path? {
+    public fun theirs(): Path? = theirs(current())
+
+    /** [theirs], told from [found], what the file held when it was read. */
+    private fun theirs(found: String?): Path? {
         val skill = claudeDir.resolve(Keys.SKILLS).resolve(LOGIN_SKILL).resolve(SKILL_MD)
         return when {
-            Files.exists(file) && !splices(current()) -> file
+            splices(found) -> null
+            Files.exists(file) -> file
             Files.exists(skill) -> skill
             else -> null
         }

@@ -5,6 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { globMatch } from "./rules.ts";
 
 /** One path class: the glob, why a match matters, and paths the glob would otherwise swallow. */
 export interface ScopeRule {
@@ -35,17 +36,9 @@ export interface ScopeRules {
 
 const SCOPE_FILE = join(import.meta.dir, "../../config/scope.json");
 
-const compiled = new Map<string, Bun.Glob>();
-
 /** Whether [pattern] matches [path]. A match-all pattern matches nothing: it would select every push. */
 export function globMatches(pattern: string, path: string): boolean {
-  if (isMatchAll(pattern)) return false;
-  let glob = compiled.get(pattern);
-  if (glob === undefined) {
-    glob = new Bun.Glob(pattern);
-    compiled.set(pattern, glob);
-  }
-  return glob.match(path);
+  return !isMatchAll(pattern) && globMatch(pattern, path);
 }
 
 /** Whether any of [patterns] matches [path]. Match-all patterns are ignored. */

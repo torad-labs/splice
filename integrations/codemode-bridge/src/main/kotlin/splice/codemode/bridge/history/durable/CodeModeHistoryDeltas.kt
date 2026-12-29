@@ -119,13 +119,11 @@ internal object CodeModeHistoryDeltas {
         val previous = base.iterator()
         val current = next.iterator()
         var prefix = 0
-        var matching = true
         while (previous.hasNext() && current.hasNext()) {
-            if (!matching) break
             val old = previous.next()
             val item = current.next()
-            matching = old === item || old == item
-            if (matching) prefix++
+            if (old !== item && old != item) break
+            prefix++
         }
         return CodeModeHistoryTail(prefix, next.drop(prefix))
     }

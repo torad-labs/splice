@@ -96,6 +96,7 @@ class CodeModeTailJournalTest : CodeModeTailJournalSupport() {
     private fun assertJournalBound(post: TailPost) {
         val tailBytes = JsonWire.byteSize(JsonArray(post.tail))
         val limit = tailBytes * TAIL_JOURNAL_FACTOR + TAIL_JOURNAL_METADATA_BYTES
+        assertTrue(post.journal.persisted > 0, "the journal was never measured")
         assertTrue(
             post.journal.persisted <= limit,
             "persisted=${post.journal.persisted} bytes for a $tailBytes-byte native tail; bound=$limit",

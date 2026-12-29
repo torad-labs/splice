@@ -103,15 +103,26 @@ class PerfEvidenceStreamingTest {
         StreamingEvidenceFixture(root).use { fixture ->
             fixture.seed(2)
             val source = fixture.evidence()
+            val delivered = ArrayList<String>()
+            var finished = 0
             val consumer = object : PerfPartitionedObservationConsumer {
-                override fun accept(observation: PerfObservation): Boolean = true
-                override fun partitionFinished() = Unit
+                override fun accept(observation: PerfObservation): Boolean =
+                    delivered.add(observation.stamp.observationId)
+
+                override fun partitionFinished() {
+                    finished++
+                }
             }
             source.consume(fixture.evidenceQuery(), consumer).use { assertTrue(it.complete) }
+            assertEquals(10, delivered.size, "two requests of five events each: $delivered")
+            assertEquals(10, delivered.toSet().size, "an event was delivered twice: $delivered")
+            assertEquals(PerfRequestPartitions.COUNT, finished)
             val retained = Files.list(root.resolve("evidence")).use { paths ->
                 paths.filter { RequestEvidenceFormat.isSegment(it.fileName.toString()) }.mapToLong(Files::size).sum()
             }
             val scanned = source.costs.snapshot().bytesScanned
+            // The partitions alone stay under this: they do not count line ends, and the proof's pass does.
+            assertTrue(scanned > retained * PerfRequestPartitions.COUNT) { "scanned=$scanned retained=$retained" }
             assertTrue(scanned <= retained * (PerfRequestPartitions.COUNT + 1)) {
                 "scanned=$scanned retained=$retained"
             }

@@ -2,9 +2,7 @@ package splice.dialect.responses.reasoning
 
 import splice.core.wire.AnthropicMessage
 import splice.core.wire.ContentBlock
-import splice.core.wire.RedactedThinkingBlock
 import splice.core.wire.TextBlock
-import splice.core.wire.ThinkingBlock
 import splice.dialect.responses.request.AssistantPhase
 
 /** A phase is restored only when both ends match this exact visible transcript, across client text seams. */
@@ -44,24 +42,17 @@ internal class ResponsesAssistantPhaseHistory(
     }
 
     private fun explicitRanges(messages: List<AnthropicMessage>): List<Pair<Long, Long>> {
+        val cursor = ResponsesHistoryCursor()
         var offset = 0L
         return buildList {
             for (message in messages) {
                 val start = offset
-                offset += message.content.sumOf(::visibleSize)
+                offset += cursor.visibleSize(message)
                 if (message.role == "assistant" && AssistantPhase.entries.any { it.wire == message.phase }) {
                     add(start to offset)
                 }
             }
         }
-    }
-
-    private fun visibleSize(block: ContentBlock): Long = when (block) {
-        is TextBlock -> block.text.length.toLong()
-        is ThinkingBlock, is RedactedThinkingBlock -> 0L
-        is ContentBlock.ToolUseBlock, is ContentBlock.ToolResultBlock, is ContentBlock.ImageBlock,
-        is ContentBlock.DocumentBlock, is ContentBlock.UnknownBlock,
-        -> 1L
     }
 }
 

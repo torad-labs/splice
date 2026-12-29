@@ -1,6 +1,6 @@
 // PORT-OF: UsageHud.kt (UsageStore) @ d8653a0 — invariants unchanged: the 5h ring's CME-safe
-// in-memory mutation, moved verbatim onto its own collaborator (HD-24, 2026-08-17). CALLERS HOLD
-// ringLock for every access; the deque itself never escapes the lock (the audit's CME finding).
+// in-memory mutation, moved verbatim onto its own collaborator (HD-24, 2026-08-17). The deque
+// itself never escapes the lock (the audit's CME finding).
 package splice.head.usage
 
 // New writes aggregate by minute (~300 rows/5h); retain the legacy high cap so existing

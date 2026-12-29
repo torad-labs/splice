@@ -22,7 +22,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.client.SPLICE_CLIENT_HEADER
 import splice.core.topology.ServerClient
 import splice.core.topology.ServerLimits
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.http.RefusalVoice
@@ -35,7 +34,6 @@ import splice.server.relay.TeamGateway
 import splice.server.relay.TeamTurnMeta
 import splice.server.routes.ServerAnswer
 import java.net.Socket
-import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -82,20 +80,8 @@ internal class TeamDoorAdmissionTest {
         http.sendAsync(request(key, body), HttpResponse.BodyHandlers.ofString())
 
     private fun stalledUpload(key: String): String? = Socket("127.0.0.1", rig.port).use { socket ->
-        val head = "POST /door/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:${rig.port}\r\n" +
-            "x-api-key: $key\r\nContent-Type: application/json\r\n" +
-            "Content-Length: ${VALID_BODY.length}\r\nConnection: close\r\n\r\n"
-        socket.getOutputStream().apply {
-            write((head + VALID_BODY.take(1)).encodeToByteArray())
-            flush()
-        }
-        socket.soTimeout = IMMEDIATE_REFUSAL_MS
-        try {
-            socket.getInputStream().bufferedReader().readLine()
-        } catch (failure: SocketTimeoutException) {
-            HandledFailures.record("team_door_admission_test.stalled_upload_timeout", failure)
-            null
-        }
+        val request = "POST /door/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:${rig.port}\r\nx-api-key: $key\r\n"
+        stalledUpload(socket, request, VALID_BODY, "team_door_admission_test.stalled_upload_timeout")
     }
 
     @Test
@@ -237,7 +223,6 @@ private class ParsingDoorStandIn(
     }
 }
 
-private const val IMMEDIATE_REFUSAL_MS = 1_000
 private const val VALID_BODY = """{"model":"box-model","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}"""
 private const val HELD_BODY =
     """{"model":"box-model","hold":"true","max_tokens":8,"messages":[{"role":"user","content":"hold"}]}"""

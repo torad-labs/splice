@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import type { RowAction, SessionsListResponse, ToolDefinition, ToolResult, UiRenderAnswer } from "../../../../mods/contract/index.ts";
+import { BOARD, BOARD_MIME, ReviewsTransport } from "../lib/reviews-transport.ts";
 import { type ModRun, until } from "./run.ts";
 
 // Use the installed example end to end. The caller on the MCP side knows only JSON-RPC and MCP Apps.
@@ -27,51 +28,17 @@ export async function modApps(run: ModRun): Promise<void> {
     const action = actions.find(a => a.label === "Approve");
     assert.ok(action?.confirm);
 
-    let id = 0;
-    const key = (await Bun.file(resolve(run.home.state, "mcp-hub/access-key")).text()).trim();
-    const headers = new Headers({
-      accept: "application/json", "content-type": "application/json",
-      authorization: `Bearer ${key}`,
-    });
-    const endpoint = run.daemon.url + "/mcp/reviews";
-    const rpc = async <T>(method: string, params: object): Promise<T> => {
-      const response = await fetch(endpoint, {
-        method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }),
-      });
-      assert.equal(response.status, 200);
-      const token = response.headers.get("mcp-session-id");
-      if (token) headers.set("mcp-session-id", token);
-      const message = await response.json() as { id: number; result: T; error?: { message: string } };
-      assert.equal(message.id, id);
-      assert.equal(message.error, undefined, message.error?.message ?? method);
-      return message.result;
-    };
-    const initialized = await rpc<{ protocolVersion: string }>("initialize", {
-      protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "reviews-reader", version: "1" },
-    });
-    headers.set("mcp-protocol-version", initialized.protocolVersion);
-    const ack = await fetch(endpoint, {
-      method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
-    });
-    assert.equal(ack.status, 202);
-    await ack.body?.cancel();
-    const list = await rpc<{ tools: ToolDefinition[] }>("tools/list", {});
+    const transport = await ReviewsTransport.open(run, { capabilities: {}, clientInfo: { name: "reviews-reader", version: "1" } });
+    const list = await transport.rpc<{ tools: ToolDefinition[] }>("tools/list", {});
     assert.deepEqual(list.tools.map(tool => tool.name), ["board"], "resolve is for app actions only");
-    const resources = await rpc<{ resources: { uri: string; mimeType: string }[] }>("resources/list", {});
-    assert.ok(resources.resources.some(r => r.uri === "ui://reviews/board" && r.mimeType === "text/html;profile=mcp-app"));
-    const result = await rpc<ToolResult>("tools/call", { name: "board", arguments: {} });
+    const resources = await transport.rpc<{ resources: { uri: string; mimeType: string }[] }>("resources/list", {});
+    assert.ok(resources.resources.some(r => r.uri === BOARD && r.mimeType === BOARD_MIME));
+    const result = await transport.rpc<ToolResult>("tools/call", { name: "board", arguments: {} });
     assert.ok(result.content.some(item => item.type === "text" && item.text.trim().length > 0));
     const view = result.content.find(item => item.type === "resource_link");
-    assert.ok(view && view.uri === "ui://reviews/board");
-    assert.equal(view.mimeType, "text/html;profile=mcp-app");
-    const read = async () => {
-      const { contents } = await rpc<{ contents: { uri: string; text: string; mimeType: string }[] }>(
-        "resources/read", { uri: view.uri },
-      );
-      assert.equal(contents[0]?.uri, view.uri);
-      assert.equal(contents[0]?.mimeType, view.mimeType);
-      return contents[0]!.text;
-    };
+    assert.ok(view && view.uri === BOARD);
+    assert.equal(view.mimeType, BOARD_MIME);
+    const read = () => transport.board(contents => contents[0]);
     assert.ok((await read()).includes(title));
     const page = await run.daemon.api("/api/mods/reviews/render", {
       method: "POST", body: JSON.stringify({ slot: { kind: "page", page: "queue" }, surface: "console", width: 640, theme: "dark" }),

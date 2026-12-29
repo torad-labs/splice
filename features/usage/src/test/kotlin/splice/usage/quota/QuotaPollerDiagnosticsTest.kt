@@ -6,6 +6,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -30,6 +31,21 @@ import javax.net.ssl.SSLHandshakeException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class QuotaPollerDiagnosticsTest {
+    /** The one line daemon.log gets for a poll whose probe throws [failure]. */
+    private suspend fun TestScope.lineFor(failure: Throwable): String {
+        val logs = mutableListOf<String>()
+        val poller = QuotaPoller(
+            backgroundScope,
+            "codex",
+            QuotaProbe { throw failure },
+            QuotaSnapshotSink { },
+            logs::add,
+            clocks = QuotaClocks(elapsed = ElapsedClock { testScheduler.currentTime }),
+        )
+        poller.pollOnce()
+        return logs.single()
+    }
+
     @Test
     fun `non-HTTP probe failures log actionable safe diagnostics without leaking secrets or payload bytes`() =
         runTest {
@@ -43,17 +59,7 @@ class QuotaPollerDiagnosticsTest {
                     "JSON parse error",
             )
             for ((failure, expectedLabel) in cases) {
-                val logs = mutableListOf<String>()
-                val poller = QuotaPoller(
-                    backgroundScope,
-                    "codex",
-                    QuotaProbe { throw failure },
-                    QuotaSnapshotSink { },
-                    logs::add,
-                    clocks = QuotaClocks(elapsed = ElapsedClock { testScheduler.currentTime }),
-                )
-                poller.pollOnce()
-                val line = logs.single()
+                val line = lineFor(failure)
                 assertTrue(expectedLabel in line, "expected '$expectedLabel' in: $line")
                 assertFalse("SECRET_" in line, "raw secret leaked in: $line")
                 assertFalse("message withheld" in line, "diagnostic collapsed unexpectedly in: $line")
@@ -71,17 +77,7 @@ class QuotaPollerDiagnosticsTest {
             IOException("RAW_BODY_SECRET_5"),
         )
         for (failure in failures) {
-            val logs = mutableListOf<String>()
-            val poller = QuotaPoller(
-                backgroundScope,
-                "codex",
-                QuotaProbe { throw failure },
-                QuotaSnapshotSink { },
-                logs::add,
-                clocks = QuotaClocks(elapsed = ElapsedClock { testScheduler.currentTime }),
-            )
-            poller.pollOnce()
-            val line = logs.single()
+            val line = lineFor(failure)
             assertTrue("message withheld" in line, line)
             assertFalse("RAW_" in line, line)
             assertFalse("SECRET" in line, line)
@@ -138,17 +134,7 @@ class QuotaPollerDiagnosticsTest {
         val hostile = object : RuntimeException("RAW_FILE_SECRET_123") {
             override fun toString(): String = "HOSTILE_TO_STRING_SECRET_456"
         }
-        val logs = mutableListOf<String>()
-        val poller = QuotaPoller(
-            backgroundScope,
-            "codex",
-            QuotaProbe { throw hostile },
-            QuotaSnapshotSink { },
-            logs::add,
-            clocks = QuotaClocks(elapsed = ElapsedClock { testScheduler.currentTime }),
-        )
-        poller.pollOnce()
-        val line = logs.single()
+        val line = lineFor(hostile)
         assertTrue("message withheld" in line, line)
         assertFalse("RAW_FILE_SECRET_123" in line, line)
         assertFalse("HOSTILE_TO_STRING_SECRET_456" in line, line)

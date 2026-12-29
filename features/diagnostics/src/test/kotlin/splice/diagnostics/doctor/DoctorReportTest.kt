@@ -127,6 +127,22 @@ class DoctorReportTest {
         val detail = check.getValue("detail").jsonPrimitive.content
         assertEquals("token at ~/.config/splice/auth/codex.json expired", detail)
         assertEquals("splice login codex", check.getValue("fix").jsonPrimitive.content, "the fix is a key of its own")
+        val home = "/home/operator/.local/bin"
+        val pasted = listOf("rm /srv/private/old", "rm $home/old", "rm '$home/o d'").map { fix ->
+            DoctorCheck("wrapper", CheckStatus.WARN, "left", fix, fixKind = FixKind.COMMAND)
+        }
+        val changed = failing.copy(sections = listOf("installation" to pasted))
+        val kinds = report(env, withLogs = false, run = changed).getValue("checks").jsonArray.map { it.jsonObject }
+            .associate { it.getValue("fix").jsonPrimitive.content to it.getValue("fix_kind").jsonPrimitive.content }
+        assertEquals(
+            mapOf(
+                "rm <redacted:path>" to "advice",
+                "rm ~/.local/bin/old" to "command",
+                "rm '~/.local/bin/o d'" to "advice",
+            ),
+            kinds,
+            "a command the report had to change is only offered to paste when it still does the same",
+        )
         val quiet = captureStdout {
             DoctorJsonReport(
                 envReader = { env[it] },
@@ -373,6 +389,8 @@ class DoctorReportTest {
             listOf("--jsn"),
             listOf("--json", "--json"),
             listOf("--json", "--out"),
+            listOf("--json", "--out", ""),
+            listOf("--json", "--out", " "),
             listOf("--json", "--out", "--with-logs"),
             listOf("--with-logs"),
             listOf("--out", target.toString()),

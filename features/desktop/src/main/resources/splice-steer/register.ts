@@ -181,17 +181,11 @@ export const register: Register = on => {
     }
   }
 
-  const startLoops = ($: {
-    http: { fetch: FetchFn }
-    fs: { read(path: string): Promise<string> }
-    prompt: { submit: SubmitFn }
-    clock: { sleep: SleepFn }
-  }) => {
+  // Claude Code refuses a module that passes its `$` to a helper declared in here, so each caller hands over functions.
+  const startLoops = (fetchFn: FetchFn, readAuth: ReadAuthFn, submitFn: SubmitFn, sleepFn: SleepFn) => {
     const myGen = ++generation
-    const fetchFn: FetchFn = (u, init) => $.http.fetch(u, init)
-    const readAuth: ReadAuthFn = () => $.fs.read(AUTH_FILE)
-    void runDrainLoop(fetchFn, readAuth, opts => $.prompt.submit(opts), myGen)
-    void runLoop(fetchFn, readAuth, ms => $.clock.sleep(ms), myGen)
+    void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
+    void runLoop(fetchFn, readAuth, sleepFn, myGen)
   }
 
   on('session.start', async ($, e, next) => {
@@ -200,7 +194,12 @@ export const register: Register = on => {
     sessionId = sessionIdFromPath(info?.transcriptPath)
     if (sessionId && info?.state?.status === 'busy' && activeTurnId === null) {
       activeTurnId = `busy-${Date.now()}`
-      startLoops($)
+      startLoops(
+        (u, init) => $.http.fetch(u, init),
+        () => $.fs.read(AUTH_FILE),
+        opts => $.prompt.submit(opts),
+        ms => $.clock.sleep(ms),
+      )
     }
     return answer
   })
@@ -213,7 +212,14 @@ export const register: Register = on => {
     }
     activeTurnId = e?.turnId ?? `turn-${Date.now()}`
     mainToolDepth = 0
-    if (sessionId) startLoops($)
+    if (sessionId) {
+      startLoops(
+        (u, init) => $.http.fetch(u, init),
+        () => $.fs.read(AUTH_FILE),
+        opts => $.prompt.submit(opts),
+        ms => $.clock.sleep(ms),
+      )
+    }
     return next(e)
   })
 

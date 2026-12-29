@@ -42,8 +42,8 @@ internal class TrustRoots(private val log: LogSink, private val env: EnvReader =
     }
 
     /** The operating system's trust store: the bundle SSL_CERT_FILE names, else the first distribution bundle that
-     *  exists; on macOS its bundle and the system keychain. One that cannot be read is skipped with one log line: the
-     *  person did not write it, so it is never a reason to refuse anything. */
+     *  exists; on macOS its bundle and the roots its trust settings approve. One that cannot be read is skipped with one
+     *  log line: the person did not write it, so it is never a reason to refuse anything. */
     private fun system(): List<X509Certificate> {
         val mac = System.getProperty("os.name").orEmpty().startsWith("Mac")
         val named = env(SSL_CERT_FILE)?.takeIf { it.isNotBlank() }?.let { Paths.get(it) }
@@ -62,13 +62,29 @@ internal class TrustRoots(private val log: LogSink, private val env: EnvReader =
         emptyList()
     }
 
+    /** The certificates the person's or the administrator's trust settings approve for TLS: the JDK lists only a
+     *  certificate those settings trust as a certificate entry. The keychain also holds identities, each a private key
+     *  over a certificate of its own, which no one approved to sign for a provider. */
     private fun keychain(): List<X509Certificate> = Cancellables.runCatchingCancellable {
         val store = KeyStore.getInstance(MAC_KEYCHAIN).apply { load(null, null) }
-        store.aliases().toList().mapNotNull { store.getCertificate(it) as? X509Certificate }
+        store.aliases().toList()
+            .filter(store::isCertificateEntry)
+            .mapNotNull { store.getEntry(it, null) as? KeyStore.TrustedCertificateEntry }
+            .filter(::approvedForTls)
+            .mapNotNull { it.trustedCertificate as? X509Certificate }
     }.getOrElse { failure ->
         val why = SafeFailureText.render(failure)
         log("[tls] the system keychain could not be read, so its roots are not trusted: $why\n")
         emptyList()
+    }
+
+    /** Whether [entry]'s trust settings approve it for TLS to any host. One approved for mail or code signing alone, or
+     *  for one host or one app, is not a root for every provider. */
+    private fun approvedForTls(entry: KeyStore.TrustedCertificateEntry): Boolean {
+        val said = entry.attributes.associate { it.name to it.value }
+        val purposes = said[TRUSTED_FOR].orEmpty().removeSurrounding("[", "]").split(", ")
+        val settings = said[TRUST_SETTINGS].orEmpty()
+        return (EVERY_PURPOSE in purposes || APPLE_TLS in purposes) && NARROWED_TO.none { it in settings }
     }
 }
 
@@ -81,5 +97,15 @@ private object SharedRoots {
 private const val SSL_CERT_FILE = "SSL_CERT_FILE"
 private const val MAC_BUNDLE = "/etc/ssl/cert.pem"
 private const val MAC_KEYCHAIN = "KeychainStore"
+
+// The two attributes the JDK gives a keychain certificate entry (apple.security.KeychainStore): the purposes it is
+// trusted for, one OID or "[oid, oid]", and its trust settings as macOS keeps them.
+private const val TRUSTED_FOR = "2.16.840.1.113894.746875.1.1"
+private const val TRUST_SETTINGS = "trustSettings"
+private const val EVERY_PURPOSE = "2.5.29.37.0"
+private const val APPLE_TLS = "1.2.840.113635.100.1.3"
+
+/** The settings that approve a certificate for one host name, or in one app, alone. */
+private val NARROWED_TO = listOf("kSecTrustSettingsPolicyString", "kSecTrustSettingsApplication")
 private val LINUX_BUNDLES =
     listOf("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem")

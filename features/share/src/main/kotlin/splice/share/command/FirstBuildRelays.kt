@@ -50,7 +50,7 @@ internal class FirstBuildRelays(
 
     /** Whether provider [key]'s share token, kept as [name], left keys.toml; one that did not is said. */
     private fun unset(key: String, name: String): Boolean =
-        Cancellables.runCatchingCancellable { keys.unset(name) }.onFailure {
+        Cancellables.runCatchingCleanup { keys.unset(name) }.onFailure {
             err.line("$REMOTE_VERB: $key's share token is still in ${keys.path}: ${SafeFailureText.render(it)}")
         }.isSuccess
 }

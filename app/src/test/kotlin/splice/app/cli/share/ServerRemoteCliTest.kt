@@ -327,7 +327,8 @@ class ServerRemoteCliTest {
             discovery_prefix = "claude-team--"
         """.trimIndent()
         Files.writeString(config, config.readText() + "\n" + relay + "\n")
-        Files.writeString(dir.resolve("keys.toml"), "TEAM_API_KEY = not a quoted value\n")
+        val keys = Files.writeString(dir.resolve("keys.toml"), "TEAM_API_KEY = \"share-token\"\n")
+        Files.setPosixFilePermissions(keys, PosixFilePermissions.fromString("---------"))
 
         val added = remote("add", server)
 

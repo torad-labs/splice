@@ -1,4 +1,4 @@
-// NEW: both native commands appear with independent facts while OAuth and native pool semantics remain separate.
+// An added Claude login and the native one keep rows, facts and edit targets of their own.
 package splice.accounts.claude
 
 import kotlinx.coroutines.runBlocking
@@ -48,14 +48,7 @@ class ClaudeAccountRowsTest {
 
     @Test
     fun `a login place no credential has proved reads Account, never its command's word`() = runBlocking {
-        val unproved = ClaudeLoginPlaceView(
-            ClaudeLoginPlaceId.NATIVE,
-            "claude-splice",
-            ClaudeLoginCredential("/synthetic/native/.credentials.json", true),
-            ClaudeLoginIdentity(null),
-            null,
-            ClaudeLoginStanding(null, null),
-        )
+        val unproved = signedInNativeClaude().copy(identity = ClaudeLoginIdentity(null))
         val row = ClaudeLoginRows().json(unproved, "anthropic", null, 100)
         assertEquals("Account", row.getValue("display_name").jsonPrimitive.content)
         assertEquals("true", row.getValue("label_default").jsonPrimitive.content)
@@ -63,14 +56,7 @@ class ClaudeAccountRowsTest {
 
     @Test
     fun `a client kind head exposes its real added pool login beside the native place`() = runBlocking {
-        val native = ClaudeLoginPlaceView(
-            ClaudeLoginPlaceId.NATIVE,
-            "claude-splice",
-            ClaudeLoginCredential("/synthetic/native/.credentials.json", true),
-            ClaudeLoginIdentity(ClaudeAccountIdentity("native-account", "native@synthetic.test")),
-            null,
-            ClaudeLoginStanding(null, null),
-        )
+        val native = signedInNativeClaude()
         val added = HeadAccountView(
             label = "work",
             primary = false,
@@ -150,14 +136,7 @@ class ClaudeAccountRowsTest {
 
     @Test
     fun `a pinned native login names its head in pinned_heads, so the console shows its Unpin`() = runBlocking {
-        val native = ClaudeLoginPlaceView(
-            ClaudeLoginPlaceId.NATIVE,
-            "claude-splice",
-            ClaudeLoginCredential("/synthetic/native/.credentials.json", true),
-            ClaudeLoginIdentity(ClaudeAccountIdentity("native-account", "native@synthetic.test")),
-            null,
-            ClaudeLoginStanding(null, null),
-        )
+        val native = signedInNativeClaude()
         val key = "native:${ClaudeLoginPlaceId.NATIVE.wire}"
         suspend fun rowWith(pinned: String?): JsonObject {
             val head = AccountHead(

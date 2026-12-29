@@ -107,31 +107,28 @@ internal class ManagedSettingsPriorStore(stateDir: Path) {
         }
     }
 
-    /** Returns the existing `processWrapper` value when it is owned by someone other than Splice; null otherwise. */
-    public fun foreignWrapper(target: Path, existing: JsonObject, launch: Path): String? {
-        val current = JsonScalars.str(existing, PROCESS_WRAPPER_KEY)?.takeIf(String::isNotBlank) ?: return null
+    /** Whether [current], the `processWrapper` that [target] sets, is owned by someone other than Splice. */
+    public fun isForeign(target: Path, current: String, launch: Path): Boolean {
+        if (current.isBlank()) return false
         val prior = find(target)
         val ours = sameWrapperPath(current, launch.toString()) ||
             (prior != null && recognizes(prior, current)) ||
             isSpliceLaunchPath(current)
-        return if (ours) null else current
+        return !ours
     }
 
     private fun isSpliceLaunchPath(value: String): Boolean = try {
         val path = Path.of(value).toAbsolutePath().normalize()
-        path == ownStateDir.resolve(PRIOR_DESKTOP_LAUNCH_NAME) || hasSpliceLaunchMarker(path)
+        path == ownStateDir.resolve(PRIOR_DESKTOP_LAUNCH_NAME) || isLaidLauncher(path)
     } catch (failure: InvalidPathException) {
         HandledFailures.record("cli.managed_settings_prior.parse_wrapper", failure)
         false
     }
 
-    private fun hasSpliceLaunchMarker(path: Path): Boolean = try {
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-            false
-        } else {
-            val head = Files.newInputStream(path).use { it.readNBytes(LAUNCH_MARKER_BYTES).decodeToString() }
-            "SPLICE_FOREGROUND_OWNER" in head || "CLAUDE_SPLICE_DESKTOP" in head
-        }
+    private fun isLaidLauncher(path: Path): Boolean = try {
+        Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) &&
+            Files.newInputStream(path).use { it.readNBytes(LAID_LAUNCHER_START.length) }.decodeToString() ==
+            LAID_LAUNCHER_START
     } catch (failure: IOException) {
         HandledFailures.record("cli.managed_settings_prior.read_wrapper", failure)
         false
@@ -161,5 +158,6 @@ private val PRIOR_JSON = Json {
 private const val MANAGED_PRIOR_FILE = "managed-settings-prior.json"
 private const val PRIOR_DESKTOP_LAUNCH_NAME = "desktop-launch"
 
-// why: Splice's desktop-launch script is ~1 KB; reading 4 KiB checks the marker without loading arbitrary files.
-private const val LAUNCH_MARKER_BYTES = 4_096
+// How every launcher DesktopPrograms lays starts (its first variable names the desktop key's file). A script that only
+// mentions one of Splice's variables is someone else's.
+private const val LAID_LAUNCHER_START = "#!/bin/sh\nset +x\ndesktop_key='"

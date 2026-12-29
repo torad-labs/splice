@@ -125,7 +125,7 @@ class ConsoleActivityPublishTest {
     fun `a SendMessage name is stored with the one live session holding it, and keeps it after the name moves`() {
         val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"), envReader = homeEnv())
         val stores = ActivityStores(tmp.resolve("activity"), 90, "*", WallClock { NOW })
-        val names = ConsoleWiring.nameHolders(paths)
+        val names = ConsoleSessionWiring.nameHolders(paths)
         val codex = ConsoleEventPublisher(stores, WallClock { NOW }, names = names).forHead("codex")
         val live = ProcessHandle.current().pid()
         ClaudeSessionFiles(paths).register("s-gpt-a", "gpt", live)
@@ -150,7 +150,7 @@ class ConsoleActivityPublishTest {
     fun `a socket address is stored with the one live session holding it, and none or two keep it unresolved`() {
         val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"), envReader = homeEnv())
         val stores = ActivityStores(tmp.resolve("activity"), 90, "*", WallClock { NOW })
-        val names = ConsoleWiring.nameHolders(paths)
+        val names = ConsoleSessionWiring.nameHolders(paths)
         val codex = ConsoleEventPublisher(stores, WallClock { NOW }, names = names).forHead("codex")
         val live = ProcessHandle.current().pid()
         ClaudeSessionFiles(paths).register("s-one", "one", live, socket = "/run/cc-socks/1.sock")
@@ -180,7 +180,7 @@ class ConsoleActivityPublishTest {
     fun `a hand-off to a socket keeps its holder after the registry forgets it`() {
         val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"), envReader = homeEnv())
         val stores = ActivityStores(tmp.resolve("activity"), 90, "*", WallClock { NOW })
-        val names = ConsoleWiring.nameHolders(paths)
+        val names = ConsoleSessionWiring.nameHolders(paths)
         val codex = ConsoleEventPublisher(stores, WallClock { NOW }, names = names).forHead("codex")
         val live = ProcessHandle.current().pid()
         ClaudeSessionFiles(paths).register("s-lead", "lead", live, socket = "/run/cc-socks/1.sock")

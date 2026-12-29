@@ -54,11 +54,7 @@ internal class McpMount(
             guard.guarded(call) {
                 val reply = services?.refresh()
                     ?: splice.control.mcp.McpReply(splice.core.wire.HttpStatus.OK, "{\"ok\":true,\"registered\":false}")
-                call.respondText(
-                    reply.body.orEmpty(),
-                    io.ktor.http.ContentType.Application.Json,
-                    io.ktor.http.HttpStatusCode.fromValue(reply.status),
-                )
+                respondMcp(call, reply)
             }
         }
         route.post("/api/mcp/{name}/test") {
@@ -66,7 +62,7 @@ internal class McpMount(
                 ControlReplies.respond(call, host.probe.test(call.parameters["name"].orEmpty()).json())
             }
         }
-        // MCP hub steps 3 and 4: the front's calls, management key only.
+        // MCP hub steps 3 and 4: the front's calls, guarded like every row here.
         hub?.let { front ->
             route.post("/api/mcp/hub/resolve") { guard.guarded(call) { front.resolve(call) } }
             route.post("/api/mcp/hub/attest") { guard.guarded(call) { front.attest(call) } }
@@ -110,27 +106,27 @@ internal class McpMount(
     private fun registerReplacements(route: Route) {
         route.get("/api/mcp/{name}/replacement") {
             guard.guarded(call) {
-                respondReplacement(call, host.replacements.status(call.parameters["name"].orEmpty()))
+                respondMcp(call, host.replacements.status(call.parameters["name"].orEmpty()))
             }
         }
         route.post("/api/mcp/{name}/drain") {
             guard.guarded(call) {
-                respondReplacement(call, host.replacements.drain(call.parameters["name"].orEmpty()))
+                respondMcp(call, host.replacements.drain(call.parameters["name"].orEmpty()))
             }
         }
         route.post("/api/mcp/{name}/resume") {
             guard.guarded(call) {
-                respondReplacement(call, host.replacements.resume(call.parameters["name"].orEmpty()))
+                respondMcp(call, host.replacements.resume(call.parameters["name"].orEmpty()))
             }
         }
         route.post("/api/mcp/{name}/replace") {
             guard.guarded(call) {
-                respondReplacement(call, host.replacements.replace(call.parameters["name"].orEmpty()))
+                respondMcp(call, host.replacements.replace(call.parameters["name"].orEmpty()))
             }
         }
     }
 
-    private suspend fun respondReplacement(
+    private suspend fun respondMcp(
         call: io.ktor.server.application.ApplicationCall,
         reply: splice.control.mcp.McpReply,
     ) {

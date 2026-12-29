@@ -28,7 +28,8 @@ internal class TimerPulseScheduler(
     }
 }
 
-/** A one-line spinner; with no terminal it prints only the final line. */
+/** A one-line spinner; with no terminal it prints only the final line. A tick runs on the scheduler's thread, so each
+ *  change is made and drawn whole under one lock, and none is drawn over the final line. */
 public class Spinner(
     private val out: Appendable = System.out,
     private val tty: Boolean = System.console() != null,
@@ -43,15 +44,18 @@ public class Spinner(
     private var running = false
     private var pulses: AutoCloseable? = null
 
+    @Synchronized
     public fun start(message: String) {
         this.message = message
         if (!tty) return
+        pulses?.close()
         running = true
         frame = 0
         redraw()
         pulses = scheduler.start { pulse() }
     }
 
+    @Synchronized
     public fun update(message: String) {
         this.message = message
         if (tty && running) redraw()
@@ -67,6 +71,7 @@ public class Spinner(
         finish(RED + CROSS, finalMessage)
     }
 
+    @Synchronized
     private fun finish(mark: String, finalMessage: String) {
         running = false
         pulses?.close()
@@ -80,6 +85,7 @@ public class Spinner(
         out.append(' ').append(finalMessage).append('\n')
     }
 
+    @Synchronized
     internal fun pulse() {
         if (!running || !tty) return
         frame = (frame + 1) % frames.size

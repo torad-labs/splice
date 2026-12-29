@@ -230,8 +230,8 @@ class SharedPoolSyncTest {
         val migrated = requireNotNull(managed.authSurface.accountPool).view(null).accounts.associateBy { it.label }
         assertEquals(resetEpochSeconds, migrated.getValue("acct-a").quota.holds.wholeLogin?.resetEpochSeconds)
         assertEquals(block, migrated.getValue("acct-b").credential.ownerBlock)
-        assertFalse(Files.exists(statePaths.stateDir.resolve("anthropic-acct-a-provider-hold.json")))
-        assertFalse(Files.exists(statePaths.stateDir.resolve("anthropic-acct-b-provider-hold-login.json")))
+        assertFalse(Files.exists(statePaths.stateDir.resolve("anthropic%acct-a-provider-hold.json")))
+        assertFalse(Files.exists(statePaths.stateDir.resolve("anthropic%acct-b-provider-hold-login.json")))
 
         // Reopen a fresh daemon factory over the same stateDir: migrated plan hold and owner block must survive reboot.
         val restartedRig = rig(statePaths, backgroundScope, declared)

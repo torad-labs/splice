@@ -106,14 +106,15 @@ internal class HeadResolver(
     fun shown(managed: ManagedHead): String = signals.shown(managed.head)
 
     /** One head's status as the heads route serves it, with the client pids of its live sessions. */
-    fun status(managed: ManagedHead): JsonObject =
-        HeadStatus.json(
-            managed.head,
-            managed.authSurface.authKind,
-            managed.authSurface.dialect,
-            signals.clientPids()[managed.head.key].orEmpty(),
-            shown(managed),
-        )
+    fun status(managed: ManagedHead): JsonObject = status(managed, signals.clientPids())
+
+    private fun status(managed: ManagedHead, pids: Map<String, List<Long>>): JsonObject = HeadStatus.json(
+        managed.head,
+        managed.authSurface.authKind,
+        managed.authSurface.dialect,
+        pids[managed.head.key].orEmpty(),
+        shown(managed),
+    )
 
     /** Each head's status. Two readings ride on it that the head's own health does not say: for a local
      *  head whose runtime is silent (V4-417) the endpoint it was asked on as `runtimeNotAnswering`, from
@@ -140,14 +141,7 @@ internal class HeadResolver(
                 quotaFull[key]?.let { "quotaFull" to signals.quotaFullJson(it) },
                 refusing[key]?.let { "refusing" to signals.refusingJson(it) },
             )
-            val status = HeadStatus.json(
-                managed.head,
-                managed.authSurface.authKind,
-                managed.authSurface.dialect,
-                pids[key].orEmpty(),
-                shown(managed),
-            )
-            JsonObject(status + marks)
+            JsonObject(status(managed, pids) + marks)
         }
     }
 }

@@ -24,7 +24,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -188,7 +187,7 @@ public class SessionDrive(
      *  and [say]'s clear is only ever the literal true. */
     public fun sayJson(session: String, body: String): JsonReply {
         val obj = JsonScalars.objectOrNull(Json, body)
-        val clear = (obj?.get("clear") as? JsonPrimitive)?.booleanOrNull == true
+        val clear = obj?.get("clear") == JsonPrimitive(true)
         return say(session, obj?.let { JsonScalars.str(it, "text") }.orEmpty(), clear)
     }
 

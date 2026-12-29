@@ -51,7 +51,7 @@ class DaemonFailureChainTest {
 
     private fun render(tmp: Path, failure: Throwable): String {
         val paths = StatePaths(baseOverride = tmp.resolve("state"))
-        DaemonBoundary().bootFailureHandler(paths).uncaughtException(Thread.currentThread(), failure)
+        BootFailureReport().bootFailureHandler(paths).uncaughtException(Thread.currentThread(), failure)
         return Files.readString(paths.logsDir.resolve("daemon.log"))
     }
 }

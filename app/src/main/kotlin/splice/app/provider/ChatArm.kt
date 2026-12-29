@@ -13,7 +13,6 @@ import splice.auth.Wired
 import splice.auth.WiredAccounts
 import splice.auth.WiredAccountsRead
 import splice.core.auth.Credentials
-import splice.core.topology.AuthKind
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServingSelection
 import splice.core.util.LogSink
@@ -30,7 +29,6 @@ import splice.server.pool.PoolReadiness
 import splice.server.pool.UpstreamPools
 import splice.server.relay.ChatBodyLimits
 import splice.server.relay.ChatEndpoint
-import splice.topology.TopologyLoader
 import splice.upstream.ChatPoolModels
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
@@ -39,7 +37,6 @@ import splice.upstream.ProviderTuning
 import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.upstream.failure.Replies
 import splice.upstream.transport.JdkLocalHttp
-import java.nio.file.Paths
 
 internal class ChatArm(
     private val probeScope: CoroutineScope,
@@ -54,21 +51,11 @@ internal class ChatArm(
     private val probeInputs = LocalProbeInputs()
     private val slotTables = SlotTables(RuntimeSlotCount.Background(probeScope, log))
 
-    // After compatibility validation: Grok OAuth uses refresh-capable auth; unregistered
-    // api-key/custom kinds use generic Bearer auth. Grok rides this dialect because
-    // /v1/chat/completions streams the full readable CoT (`reasoning_content`) where Responses
-    // stops mid-reasoning (measured 2026-07-18; grok CLI / OpenCode parity).
     internal fun chatProvider(ctx: ProviderBuild, label: String): Wired {
         val key = ctx.key
         val providerCfg = ctx.providerCfg
         val accountSource = if (providerCfg.auth.kind == GROK_OAUTH) {
-            val primaryPath = Paths.get(
-                TopologyLoader.expandHome(providerCfg.auth.loginFile ?: AuthKind.GrokOAuth.authFile),
-            )
-            ProviderAccounts(
-                grokAccounts.accounts(ctx, primaryPath),
-                WiredAccountsRead { grokAccounts.accounts(ctx, primaryPath) },
-            )
+            ProviderAccounts(grokAccounts.accounts(ctx), WiredAccountsRead { grokAccounts.accounts(ctx) })
         } else {
             null
         }

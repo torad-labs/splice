@@ -45,9 +45,8 @@ internal class ResumeLauncher(
     suspend fun openNew(move: Move, beside: SessionPane? = null): JsonReply {
         val driving = drive.driver() ?: return unwired()
         val pane = Cancellables.runCatchingCleanup {
-            driving.terminal.open(move.session, move.argv, move.folder, beside)
+            driving.openRecorded(move.session, move.argv, move.folder, beside)
         }.getOrElse { return refusedByTerminal(it) }
-        driving.panes.remember(move.session, pane)
         return arrival.await(driving, Attempt(pane, Ran.OPENED), move)
     }
 

@@ -38,13 +38,10 @@ internal class ManagerLaunch(private val ports: ManagerDrive, private val lookup
     /** How a screen is read for a question asked before the session registers: the drive's own reading. */
     private val choices = ScreenChoices()
 
-    /** Opens [argv] in [folder] with its pane remembered under [session], and waits for it. */
+    /** Opens [argv] in [folder] with its pane recorded under [session], and waits for it. */
     suspend fun open(driving: SessionDriver, session: String, argv: List<String>, folder: Path): ManagerUp =
-        Cancellables.runCatchingCleanup { driving.terminal.open(session, argv, folder.toString()) }.fold(
-            onSuccess = { pane ->
-                driving.panes.remember(session, pane)
-                await(driving, session, pane, folder)
-            },
+        Cancellables.runCatchingCleanup { driving.openRecorded(session, argv, folder.toString()) }.fold(
+            onSuccess = { pane -> await(driving, session, pane, folder) },
             onFailure = {
                 ManagerUp.Missed(
                     Refusals.reply(

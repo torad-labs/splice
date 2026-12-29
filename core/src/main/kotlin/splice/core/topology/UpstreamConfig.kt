@@ -33,7 +33,7 @@ internal object UpstreamRules {
 
     fun validName(name: String): Boolean = nameShape.matches(name)
 
-    /** Whether [url] is an http or https address with a host, no credentials, no query or fragment, and no control
+    /** Whether [url] is an http or https address with a host, a port a server can listen on or none, no credentials, no query or fragment, and no control
      *  characters, which is all a pooled request can safely be sent to. */
     fun validUrl(url: String): Boolean {
         val clean = url.isNotBlank() && url == url.trim() && url.none(Char::isISOControl)
@@ -42,8 +42,10 @@ internal object UpstreamRules {
     }
 
     /** Whether [path] is a single relative HTTP path such as `/health` or `/healthz`, with no authority or whitespace. */
-    fun validHealthPath(path: String): Boolean =
-        path.startsWith("/") && !path.startsWith("//") && path.none { it.isWhitespace() || it.isISOControl() }
+    fun validHealthPath(path: String): Boolean {
+        val relative = path.startsWith("/") && !path.startsWith("//")
+        return relative && path.none { it.isWhitespace() || it.isISOControl() } && parseUri(path) != null
+    }
 
     private fun parseUri(url: String): URI? = try {
         URI(url)
@@ -52,8 +54,11 @@ internal object UpstreamRules {
         null
     }
 
-    private fun isHttpHost(uri: URI): Boolean =
-        (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()
+    private fun isHttpHost(uri: URI): Boolean {
+        val web = uri.scheme == "http" || uri.scheme == "https"
+        val reachable = uri.port == NO_PORT || uri.port in validPortRange
+        return web && reachable && !uri.host.isNullOrBlank()
+    }
 
     private fun hasNoExtras(uri: URI): Boolean =
         uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null
@@ -100,6 +105,9 @@ public class UpstreamChecks(
             .takeIf { upstream.healthPath != null && !UpstreamRules.validHealthPath(upstream.healthPath) },
     )
 }
+
+// What java.net.URI says of an address that names no port.
+private const val NO_PORT = -1
 
 /** How often a pool asks each of its servers `/health` when its provider sets no `health_seconds`. */
 internal const val DEFAULT_HEALTH_SECONDS: Int = 5

@@ -97,6 +97,12 @@ export function runCheck(args: string[]): Ran {
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
+/** The page an address names: its origin and path, without the query a sign-in adds. */
+const pageOf = (address: string): string => {
+  const { origin, pathname } = new URL(address || "about:blank");
+  return `${origin}${pathname}`;
+};
+
 /** Every step of one kind passed, and what the report says it saw is what passing means. */
 export function judge(k: KindReport): void {
   const at = (n: number, what: string) => `${k.kind}, step ${n}: ${what}`;
@@ -114,12 +120,11 @@ export function judge(k: KindReport): void {
   const tab = str(one!.console_tab);
   const page = str(one!.provider_page);
   expect(page, at(1, "names the provider's sign-in page")).not.toBe("");
-  expect(tab.startsWith(page), at(1, `the tab is on ${page}, not ${tab}`)).toBe(true);
+  expect(pageOf(tab), at(1, `the tab is on ${page}, not ${tab}`)).toBe(pageOf(page));
   const tabUrl = new URL(tab);
   expect(tabUrl.protocol, at(1, "the tab is on the provider's https page")).toBe("https:");
   expect(LOOPBACK.has(tabUrl.hostname), at(1, "the tab is on the provider's address, not this machine's")).toBe(false);
-  const cli = new URL(str(one!.cli_page) || "about:blank");
-  expect(`${cli.origin}${cli.pathname}`, at(1, "splice login opens the same page")).toBe(`${tabUrl.origin}${tabUrl.pathname}`);
+  expect(pageOf(str(one!.cli_page)), at(1, "splice login opens the same page")).toBe(pageOf(tab));
   if (k.flow === "device") {
     expect(str(one!.card_code), at(1, "the card shows the code")).not.toBe("");
     expect(str(one!.page_code), at(1, "the page asks for the code the card shows")).toBe(str(one!.card_code));

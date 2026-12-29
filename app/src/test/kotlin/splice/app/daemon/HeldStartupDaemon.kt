@@ -16,10 +16,7 @@ import splice.topology.TopologyLoader
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.nio.channels.FileChannel
-import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -54,16 +51,9 @@ private fun portAccepts(port: Int): Boolean = try {
     false
 }
 
-/** This JVM's own hold on [lockFile]: a second lock request overlaps it exactly while the daemon lock is held. */
-private fun lockHeld(lockFile: Path): Boolean = FileChannel.open(lockFile, StandardOpenOption.WRITE).use { channel ->
-    try {
-        channel.tryLock()?.release()
-        false
-    } catch (failure: OverlappingFileLockException) {
-        HandledFailures.record("test.held_startup.lock_held", failure, LogSink {})
-        true
-    }
-}
+/** Whether another process is refused [lockFile], which is what holding it means. This JVM never opens the file a
+ *  second time to ask: closing that descriptor would release the very lock it asks about (DR-162). */
+private fun lockHeld(lockFile: Path): Boolean = foreignAttempt(lockFile) == "refused"
 
 private fun say(line: String) {
     println(line)
@@ -102,7 +92,26 @@ private fun sayWhereTheStopWaits() {
  *  that, here, instead of as a halt 57s later. */
 private fun awaitListenerClosed(port: Int, lockFile: Path, resume: CountDownLatch) = thread(isDaemon = true) {
     try {
-        Socket("127.0.0.1", port).use { socket ->
+        holdConnection(port)
+        when {
+            portAccepts(port) -> {
+                say("$LISTENER_STILL_OPEN$AWAIT_CLOSE_MS")
+                sayWhereTheStopWaits()
+            }
+            lockHeld(lockFile) -> say(PORT_CLOSED_LOCK_HELD)
+            else -> say(LOCK_ALREADY_RELEASED)
+        }
+    } finally {
+        // Whatever stopped the answer, the held startup goes on, so the child ends on its own stop and not on the halt.
+        resume.countDown()
+    }
+}
+
+/** Keeps one connection to [port] until the stop ends it, or the stop's own deadline is up. */
+private fun holdConnection(port: Int) {
+    try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), CONNECT_TIMEOUT_MS)
             socket.soTimeout = AWAIT_CLOSE_MS
             socket.getInputStream().read()
         }
@@ -110,15 +119,6 @@ private fun awaitListenerClosed(port: Int, lockFile: Path, resume: CountDownLatc
         // A refused connect, a reset, or the read's own timeout. None of them is this thread's answer to give.
         HandledFailures.record("test.held_startup.await_close", failure, LogSink {})
     }
-    when {
-        portAccepts(port) -> {
-            say("$LISTENER_STILL_OPEN$AWAIT_CLOSE_MS")
-            sayWhereTheStopWaits()
-        }
-        lockHeld(lockFile) -> say(PORT_CLOSED_LOCK_HELD)
-        else -> say(LOCK_ALREADY_RELEASED)
-    }
-    resume.countDown()
 }
 
 suspend fun main(args: Array<String>) {

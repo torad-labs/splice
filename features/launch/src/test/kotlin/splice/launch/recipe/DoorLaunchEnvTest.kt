@@ -7,7 +7,6 @@ package splice.launch.recipe
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -128,23 +127,8 @@ class DoorLaunchEnvTest(@param:TempDir private val tmp: Path) {
         assertTrue(option in (regular as LaunchOutcome.Ready).recipe.argv)
     }
 
-    /** The one `--settings` overlay the recipe hands Claude Code, reading its 0600 file when a path is passed. */
-    private fun overlayOf(recipe: LaunchRecipe): JsonObject {
-        val optionEnd = recipe.argv.indexOf("--").takeIf { it >= 0 } ?: recipe.argv.size
-        val options = recipe.argv.subList(0, optionEnd)
-        val at = options.indexOf("--settings")
-        assertTrue(at > 0, "the launch carries a --settings overlay: ${recipe.argv}")
-        assertEquals(1, options.count { it == "--settings" }, "one overlay")
-        val raw = options[at + 1]
-        val text = if (raw.trimStart().startsWith("{")) raw else Files.readString(Path.of(raw))
-        return Json.parseToJsonElement(text).jsonObject
-    }
-
     private fun ownerHeader(recipe: LaunchRecipe): String =
         "x-splice-launch-owner: ${recipe.env.getValue("SPLICE_FOREGROUND_OWNER")}"
-
-    private fun overlayEnv(recipe: LaunchRecipe): Map<String, String> =
-        overlayOf(recipe).getValue("env").jsonObject.mapValues { (_, value) -> value.jsonPrimitive.content }
 
     @Test
     fun `the client's timers come from the wall, in the environment and in the overlay`() {

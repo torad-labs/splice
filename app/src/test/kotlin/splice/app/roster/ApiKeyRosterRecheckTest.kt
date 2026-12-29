@@ -363,6 +363,7 @@ private class ApiKeyRosterFixture(
     suspend fun close() {
         scope.coroutineContext.job.cancelAndJoin()
         control.stop()
+        client.close()
         backend.close()
     }
 }

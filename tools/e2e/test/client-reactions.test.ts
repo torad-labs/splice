@@ -3,8 +3,8 @@
 // out, repeats or invents one, or holds a row that cannot be read, naming the case. And every row must name where its
 // reaction was seen (a journal time in CT with its log, a transcript entry's kind and time, or a place in the client's
 // shipped file) or say unobserved, so no status rests on a reaction nobody saw.
-import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layout } from "../../gate/src/lib/repo.ts";
@@ -14,6 +14,7 @@ type Fields = Record<string, string | boolean>;
 type Row = Record<string, unknown>;
 
 const dir = mkdtempSync(join(tmpdir(), "client-reactions-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let written = 0;
 
 const HEADER: Fields = { client: "claude-code", version: "9.9.9", built: "2026-10-26" };

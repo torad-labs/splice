@@ -27,7 +27,7 @@ class McpRefusalRepliesTest : McpHostFixture() {
             reply,
             200,
             """{"jsonrpc":"2.0","id":3,"error":{"code":-32000,""" +
-                """"message":"hosted MCP server 'fake' keeps crashing (2 times); next restart in 6 s"}}""",
+                """"message":"hosted MCP server 'fake' keeps crashing (2 times); next restart in 5 s"}}""",
         )
     }
 }

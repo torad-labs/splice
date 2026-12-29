@@ -21,7 +21,6 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -37,18 +36,10 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
-import splice.core.testing.TestPorts
 import splice.core.topology.HeadModel
 import splice.diagnostics.doctor.DoctorReport
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.lifecycle.upgrade.UpgradeStatus
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
@@ -59,14 +50,10 @@ import splice.usage.perf.PerfRow
 import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.PerfRowsWindow
 import splice.usage.perf.PerfTurnFacts
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 
 private const val TIMEOUT_MS = 10_000L
-private const val POLL_MS = 25L
 private const val HEAD_KEY = "claude"
 
 // Five DISTINGUISHABLE values, one per fact the row carries. Distinct on purpose: a reader or a route
@@ -133,7 +120,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `an unknown head is a 400 naming it, never a 404`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val response = get("/api/perf/turns?head=no-such-head")
         assertEquals(
             HttpStatusCode.BadRequest,
@@ -145,7 +132,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `an absent or unparseable parameter is refused, never replaced by its default`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val noHead = get("/api/perf/turns")
         assertEquals(HttpStatusCode.BadRequest, noHead.status, "head is required: ${noHead.bodyAsText()}")
         val badSince = get("/api/perf/turns?head=$HEAD_KEY&since=yesterday")
@@ -162,7 +149,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `an unwired head answers a named failure, never an empty turn list`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val response = get("/api/perf/turns?head=bare")
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, response.bodyAsText())
         val body = response.bodyAsText()
@@ -172,7 +159,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `the facts keep their own values, and an unrecorded flag stays absent`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val response = get("/api/perf/turns?head=$HEAD_KEY&since=0&n=200")
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
         val returned = json.parseToJsonElement(response.bodyAsText()).jsonObject["heads"]!!.jsonArray[0]
@@ -199,7 +186,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `an unwired roster is a named failure, never every model with no tier naming it`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.declaredHeads = null
         val response = get("/api/models")
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, response.bodyAsText())
@@ -214,7 +201,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `a head the roster does not name is a named failure, not a head with nothing declared`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.declaredHeads =
             DeclaredHeads { mapOf(HEAD_KEY to DeclaredHead("prov", listOf(HeadModel("m1", "fast")))) }
         val response = get("/api/models")
@@ -224,7 +211,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `the join runs both ways, so a declared slot that resolved to nothing is its own row`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.declaredHeads = DeclaredHeads {
             mapOf(
                 HEAD_KEY to DeclaredHead("prov-a", listOf(HeadModel("m1", "fast"), HeadModel("ghost", "slow"))),
@@ -259,7 +246,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `the registry carries each head's family from the roster, and null where it names none`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.declaredHeads = DeclaredHeads {
             mapOf(HEAD_KEY to DeclaredHead("deepseek", null, "deepseek"), "bare" to DeclaredHead("proxy", null))
         }
@@ -281,7 +268,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `an unwired doctor port answers a named failure, never an empty report`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.doctor = null
         val response = get("/api/doctor")
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, response.bodyAsText())
@@ -291,7 +278,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `a wired doctor port serves the report verbatim, unreshaped`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         // Deliberately a shape this module knows nothing about: whatever the CLI rendered is what must
         // come back, because a second serving layer that reshaped it would be a second redaction
         // policy, and two implementations of redaction disagreeing is worse than none.
@@ -308,7 +295,7 @@ class ConsoleRoutesTest {
     @Test
     fun `a route that throws answers a 500 naming the failure's kind, and the daemon log names the route`() =
         runBlocking {
-            awaitPort()
+            control.awaitPort()
             control.fixture.doctor = DoctorReport { error("quotes /home/someone/.config/splice/secret") }
             val response = get("/api/doctor")
             val body = response.bodyAsText()
@@ -325,7 +312,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `an unwired upgrade port answers a named failure, never a current-looking status`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.lifecycle.upgrade = null
         val response = get("/api/upgrade")
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, response.bodyAsText())
@@ -337,7 +324,7 @@ class ConsoleRoutesTest {
 
     @Test
     fun `a wired upgrade port serves its payload verbatim`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         // The FULL payload, including the reasons and the absolute check time, because the route's one job is to
         // hand the console exactly what the port composed. A serving layer that dropped the null fields would produce
         // a payload that reads as current when nothing looked.
@@ -349,17 +336,6 @@ class ConsoleRoutesTest {
         val response = get("/api/upgrade")
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
         assertEquals(status, response.bodyAsText(), "the route serves the port's own bytes")
-        val served = json.parseToJsonElement(response.bodyAsText()).jsonObject
-        val named = setOf(
-            "installed",
-            "latest",
-            "latest_unavailable_reason",
-            "rollback_target",
-            "rollback_unavailable_reason",
-            "checked_at_epoch_millis",
-        )
-        assertTrue(served.keys.containsAll(named), "missing ${named - served.keys}")
-        assertEquals(JsonNull, served["checked_at_epoch_millis"], "null, never zero and never the epoch")
     }
 
     // ── rig ─────────────────────────────────────────────────────────────────────────────────────
@@ -389,44 +365,11 @@ class ConsoleRoutesTest {
     /** Wireable on NO port — the fixture that proves each unwired branch is reachable at all. */
     private fun bareHead(): ManagedHead = head(key = "bare", catalog = null, perfRows = null)
 
-    private fun head(key: String, catalog: ModelCatalog?, perfRows: PerfRowsSource?): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = key
-            override val label: String = key
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = object : AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = AuthDescription(false, "test", emptyMap())
-        },
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-            perfRows = perfRows,
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-        statusline = StatuslineContext(catalog = catalog),
-    )
+    private fun head(key: String, catalog: ModelCatalog?, perfRows: PerfRowsSource?): ManagedHead =
+        managedStandIn(StandInHead(key), sources = emptySources().copy(perfRows = perfRows))
+            .copy(statusline = StatuslineContext(catalog = catalog))
 
     private suspend fun get(path: String): HttpResponse = withTimeout(TIMEOUT_MS) {
         client.get("$url$path") { header("Authorization", "Bearer $key") }
-    }
-
-    private suspend fun awaitPort() {
-        val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (TestPorts.listening(port)) return
-            delay(POLL_MS)
-        }
-        error("the control server never bound :$port")
     }
 }

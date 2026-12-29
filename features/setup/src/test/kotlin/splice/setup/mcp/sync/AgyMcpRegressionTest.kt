@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
@@ -27,6 +28,7 @@ import splice.mcp.harness.McpUrlAuthNormalizer
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Waiter
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -48,6 +50,11 @@ class AgyMcpRegressionTest {
         assertFalse(probe.isDead(stdioEntry("bash", "-o", "errexit", "-c", "$missing")))
         assertFalse(probe.isDead(stdioEntry("sh", "-s")))
         assertFalse(probe.isDead(stdioEntry("bash", "-ls", "$missing")))
+
+        // A lone - is a program on stdin, so what follows is its data; a shell only ends its options there.
+        assertFalse(probe.isDead(stdioEntry("node", "-", "$missing")))
+        assertFalse(probe.isDead(stdioEntry("python3", "-", "$missing")))
+        assertTrue(probe.isDead(stdioEntry("bash", "-", "$missing")))
 
         assertTrue(probe.isDead(stdioEntry("bash", "$missing")))
         assertTrue(probe.isDead(stdioEntry("bash", "--", "$missing")))
@@ -89,6 +96,13 @@ class AgyMcpRegressionTest {
         val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
         val servers = Json.parseToJsonElement(Files.readString(agyFile)).jsonObject.getValue("mcpServers").jsonObject
         assertEquals(setOf("dev-notes", "splice-peers"), servers.keys)
+
+        // A link whose target is gone is not an absent file, which would prune every server.
+        Files.delete(claudeJson)
+        Files.createSymbolicLink(claudeJson, home.resolve("unmounted.json"))
+        assertThrows(IOException::class.java) { McpStrictSyncSnapshot(home, paths, env).read() }
+        Files.delete(claudeJson)
+        assertTrue(McpStrictSyncSnapshot(home, paths, env).read().inputs.none { it.name == "dev-notes" })
     }
 
     @Test
@@ -149,6 +163,13 @@ class AgyMcpRegressionTest {
         )
         assertEquals("https://mcp.exa.ai/mcp?tools=web_search_exa", withPlus.url)
         assertEquals("abc+def+ghi j", withPlus.headers["x-api-key"])
+
+        val encodedName = normalizer.normalize(
+            "https://mcp.exa.ai/mcp?exa%41piKey=k%C3%A9y\uD800\uDC00&q=a%41",
+            emptyMap(),
+        )
+        assertEquals("https://mcp.exa.ai/mcp?q=a%41", encodedName.url)
+        assertEquals("k\u00E9y\uD800\uDC00", encodedName.headers["x-api-key"])
 
         val invalidPct = normalizer.normalize("https://mcp.exa.ai/mcp?exaApiKey=bad%ZZ", emptyMap())
         assertEquals("https://mcp.exa.ai/mcp?exaApiKey=bad%ZZ", invalidPct.url)

@@ -41,6 +41,7 @@ public class McpEntryNormalizer(
     private val splicePorts: Set<Int> = setOf(McpHubPort().resolve(), Knob.CONTROL_PORT.count().toInt()),
 ) {
     private val urlAuth = McpUrlAuthNormalizer()
+    private val strings = McpStringMaps()
 
     public fun normalize(obj: JsonObject, agyShape: Boolean): JsonObject? {
         if (isDisabled(obj)) return null
@@ -96,16 +97,20 @@ public class McpEntryNormalizer(
     private fun canonicalHttpTarget(rawUrl: String): String = try {
         val uri = URI(rawUrl)
         val scheme = uri.scheme?.lowercase().orEmpty()
-        val rawHost = uri.host?.lowercase().orEmpty()
-        val host = if (rawHost in LOOPBACK_HOSTS) LOOPBACK_IP else rawHost
-        val port = uri.port.takeUnless { isDefaultPort(scheme, it) }
         val path = uri.rawPath.orEmpty().trimEnd('/')
         val query = uri.rawQuery?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
-        val portPart = port?.let { ":$it" }.orEmpty()
-        "$scheme://$host$portPart$path$query"
+        "$scheme://${canonicalAuthority(uri, scheme)}$path$query"
     } catch (failure: URISyntaxException) {
         HandledFailures.record("mcp_entry_normalizer.canonical_url", failure)
         rawUrl.trimEnd('/')
+    }
+
+    /** Java's URI finds no host in a name such as `a_b`; such an authority counts as written, or all of them would be
+     *  one target. */
+    private fun canonicalAuthority(uri: URI, scheme: String): String {
+        val host = uri.host?.lowercase() ?: return uri.rawAuthority.orEmpty()
+        val port = uri.port.takeUnless { isDefaultPort(scheme, it) }?.let { ":$it" }.orEmpty()
+        return (if (host in LOOPBACK_HOSTS) LOOPBACK_IP else host) + port
     }
 
     private fun isDefaultPort(scheme: String, port: Int): Boolean =
@@ -142,7 +147,7 @@ public class McpEntryNormalizer(
     }
 
     private fun normalizeHttp(url: String, type: String?, headers: JsonObject?): JsonObject {
-        val normalized = urlAuth.normalize(url, stringMap(headers))
+        val normalized = urlAuth.normalize(url, strings.read(headers))
         return buildJsonObject {
             put("type", if (type == "sse") "sse" else "http")
             put("url", normalized.url)
@@ -159,17 +164,10 @@ public class McpEntryNormalizer(
             put("args", buildJsonArray { args.forEach { add(JsonPrimitive(it)) } })
         }
         JsonScalars.str(obj, "cwd")?.takeIf { it.isNotBlank() }?.let { put("cwd", it) }
-        val envMap = stringMap(obj["env"] as? JsonObject)
+        val envMap = strings.read(obj["env"] as? JsonObject)
         if (envMap.isNotEmpty()) {
             putJsonObject("env") { envMap.forEach { (k, v) -> put(k, v) } }
         }
-    }
-
-    private fun stringMap(obj: JsonObject?): Map<String, String> {
-        if (obj == null) return emptyMap()
-        val out = LinkedHashMap<String, String>()
-        obj.forEach { (k, v) -> JsonScalars.str(v)?.let { out[k] = it } }
-        return out
     }
 
     internal fun isDisabled(obj: JsonObject): Boolean =

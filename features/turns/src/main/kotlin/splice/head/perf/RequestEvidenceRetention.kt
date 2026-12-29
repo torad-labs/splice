@@ -16,8 +16,10 @@ public data class RequestEvidenceRetention(
 public object RequestEvidenceFormat {
     public const val RETENTION_FILE: String = "retention.json"
     private val head = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+
+    // A name whose time no Long can hold is no segment's: eighteen digits always fit one.
     private val segment = Regex(
-        "evidence-(${head.pattern})-([0-9]+)-" +
+        "evidence-(${head.pattern})-([0-9]{1,18})-" +
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.jsonl",
     )
 

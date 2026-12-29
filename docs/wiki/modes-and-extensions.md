@@ -416,13 +416,13 @@ on = true
 - the scan finds nothing to say (no git information, no top-level entries, no manifests and no docs): it records `outcome: "pass"`;
 - it runs past its 5 s `timeout_s` or fails: `on_failure = "open"`, so the turn goes on and splice's log says `mode gather's session_start hook <why>; the turn goes on`.
 
-**What it reads.** Only inside the session's folder, resolved to its real path: any entry whose real path lies outside the folder, such as a symbolic link out of it, is skipped.
+**What it reads.** Only inside the session's folder, resolved to its real path: any entry whose real path lies outside the folder, such as a symbolic link out of it, is skipped. A link inside the folder is judged by the names of what it points to as well as by its own, so one that leads to a file or directory left out below is left out too.
 
 | What | How much |
 | --- | --- |
 | Top-level layout | The names of up to 30 entries in the folder itself, directories first (with a trailing `/`), then by name |
-| Git | When `.git` is a directory in the folder, or a `.git` file whose `gitdir:` line names a directory (a worktree, whose git directory may lie outside the folder): `HEAD`, the ref it names (directly, through `commondir`, or in `packed-refs`), each read at most 8 KiB, for the branch and the commit's first 12 hex digits. Then `git -C <folder> status --porcelain=v1 --untracked-files=normal` with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`, for `clean` or `dirty (<n> changed, <m> untracked)`; a status that takes longer than 800 ms is stopped and left out; a line naming a file that looks secret is not counted. The mode never reads `.git/config` itself, but the `git` it runs is yours and honours the repository's configuration as any `git status` does |
-| Build manifests, top level only | `package.json` (its `name` and up to 8 script names), `settings.gradle.kts` / `settings.gradle` (how many modules it includes), `build.gradle.kts`, `build.gradle`, `Cargo.toml` and `pyproject.toml` (the first `name = "…"`), `go.mod` (its `module`), `pom.xml`, `Makefile` (up to 8 target names); one it cannot summarize is listed as `present` |
+| Git | When `.git` is a directory in the folder, or a `.git` file whose `gitdir:` line names a directory (a worktree, whose git directory may lie outside the folder): `HEAD`, the ref it names (directly, through `commondir`, or in the first 256 KiB of `packed-refs`), each of the others read at most 8 KiB, for the branch and the commit's first 12 hex digits. Then `git -C <folder> status --porcelain=v1 --untracked-files=normal` with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`, for `clean` or `dirty (<n> changed, <m> untracked)`; a status that takes longer than 800 ms is stopped and left out; a line naming a file that looks secret is not counted. The mode never reads `.git/config` itself, but the `git` it runs is yours and honours the repository's configuration as any `git status` does |
+| Build manifests, top level only | `package.json` (its `name` and up to 8 script names), `settings.gradle.kts` / `settings.gradle` (how many modules it includes, where each is written out), `build.gradle.kts`, `build.gradle`, `Cargo.toml` and `pyproject.toml` (the first `name = "…"`), `go.mod` (its `module`), `pom.xml`, `Makefile` (up to 8 target names); one it cannot summarize is listed as `present` |
 | Docs, top level only | Up to 8 `# ` and `## ` headings each from `AGENTS.md`, `CLAUDE.md`, `README.md` and `CONTRIBUTING.md` |
 | File paths | A walk of the folder to three directories below it, by name, that stops at 1,500 files or 1.5 s, keeping relative paths, never contents. Up to 12 paths whose names contain a word of the first user message are kept (words of 3 or more characters, common words such as `the`, `file` or `code` dropped, the first 24 distinct); a word in the file's own name counts three times one in a directory name |
 
@@ -452,7 +452,7 @@ Prompt-matched files:
 - cmd/server/MainHandler.go
 ```
 
-**What it records.** Each run that had a folder writes a summary to the mode's store, `~/.splice/state/modes/gather/<session>.json` and `~/.splice/state/modes/gather/_latest.json` (owner-only): `session`, `project` (the folder's name), `brief_bytes`, `files_scanned`, `matched_files`, `manifests_found` and `docs_found` (file names), `elapsed_ms` and `outcome` (`added` or `pass`). The brief's text and file contents are never recorded.
+**What it records.** Each run that had a folder writes a summary to the mode's store, `~/.splice/state/modes/gather/<session>.json` and `~/.splice/state/modes/gather/_latest.json` (owner-only; an id that does not start with a letter or a digit is kept as `session-<session>.json`): `session`, `project` (the folder's name), `brief_bytes`, `files_scanned`, `matched_files`, `manifests_found` and `docs_found` (file names), `elapsed_ms` and `outcome` (`added` or `pass`). The brief's text and file contents are never recorded.
 
 | Route (management key or console key) | What it answers |
 | --- | --- |

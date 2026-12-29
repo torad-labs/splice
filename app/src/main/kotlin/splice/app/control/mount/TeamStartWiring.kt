@@ -61,18 +61,11 @@ internal class PoolAccountPins(private val books: LiveBooks) : AccountPins {
 /** Whether Claude Code registered the session a start named, within the deadline the route sets. */
 internal class RegistryArrival(
     private val sessions: SessionSource?,
-    private val waiter: Waiter,
+    waiter: Waiter,
 ) : SessionArrival {
-    override suspend fun arrived(session: String, seconds: Long): Boolean {
-        var waited = 0L
-        val deadline = seconds * 1000L
-        while (true) {
-            if (live(session)) return true
-            if (waited >= deadline) return false
-            waiter.wait(ARRIVAL_POLL_MS)
-            waited += ARRIVAL_POLL_MS
-        }
-    }
+    private val poll = RegistryPoll(waiter)
+
+    override suspend fun arrived(session: String, seconds: Long): Boolean = poll.within(seconds) { live(session) }
 
     private fun live(session: String): Boolean =
         sessions?.read().orEmpty().any { it.sessionId == session && it.availability == SessionAvailability.LIVE }
@@ -80,13 +73,15 @@ internal class RegistryArrival(
 
 /** The two waits a session's move makes (Continue on, SessionContinue), read off the same registry: that its old
  *  client exited, and that it registered again on the command it moved to. */
-internal class RegistryHandover(private val sessions: SessionSource?, private val waiter: Waiter) : SessionHandover {
+internal class RegistryHandover(private val sessions: SessionSource?, waiter: Waiter) : SessionHandover {
+    private val poll = RegistryPoll(waiter)
+
     /** Claude Code's own words for a turn in flight. */
     private val running = setOf("working", "busy")
 
     /** Claude Code drops its registry file before its process is gone, and a resume typed in that gap lands in the
      *  dying client's terminal and is lost, so the process itself has to have ended too. */
-    override suspend fun left(session: String, pid: Long, seconds: Long): Boolean = within(seconds) {
+    override suspend fun left(session: String, pid: Long, seconds: Long): Boolean = poll.within(seconds) {
         val ended = ProcessHandle.of(pid).map { !it.isAlive }.orElse(true)
         ended && sessions?.read().orEmpty().none {
             it.sessionId == session && it.process.pid == pid && it.availability != SessionAvailability.GONE
@@ -95,7 +90,7 @@ internal class RegistryHandover(private val sessions: SessionSource?, private va
 
     /** No running registration of [session] works: an exited one listed beside it keeps the status it last wrote,
      *  which is not the client a stop waits on (PR #247's eighth review). */
-    override suspend fun stopped(session: String, seconds: Long): Boolean = within(seconds) {
+    override suspend fun stopped(session: String, seconds: Long): Boolean = poll.within(seconds) {
         sessions?.read().orEmpty().none {
             it.sessionId == session && it.availability != SessionAvailability.GONE && it.status.state in running
         }
@@ -103,13 +98,16 @@ internal class RegistryHandover(private val sessions: SessionSource?, private va
 
     /** [session] registered again, live, on [head] as the registry names what it was launched on: a relaunched door
      *  session comes back on `door` (door-sessions), and its turns may never reach this daemon. */
-    override suspend fun cameOn(session: String, head: String, seconds: Long): Boolean = within(seconds) {
+    override suspend fun cameOn(session: String, head: String, seconds: Long): Boolean = poll.within(seconds) {
         sessions?.read().orEmpty().any {
             it.sessionId == session && it.launchedOn == head && it.availability == SessionAvailability.LIVE
         }
     }
+}
 
-    private suspend inline fun within(seconds: Long, done: () -> Boolean): Boolean {
+/** Asks at once, then every [ARRIVAL_POLL_MS] until it holds or the seconds are up. */
+private class RegistryPoll(private val waiter: Waiter) {
+    suspend inline fun within(seconds: Long, done: () -> Boolean): Boolean {
         val deadline = TimeUnit.SECONDS.toMillis(seconds)
         var waited = 0L
         while (!done()) {

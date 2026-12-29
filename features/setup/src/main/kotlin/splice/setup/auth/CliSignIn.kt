@@ -1,19 +1,15 @@
-// PORT-OF: LoginIo.kt (writeLoginOutcome, outcomeText, apiKeyLogin, credentialConfigured,
-// credentialFileConfigured, wrapperInstalled) @ eedb2539 — invariants unchanged: the terminal-and-
-// install half of LoginIo, split off (LAYOUT-01) because the sign-in flows need none of it. Each
-// member is the CLI's: the login receipt the /login hook reads, the masked api-key prompt, and the
-// credential and wrapper presence that status, doctor, setup and add report. Credential presence
-// itself is the accounts feature's CredentialPresence now; this delegates to it.
+// PORT-OF: LoginIo.kt (writeLoginOutcome, outcomeText, apiKeyLogin, wrapperInstalled) @ eedb2539 — invariants
+// unchanged: the terminal-and-install half of LoginIo, split off (LAYOUT-01) because the sign-in flows need none of
+// it. Each member is the CLI's: the login receipt the /login hook reads, the masked api-key prompt, and the wrapper
+// presence that status, doctor, setup and add report.
 package splice.setup.auth
 
-import splice.accounts.status.CredentialPresence
 import splice.auth.SignInResult
 import splice.client.login.LoginOutcomeFile
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ProviderConfig
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
-import splice.core.util.SafeFailureText
 import splice.storage.config.InstallPaths
 import splice.storage.config.KeyStore
 import splice.storage.config.KeyStorePath
@@ -27,8 +23,6 @@ internal class CliSignIn(
     private val err: TerminalOutput,
     private val env: EnvReader,
 ) {
-
-    private val presence = CredentialPresence(out)
 
     /** THE RECEIPT (2026-08-01). /login runs detached, so stdout is lost; one line on disk is
      *  the only channel the head's /login hook can read back. Written for both outcomes. */
@@ -64,17 +58,12 @@ internal class CliSignIn(
             else -> console.readPassword("$headKey API key ($envVar): ")?.let { String(it).trim() }
         }
         if (value != null && value.isEmpty()) out.line("splice: empty key, nothing stored.")
-        return !value.isNullOrEmpty() && Cancellables.runCatchingCancellable {
+        return !value.isNullOrEmpty() && Cancellables.runCatchingCleanup {
             val store = KeyStore(KeyStorePath.defaultPath(env))
             store.write(envVar, value)
             out.line("$envVar stored to ${store.path} (0600). Live daemons pick it up on the next request.")
-        }.onFailure { err.line("splice: failed to store key: ${SafeFailureText.render(it)}") }.isSuccess
+        }.onFailure { err.line("splice: failed to store key: ${KeyCommand(out, err).refusal(it)}") }.isSuccess
     }
-
-    /** File / env / KeyStore presence for a head whose credential SPLICE holds — the accounts
-     *  feature's fact, which doctor reads too; an unreadable file's line goes to stdout. */
-    internal fun credentialConfigured(key: String, provider: ProviderConfig, envReader: EnvReader): Boolean =
-        presence.configured(key, provider, envReader)
 
     internal fun wrapperInstalled(command: String, envReader: EnvReader): Boolean =
         Files.isSymbolicLink(InstallPaths(envReader = envReader).binDir.resolve(command))

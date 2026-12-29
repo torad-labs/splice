@@ -43,7 +43,7 @@ internal const val DEFAULT_WORKER_START_TIMEOUT_MS: Long = 30_000
 
 private const val LEGACY_SESSION: String = "unaddressed-runtime"
 
-/** Sessions own engines and remain pinned to the least-loaded host selected at their first cell. */
+/** Sessions own engines and remain pinned to the host selected at their first cell: the fullest with a free slot. */
 internal class JvmCodeModeRuntime(
     limits: PoolLimits = PoolLimits(),
     advanceTimeoutMs: Long = DEFAULT_ADVANCE_TIMEOUT_MS,
@@ -86,7 +86,11 @@ internal class JvmCodeModeRuntime(
         source: String,
         tools: Set<String>,
         descriptions: Map<String, String>,
-    ): CodeModeCell = cells.start(openCell(sessionKey), CodeModeWire.startFrame(source, tools, descriptions), tools)
+    ): CodeModeCell {
+        // A refused source or tool name must not take an engine that nothing would give back.
+        val frame = CodeModeWire.startFrame(source, tools, descriptions)
+        return cells.start(openCell(sessionKey), frame, tools)
+    }
 
     override suspend fun startStreaming(
         source: CodeModeSource,

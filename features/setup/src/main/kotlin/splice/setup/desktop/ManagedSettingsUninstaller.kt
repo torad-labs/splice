@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import splice.client.PARENT_SETTINGS_KEY
 import splice.client.PARENT_SETTINGS_MERGE
 import splice.client.PROCESS_WRAPPER_KEY
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import java.io.IOException
@@ -18,72 +17,61 @@ import java.nio.file.Path
 internal class ManagedSettingsUninstaller(private val installer: ManagedSettingsInstaller) {
     /** Reverts Splice's managed wrapper in drop-in `99-splice.json` and/or main `managed-settings.json`. */
     fun uninstall(launch: Path, allowSudo: Boolean = true): ManagedUninstallResult = try {
-        when (val dropInPlan = planDropIn(launch)) {
-            is RevertPlan.Manual -> ManagedUninstallResult.ManualRequired(
-                dropInPlan.file,
-                dropInPlan.reason,
-                manualCommands(dropInPlan.file, removeFile = false, backup = installer.backupFor(dropInPlan.file)),
-            )
-            is RevertPlan.Ready -> applyPlans(listOfNotNull(dropInPlan, planMain(launch)), allowSudo)
-            null -> applyPlans(listOfNotNull(planMain(launch)), allowSudo)
+        val main = installer.managed.file
+        val dropIn = main.resolveSibling(MANAGED_DROP_IN_FOLDER).resolve(MANAGED_SPLICE_DROP_IN)
+        val first = revert(dropIn, launch, allowSudo)
+        if (first == null || first is ManagedUninstallResult.Uninstalled) {
+            revert(main, launch, allowSudo) ?: first ?: ManagedUninstallResult.NotInstalled
+        } else {
+            first
         }
     } catch (failure: IOException) {
         ManagedUninstallResult.Failed(installer.managed.file, SafeFailureText.render(failure), listOf(RETRY_UNINSTALL))
     }
 
-    private fun applyPlans(plans: List<RevertPlan.Ready>, allowSudo: Boolean): ManagedUninstallResult {
-        var last: ManagedUninstallResult = ManagedUninstallResult.NotInstalled
-        for (plan in plans) {
+    /** [target] reverted, planned again each time it changed before the plan was applied; null where Splice's wrapper
+     *  is not in it. */
+    private fun revert(target: Path, launch: Path, allowSudo: Boolean): ManagedUninstallResult? {
+        while (Files.exists(target)) {
+            val held = installer.read(target) ?: return unreadable(target)
+            val plan = planForObject(target, held, launch) ?: return null
             val result = applyPlan(plan, allowSudo)
-            if (result !is ManagedUninstallResult.Uninstalled) return result
-            last = result
+            if (result != null) return result
         }
-        return last
+        return null
     }
 
-    private fun planDropIn(launch: Path): RevertPlan? {
-        val target = installer.managed.file.parent
-            ?.resolve(MANAGED_DROP_IN_FOLDER)
-            ?.resolve(MANAGED_SPLICE_DROP_IN)
-            ?.takeIf(Files::exists)
-            ?: return null
-        val existing = installer.readJsonObject(target)
-        return if (existing == null) {
-            RevertPlan.Manual(target, "$target exists but could not be read as a JSON object")
-        } else {
-            planForObject(target, existing, launch, dropIn = true)
-        }
-    }
-
-    private fun planMain(launch: Path): RevertPlan.Ready? {
-        val target = installer.managed.file
-        if (!Files.exists(target)) return null
-        val existing = installer.readJsonObject(target) ?: return null
-        return planForObject(target, existing, launch, dropIn = false)
+    /** A main file Splice can't read is the organisation's; the drop-in is always Splice's own. */
+    private fun unreadable(target: Path): ManagedUninstallResult? {
+        if (target == installer.managed.file) return null
+        return ManagedUninstallResult.ManualRequired(
+            target,
+            "$target exists but could not be read as a JSON object",
+            manualCommands(target, removeFile = false, backup = installer.backupFor(target)),
+        )
     }
 
     private fun planForObject(
         target: Path,
-        existing: JsonObject,
+        held: ManagedText,
         launch: Path,
-        dropIn: Boolean,
-    ): RevertPlan.Ready? {
-        val current = JsonScalars.str(existing, PROCESS_WRAPPER_KEY) ?: return null
+    ): RevertPlan? {
+        val current = held.wrapper ?: return null
         if (!installer.priorStore.sameWrapperPath(current, launch.toString())) return null
         val prior = installer.priorStore.find(target)
         return when {
-            prior == null -> planWithoutPrior(target, existing, dropIn)
-            installer.priorStore.recognizes(prior, current) -> planFromPrior(target, existing, prior, dropIn)
+            prior == null -> planWithoutPrior(target, held)
+            installer.priorStore.recognizes(prior, current) -> planFromPrior(target, held, prior)
             else -> null
         }
     }
 
     private fun planFromPrior(
         target: Path,
-        existing: JsonObject,
+        held: ManagedText,
         prior: ManagedSettingsPrior,
-        dropIn: Boolean,
-    ): RevertPlan.Ready {
+    ): RevertPlan {
+        val existing = held.settings
         val remaining = LinkedHashMap<String, JsonElement>(existing)
         remaining.remove(PROCESS_WRAPPER_KEY)
         prior.settings[PROCESS_WRAPPER_KEY]?.let { remaining[PROCESS_WRAPPER_KEY] = it }
@@ -93,18 +81,11 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
         }
         val removeFile = !prior.existed && remaining.isEmpty()
         val json = if (removeFile) null else installer.formatJson(JsonObject(remaining))
-        return RevertPlan.Ready(
-            target = target,
-            backup = installer.backupFor(target),
-            json = json,
-            removeFile = removeFile,
-            dropIn = dropIn,
-            restoredPrior = prior.restoresValue(),
-        )
+        return RevertPlan(target, ManagedBefore(held.text, installer.backupFor(target)), json, prior.restoresValue())
     }
 
-    private fun planWithoutPrior(target: Path, existing: JsonObject, dropIn: Boolean): RevertPlan.Ready {
-        val remaining = LinkedHashMap<String, JsonElement>(existing)
+    private fun planWithoutPrior(target: Path, held: ManagedText): RevertPlan {
+        val remaining = LinkedHashMap<String, JsonElement>(held.settings)
         remaining.remove(PROCESS_WRAPPER_KEY)
         val remainingObj = JsonObject(remaining)
         val spliceOnly = remaining.isEmpty() || (
@@ -112,129 +93,44 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
                 JsonScalars.str(remainingObj, PARENT_SETTINGS_KEY) == PARENT_SETTINGS_MERGE
             )
         val json = if (spliceOnly) null else installer.formatJson(remainingObj)
-        return RevertPlan.Ready(
-            target = target,
-            backup = installer.backupFor(target),
-            json = json,
-            removeFile = spliceOnly,
-            dropIn = dropIn,
-            restoredPrior = false,
-        )
+        return RevertPlan(target, ManagedBefore(held.text, installer.backupFor(target)), json, restoredPrior = false)
     }
 
-    private fun applyPlan(plan: RevertPlan.Ready, allowSudo: Boolean): ManagedUninstallResult = when {
-        installer.directWritable(plan.target) -> applyDirectly(plan)
-        installer.windows -> ManagedUninstallResult.ManualRequired(
-            plan.target,
-            "reverting ${plan.target} requires administrator privileges on Windows",
-            manualCommands(plan.target, plan.removeFile, plan.backup),
-        )
-        !allowSudo -> ManagedUninstallResult.ManualRequired(
-            plan.target,
-            "reverting ${plan.target} requires administrator privileges",
-            manualCommands(plan.target, plan.removeFile, plan.backup),
-        )
-        else -> applyWithSudo(plan)
-    }
-
-    private fun applyDirectly(plan: RevertPlan.Ready): ManagedUninstallResult = try {
-        installer.writeManagedFile(plan.backup, Files.readString(plan.target))
-        if (plan.removeFile) {
-            Files.deleteIfExists(plan.target)
-        } else {
-            val content = plan.json ?: error("non-removal revert plan must carry rewritten JSON")
-            installer.writeManagedFile(plan.target, content)
-        }
-        installer.priorStore.remove(plan.target)
-        ManagedUninstallResult.Uninstalled(
-            file = plan.target,
-            backup = plan.backup,
-            removedFile = plan.removeFile,
-            usedSudo = false,
-            dropIn = plan.dropIn,
-            restoredPrior = plan.restoredPrior,
-        )
-    } catch (failure: IOException) {
-        ManagedUninstallResult.Failed(
-            plan.target,
-            SafeFailureText.render(failure),
-            manualCommands(plan.target, plan.removeFile, plan.backup),
-        )
-    }
-
-    private fun applyWithSudo(plan: RevertPlan.Ready): ManagedUninstallResult = if (plan.removeFile) {
-        runSudoRemove(plan)
-    } else {
-        runSudoRewrite(plan)
-    }
-
-    private fun runSudoRemove(plan: RevertPlan.Ready): ManagedUninstallResult {
-        val command = ManagedSettingsOs.buildSudoRemoveCommand(plan.target, plan.backup)
-        val exit = installer.runner(command)
-        return if (exit.code == 0) {
-            installer.priorStore.remove(plan.target)
-            ManagedUninstallResult.Uninstalled(
-                file = plan.target,
-                backup = plan.backup,
-                removedFile = true,
-                usedSudo = true,
-                dropIn = plan.dropIn,
-                restoredPrior = plan.restoredPrior,
-            )
-        } else {
-            val detail = exit.output.trim().ifEmpty { "sudo exited with code ${exit.code}" }
-            ManagedUninstallResult.Failed(
-                plan.target,
-                detail,
-                manualCommands(plan.target, removeFile = true, backup = plan.backup),
-            )
-        }
-    }
-
-    private fun runSudoRewrite(plan: RevertPlan.Ready): ManagedUninstallResult {
-        val staged = installer.stateDir.resolve(".managed-settings-stage-${installer.timestamp()}.json")
+    /** [plan] applied; null where the file changed since it was planned. */
+    private fun applyPlan(plan: RevertPlan, allowSudo: Boolean): ManagedUninstallResult? {
+        val target = plan.target
+        val commands = manualCommands(target, plan.json == null, plan.before.backup)
+        val direct = installer.directWritable(target)
+        val barred = installer.barred("reverting $target", direct, allowSudo)
+        if (barred != null) return ManagedUninstallResult.ManualRequired(target, barred, commands)
+        val edit = ManagedEdit(target, plan.before, plan.json)
+        val write = if (direct) installer.writes.directly(edit) else installer.writes.withSudo(edit)
         return try {
-            val content = plan.json ?: error("non-removal revert plan must carry rewritten JSON")
-            installer.writeManagedFile(staged, content)
-            val command = ManagedSettingsOs.buildSudoCommand(plan.target, staged, plan.backup)
-            val exit = installer.runner(command)
-            if (exit.code == 0) {
-                installer.priorStore.remove(plan.target)
-                ManagedUninstallResult.Uninstalled(
-                    file = plan.target,
-                    backup = plan.backup,
-                    removedFile = false,
-                    usedSudo = true,
-                    dropIn = plan.dropIn,
-                    restoredPrior = plan.restoredPrior,
-                )
-            } else {
-                val detail = exit.output.trim().ifEmpty { "sudo exited with code ${exit.code}" }
-                ManagedUninstallResult.Failed(
-                    plan.target,
-                    detail,
-                    manualCommands(plan.target, removeFile = false, backup = plan.backup),
-                )
+            when (write.end) {
+                ManagedWriteEnd.CHANGED -> null
+                ManagedWriteEnd.FAILED -> ManagedUninstallResult.Failed(target, write.reason, commands)
+                ManagedWriteEnd.DONE -> {
+                    installer.priorStore.remove(target)
+                    ManagedUninstallResult.Uninstalled(
+                        file = target,
+                        backup = plan.before.backup,
+                        removedFile = plan.json == null,
+                        usedSudo = !direct,
+                        dropIn = target != installer.managed.file,
+                        restoredPrior = plan.restoredPrior,
+                    )
+                }
             }
-        } catch (failure: IOException) {
-            ManagedUninstallResult.Failed(
-                plan.target,
-                SafeFailureText.render(failure),
-                manualCommands(plan.target, removeFile = false, backup = plan.backup),
-            )
         } finally {
-            try {
-                Files.deleteIfExists(staged)
-            } catch (failure: IOException) {
-                HandledFailures.record("cli.managed_settings_uninstaller.delete_staged", failure)
-            }
+            write.finish()
         }
     }
 
     private fun manualCommands(target: Path, removeFile: Boolean, backup: Path): List<String> = when {
         installer.windows && removeFile -> listOf(
             "Run as Administrator in PowerShell to back up and remove '$target':",
-            "Copy-Item '$target' '$backup'; Remove-Item '$target'",
+            "Copy-Item -LiteralPath ${powerShellWord(target)} -Destination ${powerShellWord(backup)} " +
+                "-ErrorAction Stop; if ($?) { Remove-Item -LiteralPath ${powerShellWord(target)} }",
         )
         installer.windows -> listOf(
             "As administrator, restore both prior managed keys from the installation backup in '$target' " +
@@ -252,18 +148,15 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
         )
     }
 
-    private sealed class RevertPlan {
-        data class Ready(
-            val target: Path,
-            val backup: Path,
-            val json: String?,
-            val removeFile: Boolean,
-            val dropIn: Boolean,
-            val restoredPrior: Boolean,
-        ) : RevertPlan()
+    private fun powerShellWord(path: Path): String = "'" + path.toString().replace("'", "''") + "'"
 
-        data class Manual(val file: Path, val reason: String) : RevertPlan()
-    }
+    /** [target] rewritten to [json], or removed where that is null. */
+    private data class RevertPlan(
+        val target: Path,
+        val before: ManagedBefore,
+        val json: String?,
+        val restoredPrior: Boolean,
+    )
 }
 
 private const val RETRY_UNINSTALL = "splice desktop wrapper --uninstall"

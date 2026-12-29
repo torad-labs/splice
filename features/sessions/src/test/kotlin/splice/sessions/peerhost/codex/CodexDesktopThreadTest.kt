@@ -154,6 +154,22 @@ class CodexDesktopThreadTest {
     }
 
     @Test
+    fun `an attach to a thread the desktop has not loaded is refused`(@TempDir home: Path) = runBlocking {
+        val conversationId = "conversation-desktop-unloaded"
+        val socketPath = home.resolve("ipc/ipc.sock")
+        CodexDesktopStandIn(socketPath, conversationId, status = "notLoaded").use {
+            Files.setPosixFilePermissions(socketPath.parent, setOf(OWNER_READ, OWNER_WRITE, OWNER_EXECUTE))
+            Files.setPosixFilePermissions(socketPath, setOf(OWNER_READ, OWNER_WRITE))
+            val binding = CodexBinding(conversationId, home.toString(), null)
+
+            assertEquals(
+                "the desktop has not loaded the thread",
+                withTimeout(TEST_TIMEOUT_MS) { CodexAppServers(Dispatchers.IO).unreachable(binding) },
+            )
+        }
+    }
+
+    @Test
     fun `a desktop handover without acknowledgement remains uncertain`(@TempDir directory: Path) = runBlocking {
         val conversationId = "conversation-desktop-no-ack"
         val fixture = CodexDesktopStandIn(

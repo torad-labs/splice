@@ -94,8 +94,11 @@ internal class CodexDesktopThread(
             return CodexGreeting.Refused(it)
         }
         val status = withTimeoutOrNull(DESKTOP_SNAPSHOT_MS) { firstStatus.await() }
-        return status?.let { CodexGreeting.Loaded(it) }
-            ?: CodexGreeting.Refused(lost ?: "the desktop owner did not provide the thread's current status")
+        return when (status) {
+            null -> CodexGreeting.Refused(lost ?: "the desktop owner did not provide the thread's current status")
+            NOT_LOADED -> CodexGreeting.Refused("the desktop has not loaded the thread")
+            else -> CodexGreeting.Loaded(status)
+        }
     }
 
     override suspend fun startTurn(clientId: String, text: String): TurnStart {

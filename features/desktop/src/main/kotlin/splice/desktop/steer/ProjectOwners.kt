@@ -19,7 +19,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 private const val FAILED_ROUTE = "failed"
-private const val STATUS_FIELD = "status"
+private const val OWNER_STATUS = "status"
 
 /** One gate per conversation, shared by the Desktop hook, agent mail and the signed phone route. */
 public class ProjectOwners(
@@ -53,7 +53,7 @@ public class ProjectOwners(
         val chat = chats.find(session) ?: return@withContext if (slots.containsKey(session)) FAILED_ROUTE else "other"
         if (chat.cli != session) return@withContext FAILED_ROUTE
         val route = slot(chat).event(chat, steer, body)
-        if (JsonScalars.str(body, "action") == "state" && JsonScalars.str(body, STATUS_FIELD) == "idle") {
+        if (JsonScalars.str(body, "action") == "state" && JsonScalars.str(body, OWNER_STATUS) == "idle") {
             inbox?.idle(chat.peer)
         }
         route
@@ -166,10 +166,10 @@ private class ProjectSlot(private val file: Path, private val seats: ProjectSeat
         when (JsonScalars.str(body, "action")) {
             "open" -> {
                 host = source
-                status = JsonScalars.str(body, STATUS_FIELD)
+                status = JsonScalars.str(body, OWNER_STATUS)
             }
             "prompt" -> return prompt(chat, body)
-            "state" -> if (source == host) status = JsonScalars.str(body, STATUS_FIELD)
+            "state" -> if (source == host) status = JsonScalars.str(body, OWNER_STATUS)
             "close" -> if (source == host) host = null
             "stop" -> stop()
             else -> return FAILED_ROUTE
@@ -206,7 +206,7 @@ private class ProjectSlot(private val file: Path, private val seats: ProjectSeat
             "receipt" -> {
                 val id = JsonScalars.str(body, "id") ?: return
                 val steerId = run.pending[id] ?: return
-                val delivery = SteerDelivery.entries.singleOrNull { it.wire == JsonScalars.str(body, STATUS_FIELD) }
+                val delivery = SteerDelivery.entries.singleOrNull { it.wire == JsonScalars.str(body, OWNER_STATUS) }
                     ?: return
                 if (steerId.isNotEmpty()) steer.recordReceipt(steerId, delivery)
                 save(run.copy(pending = run.pending - id, last = id))

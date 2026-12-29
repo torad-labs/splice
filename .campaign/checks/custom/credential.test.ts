@@ -111,7 +111,7 @@ describe("cp-credential", () => {
     expect(cli.signedIn()).toBe(false);
     expect((picker(await session(s)) ?? []).map((r) => r.model)).toContain(SELECTOR);
     expect((lane(s).models ?? []).map((m) => m.model)).toContain(SELECTOR);
-    expect((lane(s).left_out ?? []).some((h) => h.head === "acme")).toBe(false);
+    expect((lane(s).left_out ?? []).some((h) => h.provider === "acme")).toBe(false);
   });
 
   test("a credential command that fails is refused the same way, and nothing goes upstream", async () => {

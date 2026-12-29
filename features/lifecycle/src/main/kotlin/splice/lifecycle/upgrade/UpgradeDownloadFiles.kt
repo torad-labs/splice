@@ -34,6 +34,10 @@ private const val LEG_PAUSE_MS = 2_000L
 // slow; a leg that brings bytes resets the count, so a connection that drops every few megabytes still finishes.
 private const val FRUITLESS_LEGS = 3
 
+// why: the sums and the releases list are a few kilobytes each; four mebibytes is years of releases.
+private const val BYTES_PER_MIB = 1024 * 1024
+private const val SMALL_FILE_BYTES = 4 * BYTES_PER_MIB
+
 /** The read size of a download and of a local copy. */
 internal const val TRANSFER_BUFFER_BYTES = 64 * 1024
 
@@ -66,11 +70,18 @@ internal interface TransferSink {
     fun restart()
 }
 
+/** Holds one of the small files, so a server that never stops sending is stopped here. */
 internal class MemorySink : TransferSink {
     private val bytes = ByteArrayOutputStream()
     override val size: Long get() = bytes.size().toLong()
 
-    override fun write(buffer: ByteArray, count: Int) = bytes.write(buffer, 0, count)
+    override fun write(buffer: ByteArray, count: Int) {
+        if (size + count > SMALL_FILE_BYTES) {
+            val most = SMALL_FILE_BYTES / BYTES_PER_MIB
+            throw UpgradeFetchFailed("the server sent more than $most MiB for a small file")
+        }
+        bytes.write(buffer, 0, count)
+    }
 
     override fun restart() = bytes.reset()
 
@@ -109,8 +120,11 @@ internal class PartFile(private val target: Path) : TransferSink, AutoCloseable 
     }
 
     override fun close() {
-        out.close()
-        Files.deleteIfExists(path)
+        try {
+            out.close()
+        } finally {
+            Files.deleteIfExists(path)
+        }
     }
 
     private fun open(): OutputStream = Files.newOutputStream(

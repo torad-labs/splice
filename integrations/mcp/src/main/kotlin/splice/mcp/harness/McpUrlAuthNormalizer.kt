@@ -78,7 +78,7 @@ public class McpUrlAuthNormalizer {
                 i += PERCENT_ESCAPE_WIDTH
             } else {
                 val end = raw.indexOf('%', i).takeIf { it >= 0 } ?: raw.length
-                bytes.writeBytes(raw.substring(i, end).toByteArray(Charsets.UTF_8))
+                bytes.write(raw.substring(i, end).toByteArray(Charsets.UTF_8))
                 i = end
             }
         }

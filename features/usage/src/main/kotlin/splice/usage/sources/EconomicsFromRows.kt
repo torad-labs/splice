@@ -165,7 +165,8 @@ internal class EconomicsFromRows(private val price: TurnPrice, private val plans
 
     private fun plain(rows: List<PerfRow>, key: String): Long = rows.sumOf { it.fields[key] ?: 0L }
 
-    private fun signature(bucket: EconomicsBucket): List<Long> = listOf(
+    /** The counts and token sums an hour is known by. */
+    fun signature(bucket: EconomicsBucket): List<Long> = listOf(
         bucket.turns,
         bucket.localSteps,
         bucket.inTokens,

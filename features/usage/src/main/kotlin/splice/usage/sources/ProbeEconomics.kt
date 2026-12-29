@@ -86,12 +86,23 @@ internal class ProbeEconomics(private val perf: PerfRowsFileSource) {
         val before = perf.files.stamp()
         val was = HashMap(judged)
         judgedStamp?.let(::forgetMended)
-        val signatures = buckets.associate { it.hour to signature(listOf(it)) }
-        val fresh = buckets.filter { judged[it.hour]?.signature != signatures[it.hour] }
-        val now = if (fresh.isEmpty()) emptyMap() else judgeFresh(fresh, signatures, before)
+        val fresh = buckets.filterNot(::stands)
+        val now = if (fresh.isEmpty()) emptyMap() else judgeFresh(fresh, before)
         if (judged != was) kept.save(judged, judgedStamp)
         return now?.let { answers -> buckets.associate { it.hour to (answers[it.hour] ?: judged.getValue(it.hour)) } }
     }
+
+    /** Whether the answer held for [bucket] is still its answer: the rollup counts the same requests, and the cost counts
+     *  that decide which probes can be in it are the ones it was judged with. An answer an earlier build kept without
+     *  those counts stands while its probes still fit, since the log it was judged from can be gone. */
+    private fun stands(bucket: EconomicsBucket): Boolean {
+        val answer = judged[bucket.hour]?.takeIf { it.signature == signature(listOf(bucket)) } ?: return false
+        if (answer.costs != null) return answer.costs == costs(bucket)
+        return answer.probes == null || fits(bucket, answer.probes)
+    }
+
+    private fun costs(bucket: EconomicsBucket): ProbeCosts =
+        ProbeCosts(bucket.unpricedTurns, bucket.failedTurns, priced = bucket.costUsd != null)
 
     /** A settled hour that was read stays read, whatever happens to the files: its probes are retired and its rows were
      *  judged. An hour that was not read is judged again once the files may have mended it: a file it was read from was
@@ -108,7 +119,6 @@ internal class ProbeEconomics(private val perf: PerfRowsFileSource) {
 
     private fun judgeFresh(
         fresh: List<EconomicsBucket>,
-        signatures: Map<Long, List<Long>>,
         before: PerfSourceStamp?,
     ): Map<Long, ProbeJudged>? {
         val read = perf.economicsEvidenceSince(fresh.minOf { it.hour })
@@ -118,7 +128,7 @@ internal class ProbeEconomics(private val perf: PerfRowsFileSource) {
         for (bucket in fresh) {
             val gap = log.gap(bucket)
             val probes = log.probes[bucket.hour].takeIf { gap == null }
-            now[bucket.hour] = ProbeJudged(signatures.getValue(bucket.hour), probes, gap)
+            now[bucket.hour] = ProbeJudged(signature(listOf(bucket)), probes, gap, costs(bucket))
             // an hour the log still grows into is judged again at the next look; one settled stays judged
             if (log.settled(bucket)) {
                 judged[bucket.hour] = now.getValue(bucket.hour)

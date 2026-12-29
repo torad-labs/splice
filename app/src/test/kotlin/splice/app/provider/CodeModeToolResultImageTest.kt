@@ -22,12 +22,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -41,22 +38,8 @@ import splice.codemode.NativeCodeModeRuntime
 import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
-import splice.codemode.bridge.CodexCodeModeWiring
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.WatchdogBudget
-import splice.core.util.LogSink
-import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
 import splice.head.headDeps
-import splice.provider.codex.CodexProvider
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
@@ -70,7 +53,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 import kotlin.random.Random
-import kotlin.time.Duration.Companion.seconds
 
 // why: one conversation boots the native host and runs three client requests.
 private const val EXAMPLE_SECONDS = 90L
@@ -303,7 +285,7 @@ private class ImageRig(tmp: Path) {
         ),
     )
     val head = HeadServer(
-        provider(upstream.url, bridge) { line -> logs += line },
+        codexCodeModeProvider("tool-result-image-test", upstream.url, bridge, log = { line -> logs += line }),
         0,
         headDeps(tmp, log = { line -> logs += line }),
     )
@@ -321,7 +303,7 @@ private class ImageRig(tmp: Path) {
             "the head did not end the turn cleanly: ${stream.take(STREAM_CHARS)}; " +
                 "log: ${logs.joinToString(" | ").takeLast(LOG_CHARS)}"
         }
-        val blocks = AssistantBlocks()
+        val blocks = StreamedBlocks()
         stream.lineSequence().filter { it.startsWith("data: ") }
             .forEach { blocks.take(Json.parseToJsonElement(it.removePrefix("data: ")).jsonObject) }
         return blocks.blocks()
@@ -366,28 +348,6 @@ private class ImageRig(tmp: Path) {
             )
         }
     }
-
-    private fun provider(url: String, bridge: CodexCodeModeBridge, log: LogSink): CodexProvider = CodexProvider(
-        tuning = ProviderTuning(
-            name = ProviderName(key = "codex", label = "tool-result-image-test"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry("gpt-5.6-sol", "Stream", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
-            pinnedModel = "gpt-5.6-sol",
-            auth = object : RefreshableAuthProvider {
-                override suspend fun credentials(): Credentials = Credentials.Bearer("test-token")
-                override suspend fun refresh(): Credentials = credentials()
-                override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-            },
-            locations = ProviderLocations(baseUrl = url),
-            watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-        ),
-        reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, null, null),
-        codeMode = CodexCodeModeWiring(bridge = bridge, models = listOf("gpt-5.6-sol")),
-        log = log,
-    )
 }
 
 /** What Claude Code keeps and sends: every message so far, each assistant turn as it read it off the stream, and a
@@ -424,35 +384,6 @@ private class ClientConversation(private val session: String) {
     }
 }
 
-/** Folds a response's stream events back into the content blocks the client replays in its next request. */
-private class AssistantBlocks {
-    private val blocks = sortedMapOf<Int, MutableMap<String, JsonElement>>()
-    private val partial = mutableMapOf<Int, StringBuilder>()
-
-    fun take(event: JsonObject) {
-        val index = event["index"]?.jsonPrimitive?.intOrNull ?: return
-        when (Wire.type(event)) {
-            "content_block_start" -> blocks[index] = event.getValue("content_block").jsonObject.toMutableMap()
-            "content_block_delta" -> delta(index, event.getValue("delta").jsonObject)
-        }
-    }
-
-    private fun delta(index: Int, delta: JsonObject) {
-        val block = blocks[index] ?: return
-        when (Wire.type(delta)) {
-            "text_delta" -> block["text"] = JsonPrimitive(block.str("text") + delta.str("text"))
-            "thinking_delta" -> block["thinking"] = JsonPrimitive(block.str("thinking") + delta.str("thinking"))
-            "signature_delta" -> block["signature"] = delta.getValue("signature")
-            "input_json_delta" -> partial.getOrPut(index) { StringBuilder() }.append(delta.str("partial_json"))
-        }
-    }
-
-    fun blocks(): List<JsonObject> = blocks.map { (index, block) ->
-        partial[index]?.let { block["input"] = Json.parseToJsonElement(it.toString().ifEmpty { "{}" }) }
-        JsonObject(block)
-    }
-}
-
 /** A Responses provider on loopback that keeps every request body it is sent. A request whose input holds no exec
  *  call yet gets [script] back as one, while there is a script; every other request gets a one-word answer. */
 private class ScriptedResponses {
@@ -477,69 +408,12 @@ private class ScriptedResponses {
         exchange.responseHeaders.add("Content-Type", "text/event-stream")
         exchange.sendResponseHeaders(200, 0)
         exchange.responseBody.use { output ->
-            val events = if (source == null) answer(round) else exec(round, source)
-            events.forEach { output.write("data: $it\n\n".toByteArray()) }
-        }
-    }
-
-    private fun exec(round: Int, source: String): List<JsonObject> {
-        fun call(input: String) = buildJsonObject {
-            put("type", "custom_tool_call")
-            put("id", "exec-item-$round")
-            put("call_id", "exec-call-$round")
-            put("name", "exec")
-            put("input", input)
-        }
-        return listOf(
-            buildJsonObject {
-                put("type", "response.output_item.added")
-                put("output_index", 0)
-                put("item", call(""))
-            },
-            buildJsonObject {
-                put("type", "response.custom_tool_call_input.delta")
-                put("output_index", 0)
-                put("delta", source)
-            },
-            completed("exec-response-$round", buildJsonArray { add(call(source)) }),
-        )
-    }
-
-    private fun answer(round: Int): List<JsonObject> {
-        val item = buildJsonObject {
-            put("type", "message")
-            put("id", "answer-$round")
-        }
-        return listOf(
-            buildJsonObject {
-                put("type", "response.output_item.added")
-                put("output_index", 0)
-                put("item", item)
-            },
-            buildJsonObject {
-                put("type", "response.output_text.delta")
-                put("output_index", 0)
-                put("delta", "done")
-            },
-            buildJsonObject {
-                put("type", "response.output_item.done")
-                put("output_index", 0)
-                put("item", item)
-            },
-            completed("answer-response-$round", JsonArray(emptyList())),
-        )
-    }
-
-    private fun completed(id: String, output: JsonArray): JsonObject = buildJsonObject {
-        put("type", "response.completed")
-        putJsonObject("response") {
-            put("id", id)
-            put("status", "completed")
-            putJsonObject("usage") {
-                put("input_tokens", 100)
-                put("output_tokens", 7)
+            val events = if (source == null) {
+                ResponsesRounds.answer("answer-$round", "answer-response-$round")
+            } else {
+                ResponsesRounds.exec("exec-item-$round", "exec-call-$round", "exec-response-$round", source)
             }
-            put("output", output)
+            events.forEach { output.write("data: $it\n\n".toByteArray()) }
         }
     }
 

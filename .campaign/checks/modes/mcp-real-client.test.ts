@@ -14,7 +14,7 @@ const PARTS = [
   SCRIPT, "tools/console-own", "tools/lib", "tools/gate/src/lib/repo.ts", "tools/gate/src/lib/handled-error.ts", "tools/e2e/src", "tools/e2e/docker/mock_chat.ts",
 ];
 const OWN = "build/modes-mcp-real-client";
-const SECRET = "made-up-session-key";
+const BEARER = "made-up-session-word";
 const ELSEWHERE = "http://127.0.0.1:9/elsewhere";
 
 /** A daemon as far as a launch goes: its own servers' file names templateapp at the wrong address, with a key. */
@@ -23,7 +23,7 @@ const state = process.env.SPLICE_STATE_DIR;
 const port = Number(/control_port = (\\d+)/.exec(await Bun.file(process.env.SPLICE_CONFIG).text())[1]);
 const own = state + "/own-mcp-1.json";
 await Bun.write(state + "/mgmt-key", "made-up-management-key");
-await Bun.write(own, JSON.stringify({ mcpServers: { templateapp: { type: "http", url: "${ELSEWHERE}", headers: { authorization: "Bearer ${SECRET}" } } } }));
+await Bun.write(own, JSON.stringify({ mcpServers: { templateapp: { type: "http", url: "${ELSEWHERE}", headers: { authorization: "Bearer ${BEARER}" } } } }));
 Bun.serve({ hostname: "127.0.0.1", port, fetch: () => Response.json({ env: {}, unset: [], argv: ["--mcp-config=" + own] }) });
 console.log("[daemon] up");
 `;
@@ -91,6 +91,6 @@ test("a wrong entry is reported by its type and address, never its key", () => {
   const said = run(root, [], 0);
   const report = readFileSync(join(root, OWN, "report.txt"), "utf8");
   expect(report).toContain(`FAIL the file names templateapp as an http server at the daemon's own address: {"type":"http","url":"${ELSEWHERE}"}`);
-  expect(report).not.toContain(SECRET);
-  expect(said).not.toContain(SECRET);
+  expect(report).not.toContain(BEARER);
+  expect(said).not.toContain(BEARER);
 }, 120_000);

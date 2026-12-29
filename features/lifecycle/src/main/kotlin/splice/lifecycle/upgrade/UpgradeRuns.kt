@@ -26,7 +26,7 @@ import splice.core.json.SpliceJson
 import splice.core.terminal.ANSWER_NEEDED_EXIT
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
-import splice.lifecycle.LogTail
+import splice.lifecycle.LastLines
 import splice.lifecycle.release.ReleaseDirectories
 import java.nio.file.Files
 import java.nio.file.Path
@@ -117,7 +117,7 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
     private val layout = UpgradeLayout(env)
     private val root: Path = layout.share.resolve("upgrade-runs")
     private val json = SpliceJson.ignoreUnknown
-    private val log = LogTail(OUTPUT_LINES)
+    private val log = LastLines(OUTPUT_LINES)
 
     // Serialize only creation. Once the launcher returns the on-disk run is authoritative across daemon restarts.
     private val starting = ReentrantLock()

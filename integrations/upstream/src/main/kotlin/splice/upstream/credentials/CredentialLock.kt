@@ -61,9 +61,15 @@ public object CredentialLock {
     private const val CONTENTION_LOG_MS = 1_000L
 
     // One Mutex per credential path — the intra-JVM half (a FileLock alone would throw
-    // OverlappingFileLockException on a same-JVM overlap instead of queueing). Bounded: one entry per
-    // distinct authPath (≤3 per process), so no unbounded growth / no eviction needed.
-    private val inProcess = ConcurrentHashMap<Path, Mutex>()
+    // OverlappingFileLockException on a same-JVM overlap instead of queueing). An entry lives while a caller holds or
+    // waits for its path: added logins are locked by name (OAuthSlotEdits), and names come and go without end.
+    private val inProcess = ConcurrentHashMap<Path, PathQueue>()
+
+    /** One path's callers in this JVM. [callers] is read and written only inside the map's own update of that path. */
+    private class PathQueue {
+        val mutex = Mutex()
+        var callers = 0
+    }
 
     /** Runs [block] while holding an exclusive cross-process lock on `<path>.lock` — or, after
      *  [waitMs] of a peer refusing to yield, WITHOUT it, honestly logged (SH-06). [log] surfaces
@@ -79,10 +85,17 @@ public object CredentialLock {
         // backoff CURVE instead of waiting out 600ms of it.
         runtime: PollRuntime = PollRuntime(),
         block: CredentialRefresh<T>,
-    ): T =
-        inProcess.computeIfAbsent(path) { Mutex() }.withLock {
-            withFileLock(path, waitMs, log, runtime, block)
+    ): T {
+        val queue = requireNotNull(
+            inProcess.compute(path) { _, known -> (known ?: PathQueue()).also { it.callers += 1 } },
+        )
+        try {
+            return queue.mutex.withLock { withFileLock(path, waitMs, log, runtime, block) }
+        } finally {
+            // Counted before the wait, so the last caller out removes it and none is left waiting on a removed one.
+            inProcess.computeIfPresent(path) { _, known -> known.also { it.callers -= 1 }.takeIf { it.callers > 0 } }
         }
+    }
 
     private suspend fun <T> withFileLock(
         path: Path,
@@ -143,7 +156,9 @@ public object CredentialLock {
                 )
                 return null
             }
-            waiter.wait((backoffMs * Random.nextDouble(JITTER_LO, JITTER_HI)).toLong())
+            // Never past the budget: the last poll is due the moment it is spent.
+            val jittered = (backoffMs * Random.nextDouble(JITTER_LO, JITTER_HI)).toLong()
+            waiter.wait(minOf(jittered, waitMs - waited))
             backoffMs = minOf(backoffMs * 2, POLL_MAX_MS)
         }
     }

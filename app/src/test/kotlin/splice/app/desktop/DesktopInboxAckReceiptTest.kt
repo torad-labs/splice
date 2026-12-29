@@ -596,6 +596,24 @@ class DesktopInboxAckReceiptTest {
     }
 
     @Test
+    fun `a delivered send stays delivered when its chat's journal was purged`() = testApplication {
+        val start = System.currentTimeMillis()
+        register()
+        writerSent("first", at = start)
+        letter(1L, "first")
+        val daemon = Daemon(ReadyHelpers())
+        daemon.mount(this)
+        assertEquals(HttpStatusCode.OK, ack(client, 1L))
+        writerGotReceipt("first", at = start + LATER_MS)
+        assertEquals("delivered", status(client, "first"))
+
+        assertTrue(dir.resolve("state/peers/$CHAT").toFile().deleteRecursively())
+
+        assertEquals("delivered", status(client, "first"), "with nothing left of the chat's journal")
+        daemon.delivery.close()
+    }
+
+    @Test
     fun `a send to a Project chat on another machine is delivered by its receipt`() = testApplication {
         val start = System.currentTimeMillis()
         register()

@@ -48,7 +48,11 @@
   // a session on a legacy head is its provider's by that head; one on the gateway's door by the model it runs
   const providerOf = s => SPLICE.sessionProvider(s.row);
   const onModel = (s, p, m) => s && !s.ended && providerOf(s)?.key === p.key && !!s.model && m.slice(1, 4).includes(s.model);
-  const providerName = s => { const p = providerOf(s); return p ? p.name : s.row.door?.machine || 'Direct'; };
+  /** where a session with no provider named here is: on a door (this machine's or another's), somewhere splice cannot
+   *  say, or going straight to its provider */
+  const placeName = s => (s.row.door ? 'door' + (s.row.door.machine ? ' on ' + s.row.door.machine : '') : s.route === 'unknown' ? 'Unknown' : 'Direct');
+  const providerName = s => { const p = providerOf(s); return p ? p.name : placeName(s); };
+  const modelWord = s => modelLabel(s) || (s.route === 'direct' ? 'Not through Splice' : 'No model yet');
   const projAccent = key => (SPLICE.projectAccent ? SPLICE.projectAccent(key) : null);
   function colAccentKey(t, ms) {
     if (!t || t.kind === 'loose') return null;
@@ -888,7 +892,7 @@
     const model = modelLabel(s);
     if (model) out.push({ k: 'model', text: model, dot: pr ? pr.color : null });
     if (pr) out.push({ k: 'prov', text: pr.name, dot: model ? null : pr.color });
-    else out.push({ k: 'prov', text: 'Direct', dot: null });
+    else out.push({ k: 'prov', text: placeName(s), dot: null });
     const acct = loginNameOf(s);
     if (acct) out.push({ k: 'acct', text: acct, dot: null });
     const proj = s.project && s.worktree ? s.project + ' / ' + s.worktree : (s.project || s.worktree);
@@ -919,7 +923,7 @@
     }
     const pr = providerOf(s), pc = pr ? pr.color : 'var(--ink-faint)';
     if (row._pc !== pc) { row._pc = pc; p.pdot.style.setProperty('--pc', pc); }
-    const pt = pr ? pr.name : 'Direct';
+    const pt = providerName(s);
     if (p.pdot.title !== pt) p.pdot.title = pt;
     setHidden(p.urg, !(s.state === 'needs' && !exp));
     setTxt(p.nm, s.name);
@@ -984,7 +988,7 @@
       const s = S.get(openId), t = teamOf(openId);
       setTxt(kick, (t ? t.name : 'Not in a team') + ' · ' + (s.project || 'no project'));
       setTxt(title, s.name);
-      setTxt(sub, (modelLabel(s) || 'Not through Splice') + ' · ' + (loginNameOf(s) || 'no account') + ' · ' + wordOf(s));
+      setTxt(sub, modelWord(s) + ' · ' + (loginNameOf(s) || 'no account') + ' · ' + wordOf(s));
     } else if (openEnded) {
       setTxt(kick, 'Sessions · Ended');
       setTxt(title, openEnded);
@@ -1125,7 +1129,7 @@
       setTxt(fleet.shareCap, segs.length ? segs.map(sg => sg.state + ' ' + Deck.pct(sg.share)).join(' · ') + ' · last hour' : 'No session in the last hour');
     }
     const provs = new Map();
-    for (const s of liveList()) { const p = providerOf(s), k = p ? p.id : 'direct'; provs.set(k, { n: ((provs.get(k) || {}).n || 0) + 1, p }); }
+    for (const s of liveList()) { const p = providerOf(s), k = p ? p.id : placeName(s); provs.set(k, { n: ((provs.get(k) || {}).n || 0) + 1, p }); }
     const total = liveList().length || 1;
     setHidden(fleet.provNone, provs.size > 0);
     for (const [k, row] of fleet.provRows) if (!provs.has(k)) { row.row.remove(); fleet.provRows.delete(k); }
@@ -1135,7 +1139,7 @@
         row = { ph: h('div', 'ph'), nm: h('span'), v: h('span', 'mono'), m: null, row: h('div', 'rl-prov') };
         const dot = h('span', 'rl-pdot');
         if (p) dot.style.setProperty('--pc', p.color);
-        row.nm.append(dot, p ? SPLICE.label(p) : 'Direct');
+        row.nm.append(dot, p ? SPLICE.label(p) : k);
         row.m = Deck.meter(0, p ? p.color : 'var(--ink-faint)');
         row.ph.append(row.nm, row.v);
         row.row.append(row.ph, row.m);
@@ -1602,8 +1606,8 @@
     if (!s || !F.model) return;
     if (F.lamp !== s.state) { F.lamp = s.state; F.ledeLamp.replaceChildren(Deck.lamp(s.ended ? 'ended' : s.state)); }
     setTxt(F.ledeT, s.ended ? 'Ended' : wordOf(s));
-    setTxt(F.model.v, modelLabel(s) || 'Not through Splice');
-    const pr = providerOf(s), pk = pr ? pr.id : s.row.door?.machine || 'none';
+    setTxt(F.model.v, modelWord(s));
+    const pr = providerOf(s), pk = pr ? pr.id : placeName(s);
     if (F.provKey !== pk) {
       F.provKey = pk;
       const dot = h('span', 'rl-pdot');
@@ -1963,7 +1967,7 @@
     if (openId && S.has(openId)) {
       const s = S.get(openId);
       if (s.ended) return { state: 'ended', text: s.name + ' has ended. Name a session with @ to write to it' };
-      return { state: s.state, text: 'To ' + s.name + ' · ' + (modelLabel(s) || 'direct') + ' · ' + (loginNameOf(s) || 'no account') };
+      return { state: s.state, text: 'To ' + s.name + ' · ' + (modelLabel(s) || (s.route === 'direct' ? 'direct' : providerName(s))) + ' · ' + (loginNameOf(s) || 'no account') };
     }
     const c = counts();
     const named = teams.filter(x => !inferred(x)).length;

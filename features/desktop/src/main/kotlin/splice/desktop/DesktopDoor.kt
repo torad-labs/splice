@@ -17,6 +17,7 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
 import splice.client.desktop.GatewayDiscovery
 import splice.core.client.AGENT_HEADER
+import splice.core.client.LAUNCH_PROVIDER_HEADER
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
 import splice.core.topology.desktop.DesktopConfig
@@ -125,6 +126,8 @@ public class DesktopDoor(
             appMode = windows.app(headers),
             appRevision = headers[CONFIG_REVISION_HEADER],
             autoModeReview = AutoModeReviewMarker.matchesRequest(request),
+            launched = headers[LAUNCH_PROVIDER_HEADER],
+            subagent = headers[AGENT_HEADER] != null,
         )
         caller.asked(ask)
         val default = caller.default(lineup)

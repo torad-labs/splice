@@ -189,6 +189,7 @@ internal class PeerRegistryRecord(
             startedAt = identity.startedAt,
             procStart = identity.procStart,
             version = "$PEER_KIND/$GATEWAY_VERSION",
+            peerFeatures = peer.features,
             pidDomain = identity.pidDomain,
             messagingSocketPath = socket.toString(),
             name = naming.name,

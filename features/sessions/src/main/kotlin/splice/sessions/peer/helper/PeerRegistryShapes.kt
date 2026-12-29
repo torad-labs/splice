@@ -12,6 +12,7 @@ import splice.sessions.peer.codex.NativeProcess
 
 /** The peer feature Splice's helpers announce. */
 private const val PEER_FEATURE = "splice-peer-v1"
+internal const val JOURNAL_ACK_FEATURE = "splice-journal-ack-v1"
 
 // why: the lifecycle binding layout that external tools read; 1 is the only one.
 private const val LIFECYCLE_BINDING_VERSION = 1
@@ -31,7 +32,10 @@ internal data class RecordPeer(
     val cwd: String,
     val owner: NativeProcess? = null,
     val standIn: String? = null,
-)
+) {
+    val features: List<String>
+        get() = if (standIn == null) listOf(PEER_FEATURE, JOURNAL_ACK_FEATURE) else listOf(PEER_FEATURE)
+}
 
 /** A process in a record's lifecycle binding, as external tools read it. */
 @Serializable
@@ -57,7 +61,7 @@ internal data class RegistryRecordFile(
     val procStart: String? = null,
     val version: String,
     val peerProtocol: Int = 1,
-    val peerFeatures: List<String> = listOf(PEER_FEATURE),
+    val peerFeatures: List<String>,
     val kind: String = PEER_KIND,
     val entrypoint: String = PEER_KIND,
     val pidDomain: String? = null,

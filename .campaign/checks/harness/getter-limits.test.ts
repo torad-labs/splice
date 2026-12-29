@@ -4,6 +4,8 @@
 // work, and the spec's table says which. (docs/specs/harness.md, decisions 6 and 9.)
 
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Splice, freePort, until } from "../server/lib/harness.ts";
 import { type Launched, launch } from "../speed/lib/session.ts";
 import { KEYS, type Sent, blocks, opening, send } from "./lib/capability.ts";
@@ -20,6 +22,8 @@ let up: Backend;
 let fake: Fake;
 let s: Splice;
 const at: Record<string, Launched> = {};
+/** Each head's own port. */
+const ports: Record<string, number> = {};
 let n = 0;
 
 const HEADS = ["astra", "cirrus", "draco"];
@@ -32,7 +36,7 @@ beforeAll(async () => {
       labelledHead({
         key,
         command: `claude-${key}`,
-        port: await freePort(),
+        port: (ports[key] = await freePort()),
         url: up.url,
         large: { id: `${key}-large`, label: `${key} large` },
         small: { id: `${key}-small`, label: `${key} small` },
@@ -61,13 +65,13 @@ interface Held {
 }
 
 /** A first turn of a new session on head `key` whose gatherer never ends on its own, held while it runs. */
-async function held(key: string, typed: string, signal?: AbortSignal): Promise<Held> {
+async function held(key: string, typed: string, signal?: AbortSignal, to = at[key]!): Promise<Held> {
   fake.when(typed, { mode: "hang" });
   const from = s.logTail(Number.MAX_SAFE_INTEGER).length;
   const session = crypto.randomUUID();
-  register(at[key]!.dir, session, folder(s, `p${++n}`), typed);
+  register(to.dir, session, folder(s, `p${++n}`), typed);
   const mine = opening(typed);
-  const sending = send(at[key]!, session, [{ role: "user", content: mine }], { signal }).catch(() => null);
+  const sending = send(to, session, [{ role: "user", content: mine }], { signal }).catch(() => null);
   await until("the gatherer starts", () => fake.of(typed).length === 1, 30_000);
   const run = fake.of(typed)[0]!;
   expect(alive(run)).toBe(true);
@@ -103,7 +107,13 @@ describe("getter-limits", () => {
   }, 120_000);
 
   test("when the head stops, the gatherer is ended, the turn goes on as today, and the reason is recorded", async () => {
-    const h = await held("draco", "Rename the --tail flag of the logs command to --last.");
+    // a launched session reaches splice on its door, which stops only with the daemon: the turns a head's own stop
+    // touches are the ones on the head's own port, from a session an earlier splice launched, which sends the key
+    // the helper in its head's folder hands out
+    const settings = JSON.parse(readFileSync(join(at.draco!.dir, "settings.json"), "utf8")) as Record<string, unknown>;
+    const { ANTHROPIC_AUTH_TOKEN: _, ...sets } = at.draco!.sets;
+    const own = { ...at.draco!, settings, sets: { ...sets, ANTHROPIC_BASE_URL: `http://127.0.0.1:${ports.draco}` } };
+    const h = await held("draco", "Rename the --tail flag of the logs command to --last.", undefined, own);
     await Bun.sleep(1000);
     const stopped = await s.api("/api/heads/draco/stop", { method: "POST" });
     expect(stopped.status).toBe(200);

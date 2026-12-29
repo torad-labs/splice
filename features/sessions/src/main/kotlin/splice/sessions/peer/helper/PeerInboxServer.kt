@@ -30,10 +30,19 @@ import splice.sessions.peer.store.ConnectionInbox
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.InboxHandler
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.security.MessageDigest
+import kotlin.coroutines.CoroutineContext
+
+/** Each socket may wait for the host's lifetime. Park it on a virtual thread, not a shared IO worker. */
+internal object PeerSocketWaits : CoroutineDispatcher() {
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        Thread.startVirtualThread(block)
+    }
+}
 
 // why: the spec's bounded pool (4.2); a helper is one peer's inbox, and more parallel writers only queue on its journal.
 private const val CONNECTIONS_AT_ONCE = 4
@@ -156,12 +165,27 @@ internal class PeerInboxServer(
             if (!first || auth == ConnectionAuth.NONE) frame(text, handler)
         }
 
+        /** The local sender waits on this same connection, separately from any eventual delivery receipt. */
+        private suspend fun saved(id: String) {
+            val reply = ByteBuffer.wrap(PeerWire.journalAck(id))
+            try {
+                val written = withTimeoutOrNull(IDLE_CLOSE_MS) {
+                    runInterruptible(io) {
+                        while (reply.hasRemaining()) channel.write(reply)
+                    }
+                }
+                if (written == null) log.count("journal acknowledgment timed out")
+            } catch (failure: IOException) {
+                log.error("journal acknowledgment", failure)
+            }
+        }
+
         /** The inbox for this connection, which journals how it vouched; null once a wrong token refused it. */
         private val handler: InboxHandler? by lazy {
             when (auth) {
-                ConnectionAuth.TOKEN -> inbox.forConnection(tokenPresented = true)
+                ConnectionAuth.TOKEN -> inbox.forConnection(tokenPresented = true, ::saved)
                 ConnectionAuth.BAD -> null
-                ConnectionAuth.NONE, null -> inbox.forConnection(tokenPresented = false)
+                ConnectionAuth.NONE, null -> inbox.forConnection(tokenPresented = false, ::saved)
             }
         }
     }

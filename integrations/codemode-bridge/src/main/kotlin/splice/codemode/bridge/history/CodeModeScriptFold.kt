@@ -31,7 +31,7 @@ internal class CodeModeScriptFold(
     private var open: CodeModeRecord? = null
 
     fun fold(client: List<JsonElement>): List<JsonElement> {
-        val items = placed(delivered.withoutAfterExec(client, owners.values.distinct()))
+        val items = placed(delivered.withoutDeliveredEchoes(client, owners.values.distinct()))
         placements[-1]?.forEach { out += scripts.continuity(it) + scripts.placement(it) }
         val last = HashMap<String, Int>()
         items.forEachIndexed { index, item -> owner(item)?.let { last[it.id] = index } }

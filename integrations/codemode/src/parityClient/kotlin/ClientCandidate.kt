@@ -1,5 +1,4 @@
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import splice.codemode.nativehost.NativeConnection
 import splice.codemode.nativehost.NativeConnectionClosed
 import splice.codemode.nativehost.NativeFrames
+import splice.codemode.nativehost.NativeObservationYield
 import splice.codemode.nativehost.NativeObservations
 import splice.codemode.nativehost.NativeOperation
 import splice.codemode.nativehost.NativeRequests
@@ -250,14 +250,18 @@ public object ClientCandidate {
             )
         }
 
-        private suspend fun execute(session: String, input: JsonObject): JsonElement {
-            val accepted = CompletableDeferred<NativeObservations>()
-            input.number("preempt_after_ms")?.let { delayMs ->
-                scope.launch {
-                    delay(delayMs.toLong())
-                    accepted.await().yieldObservation()
-                }
+        private fun preemption(input: JsonObject): NativeObservationYield? {
+            val delayMs = input.number("preempt_after_ms") ?: return null
+            val target = NativeObservationYield(connection)
+            scope.launch {
+                delay(delayMs.toLong())
+                target.request()
             }
+            return target
+        }
+
+        private suspend fun execute(session: String, input: JsonObject): JsonElement {
+            val preempt = preemption(input)
             val request = executeRequest(input)
             val operation = connection.operation(
                 obj(
@@ -273,7 +277,7 @@ public object ClientCandidate {
             val cell =
                 Cell(session, wire, alias, NativeObservations(connection, scope, session, wire, operation), input)
             cells[alias] = cell; cells["last"] = cell
-            accepted.complete(cell.observations)
+            preempt?.bind(operation.id)
             event(
                 obj(
                     "type" to str("started"),
@@ -296,12 +300,7 @@ public object ClientCandidate {
             val existing = cells[input.string("cell") ?: "last"]?.takeIf { it.session == session }
             val budget = input.number("yield_time_ms") ?: BigInteger.valueOf(DEFAULT_WAIT_YIELD_MS)
             if (existing == null) return result(connection.operation(NativeRequests.wait(session, wire, budget)))
-            input.number("preempt_after_ms")?.let { delayMs ->
-                scope.launch {
-                    delay(delayMs.toLong()); existing.observations.yieldObservation()
-                }
-            }
-            val future = existing.observations.response(budget).response
+            val future = existing.observations.response(budget, preemption(input)).response
             val frame = input.number("cancel_after_ms")?.let { timeout ->
                 withTimeoutOrNull(timeout.toLong()) { future.await() }
             } ?: if (input.containsKey("cancel_after_ms")) null else future.await()

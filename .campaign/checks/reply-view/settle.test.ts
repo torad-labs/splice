@@ -1,7 +1,7 @@
 // rv-settle: a live reply settles into the transcript's form. Once its turn has ended and the transcript's message with
 // the feed's `message` id arrives, the live turn gives way to the reply as history draws it, in its place, drawn once; a
 // message of that id that arrives while the turn is still live is held until it ends. A tool's result that arrives
-// before its call has settled is drawn inside the live tool line, and moves with it into the settled call. A compaction
+// before its call has settled is shown with the live tool chip, and moves with it into the settled call. A compaction
 // gives way to the transcript's summary; a subagent's ended turn, which the main transcript never holds, stays as its
 // line. Live turns sit below every transcript message. On the reader's own page, a reply streams in and settles with
 // the connector reading splice's API.
@@ -52,26 +52,27 @@ test("an ended reply settles into the transcript's form, drawn once, with its to
     ]);
     const t1 = turnEl(o.page, "T1");
     await pw.poll(() => t1.getAttribute("data-state"), { timeout: SOON }).toBe("ended");
-    // the result reaches the transcript before the reply's own messages: it is drawn inside the live tool line
+    // the result reaches the transcript before the reply's own messages: it is shown with the live tool chip
     await addHistory(o.page, [RESULT]);
-    await pw(t1.locator('details.rv-tool [data-index="52"]')).toHaveCount(1, { timeout: SOON });
-    await t1.locator("details.rv-tool > summary").first().click();
+    await t1.locator("button.rv-chip").click();
+    await pw(t1.locator('.rv-tool-drawer [data-index="52"]')).toHaveCount(1, { timeout: SOON });
     expect(await readable(o.page, sel("T1"))).toContain("3 pass");
 
     // the reply's messages arrive: the live turn gives way to them, in its place, drawn once
     await addHistory(o.page, SETTLED);
     await pw(turnEl(o.page, "T1")).toHaveCount(0, { timeout: SOON });
     await pw(o.page.locator('.rv [data-index="50"]')).toHaveCount(1);
-    await pw(o.page.locator('.rv [data-index="51"] [data-index="52"]')).toHaveCount(1);
+    const call = o.page.locator('.rv [data-index="51"] button.rv-chip');
+    await pw(call).toContainText("bun test parser");
+    await call.click();
+    await pw(o.page.locator('.rv .rv-tool-drawer [data-index="52"]')).toHaveCount(1);
     await pw(o.page.locator('.rv [data-index="52"]')).toHaveCount(1);
-    await pw(o.page.locator(".rv details.rv-tool > summary").first()).toContainText("bun test parser");
     await pw(o.page.locator(".rv details.rv-thinking")).toHaveCount(1);
     await pw(o.page.locator('.rv [data-index="50"] .rv-md strong')).toHaveText("tabs");
     const now = await readable(o.page);
     expect(count(now, "The parser now splits on tabs and commas.")).toBe(1);
     expect(now).toContain("Fix the tide table parser");
     expect(now.indexOf("Fix the tide table parser")).toBeLessThan(now.indexOf("The parser now splits"));
-    for (const d of await o.page.locator(".rv details.rv-tool").all()) await d.locator("summary").first().click();
     expect(count(await readable(o.page), "3 pass")).toBe(1);
     expect(o.errors).toEqual([]);
     expect(await o.csp()).toEqual([]);

@@ -577,7 +577,7 @@ The server stays in Claude Code, `agy` and Codex. splice reads the setting each 
 | Key | TOML type | Default | Meaning |
 |---|---|---|---|
 | `on` | bool | unset (the manifest's default) | The mode for every head. |
-| `heads` | table of head = bool | empty | Per-head switch; wins over `on`. Every key must be a declared head. |
+| `heads` | table of provider = bool | empty | Per-provider switch; wins over `on` for that provider's sessions. Every key names a provider `splice.toml` declares, or a head an older file still holds. |
 | `server_routes` | bool | false | On a team server, let key holders reach the mode at `/server/mod/<name>/...`. Refused for a mode named like one of the listener's own paths or a served command. |
 | `server_admin_only` | bool | false | Keep those routes to the server's admins. |
 

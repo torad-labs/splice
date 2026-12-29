@@ -1,8 +1,8 @@
 // NEW: V4-444 — writes one frame to a live session's inbox socket, and refuses every target it cannot vouch for. The audit's rules
 // (Sep 29) are the checks below: a version the wire rule accepts, a socket that is a real socket owned by this
 // user, the socket and its directory not links, the directory one only this user can enter (so nobody else can swap what is behind the
-// path), and the connected peer owned by this user. Transport completion is all the close proves, so the answer is "submitted", never
-// "delivered", and a failed write is not retried.
+// path), and the connected peer owned by this user. A Splice helper confirms the journal write on the same connection.
+// Native clients retain their own receipt protocol. A failed write is not retried.
 //
 // Peer messaging (docs/specs/peer-messaging.md 1.1 and 1.2) makes it the PeerOutbox: a peer's message and a receipt go out the same
 // way, opened by the target's auth line when its key file is found beside its registration. A console note keeps its own frame.
@@ -19,6 +19,8 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
+import splice.sessions.peer.helper.JOURNAL_ACK_FEATURE
+import splice.sessions.peer.helper.PEER_KIND
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerSender
@@ -97,14 +99,17 @@ public class PeerNoteSocket(
     override suspend fun send(target: SessionRecord, text: String, sender: PeerSender, msgId: String?): SendOutcome {
         val socket = target.process.messagingSocketPath?.let(PathProbe::spelled)
         val id = msgId ?: newId.next()
-        val message = PeerWire.encodeMessage(id, target.sessionId, text, sender)
+        // Adoption runs alongside the first sends. The old and new hosts can share a release version.
+        val journal = target.client.kind == PEER_KIND && JOURNAL_ACK_FEATURE in target.client.peerFeatures
+        val message = PeerWire.encodeMessage(id, target.sessionId, text, sender, journal)
         refusal(target, socket, message, text, sender)?.let { return it }
         val inbox = checkNotNull(socket) { "a target with no socket is refused" }
-        return when (val outcome = write(inbox, keys.auth(target) + message)) {
+        val ack = if (journal) PeerWire.journalAck(id) else null
+        return when (val outcome = write(inbox, keys.auth(target) + message, ack)) {
             NoteOutcome.Submitted -> SendOutcome.Submitted(id)
             is NoteOutcome.Refused -> SendOutcome.Refused(outcome.status.value, outcome.reason)
             is NoteOutcome.Failed -> SendOutcome.Failed(outcome.reason)
-            null -> SendOutcome.Failed("the inbox did not take the message in time")
+            null -> SendOutcome.Failed("the inbox did not confirm message $id in time")
         }
     }
 
@@ -183,12 +188,12 @@ public class PeerNoteSocket(
     }
 
     /** The frame written within the timeout, or null when the timeout ran out first. */
-    private suspend fun write(socket: Path, frame: String): NoteOutcome? {
+    private suspend fun write(socket: Path, frame: String, ack: ByteArray? = null): NoteOutcome? {
         val bytes = frame.toByteArray(Charsets.UTF_8)
-        return withTimeoutOrNull(timeoutMs) { runInterruptible(io) { deliver(socket, bytes) } }
+        return withTimeoutOrNull(timeoutMs) { runInterruptible(io) { deliver(socket, bytes, ack) } }
     }
 
-    private fun deliver(socket: Path, frame: ByteArray): NoteOutcome {
+    private fun deliver(socket: Path, frame: ByteArray, ack: ByteArray?): NoteOutcome {
         unsafe(socket)?.let { return NoteOutcome.Refused(HttpStatusCode.Conflict, it) }
         val sent = Cancellables.runCatchingCancellable {
             SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
@@ -200,6 +205,9 @@ public class PeerNoteSocket(
                 val buffer = ByteBuffer.wrap(frame)
                 while (buffer.hasRemaining()) channel.write(buffer)
                 channel.shutdownOutput()
+                if (ack != null && !Channels.newInputStream(channel).readNBytes(ack.size).contentEquals(ack)) {
+                    return NoteOutcome.Failed("the peer closed without confirming that the message was saved")
+                }
             }
         }
         // A write that failed is reported and never retried: part of the frame may already have arrived.

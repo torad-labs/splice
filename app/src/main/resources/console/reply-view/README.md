@@ -1,8 +1,8 @@
 # reply-view: splice's session reader
 
 reply-view draws one Claude Code session's conversation the way a good chat app does: the person's messages, the
-model's replies as Markdown with highlighted code and a copy button, each tool call as one line that opens to its input
-and result, thinking behind a toggle, and a reply that is still being written growing in place by whole blocks
+model's replies as Markdown with highlighted code and a copy button, each tool call as a chip (calls in a row share
+one line) that opens its input and result below, thinking behind a toggle, and a reply that is still being written growing in place by whole blocks
 (a paragraph, a list item, a code block at a time, never by the character). splice's own pages use it, and any other
 host can embed it.
 
@@ -82,7 +82,7 @@ A host that relays splice's data through its own channel (its own server, its ow
 | `text` | The message's text. For a tool call (an assistant message with `tool`) it is the call's input as JSON text, read as fields. |
 | `ts` | When it was written, in epoch milliseconds (not drawn). |
 | `tool` | The tool's name, on a call and on its result. |
-| `tool_use_id` | The call's id, on a call and on its result: a result is drawn inside its call. |
+| `tool_use_id` | The call's id, on a call and on its result: a result is shown with its call. |
 | `kind` | `interrupted` (drawn as "Interrupted") or `taken_back` (drawn dimmed, marked "Taken back"). |
 | `from` | A teammate's name, on a `peer` message. |
 | `message` | The id of the reply an assistant message belongs to (Claude Code's `message.id`): the id the live feed's `turn` names, so a live reply settles into it. |
@@ -106,7 +106,7 @@ Each event is handed to `addLive` as `{ event, data }`: the SSE event name and i
 | `turn` | `{turn, message, agent, model, head, compact, suggestion, at}` | A reply starts, below every transcript message. `agent` set: a subagent's turn, a closed "Subagent · <model>" line. `compact` true: a closed "Compacting…" line. `suggestion` true: a closed "Suggested next message" line, gone when the session's next turn starts. A `turn` for a turn already drawn starts it over. |
 | `text` | `{turn, index, delta}` | Text for block `index`. Held until the block is complete (a line at its line break, a code block at its closing fence) or about a second has passed, then drawn whole as Markdown. |
 | `thinking` | `{turn, index, delta}` | While it lasts, one quiet "Thinking…" line and none of its text; when the block closes, the closed "Thinking" toggle. |
-| `tool` | `{turn, index, id, name}` | A tool call's one closed line, at once. Its result is drawn inside it when the transcript brings it. |
+| `tool` | `{turn, index, id, name}` | A tool call's chip, at once. Its result is shown with it when the transcript brings it. |
 | `end` | `{turn, stop_reason, error}` | Everything held is drawn and the turn is marked ended; with an `error`, "The reply stopped: <error>". |
 
 When a main-thread turn has ended and the transcript message whose `message` equals the turn's `message` arrives, the
@@ -152,8 +152,9 @@ conn.close();         // aborts every read and timer
 
 ## Dressing it: custom properties
 
-reply-view.css reads every colour, the code font and the bubble's radius from these properties, each with a default,
-and never sets them itself. A host sets any of them on the container (or any ancestor) and wins. The defaults are made
+reply-view.css reads every colour, the code font, the bubble's radius and the older turns' opacity from these
+properties, each with a default. A host sets any of them on the container (or any ancestor) and wins; the one the
+stylesheet sets itself is `--rv-hue`, below. The defaults are made
 of system colours (`CanvasText`, `Canvas`, `LinkText`, `VisitedText`, `ActiveText`, `Mark`) mixed with `color-mix()`
 and `light-dark()`, so they follow the host's `color-scheme`: set `color-scheme: light dark` (or `dark`, or `light`) on
 the page and the reader matches it with no styling of its own. Text keeps the host's font.
@@ -161,8 +162,25 @@ the page and the reader matches it with no styling of its own. Text keeps the ho
 | Property | What it dresses | Default |
 | --- | --- | --- |
 | `--rv-text` | The conversation's text | `CanvasText` |
+| `--rv-fresh` | The tint newly written text arrives in, before it settles to the text colour | `Mark` |
+| `--rv-past-opacity` | How strongly turns before the latest one are drawn | `0.78` |
 | `--rv-muted` | Quiet text: notes, labels, thinking, a tool's argument | `CanvasText` at 64% over `Canvas` |
-| `--rv-border` | Rules and rims: tool lines, code blocks, tables, notes | `CanvasText` at 15% over `Canvas` |
+| `--rv-border` | Rules and rims: tool chips, code blocks, tables, notes | `CanvasText` at 15% over `Canvas` |
+| `--rv-border-strong` | A tool chip's rim under the pointer and when open | `CanvasText` at 26% to 30% over `Canvas` |
+| `--rv-bubble-border` | The person's bubble's rim | `--rv-border` |
+| `--rv-bubble-sheen` | The light along the top edge of the person's bubble | `CanvasText` at 8% |
+| `--rv-chip-bg` | A tool chip's ground | `--rv-code-bg` |
+| `--rv-chip-open` | The open tool chip's ground | `--rv-hover` |
+| `--rv-drawer-bg` | The ground of an open call's input and result | `--rv-code-bg` |
+| `--rv-done` | A call that is running or done: its spinner, check and word | `LinkText` and `Mark` mixed, toward `CanvasText` |
+| `--rv-tool-read` | The icon of a call that reads a file | `LinkText` |
+| `--rv-tool-search` | The icon of a search | `Mark` |
+| `--rv-tool-edit` | The icon of an edit or a write | `VisitedText` |
+| `--rv-tool-shell` | The icon of a shell command | `LinkText` |
+| `--rv-tool-web` | The icon of a web fetch or search | `LinkText` |
+| `--rv-tool-agent` | The icon of a subagent call | `VisitedText` |
+| `--rv-tool-other` | The icon of any other tool | `--rv-muted` |
+| `--rv-hue` | The open call's icon colour: the stylesheet sets it from the call's `--rv-tool-*`; set those | |
 | `--rv-bubble` | The person's message bubble | `CanvasText` at 5% (light) or 11% (dark) over `Canvas` |
 | `--rv-hover` | A fold's line and the copy button under the pointer | `CanvasText` at 6% |
 | `--rv-link` | Links in a reply | `LinkText` |

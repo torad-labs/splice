@@ -1,13 +1,14 @@
 // modes-routes: a mode keeps what it needs per session in a store splice gives it, which survives a restart, and may
 // answer management routes, which splice serves under /api/ behind the management key. The template keeps every text
 // it said back in a session and answers `GET /api/template/said?session=<id>` with them. Two modes claiming one path,
-// or a mode claiming one of splice's own, is a finding that refuses boot.
+// or a mode claiming one of splice's own, leaves the later mode off, said with the mode and the path, and the rest
+// runs.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { AgentProvider, answer, call, text, toolId } from "../harness/lib/agent.ts";
 import { KEYS, head, opening, send } from "../harness/lib/capability.ts";
 import { Splice, freePort } from "../server/lib/harness.ts";
+import { expectTold } from "../server/lib/off.ts";
 import { type Launched, launch } from "../speed/lib/session.ts";
 import { TOOL, Tree, mark, modesTable, requireTemplate } from "./lib/modes.ts";
 
@@ -85,19 +86,20 @@ describe("modes-routes: claims on one path", () => {
 
   afterAll(() => tree?.dispose());
 
-  test("two modes claiming one path, and a mode claiming one of splice's, refuse boot, each finding naming the mode and the path", async () => {
+  test("two modes claiming one path, and a mode claiming one of splice's, leave the later one off, each said with the mode and the path", async () => {
     const claims = tree.git(["grep", "-l", "/api/template/said", "--", "modes/template", "modes/clash"]).out.split("\n").filter(Boolean);
     expect(claims.some((f) => f.startsWith("modes/template/")), "the template claims /api/template/said").toBe(true);
     expect(claims.some((f) => f.startsWith("modes/clash/")), "the copy claims it too").toBe(true);
     tree.jar();
     const H = await tree.harness();
-    const s = await H.Splice.create(head({ key: "astra", command: "claude-astra", port: await freePort(), url: up.url }), KEYS);
+    const s = await H.Splice.boot(head({ key: "astra", command: "claude-astra", port: await freePort(), url: up.url }), KEYS);
     try {
-      await expect(s.start()).rejects.toThrow();
-      const lines = readFileSync(s.log, "utf8").split("\n");
-      const finding = (...words: string[]) => lines.some((l) => words.every((w) => l.includes(w)));
-      expect(finding("clash", "/api/template/said"), "two modes claiming one path").toBe(true);
-      expect(finding("grab", "/api/sessions"), "a mode claiming a path of splice's").toBe(true);
+      // in name order clash claims the template's path first, so the template is the later of the two
+      const names = ((await (await s.api("/api/modes")).json()) as { modes: { name: string }[] }).modes.map((m) => m.name);
+      expect(names).toContain("clash");
+      expect(names.filter((n) => n === "template" || n === "grab")).toEqual([]);
+      expect((await s.api("/api/sessions")).status, "splice's own route still answers").toBe(200);
+      expectTold(s, ["template", "off", "/api/template/said is also mode clash's"], ["grab", "off", "/api/sessions is splice's own"]);
     } finally {
       await s.dispose();
     }

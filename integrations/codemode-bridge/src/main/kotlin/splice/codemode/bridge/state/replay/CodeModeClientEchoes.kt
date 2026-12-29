@@ -55,12 +55,19 @@ internal class CodeModeClientEchoes(
         return callback || index in followUps || isSystemMessage(item)
     }
 
+    fun isInterruption(element: JsonElement): Boolean {
+        val item = element as? JsonObject ?: return false
+        return codec.string(item, CODE_MODE_FIELD_ROLE) == CODE_MODE_ROLE_USER &&
+            notes.isInterruption(codec.string(item, "content"))
+    }
+
     /** Text for the model that the client wrote itself, some of it in the person's place. */
     fun isSystemMessage(element: JsonElement): Boolean {
         val item = element as? JsonObject
         val message = codec.string(item, CODE_MODE_FIELD_TYPE) in setOf("", "message")
         return ResponsesContextMessage.isContext(item) || message && when (codec.string(item, CODE_MODE_FIELD_ROLE)) {
             ResponsesContextMessage.CLIENT_ROLE -> true
+            "assistant" -> codec.string(item, "content") == "No response requested."
             CODE_MODE_ROLE_USER -> JsonScalars.str(item, "content")?.let(notes::only) == true
             else -> false
         }

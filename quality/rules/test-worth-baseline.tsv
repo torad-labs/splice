@@ -1364,7 +1364,7 @@ no-entrance	integrations/dialects/openai-chat/src/test/kotlin/splice/dialect/cha
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/ResponsesFunctionNamespaceTest.kt	3
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/ResponsesRepliesPropertyTest.kt	4
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheRestartTest.kt	29
-no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheTest.kt	18
+no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheTest.kt	17
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheWriteBehindTest.kt	4
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningDeliveryBoundaryTest.kt	7
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningEnvelopeLogLatchTest.kt	1

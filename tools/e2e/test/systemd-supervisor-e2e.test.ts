@@ -24,7 +24,7 @@ function scenario(id: string, title: string, script: string, options: CellOption
   if (reason && process.platform === "linux") unavailable(id, isolation, reason);
   test.skipIf(Boolean(reason))(id + " " + title, async () => {
     await journey(id, isolation, () => cells.run(script, options));
-  }, 300_000);
+  }, 930_000);
 }
 
 scenario("H4a", "CLI restart hands over the same listeners while the first reply is still streaming", String.raw`

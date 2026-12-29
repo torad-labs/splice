@@ -81,7 +81,7 @@ internal class NativeCellAdmission(private val limits: PoolLimits, cellHeapMb: I
 
     @Synchronized
     fun closeAll() {
-        leases.toList().forEach(NativeCellLease::close)
+        ArrayList(leases).forEach(NativeCellLease::close)
     }
 }
 

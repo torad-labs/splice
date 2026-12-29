@@ -76,14 +76,14 @@ internal class HarnessStep(
     /** The head stops: every held turn stops waiting and goes on as today (docs/specs/harness.md, decision 6).
      *  Answers the slots of the turns that were held, which the stop keeps to their end instead of cutting them. */
     fun stop(): Set<InflightGate.Slot> {
-        val kept = held.toSet()
+        val kept = HashSet(held)
         harness?.stop()
         return kept
     }
 
     /** The head hands over: pre-turn waits end but a turn held on an admitted model call keeps waiting. */
     fun retire(): Set<InflightGate.Slot> {
-        val kept = held.toSet()
+        val kept = HashSet(held)
         harness?.retire()
         return kept
     }

@@ -26,7 +26,7 @@ internal class CodeModeColdRecords(
 ) {
     private val entries = ConcurrentHashMap<String, CodeModeColdEntry>()
     val index: ConcurrentHashMap<String, CodeModeColdEntry> get() = entries
-    val keys: Set<String> get() = entries.keys.toSet()
+    val keys: Set<String> get() = HashSet(entries.keys)
     val retained: Boolean get() = entries.isNotEmpty()
 
     operator fun contains(key: String): Boolean = entries.containsKey(key)

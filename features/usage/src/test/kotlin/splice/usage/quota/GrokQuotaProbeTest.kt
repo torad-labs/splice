@@ -11,8 +11,6 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
 import splice.core.util.WallClock
 
@@ -70,7 +68,7 @@ class GrokQuotaProbeTest {
 
     @Test
     fun `grok GET sends Accept then the three xAI headers`() = runTest {
-        var captured: Map<String, String>? = null
+        var captured: List<Pair<String, String>>? = null
         val engine = MockEngine { request ->
             captured = probeHeaders(request.headers)
             respond(content = """{"config":{"creditUsagePercent":1.0}}""", status = HttpStatusCode.OK)
@@ -82,7 +80,7 @@ class GrokQuotaProbeTest {
         )
         probe.probe()
         assertEquals(
-            mapOf(
+            listOf(
                 "Authorization" to "Bearer tok",
                 "Accept" to "application/json",
                 "x-grok-client-mode" to "cli",
@@ -91,23 +89,5 @@ class GrokQuotaProbeTest {
             ),
             captured,
         )
-    }
-
-    private fun probeHeaders(headers: io.ktor.http.Headers): Map<String, String> {
-        val names = listOf(
-            "Authorization",
-            "Accept",
-            "ChatGPT-Account-Id",
-            "x-api-key",
-            "x-grok-client-mode",
-            "x-grok-client-version",
-            "X-XAI-Token-Auth",
-        )
-        return names.mapNotNull { n -> headers[n]?.let { n to it } }.toMap()
-    }
-
-    private class FixedAuth(private val creds: Credentials?) : AuthProvider {
-        override suspend fun credentials(): Credentials? = creds
-        override suspend fun describe(): AuthDescription = AuthDescription(creds != null, "test")
     }
 }

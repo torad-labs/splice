@@ -1,8 +1,3 @@
-// NEW: V4-156 — DaemonMaterializer moved verbatim out of ControlPlane.kt, which carried it as a
-// second declared type. The concentration metric counts every type a file declares as a concern,
-// and ControlPlane was band HIGH on concerns; the object has no state and no caller other than
-// ControlPlane's one call, so it stands alone without a seam. The call site, and the wiring pin that
-// reads it (DaemonMaterializerTest), stay in ControlPlane.kt.
 package splice.app.daemon
 
 import splice.client.ClaudeConfigMaterializer

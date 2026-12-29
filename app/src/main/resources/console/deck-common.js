@@ -17,6 +17,9 @@ window.SPLICE = (() => {
     anthropic: 'claude', openai: 'chatgpt', codex: 'chatgpt', xai: 'grok', grok: 'grok', moonshot: 'kimi', kimi: 'kimi',
     meta: 'muse', muse: 'muse', openrouter: 'openrouter', router: 'openrouter', deepseek: 'deepseek',
   };
+  const colorId = family => COLOUR[String(family || '').toLowerCase()] || 'local';
+  /** the colour of a provider family, or of a provider named by its key */
+  const familyColor = family => 'var(--p-' + colorId(family) + ')';
   /** [{ id, key, name, family, auth, color, status, detail, served, total, desktopOnly, mode, models, heads, route, unbuilt }],
    *  one per provider the gateway knows, in its order: the served ones, then the Desktop-only ones, then the ones it
    *  leaves out. models are the ones it serves, [[name, model id, selector, gateway id, context window], ...]. status is how its account
@@ -85,13 +88,13 @@ window.SPLICE = (() => {
     providers.length = 0;
     for (const g of all) {
       if (!g || !g.key) continue;
-      const base = COLOUR[String(g.family || '').toLowerCase()] || 'local';
+      const base = colorId(g.family);
       let id = base;
       for (let n = 2; taken.has(id); n++) id = base + '-' + n;
       taken.add(id);
       const heads = linked.filter(([, h]) => h && h.provider === g.key).map(([k]) => k);
       providers.push({
-        id, key: g.key, name: g.label || g.key, family: g.family || null, auth: g.auth_kind || null, accountLogin: g.account_login || null, color: 'var(--p-' + base + ')',
+        id, key: g.key, name: g.label || g.key, family: g.family || null, auth: g.auth_kind || null, accountLogin: g.account_login || null, color: familyColor(g.family),
         status: g.account_status || null, detail: g.account_detail || why.get(g.key) || null, unbuilt: why.get(g.key) || null, served: g.served_count || 0, total: g.total_count || 0,
         off: off.some(p => p.part === 'providers.' + g.key),
         desktopOnly: g.desktop_only === true, mode: g.mode || null,
@@ -157,6 +160,12 @@ window.SPLICE = (() => {
     const p = sessionProvider(row);
     const model = p?.models.find(m => names(m).includes(id));
     return p?.route && model ? target(model) : { head: row.head, model: id };
+  }
+  /** The label /api/accounts' login [row] is picked by on [head], or for the gateway's door on provider [p]; nothing
+   *  where it does not serve there. A joined login can have a different label on each head and gateway provider. */
+  function loginLabel(row, head, p) {
+    if (head !== 'door') return row.heads?.includes(head) && (row.account_labels?.[head] || row.selector_key || row.label);
+    return p && (row.gateway_labels?.[p.key] || (row.provider === p.key && (row.selector_key || row.label)));
   }
   /** a provider's name, with its key beside it where another provider shares the name */
   const label = p => (providers.filter(x => x.name === p.name).length < 2 ? p.name : p.name + ' · ' + p.key);
@@ -251,5 +260,5 @@ window.SPLICE = (() => {
     });
     return f;
   };
-  return { providers, off, offRow, refresh: read, sentence, modelName, providerOf, providerOfModel, launchable, target, sessionProvider, slotTarget, label, projectKey, projectAccent, ready, manager };
+  return { familyColor, providers, off, offRow, refresh: read, sentence, modelName, providerOf, providerOfModel, launchable, target, sessionProvider, slotTarget, loginLabel, label, projectKey, projectAccent, ready, manager };
 })();

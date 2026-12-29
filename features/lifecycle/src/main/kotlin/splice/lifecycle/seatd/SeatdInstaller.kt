@@ -6,9 +6,9 @@ import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.upgrade.JdkUpgradeFetch
 import splice.lifecycle.upgrade.ReleaseLock
 import splice.lifecycle.upgrade.ReleaseMutation
-import splice.lifecycle.upgrade.ReleaseOrder
 import splice.lifecycle.upgrade.UpgradeFetch
 import splice.storage.config.InstallPaths
+import splice.storage.install.ReleaseOrder
 import splice.storage.install.SeatdOnMachine
 import java.io.IOException
 import java.nio.file.Files

@@ -23,6 +23,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** A local Codex desktop IPC owner for one already-loaded conversation. */
 internal class CodexDesktopStandIn(
@@ -32,8 +33,13 @@ internal class CodexDesktopStandIn(
     private val dropStartTurnReply: Boolean = false,
     /** The thread stream's schema version, 13 as ChatGPT Desktop 26.1111 publishes it. */
     private val streamVersion: Int = 13,
+    /** The status the owner's first snapshot gives the thread: `notLoaded` for one the desktop only lists. */
+    private val status: String = "idle",
 ) : AutoCloseable {
     val requests = LinkedBlockingQueue<JsonObject>()
+
+    /** How many connections were accepted, whatever they went on to ask. */
+    val connections = AtomicInteger()
 
     private val listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
 
@@ -86,7 +92,10 @@ internal class CodexDesktopStandIn(
     private fun serve() {
         try {
             while (listener.isOpen) {
-                listener.accept().use(::serveConnection)
+                listener.accept().use { channel ->
+                    connections.incrementAndGet()
+                    serveConnection(channel)
+                }
             }
         } catch (failure: IOException) {
             // Closing the stand-in is the fixture's owner-disconnect signal.
@@ -164,7 +173,7 @@ internal class CodexDesktopStandIn(
                         put("type", "snapshot")
                         put("revision", 1)
                         putJsonObject("conversationState") {
-                            putJsonObject("threadRuntimeStatus") { put("type", "idle") }
+                            putJsonObject("threadRuntimeStatus") { put("type", status) }
                         }
                     }
                 }

@@ -54,11 +54,7 @@ internal class AgyMcpReader(private val log: LogSink) {
         return out.values.toList()
     }
 
-    fun fromSetServers(request: JsonObject): List<AgyMcpSpec> {
-        val out = LinkedHashMap<String, AgyMcpSpec>()
-        readMap(request["servers"] as? JsonObject, out, identity)
-        return out.values.toList()
-    }
+    fun fromSetServers(request: JsonObject): List<AgyMcpSpec> = fromConfigMap(request["servers"] as? JsonObject)
 
     fun fromConfigMap(servers: JsonObject?, transform: McpValueTransform = identity): List<AgyMcpSpec> {
         val out = LinkedHashMap<String, AgyMcpSpec>()

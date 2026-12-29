@@ -64,6 +64,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
+import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.diagnostics.playground.PlaygroundHead
 import splice.diagnostics.probe.PlaygroundProviders
@@ -81,6 +82,7 @@ import splice.usage.quota.QuotaSnapshotSink
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 private const val HEAD = "claude-splice"
@@ -158,7 +160,11 @@ class ClaudeLivePoolMembershipTest {
         return factory.assembleHead(build, 0)
     }
 
-    private fun signIn(scope: CoroutineScope, child: NativeLoginTestProcess): ClaudeAccountSignIn =
+    private fun signIn(
+        scope: CoroutineScope,
+        child: NativeLoginTestProcess,
+        log: LogSink = LogSink {},
+    ): ClaudeAccountSignIn =
         ClaudeAccountSignIn(
             folders,
             NativeClaudeAuth(
@@ -171,6 +177,7 @@ class ClaudeLivePoolMembershipTest {
                 },
             ),
             scope,
+            log,
         )
 
     @Test
@@ -297,12 +304,20 @@ class ClaudeLivePoolMembershipTest {
 
     private suspend fun land(scope: CoroutineScope, head: ManagedHead) {
         val child = NativeLoginTestProcess("https://claude.ai/oauth/authorize?synthetic=allowed\n")
-        val owner = signIn(scope, child)
-        val status = owner.start(HEAD, "office", HeadRestart { head.head.restart() })
+        val ended = CompletableDeferred<Unit>()
+        val owner = signIn(scope, child) { line -> if ("ended: " in line) ended.complete(Unit) }
+        val restarts = AtomicInteger()
+        val restart = HeadRestart {
+            restarts.incrementAndGet()
+            head.head.restart()
+        }
+        val status = owner.start(HEAD, "office", restart)
         withTimeout(TIMEOUT_MS) { while (owner.poll(status.id)?.state == LoginState.STARTING) yield() }
         child.finish(0)
-        withTimeout(TIMEOUT_MS) { while (owner.poll(status.id)?.state == LoginState.WAITING) yield() }
+        // A restart would come after the card reads signed in and before the sign-in says it ended.
+        withTimeout(TIMEOUT_MS) { ended.await() }
         assertEquals(LoginState.SIGNED_IN, owner.poll(status.id)?.state)
+        assertEquals(0, restarts.get(), "a landed login joins the running pool without a restart")
     }
 
     @Test

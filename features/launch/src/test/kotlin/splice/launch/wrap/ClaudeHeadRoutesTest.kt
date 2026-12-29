@@ -13,6 +13,7 @@ import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.routing.routing
@@ -20,6 +21,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -114,7 +117,6 @@ class ClaudeHeadRoutesTest {
             }
         }
         server.start(wait = false)
-        val client = HttpClient(CIO) { expectSuccess = false }
         try {
             runBlocking {
                 // Port 0: Netty binds an OS-assigned port and publishes it here, so no leased port
@@ -126,15 +128,15 @@ class ClaudeHeadRoutesTest {
                 }
             }
         } finally {
-            client.close()
             server.stop(100, 500)
         }
     }
 
-    private suspend fun postJson(port: Int, path: String): kotlinx.serialization.json.JsonObject {
+    private suspend fun postJson(port: Int, path: String): Pair<HttpStatusCode, JsonObject> {
         val client = HttpClient(CIO) { expectSuccess = false }
         return try {
-            Json.parseToJsonElement(client.post("http://127.0.0.1:$port$path").bodyAsText()).jsonObject
+            val response = client.post("http://127.0.0.1:$port$path")
+            response.status to Json.parseToJsonElement(response.bodyAsText()).jsonObject
         } finally {
             client.close()
         }
@@ -146,8 +148,7 @@ class ClaudeHeadRoutesTest {
     ) {
         serveHermetic(home) { port, rig ->
             rig.linkCmdToReal()
-            val response = postJson(port, "/api/claude-head/wrap")
-            assertEquals(emptySet<String>(), response.keys, "$response")
+            assertEquals(HttpStatusCode.OK to JsonObject(emptyMap()), postJson(port, "/api/claude-head/wrap"))
 
             val client = HttpClient(CIO) { expectSuccess = false }
             val status = try {
@@ -162,8 +163,10 @@ class ClaudeHeadRoutesTest {
     @Test
     fun `wrap without an existing claude to preserve answers a named refusal, not a 500`(@TempDir home: Path) {
         serveHermetic(home) { port, _ ->
-            val response = postJson(port, "/api/claude-head/wrap")
-            assertEquals(setOf("error"), response.keys, "$response")
+            val (status, body) = postJson(port, "/api/claude-head/wrap")
+            assertEquals(HttpStatusCode.Conflict, status, "$body")
+            val reason = body.getValue("error").jsonPrimitive.content
+            assertTrue("no existing 'claude' command found at" in reason, reason)
         }
     }
 
@@ -171,8 +174,9 @@ class ClaudeHeadRoutesTest {
     fun `unwrap when never wrapped says it already runs directly`(@TempDir home: Path) {
         serveHermetic(home) { port, rig ->
             rig.linkCmdToReal()
-            val response = postJson(port, "/api/claude-head/unwrap")
-            assertTrue(response.containsKey("said"), "$response")
+            val said = JsonObject(mapOf("said" to JsonPrimitive("claude already runs directly")))
+            assertEquals(HttpStatusCode.OK to said, postJson(port, "/api/claude-head/unwrap"))
+            assertEquals(rig.realBinary, Files.readSymbolicLink(rig.bin.resolve("claude")))
         }
     }
 }

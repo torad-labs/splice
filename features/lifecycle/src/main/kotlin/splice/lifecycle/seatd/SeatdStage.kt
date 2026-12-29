@@ -8,13 +8,16 @@ import splice.lifecycle.upgrade.Downloaded
 import splice.lifecycle.upgrade.QuietDownload
 import splice.lifecycle.upgrade.UpgradeFetch
 import splice.lifecycle.upgrade.UpgradeFetchFailed
+import splice.storage.install.ReleaseOrder
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.UUID
 
 private val SEATD_BINARY_MODE = PosixFilePermissions.fromString("rwxr-xr-x")
 private val BIN_LINKS = listOf(SEATD_BINARY, SEAT_BINARY)
@@ -127,7 +130,8 @@ private class Leftovers {
     fun notice(): String? = notes.takeIf { it.isNotEmpty() }?.joinToString(" ")
 }
 
-/** Links `~/.local/bin/seatd` and `seat` only when absent or already pointing inside [seatdRoot]. */
+/** Links `~/.local/bin/seatd` and `seat` only when absent or already pointing inside [seatdRoot], and never back to an
+ *  older version than they run: the newer one may already have changed seatd's database. */
 internal class SeatdBinLinks(private val seatdRoot: Path, private val binDir: Path) {
     fun link(versionDir: Path) {
         try {
@@ -147,47 +151,72 @@ internal class SeatdBinLinks(private val seatdRoot: Path, private val binDir: Pa
     }
 
     private fun linkOne(link: Path, target: Path) {
+        try {
+            place(link, target)
+        } catch (failure: IOException) {
+            // One command that cannot be linked does not keep the other from being linked.
+            HandledFailures.record("seatd_bin_links.link_one", failure)
+        }
+    }
+
+    private fun place(link: Path, target: Path) {
         if (!Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
             createLink(link, target)
             return
         }
         if (!Files.isSymbolicLink(link)) return
         val existing = Files.readSymbolicLink(link)
-        if (!pointsInsideRoot(link, existing) || existing == target) return
-        Files.deleteIfExists(link)
+        if (existing == target) return
+        val runs = inStore(link, existing) ?: return
+        if (!Files.exists(link) || !newer(runs, target)) relink(link, existing, target)
+    }
+
+    /** Where [link] really leads inside the store, or null when it leads elsewhere. The folders that exist are followed
+     *  as the kernel follows them, so `..` after a linked folder counts from where that folder is. A broken link is
+     *  splice's when the part that is gone would have been in the store. */
+    private fun inStore(link: Path, raw: Path): Path? {
+        val target = link.parent.resolve(raw)
+        val found = generateSequence(target) { it.parent }.first { Files.exists(it) }
+        val gone = target.drop(found.nameCount)
+        if (gone.any { it.toString() == ".." }) return null
+        val real = gone.fold(found.toRealPath()) { path, name -> path.resolve(name) }
+        val root = seatdRoot.toRealPath()
+        return root.relativize(real).takeIf { real.startsWith(root) && real != root }
+    }
+
+    private fun newer(runs: Path, target: Path): Boolean {
+        val version = runs.first().toString()
+        return ReleaseDirectories.isVersion(version) &&
+            ReleaseOrder(version) > ReleaseOrder(target.parent.fileName.toString())
+    }
+
+    /** Takes [link] aside before it is replaced, so what someone put there since it was read is seen and put back. */
+    private fun relink(link: Path, existing: Path, target: Path) {
+        val aside = link.resolveSibling(".${link.fileName}-${UUID.randomUUID()}")
+        Files.move(link, aside, ATOMIC_MOVE)
+        if (!Files.isSymbolicLink(aside) || Files.readSymbolicLink(aside) != existing) return putBack(aside, link)
         try {
             createLink(link, target)
+        } catch (failure: FileAlreadyExistsException) {
+            // Someone else took the name meanwhile. Theirs stands, and splice's old link goes.
+            HandledFailures.record("seatd_bin_links.name_taken", failure)
         } catch (failure: IOException) {
-            HandledFailures.record("seatd_bin_links.relink", failure)
-            restoreLink(link, existing)
+            putBack(aside, link)
+            throw failure
         }
+        Files.delete(aside)
     }
 
-    private fun pointsInsideRoot(link: Path, existingRaw: Path): Boolean {
-        val resolved = link.parent.resolve(existingRaw).toAbsolutePath().normalize()
-        val normalizedRoot = seatdRoot.toAbsolutePath().normalize()
-        if (isChild(resolved, normalizedRoot)) return true
-        val realRoot = try {
-            normalizedRoot.toRealPath()
-        } catch (failure: IOException) {
-            HandledFailures.record("seatd_bin_links.resolve_root", failure)
-            return false
+    private fun putBack(aside: Path, link: Path) {
+        val work = Files.createTempDirectory(seatdRoot, ".staging-")
+        try {
+            SeatdExchange.moveNoReplace(aside, link, work)
+        } finally {
+            ReleaseDirectories.discard(work)
         }
-        return isChild(resolved, realRoot)
     }
-
-    private fun isChild(path: Path, root: Path): Boolean = path.startsWith(root) && path != root
 
     private fun createLink(link: Path, target: Path) {
         Files.createSymbolicLink(link, target)
-    }
-
-    private fun restoreLink(link: Path, target: Path) {
-        try {
-            createLink(link, target)
-        } catch (failure: IOException) {
-            // Best-effort restore of the previous Splice-owned symlink.
-            HandledFailures.record("seatd_bin_links.restore_link", failure)
-        }
     }
 }

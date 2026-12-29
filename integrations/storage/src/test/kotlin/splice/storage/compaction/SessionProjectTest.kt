@@ -30,7 +30,15 @@ class SessionProjectTest {
 """,
         )
 
+        // A head's registration of the same session with no folder in it decides nothing.
+        val head = Files.createDirectories(tmp.resolve("head/projects"))
+        Files.writeString(
+            Files.createDirectories(tmp.resolve("head/sessions")).resolve("4100.json"),
+            """{"sessionId":"session-1"}""",
+        )
         assertEquals(live.normalize(), SessionProject(sessions, projects).projectFor("session-1"))
+        val withHead = SessionProject(sessions, projects, headProjectsDirs = listOf(head))
+        assertEquals(live.normalize(), withHead.projectFor("session-1"))
     }
 
     @Test
@@ -73,7 +81,8 @@ class SessionProjectTest {
         val projects = Files.createDirectories(tmp.resolve("projects"))
         val cwd = tmp.resolve("live-project").toAbsolutePath()
         val row = """{"sessionId":"shared","cwd":"$cwd"}"""
-        for (name in listOf("acp-map-4101.json", "4101-copy.json", "04101.json", "4101.json.tmp", "4101")) {
+        val others = listOf("acp-map-4101.json", "4101-copy.json", "04101.json", "4101.json.tmp", "4101")
+        for (name in others + listOf("0.json", "-1.json")) {
             Files.writeString(sessions.resolve(name), row)
         }
         val resolver = SessionProject(sessions, projects)

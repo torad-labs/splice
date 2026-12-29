@@ -61,25 +61,26 @@ export function liveStateDir(
   return passedOver ? legacy : current;
 }
 
+/** The trimmed key in `file`. Throws `missing` when the file is absent and `empty` when it is blank. */
+function readKeyFile(file: string, missing: string, empty: string): string {
+  let value: string;
+  try {
+    value = readFileSync(file, "utf8").trim();
+  } catch (err) {
+    if (isErrno(err, "ENOENT")) throw new Error(missing);
+    throw err;
+  }
+  if (!value) throw new Error(empty);
+  return value;
+}
+
 /**
  * Reads and trims `<stateDir>/mgmt-key` from an explicit state directory (e.g. a sandbox or
  * isolated fixture). Throws if the file is missing or empty; rethrows non-ENOENT filesystem errors.
  */
 export function readMgmtKey(stateDir: string): string {
   const file = join(stateDir, "mgmt-key");
-  let value: string;
-  try {
-    value = readFileSync(file, "utf8").trim();
-  } catch (err) {
-    if (isErrno(err, "ENOENT")) {
-      throw new Error(`mgmt-key missing at ${file}`);
-    }
-    throw err;
-  }
-  if (!value) {
-    throw new Error(`mgmt-key empty at ${file}`);
-  }
-  return value;
+  return readKeyFile(file, `mgmt-key missing at ${file}`, `mgmt-key empty at ${file}`);
 }
 
 /**
@@ -97,37 +98,17 @@ export function mgmtKey(
   if (fromEnv) return fromEnv;
 
   for (const name of STATE_DIR_ENV_ORDER) {
-    const root = env[name]?.trim();
-    if (!root) continue;
+    // Blank-checked but never trimmed, as in liveStateDir: a path may end in a space.
+    const root = env[name];
+    if (root === undefined || root.trim() === "") continue;
     const file = join(root, "mgmt-key");
-    let value: string;
-    try {
-      value = readFileSync(file, "utf8").trim();
-    } catch (err) {
-      if (isErrno(err, "ENOENT")) {
-        throw new Error(`no management key at ${file} (from ${name})`);
-      }
-      throw err;
-    }
-    if (!value) {
-      throw new Error(`empty management key at ${file} (from ${name})`);
-    }
-    return value;
+    return readKeyFile(file, `no management key at ${file} (from ${name})`, `empty management key at ${file} (from ${name})`);
   }
 
-  const stateDir = liveStateDir(home, env);
-  const file = join(stateDir, "mgmt-key");
-  let value: string;
-  try {
-    value = readFileSync(file, "utf8").trim();
-  } catch (err) {
-    if (isErrno(err, "ENOENT")) {
-      throw new Error("no management key: set SPLICE_MGMT_KEY or SPLICE_STATE_DIR");
-    }
-    throw err;
-  }
-  if (!value) {
-    throw new Error(`empty management key at ${file}`);
-  }
-  return value;
+  const file = join(liveStateDir(home, env), "mgmt-key");
+  return readKeyFile(
+    file,
+    "no management key: set SPLICE_MGMT_KEY or SPLICE_STATE_DIR",
+    `empty management key at ${file}`,
+  );
 }

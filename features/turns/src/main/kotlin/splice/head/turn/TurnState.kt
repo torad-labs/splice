@@ -12,8 +12,8 @@ public sealed class TurnState {
 
     /** Held until [until], the reset its cause stated, or until a probe finds it lifted where none was stated ([until]
      *  null). [cause] names what it met in a word a status table prints ("limit", "overload", "credit"); [login] is
-     *  the login it waits on, [since] when it was first held, and [heapBytes] the size of its request, which it keeps
-     *  in memory while it waits. */
+     *  the login it waits on, [since] when it was first held, and [heapBytes] what the heap budget charges its
+     *  request, which it keeps in memory while it waits. */
     public data class Held(
         val until: Instant?,
         val cause: String,

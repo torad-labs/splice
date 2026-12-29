@@ -65,7 +65,7 @@ internal class DaemonShare(
         return RemoteLaunches(topology.remote, trees, policy, ProcessDispatchers().io(), logins, mark)
     }
 
-    /** Opens the listener when `[share]` turns it on, offering this machine's [door] (door-network) and nothing else. */
+    /** Opens the listener when `[share]` turns it on, offering this machine's [door] (door-network) and its peers. */
     fun open(door: ShareDoor? = null) {
         forgetJoins()
         if (!topology.share.enabled) return

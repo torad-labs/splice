@@ -23,7 +23,6 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -57,25 +56,13 @@ import splice.accounts.signin.LoginPrompt
 import splice.accounts.signin.LoginStart
 import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
-import splice.core.testing.TestPorts
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 
 private const val TIMEOUT_MS = 10_000L
-private const val POLL_MS = 25L
 private const val WIRED = "wired"
 private const val NO_POOL = "no-pool"
 
@@ -114,7 +101,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `startLogin on an unwired accounts port answers a named 503, never an empty login`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         control.fixture.accounts = null
         try {
             val response = post("/api/auth/$WIRED/login", "{}")
@@ -127,7 +114,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `startLogin on an unsupported auth kind is a 400 naming the kind`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         accounts.onStart = { LoginStart.UnsupportedAuthKind("api-key") }
 
         val response = post("/api/auth/$WIRED/login", "{}")
@@ -137,15 +124,30 @@ class AuthAndAccountsRoutesTest {
     }
 
     @Test
+    fun `a sign-in starts on an absent or empty body, and a body that is no JSON object starts none`() = runBlocking {
+        control.awaitPort()
+        accounts.onStart = { LoginStart.Started(LoginStatus("login-9", WIRED, LoginState.STARTING)) }
+
+        for (legacy in listOf("", "{}")) {
+            assertEquals(HttpStatusCode.OK, post("/api/auth/$WIRED/login", legacy).status, "body '$legacy'")
+        }
+        for (broken in listOf("[]", "{\"label\":", "7")) {
+            val refused = post("/api/auth/$WIRED/login", broken)
+            assertEquals(HttpStatusCode.BadRequest, refused.status, "body '$broken'")
+            assertTrue(refused.bodyAsText().contains("invalid login intent"), refused.bodyAsText())
+        }
+    }
+
+    @Test
     fun `startLogin on an unknown head is a 404, not the accounts port`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val response = post("/api/auth/no-such-head/login", "{}")
         assertEquals(HttpStatusCode.NotFound, response.status, response.bodyAsText())
     }
 
     @Test
     fun `pollLogin answers the full announcement shape for a known id`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         accounts.onPoll = { id ->
             LoginStatus(
                 id,
@@ -169,7 +171,7 @@ class AuthAndAccountsRoutesTest {
     @Test
     fun `a sign-in splice restarts for reads restarting, and one it could not restart for says to restart`() =
         runBlocking {
-            awaitPort()
+            control.awaitPort()
             accounts.onPoll = { id -> LoginStatus(id, WIRED, LoginState.RESTARTING, label = "pro-1") }
 
             val restarting = json.parseToJsonElement(get("/api/auth/$WIRED/login/login-9").bodyAsText()).jsonObject
@@ -192,7 +194,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `pollLogin on an unknown id is a 404`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         accounts.onPoll = { null }
 
         val response = get("/api/auth/$WIRED/login/no-such-id")
@@ -203,7 +205,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `cancelling a login answers how it ended, and an id splice never started is a 404`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val waiting = LoginStatus("login-9", WIRED, LoginState.WAITING)
         accounts.onPoll = { id -> waiting.takeIf { it.id == id } }
         accounts.onCancel = { id ->
@@ -223,7 +225,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `the open logins are listed, each with the command it is for`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         accounts.open = listOf(LoginStatus("login-9", WIRED, LoginState.WAITING, label = "work"))
 
         val response = get("/api/auth/logins")
@@ -238,7 +240,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `switchAccount on an unknown label is a 400 naming it, and never pins anything`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         pin.result = false
 
         val response = post("/api/auth/$WIRED/switch", """{"label":"no-such-label"}""")
@@ -249,7 +251,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `switchAccount with a blank body is a 400, never a silent no-op`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val response = post("/api/auth/$WIRED/switch", "{}")
         assertEquals(HttpStatusCode.BadRequest, response.status, response.bodyAsText())
         assertTrue(response.bodyAsText().contains("label"), response.bodyAsText())
@@ -257,7 +259,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `switchAccount on a head with no pin source is a 400 naming the head`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val response = post("/api/auth/$NO_POOL/switch", """{"label":"plus-a"}""")
         assertEquals(HttpStatusCode.BadRequest, response.status, response.bodyAsText())
         assertTrue(response.bodyAsText().contains(NO_POOL), response.bodyAsText())
@@ -267,7 +269,7 @@ class AuthAndAccountsRoutesTest {
     // was blocked): the card's own act, which until then was only Sign in again.
     @Test
     fun `asking a login again answers ok true, and a label the pool does not list is a 400 naming it`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
 
         val asked = post("/api/auth/$WIRED/ask", """{"label":"plus-a"}""")
         val unknown = post("/api/auth/$WIRED/ask", """{"label":"no-such-label"}""")
@@ -280,7 +282,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `asking again with no label, or on a head with no pool, is a 400 that says which`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
 
         val blank = post("/api/auth/$WIRED/ask", "{}")
         val noPool = post("/api/auth/$NO_POOL/ask", """{"label":"plus-a"}""")
@@ -293,16 +295,19 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `a session id in the switch body pins that session alone, and the same id on DELETE drops it`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         pin.result = true
 
         val pinned = post("/api/auth/$WIRED/switch", """{"label":"plus-a","session":"sess-1"}""")
         assertEquals(HttpStatusCode.OK, pinned.status, pinned.bodyAsText())
         assertEquals("sess-1", pin.lastSession)
 
+        pin.lastSession = null
+        val unpinnedBefore = pin.unpinned
         val dropped = delete("/api/auth/$WIRED/switch?session=sess-1")
         assertEquals(HttpStatusCode.OK, dropped.status, dropped.bodyAsText())
-        assertEquals("sess-1", pin.lastSession)
+        assertEquals(unpinnedBefore + 1, pin.unpinned, "the DELETE drops the pin")
+        assertEquals("sess-1", pin.lastSession, "and names the session it drops")
 
         post("/api/auth/$WIRED/switch", """{"label":"plus-a"}""")
         assertEquals(null, pin.lastSession, "no session in the body is the head-wide pin")
@@ -310,7 +315,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `unpinAccount on a head with no pin source is the pin's 400 naming the head`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val response = delete("/api/auth/$NO_POOL/switch")
         assertEquals(HttpStatusCode.BadRequest, response.status, response.bodyAsText())
         assertTrue(response.bodyAsText().contains("head '$NO_POOL' has no account pool"), response.bodyAsText())
@@ -318,7 +323,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `removeAccount reports ok, unknown head and a refusal through the same mutation shape`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         accounts.onRemove = { _, _ -> AccountMutation.Ok }
         assertEquals(HttpStatusCode.OK, delete("/api/auth/$WIRED/accounts/plus-a").status)
 
@@ -337,7 +342,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `a native login name cannot remove or rename a pooled login with that same name`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         var removals = 0
         var renames = 0
         accounts.onRemove = { _, _ ->
@@ -382,7 +387,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `explicit targets isolate native and pool edits and reject mismatched ids before mutation`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val nativeEdits = mutableListOf<String>()
         val poolEdits = mutableListOf<String>()
         accounts.onRemove = { _, id ->
@@ -446,7 +451,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `relabelAccount requires a new label in the body and reports the mutation`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         val noBody = patch("/api/auth/$WIRED/accounts/plus-a", "{}")
         assertEquals(HttpStatusCode.BadRequest, noBody.status, noBody.bodyAsText())
 
@@ -458,32 +463,9 @@ class AuthAndAccountsRoutesTest {
 
     // ── rig ─────────────────────────────────────────────────────────────────────────────────────
 
-    private fun head(key: String, pinSource: HeadAccountPinSource?): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = key
-            override val label: String = key
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = object : AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = AuthDescription(false, "test", emptyMap())
-        },
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-        authSurface = HeadAuthSurface(accountPool = pinSource?.let { source -> PinnedPoolSource(source) }),
-    )
+    private fun head(key: String, pinSource: HeadAccountPinSource?): ManagedHead =
+        managedStandIn(StandInHead(key))
+            .copy(authSurface = HeadAuthSurface(accountPool = pinSource?.let { source -> PinnedPoolSource(source) }))
 
     /** [HeadAccountPoolSource] AND [HeadAccountPinSource] on the same object, the same checked-cast
      *  shape [splice.accounts.pool.SwitchRoute.switchAccount] discovers in production
@@ -569,14 +551,5 @@ class AuthAndAccountsRoutesTest {
 
     private suspend fun delete(path: String): HttpResponse = withTimeout(TIMEOUT_MS) {
         client.delete("$url$path") { header("Authorization", "Bearer $key") }
-    }
-
-    private suspend fun awaitPort() {
-        val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (TestPorts.listening(port)) return
-            delay(POLL_MS)
-        }
-        error("the control server never bound :$port")
     }
 }

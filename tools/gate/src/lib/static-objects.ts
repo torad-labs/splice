@@ -13,27 +13,24 @@
 //
 // FORBIDDEN for all NEW declarations (blocked at PreToolUse write time AND in `gate rules` / CI):
 //   - bare `object Foo { ... }` with any `fun` or mutable state (`var`, `Atomic*`, `Concurrent*`,
-//     `CopyOnWriteArrayList`, `ReentrantLock`, `MutableStateFlow`, `HashMap`, `Mutable*`, `@Volatile`)
+//     `CopyOnWriteArrayList`, `ReentrantLock`, `MutableStateFlow`, `HashMap`, `Mutable*`, `mutable*Of`,
+//     `hashMapOf`, `@Volatile`)
 //     not already listed in `quality/rules/static-object-baseline.txt`.
 //   - Removing a legacy static `object` requires removing its line from the baseline so the count
 //     monotonically shrinks toward zero.
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
-import { isErrno, recordHandledError } from "./handled-error.ts";
-import { stripKotlinCommentsAndStrings } from "./hygiene-ratchets.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { lineNumberAt, PROD_KOTLIN, prodKotlinFiles, stripKotlinCommentsAndStrings } from "./hygiene-ratchets.ts";
 
 export const STATIC_OBJECT_RULE = "kt-no-new-static-object";
 export const STATIC_OBJECT_BASELINE = "quality/rules/static-object-baseline.txt";
-
-const SKIP_DIRS = new Set(["node_modules", ".git", "build", ".gradle", "dist", ".claude"]);
-const PROD_KOTLIN = /(^|\/)src\/main\/.*\.kt$/;
 
 // Matches a bare `object Name {` (not `companion object`, not `data object`, no `: SuperType`),
 // allowing leading annotations such as `@Suppress(...) object Foo {`.
 const BARE_OBJECT_HEADER =
   /(?:^|\n)[ \t]*(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\([^)]*\))?\s+)*(?:(?:public|internal|private)\s+)?object\s+([A-Z][A-Za-z0-9_]*)\s*\{/g;
 const DISALLOWED_MEMBER =
-  /\b(?:fun(?:\s|<)|var\s|Atomic(?:Boolean|Integer|Long|Reference)\b|ConcurrentHashMap\b|CopyOnWriteArrayList\b|ReentrantLock\b|MutableStateFlow\b|HashMap\b|Mutable(?:List|Map|Set)\b|@Volatile\b)/;
+  /\b(?:fun(?:\s|<)|var\s|Atomic(?:Boolean|Integer|Long|Reference)\b|ConcurrentHashMap\b|CopyOnWriteArrayList\b|ReentrantLock\b|MutableStateFlow\b|HashMap\b|Mutable(?:List|Map|Set)\b|(?:mutable(?:List|Map|Set)|hashMap)Of\b)|@Volatile\b/;
 
 export interface StaticObjectHit {
   readonly file: string;
@@ -54,14 +51,6 @@ function sliceBody(code: string, openBraceIndex: number): string {
     }
   }
   return code.slice(openBraceIndex + 1);
-}
-
-function lineNumberAt(text: string, index: number): number {
-  let line = 1;
-  for (let i = 0; i < index; i += 1) {
-    if (text[i] === "\n") line += 1;
-  }
-  return line;
 }
 
 /** Find all bare static-method or stateful `object` declarations in one Kotlin source string. */
@@ -90,33 +79,9 @@ export function staticObjectsInSource(relPath: string, source: string): StaticOb
   return hits;
 }
 
-function walkProdKotlin(root: string, dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir)) {
-    if (SKIP_DIRS.has(entry)) continue;
-    const full = join(dir, entry);
-    let st;
-    try {
-      st = statSync(full);
-    } catch (err) {
-      if (!isErrno(err, "ENOENT", "ENOTDIR", "ELOOP", "EACCES")) throw err;
-      recordHandledError("staticObjects.stat", err);
-      continue;
-    }
-    if (st.isDirectory()) {
-      walkProdKotlin(root, full, out);
-    } else if (st.isFile() && full.endsWith(".kt")) {
-      const rel = relative(root, full).replace(/\\/g, "/");
-      if (PROD_KOTLIN.test(rel)) out.push(rel);
-    }
-  }
-}
-
 export function scanStaticObjects(repoRoot: string): StaticObjectHit[] {
-  const files: string[] = [];
-  walkProdKotlin(repoRoot, repoRoot, files);
-  files.sort();
   const hits: StaticObjectHit[] = [];
-  for (const rel of files) {
+  for (const rel of prodKotlinFiles(repoRoot, "staticObjects.stat")) {
     const src = readFileSync(join(repoRoot, rel), "utf8");
     hits.push(...staticObjectsInSource(rel, src));
   }

@@ -15,13 +15,7 @@ import splice.head.testVoice
 class ProgressNoticeOrderTest {
 
     private val frames = mutableListOf<String>()
-    private val emitter = SseEmitterFactory().create(
-        write = { frames.add(it) },
-        model = "m",
-        usagePayload = { buildJsonObject { put("input_tokens", 0) } },
-        streaming = StreamWiring(messageId = "msg_fixed"),
-        voice = testVoice,
-    )
+    private val emitter = fixedEmitter(frames)
 
     /** An emitter whose reply opens with a line, and how often it asked for one. */
     private var asked = 0
@@ -82,7 +76,7 @@ class ProgressNoticeOrderTest {
         opening.addTextBlock("the answer")
 
         assertEquals(2, frames.count { it.startsWith("event: content_block_start") }, "$frames")
-        assertTrue(stopOf(0) < startOf(1), "$frames")
+        assertTrue(stopOf(0) in 0 until startOf(1), "$frames")
     }
 
     @Test

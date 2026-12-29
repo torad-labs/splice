@@ -11,9 +11,6 @@ import splice.dialect.anthropic.IdentityHeaders
 import splice.oauth.kimi.KimiRefresh
 import splice.provider.kimi.KimiDeviceIdentity
 import splice.provider.kimi.KimiQuirks
-import splice.topology.TopologyLoader
-import splice.upstream.credentials.ApiKeyAuthProvider
-import java.nio.file.Paths
 
 /** Kimi /coding 403s an unrecognized UA; the Anthropic wire needs its version on every request. */
 private val KIMI_BASE_HEADERS = mapOf(
@@ -53,19 +50,14 @@ internal class KimiPassthroughArm(
     }
 
     internal fun kimiApiKeyProvider(ctx: ProviderBuild, label: String): Wired {
-        val key = ctx.key
-        val providerCfg = ctx.providerCfg
-        val auth = ApiKeyAuthProvider(
-            envVar = providerCfg.auth.effectiveApiKeyEnv(key),
-            keyFile = providerCfg.auth.file?.let { Paths.get(TopologyLoader.expandHome(it)) },
-        )
+        val auth = KeyAuth().of(ctx)
         val identity = KimiDeviceIdentity()
         return Wired(
             passthroughAssembly.passthroughProviderFor(
                 ctx = ctx,
                 label = label,
                 auth = auth,
-                base = KimiQuirks().kimi(key),
+                base = KimiQuirks().kimi(ctx.key),
                 headers = PassthroughHeaders(KIMI_BASE_HEADERS, IdentityHeaders(identity::headers)),
             ),
             auth,

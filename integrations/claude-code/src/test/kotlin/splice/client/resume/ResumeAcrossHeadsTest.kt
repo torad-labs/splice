@@ -1,7 +1,6 @@
-// NEW: V4-115 cross-head resume as an explicit COPY (2026-09-17). The shared projects tree is gone
-// (three heads linked into the operator's vanilla ~/.claude/projects and 95 head transcripts landed
-// there), so the only way a session started on one head can be resumed on another is a copy made at
-// launch time, on demand, for one named id. These tests pin the properties that make that copy safe:
+// NEW: V4-115 cross-head resume as an explicit COPY (2026-09-17). A session that lives only in another
+// head's private tree, or one seen through the shared tree whose rows would move, goes on as a copy made
+// at launch time, on demand, for one named id. These tests pin the properties that make that copy safe:
 // the SOURCE is never written, nothing lands as a link, only the calling head's own tree is searched
 // for a local hit, and the copy's assistant models follow the head that is resuming them — which is
 // what stops Claude Code's "Session model X could not be restored".
@@ -24,6 +23,7 @@ import splice.core.util.LogSink
 import splice.storage.config.StatePaths
 import splice.storage.io.DirectoryListing
 import splice.storage.io.FilesListing
+import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.nio.channels.SeekableByteChannel
@@ -163,13 +163,25 @@ private class TreeFileSystem(private val tree: HaltingTree) : FileSystem() {
     override fun newWatchService(): WatchService = disk.newWatchService()
 }
 
+/** A rewrite that moves [left] files and then ends with [end]. */
+private class HaltingRewrite(private var left: Int, private val end: Throwable = Halted()) : TranscriptFs {
+    override fun write(path: Path, rows: StagedRows) {
+        if (left-- == 0) throw end
+        Files.newOutputStream(path).use { rows(it) }
+    }
+
+    override fun move(source: Path, target: Path, vararg options: CopyOption) {
+        Files.move(source, target, *options)
+    }
+}
+
 class ResumeAcrossHeadsTest {
     private val pinned = "head-model"
 
     @TempDir lateinit var state: Path
 
-    private fun resumer(): ResumeAcrossHeads =
-        ResumeAcrossHeads(TranscriptModelRewrite(originals = TranscriptOriginals(StatePaths(baseOverride = state))))
+    private fun resumer(fs: TranscriptFs = HaltingRewrite(Int.MAX_VALUE)): ResumeAcrossHeads =
+        ResumeAcrossHeads(TranscriptModelRewrite(fs, TranscriptOriginals(StatePaths(baseOverride = state))))
 
     private fun write(path: Path, text: String): Path {
         Files.createDirectories(path.parent)
@@ -282,6 +294,11 @@ class ResumeAcrossHeadsTest {
             halted(source.parent, kept, calling, listOf(kimi))
             assertEquals(emptyMap<String, Int>(), sessions(into), "halted after $kept bytes: nothing to resume")
         }
+        // whole, but its rows still on the other head's model: the subagent file's rewrite halts, or the transcript's
+        for (rewritten in 0..1) {
+            haltedMoving(rewritten, calling, listOf(kimi))
+            assertEquals(emptyMap<String, Int>(), sessions(into), "halted after $rewritten moved files")
+        }
 
         val next = adoption(calling, listOf(kimi), "abc-123") as SessionAdoption.Adopted
         assertEquals(source, next.from, "the next -r copies from the intact source")
@@ -300,6 +317,10 @@ class ResumeAcrossHeadsTest {
         for (kept in 0 until (Files.size(original) + Files.size(agent)).toInt()) {
             halted(original.parent, kept, calling, emptyList())
             assertEquals(alone, sessions(original.parent), "halted after $kept bytes: the original is the only session")
+        }
+        for (rewritten in 0..1) {
+            haltedMoving(rewritten, calling, emptyList())
+            assertEquals(alone, sessions(original.parent), "halted after $rewritten moved files")
         }
 
         val next = adoption(calling, emptyList(), "abc-123") as SessionAdoption.Copied
@@ -332,6 +353,13 @@ class ResumeAcrossHeadsTest {
         }
         val resume = ResumeAcrossHeads(resumer().rewriter, listing)
         val roster = CallingRoster(pinned, listOf(pinned))
+        assertThrows(Halted::class.java) { resume.adopt(calling, others, "abc-123", roster, log = {}) }
+    }
+
+    /** A -r launch the daemon halts while it moves the copy's rows, with [rewritten] of its files moved already. */
+    private fun haltedMoving(rewritten: Int, calling: Path, others: List<Path>) {
+        val roster = CallingRoster(pinned, listOf(pinned))
+        val resume = resumer(HaltingRewrite(rewritten))
         assertThrows(Halted::class.java) { resume.adopt(calling, others, "abc-123", roster, log = {}) }
     }
 
@@ -411,7 +439,9 @@ class ResumeAcrossHeadsTest {
     }
 
     @Test
-    fun `an empty own copy falls through to a sibling that has conversation bytes`(@TempDir home: Path) {
+    fun `an own copy with no conversation yields to a sibling's, and files held beside it are kept`(
+        @TempDir home: Path,
+    ) {
         val calling = headConfig(home, "codex")
         val id = "empty-1"
         write(calling.resolve(Keys.PROJECTS).resolve(encodedCwd("repo")).resolve("$id.jsonl"), "")
@@ -421,6 +451,26 @@ class ResumeAcrossHeadsTest {
         assertEquals(foreign, plan.from)
         val adopted = adoption(calling, listOf(other), id) as SessionAdoption.Adopted
         assertTrue(Files.size(adopted.into) > 0L, "the empty own file was replaced by real conversation bytes")
+
+        // The files a head holds under a session's id with no usable transcript beside them were overwritten by name,
+        // and an unrelated transcript among them was moved onto this head's model with no original kept.
+        val into = calling.resolve(Keys.PROJECTS).resolve(encodedCwd("held"))
+        write(into.resolve("abc-123/subagents/a.jsonl"), transcript("abc-123", "k3-256k"))
+        write(into.resolve("abc-123/subagents/mine.jsonl"), transcript("abc-123", "k3-256k"))
+        val held = files(into)
+        val source = register(home, "kimi", encodedCwd("held"), "abc-123", model = "k3-256k")
+        write(source.resolveSibling("abc-123/subagents/a.jsonl"), transcript("abc-123", "k3-other"))
+        val roster = CallingRoster(pinned, listOf(pinned))
+
+        val failing = resumer(HaltingRewrite(1, IOException("disk full")))
+        assertTrue(failing.adopt(calling, listOf(other), "abc-123", roster, log = {}) is SessionAdoption.Refused)
+        assertEquals(held, files(into), "a copy that failed changed nothing here")
+
+        assertTrue(adoption(calling, listOf(other), "abc-123") is SessionAdoption.Adopted)
+        val now = files(into)
+        assertEquals(setOf("abc-123.jsonl", "abc-123/subagents/a.jsonl"), now.keys.filter { "splice" !in it }.toSet())
+        val kept = now.filterKeys { "before-splice" in it }.mapKeys { "abc-123/" + it.key.substringAfter('/') }
+        assertEquals(held, kept, "what was here is kept beside the copy, byte for byte")
     }
 
     // V4-320: plan() is the resolution adopt() acts on, asked without acting, so a resume recipe and the

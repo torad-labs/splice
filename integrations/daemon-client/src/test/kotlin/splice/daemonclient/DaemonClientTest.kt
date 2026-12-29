@@ -111,6 +111,32 @@ class DaemonClientTest {
         }
     }
 
+    // A list the CLI cannot read must never pass for a daemon that holds no head port: a restart would then report a
+    // clean stop over a head that still holds its port.
+    @Test
+    fun `the head ports of a list that cannot be read are malformed, and an empty list is none`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        var body = ""
+        server.createContext("/api/heads") { exchange ->
+            val bytes = body.toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        fun ports(answer: String): Reading<List<Int>> {
+            body = answer
+            return DaemonProbe.headPorts(server.address.port, "synthetic-key")
+        }
+        try {
+            assertEquals(Reading.Answered(listOf(3097, 3098)), ports("""{"heads":[{"port":3097},{"port":3098}]}"""))
+            assertEquals(Reading.Answered(emptyList<Int>()), ports("""{"heads":[]}"""))
+            val unreadable = listOf("""{"heads":{}}""", "{}", """{"heads":[{"port":3097},{"key":"codex"}]}""")
+            for (answer in unreadable) assertEquals(Reading.Malformed, ports(answer), answer)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     // V4-293: a verdict this build cannot read (a newer word, a dated state with no date) read as Held,
     // "nothing to verify"; only a daemon that sent none predates verdicts.
     @Test

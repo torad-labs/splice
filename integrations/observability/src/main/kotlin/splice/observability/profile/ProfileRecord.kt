@@ -12,6 +12,9 @@ import splice.core.perf.observation.PerfIdentity
 import splice.observability.runtime.PerfProfileRequest
 import java.util.UUID
 
+/** The issue of a profile whose file was removed, or is past the time it is kept. */
+internal const val ARTIFACT_EXPIRED = "artifact_expired"
+
 internal class ProfileRecord(val request: PerfProfileRequest, val fromMs: Long) {
     val id: String = UUID.randomUUID().toString()
     var status = "running"
@@ -71,8 +74,7 @@ internal class ProfileRecord(val request: PerfProfileRequest, val fromMs: Long) 
         put(
             "issues",
             buildJsonArray {
-                issue?.let { add(JsonPrimitive(it)) }
-                if (expired) add(JsonPrimitive("artifact_expired"))
+                setOfNotNull(issue, ARTIFACT_EXPIRED.takeIf { expired }).forEach { add(JsonPrimitive(it)) }
             },
         )
     }

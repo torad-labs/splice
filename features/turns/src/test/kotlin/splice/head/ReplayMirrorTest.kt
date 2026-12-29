@@ -53,7 +53,7 @@ class ReplayMirrorTest {
         assertEquals("ENC456", decoded["encrypted_content"]?.jsonPrimitive?.content)
         assertEquals("[]", decoded["summary"].toString())
         val withSummary = ReasoningReplay.decodeReasoningEnvelope(NODE_WITH_SUMMARY)!!
-        assertTrue(withSummary["summary"].toString().contains("summary_text"))
+        assertEquals("""[{"type":"summary_text","text":"sum"}]""", withSummary["summary"].toString())
     }
 
     @Test

@@ -60,28 +60,6 @@ class TeamActivitySampleTest {
     private val controlPort = TestPorts.reserve()
     private val headPort = TestPorts.reserve()
 
-    private fun topologyToml(authFile: String) = """
-        [daemon]
-        control_port = $controlPort
-
-        [providers.codex]
-        dialect = "openai-responses"
-        base_url = "${mock.baseUrl}"
-        auth = { kind = "chatgpt-oauth", file = "$authFile" }
-        quirks = { store = false, account_id_header = true, cache_key = "first-message-hash", summary_field = true, zstd_request_body = true }
-
-        [[providers.codex.models]]
-        id = "gpt-5.6-sol"
-        label = "Sol"
-        context_window = 272000
-
-        [heads.claudex]
-        provider = "codex"
-        port = $headPort
-        discovery_prefix = "claude-codex--"
-        pinned_model = "gpt-5.6-sol"
-    """.trimIndent()
-
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
         val authFile = tmp.resolve("auth.json")
@@ -99,7 +77,7 @@ class TeamActivitySampleTest {
         ).id
         teams.bind(teamId, mapOf("gpt" to MEMBER))
         daemon = Daemon(
-            topology = TopologyLoader.parse(topologyToml(authFile.toString().replace("\\", "/"))),
+            topology = TopologyLoader.parse(CodexDaemonToml.of(controlPort, headPort, mock.baseUrl, authFile)),
             statePaths = statePaths,
             log = {},
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },

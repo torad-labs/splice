@@ -86,6 +86,12 @@ function required(name: string, what: string): string {
   return v;
 }
 
+function requiredCount(name: string, what: string): number {
+  const count = Number(required(name, what));
+  if (!Number.isInteger(count) || count < 1) throw new FatalError(`${name} must be a positive integer (${what})`);
+  return count;
+}
+
 /** The installed CLI resolves both fields together. This probe owns no live daemon. */
 function liveTarget(): { stateDir: string; controlPort: number } {
   const command = Bun.which("splice");
@@ -185,7 +191,7 @@ async function runHeads(tier: string, onlyHead: string, list: boolean): Promise<
           stateDir,
           head.key,
           Number(required("E2E_PERF_SINCE", "epoch ms")),
-          Number(required("E2E_PERF_WANT", "min ok rows")),
+          requiredCount("E2E_PERF_WANT", "min ok rows"),
         );
         break;
       // Selftest hook (V4-33), same shape and same reason as perf-oracle: run tier 2's tool-surface
@@ -228,18 +234,23 @@ export async function heads(argv: readonly string[]): Promise<number> {
   }
   while (args.length) {
     const a = args.shift()!;
+    // Read as absent, a bare --head or --probe would drive every head, and every head is billed.
+    if (["--tier", "--head", "--probe"].includes(a) && (!args[0] || args[0].startsWith("-"))) {
+      process.stderr.write(`e2e heads: ${a} takes a value; leave it out to use its default\n`);
+      return HARNESS_EXIT;
+    }
     switch (a) {
       case "--tier":
-        tier = args.shift() ?? "";
+        tier = args.shift()!;
         break;
       case "--head":
-        onlyHead = args.shift() ?? "";
+        onlyHead = args.shift()!;
         break;
       case "--list":
         list = true;
         break;
       case "--probe":
-        probe = args.shift() ?? "";
+        probe = args.shift()!;
         break;
       default:
         process.stderr.write(`unknown arg: ${a}\n`);

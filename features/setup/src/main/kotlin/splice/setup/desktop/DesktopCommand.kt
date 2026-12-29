@@ -99,9 +99,15 @@ internal class DesktopCommand(
         if (!verbs.canOpen(open)) return verbs.run(open)
         // desktop-remote-door: another machine's door is read and asked before anything here changes.
         val remote = if (at < 0) null else remoteDoor(args.getOrNull(at + 1), replaceDefault) ?: return 1
+        if (!confirmed(args)) return 1
+        return seatdFailure() ?: postDesktopOn(open.drop(1), replaceDefault, remote)
+    }
+
+    /** seatd set up as the person wants it, unless Code runs natively; the exit code when that stops the command. */
+    private fun seatdFailure(): Int? {
+        if (hooks.managedPolicy.native()) return null
         val step = SetupSeatd(env, seatd, out, hooks.recovery, stdin.isTerminal())
-        if (!hooks.managedPolicy.native() && !step.apply(step.answer())) return step.failureExit
-        return confirmAndEnable(open, "--yes" in args, replaceDefault, remote)
+        return if (step.apply(step.answer())) null else step.failureExit
     }
 
     /** [text] read as another machine's door, as `splice remote add` reads an address, once that machine answers its
@@ -122,22 +128,18 @@ internal class DesktopCommand(
     /** Setup already settled seatd and the Desktop offer. */
     suspend fun enableFromSetup(): Int = postDesktopOn(emptyList(), replaceDefault = false)
 
-    private suspend fun confirmAndEnable(
-        open: List<String>,
-        skipPrompt: Boolean,
-        replaceDefault: Boolean,
-        remote: String? = null,
-    ): Int {
-        if (replaceDefault && !skipPrompt) {
-            out.line("splice: $DESKTOP_REASSURANCE")
-            out.line("splice: $APP_COSTS")
-            if (!stdin.isTerminal()) return client.refused(NO_TERMINAL_TO_ASK)
-            if (!confirm.yes(DESKTOP_QUESTION)) {
-                out.line("splice: nothing was changed.")
-                return 1
-            }
+    /** Whether the person agreed to put their regular Desktop on splice where [args] ask for that, which they are asked
+     *  before anything here changes. */
+    private fun confirmed(args: List<String>): Boolean {
+        if ("--replace-default" !in args || "--yes" in args) return true
+        out.line("splice: $APP_COSTS")
+        if (!stdin.isTerminal()) {
+            val _ = client.refused(NO_TERMINAL_TO_ASK)
+            return false
         }
-        return postDesktopOn(open.drop(1), replaceDefault, remote)
+        val agreed = confirm.yes(DESKTOP_QUESTION)
+        if (!agreed) out.line("splice: nothing was changed.")
+        return agreed
     }
 
     private suspend fun postDesktopOn(
@@ -151,7 +153,6 @@ internal class DesktopCommand(
         val state = client.parsed(reply) ?: return client.refused(UNREADABLE)
         JsonScalars.str(state, "said")?.let { out.line("splice: $it.") }
         JsonScalars.str(state, "default_from")?.let { out.line("splice: a session starts on $it.") }
-        said.acted(state)
         val policyOutcome = hooks.afterEnabled(allowSudo = stdin.isTerminal())
         return if (policyOutcome == ManagedPolicyOutcome.FAILED) 1 else 0
     }

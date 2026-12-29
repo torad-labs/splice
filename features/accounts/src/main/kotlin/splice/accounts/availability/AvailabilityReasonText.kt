@@ -52,16 +52,12 @@ internal class AvailabilityReasonText(private val times: LocalTimeText = LocalTi
         return "$base · $detail"
     }
 
+    /** The reason of the login that opens at [earliestReset], the time said here: another's would name its own. */
     private fun exhaustedDetail(exhausted: List<AccountStatusView>, earliestReset: Long?): String {
-        val firstReason = exhausted.firstNotNullOfOrNull { it.unavailableReason }
-        val resetNote = earliestReset?.let { "resets ${times.at(it)}" }
-        return when {
-            firstReason != null && (resetNote == null || "resets " in firstReason || "until " in firstReason) ->
-                firstReason
-            firstReason != null -> "$firstReason, $resetNote"
-            resetNote != null -> "quota exhausted, $resetNote"
-            else -> "quota exhausted"
-        }
+        val reason = exhausted.firstOrNull { it.earliestResetEpochSeconds == earliestReset }?.unavailableReason
+            ?: "quota exhausted"
+        val timed = "resets " in reason || "until " in reason
+        return if (earliestReset == null || timed) reason else "$reason, resets ${times.at(earliestReset)}"
     }
 
     private fun partialReason(

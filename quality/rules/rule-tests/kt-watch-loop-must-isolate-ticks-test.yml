@@ -17,6 +17,29 @@ valid:
         tick()
         if (!ticker.awaitTick(1000L)) return@launch
     }
+  - 'while (ticker.awaitTick(1000L)) Cancellables.runCatchingBestEffort { tick() }.onFailure { log(it) }'
+  # the isolated tick answers whether to stop, and the loop ends on its answer
+  - |
+    while (isActive && ticker.awaitTick(1000L)) {
+        // one look
+        val expired = Cancellables.runCatchingBestEffort { expired() }.getOrDefault(false)
+        if (expired) {
+            target.cancel()
+            return@launch
+        }
+    }
+  - |
+    while (ticker.awaitTick(1000L)) {
+        val closed = try { look() } catch (failure: IOException) { log(failure); false }
+        if (closed) return
+    }
+  # each item isolated on its own
+  - |
+    while (ticker.awaitTick(1000L)) {
+        heads.forEach { (head, change) ->
+            Cancellables.runCatchingBestEffort { change.publish() }.onFailure { log(it) }
+        }
+    }
 invalid:
   - 'while (ticker.awaitTick(1000L)) tick()'
   - |
@@ -31,4 +54,36 @@ invalid:
     while (ticker.awaitTick(1000L)) {
         // try again next tick
         work()
+    }
+  # a finally handles nothing: the failure still ends the loop
+  - 'while (ticker.awaitTick(1000L)) { try { work() } finally { cleanup() } }'
+  # work before or after the isolated part
+  - |
+    while (ticker.awaitTick(1000L)) {
+        try { tick() } catch (failure: IOException) { log(failure) }
+        publish()
+    }
+  - |
+    while (ticker.awaitTick(1000L)) {
+        val now = read()
+        Cancellables.runCatchingBestEffort { publish(now) }.onFailure { log(it) }
+    }
+  # work beside the isolation, inside the forEach that holds it
+  - |
+    while (ticker.awaitTick(1000L)) {
+        heads.forEach { head ->
+            val key = head.key()
+            Cancellables.runCatchingBestEffort { read(key) }
+        }
+    }
+  # an if that carries on with the loop is work
+  - |
+    while (ticker.awaitTick(1000L)) {
+        val due = Cancellables.runCatchingBestEffort { due() }.getOrDefault(false)
+        if (due) publish()
+    }
+  - |
+    while (ticker.awaitTick(1000L)) {
+        val closed = Cancellables.runCatchingBestEffort { look() }.getOrDefault(false)
+        if (closed) return else publish()
     }

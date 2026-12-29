@@ -11,8 +11,6 @@ import splice.codemode.nativehost.NativeOperation
 import splice.codemode.nativehost.grpc.state.NativeGrpcWaitRun
 import splice.codemode.nativehost.grpc.state.NativeGrpcWaitSlots
 import splice.codemode.nativehost.trace.NativeTracing
-import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -27,6 +25,7 @@ internal class NativeGrpcWaits(
 ) {
     private val active = ConcurrentHashMap<Long, NativeGrpcWaitRun>()
     private val slots = NativeGrpcWaitSlots()
+    private val answers = NativeGrpcCellAnswers(sink)
     private val interrupts = NativeGrpcWaitInterrupts(channel, scope, sink, active)
 
     fun start(operation: Long, session: NativeGrpcSession, input: JsonObject, owner: NativeOperation?) {
@@ -111,15 +110,18 @@ internal class NativeGrpcWaits(
             return false
         }
         claim.acquire()
+        // A yield asked for until now was only noted. One asked for from here on sees the wait and sends its own request.
+        var yieldNoted = false
         val observing = synchronized(run) {
             if (run.retiring || run.finished) {
                 false
             } else {
                 run.waiting = true
+                yieldNoted = run.yieldRequested
                 true
             }
         }
-        if (observing && run.yieldRequested) scope.launch { interrupts.yieldObservation(run.operation) }
+        if (yieldNoted) scope.launch { interrupts.yieldObservation(run.operation) }
         return observing
     }
 
@@ -137,22 +139,10 @@ internal class NativeGrpcWaits(
     }
 
     private suspend fun outcome(run: NativeGrpcWaitRun, response: NativeGrpcReply) {
-        val value = NativeGrpcResponses.wait(response)
-        val live = NativeGrpcFields.optional(response.message, "live_cell")
-        val outcome = live ?: NativeGrpcFields.message(response.message, "missing_cell")
-        val cell = NativeGrpcFields.identifier(outcome, WAIT_CELL_ID_FIELD)
-        val expected = NativeGrpcFields.text(run.request, WAIT_CELL_ID_FIELD)
-        if (cell != expected) {
-            throw NativeGrpcProtocolException(
-                "gRPC code-mode host returned cell $cell instead of $expected",
-                invalidatesSession = true,
-            )
-        }
-        if (NativeGrpcFields.optional(outcome, "yielded") == null) {
-            sink.settle(run.session, cell, NativeGrpcFields.optional(outcome, "terminated") != null)
-        }
-        run.span?.outcome(NativeGrpcResponses.performanceOutcome(outcome))
-        completed(run, NativeGrpcFrames.response(run.operation, value))
+        val cell = NativeGrpcFields.text(run.request, WAIT_CELL_ID_FIELD)
+        val answer = answers.settled(run.session, cell, response)
+        run.span?.outcome(NativeGrpcResponses.performanceOutcome(answer.outcome))
+        completed(run, NativeGrpcFrames.response(run.operation, answer.value))
     }
 
     private fun completed(run: NativeGrpcWaitRun, frame: JsonObject) {
@@ -195,6 +185,8 @@ internal class NativeGrpcWaitInterrupts(
     private val sink: NativeGrpcRunSink,
     private val active: ConcurrentHashMap<Long, NativeGrpcWaitRun>,
 ) {
+    private val yields = NativeGrpcYields(channel, sink)
+
     suspend fun cancel(operation: Long) {
         val run = beginRetirement(operation) ?: return
         finishRetirement(run)
@@ -268,33 +260,9 @@ internal class NativeGrpcWaitInterrupts(
             run.waiting
         }
         if (waiting) {
-            HandledFailures.recordResult(
-                Cancellables.runCatchingBestEffort {
-                    try {
-                        NativeGrpcDeadlines.startup("yield observation") {
-                            channel.unary(
-                                NativeGrpcRequest(
-                                    "YieldObservation",
-                                    NativeGrpcWire.message(
-                                        "YieldObservationRequest",
-                                        mapOf("session_id" to run.session.id, "wait_id" to run.wait),
-                                    ),
-                                    run.session.route,
-                                    null,
-                                ),
-                            )
-                        }
-                    } catch (error: NativeGrpcProtocolException) {
-                        HandledFailures.record("codemode.nativeGrpcWait.yieldProtocol", error)
-                        if (error.invalidatesSession) sink.invalidate(run.session, error)
-                    } catch (error: StatusRuntimeException) {
-                        HandledFailures.record("codemode.nativeGrpcWait.yieldStatus", error)
-                        if (NativeGrpcDeadlines.invalidatesRequest(error, run.session.route != null)) {
-                            sink.invalidate(run.session, error)
-                        }
-                    }
-                },
-                "codemode.nativeGrpcWait.yield",
+            yields.request(
+                run.session,
+                NativeGrpcYieldTarget("wait_id", run.wait, "codemode.nativeGrpcWait.yield"),
             )
         }
         return true

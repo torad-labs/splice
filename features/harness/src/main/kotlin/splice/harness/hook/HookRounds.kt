@@ -3,7 +3,6 @@
 // when the session has at least one `response` or `on_stop` hook (zero overhead otherwise).
 package splice.harness.hook
 
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.failure.Decline
 import splice.core.failure.FailureCause
@@ -52,12 +51,16 @@ internal class HookRounds(
         val buffer = HookBufferSink()
         val posted = invokeInner(state.current, AgentTyped(buffer, buffer.message), postRound)
         val outcome = (posted as? RoundResult.Outcome)?.outcome as? TurnOutcome.Success
-        if (outcome == null || outcome.incomplete) {
+        if (outcome == null) {
             buffer.replayInto(sink)
             return Step.Done(posted)
         }
         state.totalOutput += outcome.usage.outputTokens
         val finalOutcome = outcome.copy(usage = outcome.usage.copy(outputTokens = state.totalOutput))
+        if (outcome.incomplete) {
+            buffer.replayInto(sink)
+            return Step.Done(RoundResult.Outcome(finalOutcome))
+        }
         return applyDecision(decide(buffer.message.blocks(), state.continues), state, buffer, sink, finalOutcome)
     }
 
@@ -71,7 +74,7 @@ internal class HookRounds(
         is RoundDecision.Refuse -> Step.Done(refused(decision.mode, decision.reason))
         is RoundDecision.Continue -> {
             state.continues++
-            val nextBody = cont.build(state.current, state.produced, buffer.message.blocks(), decision.text)
+            val nextBody = cont.build(state.current, state.produced, decision.blocks, decision.text)
             if (nextBody != null) {
                 Step.Again(nextBody)
             } else {
@@ -84,7 +87,7 @@ internal class HookRounds(
             Step.Done(RoundResult.Outcome(outcome))
         }
         is RoundDecision.Rewrite -> {
-            emit.emit(sink, decision.body)
+            emit.emit(sink, decision.blocks)
             Step.Done(RoundResult.Outcome(outcome))
         }
         RoundDecision.Pass -> {
@@ -108,19 +111,19 @@ internal class HookRounds(
         }
 
     private suspend fun decide(blocks: List<JsonObject>, continues: Int): RoundDecision {
-        val resp = hooks.response(session, blocks)
+        val resp = hooks.phaseTwo.response(session, blocks)
         if (resp is HookRuns.ResponseDecision.Refused) return RoundDecision.Refuse(resp.mode, resp.reason)
-        val rewritten = (resp as? HookRuns.ResponseDecision.Rewritten)?.body
-        val currentBlocks = (rewritten?.get("content") as? JsonArray)?.mapNotNull { it as? JsonObject } ?: blocks
+        val rewritten = (resp as? HookRuns.ResponseDecision.Rewritten)?.body?.let(emit::blocksOf)
+        val currentBlocks = rewritten ?: blocks
         val stopDecision = if (currentBlocks.none(wire::isCall)) checkStop(currentBlocks, continues) else null
         return stopDecision ?: rewritten?.let(RoundDecision::Rewrite) ?: RoundDecision.Pass
     }
 
     private suspend fun checkStop(blocks: List<JsonObject>, continues: Int): RoundDecision? =
-        when (val stop = hooks.onStop(session, blocks, emit.textOf(blocks))) {
+        when (val stop = hooks.phaseTwo.onStop(session, blocks, emit.textOf(blocks))) {
             is HookRuns.StopDecision.Refused -> RoundDecision.Refuse(stop.mode, stop.reason)
             is HookRuns.StopDecision.Continue ->
-                if (continues < MAX_ON_STOP_CONTINUES) RoundDecision.Continue(stop.text) else null
+                if (continues < MAX_ON_STOP_CONTINUES) RoundDecision.Continue(stop.text, blocks) else null
             is HookRuns.StopDecision.Replace -> RoundDecision.Replace(stop.text)
             HookRuns.StopDecision.Pass -> null
         }

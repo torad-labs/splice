@@ -8,7 +8,6 @@
 package splice.usage.sources
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.head.usage.BucketBytes
@@ -19,8 +18,6 @@ import splice.head.usage.EconomicsBucket
 import splice.head.usage.EconomicsTurnCounts
 import splice.storage.io.SecureFile
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Path
 
 // why: which hours a torn line may hold decides which hours are not read and which the backfill leaves out, and a
 // judgment or a backfill edge kept under an older rule stays wrong while its rollup and files stand, so a kept hour
@@ -33,8 +30,18 @@ import java.nio.file.Path
 // stop left that evening kept three hours of claude-splice and claudex not read under rule 3.
 internal const val TEAR_RULE = 4
 
-/** One hour's answer: the rollup signature it answered, the probes to take off, or why the hour cannot be shown. */
-internal data class ProbeJudged(val signature: List<Long>, val probes: EconomicsBucket?, val gap: ProbeGap?)
+/** The rollup's cost counts that decide whether a lost probe may be in an hour and whether its probes fit in it. */
+@Serializable
+internal data class ProbeCosts(val unpricedTurns: Long, val failedTurns: Long? = null, val priced: Boolean)
+
+/** One hour's answer: the rollup signature and cost counts it answered, the probes to take off, or why the hour cannot
+ *  be shown. The [costs] are null in an answer kept by a build that did not record them. */
+internal data class ProbeJudged(
+    val signature: List<Long>,
+    val probes: EconomicsBucket?,
+    val gap: ProbeGap?,
+    val costs: ProbeCosts?,
+)
 
 /** The answers a previous run kept, and the files they were judged from (null when that run could not mark them). */
 internal data class KeptJudgments(val judged: Map<Long, ProbeJudged>, val stamp: PerfSourceStamp?)
@@ -80,11 +87,12 @@ internal data class SavedJudgment(
     val signature: List<Long>,
     val probes: SavedProbeSums? = null,
     val gap: String? = null,
+    val costs: ProbeCosts? = null,
 ) {
     /** The answer, or null when the gap names none this build knows, so the hour is judged again. */
     fun judged(): ProbeJudged? {
         val known = gap?.let { name -> ProbeGap.entries.firstOrNull { it.name == name } ?: return null }
-        return ProbeJudged(signature, probes?.bucket(hour), known)
+        return ProbeJudged(signature, probes?.bucket(hour), known, costs)
     }
 }
 
@@ -99,15 +107,15 @@ internal data class SavedJudgments(
 /** Where one head's judged hours are kept: `<head>-perf-probe-judgments.json`, beside the live request log. */
 internal class ProbeJudgments(private val files: PerfReadFiles) {
     private val path = files.stateFile("probe-judgments")
-    private val json = SpliceJson.ignoreUnknown
+    private val state = KeptStateFile(path, SavedJudgments.serializer(), "probe_judgments")
 
     /** What a previous run kept; a missing or unreadable file keeps nothing, so every hour is judged as before. */
     fun load(): KeptJudgments? {
-        val kept = decoded() ?: return null
+        val kept = state.load() ?: return null
         val judged = kept.hours.mapNotNull { saved -> saved.judged()?.let { saved.hour to it } }
             .filter { (_, answer) -> answer.gap == null || kept.tearRule == TEAR_RULE }.toMap()
         val stamp = kept.marks?.let { marks ->
-            files.stampOf(marks.map { PerfFileMark(Path.of(it.path), it.fileKey, it.size, it.checksum) })
+            files.stampOf(marks.map { PerfFileMark(it.path, it.fileKey, it.size, it.checksum) })
         }
         return KeptJudgments(judged, stamp)
     }
@@ -115,31 +123,16 @@ internal class ProbeJudgments(private val files: PerfReadFiles) {
     /** Best effort: answers that cannot be kept are judged again after the next restart, as before. */
     fun save(judged: Map<Long, ProbeJudged>, stamp: PerfSourceStamp?) {
         try {
-            val marks = stamp?.marks?.map { SavedPerfMark(it.path.toString(), it.fileKey, it.size, it.checksum) }
+            val marks = stamp?.marks?.map { SavedPerfMark(it.path, it.fileKey, it.size, it.checksum) }
             val hours = judged.entries.sortedBy { it.key }.map { (hour, answer) ->
-                SavedJudgment(hour, answer.signature, answer.probes?.let(::sums), answer.gap?.name)
+                SavedJudgment(hour, answer.signature, answer.probes?.let(::sums), answer.gap?.name, answer.costs)
             }
-            val text = json.encodeToString(SavedJudgments.serializer(), SavedJudgments(marks, hours, TEAR_RULE))
+            val saved = SavedJudgments(marks, hours, TEAR_RULE)
+            val text = SpliceJson.ignoreUnknown.encodeToString(SavedJudgments.serializer(), saved)
             SecureFile.writeAtomic0600(path, text)
         } catch (failure: IOException) {
             // The answers still stand in memory for this run.
             HandledFailures.record("probe_judgments.save", failure)
-        }
-    }
-
-    private fun decoded(): SavedJudgments? {
-        if (!Files.exists(path)) return null
-        return try {
-            json.decodeFromString(SavedJudgments.serializer(), Files.readString(path))
-        } catch (failure: IOException) {
-            HandledFailures.record("probe_judgments.load_io", failure)
-            null
-        } catch (failure: SerializationException) {
-            HandledFailures.record("probe_judgments.load_serialization", failure)
-            null
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("probe_judgments.load_invalid", failure)
-            null
         }
     }
 

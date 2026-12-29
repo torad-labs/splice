@@ -5,12 +5,18 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import splice.codemode.host.HostLaunch
+import splice.core.util.Cancellables
 import splice.upstream.codemode.CodeModeCall
+import splice.upstream.codemode.CodeModeLimits
+import splice.upstream.codemode.CodeModeProtocol
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import java.io.FilterOutputStream
@@ -24,7 +30,7 @@ class CodeModeRuntimeTest {
 
     @Test
     fun `dependent await yields a second batch without restarting source`() = runBlocking {
-        runtime().use { runtime ->
+        referenceRuntime().use { runtime ->
             val cell = runtime.start(
                 source = """
                     const first = await tools.call("Read", {file: "first"});
@@ -45,7 +51,7 @@ class CodeModeRuntimeTest {
      *  The old eight-call cap split the settled read group and made the script cross two tool barriers. */
     @Test
     fun `calls past one batch wait for the next batch and keep their ids in step`() = runBlocking {
-        runtime().use { runtime ->
+        referenceRuntime().use { runtime ->
             val cell = runtime.start(
                 source = """
                     const reads = await Promise.allSettled(
@@ -67,7 +73,7 @@ class CodeModeRuntimeTest {
 
     @Test
     fun `new calls carry completed script output while sibling callback remains outstanding`() = runBlocking {
-        runtime().use { runtime ->
+        referenceRuntime().use { runtime ->
             val cell = runtime.start(
                 source = """
                     const winner = await Promise.race([
@@ -122,8 +128,41 @@ class CodeModeRuntimeTest {
         }
     }
 
-    private fun runtime(): JvmCodeModeRuntime =
-        JvmCodeModeRuntime(launch = HostLaunch(classpath = testClasspath), advanceTimeoutMs = SCRIPT_DEADLINE_MS)
+    @Test
+    @Timeout(60)
+    fun `calls that fill a frame to its last byte arrive in two batches`() = runBlocking {
+        val bare = CodeModeWire.callsFrame(
+            listOf("1", "2").map { CodeModeCall(it, "Read", buildJsonObject { put("pad", "") }) },
+        )
+        val room = CodeModeLimits.MAX_FRAME_BYTES - CodeModeProtocol.encodeFrame(bare).size
+        referenceRuntime().use { runtime ->
+            val cell = runtime.start(
+                source = """
+                    const pads = [${room / 2}, ${room - room / 2}];
+                    const read = await Promise.all(pads.map(size => tools.call("Read", {pad: "x".repeat(size)})));
+                    return read.join(",");
+                """.trimIndent(),
+                tools = setOf("Read"),
+            )
+            assertEquals(listOf("1"), calls(cell.advance()).map(CodeModeCall::id))
+            assertEquals(listOf("2"), calls(cell.advance(listOf(CodeModeResult("1", "a")))).map(CodeModeCall::id))
+            assertEquals("a,b", completed(cell.advance(listOf(CodeModeResult("2", "b")))).output)
+        }
+    }
+
+    @Test
+    @Timeout(60)
+    fun `a script with tool names that cannot be sent is refused before a host starts`() = runBlocking {
+        val spawn = HeldExitSpawn()
+        JvmCodeModeRuntime(launch = HostLaunch(classpath = testClasspath, spawn = spawn)).use { runtime ->
+            val tooLong = (1..9).map { "$it".padEnd(CodeModeLimits.MAX_TEXT_BYTES, 'x') }.toSet()
+            for (tools in listOf(setOf(" "), tooLong)) {
+                val refused = Cancellables.runCatchingBestEffort { runtime.start("return 1;", tools) }
+                assertTrue(refused.exceptionOrNull() is IllegalArgumentException, "$refused")
+            }
+            assertFalse(spawn.first.isDone, "a refused script started a host")
+        }
+    }
 
     private fun calls(step: CodeModeStep): List<CodeModeCall> {
         assertTrue(step is CodeModeStep.Calls)

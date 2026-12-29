@@ -35,29 +35,17 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
 import splice.core.auth.ClientAuthProvider
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.PerfKeys
-import splice.core.turn.WatchdogBudget
-import splice.dialect.anthropic.PassthroughProvider
-import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.wire.WireTap
 import splice.storage.ActivityDays
 import splice.storage.io.AsyncFileIo
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.time.Duration.Companion.seconds
 
 private const val MGMT_KEY = "mgmt-key-for-the-wire-test"
 
@@ -76,18 +64,7 @@ private class BodyRecordingUpstream {
             val received = ex.requestBody.readAllBytes()
             sizes += received.size
             bodies += received.decodeToString()
-            val body = buildString {
-                append("event: message_start\ndata: {\"type\":\"message_start\",")
-                append("\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n")
-                append("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,")
-                append("\"content_block\":{\"type\":\"text\"}}\n\n")
-                append("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,")
-                append("\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n")
-                append("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
-                append("event: message_delta\ndata: {\"type\":\"message_delta\",")
-                append("\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n")
-                append("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
-            }.toByteArray()
+            val body = messagesStream().toByteArray()
             ex.responseHeaders.add("Content-Type", "text/event-stream")
             ex.sendResponseHeaders(200, body.size.toLong())
             ex.responseBody.use { it.write(body) }
@@ -96,12 +73,6 @@ private class BodyRecordingUpstream {
     }
 
     fun stop() = server.stop(0)
-}
-
-private class WireTestApiKeyAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.ApiKey("splice-held-secret", "x-api-key", "")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
 }
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -114,24 +85,11 @@ class HeadWireTapTest {
     private val heads = mutableListOf<HeadServer>()
     private val perfPaths = mutableMapOf<Int, Path>()
 
-    private val catalog = ModelCatalog(
-        discoveryPrefix = "claude-splice--",
-        models = listOf(ModelEntry("claude-fable-5", "Claude Fable 5", contextWindow = 200_000)),
-        defaultContextWindow = 200_000,
-    )
+    private val catalog = fableCatalog()
 
     private fun startHead(wireTap: WireTap?, forwardClientAuth: Boolean = false, traced: Boolean = false): Int {
-        val provider = PassthroughProvider(
-            tuning = ProviderTuning(
-                name = ProviderName(key = "anthropic", label = "claude-splice"),
-                catalog = catalog,
-                pinnedModel = "claude-fable-5",
-                auth = if (forwardClientAuth) ClientAuthProvider("claude-splice") else WireTestApiKeyAuth(),
-                locations = ProviderLocations(baseUrl = upstream.baseUrl),
-                watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-            ),
-            quirks = PassthroughQuirks(providerTag = "claude-splice"),
-        )
+        val auth = if (forwardClientAuth) ClientAuthProvider("claude-splice") else HeldKeyAuth()
+        val provider = fableProvider(catalog, auth, upstream.baseUrl)
         val head = HeadServer(
             provider = provider,
             // 0: the head binds an OS-assigned port and reports it after start (no lease-then-bind

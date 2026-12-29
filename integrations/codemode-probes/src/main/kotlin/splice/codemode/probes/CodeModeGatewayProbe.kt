@@ -15,9 +15,13 @@ public object CodeModeGatewayProbe {
         val observed = when (id) {
             "history.append-only" -> CodeModeGatewayProbeHistory(support).append()
             "history.restart" -> CodeModeGatewayProbeHistory(support).restart(phase)
-            "history.replay-is-not-steering" -> CodeModeGatewayBridgeProbe(support, parallelCallbacks = true).replay()
+            "history.replay-is-not-steering" -> CodeModeGatewayBridgeReplay(
+                CodeModeGatewayBridgeProbeState(support, parallelCallbacks = true),
+            ).run()
             "history.real-steering" -> CodeModeGatewayBridgeSteering(support).run()
-            "history.cleared-results" -> CodeModeGatewayBridgeProbe(support).cleared()
+            "history.cleared-results" -> CodeModeGatewayBridgeCleared(
+                CodeModeGatewayBridgeProbeState(support, parallelCallbacks = false),
+            ).run()
             else -> error("unsupported gateway probe $id")
         }
         return buildJsonObject {

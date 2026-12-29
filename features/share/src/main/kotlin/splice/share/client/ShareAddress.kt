@@ -17,20 +17,20 @@ public class ShareAddress {
      *  commands and its door listens there (door-network); as it is otherwise. */
     public fun onSharePort(server: String): String = try {
         val uri = URI.create(server)
-        val bare = uri.scheme == "http" && uri.port == -1
-        uri.rawAuthority?.takeIf { bare }?.let { "http://$it:${ShareConfig().port}" } ?: server
+        val bare = uri.scheme.equals("http", ignoreCase = true) && uri.port == -1
+        // An address may end in a colon and name no port after it (`http://devbox:`).
+        uri.rawAuthority?.takeIf { bare }?.let { "http://${it.removeSuffix(":")}:${ShareConfig().port}" } ?: server
     } catch (failure: IllegalArgumentException) {
         HandledFailures.record("cli.remote_names.parse_share_url", failure)
         server
     }
 
     /** [address] without a trailing slash when it names a server and nothing after it (`http://devbox.lan:3097`);
-     *  null when it names more, as a command's address does. */
+     *  null when it names more, as a command's address does, or no server (`http:///`). */
     public fun serverOnly(address: String): String? = try {
         val uri = URI.create(address)
-        address.trimEnd('/').takeIf {
-            uri.rawPath.orEmpty().trim('/').isEmpty() && uri.rawQuery == null && uri.rawFragment == null
-        }
+        val alone = uri.rawPath.orEmpty().trim('/').isEmpty() && uri.rawQuery == null && uri.rawFragment == null
+        address.trimEnd('/').takeIf { alone && uri.rawAuthority != null }
     } catch (failure: IllegalArgumentException) {
         HandledFailures.record("cli.remote_names.parse_server_url", failure)
         null

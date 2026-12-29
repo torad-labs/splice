@@ -54,8 +54,8 @@ class ResponsesUnknownBlockTest {
         val output = built.getValue("input").jsonArray.map { it.jsonObject }
             .single { it["type"]?.jsonPrimitive?.content == "function_call_output" }["output"]!!.jsonArray
             .joinToString("\n") { it.jsonObject["text"]?.jsonPrimitive?.content.orEmpty() }
-        assertTrue(output.orEmpty().contains("web_search_result block omitted by claudex proxy")) { output.orEmpty() }
-        assertFalse(output.orEmpty().contains("SECRET-RESULT-TITLE"))
+        assertTrue(output.contains("web_search_result block omitted by claudex proxy")) { output }
+        assertFalse(output.contains("SECRET-RESULT-TITLE"))
     }
 
     @Test

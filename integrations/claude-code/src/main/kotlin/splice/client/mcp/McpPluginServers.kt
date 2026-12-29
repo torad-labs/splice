@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import splice.client.Keys
+import splice.storage.io.PathProbe
 import java.nio.file.Path
 
 private const val INSTALLED_PLUGINS_FILE = "installed_plugins.json"
@@ -44,15 +45,17 @@ internal class McpPluginServers(private val pluginsDir: Path, private val json: 
         }
     }
 
-    /** The install made for [project], else the user install, else none. */
+    /** The install made for [project], else the user install, else none. A record whose path is no path is no
+     *  install. */
     private fun install(records: JsonArray, project: Path): Path? {
-        val objects = records.filterIsInstance<JsonObject>()
-        val own = objects.firstOrNull { text(it, INSTALL_SCOPE_KEY) != USER_INSTALL_SCOPE && projectOf(it) == project }
-        val chosen = own ?: objects.firstOrNull { text(it, INSTALL_SCOPE_KEY) == USER_INSTALL_SCOPE }
-        return chosen?.let { text(it, INSTALL_PATH_KEY) }?.let { Path.of(it) }
+        val installs = records.filterIsInstance<JsonObject>()
+            .mapNotNull { record -> path(record, INSTALL_PATH_KEY)?.let { record to it } }
+        val (user, own) = installs.partition { (record, _) -> text(record, INSTALL_SCOPE_KEY) == USER_INSTALL_SCOPE }
+        return (own.firstOrNull { (record, _) -> path(record, INSTALL_PROJECT_KEY) == project } ?: user.firstOrNull())
+            ?.second
     }
 
-    private fun projectOf(record: JsonObject): Path? = text(record, INSTALL_PROJECT_KEY)?.let { Path.of(it) }
+    private fun path(record: JsonObject, key: String): Path? = text(record, key)?.let(PathProbe::spelled)
 
     private fun pluginServers(id: String, root: Path, folder: Path): List<McpPlannedServer> {
         val plugin = id.substringBefore(PLUGIN_ID_SEPARATOR)

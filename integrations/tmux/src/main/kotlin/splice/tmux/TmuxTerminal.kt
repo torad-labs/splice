@@ -123,10 +123,16 @@ public class TmuxTerminal(
     }
 
     /** A capture tmux refused throws with tmux's own line, as one that did not answer does: a screen splice could not
-     *  read is never an empty one, which a caller would take for an empty prompt. */
+     *  read is never an empty one, which a caller would take for an empty prompt. A pane splice opened is read only
+     *  while it is still that pane ([isOpen]); tmux answers both in one call, so no restart comes between them. */
     override fun screen(pane: SessionPane): String {
         val at = paneOf(pane) ?: return ""
-        return tmux.must(listOf("capture-pane", "-p", "-t", at.id), at.socket)
+        val asked = listOf(ASK, "-p", "-t", at.id, "#{pane_pid}", ";", "capture-pane", "-p", "-t", at.id)
+        val shown = tmux.must(asked, at.socket)
+        if (at.owner != null && shown.substringBefore('\n').toLongOrNull() != at.owner) {
+            throw IOException("tmux pane ${at.id} no longer runs the session splice opened in it")
+        }
+        return shown.substringAfter('\n')
     }
 
     override fun close(pane: SessionPane) {
@@ -213,8 +219,13 @@ public class TmuxTerminal(
         val marked = tmux.run(listOf(SHOW_OPTIONS, "-p", "-q", "-v", "-t", at.id, HELD_MARK), at.socket)
         val before = marked.out.trim().takeIf { marked.ok && it.isNotEmpty() } ?: return
         val back = if (before == INHERITED) listOf("-u", REMAIN_ON_EXIT) else listOf(REMAIN_ON_EXIT, before)
-        tmux.run(listOf(SET_OPTION, "-p", "-t", at.id) + back, at.socket)
-        tmux.run(listOf(SET_OPTION, "-p", "-u", "-t", at.id, HELD_MARK), at.socket)
+        val restored = tmux.run(listOf(SET_OPTION, "-p", "-t", at.id) + back, at.socket)
+        if (restored.ok) {
+            tmux.run(listOf(SET_OPTION, "-p", "-u", "-t", at.id, HELD_MARK), at.socket)
+        } else if (isOpen(pane)) {
+            // The mark is the only record of what the pane had, so it stays for the next release.
+            throw IOException("tmux pane ${at.id} is still held: ${restored.out.trim()}")
+        }
     }
 
     /** The pane an opaque id names, or null when it names no pane at all.
@@ -236,11 +247,7 @@ public class TmuxTerminal(
 /** The keys tmux sends for what the console asks to do. */
 private object TmuxKeys {
     /** Every key [key] is pressed as, in order. */
-    fun names(key: SessionKey): List<String> = if (key == SessionKey.CLEAR) {
-        List(CLEAR_PRESSES) { "C-u" }
-    } else {
-        listOf(name(key))
-    }
+    fun names(key: SessionKey): List<String> = List(if (key == SessionKey.CLEAR) CLEAR_PRESSES else 1) { name(key) }
 
     /** The key tmux sends for what the console asked to do. Every case is listed and there is no `else`: the
      *  day a key is added to the contract, this is a compile error rather than a press that quietly does

@@ -3,6 +3,7 @@
 package splice.harness.hook
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.core.parse.lenientJson
 import splice.core.util.JsonScalars
 
@@ -28,18 +29,26 @@ internal class HookWire {
 
     private fun read(name: String, obj: JsonObject, mode: String): HookWireAnswer = when (name) {
         "pass" -> HookWireAnswer.Parsed(HookAnswer.Pass)
-        "context" -> HookWireAnswer.Parsed(HookAnswer.AddContext(JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty()))
-        "model" -> HookWireAnswer.Parsed(chosenModel(obj))
+        "context" -> holding(name, text(obj)?.let(HookAnswer::AddContext))
+        "model" -> holding(name, chosenModel(obj))
         "refuse" -> HookWireAnswer.Parsed(reason(obj, mode))
         "rewrite" -> rewritten(obj)
-        "replace" -> HookWireAnswer.Parsed(HookAnswer.Replace(JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty()))
-        "continue" -> HookWireAnswer.Parsed(HookAnswer.Continue(JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty()))
+        "replace" -> holding(name, text(obj)?.let(HookAnswer::Replace))
+        "continue" -> holding(name, text(obj)?.let(HookAnswer::Continue))
         else -> HookWireAnswer.Invalid("returned an unknown answer")
     }
 
-    private fun chosenModel(obj: JsonObject): HookAnswer = HookAnswer.ChooseModel(
-        JsonScalars.str(obj, HOOK_MODEL_KEY) ?: JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty(),
-    )
+    /** [answer], or null where a [name] answer came without the field it is made of. */
+    private fun holding(name: String, answer: HookAnswer?): HookWireAnswer =
+        answer?.let(HookWireAnswer::Parsed) ?: HookWireAnswer.Invalid("returned $name without its value")
+
+    /** The text [obj] holds, which may be empty but not missing. */
+    private fun text(obj: JsonObject): String? =
+        (obj[HOOK_TEXT_KEY] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun chosenModel(obj: JsonObject): HookAnswer? =
+        (JsonScalars.str(obj, HOOK_MODEL_KEY) ?: JsonScalars.str(obj, HOOK_TEXT_KEY))
+            ?.takeIf(String::isNotBlank)?.let(HookAnswer::ChooseModel)
 
     private fun reason(obj: JsonObject, mode: String): HookAnswer {
         val reason = JsonScalars.str(obj, HOOK_REASON_KEY) ?: JsonScalars.str(obj, HOOK_TEXT_KEY)

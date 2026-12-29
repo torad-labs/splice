@@ -39,6 +39,9 @@ import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Path
 
+private const val MILLIS_PER_SECOND = 1_000L
+private const val SAID_SECONDS_AGO = 4L
+
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ClientVersionSurfaceTest {
     private val client = HttpClient(CIO) { expectSuccess = false }
@@ -89,7 +92,8 @@ class ClientVersionSurfaceTest {
         val paths = StatePaths(baseOverride = tempDir.resolve("state"))
         val mgmt = MgmtKey(paths)
         key = mgmt.get()
-        val waits = HeldSaying("session-waits", "Reading the request", "cyan", System.currentTimeMillis() - 4_000L)
+        val saidAt = System.currentTimeMillis() - SAID_SECONDS_AGO * MILLIS_PER_SECOND
+        val waits = HeldSaying("session-waits", "Reading the request", "cyan", saidAt)
         val server = controlServerFor(
             // the OS assigns the port at bind time; it is read back below, so nothing can take it first
             port = 0,
@@ -103,8 +107,10 @@ class ClientVersionSurfaceTest {
             val waiting = statusline(server.listeningPort, "session-waits")
             val running = statusline(server.listeningPort, "session-runs")
             // the turn's message in its colour, then how long ago it came, ahead of the model's name
-            val said = Regex("\u001B\\[36mReading the request\u001B\\[0m\u001B\\[2m · [4-9]s ago")
-            assertTrue(said.containsMatchIn(waiting), waiting)
+            val said = Regex("\u001B\\[36mReading the request\u001B\\[0m\u001B\\[2m · (\\d+)s ago")
+            val age = checkNotNull(said.find(waiting)) { waiting }.groupValues[1].toLong()
+            val sinceSaid = (System.currentTimeMillis() - saidAt) / MILLIS_PER_SECOND
+            assertTrue(age in SAID_SECONDS_AGO..sinceSaid, "said $sinceSaid s ago, and the line reads: $waiting")
             assertTrue(waiting.indexOf("Reading the request") < waiting.indexOf("Model"), waiting)
             assertFalse(running.contains("Reading the request"), running)
         } finally {

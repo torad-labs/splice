@@ -22,6 +22,7 @@ import splice.core.util.HandledFailures
 import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 private const val PROBE_TIMEOUT_S = 30L
@@ -64,18 +65,31 @@ private fun foreignProcess(mode: String, file: Path): Process {
 }
 
 /** What a DIFFERENT process sees: "acquired" means this JVM's lock is not actually held. */
-private fun foreignAttempt(file: Path): String? {
-    val p = foreignProcess(PROBE, file)
-    val answer = answerOf(p)
-    p.waitFor(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
-    return answer
+internal fun foreignAttempt(file: Path): String? {
+    val probe = foreignProcess(PROBE, file)
+    try {
+        val answer = answerOf(probe)
+        check(probe.waitFor(PROBE_TIMEOUT_S, TimeUnit.SECONDS)) { "the other process said $answer and never exited" }
+        return answer
+    } finally {
+        reap(probe)
+    }
 }
 
-/** The child's verdict line. A JVM may print launcher notices (JAVA_TOOL_OPTIONS) on the merged stream first. */
-private fun answerOf(child: Process): String? =
+/** Ends [child] whatever it is doing, and returns once it is gone and holds no lock. */
+private fun reap(child: Process) {
+    child.destroyForcibly()
+    child.waitFor()
+}
+
+/** The child's verdict line. A JVM may print launcher notices (JAVA_TOOL_OPTIONS) on the merged stream first. It is
+ *  read on a thread of its own, so a child that says nothing fails the test at the bound; ending the child ends the
+ *  read. */
+private fun answerOf(child: Process): String? = CompletableFuture.supplyAsync {
     child.inputStream.bufferedReader().let { reader -> generateSequence(reader::readLine) }
         .map(String::trim)
         .firstOrNull { it in VERDICTS }
+}.get(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
 
 class DaemonLockCrossProcessTest {
 
@@ -97,6 +111,20 @@ class DaemonLockCrossProcessTest {
             winner.close()
         }
         assertEquals("acquired", foreignAttempt(file), "and after close the lock is genuinely free")
+    }
+
+    @Test
+    fun `a state dir reached through a link is the same lock - DR-162`(@TempDir tmp: Path) {
+        val real = java.nio.file.Files.createDirectories(tmp.resolve("real"))
+        val alias = java.nio.file.Files.createSymbolicLink(tmp.resolve("alias"), real)
+        val winner = DaemonLock(real.resolve("daemon.lock"))
+        assertTrue(winner.tryAcquire())
+        try {
+            assertFalse(DaemonLock(alias.resolve("daemon.lock")).tryAcquire(), "the link names the lock already held")
+            assertEquals("refused", foreignAttempt(real.resolve("daemon.lock")), "and the winner still holds it")
+        } finally {
+            winner.close()
+        }
     }
 
     @Test
@@ -146,14 +174,17 @@ class DaemonLockCrossProcessTest {
         DaemonLock(file).use { seed -> assertTrue(seed.tryAcquire(), "create the file and free it again") }
 
         val holder = foreignProcess(HOLD, file)
+        val letGo: Boolean
         try {
             assertEquals("held", answerOf(holder), "the foreign holder must be armed")
             val blocked = DaemonLock(file)
             assertFalse(blocked.tryAcquire(), "a foreign process holds it, so we lose")
         } finally {
             holder.outputStream.close() // stdin EOF — the holder exits and the lock is released
-            holder.waitFor(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
+            letGo = holder.waitFor(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
+            reap(holder)
         }
+        assertTrue(letGo, "the foreign holder exits once its stdin closes")
         // The reservation is only a stand-in for a lock we actually hold; losing must not keep it.
         val retry = DaemonLock(file)
         assertTrue(retry.tryAcquire(), "a lost acquire must not bar this process from ever winning")

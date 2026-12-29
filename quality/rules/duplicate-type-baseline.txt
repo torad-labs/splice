@@ -60,8 +60,6 @@ Pending	features/sessions/src/main/kotlin/splice/sessions/peerhost/codex/CodexIp
 Pending	integrations/mcp/src/main/kotlin/splice/control/mcp/McpPending.kt
 ProjectRegistration	features/desktop/src/main/kotlin/splice/desktop/ProjectRegistration.kt
 ProjectRegistration	integrations/storage/src/main/kotlin/splice/storage/compaction/ProjectLookupFiles.kt
-QuotaWindowView	core/src/main/kotlin/splice/core/usage/QuotaView.kt
-QuotaWindowView	features/accounts/src/main/kotlin/splice/accounts/pool/JoinedQuota.kt
 RecordChange	core/src/main/kotlin/splice/core/storage/StateRecords.kt
 RecordChange	features/harness/src/main/kotlin/splice/harness/threads/ThreadRecords.kt
 Refusal	features/server/src/main/kotlin/splice/server/relay/TurnAdmission.kt

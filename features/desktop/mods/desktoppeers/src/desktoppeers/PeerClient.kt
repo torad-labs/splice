@@ -39,9 +39,11 @@ internal class PeerClient : MailRoute {
     override fun call(project: Project, path: String, body: JsonObject?): JsonObject {
         if (!owners.live(project.owner)) throw MailFailure("Project process ended")
         if (project.name !in bindings.keys) bindings.entries.removeIf { !owners.live(it.value.project.owner) }
-        val binding = bindings.compute(project.name) { _, old ->
-            if (old?.project == project && Files.isRegularFile(old.file)) old else register(project)
-        } ?: throw MailFailure("Registration unavailable")
+        val binding = checkNotNull(
+            bindings.compute(project.name) { _, old ->
+                if (old?.project == project && Files.isRegularFile(old.file)) old else register(project)
+            },
+        )
         if (path.isEmpty() && body == null) return request("", management(), null)
         require(path.startsWith("/self/"))
         return request(path, Files.readString(binding.file).trim(), body)

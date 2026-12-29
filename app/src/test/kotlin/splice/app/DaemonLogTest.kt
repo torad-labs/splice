@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.lifecycle.start.BOOT_LOG_FLAG
 import splice.storage.io.AsyncFileIo
+import splice.storage.io.FilesListing
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -62,16 +63,17 @@ class DaemonLogTest {
     // while the real loss, no daemon.log at all, went unsaid.
     @Test
     fun `a logs dir that cannot be made is said as a lost daemon log, not as an open one`(@TempDir tmp: Path) {
-        val boundary = DaemonBoundary()
+        val protection = BootProtection(FilesListing)
         val blocker = Files.writeString(tmp.resolve("a-file"), "")
         val unmakeable = blocker.resolve("logs")
 
-        val said = boundary.logsDirProblem(unmakeable)
+        val said = protection.logsDirProblem(unmakeable)
 
         assertTrue(said?.contains("could not be created") == true, said.toString())
         assertTrue(said!!.contains("no daemon.log is kept"), said)
         assertTrue(!said.contains("other local users"), said)
-        assertEquals(null, boundary.logsDirProblem(tmp.resolve("makeable")), "a dir it can make and hold says nothing")
+        val made = protection.logsDirProblem(tmp.resolve("makeable"))
+        assertEquals(null, made, "a dir it can make and hold says nothing")
     }
 
     // 3. The STAMP. daemon.log rotates by size, so one file spans days with no marker between them,
@@ -119,6 +121,7 @@ class DaemonLogTest {
 
         log("second line whose rotate now fails because the source is gone")
         drainToDisk()
+        assertFalse(Files.exists(logs.resolve("daemon.log.1")), "nothing was there to roll")
         log("third line must land")
         drainToDisk()
 
@@ -143,16 +146,10 @@ class DaemonLogTest {
         drainToDisk()
         Files.delete(logs.resolve("daemon.log")) // external logrotate removed the file
 
-        val captured = java.io.ByteArrayOutputStream()
-        val realErr = System.err
-        System.setErr(java.io.PrintStream(captured, true))
-        try {
+        val stderr = capturingStderr {
             log("second line whose rotate now fails because the source is gone")
             drainToDisk()
-        } finally {
-            System.setErr(realErr)
         }
-        val stderr = captured.toString()
         assertTrue(stderr.contains("[daemon-log] write/rotate failed"), "the failure is announced, got: $stderr")
         assertTrue(stderr.contains("size reconciled to 0"), "the reconciled size is named, got: $stderr")
     }
@@ -194,8 +191,11 @@ class DaemonLogTest {
     fun `a line daemon-log could not take still reaches the boot log`(@TempDir tmp: Path) {
         val notADir = tmp.resolve("logs").also { Files.writeString(it, "a file where the logs dir belongs") }
 
+        // Once the boot has ended no line is copied to stderr, so what is read there is the refused line's own way out.
+        val process = DaemonProcess(listOf("daemon", BOOT_LOG_FLAG)).also { it.bootEnded() }
+
         val stderr = capturingStderr {
-            DaemonProcess(listOf("daemon", BOOT_LOG_FLAG)).persistentLogger(notADir)("[v4-258] nowhere else")
+            process.persistentLogger(notADir)("[v4-258] nowhere else")
             drainToDisk()
         }
 

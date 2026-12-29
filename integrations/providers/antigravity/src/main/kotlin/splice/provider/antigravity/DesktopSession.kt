@@ -65,6 +65,7 @@ internal class DesktopSession(
     private val invocation = SkillInvocation()
 
     override val agy: AgySession? get() = state.session
+    override val withoutAgy: String get() = state.unusable ?: AGY_ENDED
     override val skills: SkillShelf get() = partsFactory.skills
     override val commands: List<AgyCommand>
         get() = lists.mergeCommands(state.agyCommands.orEmpty(), skills.current.typed)
@@ -229,7 +230,7 @@ internal class DesktopSession(
                 val uuid = UUID.randomUUID().toString()
                 val content = JsonPrimitive(message.content)
                 if (state.session == null) {
-                    PeerSubmit.Failed(state.unusable ?: AGY_ENDED)
+                    PeerSubmit.Failed(withoutAgy)
                 } else {
                     submitUser(p, message.userFrame(uuid, content), uuid, content, fromPeer = true)
                 }
@@ -299,7 +300,7 @@ internal class DesktopSession(
             state.prompts += sent
             PeerSubmit.Sent
         } else {
-            val reason = state.unusable ?: AGY_ENDED
+            val reason = withoutAgy
             if (state.prompts.isEmpty()) {
                 state.turn?.say(reason)
                 finish(reason)

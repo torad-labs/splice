@@ -50,7 +50,7 @@ class StatuslineScaledRowTest {
     }
 
     @Test
-    fun `an open Claude head learns the divisor while presented and 1m rows do not`() {
+    fun `an open Claude head learns the divisor from its own and presented rows, and a 1m row teaches nothing`() {
         val open = ModelCatalog(
             discoveryPrefix = "claude-splice--",
             models = emptyList(),

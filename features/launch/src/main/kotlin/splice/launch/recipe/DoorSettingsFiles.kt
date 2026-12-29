@@ -33,8 +33,8 @@ internal class DoorSettingsFiles(private val dir: Path) {
         sweep()
         val stem = launchId?.takeIf(::isPid) ?: UUID.randomUUID().toString()
         val file = dir.resolve("$SETTINGS_FILE_PREFIX$stem$SETTINGS_FILE_SUFFIX")
-        writeFile(file, json)
-        writeFile(dir.resolve("$CALLER_FILE_PREFIX$stem$SETTINGS_FILE_SUFFIX"), callerJson)
+        SecureFile.writeAtomic0600(file, json)
+        SecureFile.writeAtomic0600(dir.resolve("$CALLER_FILE_PREFIX$stem$SETTINGS_FILE_SUFFIX"), callerJson)
         return file
     }
 
@@ -58,7 +58,7 @@ internal class DoorSettingsFiles(private val dir: Path) {
             }
             ensureDir()
             val handoff = dir.resolve("$RELAUNCH_FILE_PREFIX${UUID.randomUUID()}$SETTINGS_FILE_SUFFIX")
-            writeFile(handoff, caller.toString())
+            SecureFile.writeAtomic0600(handoff, caller.toString())
             handoff
         }.getOrElse { throw CallerSettingsUnavailable(it) }
     }
@@ -67,10 +67,6 @@ internal class DoorSettingsFiles(private val dir: Path) {
         SecureFile.ownerOnlyDirectory(dir)?.let { why ->
             throw IOException("door settings directory is not owner-only: $why")
         }
-    }
-
-    private fun writeFile(file: Path, json: String) {
-        SecureFile.writeAtomic0600(file, json)
     }
 
     private fun sweep() {

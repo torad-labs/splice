@@ -6,10 +6,11 @@ import { verifyRunBinding } from './identity';
 import { readRetainedEvidence } from './retained';
 import { compareWireFingerprints } from './wire-fingerprint';
 export async function readRun(directory: string) {
-  const manifest: Manifest = await Bun.file(join(directory, 'manifest.json')).json(); validate(manifest);
+  const manifestBytes = await Bun.file(join(directory, 'manifest.json')).text();
+  const manifest: Manifest = JSON.parse(manifestBytes); validate(manifest);
   const receipt = await Bun.file(join(directory, 'receipt.json')).json();
   const raw = await Bun.file(join(directory, 'samples.jsonl')).text();
-  if (hash(raw) !== receipt.samples_sha256 || hash(await Bun.file(join(directory, 'manifest.json')).text()) !== receipt.manifest_sha256) throw new Error('receipt_digest_mismatch');
+  if (hash(raw) !== receipt.samples_sha256 || hash(manifestBytes) !== receipt.manifest_sha256) throw new Error('receipt_digest_mismatch');
   const rows: Sample[] = raw.trim() ? raw.trimEnd().split('\n').map(line => JSON.parse(line)) : [];
   if (rows.length !== receipt.sample_count || new Set(rows.map(r => r.sequence)).size !== rows.length) throw new Error('sample_count_or_sequence_mismatch');
   const observationBytes = await Bun.file(join(directory, 'observations.json')).text();
@@ -38,7 +39,7 @@ export async function analyze(baseline: string, candidate: string, retainedDirec
   if (baselineBinding?.status === 'fulfilled' && candidateBinding?.status === 'fulfilled' && new Set([...baselineBinding.value, ...candidateBinding.value].map(id => id.base_config_sha256)).size !== 1) reasons.push('incompatible_process_configuration');
   if (b.manifest.experiment_stage !== 'steady' || c.manifest.experiment_stage !== 'steady') reasons.push('calibration_not_capacity_evidence');
   const provenanceB = b.manifest.provenance as any, provenanceC = c.manifest.provenance as any;
-  if (provenanceB?.harness_sha256 !== provenanceC?.harness_sha256) reasons.push('different_harness_versions');
+  if (!/^[a-f0-9]{64}$/.test(provenanceB?.harness_sha256) || provenanceB.harness_sha256 !== provenanceC?.harness_sha256) reasons.push('different_harness_versions');
   if (b.manifest.collection.profiles !== c.manifest.collection.profiles) reasons.push('profile_overhead_requires_separate_envelope');
   if (b.manifest.collection.exports !== c.manifest.collection.exports) reasons.push('export_overhead_requires_separate_envelope');
   if (JSON.stringify(b.manifest.collection.polling) !== JSON.stringify(c.manifest.collection.polling)) reasons.push('polling_overhead_requires_separate_envelope');
@@ -57,7 +58,8 @@ export async function analyze(baseline: string, candidate: string, retainedDirec
   const goodputWorst = goodB.high && goodC.low !== null ? (goodB.high - goodC.low) / goodB.high * 100 : null;
   const cpuB = b.summary.cpu_ms_per_completion, cpuC = c.summary.cpu_ms_per_completion;
   const cpu = cpuB.mean && cpuC.mean !== null ? (cpuC.mean / cpuB.mean - 1) * 100 : null;
-  const cpuWorst = cpuB.low && cpuC.high !== null ? (cpuC.high / cpuB.low - 1) * 100 : null;
+  // A baseline interval that reaches zero bounds no ratio: its worst case is unlimited, so it can fail but never pass.
+  const cpuWorst = cpuB.low === null || cpuC.high === null ? null : cpuB.low > 0 ? (cpuC.high / cpuB.low - 1) * 100 : Infinity;
   const pB = b.summary.confidence_intervals.completion_p95_ms, pC = c.summary.confidence_intervals.completion_p95_ms;
   const latency = pB.mean !== null && pC.mean !== null ? pC.mean - pB.mean : null;
   const latencyWorst = pB.low !== null && pC.high !== null ? pC.high - pB.low : null;
@@ -69,13 +71,16 @@ export async function analyze(baseline: string, candidate: string, retainedDirec
     if (JSON.stringify(retained.environment.hardware) !== JSON.stringify(c.manifest.hardware) || JSON.stringify(retained.environment.os) !== JSON.stringify(c.manifest.os)) throw new Error('retained_host_mismatch');
     if (retained.jvm !== c.manifest.jvm) throw new Error('retained_jvm_mismatch');
   }
+  const poolPeak = c.summary.instrumentation_resources?.pool_reservation_peak_bytes ?? null, rollupPeak = c.summary.instrumentation_resources?.rollup_disk_peak_bytes ?? null;
+  const overBudget = (poolPeak !== null && poolPeak > b.manifest.budgets.aggregate_cache_bytes) || (rollupPeak !== null && rollupPeak > b.manifest.budgets.rollup_disk_bytes);
+  const growth = overBudget || retained?.status === 'fail' ? 'fail' : !retained ? 'unavailable' : retained.status === 'invalid' || poolPeak === null || rollupPeak === null ? 'inconclusive' : retained.status;
   const checks = { goodput: { degradation_pct: goodput, conservative_95_upper_pct: goodputWorst, budget_pct: 5, status: decide(goodput, goodputWorst, 5) },
     cpu_per_completion: { degradation_pct: cpu, conservative_95_upper_pct: cpuWorst, budget_pct: 5, status: decide(cpu, cpuWorst, 5) },
     completion_p95: { added_ms: latency, conservative_95_upper_ms: latencyWorst, budget_ms: latencyBudget, status: decide(latency, latencyWorst, latencyBudget), limitation: 'end-to-end completion difference; not isolated proxy self-time' },
-    sustained_extra_memory_disk_growth: { status: (c.summary.instrumentation_resources?.pool_reservation_peak_bytes ?? 0) > b.manifest.budgets.aggregate_cache_bytes || (c.summary.instrumentation_resources?.rollup_disk_peak_bytes ?? 0) > b.manifest.budgets.rollup_disk_bytes ? 'fail' : retained?.status === 'invalid' ? 'inconclusive' : retained?.status ?? 'unavailable', evidence: c.summary.instrumentation_resources, retained_experiment: retained, reason: retained ? 'controlled actual live-heap plateau plus owner accounting; scope excludes active exporter/profile/alert studies' : 'attach separately measured retained-state experiment; pool reservation is not retained heap' },
+    sustained_extra_memory_disk_growth: { status: growth, evidence: c.summary.instrumentation_resources, retained_experiment: retained, reason: retained ? 'controlled actual live-heap plateau plus owner accounting; scope excludes active exporter/profile/alert studies' : 'attach separately measured retained-state experiment; pool reservation is not retained heap' },
     telemetry_loss: { status: c.summary.telemetry_loss.value === null ? 'unavailable' : c.summary.telemetry_loss.value > 0 ? 'fail' : c.summary.sink_intervals.length === c.manifest.repetitions && c.summary.sink_intervals.every(interval => interval.sinks.length > 0 && interval.sinks.every(sink => (sink as { pending_end: number }).pending_end === 0) && interval.sinks.some(sink => (sink as { delta: { observed: number } }).delta.observed > 0)) ? 'pass' : 'inconclusive', observed_failed_or_dropped: c.summary.telemetry_loss.value, reason: c.summary.telemetry_loss.reason, limitation: 'counter deltas over verified boundary brackets; nonempty pending backlog prevents a no-loss pass' } };
   const statuses = Object.values(checks).map(check => check.status);
-  const status = reasons.length ? 'invalid' : statuses.includes('fail') ? 'fail' : statuses.some(s => ['inconclusive', 'unavailable'].includes(s)) ? 'inconclusive' : 'pass';
+  const status = statuses.includes('fail') ? 'fail' : statuses.some(s => ['inconclusive', 'unavailable'].includes(s)) ? 'inconclusive' : 'pass';
   return { schema_version: 1, status, reasons, baseline_run: b.manifest.run_id, candidate_run: c.manifest.run_id, checks,
     capacity_claim: null, note: 'A comparison cannot pass with unavailable required budgets. Direct and proxy are distinct cohorts; subtract matched direct measurements separately.' };
 }

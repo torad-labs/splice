@@ -64,15 +64,7 @@ class ClaudeCliSignInTest {
                 start = NativeAuthStart { child },
                 profileCall = ClaudeProfileCall { null },
             )
-            val cli = ClaudeCliSignIn(
-                output = TerminalOutput { lines += it },
-                browser = noBrowser,
-                stdin = BufferedReader(StringReader("")),
-                ticker = immediateTicker,
-                client = offlineClient(),
-                localSignIn = local,
-                installation = installation(home, state),
-            )
+            val cli = offlineCli(local, lines, installation(home, state))
 
             val ok = cli.login("claude", Topology())
 
@@ -92,30 +84,12 @@ class ClaudeCliSignInTest {
             val local = LocalClaudeSignIn(
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
-                    val dir = Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR"))
-                    Files.createDirectories(dir)
-                    Files.writeString(
-                        dir.resolve(".credentials.json"),
-                        """{"claudeAiOauth":{"accessToken":"tok-local","refreshToken":"ref",""" +
-                            """"expiresAt":$TEST_TOKEN_EXPIRES_AT}}""",
-                    )
-                    Files.writeString(
-                        dir.resolve(".claude.json"),
-                        """{"oauthAccount":{"accountUuid":"acct-uuid-1","emailAddress":"a@example.invalid"}}""",
-                    )
+                    writeLogin(builder.environment())
                     child
                 },
                 profileCall = ClaudeProfileCall { ClaudeAccountIdentity("acct-uuid-1", "a@example.invalid") },
             )
-            val cli = ClaudeCliSignIn(
-                output = TerminalOutput { lines += it },
-                browser = noBrowser,
-                stdin = BufferedReader(StringReader("")),
-                ticker = immediateTicker,
-                client = offlineClient(),
-                localSignIn = local,
-                installation = installation(home, state),
-            )
+            val cli = offlineCli(local, lines, installation(home, state))
 
             val ok = cli.login("claude", Topology())
 
@@ -138,17 +112,7 @@ class ClaudeCliSignInTest {
             val local = LocalClaudeSignIn(
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
-                    val dir = Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR"))
-                    Files.createDirectories(dir)
-                    Files.writeString(
-                        dir.resolve(".credentials.json"),
-                        """{"claudeAiOauth":{"accessToken":"tok-local","refreshToken":"ref",""" +
-                            """"expiresAt":$TEST_TOKEN_EXPIRES_AT}}""",
-                    )
-                    Files.writeString(
-                        dir.resolve(".claude.json"),
-                        """{"oauthAccount":{"accountUuid":"acct-uuid-1","emailAddress":"a@example.invalid"}}""",
-                    )
+                    writeLogin(builder.environment())
                     NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
                 },
                 profileCall = ClaudeProfileCall { token ->
@@ -156,15 +120,7 @@ class ClaudeCliSignInTest {
                     ClaudeAccountIdentity(id, "a@example.invalid")
                 },
             )
-            val cli = ClaudeCliSignIn(
-                output = TerminalOutput { lines += it },
-                browser = noBrowser,
-                stdin = BufferedReader(StringReader("")),
-                ticker = immediateTicker,
-                client = offlineClient(),
-                localSignIn = local,
-                installation = installation(home, state),
-            )
+            val cli = offlineCli(local, lines, installation(home, state))
 
             val provider = ProviderConfig(
                 Dialect.ANTHROPIC_PASSTHROUGH,
@@ -213,15 +169,7 @@ class ClaudeCliSignInTest {
             },
             profileCall = ClaudeProfileCall { null },
         )
-        val cli = ClaudeCliSignIn(
-            output = TerminalOutput { lines += it },
-            browser = noBrowser,
-            stdin = BufferedReader(StringReader("")),
-            ticker = immediateTicker,
-            client = offlineClient(),
-            localSignIn = local,
-            installation = installation(home, state),
-        )
+        val cli = offlineCli(local, lines, installation(home, state))
 
         val ok = cli.login("claude", Topology())
 
@@ -280,14 +228,13 @@ class ClaudeCliSignInTest {
         val stubClient = object : ClaudeCliSignInClient {
             override fun mgmtKey(file: Path): String = "mgmt-key"
 
-            override fun getJson(url: String, key: String): JsonObject {
+            override fun get(url: String, key: String): CliHttpResponse {
                 polls++
-                return if (postedCodes.size >= 2) signedInStatus else waitingStatus
+                return CliHttpResponse(HttpStatus.OK, if (postedCodes.size >= 2) signedInStatus else waitingStatus)
             }
 
-            override fun postJson(url: String, key: String, body: String): JsonObject = waitingStatus
-
             override fun post(url: String, key: String, body: String): CliHttpResponse {
+                if (!url.endsWith("/code")) return CliHttpResponse(HttpStatus.OK, waitingStatus)
                 val code = Json.parseToJsonElement(body).jsonObject.getValue("code").jsonPrimitive.content
                 postedCodes += code
                 return if (postedCodes.size == 1) {
@@ -352,8 +299,8 @@ class ClaudeCliSignInTest {
         }
         val daemon = object : ClaudeCliSignInClient {
             override fun mgmtKey(file: Path): String = "mgmt-key"
-            override fun getJson(url: String, key: String): JsonObject? = answers.next()
-            override fun postJson(url: String, key: String, body: String): JsonObject = waiting
+            override fun get(url: String, key: String) =
+                answers.next()?.let { CliHttpResponse(HttpStatus.OK, it) } ?: CliHttpResponse(0, null, "no answer")
             override fun post(url: String, key: String, body: String) = CliHttpResponse(HttpStatus.OK, waiting)
         }
         return ClaudeCliSignIn(
@@ -365,10 +312,38 @@ class ClaudeCliSignInTest {
         )
     }
 
+    /** `splice login claude` with no daemon to sign in through, so [local] does it. */
+    private fun offlineCli(
+        local: LocalClaudeSignIn,
+        lines: MutableList<String>,
+        installation: TopologyStatePaths,
+    ) = ClaudeCliSignIn(
+        output = TerminalOutput { lines += it },
+        browser = noBrowser,
+        stdin = BufferedReader(StringReader("")),
+        ticker = immediateTicker,
+        client = offlineClient(),
+        localSignIn = local,
+        installation = installation,
+    )
+
+    /** What Claude Code's own sign-in leaves in the folder its [environment] names. */
+    private fun writeLogin(environment: Map<String, String>) {
+        val dir = Files.createDirectories(Path.of(environment.getValue("CLAUDE_CONFIG_DIR")))
+        Files.writeString(
+            dir.resolve(".credentials.json"),
+            """{"claudeAiOauth":{"accessToken":"tok-local","refreshToken":"ref","expiresAt":$TEST_TOKEN_EXPIRES_AT}}""",
+        )
+        Files.writeString(
+            dir.resolve(".claude.json"),
+            """{"oauthAccount":{"accountUuid":"acct-uuid-1","emailAddress":"a@example.invalid"}}""",
+        )
+    }
+
     private fun offlineClient(): ClaudeCliSignInClient = object : ClaudeCliSignInClient {
         override fun mgmtKey(file: Path): String? = null
-        override fun getJson(url: String, key: String): JsonObject? = null
-        override fun postJson(url: String, key: String, body: String): JsonObject? = null
-        override fun post(url: String, key: String, body: String): CliHttpResponse = CliHttpResponse(0, null, "offline")
+        override fun get(url: String, key: String) = CliHttpResponse(0, null, "offline", sent = false)
+        override fun post(url: String, key: String, body: String) =
+            CliHttpResponse(0, null, "offline", sent = false)
     }
 }

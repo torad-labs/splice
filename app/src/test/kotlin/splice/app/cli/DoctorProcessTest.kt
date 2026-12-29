@@ -54,6 +54,52 @@ class DoctorProcessTest {
         return Ran(process.exitValue(), Files.readString(output))
     }
 
+    /** Each budget finding (status, detail, fix) of doctor on a set-up machine whose budgets.json holds [budgets]. */
+    private fun budgetFindings(tmp: Path, budgets: String): List<List<String>> {
+        val home = tmp.resolve("home")
+        val config = Files.createDirectories(home.resolve(".config/splice")).resolve("splice.toml")
+        Files.writeString(
+            config,
+            """
+            [providers.acme]
+            dialect = "openai-chat"
+            base_url = "http://127.0.0.1:${TestPorts.reserve()}/v1"
+            auth = { kind = "api-key", env = "ACME_API_KEY" }
+            [[providers.acme.models]]
+            id = "acme-1"
+            context_window = 200000
+            """.trimIndent(),
+        )
+        Files.writeString(Files.createDirectories(home.resolve(".splice/state")).resolve("budgets.json"), budgets)
+        val report = Json.parseToJsonElement(doctor(tmp, "--json").stdout).jsonObject
+        return report.getValue("checks").jsonArray.map { it.jsonObject }
+            .filter { it.getValue("id").jsonPrimitive.content.endsWith("/budgets") }
+            .map { check -> listOf("status", "detail", "fix").map { check.getValue(it).jsonPrimitive.content } }
+    }
+
+    @Test
+    fun `doctor names a budget row that is not in force, and says nothing of the correct ones`(@TempDir tmp: Path) {
+        val found = budgetFindings(
+            tmp,
+            """{"budgets":[{"head":"acme","daily_usd":5.0,"action":"blok"},""" +
+                """{"head":"solo","daily_usd":5.0,"action":"block"}]}""",
+        )
+
+        val (status, detail, fix) = found.single()
+        assertEquals("warn", status)
+        assertTrue("acme: The action must be warn or block, not 'blok'." in detail, detail)
+        assertTrue("This command has no cap until the row is fixed." in detail, detail)
+        assertTrue("~/.splice/state/budgets.json" in fix, fix)
+    }
+
+    @Test
+    fun `doctor says no budget applies while budgets json does not parse`(@TempDir tmp: Path) {
+        val (status, detail, _) = budgetFindings(tmp, "{ not json").single()
+
+        assertEquals("warn", status)
+        assertTrue("could not be read" in detail && "every head runs with no budget" in detail, detail)
+    }
+
     private fun failed(report: JsonObject): Boolean =
         report.getValue("checks").jsonArray.any { it.jsonObject.getValue("status").jsonPrimitive.content == "fail" }
 

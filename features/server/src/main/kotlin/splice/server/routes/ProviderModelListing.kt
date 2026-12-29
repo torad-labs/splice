@@ -36,8 +36,9 @@ internal class ProviderModelListing(private val parts: ServerParts, private val 
     /** [command]'s models, or the one of them [id] names when it names one. */
     suspend fun answer(call: ApplicationCall, command: ServedCommand, id: String?) {
         val pool = parts.upstreams.pool(command)
-        val (observed, catalog) = read(command, pool)
-        val refusal = refusal(pool, observed)
+        val reading = read(command, pool)
+        val (observed, catalog) = reading
+        val refusal = refusal(pool, reading)
         if (refusal != null) return pools.unavailable(call, refusal.message, refusal.retryAfterSeconds)
         val rows = catalog?.let { listedNow(it, observed) }
             ?: return pools.unavailable(call, DOOR_NOT_OPEN, parts.limits.load.retryAfterSeconds)
@@ -50,21 +51,24 @@ internal class ProviderModelListing(private val parts: ServerParts, private val 
     }
 
     /** The catalog's rows of [command]'s provider and its pool's model evidence, as they stood together: both are read
-     *  again while the pool moves under the catalog's read. */
+     *  again while the pool moves under the catalog's read, a few times over; not settled when it moved under every
+     *  one. */
     private suspend fun read(command: ServedCommand, pool: UpstreamPool?): Reading {
         var observed = pool?.let(parts.upstreams::observation)
-        while (true) {
+        repeat(CATALOG_READS) {
             val catalog = parts.carriers.gateway?.providerModels { _, names -> command.key in names }
             val after = pool?.let(parts.upstreams::observation)
             if (after == observed) return Reading(observed, catalog)
             observed = after
         }
+        return Reading(observed, catalog = null, settled = false)
     }
 
-    /** Why [pool] can take no completion now, which its list says too; null without a pool. */
-    private fun refusal(pool: UpstreamPool?, observed: PoolObservation?): UpstreamRefusal? = pool?.let {
+    /** Why [pool] can take no completion now, or has no list to give, which its list says too; null without a pool. */
+    private fun refusal(pool: UpstreamPool?, reading: Reading): UpstreamRefusal? = pool?.let {
         parts.upstreams.noneUp(it)
-            ?: UpstreamRefusal(NO_CHECKED_LIST, it.recheckSeconds).takeIf { observed?.known == false }
+            ?: UpstreamRefusal(POOL_MOVING, it.recheckSeconds).takeIf { !reading.settled }
+            ?: UpstreamRefusal(NO_CHECKED_LIST, it.recheckSeconds).takeIf { reading.observed?.known == false }
     }
 
     /** Of a pool's [catalog] rows, the ones a member lists now ([observed]); all of them without a pool. */
@@ -72,11 +76,24 @@ internal class ProviderModelListing(private val parts: ServerParts, private val 
         if (observed == null) {
             catalog
         } else {
-            catalog.filter { row -> observed.rows.any { it.id == JsonScalars.str(row, "id") } }
+            val listed = observed.rows.mapTo(HashSet()) { it.id }
+            catalog.filter { JsonScalars.str(it, "id") in listed }
         }
 
-    private data class Reading(val observed: PoolObservation?, val catalog: List<JsonObject>?)
+    /** What the pool and the catalog read as; [settled] when the pool read the same before and after the catalog. */
+    private data class Reading(
+        val observed: PoolObservation?,
+        val catalog: List<JsonObject>?,
+        val settled: Boolean = true,
+    )
 }
+
+// why: a pool's evidence changes when a member's check does, seconds apart; three reads that each cross a change mean
+// the pool is not settling, and the caller is told so instead of this request reading on without end.
+private const val CATALOG_READS = 3
+
+// What a list is refused with when the pool's members changed under each read of the catalog.
+private const val POOL_MOVING = "the upstreams of this pool are changing; no settled model list is available yet"
 
 // What a list is refused with before the daemon has opened the door whose catalog it reads.
 private const val DOOR_NOT_OPEN = "the model catalog is not published yet; this server is still starting"

@@ -12,7 +12,7 @@ import { executePreDispatchCandidate, type PreDispatchCandidate, type PreDispatc
 import { executePreDispatchProfile } from "./current-pre-dispatch-profile";
 import { preDispatchArtifact, preDispatchChecked, preDispatchDriver, preDispatchVerify, preDispatchWrite } from "./current-pre-dispatch-io";
 import { isErrno } from "../gate/src/lib/handled-error";
-import { hostCellIds } from "./current-cli/compare";
+import { hostCellId as hostIdOf } from "./current-cli/compare";
 
 export type PreDispatchOptions = {
   sourceBuild: Artifact; inventory: CurrentInventory; candidateJar: Identity; probeRunner: Identity; nativeHost: Identity;
@@ -66,7 +66,7 @@ async function nativeCandidateFacts(candidate: PreDispatchCandidate, runId: stri
   const decoded = await json(candidate.nativeDecoded), protobuf = decoded.filter((frame: any) => frame.kind === "protobuf");
   const notices = protobuf.filter((frame: any) => frame.direction === "host-to-client" && frame.value.includes("notification {"));
   // The client and the model hold Splice's handle; the host and its packets hold the cell's own number at its end.
-  const hostCellId = String(hostCellIds([{ cellId: pending.cellId }])[0]!.cellId);
+  const hostCellId = hostIdOf(String(pending.cellId));
   assert.match(hostCellId, /^[1-9][0-9]*$/, "pending notification does not name a cell by Splice's handle"); assert.notEqual(hostCellId, pending.cellId);
   assert.equal(notices.length, 1); assert.ok(notices[0].value.includes(`cell_id: "${hostCellId}"`));
   assert.ok(notices[0].value.includes(`call_id: "${pending.callId}"`)); assert.ok(notices[0].value.includes(preDispatchScenario(runId).notice));

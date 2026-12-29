@@ -64,6 +64,7 @@ val desktopPeersJar = tasks.named<Jar>("desktopPeersJar")
 tasks.named<Test>("test") {
     val archive = desktopPeersJar.flatMap { it.archiveFile }
     inputs.file(archive).withPropertyName("desktopPeersJar")
+    inputs.file("mods/desktoppeers/build.sh").withPropertyName("desktopPeersBuild")
     jvmArgumentProviders.add { listOf("-Dsplice.desktopPeersJar=" + archive.get().asFile) }
 }
 

@@ -21,7 +21,7 @@
 // WHAT IS REFUSED. A session waiting on an answer, one running background shells, one holding an unsent feedback
 // draft, one already on that command with no other model picked, one splice cannot reach, one whose prompt holds
 // words, and one already moving (see MovePlanner and HandoverExecutor for their reasons). The route answers:
-//   200  it runs on the new command: its id, the command, and what a person types to sit in front of it.
+//   200  it runs on the new command: session_id when it went on as a copy, unchanged when it already ran on it.
 //   400  no command named.   404  no such session.   409  refused, and why.
 //   502  the terminal did not take it, or the new command did not start.   503  no terminal.
 //   504  it did not exit, or did not come back in time.

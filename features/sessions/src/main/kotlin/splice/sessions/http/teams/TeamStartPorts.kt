@@ -65,6 +65,9 @@ public fun interface StartCommands {
 /** Pins one session to one account of its head's pool; false when the head has no such account. */
 public fun interface AccountPins {
     public fun pin(head: String, label: String, session: String): Boolean
+
+    /** Lets go of [session]'s own pin on [head]'s pool, once nothing will run as that session. */
+    public fun unpin(head: String, session: String) {}
 }
 
 /** Whether a session Claude Code was started with registers itself within [seconds]. */

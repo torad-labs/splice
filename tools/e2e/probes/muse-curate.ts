@@ -16,19 +16,8 @@
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const SECRET_KEYS = new Set([
-  "access_token",
-  "api_key",
-  "authorization",
-  "cookie",
-  "set-cookie",
-  "user_email",
-  "user_id",
-  "user_full_name",
-  "email",
-  "refresh_token",
-  "x-api-key",
-]);
+/** Personal fields that SECRET_KEY_RE does not match. */
+const PERSONAL_KEYS = new Set(["user_id", "user_full_name"]);
 const SECRET_KEY_RE = /(token|secret|password|authorization|api[_-]?key|cookie|email)/i;
 const REDACTED = "REDACTED";
 
@@ -41,18 +30,25 @@ export type { PyValue, PyObj, PyNum };
 
 // ── the curator ──────────────────────────────────────────────────────────────────────────────────
 
+const isSecret = (key: string): boolean => PERSONAL_KEYS.has(key.toLowerCase()) || SECRET_KEY_RE.test(key);
+
 export function redact(value: PyValue, key: string | null = null): PyValue {
-  if (key !== null && (SECRET_KEYS.has(key.toLowerCase()) || SECRET_KEY_RE.test(key))) {
+  if (key !== null && isSecret(key)) {
     if (typeof value === "string" && value === "") {
       return value;
     }
     return REDACTED;
   }
   if (Array.isArray(value)) {
+    const [name, paired] = value;
+    if (value.length === 2 && typeof name === "string" && typeof paired === "string") return [name, redact(paired, name)];
     return value.map((item) => redact(item));
   }
+  // A header list writes a pair as ["Authorization", "..."] or {name: "Authorization", value: "..."}.
   if (isPyObj(value)) {
-    return obj(value.__pyObj.map(([k, v]) => [k, redact(v, k)] as [string, PyValue]));
+    const named = value.__pyObj.find(([k, v]) => /^(?:name|key)$/i.test(k) && typeof v === "string")?.[1];
+    return obj(value.__pyObj.map(([k, v]) =>
+      [k, redact(v, k.toLowerCase() === "value" && typeof named === "string" ? named : k)] as [string, PyValue]));
   }
   return value;
 }
@@ -83,9 +79,13 @@ export function selftest(): void {
     "access_token": "real-account-token",
     "user_email": "operator@example.test",
     "subs_usage": {"window": {"used_percent": 1, "window_duration_mins": 300}},
-    "headers": {"Authorization": "Bearer real-secret-key"}
+    "headers": {"Authorization": "Bearer real-secret-key"},
+    "sent": [{"name": "Authorization", "value": "Bearer real-secret-key"}, {"name": "Accept", "value": "text/plain"}]
   }`),
   );
+  const written = dumpsIndent(cleaned);
+  if (written.includes("real-secret-key")) throw new Error("a paired header value not redacted");
+  if (!written.includes("text/plain")) throw new Error("a harmless paired header value must survive");
   const root = cleaned as PyObj;
   if (objGet(root, "api_key") !== REDACTED) throw new Error("api_key not redacted");
   if (objGet(root, "access_token") !== REDACTED) throw new Error("access_token not redacted");

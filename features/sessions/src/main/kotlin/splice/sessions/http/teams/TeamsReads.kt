@@ -144,11 +144,13 @@ public class TeamReads internal constructor(
     private fun window(day: String?, from: String?, to: String?): LongRange? =
         if (from == null && to == null) utcDay(day) else ownDay(day, from, to)
 
-    /** The UTC date [day], today when null; null when it is not a calendar date. */
+    /** The UTC date [day], today when null; null when it is not a calendar date, or one whose first and last moments
+     *  epoch milliseconds cannot both hold. */
     private fun utcDay(day: String?): LongRange? {
         val today = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate()
         val date = if (day == null) today else parseDay(day)
-        val start = date?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli() ?: return null
+        val held = Long.MIN_VALUE / DAY_MS until Long.MAX_VALUE / DAY_MS
+        val start = date?.toEpochDay()?.takeIf { it in held }?.times(DAY_MS) ?: return null
         return start until start + DAY_MS
     }
 

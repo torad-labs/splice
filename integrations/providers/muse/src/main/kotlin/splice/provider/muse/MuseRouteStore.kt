@@ -10,6 +10,7 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.io.SecureFile
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** Persistent moves of Muse gateway routes: one conversation key -> route UUID. */
@@ -25,11 +26,14 @@ internal class MuseRouteFileStore(
 ) : MuseRouteStore {
     override fun load(): LinkedHashMap<String, String> {
         val kept = LinkedHashMap<String, String>()
-        val path = file?.takeIf { Files.exists(it) } ?: return kept
+        val path = file ?: return kept
         val text = Cancellables.runCatchingCancellable { Files.readString(path) }
             .onFailure { t ->
-                val why = SafeFailureText.render(t)
-                log("[muse] could not read the gateway route moves at $path ($why); $FIRST_ROUTES")
+                // No file yet is a head whose conversations never moved.
+                if (t !is NoSuchFileException) {
+                    val why = SafeFailureText.render(t)
+                    log("[muse] could not read the gateway route moves at $path ($why); $FIRST_ROUTES")
+                }
             }
             .getOrNull()
         val saved = text?.let { JsonScalars.objectOrNull(museJson, it) }

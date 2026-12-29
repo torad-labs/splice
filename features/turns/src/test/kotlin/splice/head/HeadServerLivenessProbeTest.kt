@@ -87,7 +87,8 @@ class HeadServerLivenessProbeTest {
                         Triple(REAL_BODY, credential, ""),
                     )
                     for (request in cases) {
-                        reject(client, head.port, request)
+                        // The probe header is refused whatever it says; without it the body is a call with no login.
+                        reject(client, head.port, request, status = if (request.third != null) 400 else 401)
                         noWork(deps, tmp.resolve("trace"), calls)
                         // A marked request opens no request row; the unmarked one is a request refused at the door.
                         // Arrivals alone: an earlier request's ending may still be landing.
@@ -127,7 +128,7 @@ class HeadServerLivenessProbeTest {
             start()
         }
 
-    private suspend fun reject(client: HttpClient, port: Int, request: Triple<String, String?, String?>) {
+    private suspend fun reject(client: HttpClient, port: Int, request: Triple<String, String?, String?>, status: Int) {
         val (body, key, marked) = request
         val response = client.post("http://127.0.0.1:$port/v1/messages") {
             header("Content-Type", "application/json")
@@ -135,8 +136,7 @@ class HeadServerLivenessProbeTest {
             if (marked != null) header(PROBE_HEADER, marked)
             setBody(body)
         }
-        response.bodyAsText()
-        assertTrue(response.status.value >= 400, "a probe cannot be served as work")
+        assertEquals(status, response.status.value, "refused at the door, not failed: ${response.bodyAsText()}")
     }
 
     private fun noWork(deps: HeadDeps, traceDir: Path, calls: AtomicInteger) {

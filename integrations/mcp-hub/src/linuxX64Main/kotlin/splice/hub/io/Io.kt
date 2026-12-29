@@ -268,11 +268,13 @@ class Sys {
         if (r == 0 || errno == EINPROGRESS) fd else -1.also { close(fd) }
     }
 
-    /** A connect to the Unix socket at [path]; -1 when nothing listens there. Local, so it is done at once. */
+    /** A connect to the Unix socket at [path]; -1 when nothing listens there or its queue of waiting connections is
+     *  full. Local, so it is done at once either way. */
     fun connectUnix(path: String): Int {
-        val fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        if (fd < 0) return -1
-        return if (unix.connect(fd, path)) nonblocking(fd) else -1.also { close(fd) }
+        val raw = socket(AF_UNIX, SOCK_STREAM, 0)
+        if (raw < 0) return -1
+        val fd = nonblocking(raw)
+        return if (unix.connect(fd, path)) fd else -1.also { close(fd) }
     }
 
     /** sockaddr_in for 127.0.0.1:[port], by hand: family, port in network order, then the address. */

@@ -363,6 +363,10 @@ class HubHardeningContractTest {
             val client = sys.connectUnix(sockPath)
             assertTrue(client >= 0)
             close(client)
+
+            val waiting = generateSequence { sys.connectUnix(sockPath).takeIf { it >= 0 } }.take(BUSY).toList()
+            waiting.forEach { close(it) }
+            assertTrue(waiting.size < BUSY, "a listener that takes no more connections must refuse, not block")
         } finally {
             close(listener)
             unlink(sockPath)
@@ -485,3 +489,6 @@ private const val GEN_OLD = "gen-old"
 private const val GEN_NEW = "gen-new"
 private const val CLAIM_1 = "claim-1"
 private const val PROTOCOL_2025 = "2025-11-25"
+
+/** More connections than a listener with a backlog of two keeps waiting. */
+private const val BUSY = 8

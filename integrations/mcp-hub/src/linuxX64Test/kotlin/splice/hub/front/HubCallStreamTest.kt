@@ -44,6 +44,7 @@ import splice.hub.http.HolderLink
 import splice.hub.http.HttpConn
 import splice.hub.http.HttpListener
 import splice.hub.http.JsonText
+import splice.hub.http.NOT_FOUND
 import splice.hub.http.OK
 import splice.hub.http.Request
 import splice.hub.http.Rpc
@@ -176,13 +177,57 @@ class HubCallStreamTest {
 
     @Test
     fun aClientThatTakesNoStreamGetsOneJsonAnswer() {
-        val client = rig.client(SESSION_A)
-        client.send(toolCall(token = 1), accept = "application/json")
-        assertEquals("", client.text())
+        val noStream = listOf(
+            "application/json",
+            "application/json, text/event-stream;q=0",
+            "application/json, text/event-stream-extra",
+        )
+        for (accept in noStream) {
+            val client = rig.client(SESSION_A)
+            client.send(toolCall(token = 1), accept = accept)
+            assertEquals("", client.text(), accept)
 
-        rig.fromHolder("""{"jsonrpc":"2.0","id":"${rig.forwardedKey()}","result":{}}""")
-        assertTrue(client.text().contains("Content-Type: application/json\r\n"), client.text())
-        assertEquals("""{"jsonrpc":"2.0","id":7,"result":{}}""", client.answer(OK))
+            rig.fromHolder("""{"jsonrpc":"2.0","id":"${rig.forwardedKey()}","result":{}}""")
+            assertTrue(client.text().contains("Content-Type: application/json\r\n"), client.text())
+            assertEquals("""{"jsonrpc":"2.0","id":7,"result":{}}""", client.answer(OK))
+        }
+    }
+
+    @Test
+    fun aSessionIsNotFoundAtAnotherServersAddress() {
+        val stream = rig.client(SESSION_A)
+        stream.request("GET", "/mcp/$SERVER")
+        assertTrue(stream.text().contains(": stream open\n\n"), stream.text())
+
+        val stray = rig.client(SESSION_A)
+        stray.request("GET", "/mcp/other")
+        stray.answer(NOT_FOUND)
+        stray.request("DELETE", "/mcp/other")
+        assertEquals("", stray.answer(OK), "ending a session this address does not have is no error")
+
+        assertFalse(stream.conn.closed, "the session keeps its stream")
+        stray.send("""{"jsonrpc":"2.0","id":8,"method":"ping"}""")
+        assertEquals("""{"jsonrpc":"2.0","id":8,"result":{}}""", stray.answer(OK))
+    }
+
+    @Test
+    fun requestsThatArriveTogetherAreAnsweredInOrder() {
+        val client = rig.client(SESSION_A)
+        client.write((1..PIPELINED).joinToString("") { client.post("""{"jsonrpc":"2.0","id":$it,"method":"ping"}""") })
+
+        val answered = Regex("\"id\":(\\d+)").findAll(client.text()).map { it.groupValues[1].toInt() }.toList()
+        assertEquals((1..PIPELINED).toList(), answered)
+    }
+
+    @Test
+    fun aHeadOverTheLimitClosesTheConnectionEvenWhenItsEndHasArrived() {
+        val client = rig.client(SESSION_A)
+        val start = "GET /mcp/$SERVER HTTP/1.1\r\nAuthorization: Bearer $ACCESS_KEY\r\nX-Pad: "
+        client.write(start + "a".repeat(HEAD_LIMIT - start.length))
+        assertFalse(client.conn.closed)
+
+        client.write("a\r\n\r\n")
+        assertTrue(client.conn.closed)
     }
 
     @Test
@@ -253,15 +298,22 @@ class HubCallStreamTest {
 internal class HubClient(private val session: String, private val sys: Sys, private val fd: Int, val conn: HttpConn) {
     private val received = Bytes()
 
-    fun send(message: String, accept: String = "application/json, text/event-stream") {
-        val request = Bytes()
-        request.append(
-            "POST /mcp/$SERVER HTTP/1.1\r\nAuthorization: Bearer $ACCESS_KEY\r\nMcp-Session-Id: $session\r\n" +
-                "Accept: $accept\r\nContent-Length: ${message.encodeToByteArray().size}\r\n\r\n$message",
-        )
-        assertTrue(sys.flush(fd, request))
+    fun send(message: String, accept: String = "application/json, text/event-stream") = write(post(message, accept))
+
+    fun post(message: String, accept: String = "application/json, text/event-stream"): String =
+        head("POST", "/mcp/$SERVER") +
+            "Accept: $accept\r\nContent-Length: ${message.encodeToByteArray().size}\r\n\r\n$message"
+
+    /** Sends a request with no body. */
+    fun request(method: String, path: String) = write(head(method, path) + "\r\n")
+
+    fun write(text: String) {
+        assertTrue(sys.flush(fd, Bytes().also { it.append(text) }))
         conn.ready(IN)
     }
+
+    private fun head(method: String, path: String): String =
+        "$method $path HTTP/1.1\r\nAuthorization: Bearer $ACCESS_KEY\r\nMcp-Session-Id: $session\r\n"
 
     /** What has arrived and is not yet read by [answer]. */
     fun text(): String {
@@ -279,6 +331,8 @@ internal class HubClient(private val session: String, private val sys: Sys, priv
         assertEquals(status, parsed.status)
         return parsed.body
     }
+
+    fun close() = sys.release(fd)
 }
 
 /** A front with one ready holder, and a stand-in for the daemon behind it. */
@@ -303,6 +357,7 @@ internal class HubCallRig {
         conn.reply(status, body)
     }.also(loop::add)
     private val listener = socket(AF_UNIX, SOCK_STREAM, 0)
+    private val clients = ArrayList<HubClient>()
     private val ends = memScoped {
         val pair = allocArray<IntVar>(2)
         check(pipe(pair) == 0)
@@ -338,7 +393,7 @@ internal class HubCallRig {
         check(fd >= 0)
         val conn = HttpConn(sys.accept(listener), sys, clock, files::admits, hub.http::handle)
         loop.add(conn)
-        return HubClient(session, sys, fd, conn)
+        return HubClient(session, sys, fd, conn).also(clients::add)
     }
 
     /** The wire id of the one request the holder has been sent since the last read. */
@@ -383,6 +438,7 @@ internal class HubCallRig {
 
     fun close() {
         loop.all().forEach { it.close() }
+        clients.forEach(HubClient::close)
         close(listener)
         close(ends.first)
         close(ends.second)
@@ -409,6 +465,12 @@ private const val ACCESS_KEY = "abababababababababababababababababababababababab
 private const val LIST = """{"jsonrpc":"2.0","id":7,"method":"tools/list"}"""
 private const val OWNER_READ_WRITE = 0x180 // 0600
 private const val RUN_BUDGET_MS = 5_000L
+
+/** Small requests that fit in one read of a connection. */
+private const val PIPELINED = 100
+
+/** The bytes a request's head may have before its blank line. */
+private const val HEAD_LIMIT = 64 * 1024
 
 /** How long Claude Code waits to hear from a server it has called. */
 private const val CLIENT_PATIENCE_MS = 60_000L

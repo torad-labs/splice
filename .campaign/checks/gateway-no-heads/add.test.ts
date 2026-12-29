@@ -70,13 +70,14 @@ describe("gnh-add", () => {
   });
 
   test("with the head removed, the gateway lists both models", async () => {
-    const toml = tomlOf(s);
     await s.stop();
     const text = (await Bun.file(s.config).text()).split(/\n(?=\[heads\.onyx)/)[0]!;
     s.writeConfig(text.replace(/^\[daemon\][\s\S]*?\n\n/, ""));
+    const toml = tomlOf(s);
+    expect(toml.heads).toBeUndefined();
+    expect((toml.providers.onyx.models as { id: string }[]).map((m) => m.id)).toEqual([WIDE, NARROW]);
     await s.start();
     toDoor(s);
-    expect(toml.providers.onyx).toBeDefined();
     expect(listed(s).map((r) => r.model)).toEqual([selector("onyx", WIDE), selector("onyx", NARROW)]);
   }, 300_000);
 });

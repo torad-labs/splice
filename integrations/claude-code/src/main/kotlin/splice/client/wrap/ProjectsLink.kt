@@ -270,28 +270,30 @@ internal class ProjectsLink(
     /** A failure BEFORE the aside rename never moved anything: this run's global links and the empty
      *  dirs it created are removed and the head tree was never touched. A failure AT the promotion
      *  puts the aside tree back at dst; its links stay, because they are the same inodes and the
-     *  next launch's preflight skips them. Returns the sentence the failure log carries. */
+     *  next launch's preflight skips them. Returns the sentence the failure log carries, which says what is
+     *  still out of place when the rollback failed too. */
     private fun rollback(dst: Path, aside: Path, created: List<Path>, createdDirs: List<Path>): String {
         val asideDone = Files.isDirectory(aside, NOFOLLOW_LINKS)
-        HandledFailures.recordResult(
-            Cancellables.runCatchingCancellable {
-                if (asideDone) {
-                    fs.move(aside, dst, ATOMIC_MOVE)
-                } else {
-                    created.asReversed().forEach { Files.deleteIfExists(it) }
-                    createdDirs.asReversed().forEach { dir ->
-                        val empty = Files.isDirectory(dir, NOFOLLOW_LINKS) &&
-                            Files.newDirectoryStream(dir).use { entries -> !entries.iterator().hasNext() }
-                        if (empty) Files.delete(dir)
-                    }
-                }
-            },
-            "projects_link.rollback_migration",
-        )
-        return if (asideDone) {
-            "put the head tree back (its ${created.size} global links stay; a retry skips them)"
-        } else {
-            "unlinked its ${created.size} global links"
+        val undone = Cancellables.runCatchingCancellable {
+            if (asideDone) fs.move(aside, dst, ATOMIC_MOVE) else unlink(created, createdDirs)
+        }
+        HandledFailures.recordResult(undone, "projects_link.rollback_migration")
+        val links = "${created.size} global links"
+        val cause = undone.exceptionOrNull()?.let(SafeFailureText::render)
+        return when {
+            cause != null && asideDone -> "could not put the head tree back ($cause), so it is kept at $aside"
+            cause != null -> "could not remove all of its $links ($cause); a retry skips them"
+            asideDone -> "put the head tree back (its $links stay; a retry skips them)"
+            else -> "unlinked its $links"
+        }
+    }
+
+    private fun unlink(created: List<Path>, createdDirs: List<Path>) {
+        created.asReversed().forEach { Files.deleteIfExists(it) }
+        createdDirs.asReversed().forEach { dir ->
+            val empty = Files.isDirectory(dir, NOFOLLOW_LINKS) &&
+                Files.newDirectoryStream(dir).use { entries -> !entries.iterator().hasNext() }
+            if (empty) Files.delete(dir)
         }
     }
 

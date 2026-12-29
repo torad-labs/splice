@@ -796,7 +796,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The re-linked entries, and the stage-and-swap (HeadRealDir) of the commands and skills dirs.
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/GlobalEntryLinks.kt" to mapOf(
         "Files.createSymbolicLink(" to 2,
-        "Files.move(" to 2,
+        "Files.move(" to 4,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/HeadCommandsDir.kt" to mapOf(
         "writeAtomic0600(" to 1,
@@ -809,7 +809,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/WrappedHead.kt" to mapOf(
         "Files.createSymbolicLink(" to 1,
         "Files.copy(" to 1,
-        "Files.move(" to 1,
+        "Files.move(" to 2,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/WrapStateStore.kt" to mapOf(
         "writeAtomic0600(" to 2,

@@ -441,7 +441,7 @@ internal class ControlPlane(
                 wiring.keys(),
                 quotaReadFailures,
                 topology.declaredHeads,
-                topology.snapshot?.let(ModelsWiring::localRuntimes),
+                topology.snapshot?.let(::ProbedLocalRuntimes),
             ),
             setup = wiring.setup(
                 KeyRotation(daemon.mgmtKey, daemon.mcpAccess, statePaths, log),

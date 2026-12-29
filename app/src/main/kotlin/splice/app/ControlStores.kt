@@ -110,11 +110,11 @@ internal class ControlStores(
     /** V4-134: the daemon's ONE console publisher, which every head reports through. */
     val console = ConsoleEventPublisher(
         activity,
-        slots = TeamSlotInstructions(teams, ConsoleWiring.sessionAddress(daemon.statePaths)),
+        slots = TeamSlotInstructions(teams, ConsoleSessionWiring.sessionAddress(daemon.statePaths)),
         // V4-133 review: the budgets and alerts above, enforced on every head's turns (BudgetWiringPinTest).
         budgets = spending,
         // V4-252: a SendMessage name is stored with the session holding it then (ConsoleActivityPublishTest).
-        names = ConsoleWiring.nameHolders(daemon.statePaths),
+        names = ConsoleSessionWiring.nameHolders(daemon.statePaths),
         // 2026-10-19: the tools a session is inside, read from the wire, feed the registry's heard-from time.
         foreground = foregroundTools,
     )

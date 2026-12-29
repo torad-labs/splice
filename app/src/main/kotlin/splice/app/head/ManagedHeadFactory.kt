@@ -131,7 +131,7 @@ internal class ManagedHeadFactory(
         } else {
             buildSharedPool(ctx, wired).also { firstStores = it.first }.second
         }
-        quotaSeams.primaryWired(shared.quota.primary)
+        quotaSeams.onPrimaryQuota(shared.quota.primary)
         val stores = firstStores ?: providerStores.headStoresOf(ctx, shared)
         return ProviderBooks(
             ctx.head.provider,

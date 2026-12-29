@@ -43,10 +43,9 @@ class ToolNameShortenerTest {
     fun `a colliding digest gets a longer alias and both original names survive`() {
         // Two DIFFERENT names that shorten to the SAME string: identical 55-character prefix, and a
         // 4-byte digest that agrees. Searched here on the same one-way truncation the class uses, so
-        // this is a REAL collision rather than a mocked one. The search deliberately does not go
-        // through shorten() — tens of thousands of probes would blow the map bound and start
-        // refusing — so the assertEquals(shortFirst, shortSecond) below is what proves the fixture
-        // still collides through the production path if the digest or the prefix length changes.
+        // this is a REAL collision rather than a mocked one. The search does not go through shorten(),
+        // because tens of thousands of probes would pass the map bound and start refusing; the
+        // collision line asserted below proves the pair still collides in production.
         val prefix = LIVE_FAILURE.take(MUSE_CAP - DIGEST_CHARS - 1)
         val seen = HashMap<String, String>()
         var pair: Pair<String, String>? = null
@@ -91,9 +90,8 @@ class ToolNameShortenerTest {
         // production bound refuses one of these, a larger one fails to refuse the overflow.
         val prefix = "x".repeat(MUSE_CAP + 6)
         val filled = (0 until BOUND_ENTRIES).map { prefix + it.toString().padStart(6, '0') }
-        for (name in filled) {
-            assertNotEquals(name, shortener.shorten(name), "still recording below the bound")
-        }
+        val aliases = filled.map(shortener::shorten)
+        filled.zip(aliases).forEach { (name, alias) -> assertNotEquals(name, alias, "still recording below the bound") }
 
         val overflow = "${prefix}overflow"
         val returned = shortener.shorten(overflow)
@@ -105,8 +103,8 @@ class ToolNameShortenerTest {
 
         // The bound governs what may be ADDED, never what a recorded name means: a name taken before
         // the map filled must still resolve after it, or a long session's early tools start failing.
-        val firstShort = shortener.shorten(filled.first())
-        assertEquals(filled.first(), shortener.restore(firstShort), "a recorded name must stay recorded")
+        assertEquals(filled.first(), shortener.restore(aliases.first()), "a recorded name must stay recorded")
+        assertEquals(aliases.first(), shortener.shorten(filled.first()), "a recorded name must keep its alias")
     }
 
     /** The class's own truncation, reproduced so the collision search can run without filling the

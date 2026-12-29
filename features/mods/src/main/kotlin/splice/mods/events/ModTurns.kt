@@ -50,7 +50,7 @@ public class ModTurns(
         // A session association may only narrow delivery; it cannot supply labels for an unproved launch.
         val off = (launch ?: bound)?.settings?.modsOff
         val grant = hub.tags.forTurn(launch, session, credentials)
-        if (grant == null && turnEvents.none { hub.listening(it, off) }) return null
+        if (grant == null && ModTurnEvents.names.none { hub.listening(it, off) }) return null
         val settings = turnSettings(facts, session, ModTurnSettings(off, launch?.settings?.labels.orEmpty()))
         val id = "$turnPrefix-${sequence.incrementAndGet()}"
         val ordinary = ModTurn(hub, off, TurnFields(id, session, settings, facts), scrubber).also { it.started() }
@@ -69,13 +69,4 @@ public class ModTurns(
             ModTurnSettings((launch ?: bound)?.settings?.modsOff ?: known.off, launch?.settings?.labels ?: known.labels)
         }
     }
-
-    private val turnEvents = listOf(
-        "turn.start",
-        "request.send",
-        "response.receive",
-        "stream.event",
-        "tool.call",
-        "turn.complete",
-    )
 }

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -271,4 +272,51 @@ test.if(hasUinput())("key-hold grabs exclusively, preserves order with modifiers
   } finally {
     src.close();
   }
+});
+
+/** Runs the actual script on a keyboard and a uinput of its own, types Shift+A at it, and hands over what it said and did. */
+async function onStandInDevices(env: Record<string, string>, talk: (say: (words: string) => void) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), "key-hold-"));
+  try {
+    copyFileSync(join(import.meta.dir, "test/input-devices.ts"), join(dir, "input-devices.ts"));
+    // Only the way to the devices is another; everything else is the script as it ships.
+    const script = readFileSync(join(import.meta.dir, "key-hold.ts"), "utf8").replace('from "bun:ffi"', 'from "./input-devices.ts"');
+    writeFileSync(join(dir, "key-hold.ts"), script);
+    const hold = spawn(process.execPath, [join(dir, "key-hold.ts"), "hold"], {
+      stdio: ["pipe", "pipe", "inherit"],
+      env: { ...process.env, SPLICE_KEY_HOLD_DEVICES: "stand-in", DEVICE_LOG: join(dir, "log"), ...env },
+    });
+    const ended = new Promise(resolve => hold.once("exit", resolve));
+    const said: string[] = [];
+    try {
+      const lines = createInterface(hold.stdout)[Symbol.asyncIterator]();
+      said.push(String((await lines.next()).value));
+      await talk(words => void hold.stdin.write(words));
+      for (let line = await lines.next(); !line.done; line = await lines.next()) said.push(line.value);
+      await ended;
+    } finally { hold.kill("SIGKILL"); }
+    return { said, did: readFileSync(join(dir, "log"), "utf8").trim().split("\n") };
+  } finally { rmSync(dir, { recursive: true }); }
+}
+const linux = test.if(process.platform === "linux");
+const shiftA = ["key 42 1", "key 30 1", "key 30 0", "key 42 0"];
+
+linux("keys that could not be typed back are reported, and the keyboard is let go all the same", async () => {
+  const release = async (say: (words: string) => void) => say("release\n");
+  expect(await onStandInDevices({}, release)).toEqual({ said: ["grabbed", "released"], did: ["grab", ...shiftA, "ungrab"] });
+  expect(await onStandInDevices({ REFUSED_KEY: "3" }, release)).toEqual({
+    said: ["grabbed", "incomplete"], did: ["grab", ...shiftA.slice(0, 2), "ungrab"],
+  });
+});
+
+linux("only a whole line that says release types the keys back", async () => {
+  const limit = { SPLICE_KEY_HOLD_LIMIT_MS: "300" };
+  const other = await onStandInDevices(limit, async say => say("do-not-release\n"));
+  expect(other).toEqual({ said: ["grabbed", "expiring", "timeout"], did: ["grab", "ungrab"] });
+  const inPieces = await onStandInDevices({}, async say => {
+    say("rel");
+    await Bun.sleep(50);
+    say("ease\n");
+  });
+  expect(inPieces).toEqual({ said: ["grabbed", "released"], did: ["grab", ...shiftA, "ungrab"] });
 });

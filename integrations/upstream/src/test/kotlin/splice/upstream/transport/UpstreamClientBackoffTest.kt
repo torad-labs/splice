@@ -42,7 +42,7 @@ class UpstreamClientBackoffTest {
     @Test
     fun `a garbage Retry-After states no time, so a 503 waits the overload schedule`() = runTest {
         val calls = AtomicInteger()
-        val capture = Capture()
+        val waiter = RecordingWaiter()
         val engine = MockEngine {
             if (calls.incrementAndGet() == 1) {
                 respond("busy", HttpStatusCode.ServiceUnavailable, headersOf("Retry-After", "soon"))
@@ -50,8 +50,8 @@ class UpstreamClientBackoffTest {
                 respond("fine", HttpStatusCode.OK, headersOf())
             }
         }
-        assertEquals("ok", postOnce(clientOver(engine, capture)))
-        assertEquals(listOf(OVERLOAD_FIRST_WAIT_MS), capture.waits)
+        assertEquals("ok", postOnce(clientOver(engine, waiter)))
+        assertEquals(listOf(OVERLOAD_FIRST_WAIT_MS), waiter.waits)
     }
 
     @Test
@@ -179,11 +179,7 @@ class UpstreamClientBackoffTest {
             val failure = assertThrows<Exception> { fixture.post() }
 
             fixture.assertFailure(failure)
-            assertEquals(1, fixture.calls.get())
-            assertEquals(1, fixture.waits.size)
-            assertEquals(1L, fixture.perf.snapshot().counters[PerfKeys.ATTEMPTS])
-            assertNull(fixture.perf.snapshot().counters[PerfKeys.RETRIES])
-            assertNull(fixture.perf.snapshot().counters[PerfKeys.POST_SEND_RETRIES])
+            fixture.assertNoResendAfterItsWait()
         }
     }
 
@@ -195,11 +191,7 @@ class UpstreamClientBackoffTest {
 
             assertEnds<UpstreamAuthMissing> { fixture.post() }
 
-            assertEquals(1, fixture.calls.get())
-            assertEquals(1, fixture.waits.size)
-            assertEquals(1L, fixture.perf.snapshot().counters[PerfKeys.ATTEMPTS])
-            assertNull(fixture.perf.snapshot().counters[PerfKeys.RETRIES])
-            assertNull(fixture.perf.snapshot().counters[PerfKeys.POST_SEND_RETRIES])
+            fixture.assertNoResendAfterItsWait()
         }
     }
 
@@ -289,6 +281,16 @@ class UpstreamClientBackoffTest {
             assertEquals(failure.message, actual.message)
             // Coroutine stack recovery may wrap the throwable, but must retain the original cause.
             assertTrue(generateSequence<Throwable>(actual) { it.cause }.any { it === failure })
+        }
+
+        /** The planned retry's wait was asked for, and nothing went out or was counted after it. */
+        fun assertNoResendAfterItsWait() {
+            assertEquals(1, calls.get())
+            assertEquals(1, waits.size)
+            val counters = perf.snapshot().counters
+            assertEquals(1L, counters[PerfKeys.ATTEMPTS])
+            assertNull(counters[PerfKeys.RETRIES])
+            assertNull(counters[PerfKeys.POST_SEND_RETRIES])
         }
 
         suspend fun post(): String = client.posted(context, "{}") { "ok" }

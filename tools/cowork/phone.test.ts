@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync, sign, verify } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -85,7 +85,7 @@ function phone(window = false) {
     expect(shown().focus).toBe("editor");
     expect(readdirSync(state).filter(f => /\.(draft|typing)$/.test(f))).toEqual([]);
   };
-  return { root, view, shown, log, run, untouched, publicKey };
+  return { root, audit, view, shown, log, run, untouched, publicKey };
 }
 
 const card = { kind: "card", card: "cmsg_1234", options: ["A", "B"], option: 1 };
@@ -297,6 +297,79 @@ linux("a request closed while waiting is gone without pressing its replacement",
   expect(await next()).toMatchObject({ status: "gone" });
   expect(rig.shown().choice).toBeUndefined();
   rig.untouched();
+});
+
+linux("a prompt that Desktop allowed itself or took back is not pressed, nor is the one that took its place", () => {
+  const rig = phone();
+  const act = { kind: "question", request: "q", answers: [{ question: "Which?", options: ["A", "B"], chosen: [0], many: false }] };
+  const press = (...later: object[]) => {
+    rig.view({ page: "target" });
+    writeFileSync(rig.audit, "");
+    rig.log(start("working"), { type: "assistant", message: { content: [{ type: "tool_use", id: "call", name: question.tool_name }] } }, question);
+    const from = statSync(rig.audit).size;
+    rig.log(...later);
+    const command = Bun.spawnSync([process.execPath, join(import.meta.dir, "test/desktop.js"), "-m",
+      join(import.meta.dir, "composer.js"), "123", target, "press", id, "0", "background"], {
+      env: { HOME: rig.root, WAYLAND_DISPLAY: "private" },
+      stdin: Buffer.from(JSON.stringify({ at: "app://localhost/cowork/" + target, act, log: { path: rig.audit, from } })),
+    });
+    expect(command.stderr.toString()).toBe("");
+    return { status: command.exitCode, choice: rig.shown().choice };
+  };
+  const other = { ...question, uuid: "other" };
+  // 0 (pressed) or 13 (it is over).
+  expect(press()).toEqual({ status: 0, choice: "A" });
+  expect(press({ type: "system", subtype: "permission_auto_approved", uuid: "q" }, other)).toEqual({ status: 13, choice: undefined });
+  expect(press({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "call" }] } }, other)).toEqual({ status: 13, choice: undefined });
+  rig.untouched();
+});
+
+for (const [labels, pressed] of [
+  [["Yes", "No"], "No"],
+  [["Yes Recommended It ships today", "No It waits"], "No It waits"],
+  [["A Yes", "B No"], "B No"],
+] as const) {
+  linux(`the signed option is pressed where Desktop names the options ${labels.join(" / ")}, and not among others`, async () => {
+    const rig = phone();
+    rig.log(start("working"), question);
+    rig.view({ page: "target", labels: ["Yes", "Not now"] });
+    const next = rig.run({ kind: "question", request: "q", answers: [{ question: "Which?", options: ["Yes (Recommended)", "No"], chosen: [1], many: false }] });
+    expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("matching control") });
+    expect(rig.shown().choice).toBeUndefined();
+    rig.view({ page: "target", labels });
+    expect(await next()).toMatchObject({ status: "delivered" });
+    expect(rig.shown().choice).toBe(pressed);
+    rig.untouched();
+  });
+}
+
+const closing = (message_id: string, said: string) => ({ type: "assistant", message: { content: [
+  { type: "text", text: said }, { type: "tool_use", name: "mcp__session_info__close_decision", input: { message_id } },
+] } });
+const answering = (cardId: string) => ({ type: "user", message: { content: "The user answered your decision card " + cardId + " in the app by pressing option A" } });
+
+linux("a decision card is over once that card is closed or answered, not when the chat closes or answers another", async () => {
+  const open = phone(true);
+  open.log(start("asking"), decision, closing("cmsg_abc", "It is covered by " + card.card), answering(card.card + "5"), finished);
+  expect(await open.run(card)()).toMatchObject({ status: "delivered" });
+  expect(open.shown().messages).toEqual(["B"]);
+  for (const end of [closing(card.card, "Done"), answering(card.card)]) {
+    const over = phone(true);
+    over.log(start("asking"), decision, end, finished);
+    expect(await over.run(card)()).toMatchObject({ status: "gone" });
+    expect(over.shown().messages).toBeUndefined();
+  }
+});
+
+linux("a card's press is confirmed by its own option, not by one whose label only begins the same", async () => {
+  const rig = phone(true);
+  rig.view({ page: "target", focused: true, logged: "BC" });
+  rig.log(start("asking"), decision, finished);
+  const next = rig.run(card)();
+  while (!readFileSync(rig.audit, "utf8").includes('Chose \\"BC')) await Bun.sleep(20);
+  expect(await Promise.race([next, Bun.sleep(700)])).toBeUndefined();
+  rig.log({ type: "user", message: { content: 'Chose "B" on the decision card asking "Which?"' } });
+  expect(await next).toMatchObject({ status: "delivered" });
 });
 
 linux("failed restore: wait off-page, then press only the visible requested option; Enter stays in the editor", async () => {

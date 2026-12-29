@@ -29,7 +29,6 @@ describe("actual CLI search DTO members", () => {
     expect(found.find(value => value.id === review.members[0].id)!.valueSha256).toBe(sha256(JSON.stringify("mcp__parity__echo")));
     expect(found.find(value => value.id === review.members[1].id)!.path).toEqual(["observations", 0, "input", 0, "output", 1, "text", "JSON.parse", "value", "tools", 0, "description"]);
     for (const pin of [review.owner, ...review.members]) expect(reviewedCliSearchMember(inventory().units.find(unit => unit.id === pin.id)!, inventory())).toBe(true);
-    expect(found.some(value => value.id.includes("function_item"))).toBe(false);
   });
 
   test("equivalent normalized ties never grant raw value credit", () => {

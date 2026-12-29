@@ -88,7 +88,7 @@ internal class ResponsesItemFold(
             JsonScalars.str(item, "id"),
             JsonScalars.int(evt, OUTPUT_INDEX) ?: JsonScalars.int(item, "index"),
         )
-        state.nativeOutput.collect(item, oi, enabled = state.nativePrefix != null)
+        state.nativeOutput.collect(item, enabled = state.nativePrefix != null)
         // codex parity: OutputItemDone takes the active item — a summary done-event arriving
         // between items (or after a later item started) is stale and must not render.
         state.activeItemId = null

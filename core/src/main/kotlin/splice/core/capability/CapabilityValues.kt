@@ -13,8 +13,17 @@ private val SAFE = Regex("[A-Za-z0-9_.-]{1,64}")
 internal class CapabilityValues(val table: CapabilityTable) {
     val findings = mutableListOf<TopologyFinding>()
 
-    /** A finding at [key] ("" for the table itself, `when.turn` inside one), on the line the key was written. */
+    init {
+        table.repeated.forEach { report(it, "is written twice; keep one") }
+    }
+
+    /** A finding at [key] ("" for the table itself, `when.turn` inside one), on the line the key was written. A key
+     *  written twice has its own already. */
     fun fault(key: String, message: String) {
+        if (key !in table.repeated) report(key, message)
+    }
+
+    private fun report(key: String, message: String) {
         val path = if (key.isEmpty()) "capabilities.${table.name}" else "capabilities.${table.name}.$key"
         findings += TopologyFinding(path, message, table.lines[key.substringBefore('.')] ?: table.line)
     }

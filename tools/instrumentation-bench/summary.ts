@@ -43,8 +43,11 @@ export function summarize(m: Manifest, all: Sample[], extras: Extras) {
   const wireInvalid = count(r => ['completed', 'failed'].includes(r.outcome) && !r.terminal_correct);
   const generatorTails = tails(rows.flatMap(r => r.generator_delay_ms === null ? [] : [r.generator_delay_ms]));
   const saturated = counters.generator_dropped > 0 || (generatorTails.p95 ?? 0) > m.generator_limits.max_schedule_delay_ms;
-  const repeated = per.length === m.repetitions;
-  const missing = m.load.kind === 'arrival_rate' ? Math.max(0, Math.ceil(m.duration_ms * m.load.value / 1000) * m.repetitions - rows.length) : null;
+  const repeated = per.length === m.repetitions && per.every((rep, index) => rep.repetition === index && rep.offered > 0);
+  // Counted per repetition: extra arrivals in one never make up for slots another one lost.
+  const missing = m.load.kind === 'arrival_rate' ? Array.from({ length: m.repetitions }, (_, repetition) =>
+    Math.max(0, Math.ceil(m.duration_ms * m.load.value / 1000) - rows.filter(r => r.repetition === repetition).length)).reduce((n, slots) => n + slots, 0) : null;
+  const cpu = per.flatMap(r => r.cpu_ms_per_completion === null ? [] : [r.cpu_ms_per_completion]);
   return { schema_version: 1, experiment_stage: m.experiment_stage ?? 'calibration', run_id: m.run_id, status: extras.partial_reason || historyPartial || !repeated || wireInvalid || counters.pending || saturated || missing ? 'partial' : 'complete',
     partial_reason: extras.partial_reason ?? (historyPartial ? 'history_study_partial' : saturated ? 'generator_saturated' : null), requested_duration_ms: m.duration_ms * m.repetitions,
     observed_duration_ms: extras.repetitions.reduce((n, r) => n + r.observed_duration_ms, 0), counts: counters,
@@ -56,7 +59,7 @@ export function summarize(m: Manifest, all: Sample[], extras: Extras) {
     completion_ms: tails(eligible.map(r => r.terminal_at_ms! - r.scheduled_at_ms)), queue_ms: { ...tails([]), reason: 'server admission measurement unavailable; generator delay is separate' },
     bytes: rows.reduce((n, r) => n + (r.bytes ?? 0), 0), events: rows.reduce((n, r) => n + (r.events ?? 0), 0), tokens: rows.reduce((n, r) => n + (r.tokens ?? 0), 0),
     missing_bytes: count(r => r.bytes === null), missing_tokens: count(r => r.tokens === null),
-    cpu_ms_per_completion: interval(per.flatMap(r => r.cpu_ms_per_completion === null ? [] : [r.cpu_ms_per_completion])),
+    cpu_ms_per_completion: interval(cpu.length === m.repetitions ? cpu : []),
     runtime_resources: { source: m.target.kind === 'proxy' ? 'Linux /proc process CPU/RSS plus task state directory size; CPU includes steady interval and bounded drain' : 'unavailable: mock and generator share a process',
       gc_ms: null, allocation_bytes: null, reason: 'requires instrumented runtime/JFR adapter', repetitions: per },
     telemetry_loss: telemetry?.loss ?? { value: null, reason: 'sink adapter unavailable for this artifact' }, instrumentation_resources: telemetry?.resources ?? null, sink_intervals: telemetry?.intervals ?? [],

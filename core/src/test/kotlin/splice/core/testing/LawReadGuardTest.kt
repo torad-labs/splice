@@ -21,11 +21,11 @@ class LawReadGuardTest {
             .selectors(selectClass(fixture))
             .configurationParameter("junit.jupiter.extensions.autodetection.enabled", "true")
             .build()
-        System.setProperty(FIXTURE_LIST, emptySet.toString())
+        val previous = System.setProperty(FIXTURE_LIST, emptySet.toString())
         try {
             LauncherFactory.create().execute(request, listener)
         } finally {
-            System.clearProperty(FIXTURE_LIST)
+            if (previous == null) System.clearProperty(FIXTURE_LIST) else System.setProperty(FIXTURE_LIST, previous)
         }
         return listener
     }

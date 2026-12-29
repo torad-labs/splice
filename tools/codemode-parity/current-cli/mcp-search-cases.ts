@@ -23,8 +23,8 @@ export const mcpSearchSelectedAction = 12, mcpSearchEvidenceStart = 13;
 export const mcpSearchSelectedArguments = { value: "selected-after-search" };
 
 export function mcpSearchScenario(): CliScenario {
-  const actions: CliScenario["actions"] = [{ kind: "exec", source: "" },
-    { kind: "exec", source: 'text({tag:"discovered-call",value:await tools.mcp__parity__echo({value:"after-search"})});' }];
+  const actions: CliScenario["actions"] = [];
+  actions[1] = { kind: "exec", source: 'text({tag:"discovered-call",value:await tools.mcp__parity__echo({value:"after-search"})});' };
   for (const probe of mcpSearchProbes) {
     const search = `await tools.tool_search({query:${JSON.stringify(probe.query)},limit:${probe.limit}})`;
     actions[probe.action] = { kind: "exec", source: probe.storeSelected

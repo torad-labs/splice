@@ -10,8 +10,9 @@
 // file WRITES when its code, comments and strings blanked, calls a JDK or Kotlin primitive that
 // creates, replaces, appends, copies, moves or links a file, opens a channel with any option but a
 // bare READ, or redirects a process into a file; or when a string literal holds a shell redirect into
-// a quoted, expanded path (`>> \"\$B\"`), which the shell the file spawns writes. A HELPER that writes
-// whatever path its caller names is not a site: its callers are, found by the helper's call pattern.
+// a quoted, expanded path (`>> \"\$B\"`), which the shell the file spawns writes. In a HELPER's file a write to
+// a path its caller names is not a site: its callers are, found by the helper's call pattern. Any other write
+// in that file is a site like everyone else's.
 //
 // DISPOSITION. The section names each writing file by its file name (its module path when two writing
 // files share a name). FAIL-CLOSED BOTH WAYS: UNLISTED, a writing file the section does not name, fails
@@ -51,10 +52,16 @@ internal object DiskWrites {
             """\bRedirect\s*\.\s*(?:to|appendTo)\s*\(""",
     )
 
-    /** A channel writes unless its only option is READ. */
+    /** A channel writes unless its only option is READ, which is what it opens with when it is given none. */
     private val CHANNEL = Regex("""\b(?:FileChannel\s*\.\s*open|Files\s*\.\s*newByteChannel)\s*\(""")
     private val READ_OPTION = Regex("""\bREAD\b""")
     private val WRITE_OPTION = Regex("""\b(?:WRITE|APPEND|CREATE|CREATE_NEW|TRUNCATE_EXISTING|DELETE_ON_CLOSE)\b""")
+
+    /** How far before a call its `fun` or `class` stands. */
+    private const val DECLARATION_SPAN = 20
+    private val COPIES = setOf("Files.copy(", "Files.move(")
+    private val DECLARES = Regex("\\b(?:fun|class)\\s+$")
+    private val ROOT = Regex("\\s*(?:this\\s*\\.\\s*)?([A-Za-z_]\\w*)\\s*(\\(?)")
 
     /** A shell redirect into a quoted, expanded path, as Kotlin spells it inside a string literal. */
     private val SHELL_REDIRECT = Regex("""(?<![0-9&])>>?\s*\\"\\\$""")
@@ -231,16 +238,16 @@ internal object DiskWrites {
 
         fun site(path: String, source: String): Site? {
             val helper = rules.helpers.firstOrNull { it.path == path }
-            if (helper != null) {
-                helperFiles += helper
-                return null
-            }
             val code = KotlinText.blankCommentsAndStrings(source)
-            val hits = (primitives(path, code) + channels(code) + helperCalls(code) + shellRedirects(source))
-                .sortedBy { it.first }
+            val calls = helperCalls(code)
+            val found = primitives(path, code) + channels(code) + calls.map { it.second } + shellRedirects(source)
+            // A helper's own calls keep no helper from being stale: a caller has to be in another file.
+            if (helper == null) called += calls.map { it.first } else helperFiles += helper
+            val forwards = if (helper == null) null else Forwards(source)
+            val hits = found.filterNot { forwards?.covers(it) == true }.sortedBy { it.first }
             val first = hits.firstOrNull() ?: return null
-            val calls = hits.groupBy({ it.second }, { KotlinText.lineOf(source, it.first) })
-            return Site(path, KotlinText.lineOf(source, first.first), first.second, calls)
+            val lines = hits.groupBy({ it.second }, { KotlinText.lineOf(source, it.first) })
+            return Site(path, KotlinText.lineOf(source, first.first), first.second, lines)
         }
 
         fun stale(): MutableList<String> {
@@ -269,21 +276,48 @@ internal object DiskWrites {
         private fun channels(code: String): List<Pair<Int, String>> = CHANNEL.findAll(code).mapNotNull { match ->
             val close = KotlinText.closeParen(code, match.range.last) ?: code.length
             val args = code.substring(match.range.last, close)
-            val readOnly = READ_OPTION.containsMatchIn(args) && !WRITE_OPTION.containsMatchIn(args)
+            val given = KotlinText.splitTopLevel(args.drop(1)).count { it.isNotBlank() }
+            val readOnly = given == 1 || (READ_OPTION.containsMatchIn(args) && !WRITE_OPTION.containsMatchIn(args))
             if (readOnly) null else match.range.first to match.value.replace(SPACE, "")
         }.toList()
 
-        private fun helperCalls(code: String): List<Pair<Int, String>> = rules.helpers.flatMap { helper ->
-            helper.call.findAll(code).map { match ->
-                called += helper
-                match.range.first to match.value.replace(SPACE, "")
-            }.toList()
+        private fun helperCalls(code: String): List<Pair<Helper, Pair<Int, String>>> = rules.helpers.flatMap { helper ->
+            helper.call.findAll(code).map { helper to (it.range.first to it.value.replace(SPACE, "")) }.toList()
         }
 
         private fun shellRedirects(source: String): List<Pair<Int, String>> {
             val kinds = KotlinText.kinds(source)
             return SHELL_REDIRECT.findAll(source).filter { kinds[it.range.first] == KotlinText.STRING }
                 .map { it.range.first to "a shell redirect" }.toList()
+        }
+    }
+
+    /** Which writes of one helper file go where its caller says: to a parameter of the function or class around the
+     *  write, or to a path built from one. */
+    private class Forwards(source: String) {
+        private val scopes = KotlinScopes(source)
+
+        /** [hit]: a write's offset and its call. The helper's own declaration writes nothing. */
+        fun covers(hit: Pair<Int, String>): Boolean {
+            val (at, call) = hit
+            val open = scopes.code.indexOf('(', at)
+            if (DECLARES.containsMatchIn(scopes.code.substring(0, at).takeLast(DECLARATION_SPAN))) return true
+            if (open < 0 || !call.endsWith('(')) return false
+            if (call.startsWith('.')) return scopes.operandBefore(at)?.let { !it.call && named(it.name, it.at) } == true
+            val target = scopes.arguments(open).getOrNull(if (call in COPIES) 1 else 0)
+            return target != null && callerNamed(target)
+        }
+
+        /** Whether the path at [range] starts from a parameter, or is what a call makes of one. */
+        private fun callerNamed(range: IntRange): Boolean {
+            val root = ROOT.matchAt(scopes.code, range.first) ?: return false
+            if (root.groupValues[2].isEmpty()) return named(root.groupValues[1], root.groups[1]!!.range.first)
+            return scopes.arguments(root.range.last).any(::callerNamed)
+        }
+
+        private fun named(name: String, at: Int): Boolean {
+            val binding = scopes.resolve(name, at) ?: return false
+            return binding.parameter || binding.init?.let(::callerNamed) == true
         }
     }
 }
@@ -367,7 +401,6 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopPrograms.kt" to mapOf("writeAtomic(" to 4),
     "features/desktop/src/main/kotlin/splice/desktop/setup/ModAssets.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteer.kt" to mapOf("writeAtomic0600(" to 1),
-    "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteerMod.kt" to mapOf("writeAtomic0600(" to 2),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsWrite.kt" to mapOf("writeAtomic(" to 1),
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsPriorStore.kt" to mapOf(
@@ -647,16 +680,20 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/PeerRegistryRecord.kt" to mapOf(
         "writeAtomic0600(" to 2,
     ),
-    // A peer's journal, outbox log and two cursors: every write package C makes is in this one file.
+    // A peer's journal, outbox log, cursors and acknowledged.json: every write package C makes is in this one file.
     "features/sessions/src/main/kotlin/splice/sessions/peer/journal/PeerJournalFiles.kt" to mapOf(
         "JsonlSink.appendLine(" to 1,
         "Files.move(" to 1,
         "createNew0600(" to 1,
         "writeAtomic0600(" to 1,
     ),
+    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt" to mapOf("writeAtomic0600(" to 2),
+    // One webhook's secret and bearer, and their copies at the documented names, in the disk page's webhook row.
+    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerWebhookFiles.kt" to mapOf(
+        "writeAtomic0600(" to 1,
+    ),
     // A purged peer's state folder, moved aside whole before it is deleted, in the disk page's state/peers rows.
     "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerMailbox.kt" to mapOf("Files.move(" to 1),
-    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt" to mapOf("writeAtomic0600(" to 4),
     // A peer's own send limit (Oct 27, 2026), in the disk page's limit.json row.
     "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerLimits.kt" to mapOf("writeAtomic0600(" to 1),
     // Server mode's keys and people (Nov 15, 2026), in the disk page's server/keys.json row.
@@ -842,16 +879,14 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
             "JsonlWhole.mend(" to 1,
         ),
     "integrations/oauth/src/main/kotlin/splice/oauth/LoginIo.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthSlotEdits.kt" to mapOf("Files.move(" to 1),
+    // A rename moves an added login's usage and name files beside its credential, or puts them back.
+    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthSlotEdits.kt" to mapOf("Files.move(" to 3),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthAccountWrites.kt" to mapOf(
         "Files.move(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    // OAuth slot aliases: one owner-only save and one move on explicit selector changes, in the .name disk row.
-    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthPrimaryAccount.kt" to mapOf(
-        "Files.move(" to 1,
-        "writeAtomic0600(" to 1,
-    ),
+    // OAuth slot aliases: one owner-only save, in the .name disk row.
+    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthPrimaryAccount.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthLoginReservation.kt" to mapOf("FileChannel.open(" to 1),
     // One file per finished script the client ran: the output the model was given, so later requests repeat it exactly.
     "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/clientscripts/ClientScriptOutputs.kt" to
@@ -1031,7 +1066,11 @@ class DiskWritesLawTest {
         with(Tree(root)) {
             write("Quiet.kt" to QUIET)
             assertHit(audit(readmeNaming("Quiet.kt")), "STALE", "Quiet.kt") {
-                "a READ channel, a comment and a string naming Files.write are no write"
+                "a READ channel, one opened with no option, a comment and a string naming Files.write are no write"
+            }
+            write("Channel.kt" to CHANNEL_WITH_OPTIONS)
+            assertHit(audit(readmeNaming()), "UNLISTED", "Channel.kt", "FileChannel.open(") {
+                "options this law cannot read may write"
             }
             write("Shell.kt" to SHELL)
             assertHit(audit(readmeNaming()), "UNLISTED", "Shell.kt", "shell redirect") {
@@ -1045,6 +1084,14 @@ class DiskWritesLawTest {
         with(Tree(root, DiskWrites.Rules(listOf(secure), listOf(stdin), helped))) {
             write("SecureFile.kt" to STORE, "Stored.kt" to HELPED, "Pipe.kt" to PIPE)
             assertEquals(emptyList<String>(), audit(readmeNaming("Stored.kt")), "the helper's caller is the site")
+            // Only what goes where the caller says is forwarded: a path the helper's file picks itself is its own
+            // write.
+            write("SecureFile.kt" to STORE + STAGED + FIXED_WRITE, "Stored.kt" to HELPED, "Pipe.kt" to PIPE)
+            val fixed = audit(readmeNaming("Stored.kt"))
+            assertHit(fixed, "UNLISTED", "SecureFile.kt:15", "Files.writeString(") {
+                "a fixed path beside the forwards"
+            }
+            assertHit(fixed, "UNRECORDED", "SecureFile.kt", "\"Files.writeString(\" to 1") { "and only that one" }
             write("SecureFile.kt" to STORE, "Pipe.kt" to QUIET)
             val stale = audit(readmeNaming())
             assertHit(stale, "STALE HELPER", "called nowhere") { "a helper no file calls is STALE" }
@@ -1148,7 +1195,25 @@ class DiskWritesLawTest {
             // Files.write(p, b) in a comment writes nothing
             val said = "Files.writeString(p, x) in a string writes nothing, nor does a -> ${'$'}b"
             fun read(p: Path) = FileChannel.open(p, StandardOpenOption.READ).use { it.size() }
+            fun size(p: Path) = FileChannel.open(p).use { it.size() }
         """.trimIndent()
+
+        val CHANNEL_WITH_OPTIONS = """
+            package splice.core
+            import java.nio.channels.FileChannel
+            import java.nio.file.OpenOption
+            import java.nio.file.Path
+            fun open(p: Path, options: Set<OpenOption>) = FileChannel.open(p, options)
+        """.trimIndent()
+
+        /** Forwards of a helper: a staged sibling of the caller's path, moved over it. */
+        const val STAGED = "\n\nclass Staged(private val dir: java.nio.file.Path) {\n" +
+            "    fun put(name: String) {\n        val staged = beside(dir.resolve(name))\n" +
+            "        Files.write(staged, ByteArray(0))\n        Files.move(staged, dir)\n    }\n}\n"
+
+        /** A write of the helper file's own, to a path no caller named. */
+        const val FIXED_WRITE = "\nval fixed = Path.of(\"/var/lib/fixed\")\n" +
+            "fun note(p: Path) = Files.writeString(fixed, \"x\")\n"
 
         val SHELL = """
             package splice.core

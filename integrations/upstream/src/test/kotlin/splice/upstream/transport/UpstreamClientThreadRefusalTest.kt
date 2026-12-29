@@ -233,7 +233,8 @@ private fun refuseTaskRunnerThreads(): () -> Unit {
  *  counting the connections it accepts. The posts are sequential, so it serves each connection on its accept
  *  thread and starts none per connection. */
 private class LoopbackUpstream : AutoCloseable {
-    private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+    private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+    private val connections = CopyOnWriteArrayList<Socket>()
     val accepted = AtomicInteger()
 
     /** Requests it read whole. */
@@ -246,6 +247,7 @@ private class LoopbackUpstream : AutoCloseable {
                     HandledFailures.record("test.thread_refusal.accept", failure)
                     null
                 } ?: break
+                connections += socket
                 val _ = accepted.incrementAndGet()
                 HandledFailures.recordResult(
                     runCatching { socket.use(::serveEach) },
@@ -255,19 +257,13 @@ private class LoopbackUpstream : AutoCloseable {
         }
     }
 
-    fun context(retries: MutableList<String> = mutableListOf()) = PostContext(
-        url = "http://127.0.0.1:${server.localPort}/v1/messages",
-        auth = fakeAuth,
-        extraHeaders = { emptyMap() },
-        replies = Replies(OpenAiReplies),
-        observers = PostObservers(onRetry = RetryNotice { retries += it }),
-    )
+    fun context(retries: MutableList<String> = mutableListOf()) = loopbackContext(server.localPort, retries)
 
     private fun serveEach(socket: Socket) {
         val input = socket.getInputStream().buffered()
         val output = socket.getOutputStream()
         while (true) {
-            val length = contentLength(input) ?: return
+            val length = requestBodyLength(input) ?: return
             val _ = input.readNBytes(length)
             val _ = requests.incrementAndGet()
             output.write(ANSWER)
@@ -275,21 +271,12 @@ private class LoopbackUpstream : AutoCloseable {
         }
     }
 
-    /** Reads one request head and answers its Content-Length (0 when it has none), or null once the client
-     *  has closed the connection. */
-    private fun contentLength(input: InputStream): Int? {
-        val head = StringBuilder()
-        while (!head.endsWith("\r\n\r\n")) {
-            val next = input.read()
-            if (next == -1) return null
-            head.append(next.toChar())
-        }
-        val header = head.lineSequence().firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
-        return header?.substringAfter(':')?.trim()?.toInt() ?: 0
-    }
-
     override fun close() {
         server.close()
+        // The client keeps its connection open between posts, so the thread reading it ends only when it is closed here.
+        connections.forEach { socket ->
+            HandledFailures.recordResult(runCatching { socket.close() }, "test.thread_refusal.close_socket")
+        }
     }
 
     private companion object {

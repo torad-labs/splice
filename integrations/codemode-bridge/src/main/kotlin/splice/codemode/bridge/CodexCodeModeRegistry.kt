@@ -96,7 +96,7 @@ internal class CodexCodeModeRegistry(
     private val retention =
         CodeModeRecordRetention(config.retention, json, config.log, config.cellLease.sessionAlive, endSession)
     private val cells = mutableMapOf<String, CodeModeCell>()
-    val startup = CodeModeStartupAdmissions(access, records, history, store, config.clock, cells)
+    val startup = CodeModeStartupAdmissions(access, records, history, store, config, cells)
 
     /** Each conversation's last measured context; after a restart, the newest round its records kept. */
     val contexts = CodeModeClientContexts { key ->

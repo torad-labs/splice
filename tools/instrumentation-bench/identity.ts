@@ -98,6 +98,7 @@ export async function verifyRunBinding(m: Manifest): Promise<DeskIdentity[]> {
   const identities = provenance?.process_identities;
   const expected = m.cache_state === 'cold' ? m.repetitions : 1;
   if (!Array.isArray(identities) || identities.length !== expected) throw new Error('process_binding_missing');
+  if (new Set(identities.map(id => `${id.pid}:${id.start_ticks}`)).size !== expected) throw new Error('process_binding_reused');
   for (const id of identities) {
     if (id.artifact_path !== artifact.artifact_path || id.source_commit !== artifact.source_commit || id.artifact_sha256 !== artifact.artifact_sha256 || id.artifact_receipt_sha256 !== artifact.artifact_receipt_sha256) throw new Error('process_artifact_binding_mismatch');
     if (id.process_build !== artifact.process_build || m.process_build !== id.process_build || id.config_revision !== m.config_revision || !/^[a-f0-9]{64}$/.test(id.config_revision)) throw new Error('process_config_binding_mismatch');

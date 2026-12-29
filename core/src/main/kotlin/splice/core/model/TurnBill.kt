@@ -180,7 +180,7 @@ public object TurnBill {
         cached: Long,
         written: Long,
         output: Long,
-        writtenHourly: Long = 0L,
+        writtenHourly: Long,
     ): TokenBuckets = TokenBuckets(
         input = (input - cached - written).coerceAtLeast(0L),
         cacheRead = cached,

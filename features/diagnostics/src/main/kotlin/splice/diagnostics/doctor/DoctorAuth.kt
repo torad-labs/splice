@@ -19,9 +19,7 @@ import splice.topology.TopologyLoader
 /** What a person runs to use a provider no head runs. */
 private const val GATEWAY_LAUNCH = "splice launch claude"
 
-/** The doctor auth section as a constructed collaborator (Kotlin style law, 2026-08-15: main
- *  sources carry no top-level functions). Every member keeps the old function's name so the diff at
- *  each call site is a receiver insertion. */
+/** The doctor auth section. */
 internal class DoctorAuth(output: TerminalOutput) {
 
     // Credential presence is the accounts feature's fact, the same answer status, setup and add read

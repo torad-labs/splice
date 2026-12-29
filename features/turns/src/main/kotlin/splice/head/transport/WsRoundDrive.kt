@@ -102,9 +102,10 @@ internal class WsRoundDrive(private val provider: Provider) {
         // ok means "a clean, fully-consumed terminal" — WsRoundRunner.roundEnded's own words — and
         // this used to report it for ANY return, a FAILURE outcome included. A round that ended in
         // a failure terminal still committed its chain, so the next turn anchored onto a response the
-        // server never finished building. That is the exact corruption the ok flag exists to prevent, reported by the one
-        // caller that always said yes (DR-7, grok-splice's WS map). A Success with incomplete=true
-        // is still clean: the server finished the response object, it just stopped early.
+        // server never finished building. That is the exact corruption the ok flag exists to
+        // prevent, reported by the one caller that always said yes (DR-7, grok-splice's WS map).
+        // A Success with incomplete=true is still clean: the server finished the response object, it
+        // just stopped early.
         runner.roundEnded(drive.meta, ok = outcome is TurnOutcome.Success)
         return WsRoundResult.Streamed(outcome)
     }

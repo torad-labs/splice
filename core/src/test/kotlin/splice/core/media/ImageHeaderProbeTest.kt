@@ -106,6 +106,8 @@ class ImageHeaderProbeTest {
         val fx = ImageBytesFixture()
         val withProfile = fx.riff(fx.chunk("ICCP", ByteArray(ICCP_PAYLOAD)) + fx.vp8x(64, 64))
         assertEquals(ImagePx(64, 64, "webp"), probe.probe(withProfile))
+        val withEmptyChunk = fx.riff(fx.chunk("JUNK", ByteArray(0)) + fx.vp8l(64, 32))
+        assertEquals(ImagePx(64, 32, "webp"), probe.probe(withEmptyChunk), "an empty chunk ended the walk early")
     }
 
     @Test
@@ -118,10 +120,7 @@ class ImageHeaderProbeTest {
     }
 
     @Test
-    fun `base64 is decoded only far enough to answer, and bad base64 is unknown - DR-155`() {
-        val fx = ImageBytesFixture()
-        val big = Base64.getEncoder().encodeToString(fx.png(1, 1) + ByteArray(BIG_TAIL) { PIXEL_FILL })
-        assertEquals(ImagePx(1, 1, "png"), probe.probeBase64(big))
+    fun `bad base64 is unknown - DR-155`() {
         assertNull(probe.probeBase64("!!!! not base64 !!!!"))
         assertNull(probe.probeBase64(""))
     }
@@ -129,8 +128,8 @@ class ImageHeaderProbeTest {
     // The header-window law, made OBSERVABLE. It was previously only a comment, and the comment was
     // false: probeBase64 filtered whitespace across the ENTIRE payload before taking 128 chars, so
     // a multi-megabyte screenshot was copied in full to reach two integers — twice for an undersized
-    // one, since the marker re-probes. The arm above could not catch it, because "answer correctly
-    // despite a long tail" is true of both versions. Counting the characters actually touched is
+    // one, since the marker re-probes. The right answer alone cannot catch it, because "answer
+    // correctly despite a long tail" is true of both versions. Counting the characters touched is
     // what turns the law into an assertion. Found by codex-splice reading the code, not the tests.
     @Test
     fun `base64 is never scanned past the header window - DR-155`() {
@@ -245,8 +244,8 @@ class MalformedHeaderTest {
 // fall back to the array bound.
 private const val HUGE_DECLARED_RIFF = 1_000_000L
 
-/** A CharSequence that counts the characters actually read, so the header-window law can be
- *  asserted instead of described. */
+/** A CharSequence that counts the characters actually read, a copied slice's included, so the
+ *  header-window law can be asserted instead of described. */
 class CountingChars(private val s: String) : CharSequence {
     var reads: Int = 0
         private set
@@ -258,7 +257,10 @@ class CountingChars(private val s: String) : CharSequence {
         return s[index]
     }
 
-    override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = s.subSequence(startIndex, endIndex)
+    override fun subSequence(startIndex: Int, endIndex: Int): CharSequence {
+        reads += endIndex - startIndex
+        return s.subSequence(startIndex, endIndex)
+    }
 }
 
 class ImageFloorTest {
@@ -402,7 +404,6 @@ private const val HUFFMAN_FILL: Byte = 0x11
 private const val SOS_PAYLOAD = 10
 private const val BOGUS = 4096
 private const val ICCP_PAYLOAD = 6
-private const val BIG_TAIL = 4096
 private const val PIXEL_FILL: Byte = 0x5A
 
 private const val OVERFLOW_U32 = 0x80000000L

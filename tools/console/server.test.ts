@@ -72,8 +72,8 @@ test("server.html shows interactive setup when off, previews TOML, configures & 
       return { prefix: "spk_new99999", key: "spk_new99999_secretvalueforonce" };
     },
     "POST /api/server/keys/import": (_u: URL, body: unknown) => {
-      const b = (body || {}) as { person?: string; prefix?: string; device?: string; team?: string };
-      keys.push({ prefix: b.prefix || "ri_Ab12Cd", person: b.person || "imp@team.example", name: "", source: "import", device: b.device || "", created_at: "2026-11-29T11:05:00Z" } as typeof keys[number]);
+      const b = body as { person: string; prefix: string; device: string; team: string };
+      keys.push({ prefix: b.prefix, person: b.person, name: "", source: "import", device: b.device, created_at: "2026-11-29T11:05:00Z" } as typeof keys[number]);
       return { prefix: b.prefix, person: b.person, device: b.device, team: b.team };
     },
     "POST /api/server/backup": () => ({ to: "file:///backups", key: "splice-state/2026/11/29/12.json", files: 5 }),
@@ -97,7 +97,6 @@ test("server.html shows interactive setup when off, previews TOML, configures & 
     await expect(page.locator("#srvBody")).toContainText("Personal plan");
     await expect(page.locator(".srv-pre")).toContainText('listen = "0.0.0.0:3443"');
 
-    // Click loopback preset and check TOML preview updates live
     await page.getByRole("button", { name: /127\.0\.0\.1:3443/ }).click();
     await expect(page.locator(".srv-pre")).toContainText('listen = "127.0.0.1:3443"');
 
@@ -114,7 +113,6 @@ test("server.html shows interactive setup when off, previews TOML, configures & 
     await expect(page.locator(".srv-onboard")).toContainText("splice login http://127.0.0.1:3443");
     await expect(page.locator(".srv-onboard")).toContainText("OPENAI_BASE_URL=http://127.0.0.1:3443/claude-team/v1");
 
-    // Mint key
     await page.getByLabel("Person email").fill("bob@team.example");
     await page.getByRole("button", { name: "Mint key" }).click();
     await expect(page.locator(".srv-banner")).toContainText("spk_new99999_secretvalueforonce", { timeout: 10_000 });
@@ -129,13 +127,15 @@ test("server.html shows interactive setup when off, previews TOML, configures & 
     await page.getByRole("button", { name: "Import hash" }).click();
     await expect(page.locator("#srvBody")).toContainText("ri_Ab12Cd", { timeout: 10_000 });
     await expect(page.locator("#srvBody")).toContainText("device work-laptop");
+    bunExpect(s.calls.filter((c) => c.method === "POST" && c.path === "/api/server/keys/import").map((c) => c.body)).toEqual([
+      { person: "eve@team.example", prefix: "ri_Ab12Cd", hash: "a".repeat(64), team: "platform", device: "work-laptop" },
+    ]);
 
     // Usage by command toggle
     await page.getByRole("button", { name: "command", exact: true }).click();
     await expect(page.locator("#srvBody")).toContainText("cmd:claude-team", { timeout: 10_000 });
     bunExpect(s.calls.some((c) => c.method === "GET" && c.path === "/api/server/usage" && c.query.get("by") === "command")).toBe(true);
 
-    // Backup now
     await page.getByRole("button", { name: "Backup now" }).click();
     await expect(page.locator("#srvBody")).toContainText("Backed up 5 files", { timeout: 10_000 });
 

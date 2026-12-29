@@ -117,12 +117,49 @@ test('compresses nonmatching worker jars and rejects tampered payloads before re
 test('refuses a live process group without touching desk state', async () => {
   const f = await fixture();
   const child = spawn('/bin/sleep', ['10'], { detached: true, stdio: 'ignore' });
+  const exited = once(child, 'exit');
   try {
     await once(child, 'spawn');
     await expect(archiveRun(f.output, { artifact: f.artifact, processGroup: child.pid! })).rejects.toThrow('benchmark_process_group_still_alive');
     expect(await readFile(join(f.output, 'desk-0', 'state', 'trace', 'events.jsonl'), 'utf8')).toBe('event\n'.repeat(5000));
   } finally {
-    if (child.pid) { const exited = once(child, 'exit'); try { process.kill(-child.pid, 'SIGTERM'); } catch (err) { if (!isErrno(err, 'ESRCH')) throw err; } await exited; }
+    if (child.pid) { try { process.kill(-child.pid, 'SIGTERM'); } catch (err) { if (!isErrno(err, 'ESRCH')) throw err; } await exited; }
     await rm(f.root, { recursive: true, force: true });
   }
+});
+
+/** Runs one archive operation in its own process, the way the serial coordinator holds it apart from a run. */
+async function archiveProcess(expression: string) {
+  const child = Bun.spawn([process.execPath, '-e', `import { archiveRun, restoreArchive } from ${JSON.stringify(join(import.meta.dir, 'archive.ts'))};
+try { console.log(JSON.stringify(await ${expression})); } catch (error) { console.error(error.message); process.exitCode = 2; }`], { stdout: 'pipe', stderr: 'pipe' });
+  const [exit, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  return { exit, stdout, stderr: stderr.trim() };
+}
+
+test('refuses a pinned artifact that the desk cleanup would delete', async () => {
+  const f = await fixture();
+  try {
+    const manifestPath = join(f.output, 'manifest.json'), receiptPath = join(f.output, 'receipt.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')); manifest.target.artifact_path = f.workerJar;
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    await writeFile(receiptPath, JSON.stringify({ ...JSON.parse(await readFile(receiptPath, 'utf8')), manifest_sha256: hash(JSON.stringify(manifest)) }));
+    const options = { artifact: { path: f.workerJar, sha256: f.artifact.sha256 }, processGroup: deadProcessGroup };
+    const refused = await archiveProcess(`archiveRun(${JSON.stringify(f.output)}, ${JSON.stringify(options)})`);
+    expect(refused).toEqual({ exit: 2, stdout: '', stderr: 'pinned_artifact_inside_desk_state' });
+    expect(await readFile(f.workerJar)).toEqual(f.artifactBytes);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test('restores worker jars from the validated pin, whatever path the root receipt names', async () => {
+  const f = await fixture();
+  try {
+    await archiveRun(f.output, { artifact: f.artifact, processGroup: deadProcessGroup });
+    const receiptPath = join(f.output, 'desk-archive-receipt.json'), receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+    receipt.artifact.path = join(f.root, 'frozen', 'moved.jar');
+    await writeFile(receiptPath, JSON.stringify(receipt));
+    const restored = await archiveProcess(`restoreArchive(${JSON.stringify(f.output)}, ${JSON.stringify({ artifact: f.artifact })})`);
+    expect(restored.stderr).toBe('');
+    expect(restored.exit).toBe(0);
+    expect(await readFile(f.workerJar)).toEqual(f.artifactBytes);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
 });

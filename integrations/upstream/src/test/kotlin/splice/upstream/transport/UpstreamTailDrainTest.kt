@@ -29,11 +29,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import splice.core.util.HandledFailures
-import splice.upstream.RetryNotice
-import splice.upstream.failure.Replies
 import splice.upstream.sse.SseReader
 import java.io.IOException
-import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -41,7 +38,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
-import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
 class UpstreamTailDrainTest {
     // The unit half: the drain's contract on a channel, with the bounds as arguments and virtual time.
@@ -96,7 +92,7 @@ class UpstreamTailDrainTest {
      *  a stream: its last event at once, its end (the chunked terminator) held until [releaseTail]. One thread per
      *  connection, so a second connection is accepted at once. */
     private class HeldTailUpstream(private val refusalsPerPost: Int = 1) : AutoCloseable {
-        private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val connections = CopyOnWriteArrayList<Socket>()
         private val tail = Semaphore(0)
 
@@ -127,19 +123,13 @@ class UpstreamTailDrainTest {
 
         fun releaseTail() = tail.release()
 
-        fun context(retries: MutableList<String> = mutableListOf()) = PostContext(
-            url = "http://127.0.0.1:${server.localPort}/v1/messages",
-            auth = fakeAuth,
-            extraHeaders = { emptyMap() },
-            replies = Replies(OpenAiReplies),
-            observers = PostObservers(onRetry = RetryNotice { retries += it }),
-        )
+        fun context(retries: MutableList<String> = mutableListOf()) = loopbackContext(server.localPort, retries)
 
         private fun serveEach(socket: Socket) {
             val input = socket.getInputStream().buffered()
             val output = socket.getOutputStream()
             while (true) {
-                val length = contentLength(input) ?: return
+                val length = requestBodyLength(input) ?: return
                 val _ = input.readNBytes(length)
                 if (requests.incrementAndGet() % (refusalsPerPost + 1) != 0) {
                     output.write(REFUSAL)
@@ -156,22 +146,13 @@ class UpstreamTailDrainTest {
 
         private fun chunk(data: String): ByteArray = "${data.length.toString(16)}\r\n$data\r\n".toByteArray()
 
-        private fun contentLength(input: InputStream): Int? {
-            val head = StringBuilder()
-            while (!head.endsWith("\r\n\r\n")) {
-                val next = input.read()
-                if (next == -1) return null
-                head.append(next.toChar())
-            }
-            val header = head.lineSequence().firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
-            return header?.substringAfter(':')?.trim()?.toInt() ?: 0
-        }
-
         override fun close() {
             server.close()
             connections.forEach { socket ->
                 HandledFailures.recordResult(runCatching { socket.close() }, "test.tail_drain.close_socket")
             }
+            // A test that failed before it released the tail leaves its connection's thread waiting for one.
+            tail.release(connections.size)
         }
 
         private companion object {

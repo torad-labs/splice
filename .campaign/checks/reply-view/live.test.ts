@@ -8,7 +8,9 @@
 // of what was drawn, and a turn that failed says why.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { expect as pw, type Browser, type Page } from "@playwright/test";
-import { addLive, browser, CHAT, DESK, ev, host, mount, PHONE, readable, SESSION, spills, stub, THEMES, turnEv, type Stub } from "./lib/rv.ts";
+import {
+  addLive, browser, CHAT, count, DESK, end, ev, hello, host, mount, PHONE, readable, sel, spills, stub, text, THEMES, turnEl, turnEv, type Stub,
+} from "./lib/rv.ts";
 
 let b: Browser;
 let st: Stub;
@@ -28,13 +30,7 @@ const HELD = 350;
 /** A block still being written is drawn whole by then. */
 const LATE = 2_500;
 
-const hello = (live: string[] = []) => ev("hello", { session: SESSION, live });
-const text = (turn: string, index: number, delta: string) => ev("text", { turn, index, delta });
 const think = (turn: string, index: number, delta: string) => ev("thinking", { turn, index, delta });
-const end = (turn: string, stop: string | null = "end_turn", error: string | null = null) => ev("end", { turn, stop_reason: stop, error });
-const count = (hay: string, needle: string) => hay.split(needle).length - 1;
-const sel = (id: string) => `.rv .rv-turn[data-turn="${id}"]`;
-const turnEl = (page: Page, id: string) => page.locator(sel(id));
 /** Everything in the DOM under [selector], drawn or folded away: held text must not be anywhere in it. */
 const inDom = (page: Page, selector: string) => page.evaluate((s) => document.querySelector(s)?.textContent ?? "", selector);
 const isOpen = (page: Page, selector: string) => page.locator(selector).evaluate((d) => d.tagName === "DETAILS" && (d as HTMLDetailsElement).open);
@@ -97,6 +93,7 @@ test("a reply grows by whole blocks: a paragraph, a list item, a code block at a
     await pw(t1).toContainText("Waiting for the tests to finish", { timeout: SOON });
     const now = await readable(o.page);
     expect(count(now, "The parser now splits on tabs and commas.")).toBe(1);
+    expect(now).toContain("Fix the tide table parser");
     expect(now.indexOf("Fix the tide table parser")).toBeLessThan(now.indexOf("The parser now splits"));
     expect(o.errors).toEqual([]);
     expect(await o.csp()).toEqual([]);

@@ -12,8 +12,6 @@ import splice.client.mcp.McpHubLive
 import splice.client.mcp.McpLaunchPlanner
 import splice.client.mcp.OwnMcpLaunch
 import splice.client.mcp.OwnMcpServers
-import splice.client.mcp.PLUGIN_FLAG_PROVEN_VERSION
-import splice.client.mcp.PluginFlagGate
 import splice.client.mcp.PluginFlagHolds
 import splice.client.resume.AuthHeaderFile
 import splice.client.resume.MovingTrust
@@ -110,7 +108,7 @@ internal class ControlLaunchWiring(
             daemon.mcpAccess,
             McpHubFront(McpHubPort().resolve(), statePaths.stateDir.resolve("mcp-hub"), hub = hub),
             log,
-            PluginFlagGate(PLUGIN_FLAG_PROVEN_VERSION, pluginFlags),
+            pluginFlags,
             overlay = HostedMcpOverlay(
                 home,
                 sharing,

@@ -9,63 +9,11 @@ package splice.dialect.responses.stream
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.index.WireBlockIndex
-import splice.core.turn.SharedSummaryParts
 import splice.core.turn.TurnOutcome
-import splice.dialect.responses.StreamTurnContext
-import splice.dialect.responses.SummaryHandling
-import splice.dialect.responses.WatchdogCaps
-import splice.dialect.responses.reasoning.EmitEncryptedReasoning
-import splice.upstream.TurnSignals
-import splice.upstream.sse.WireSink
-
-private class CutoffSink : WireSink {
-    val out = mutableListOf<String>()
-    private var next = 0
-    override suspend fun openText(): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun openThinking(): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun openTool(id: String, name: String): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) {
-        out.add(thinking)
-    }
-
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-    override suspend fun closeBlock(index: WireBlockIndex) = Unit
-    override suspend fun closeAll() = Unit
-    override suspend fun addTextBlock(text: String) = Unit
-    override suspend fun addRedactedThinking(data: String) = Unit
-}
-
-private fun cutoffCtx(shared: SharedSummaryParts = SharedSummaryParts()) = StreamTurnContext(
-    compact = false,
-    emitEncryptedReasoning = EmitEncryptedReasoning(false),
-    encodeReasoningEnvelope = { "" },
-    signals = TurnSignals(
-        clientGone = { false },
-        watchdogFired = { null },
-    ),
-    caps = WatchdogCaps(
-        streamIdleMs = 180_000,
-        upstreamTimeoutMs = 900_000,
-    ),
-    summary = SummaryHandling(
-        dedupeRepeatedParts = true,
-        partsShared = shared,
-    ),
-)
-
-private fun ev(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
-
-private val completed = ev(
-    """{"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":1,"output_tokens":1}}}""",
-)
 
 private fun added(id: String, oi: Int, type: String = "reasoning"): JsonObject =
     ev("""{"type":"response.output_item.added","output_index":$oi,"item":{"type":"$type","id":"$id"}}""")
@@ -101,7 +49,7 @@ class SequentialCutoffRenderTest {
                 emit(summaryDone("rs_status", 0, 0, status))
                 emit(summaryDone("rs_status", 0, 1, next))
                 emit(itemDone("rs_status", 0))
-                emit(completed)
+                emit(roundCompleted)
             }
             val outcome = ResponsesStreamTranslator(context).driveTurn(upstream, sink) as TurnOutcome.Success
             assertEquals("$status\n\n$next", outcome.text.thinkingText)
@@ -116,7 +64,7 @@ class SequentialCutoffRenderTest {
     fun `completed cutoff parts keep literal comment openers and omit empty placeholders`() = runTest {
         for (literal in listOf("<", "<!", "<!-", "<!-- -->", " ")) {
             val expected = if (literal == "<!-- -->" || literal.isBlank()) emptyList() else listOf(literal)
-            val sink = CutoffSink()
+            val sink = ThinkingSink()
             val upstream = flow {
                 emit(added("rs_literal", 0))
                 emit(delta("rs_literal", 0, literal))
@@ -124,7 +72,7 @@ class SequentialCutoffRenderTest {
                 emit(summaryDone("rs_literal", 0, 0, literal))
                 assertEquals(expected, sink.out, "completed model text must be delivered immediately")
                 emit(itemDone("rs_literal", 0))
-                emit(completed)
+                emit(roundCompleted)
             }
             val outcome = ResponsesStreamTranslator(cutoffCtx()).driveTurn(upstream, sink) as TurnOutcome.Success
             assertEquals(expected, sink.out)
@@ -140,7 +88,7 @@ class SequentialCutoffRenderTest {
         val p0 = "Planning the zero-downtime migration steps"
         val p1 = "Designing the dual-write trigger strategy"
         val late = "A late step arriving after the message item"
-        val sink = CutoffSink()
+        val sink = ThinkingSink()
         val outcome = ResponsesStreamTranslator(cutoffCtx()).driveTurn(
             listOf(
                 added("rs_1", 0),
@@ -150,7 +98,7 @@ class SequentialCutoffRenderTest {
                 itemDone("rs_1", 0),
                 added("msg_1", 1, type = "message"),
                 summaryDone("rs_1", 0, 2, late),
-                completed,
+                roundCompleted,
             ).asFlow(),
             sink,
         )
@@ -165,13 +113,13 @@ class SequentialCutoffRenderTest {
     @Test
     fun `an exact within-item done part repeat is suppressed`() = runTest {
         val repeated = "Checking the exact same migration precondition"
-        val sink = CutoffSink()
+        val sink = ThinkingSink()
         val outcome = ResponsesStreamTranslator(cutoffCtx()).driveTurn(
             listOf(
                 added("rs_repeat", 0),
                 summaryDone("rs_repeat", 0, 0, repeated),
                 summaryDone("rs_repeat", 0, 0, repeated),
-                completed,
+                roundCompleted,
             ).asFlow(),
             sink,
         )
@@ -187,7 +135,7 @@ class SequentialCutoffRenderTest {
     fun `a restatement under the active item is deduped and dropped parts self-heal`() = runTest {
         val p0 = "Planning the zero-downtime migration steps"
         val p1 = "Designing the dual-write trigger strategy"
-        val sink = CutoffSink()
+        val sink = ThinkingSink()
         val outcome = ResponsesStreamTranslator(cutoffCtx()).driveTurn(
             listOf(
                 added("rs_1", 0),
@@ -201,7 +149,7 @@ class SequentialCutoffRenderTest {
                 // p1 was dropped above; its restatement under the active item is genuinely
                 // unrendered text and lands exactly once
                 summaryDone("rs_2", 1, 1, p1),
-                completed,
+                roundCompleted,
             ).asFlow(),
             sink,
         )

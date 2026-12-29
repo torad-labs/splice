@@ -70,3 +70,5 @@ invalid:
     internal class RoundMeta(val key: String) {
         private val stamped = AtomicBoolean(false)
     }
+  # AtomicLong alone, so losing it from the matcher shows
+  - 'internal data class Frames(val sent: AtomicLong)'

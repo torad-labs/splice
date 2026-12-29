@@ -24,9 +24,11 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.charset.CodingErrorAction
+import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.Objects
 
 /** Hears lines one at a time and answers whether to go on. */
 public fun interface LineVisit {
@@ -91,6 +93,8 @@ private class SpanStream(private val reads: ChannelReads, private var at: Long, 
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
+        Objects.checkFromIndexSize(off, len, b.size)
+        if (len == 0) return 0
         if (at >= end) return -1
         val n = minOf(len.toLong(), end - at).toInt()
         reads.fill(ByteBuffer.wrap(b, off, n), at)
@@ -144,7 +148,7 @@ internal class BackwardLines {
         channel(file)?.use { visit.file(LineFile(ChannelReads(it, file))) }
 
     fun channel(file: Path): FileChannel? = try {
-        FileChannel.open(file, StandardOpenOption.READ)
+        FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
     } catch (failure: NoSuchFileException) {
         HandledFailures.record("backward_lines.file_absent", failure)
         null

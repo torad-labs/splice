@@ -117,7 +117,8 @@ class ResponsesToolSearchTest {
         assertEquals(c.raw.toString(), tail[1].toString())
         assertEquals("tool_search_output", tail[2]["type"]?.jsonPrimitive?.content)
 
-        // every OTHER request field, decoded through the closed DTO, is byte-identical
+        // every OTHER request field keeps its bytes and its place, and the request still reads through the closed DTO
+        assertEquals(JsonObject(priorRequest - "input").toString(), JsonObject(next - "input").toString())
         val prevDto = responsesRequestJson.decodeFromJsonElement(ResponsesRequest.serializer(), priorRequest)
         val nextDto = responsesRequestJson.decodeFromJsonElement(ResponsesRequest.serializer(), next)
         assertEquals(prevDto.copy(input = nextDto.input), nextDto)

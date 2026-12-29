@@ -26,13 +26,18 @@ shown() {
 echo "no-node e2e: user=$(id -un) home=$HOME artifacts=$ARTIFACTS"
 
 no_node_anywhere() {
-  local found=0 name
+  local found=0 name paths errors="$OUT/node-scan.err"
   for name in node nodejs npm npx corepack; do
     if command -v "$name" >/dev/null 2>&1; then echo "$name is on PATH: $(command -v "$name")"; found=1; fi
   done
-  find / -xdev \( -name node -o -name nodejs -o -name npm \) \( -type f -o -type l \) -perm -u+x 2>/dev/null | head -5 | sed 's/^/found: /'
-  [ "$found" = 0 ] && ! find / -xdev \( -name node -o -name nodejs -o -name npm \) \( -type f -o -type l \) -perm -u+x 2>/dev/null | grep -q . \
-    && echo "no node, nodejs, npm, npx or corepack anywhere on this machine; java: $(java -version 2>&1 | head -1); claude: $(claude --version)"
+  paths="$(find / -xdev \( -name node -o -name nodejs -o -name npm -o -name npx -o -name corepack \) \
+    \( -type f -o -type l \) -perm -u+x 2> "$errors")"
+  [ -z "$paths" ] || { sed 's/^/found: /' <<<"$paths"; found=1; }
+  # find's exit status mixes the folders this user may not read, which are listed here, with a scan that broke.
+  cat "$errors"
+  ! grep -qv 'Permission denied' "$errors" || { echo "the disk scan failed"; return 1; }
+  [ "$found" = 0 ] || return 1
+  echo "no node, nodejs, npm, npx or corepack anywhere on this machine; java: $(java -version 2>&1 | head -1); claude: $(claude --version)"
 }
 step "Claude Code version matches the splice tested pin" client_version_receipt
 step "the machine has no Node anywhere" no_node_anywhere
@@ -106,10 +111,12 @@ step "4. four sessions launched at once all answer" four_at_once
 
 # 5. splice doctor, every line green
 doctor_green() {
-  local m; m=$(mark)
+  local m out; m=$(mark)
   shown splice doctor || return 1
-  if since "$m" | strip_ansi | grep -v '^splice doctor' | grep -q '✗'; then echo "doctor shows a ✗"; return 1; fi
-  since "$m" | strip_ansi | grep -qE '✓\s+node' && { echo "doctor lists node"; return 1; }
+  out="$(since "$m" | strip_ansi)"
+  prereqs_ok "$out" || return 1
+  if grep -v '^splice doctor' <<<"$out" | grep -q '✗'; then echo "doctor shows a ✗"; return 1; fi
+  grep -qE '✓\s+node' <<<"$out" && { echo "doctor lists node"; return 1; }
   echo "doctor: no ✗, no node line"
 }
 step "5. splice doctor is all green" doctor_green

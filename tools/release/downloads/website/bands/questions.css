@@ -30,7 +30,6 @@
 
 /* the open: the answer comes down in place over --t-snap (240 ms) on --e-out, height, fade and a .4rem drop together; the chevron turns over the
    same time and the row's peek fades out. Without motion preference the row simply opens. */
-@keyframes qa-wipe{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
 @media (prefers-reduced-motion:no-preference){
   .qa-q::details-content{block-size:0;opacity:0;transform:translateY(-.4rem);overflow:clip;transition:block-size var(--t-snap) var(--e-out),opacity var(--t-snap) var(--e-out),transform var(--t-snap) var(--e-out),content-visibility var(--t-snap) allow-discrete}
   .qa-q[open]::details-content{block-size:auto;opacity:1;transform:none}
@@ -50,24 +49,17 @@
 :is(.qa-fx,.qa-wide) .psec{gap:var(--pg-sp-3)}
 .qa-cols{display:grid;grid-template-columns:var(--cols,1fr 1fr);column-gap:var(--pg-sp-4);row-gap:var(--pg-sp-4);align-items:start}
 .qa-cols>*+*{border-left:.08rem solid var(--hair);padding-left:var(--pg-sp-4)}
-.qa-sep{padding-top:var(--pg-sp-4);border-top:.08rem solid var(--hair)}
-.qa-chips,.qa-stack,.qa-pvs,.qa-tags,.qa-models,.qa-seats{display:flex;flex-wrap:wrap;gap:var(--pg-sp-2) var(--pg-sp-3);align-items:center}
+.qa-chips,.qa-stack,.qa-models,.qa-seats{display:flex;flex-wrap:wrap;gap:var(--pg-sp-2) var(--pg-sp-3);align-items:center}
 .qa-stack{flex-direction:column;align-items:flex-start;gap:var(--pg-sp-2)}
-.qa-stack.qa-g2{display:grid;grid-template-columns:repeat(2,max-content);align-items:center;gap:var(--pg-sp-2) var(--pg-sp-3)}
-.qa-pvs{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:var(--pg-sp-3) var(--pg-sp-5)}
 :is(.qa-fx,.qa-wide) .chip{font-size:var(--pg-t-1)}
 .qa-cmd i{width:max(.7rem,9px);height:max(.7rem,9px);background:var(--c);box-shadow:none}
 .qa-model{--c:var(--router);font:500 var(--pg-t-1)/1.3 var(--font-name)}
-.qa-pv{display:inline-flex;align-items:center;gap:var(--pg-sp-2);font:500 var(--pg-t-2)/1.3 var(--font-name);color:var(--text)}
-.qa-pv i{flex:none;width:max(.7rem,9px);height:max(.7rem,9px);border-radius:50%;background:var(--c)}
 .qa-lab{font:500 var(--pg-t-2)/1.35 var(--font-name);color:var(--text-body)}
 .qa-lab.qa-mute{color:var(--text-mute)}
-.qa-ico{display:inline-flex;align-items:center;gap:var(--pg-sp-2)}
 .qa-ic{flex:none;width:1.15rem;height:1.15rem;min-width:15px;min-height:15px;color:var(--text-mute)}
 .qa-unit{font:500 var(--pg-t-2)/1.3 var(--font-name);color:var(--text-mute)}
 :is(.qa-fx,.qa-wide) .fig-focal{font-size:var(--pg-t-4);line-height:1.3}
 :is(.qa-fx,.qa-wide) .fig-hero{font-size:var(--pg-t-4);line-height:1.3}
-.qa-sw button{font-size:var(--pg-t-1);line-height:1.3}
 .qa-band .socket{font-size:var(--pg-t-1)}
 .qa-link{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:var(--pg-sp-1) var(--pg-sp-2);font:600 var(--pg-t-2)/1.3 var(--font-name);color:var(--text);text-decoration:none}
 .qa-link .go{align-self:center;width:.85rem;height:.85rem;color:var(--text-mute)}
@@ -82,7 +74,6 @@
 .qa-days{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--pg-sp-1);align-self:center;margin-left:var(--pg-sp-2)}
 .qa-keep-n{grid-column:1/-1;margin-top:var(--pg-sp-2)}
 .qa-days i{height:var(--meter-h);min-height:13px;border-radius:.2rem;background-image:linear-gradient(var(--text),var(--text));opacity:calc(var(--o) * .5)}
-.qa-offrow{display:flex;flex-wrap:wrap;align-items:center;gap:var(--pg-sp-2) var(--pg-sp-3)}
 .qa-store{display:flex;flex-direction:column;gap:var(--pg-sp-2);min-width:0}
 .qa-cols>.qa-store+.qa-store{border-left:.08rem solid var(--hair)}
 .qa-path{font:500 var(--pg-t-1)/1.3 var(--font-data);color:var(--text-body);overflow-wrap:anywhere}
@@ -106,10 +97,6 @@
 /* billing */
 .qa-ledger{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--pg-sp-2) var(--pg-sp-3);align-items:center}
 .qa-ledger>.chip{justify-self:start}
-.qa-lh .qa-c{font-size:var(--pg-t-1)}
-.qa-lsep{margin-top:var(--pg-sp-3);padding-top:var(--pg-sp-3);border-top:.08rem solid var(--hair)}
-.qa-lh{display:inline-flex}
-.qa-lsep .qa-lab.qa-mute{grid-column:2}
 
 /* resume */
 .qa-diff{gap:var(--pg-sp-2)}
@@ -120,8 +107,6 @@
 .qa-why{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:var(--pg-sp-2)}
 .qa-arrow{width:2.2rem;min-width:26px;height:.24rem;background:var(--text-mute);opacity:.7;border-radius:.12rem;position:relative}
 .qa-arrow::after{content:"";position:absolute;right:-1px;top:50%;width:.6rem;height:.6rem;border-top:.2rem solid var(--text-mute);border-right:.2rem solid var(--text-mute);transform:translateY(-50%) rotate(45deg);opacity:.9}
-
-/* run: the console's stacked outcome bar, twice, the second on its own scale */
 
 /* replace */
 .qa-chain{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(1.6rem,.35fr) minmax(0,.7fr) minmax(1.6rem,.35fr) minmax(0,1.35fr);align-items:stretch;column-gap:0}
@@ -185,7 +170,6 @@
 .qa-whys{display:grid;gap:var(--pg-sp-3)}
 .qa-bx{padding:var(--pg-sp-2) var(--pg-sp-3);background:var(--obj-sunk);border:var(--ink-w) solid var(--ink);border-radius:var(--r-in);font:500 var(--pg-t-2)/1.3 var(--font-name);color:var(--text-body);min-width:0}
 
-/* the outcome bar's long label: in the bar when it fits, in the legend under it when it does not */
 /* OpenRouter: the path a turn takes. Four boxes of one width on one row, a fixed wire between them, and a dashed lane under them that leaves
    Claude Code and skips splice. Claude Code's box is as tall as both lanes. Every kicker sits a gap above its first row. */
 .qa-route{--qa-rw:clamp(40px,4.4cqw,72px);display:grid;grid-template-columns:minmax(0,1fr) var(--qa-rw) minmax(0,1fr) var(--qa-rw) minmax(0,1fr) var(--qa-rw) minmax(0,1fr);grid-template-areas:"cc w1 sp w2 or w3 md" "cc wl ll ll ll ll ll";row-gap:var(--pg-sp-4)}
@@ -264,7 +248,6 @@
 /* Q3: the sign-in file and the API key file share rows. Each head is one line of one height (the kicker, and for the key the command
    that uses it), so the two paths sit on one line, side by side or stacked. */
 .qa-fhead{display:flex;flex-wrap:wrap;align-items:center;gap:var(--pg-sp-1) var(--pg-sp-2);min-height:calc(var(--pg-t-1) * 1.3 + var(--pg-sp-4))}
-.qa-file{grid-template-columns:auto minmax(0,1fr);align-items:center}
 
 /* Q9: the second bar's grey parts (cancelled, empty from the model, no outcome) are the console's quiet outcome; neighbours of one
    grey are divided by the page's own line, as the console divides two parts of one colour */
@@ -310,10 +293,8 @@
   .qa-days{grid-column:1/-1;margin:var(--pg-sp-2) 0 0;max-width:12.5rem}
   .qa-ledger{grid-template-columns:minmax(0,1fr);gap:var(--pg-sp-1)}
   .qa-ledger .qa-lab{margin-bottom:var(--pg-sp-1)}
-  .qa-lsep .qa-lab.qa-mute{grid-column:1}
   .qa-wide{margin-top:0;padding-top:var(--pg-sp-4)}
   .qa-wide.qa-bare{padding-top:0}
-  .qa-file{column-gap:var(--pg-sp-2)}
   .qa-pcs6{grid-template-columns:repeat(2,minmax(0,1fr))}
   .qa-route .qa-node{padding:var(--pg-sp-2)}
   .qa-ledger.qa-lr{grid-auto-rows:auto;gap:var(--pg-sp-1)}
@@ -332,33 +313,7 @@
 .qa-band code{font-family:var(--font-data)}
 .qa-cw code{font:inherit}
 
-/* the band's drawing: ten rows of the list, one open, a lamp for each answer. From 2,200 px a deck of answer cards stands at the foot of
-   the head column, where the cable from the rows ends */
-.qa-band .pg-art>.qa-deck,.qa-band .pg-art>.qa-mid{display:none}
-.qa-art .pg-stub{stroke-width:1.5}
 /* Questions list spans the full 108rem container cleanly. */
-/* The head column carries the whole drawing, the ten rows, the junction and the stack of answer cards, as one piece pinned under the header
-   (sticky), so the stack stays beside whichever part of an open answer is in view. questions.js sets its height (--qa-ah) to what the column
-   and the screen allow, so its foot is on screen when the band's top is, and no more than 280 px of cable lies between two parts, and the two
-   cable lengths (--qa-ga, --qa-gb); a short column holds it to the column's height. Without scripts the piece fills the column and the stack
-   stands at its foot. */
-@container pg (min-width:1280px){
-  .qa-band .pg-split>.pg-head>.pg-art{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;justify-self:stretch;align-self:stretch;width:auto;margin-top:var(--pg-sp-5);position:static}
-  .qa-band .pg-split>.pg-head>.pg-art.qa-follow{flex:none;height:var(--qa-ah)}
-  .qa-band .pg-split>.pg-head>.pg-art>svg:first-child{flex:0 1 auto;min-height:0}
-  .qa-band .pg-split>.pg-head>.pg-art .pg-stub{display:inline}
-  .qa-band .pg-split>.pg-head>.pg-art::before,.qa-band .pg-split>.pg-head>.pg-art::after{content:"";flex:1 1 auto;min-height:var(--pg-sp-4);width:8px;margin-left:calc(var(--pg-ax,9%) - 4px);background:linear-gradient(var(--pg-cable),var(--pg-cable)) 50% 0 / 1.5px 100% no-repeat,radial-gradient(circle,var(--pg-dot,var(--claude)) 0 2.6px,transparent 3.2px) 50% 0 / 8px 8px no-repeat}
-  .qa-band .pg-split>.pg-head>.pg-art::before{order:1}
-  .qa-band .pg-split>.pg-head>.pg-art>.qa-mid{display:block;order:2;flex:none}
-  .qa-band .pg-split>.pg-head>.pg-art::after{order:3}
-  .qa-band .pg-split>.pg-head>.pg-art>.qa-deck{display:block;order:4;flex:none}
-  .qa-band .pg-split>.pg-head>.pg-art.qa-follow::before{flex:none;height:var(--qa-ga)}
-  .qa-band .pg-split>.pg-head>.pg-art.qa-follow::after{flex:none;height:var(--qa-gb)}
-}
-@media (prefers-reduced-motion:no-preference){
-  @container pg (min-width:1280px){ .qa-art.pg-on::before{animation:pg-lane 11s linear infinite;animation-delay:-5s} }
-  .pg-away .qa-art::before{animation-play-state:paused!important}
-}
 
 /* the step's label is two words: it wraps inside its node when the node is narrow */
 .qa-band .qa-rtag{max-width:100%;white-space:normal;justify-content:center;text-align:center}

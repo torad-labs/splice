@@ -1,4 +1,4 @@
-# WALL (#924 Phase 3): append-only JSONL sinks live ONCE, in core/util/JsonlSink. PerfStats and
+# WALL (#924 Phase 3): append-only JSONL sinks live ONCE, in splice.storage.io.JsonlSink. PerfStats and
 # CompactStats each carried the same one-shot `Files.writeString(f, line+"\n", CREATE, APPEND)`
 # append plus a FileChannel tail-reader (readJsonlTail even lived in :compact, so :perf reached
 # across a package boundary for it). Route through JsonlSink.appendLine / JsonlSink.readTail.
@@ -11,8 +11,8 @@
 id: kt-jsonl-sink-single-source
 language: kotlin
 severity: error
-message: "Append-only JSONL sink lives once in core/util/JsonlSink — use JsonlSink.appendLine/readTail, don't re-derive writeString(..., CREATE, APPEND)."
-note: "PerfStats/CompactStats append one JSON line per record and tail-read a bounded window; both routes live in splice.core.util.JsonlSink (appendLine, readTail). Re-deriving the append/tail here re-seeds the drift the extraction removed."
+message: "Append-only JSONL sink lives once in splice.storage.io.JsonlSink (integrations/storage) — use JsonlSink.appendLine/readTail, don't re-derive writeString(..., CREATE, APPEND)."
+note: "PerfStats/CompactStats append one JSON line per record and tail-read a bounded window; both routes live in splice.storage.io.JsonlSink (appendLine, readTail). Re-deriving the append/tail here re-seeds the drift the extraction removed."
 files:
   - "**/src/main/**/*.kt"
   - "**/src/main/**/*.kts"

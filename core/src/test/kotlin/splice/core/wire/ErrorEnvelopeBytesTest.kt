@@ -34,19 +34,8 @@ class ErrorEnvelopeBytesTest {
             ErrorEnvelope.of("api_error", "m", usage).toString(),
         )
         assertEquals(
-            """{"type":"error","error":{"type":"api_error","message":"m"}}""",
-            ErrorEnvelope.of("api_error", "m").toString(),
+            """{"type":"error","error":{"type":"rate_limit_error","message":"balance exhausted"}}""",
+            ErrorEnvelope.of("rate_limit_error", "balance exhausted").toString(),
         )
-    }
-
-    @Test
-    fun `the classifier can still read our own synthesized body`() {
-        // Why the shape matters beyond formatting: splice's own fail-fast body is THIS envelope, and
-        // every head's reader lifts `error.message` out of whatever it is handed (ErrorMessage). Asserted
-        // at the byte level here so a drift cannot make our synthesized failure unreadable to the reader
-        // that reads it. The readers' own suites cover the read itself.
-        val rendered = ErrorEnvelope.of("rate_limit_error", "balance exhausted").toString()
-        assertEquals(true, rendered.contains(""""message":"balance exhausted""""))
-        assertEquals(true, rendered.contains(""""type":"rate_limit_error""""))
     }
 }

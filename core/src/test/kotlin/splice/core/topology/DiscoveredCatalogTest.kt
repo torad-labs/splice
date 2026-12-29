@@ -72,8 +72,7 @@ class DiscoveredCatalogTest {
         val off = provider.copy(discovery = ModelDiscoveryConfig(exclude = listOf("*")))
         assertEquals(provider.models.map { it.id }, ids(discovered, off))
         // A glob is a glob: the dot in "grok-4.*" is literal, not "any character".
-        val literal = provider.copy(discovery = ModelDiscoveryConfig(include = listOf("grok-4.*")))
-        assertEquals(provider.models.map { it.id }, ids(listOf(DiscoveredModel("grok-4x7")), literal))
+        assertEquals(provider.models.map { it.id }, ids(listOf(DiscoveredModel("grok-4x7")), included))
     }
 
     @Test

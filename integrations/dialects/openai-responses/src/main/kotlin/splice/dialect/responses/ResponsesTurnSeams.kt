@@ -78,8 +78,7 @@ internal class ResponsesTurnSeams(private val deps: ResponsesTurnSeamsDeps) {
                         // (2026-07-24). Compact turns keep the collection off: their re-anchor (2026-09-02)
                         // can only ever be the verbatim restart, and their partial is usage-only, so an
                         // envelope collected on a compaction would be carried and never read.
-                        collectEnvelopes = !meta.compact ||
-                            deps.continuity.policy.reasoningCacheActive(deps.quirks, meta.compact),
+                        collectEnvelopes = !meta.compact,
                         onTurn = reasoningSink(meta),
                         history = meta.scope.reasoningHistory.takeIf {
                             !meta.scope.sessionId.isNullOrEmpty() && meta.scope.reasoningStorageKey != null
@@ -177,7 +176,7 @@ internal class ResponsesTurnSeams(private val deps: ResponsesTurnSeamsDeps) {
     // compaction (a text summarizer requests no encrypted_content). Sol and every non-codex head get
     // null here → the gateway never buffers or loops → pure passthrough.
     fun foldPolicy(meta: TurnMeta): FoldPolicy? {
-        val cfg = deps.carry.fold ?: return null
+        val cfg = deps.fold ?: return null
         if (meta.compact || meta.route.upstreamModel !in cfg.models) return null
         return ResponsesFoldPolicy(
             cfg,

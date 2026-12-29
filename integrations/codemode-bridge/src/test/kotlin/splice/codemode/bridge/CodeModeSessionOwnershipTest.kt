@@ -5,7 +5,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.upstream.RoundResult
@@ -14,6 +13,8 @@ import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.failure.CodeModeCapacityException
+import java.security.MessageDigest
+import java.util.HexFormat
 import kotlin.time.Duration.Companion.hours
 
 class CodeModeSessionOwnershipTest : CodeModeBridgeTestSupport() {
@@ -21,14 +22,20 @@ class CodeModeSessionOwnershipTest : CodeModeBridgeTestSupport() {
     fun `provider starts use the persisted session conversation and model identity`() = runTest {
         val runtime = AddressedRuntime()
         val manager = bridge(runtime)
-        manager.interceptor(turn(sessionId = "fixture-a"), outer("outer-a"), disableParallel = false)
-            .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-a")) }
-        manager.interceptor(turn(sessionId = "fixture-b"), outer("outer-b"), disableParallel = false)
-            .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-b")) }
-        val keys = stateFiles.records().map { it.getValue("key").jsonPrimitive.content }.toSet()
-        assertEquals(keys, runtime.starts.toSet())
-        assertEquals(2, keys.size)
-        assertNotEquals(runtime.starts[0], runtime.starts[1])
+        val turns = listOf(
+            turn(sessionId = "fixture-a"),
+            turn(sessionId = "fixture-b"),
+            turn(sessionId = "fixture-a").copy(conversationKey = "fixture-conversation"),
+            turn(sessionId = "fixture-a", model = "gpt-6-sol"),
+        )
+        turns.forEachIndexed { index, turn ->
+            manager.interceptor(turn, outer("outer-$index"), disableParallel = false)
+                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-$index")) }
+        }
+        val expected = turns.map { sha256("${it.sessionId}\u0000${it.conversationKey}\u0000${it.model}") }
+        assertEquals(4, expected.toSet().size)
+        assertEquals(expected, runtime.starts)
+        assertEquals(expected.toSet(), stateFiles.records().map { it.getValue("key").jsonPrimitive.content }.toSet())
         manager.onHeadStop()
     }
 
@@ -87,6 +94,10 @@ class CodeModeSessionOwnershipTest : CodeModeBridgeTestSupport() {
         assertTrue("quirks.code_mode_memory_mb" in posted)
         manager.onHeadStop()
     }
+
+    /** The persisted spelling of a key, computed here without the production digest. */
+    private fun sha256(text: String): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
 
     private class AddressedRuntime : CodeModeRuntime {
         val starts = mutableListOf<String>()

@@ -56,7 +56,7 @@ public class TurnPathProbe(
      *  purpose then, so a probe that gets nothing back is the drain, not the wedge. */
     public val draining: DaemonDraining = DaemonDraining { false },
 ) {
-    /** ANY HTTP status is life; only a hang/timeout is death.
+    /** ANY HTTP status is life; a hang, a timeout or an answer that is not HTTP is death.
      *
      *  disconnect() is in a `finally` because the FAILURE path is the long-lived one by
      *  construction: a stalled head keeps failing every 30s, and disconnecting only on success
@@ -72,8 +72,7 @@ public class TurnPathProbe(
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty(LivenessProbe.PROBE_HEADER_NAME, LivenessProbe.PROBE_HEADER_VALUE)
             conn.outputStream.use { it.write(PROBE_BODY) }
-            conn.responseCode // blocks up to readTimeout; a wedge never answers
-            true
+            conn.responseCode != NOT_HTTP // blocks up to readTimeout; a wedge never answers
         } catch (failure: java.io.IOException) {
             HandledFailures.record("probe.turn_path.alive", failure)
             false
@@ -181,6 +180,8 @@ public class TurnPathProbeLoop(
 // TurnPathProbeLoop's tick cadence, per-probe deadline, stall threshold, and the fixed body every
 // probe POSTs. File-scope declarations (Kotlin style law, 2026-08-15): a top-level `private const
 // val` / `private val` is the sanctioned home for constants, never a static block on the type.
+// why: what HttpURLConnection gives for the status of an answer with no HTTP status line.
+private const val NOT_HTTP = -1
 private const val PROBE_INTERVAL_MS = 30_000L
 private const val PROBE_TIMEOUT_MS = 5_000
 private const val STALL_THRESHOLD = 2

@@ -24,7 +24,6 @@ function read(fd: number, at: number, length: number): Buffer {
 }
 
 interface CentralEntry {
-  readonly name: string;
   readonly method: number;
   readonly compressedSize: number;
   readonly size: number;
@@ -34,21 +33,22 @@ interface CentralEntry {
 function centralDirectory(fd: number, fileSize: number, path: string): Map<string, CentralEntry> {
   const tailLength = Math.min(EOCD_SEARCH, fileSize);
   const tail = read(fd, fileSize - tailLength, tailLength);
-  let eocd = -1;
+  // An archive's comment may hold the signature too, so a record counts only when its comment ends the file and the
+  // directory it names ends where it starts.
   for (let i = tail.length - EOCD_MIN; i >= 0; i--) {
-    if (tail.readUInt32LE(i) === EOCD_SIGNATURE) {
-      eocd = i;
-      break;
+    if (tail.readUInt32LE(i) !== EOCD_SIGNATURE || i + EOCD_MIN + tail.readUInt16LE(i + 20) !== tail.length) continue;
+    const count = tail.readUInt16LE(i + 10);
+    const size = tail.readUInt32LE(i + 12);
+    const offset = tail.readUInt32LE(i + 16);
+    if (count === 0xffff || size === 0xffffffff || offset === 0xffffffff) {
+      throw new Error(`zip: ${path} is zip64 — this reader handles the 32-bit central directory only`);
     }
+    if (offset + size === fileSize - tail.length + i) return centralEntries(read(fd, offset, size), count, path);
   }
-  if (eocd < 0) throw new Error(`zip: ${path} has no end-of-central-directory record`);
-  const count = tail.readUInt16LE(eocd + 10);
-  const size = tail.readUInt32LE(eocd + 12);
-  const offset = tail.readUInt32LE(eocd + 16);
-  if (count === 0xffff || size === 0xffffffff || offset === 0xffffffff) {
-    throw new Error(`zip: ${path} is zip64 — this reader handles the 32-bit central directory only`);
-  }
-  const central = read(fd, offset, size);
+  throw new Error(`zip: ${path} has no end-of-central-directory record`);
+}
+
+function centralEntries(central: Buffer, count: number, path: string): Map<string, CentralEntry> {
   const entries = new Map<string, CentralEntry>();
   let at = 0;
   for (let i = 0; i < count; i++) {
@@ -58,15 +58,16 @@ function centralDirectory(fd: number, fileSize: number, path: string): Map<strin
     const nameLength = central.readUInt16LE(at + 28);
     const extraLength = central.readUInt16LE(at + 30);
     const commentLength = central.readUInt16LE(at + 32);
+    const next = at + 46 + nameLength + extraLength + commentLength;
+    if (next > central.length) throw new Error(`zip: ${path} central directory record ${i} runs past the directory`);
     const name = central.toString("utf8", at + 46, at + 46 + nameLength);
     entries.set(name, {
-      name,
       method: central.readUInt16LE(at + 10),
       compressedSize: central.readUInt32LE(at + 20),
       size: central.readUInt32LE(at + 24),
       localOffset: central.readUInt32LE(at + 42),
     });
-    at += 46 + nameLength + extraLength + commentLength;
+    at = next;
   }
   return entries;
 }
@@ -84,7 +85,12 @@ export function zipEntry(path: string, name: string): Buffer {
     }
     const dataAt = entry.localOffset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
     const raw = read(fd, dataAt, entry.compressedSize);
-    if (entry.method === 0) return raw;
+    if (entry.method === 0) {
+      if (raw.length !== entry.size) {
+        throw new Error(`zip: ${path} entry ${name} is stored in ${raw.length} bytes, the directory says ${entry.size}`);
+      }
+      return raw;
+    }
     if (entry.method === 8) {
       const inflated = inflateRawSync(raw);
       if (inflated.length !== entry.size) {

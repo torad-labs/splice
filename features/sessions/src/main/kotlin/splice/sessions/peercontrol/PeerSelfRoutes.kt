@@ -5,11 +5,8 @@ package splice.sessions.peercontrol
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import splice.core.util.JsonScalars
 import splice.http.JsonBody
 import splice.sessions.peer.store.PeerPrincipal
@@ -20,7 +17,7 @@ private const val DEFAULT_INBOX_LIMIT = 50
 // why: spec 3.3, 200 records of at most 32 KiB text each is the most one inbox read may return.
 private const val MAX_INBOX_LIMIT = 200
 
-private val INBOX_KINDS = setOf("message", "receipt", "webhook", "codex")
+internal val inboxKinds: Set<String> = setOf("message", "receipt", "webhook", "codex")
 
 /** A valid inbox query (spec 3.3). */
 private data class InboxQuery(val after: Long, val limit: Int, val kinds: Set<String>, val unreadOnly: Boolean = false)
@@ -28,6 +25,7 @@ private data class InboxQuery(val after: Long, val limit: Int, val kinds: Set<St
 /** The peer-key read routes (spec 3.3). The principal decides whose journal; no route takes a peer name. */
 public class PeerSelfRoutes(private val parts: PeerParts) {
     private val jsonBody = JsonBody()
+    private val desktop = DesktopSentStatus(parts)
     internal val progress = PeerProgressRoutes(parts)
 
     public suspend fun update(call: ApplicationCall, principal: PeerPrincipal) {
@@ -76,25 +74,24 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
 
     /** POST /api/peers/self/inbox/ack {"through": seq}. */
     public suspend fun ack(call: ApplicationCall, principal: PeerPrincipal) {
-        val stale = authorized(principal)
-        if (stale != null) {
-            stale.send(call)
-            return
-        }
         val through = JsonScalars.long(jsonBody.parse(call), "through")?.takeIf { it >= 0 }
-        val mail = parts.mail
-        val answer = when {
-            through == null -> PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"through\": <seq>}")
-            mail == null -> PeerReplies.refuse(HttpStatusCode.ServiceUnavailable, PEER_MAIL_UNWIRED)
-            else -> {
-                if (principal.name.startsWith("dp-")) {
-                    parts.desktopDelivery?.acknowledge(principal.name, mail.readCursor(principal.name), through)
-                }
-                val read = mail.ack(principal.name, through)
-                PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("read", read) })
-            }
+        acked(principal, through).send(call)
+    }
+
+    /** The journal is found by name, so the principal is checked once the body has come: a peer registered under the
+     *  name meanwhile keeps its mail unread. The cursor moves before the writers of a Project chat's mail are told,
+     *  which can wait for a helper, and only the mail this ack moved it past is told of. */
+    private suspend fun acked(principal: PeerPrincipal, through: Long?): PeerAnswer {
+        authorized(principal)?.let { return it }
+        if (through == null) {
+            return PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"through\": <seq>}")
         }
-        answer.send(call)
+        val mail = parts.mail ?: return PeerReplies.refuse(HttpStatusCode.ServiceUnavailable, PEER_MAIL_UNWIRED)
+        val range = mail.ack(principal.name, through)
+        if (principal.name.startsWith("dp-")) {
+            parts.desktopDelivery?.acknowledge(principal.name, range.after, range.through)
+        }
+        return PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("read", range.through) })
     }
 
     /** GET /api/peers/self/sent/{msgId}: the send's outcome and the receipt that came back for it, if one did. A
@@ -110,24 +107,7 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
         return when {
             mail == null -> PeerReplies.refuse(HttpStatusCode.ServiceUnavailable, PEER_MAIL_UNWIRED)
             record == null -> PeerReplies.refuse(HttpStatusCode.NotFound, "this peer sent no message with that id")
-            else -> PeerReplies.ok(HttpStatusCode.OK, withDesktopReceipt(principal.name, msgId, record))
-        }
-    }
-
-    private fun withDesktopReceipt(sender: String, id: String, record: JsonObject): JsonObject {
-        val target = record["to"] as? JsonObject
-        val peer = JsonScalars.str(target, "name")?.takeIf { it.startsWith("dp-") } ?: return record
-        if (JsonScalars.str(record, "status") !in setOf("accepted", "queued")) return record
-        val at = parts.desktopDelivery?.confirmedAt(peer, id, sender) ?: return record
-        return buildJsonObject {
-            record.forEach { (key, value) -> put(key, value) }
-            put("status", "delivered")
-            put("reason", JsonNull)
-            putJsonObject("receipt") {
-                put("status", "delivered")
-                put("source", "desktop")
-                put("at", at)
-            }
+            else -> PeerReplies.ok(HttpStatusCode.OK, desktop.of(principal.name, msgId, record))
         }
     }
 
@@ -142,9 +122,9 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
         val query = call.request.queryParameters
         val after = bounded(query["after"], 0L, 0L..Long.MAX_VALUE)
         val limit = bounded(query["limit"], DEFAULT_INBOX_LIMIT.toLong(), 1L..MAX_INBOX_LIMIT.toLong())
-        val kinds = query["kinds"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: INBOX_KINDS
+        val kinds = query["kinds"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: inboxKinds
         val unreadOnly = query["unread"] == "true" || query["unread"] == "1"
-        val known = kinds.isNotEmpty() && INBOX_KINDS.containsAll(kinds)
+        val known = kinds.isNotEmpty() && inboxKinds.containsAll(kinds)
         return if (after == null || limit == null) {
             null
         } else {

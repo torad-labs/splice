@@ -2,23 +2,20 @@
 // message, answer a permission, stop a turn, end it, and tell the person how to open it (TMUX.md).
 //
 // WHY A CONTRACT AND NOT tmux CALLS. Splice should not depend on another product, however
-// universal. tmux is the FIRST IMPLEMENTATION, not the design. Everything above this file speaks these six
-// acts and never a tmux word, so when a dedicated session host carries all six the tmux implementation is one
+// universal. tmux is the FIRST IMPLEMENTATION, not the design. Everything above this file speaks these acts
+// and never a tmux word, so when a dedicated session host carries them all the tmux implementation is one
 // module deleted, with nothing else to change. A `tmux` string anywhere outside that module is the defect
 // this file exists to prevent.
 //
-// WHY THESE FIVE ACTS. They are the table in TMUX.md, each written as what the PERSON does, never as how a
-// terminal does it: [open] a session, [send] them a message, [press] the key that answers what is on the
-// screen, [screen] to read the choices this Claude Code version is actually showing, and [close] it. Reading the screen is an act of its own because
-// the choices belong to the client's version, never to a list splice keeps.
+// Each act is written as what the PERSON does, never as how a terminal does it (the table in TMUX.md). Reading the
+// screen is an act of its own because the choices belong to the client's version, never to a list splice keeps.
 //
 // A RELAUNCH STAYS WHERE IT RAN (Oct 26, 2026). A relaunch brought each session back in a new terminal, which its
 // starter and the person could not find. Now its pane is held ([hold]) before its client leaves, the session is
 // started again in that same pane ([restart]), and the pane is given back its own end ([release]).
 //
-// SPLICE DRIVES ONLY WHAT IT OPENED. A [SessionPane] is handed out by [open] or by registering a pane
-// splice launched, and every other act takes one. There is no act that takes a name, so a pane splice does
-// not know cannot be typed into — the rule is kept by the shape, not by a check somebody has to remember.
+// SPLICE DRIVES ONLY WHAT IT OPENED. A caller acts only on a [SessionPane] it got from [open] or by registering a pane
+// splice launched. Anyone can construct one from an id, so keeping to those is the caller's duty.
 package splice.core.session
 
 /** One session's live terminal, as splice knows it. Opaque on purpose: what is inside is the implementation's

@@ -1,6 +1,6 @@
 // PORT-OF: WsUpstream.kt @ 81ff23c — invariants: the NEVER-BELOW-STATUS-QUO pre-commit contract —
-// every path through sendFrame/awaitFirstEvent either returns a value or returns null after
-// pool.failRound, and neither may ever throw (cancellation excepted, and it must propagate).
+// sendFrame answers false and awaitFirstEvent null for a round that failed, and neither may ever throw
+// (cancellation excepted, and it must propagate). WsUpstream.round then takes the connection out of the pool.
 package splice.dialect.responses.websocket
 
 import kotlinx.coroutines.CancellationException
@@ -13,13 +13,12 @@ import java.io.IOException
 
 /**
  * The pre-commit half of a round: send the one request frame and wait for the first event to
- * arrive. Every exit before the commit point is `null` — the caller falls back to SSE — and the
- * connection is poisoned on any failure so the next round reconnects instead of reusing bad state.
+ * arrive. A failure here means the caller falls back to SSE and poisons the connection, so the next
+ * round reconnects instead of reusing bad state.
  */
 internal class WsRoundOpener(
     private val log: LogSink,
     private val firstEventTimeoutMs: Long,
-    private val pool: WsConnectionPool,
     /** No default: the transport's budgets all live at WsUpstream's file scope, where SEND_TIMEOUT_MS
      *  is private, and only WsUpstream constructs this. */
     private val sendTimeoutMs: Long,
@@ -51,7 +50,7 @@ internal class WsRoundOpener(
      *  one of the day's 13 "send failed stalled" lines landed while a 5-6.5 MB frame was in flight —
      *  a healthy socket killed for being slow to swallow five megabytes, then the same five megabytes
      *  re-sent over SSE. A black-holed peer still fails, one frame-time later than before. */
-    internal suspend fun sendFrame(conn: WsConnection, key: String, frame: String): Boolean {
+    internal suspend fun sendFrame(conn: WsConnection, frame: String): Boolean {
         val budgetMs = sendBudgetMs(frame.length)
         // "sync" / "async" / "stalled" stay in the log line on purpose: they are different upstream
         // faults (a socket we already broke, a delivery the peer refused, a peer that took the
@@ -78,7 +77,6 @@ internal class WsRoundOpener(
                 "${error::class.simpleName}: ${error.message?.take(ERR_SNIPPET)}"
             }
             log("[ws] ${conn.label} send failed $kind ($detail); killing connection, the socket declines the round\n")
-            pool.failRound(conn, key)
         }
         return failure == null
     }
@@ -92,8 +90,8 @@ internal class WsRoundOpener(
      *  A CLOSED inbox ends the wait IMMEDIATELY instead of burning the whole budget, and says so
      *  distinguishably: "inbox closed before first event" and "no first event in Nms" are different
      *  upstream faults, and daemon.log is the only place that difference survives. */
-    internal suspend fun awaitFirstEvent(conn: WsConnection, key: String): JsonObject? {
-        val received = withTimeoutOrNull(firstEventTimeoutMs) { conn.receiveCatching() }
+    internal suspend fun awaitFirstEvent(conn: WsConnection): JsonObject? {
+        val received = withTimeoutOrNull(firstEventTimeoutMs) { conn.inbox.receiveCatching() }
         val first = received?.getOrNull()
         if (first == null) {
             val why = if (received == null) {
@@ -102,7 +100,6 @@ internal class WsRoundOpener(
                 "inbox closed before first event (${received.exceptionOrNull()?.message?.take(ERR_SNIPPET) ?: "clean"})"
             }
             log("[ws] ${conn.label} $why; killing connection, the socket declines the round\n")
-            pool.failRound(conn, key)
         }
         return first
     }

@@ -24,7 +24,7 @@ public class ChatRequestBuilder(
     private val affinity: SlotAffinity? = null,
 ) {
     private val wire = ChatWireMapper(quirks)
-    private val assembler = ChatRequestAssembler(quirks, wire)
+    private val assembler = ChatRequestAssembler(quirks, ChatToolInput())
     private val effortTiers = ChatEffortTiers(quirks.reasoning.xhighModels)
     private val toolChanges = ChatToolChanges()
 

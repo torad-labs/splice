@@ -11,6 +11,15 @@
 // This law pins the structural invariants so neither regression can re-enter the codebase.
 package splice.quality
 
+import org.jetbrains.kotlin.com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtFunctionLiteral
+import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtLoopExpression
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtProperty
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -22,14 +31,18 @@ internal object ProviderBootIsolation {
     const val DAEMON = "splice/app/Daemon.kt"
     const val METRICS_KEY = "splice/app/control/perf/MetricsKey.kt"
     val READS = listOf("splice/topology/ConfigFindings.kt", "splice/topology/StartConfig.kt")
+    private const val ISOLATOR = "runCatchingBestEffort"
+    private const val HELPER_WRITE = "writeCredentials"
+    private const val DIRECT_WRITE = "credentialsFile"
     private val THROW_PATTERNS = listOf("error(", "throw ", "check(")
 
     fun auditServedAssembly(source: String?, rel: String): List<String> {
         if (source == null) return listOf("$rel: missing")
         val code = KotlinText.stripComments(source)
+        val served = calls(KotlinSyntax.parse(rel, source), "serve")
         return buildList {
-            if ("runCatchingBestEffort" !in code) {
-                add("$rel: open() must isolate each provider with Cancellables.runCatchingBestEffort")
+            if (served.isEmpty() || !served.all(::isolated)) {
+                add("$rel: open() must isolate each provider's serve() with Cancellables.runCatchingBestEffort")
             }
             if ("runCatchingCancellable" in code) {
                 add(
@@ -42,8 +55,7 @@ internal object ProviderBootIsolation {
 
     fun auditDaemonBoundary(source: String?, rel: String): List<String> {
         if (source == null) return listOf("$rel: missing")
-        val code = KotlinText.stripComments(source)
-        val fn = sliceFunction(code, "fun <T> runCatchingDaemonBoundary(")
+        val fn = function(source, rel, "runCatchingDaemonBoundary")?.let(::codeOf)
             ?: return listOf("$rel: runCatchingDaemonBoundary not found")
         return buildList {
             if ("Cancellables.runCatchingBestEffort" !in fn) {
@@ -62,7 +74,7 @@ internal object ProviderBootIsolation {
             if ("refuseContradictedRows" in code) {
                 add("$rel: local runtime mismatches must be logged and window-capped, never refused with error()")
             }
-            val fn = sliceFunction(code, "fun reportLocalRuntime(")
+            val fn = function(source, rel, "reportLocalRuntime")?.let(::codeOf)
             if (fn == null) {
                 add("$rel: reportLocalRuntime not found")
             } else if (THROW_PATTERNS.any { it in fn }) {
@@ -74,8 +86,7 @@ internal object ProviderBootIsolation {
     /** [runtimes] may reach the warnings and nothing else in a read of splice.toml, whichever read it is. */
     fun auditConfigFindings(source: String?, rel: String): List<String> {
         if (source == null) return listOf("$rel: missing")
-        val code = KotlinText.stripComments(source)
-        val body = sliceFunction(code, "fun read(")?.substringAfter("{")
+        val body = function(source, rel, "read")?.bodyExpression?.let(::codeOf)
             ?: return listOf("$rel: read not found")
         val asked = Regex("""\bruntimes\b""").findAll(body).count()
         val warned = Regex("""\.warnings\([^)]*\bruntimes\b""").findAll(body).count()
@@ -91,53 +102,49 @@ internal object ProviderBootIsolation {
 
     fun auditDaemonTelemetryWrite(daemonSource: String?, metricsKeySource: String?, rel: String): List<String> {
         if (daemonSource == null) return listOf("$rel: missing")
-        val daemonCode = KotlinText.stripComments(daemonSource)
-        val fn = sliceFunction(daemonCode, "public suspend fun start(")
-            ?: return listOf("$rel: Daemon.start not found")
-        val metricsCode = metricsKeySource?.let(KotlinText::stripComments).orEmpty()
-        return buildList {
-            val inlineGuarded = Regex("""runCatchingBestEffort\s*\{\s*MetricsKey\(""").containsMatchIn(fn)
-            val helperGuarded = "writeCredentials(" in fn &&
-                "runCatchingBestEffort" in sliceFunction(metricsCode, "fun writeCredentials(").orEmpty()
-            val guarded = inlineGuarded || helperGuarded
-            if ("MetricsKey(" in fn && !guarded) {
-                add(
-                    "$rel: optional MetricsKey.credentialsFile write in Daemon.start() must be isolated with " +
-                        "runCatchingBestEffort",
-                )
-            }
+        val start = function(daemonSource, rel, "start") ?: return listOf("$rel: Daemon.start not found")
+        val helper = metricsKeySource?.let { function(it, METRICS_KEY, HELPER_WRITE) }
+        val helperWrites = helper?.let { calls(it, DIRECT_WRITE) }.orEmpty()
+        val helperIsolates = helperWrites.isNotEmpty() && helperWrites.all(::isolated)
+        val exposed = metricsKeyUses(start).filterNot { use ->
+            isolated(use) || (helperIsolates && use.calleeExpression?.text == HELPER_WRITE)
+        }
+        return exposed.map { use ->
+            "$rel: optional metrics key use `${use.text}` in Daemon.start() must be isolated with $ISOLATOR"
         }
     }
 
-    private fun sliceFunction(code: String, marker: String): String? {
-        val start = code.indexOf(marker)
-        if (start < 0) return null
-        val brace = code.indexOf('{', start)
-        val eq = code.indexOf('=', start)
-        val exprLimit = if (brace >= 0) brace else Int.MAX_VALUE
-        return when {
-            eq in 0 until exprLimit -> sliceExpressionBody(code, start, eq)
-            brace >= 0 -> sliceBracedBody(code, start, brace)
-            else -> null
+    /** Each write of the key, whatever holds the key it is called on. A construction counts too, unless a write is
+     *  called on it or a local holds it: those writes are here themselves. */
+    private fun metricsKeyUses(start: KtNamedFunction): List<KtCallExpression> {
+        val constructions = calls(start, "MetricsKey").filterNot { construction ->
+            val called = (construction.parent as? KtDotQualifiedExpression)?.selectorExpression as? KtCallExpression
+            construction.parent is KtProperty || called?.calleeExpression?.text in setOf(HELPER_WRITE, DIRECT_WRITE)
         }
+        return constructions + calls(start, HELPER_WRITE) + calls(start, DIRECT_WRITE)
     }
 
-    private fun sliceExpressionBody(code: String, start: Int, eq: Int): String {
-        val nl = code.indexOf("\n\n", eq)
-        return code.substring(start, if (nl >= 0) nl else code.length)
-    }
+    private fun function(source: String, rel: String, name: String): KtNamedFunction? =
+        PsiTreeUtil.findChildrenOfType(KotlinSyntax.parse(rel, source), KtNamedFunction::class.java)
+            .firstOrNull { it.name == name }
 
-    private fun sliceBracedBody(code: String, start: Int, brace: Int): String {
-        var depth = 0
-        var end = code.length
-        for (i in brace until code.length) {
-            if (code[i] == '{') depth++
-            if (code[i] == '}' && --depth == 0) {
-                end = i + 1
-                break
-            }
-        }
-        return code.substring(start, end)
+    private fun codeOf(node: PsiElement): String = KotlinText.stripComments(node.text)
+
+    private fun calls(within: PsiElement, callee: String): List<KtCallExpression> =
+        PsiTreeUtil.findChildrenOfType(within, KtCallExpression::class.java)
+            .filter { it.calleeExpression?.text == callee }
+
+    /** Whether [call] runs in a [ISOLATOR] lambda of its own. A loop or another lambda between the two would let one
+     *  failure end the calls after it. */
+    private fun isolated(call: KtCallExpression): Boolean {
+        val scope = PsiTreeUtil.getParentOfType<PsiElement>(
+            call,
+            KtFunctionLiteral::class.java,
+            KtLoopExpression::class.java,
+            KtNamedFunction::class.java,
+        )
+        val lambda = (scope as? KtFunctionLiteral)?.parent as? KtLambdaExpression
+        return lambda?.let(PsiValuePosition::enclosingCall)?.calleeExpression?.text == ISOLATOR
     }
 }
 
@@ -234,5 +241,59 @@ class ProviderBootIsolationLawTest {
                 "Daemon.kt",
             ).size,
         )
+        `isolating something else in the same file does not isolate a provider`()
+        `reportLocalRuntime is read to its end, whatever its signature and spacing`()
+        `every metrics key write in Daemon start is isolated on its own`()
+    }
+
+    private fun `isolating something else in the same file does not isolate a provider`() {
+        val exposed = listOf(
+            "fun open() { serve(p); runCatchingBestEffort { log() } }",
+            "fun open() { runCatchingBestEffort { serve(p) }; serve(q) }",
+            "fun open() { runCatchingBestEffort { routes.forEach { serve(it) } } }",
+            "fun open() { runCatchingBestEffort { for (route in routes) serve(route) } }",
+        )
+        assertEquals(
+            emptyList<String>(),
+            exposed.filter { ProviderBootIsolation.auditServedAssembly(it, "S.kt").size != 1 },
+            "each of these lets one provider's failure reach the others",
+        )
+        assertEquals(
+            emptyList<String>(),
+            ProviderBootIsolation.auditServedAssembly(
+                "fun open() { routes.forEach { Cancellables.runCatchingBestEffort { serve(it) }.onFailure { } } }",
+                "S.kt",
+            ),
+        )
+    }
+
+    private fun `reportLocalRuntime is read to its end, whatever its signature and spacing`() {
+        val throwing = listOf(
+            "fun reportLocalRuntime(x: Int = 1) {\n    log(x)\n\n    error(\"bad\")\n}",
+            "fun reportLocalRuntime(x: Int) =\n    log(x) ?:\n\n    error(\"bad\")",
+        )
+        assertEquals(emptyList<String>(), throwing.filter { ProviderBootIsolation.auditChatArm(it, "C.kt").size != 1 })
+        assertEquals(
+            emptyList<String>(),
+            ProviderBootIsolation.auditChatArm(
+                "fun reportLocalRuntime(x: Int = 1) = log(x)\nfun refuse() { error(\"bad\") }",
+                "C.kt",
+            ),
+            "the function after it is not its body",
+        )
+    }
+
+    private fun `every metrics key write in Daemon start is isolated on its own`() {
+        val unsafeHelper = "class MetricsKey { fun writeCredentials(p: P) { credentialsFile(p) } }"
+        val safeHelper = unsafeHelper.replace("credentialsFile(p)", "runCatchingBestEffort { credentialsFile(p) }")
+        val bare = "MetricsKey(k).credentialsFile(p)"
+        val held = "val key = MetricsKey(k); key.writeCredentials(p)"
+        fun problems(body: String, helper: String) =
+            ProviderBootIsolation.auditDaemonTelemetryWrite("suspend fun start() { $body }", helper, "Daemon.kt").size
+
+        assertEquals(0, problems("runCatchingBestEffort { $bare }", safeHelper), "an isolated write")
+        assertEquals(1, problems("runCatchingBestEffort { $bare }; $bare", safeHelper), "the second write is bare")
+        assertEquals(1, problems(held, unsafeHelper), "a write on a held key is a write")
+        assertEquals(0, problems(held, safeHelper), "the helper isolates it")
     }
 }

@@ -1,5 +1,6 @@
 // What `POST /api/desktop/on` leaves in Claude (Splice)'s profile and splice's state folder, on a daemon over a fixture
-// home: which of the person's own servers and skills go in, and the script mod a session loads.
+// home: which of the person's own servers and skills go in, the script mod a session loads, and what becomes of the
+// plugin lists Desktop owns.
 package splice.app.desktop
 
 import io.ktor.client.HttpClient
@@ -29,12 +30,14 @@ import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CopyOnWriteArrayList
 
 class DesktopProfileDaemonTest(@param:TempDir private val tmp: Path) {
     private val controlPort = TestPorts.reserve()
     private val home = Files.createDirectories(tmp.resolve("home"))
     private val config = Files.createDirectories(tmp.resolve("config"))
     private val profile = config.resolve("claude-splice/Claude-3p")
+    private val daemonLog = CopyOnWriteArrayList<String>()
 
     @Test
     fun `a server kept out of Desktop is not brought in from the person's regular Desktop either`() {
@@ -88,6 +91,25 @@ class DesktopProfileDaemonTest(@param:TempDir private val tmp: Path) {
         }
     }
 
+    // The steer mod is registered in two files Desktop owns. It is laid only beside a pinned Torad Code key.
+    @Test
+    fun `plugin lists of an unknown shape are left alone and named in the log`() {
+        val state = Files.createDirectories(tmp.resolve("state"))
+        Files.createFile(state.resolve("torad-code.pub"))
+        val org = Files.createDirectories(profile.resolve("local-agent-mode-sessions/acct1/org1"))
+        val installed = Files.createDirectories(org.resolve("cowork_plugins")).resolve("installed_plugins.json")
+        val settings = org.resolve("cowork_settings.json")
+        Files.writeString(installed, """{"version":2,"plugins":["old"]}""")
+        Files.writeString(settings, """{"enabledPlugins":["old"]}""")
+        withDaemon(state) { on ->
+            on()
+            assertEquals("""{"version":2,"plugins":["old"]}""", Files.readString(installed))
+            assertEquals("""{"enabledPlugins":["old"]}""", Files.readString(settings))
+            assertTrue(daemonLog.any { "$installed" in it }, "$daemonLog")
+            assertTrue(daemonLog.any { "$settings" in it }, "$daemonLog")
+        }
+    }
+
     private fun servers(): Set<String> =
         Json.parseToJsonElement(Files.readString(profile.resolve("claude_desktop_config.json"))).jsonObject
             .getValue("mcpServers").jsonObject.keys
@@ -102,7 +124,7 @@ class DesktopProfileDaemonTest(@param:TempDir private val tmp: Path) {
                 val daemon = Daemon(
                     topology = TopologyLoader.parse(toml()),
                     statePaths = statePaths,
-                    log = {},
+                    log = { daemonLog += it },
                     refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
                 )
                 runBlocking {

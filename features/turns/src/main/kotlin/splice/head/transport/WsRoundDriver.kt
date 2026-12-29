@@ -63,7 +63,6 @@ internal class WsRoundDriver(
             first
         }
         return when (result) {
-            null -> null
             is WsRoundResult.Streamed -> result.outcome
             is WsRoundResult.NeedsSse -> bypassToSse(drive, result)
         }
@@ -93,7 +92,7 @@ internal class WsRoundDriver(
         runner: WsRoundRunner,
         drive: TurnDrive,
         inputs: WsRoundInputs,
-    ): WsRoundResult? {
+    ): WsRoundResult {
         // CON-003 + DR-91: every exit below reports the round exactly once, INCLUDING a
         // cancellation that lands while credentials()/attempt() are in flight — the WS send may
         // already have advanced the runner's chaining state, and an unreported unwind left the

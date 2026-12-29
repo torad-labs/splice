@@ -22,6 +22,8 @@ private const val SERVICE = "META-INF/services/splice.modes.api.Mode"
 /** The mode index: one folder name a line, one line a mode. */
 private const val INDEX = "splice-modes/index"
 
+private const val HANDLER_GROUP = 3
+
 /** Writes a mode's service entry and index line. A manifest it cannot read a handler from gives no service entry and
  *  fails nothing: the catalog reports the mode's handler. */
 @CacheableTask
@@ -38,7 +40,20 @@ abstract class ModeServiceFiles : DefaultTask() {
     @get:OutputDirectory
     abstract val output: DirectoryProperty
 
-    private val handlerLine = Regex("""^\s*handler\s*=\s*"([^"\\]*)"\s*(#.*)?$""", RegexOption.MULTILINE)
+    // The manifest read token by token: the root `handler` line, a table header, or a string or comment, which is stepped
+    // over so that nothing inside it reads as either of the first two. The handler's text is the third group.
+    private val manifestToken = Regex(
+        listOf(
+            """^[ \t]*(["']?)handler\1[ \t]*=[ \t]*("{3}|'{3}|"|')([^"'\\\n]*)\2[ \t]*(?:#.*)?$""",
+            """^[ \t]*\[""",
+            """(?:"{3}[\s\S]*?(?<!\\)"{3})""",
+            """'{3}[\s\S]*?'{3}""",
+            """(?:"(?:\\.|[^"\\\n])*")""",
+            """'[^'\n]*'""",
+            """#.*""",
+        ).joinToString("|"),
+        RegexOption.MULTILINE,
+    )
     private val className = Regex("""[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*""")
 
     @TaskAction
@@ -48,9 +63,14 @@ abstract class ModeServiceFiles : DefaultTask() {
         out.resolve(INDEX).apply { parentFile.mkdirs() }.writeText("${folder.get()}\n")
         val file = manifest.get().asFile
         val text = if (file.isFile) file.readText() else ""
-        val handler = handlerLine.find(text)?.groupValues?.get(1)?.trim()
+        val handler = rootHandler(text)
         if (handler != null && className.matches(handler)) {
             out.resolve(SERVICE).apply { parentFile.mkdirs() }.writeText("$handler\n")
         }
     }
+
+    /** The manifest's root `handler`, or null: a `handler` under a table header is that table's key. */
+    private fun rootHandler(text: String): String? = manifestToken.findAll(text)
+        .takeWhile { !it.value.trimStart().startsWith("[") }
+        .firstNotNullOfOrNull { it.groups[HANDLER_GROUP]?.value?.trim() }
 }

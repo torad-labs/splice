@@ -10,6 +10,7 @@ import splice.core.failure.FailureEvidence
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.perf.PerfKeys
+import splice.core.speed.Speed
 import splice.core.turn.AbsorbedRounds
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
@@ -105,6 +106,16 @@ class TurnBillTest {
         val separately = priceOf(TurnBill.counters(early)) + priceOf(TurnBill.counters(final))
         assertEquals(separately, priceOf(row), CENT_FRACTION)
         assertTrue(separately < cost.of(TurnBill.total(row), rates), "one summed request would price at the tier")
+
+        // A threshold nothing reaches puts no request past it, so a fast turn keeps its speed's card.
+        val unreachable = rates.copy(
+            longContext = rates.longContext?.copy(overInputTokens = Long.MAX_VALUE),
+            fast = SpeedRates(input = 4.0, cacheRead = 0.4, output = 20.0),
+        )
+        val two = TurnBill.counters(
+            Usage(origin = UsageOrigin(history = UsageHistory(absorbed = AbsorbedRounds(2, 300_000, 0, 0, 0)))),
+        )
+        assertEquals(1.2, TurnBill.usd(two + (PerfKeys.SPEED to Speed.FAST.code), unreachable)!!, CENT_FRACTION)
     }
 
     private fun priceOf(row: Map<String, Long>): Double = requireNotNull(TurnBill.usd(row, rates))

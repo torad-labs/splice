@@ -6,16 +6,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.client.mcp.CLAUDE_PLUGIN_DIR
 import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.desktop.setup.ModAssets
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.storage.io.PathProbe
-import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -50,6 +49,7 @@ public class DesktopSteerMod(
     private val steerPaths: SignedSteerPaths,
     private val log: LogSink = LogSink {},
 ) {
+    private val assets = ModAssets(STEER_MOD_NAME)
     private val prettyJson = SpliceJson.pretty
     private val compactJson = SpliceJson.ignoreUnknown
     private val skippedAccountDirs = setOf("skills-plugin", "plugin-cache", "plugin-command")
@@ -73,17 +73,7 @@ public class DesktopSteerMod(
             .resolve("uploads")
             .resolve("local-desktop-app-uploads")
             .resolve(STEER_MOD_NAME)
-        val targets = mapOf(
-            "plugin.json" to pluginDir.resolve(CLAUDE_PLUGIN_DIR).resolve("plugin.json"),
-            "hooks.json" to pluginDir.resolve("hooks").resolve("hooks.json"),
-            "register.ts" to pluginDir.resolve("hooks").resolve("register.ts"),
-        )
-        targets.forEach { (name, file) ->
-            val asset = checkNotNull(Thread.currentThread().contextClassLoader.getResource("splice-steer/$name"))
-            val text = values.entries.fold(asset.readText()) { body, (mark, value) -> body.replace(mark, word(value)) }
-            Files.createDirectories(file.parent)
-            if (PathProbe.text(file) != text) SecureFile.writeAtomic0600(file, text)
-        }
+        assets.lay(pluginDir, values)
         registerInstalledPlugin(coworkPlugins.resolve("installed_plugins.json"), pluginDir.toAbsolutePath().toString())
         enablePlugin(orgDir.resolve("cowork_settings.json"))
     }
@@ -115,11 +105,11 @@ public class DesktopSteerMod(
             return
         }
         val existing = (read as? JsonFileRead.Valid)?.value
-        val existingPlugins = (existing?.get(KEY_PLUGINS) as? JsonObject) ?: JsonObject(emptyMap())
+        val existingPlugins = pluginList(file, existing, KEY_PLUGINS) ?: return
         val currentEntry = (existingPlugins[STEER_MOD_PLUGIN_ID] as? JsonArray)?.firstOrNull() as? JsonObject
         if (isCurrentEntry(currentEntry, installPath)) return
         val updated = buildInstalledPluginsDoc(existing, existingPlugins, currentEntry, installPath)
-        writeIfChanged(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
+        assets.write(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
     }
 
     private fun buildInstalledPluginsDoc(
@@ -163,7 +153,7 @@ public class DesktopSteerMod(
                 return
             }
         }
-        val existingEnabled = (existing?.get(KEY_ENABLED_PLUGINS) as? JsonObject) ?: JsonObject(emptyMap())
+        val existingEnabled = pluginList(file, existing, KEY_ENABLED_PLUGINS) ?: return
         // Respect both an existing `true` and an explicit user-configured `false`.
         if (STEER_MOD_PLUGIN_ID in existingEnabled) return
         val updatedEnabled = JsonObject(
@@ -175,7 +165,7 @@ public class DesktopSteerMod(
             existing?.forEach { (k, v) -> if (k != KEY_ENABLED_PLUGINS) put(k, v) }
             put(KEY_ENABLED_PLUGINS, updatedEnabled)
         }
-        writeIfChanged(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
+        assets.write(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
     }
 
     private fun readJsonFile(file: Path): JsonFileRead {
@@ -186,10 +176,11 @@ public class DesktopSteerMod(
         return JsonFileRead.Valid(parsed)
     }
 
-    private fun writeIfChanged(file: Path, text: String) {
-        Files.createDirectories(file.parent)
-        if (PathProbe.text(file) != text) SecureFile.writeAtomic0600(file, text)
+    /** The plugins [document], read from [file], lists under [key]: empty when it has no such key, null when what it
+     *  has there is no object, which is left as it is. */
+    private fun pluginList(file: Path, document: JsonObject?, key: String): JsonObject? {
+        val held = document?.get(key) ?: return JsonObject(emptyMap())
+        if (held !is JsonObject) log("[desktop-steer] leaving $file untouched ($key is not a JSON object)\n")
+        return held as? JsonObject
     }
-
-    private fun word(value: String): String = value.replace("\\", "\\\\").replace("'", "\\'")
 }

@@ -59,6 +59,43 @@ class LiveWindowsCatalogTest {
         assertEquals(245_760, head.clientContextWindowFor("boreal-27b"))
         val sizing = WindowUsage(head).of("boreal-27b", ClientWindow.Stated(131_072))
         assertEquals(131_072L, sizing.scale(245_760))
+
+        // A reader that saw the edited windows is overtaken by one that publishes newer ones: the newer ones stand.
+        var inForce = boot.copy()
+        var overtake = false
+        lateinit var raced: ModelCatalog
+        raced = boot.copy(
+            windows = boot.windows.copy(
+                liveWindows = LiveWindows {
+                    inForce.also {
+                        if (overtake) {
+                            overtake = false
+                            inForce = boot.copy(defaultContextWindow = 500_000)
+                            raced.live()
+                        }
+                    }
+                },
+            ),
+        )
+        raced.live()
+        inForce = boot.withWindowsOf(declared)
+        overtake = true
+        assertEquals(500_000, raced.contextWindowFor("elsewhere"))
+
+        // A refresh in the middle of one sizing changes nothing of it: 100k with no reserve, never a target made of
+        // the old window and the new reserve.
+        val before = boot.copy(models = listOf(ModelEntry("boreal-27b", contextWindow = 100_000)))
+        val row = ModelEntry("boreal-27b", contextWindow = 200_000, compactionReserveTokens = 20_000)
+        val after = boot.copy(models = listOf(row))
+        var readsBefore = Int.MAX_VALUE
+        val refreshed = boot.copy(
+            windows = boot.windows.copy(liveWindows = LiveWindows { if (readsBefore-- > 0) before else after }),
+        )
+        refreshed.live()
+        readsBefore = 1
+        val stated = ClientWindow.Stated(200_000)
+        assertEquals(WindowUsage(before).of("boreal-27b", stated), WindowUsage(refreshed).of("boreal-27b", stated))
+        assertEquals(WindowUsage(after).of("boreal-27b", stated), WindowUsage(refreshed).of("boreal-27b", stated))
     }
 
     @Test

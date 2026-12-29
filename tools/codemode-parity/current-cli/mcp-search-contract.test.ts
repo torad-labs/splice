@@ -86,9 +86,9 @@ describe("source-scored MCP search comparison", () => {
       expect(canonical[1]).toEqual(canonical[0]);
       const expected = selectedMcpTranscript(source, actualSource, candidate);
       expect(expected.calls[1]!.name).toBe(mcpFixtureNames[winner]!);
-      const plan = mcpSearchCallbackPlan(source, actualSource);
-      expect((plan[1]!.alternatives as ObjectValue[]).map(call => call.name)).toEqual(mcpFixtureNames.map(name => `mcp__parity__${name}`));
     }
+    const plan = mcpSearchCallbackPlan(source, actualSource);
+    expect((plan[1]!.alternatives as ObjectValue[]).map(call => call.name)).toEqual(mcpFixtureNames.map(name => `mcp__parity__${name}`));
     for (const mutate of [
       (value: ObjectValue) => { value.name = "mcp__parity__echo"; },
       (value: ObjectValue) => { delete (value.value as ObjectValue).structuredContent; },

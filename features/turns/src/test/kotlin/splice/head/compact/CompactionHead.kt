@@ -8,9 +8,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.fail
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.WatchdogBudget
@@ -18,6 +15,7 @@ import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.HeadDeps
 import splice.head.HeadServer
+import splice.head.SignedInAuth
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.head.scripted.ClientReader
@@ -42,12 +40,6 @@ private const val WINDOW = 200_000L
 /** How often a test looks again at a head's log, in real time, and how many looks make twenty seconds. */
 private const val LOOK_AGAIN_MS = 10L
 private const val MAX_LOOKS = 2_000
-
-private object CompactionHeadAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("scripted-token", "scripted-account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(present = true, kind = "scripted")
-}
 
 /** One running head on [provider]: its own files in [dir], its elapsed time on [time], its answers in [recordings]. */
 internal class CompactionHead private constructor(private val server: HeadServer, private val lines: List<String>) {
@@ -120,7 +112,7 @@ internal class CompactionHead private constructor(private val server: HeadServer
                 defaultContextWindow = WINDOW,
             ),
             pinnedModel = MODEL,
-            auth = CompactionHeadAuth,
+            auth = SignedInAuth(),
             locations = ProviderLocations(baseUrl = baseUrl),
             watchdog = WatchdogBudget(12.hours, 12.hours, 12.hours),
         )

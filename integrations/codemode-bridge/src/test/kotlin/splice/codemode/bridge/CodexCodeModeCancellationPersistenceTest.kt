@@ -20,15 +20,8 @@ class CodexCodeModeCancellationPersistenceTest : CodeModeBridgeTestSupport() {
         val cancellation = CancellationException("original startup cancellation")
         val runtime = CancellingRuntime(stateFiles, cancellation, cancelAt = 0)
         val manager = bridge(runtime)
-        var caught: CancellationException? = null
-        try {
-            manager.interceptor(turn(), disableParallel = false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome()) }
-        } catch (error: CancellationException) {
-            caught = error
-        }
-        assertTrue(sameFailure(cancellation, caught), "the original cancellation survives: $caught")
-        assertTrue(runtime.startupCleaned)
+        assertCancelled(cancellation) { firstTurn(manager) }
+        assertTrue(manager.registry.startup.entries.isEmpty(), "a cancelled start releases its admission")
         assertEquals(1, runtime.starts)
         assertEquals(0, runtime.cell.advances)
     }
@@ -37,15 +30,7 @@ class CodexCodeModeCancellationPersistenceTest : CodeModeBridgeTestSupport() {
     fun `initial cell cancellation survives failed save and closes attached cell`() = runTest {
         val cancellation = CancellationException("original initial advance cancellation")
         val runtime = CancellingRuntime(stateFiles, cancellation, cancelAt = 1)
-        val manager = bridge(runtime)
-        var caught: CancellationException? = null
-        try {
-            manager.interceptor(turn(), disableParallel = false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome()) }
-        } catch (error: CancellationException) {
-            caught = error
-        }
-        assertTrue(sameFailure(cancellation, caught), "the original cancellation survives: $caught")
+        assertCancelled(cancellation) { firstTurn(bridge(runtime)) }
         assertTrue(runtime.cell.closed)
         assertEquals(1, runtime.cell.advances)
     }
@@ -55,21 +40,32 @@ class CodexCodeModeCancellationPersistenceTest : CodeModeBridgeTestSupport() {
         val cancellation = CancellationException("original resumed advance cancellation")
         val runtime = CancellingRuntime(stateFiles, cancellation, cancelAt = 2)
         val manager = bridge(runtime)
-        val sink = RecordingSink()
-        manager.interceptor(turn(), disableParallel = false)
-            .intercept(BASE_REQUEST, sink) { RoundResult.Outcome(outerOutcome()) }
-        val id = sink.tools.single().id
-        var caught: CancellationException? = null
-        try {
+        val id = firstTurn(manager).tools.single().id
+        assertCancelled(cancellation) {
             manager.interceptor(turn(id, "result"), disableParallel = false)
                 .intercept(requestWithResult(id, "result"), RecordingSink()) { error("must not post") }
-        } catch (error: CancellationException) {
-            caught = error
         }
-        assertTrue(sameFailure(cancellation, caught), "the original cancellation survives: $caught")
         assertTrue(runtime.cell.closed)
         assertEquals(2, runtime.cell.advances)
         assertEquals(1, runtime.starts)
+    }
+
+    /** The conversation's opening turn, whose model calls one script. */
+    private suspend fun firstTurn(manager: CodexCodeModeBridge): RecordingSink {
+        val sink = RecordingSink()
+        manager.interceptor(turn(), disableParallel = false)
+            .intercept(BASE_REQUEST, sink) { RoundResult.Outcome(outerOutcome()) }
+        return sink
+    }
+
+    private suspend fun assertCancelled(expected: CancellationException, request: suspend () -> Unit) {
+        var caught: CancellationException? = null
+        try {
+            request()
+        } catch (error: CancellationException) {
+            caught = error
+        }
+        assertTrue(sameFailure(expected, caught), "the original cancellation survives: $caught")
     }
 
     private class CancellingRuntime(
@@ -78,7 +74,6 @@ class CodexCodeModeCancellationPersistenceTest : CodeModeBridgeTestSupport() {
         private val cancelAt: Int,
     ) : CodeModeRuntime {
         var starts = 0
-        var startupCleaned = false
         val cell = CancellingCell()
 
         override suspend fun start(
@@ -87,13 +82,7 @@ class CodexCodeModeCancellationPersistenceTest : CodeModeBridgeTestSupport() {
             descriptions: Map<String, String>,
         ): CodeModeCell {
             starts++
-            if (cancelAt == 0) {
-                try {
-                    failSaveAndCancel()
-                } finally {
-                    startupCleaned = true
-                }
-            }
+            if (cancelAt == 0) failSaveAndCancel()
             return cell
         }
 

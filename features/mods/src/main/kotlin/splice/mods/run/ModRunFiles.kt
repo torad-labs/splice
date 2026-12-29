@@ -53,7 +53,10 @@ internal class ModRunFiles(modsDir: Path) {
         val record = Json.decodeFromString<ModRunRecord>(text)
         val guardian = ModIdentity(record.pid, Instant.parse(record.birth))
         val group = when {
-            record.hostPid != null -> ModIdentity(record.hostPid, Instant.parse(checkNotNull(record.hostBirth)))
+            record.hostPid != null || record.hostBirth != null -> {
+                val pid = requireNotNull(record.hostPid) { "the record has no hostPid" }
+                ModIdentity(pid, Instant.parse(requireNotNull(record.hostBirth) { "the record has no hostBirth" }))
+            }
             record.grouped -> guardian
             else -> null
         }

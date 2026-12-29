@@ -17,22 +17,21 @@ import org.junit.jupiter.api.io.TempDir
 import splice.codemode.bridge.history.CodexCodeModeHistory
 import splice.codemode.bridge.state.CodeModeNativeChain
 import splice.codemode.bridge.state.CodeModeStateJournal
-import splice.codemode.bridge.state.diagnostics.CodeModeHistoryLog
 import splice.codemode.bridge.state.diagnostics.CodeModeNativeBranch
 import splice.upstream.RoundBody
 import splice.upstream.codemode.CodeModeResult
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal class CodeModeNativeAnchorTest {
-    private val history = CodexCodeModeHistory(Json)
-    private val first = item("""{"role":"user","content":"first synthetic request"}""")
-    private val latest = item("""{"role":"user","content":"next synthetic request"}""")
-    private val native = item("""{"type":"reasoning","id":"reason-between","encrypted_content":"synthetic"}""")
-    private val preface = item("""{"role":"assistant","phase":"commentary","content":"Synthetic preface"}""")
+/** One synthetic conversation around a native item. JUnit builds a suite per test, so each test has its own. */
+internal abstract class CodeModeNativeAnchorTestSupport {
+    protected val history = CodexCodeModeHistory(Json)
+    protected val first = item("""{"role":"user","content":"first synthetic request"}""")
+    protected val latest = item("""{"role":"user","content":"next synthetic request"}""")
+    protected val native = item("""{"type":"reasoning","id":"reason-between","encrypted_content":"synthetic"}""")
 
-    private fun record(items: List<JsonElement>, completed: List<CodeModeRecord>, id: String): CodeModeRecord {
-        val baseline = checkNotNull(history.anchoredBoundary(body(items), completed))
+    protected fun record(items: List<JsonElement>, completed: List<CodeModeRecord>, id: String): CodeModeRecord {
+        val boundary = checkNotNull(history.anchoredBoundary(body(items), completed))
         return CodeModeRecordState(
             id = id,
             key = "synthetic-conversation",
@@ -41,18 +40,12 @@ internal class CodeModeNativeAnchorTest {
                 outer = outer(id),
                 outerCallId = id,
                 source = "return 'synthetic';",
-                baseline = CodeModeBaseline(
-                    inputCount = baseline.fullCount,
-                    inputDigest = baseline.fullDigest,
-                    logicalCount = baseline.logicalCount,
-                    logicalDigest = baseline.logicalDigest,
-                    metadataVersion = CODE_MODE_METADATA_VERSION,
-                ),
+                baseline = CodeModeRecordFixtures.baseline(boundary),
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
-            carry = CodeModeNativeContinuity(baseline.nativeSegments, emptyList(), emptyList()),
+            carry = CodeModeNativeContinuity(boundary.nativeSegments, emptyList(), emptyList()),
         ).live().also {
-            it.update { copy(replayAnchors = baseline.replayAnchors) }
+            it.update { copy(replayAnchors = boundary.replayAnchors) }
             it.update {
                 val pendingCall = CodeModePending("runtime-$id", "callback-$id-0", "Read", JsonObject(emptyMap()), true)
                 copy(progress = progress.copy(pending = progress.pending + pendingCall))
@@ -60,27 +53,31 @@ internal class CodeModeNativeAnchorTest {
         }
     }
 
-    private fun callbacks(id: String, count: Int): List<JsonElement> = (0 until count).flatMap { at ->
+    protected fun callbacks(id: String, count: Int): List<JsonElement> = (0 until count).flatMap { at ->
         listOf(
             item("""{"type":"function_call","call_id":"callback-$id-$at","name":"Read","arguments":"{}"}"""),
             item("""{"type":"function_call_output","call_id":"callback-$id-$at","output":"synthetic result"}"""),
         )
     }
 
-    private fun outer(id: String): JsonObject = item(
+    protected fun outer(id: String): JsonObject = item(
         """{"type":"custom_tool_call","call_id":"$id","name":"exec","input":"return 'synthetic';"}""",
     ) as JsonObject
 
-    private fun output(id: String): JsonElement =
+    protected fun output(id: String): JsonElement =
         item("""{"type":"custom_tool_call_output","call_id":"$id","output":"done"}""")
 
-    private fun body(items: List<JsonElement>): CodeModeBody =
+    protected fun body(items: List<JsonElement>): CodeModeBody =
         CodeModeBody(RoundBody.Tree(JsonObject(mapOf("input" to JsonArray(items)))), Json)
+
+    protected fun item(text: String): JsonElement = Json.parseToJsonElement(text)
+}
+
+internal class CodeModeNativeAnchorTest : CodeModeNativeAnchorTestSupport() {
+    private val preface = item("""{"role":"assistant","phase":"commentary","content":"Synthetic preface"}""")
 
     private fun input(text: String): List<JsonElement> =
         ((Json.parseToJsonElement(text) as JsonObject)["input"] as JsonArray).toList()
-
-    private fun item(text: String): JsonElement = Json.parseToJsonElement(text)
 
     @Test
     fun `duplicated canonical prose does not shift a later unchanged native out of its claim`() {
@@ -382,64 +379,7 @@ internal class CodeModeNativeAnchorTest {
     }
 }
 
-internal class CodeModeNativeLogTest {
-    private val history = CodexCodeModeHistory(Json)
-    private val first = item("""{"role":"user","content":"first synthetic request"}""")
-    private val latest = item("""{"role":"user","content":"next synthetic request"}""")
-    private val native = item("""{"type":"reasoning","id":"reason-between","encrypted_content":"synthetic"}""")
-    private val preface = item("""{"role":"assistant","phase":"commentary","content":"Synthetic preface"}""")
-
-    private fun record(items: List<JsonElement>, completed: List<CodeModeRecord>, id: String): CodeModeRecord {
-        val baseline = checkNotNull(history.anchoredBoundary(body(items), completed))
-        return CodeModeRecordState(
-            id = id,
-            key = "synthetic-conversation",
-            phase = CodeModePhase.ACTIVE,
-            origin = CodeModeOrigin(
-                outer = outer(id),
-                outerCallId = id,
-                source = "return 'synthetic';",
-                baseline = CodeModeBaseline(
-                    inputCount = baseline.fullCount,
-                    inputDigest = baseline.fullDigest,
-                    logicalCount = baseline.logicalCount,
-                    logicalDigest = baseline.logicalDigest,
-                    metadataVersion = CODE_MODE_METADATA_VERSION,
-                ),
-            ),
-            progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
-            carry = CodeModeNativeContinuity(baseline.nativeSegments, emptyList(), emptyList()),
-        ).live().also {
-            it.update { copy(replayAnchors = baseline.replayAnchors) }
-            it.update {
-                val pendingCall = CodeModePending("runtime-$id", "callback-$id-0", "Read", JsonObject(emptyMap()), true)
-                copy(progress = progress.copy(pending = progress.pending + pendingCall))
-            }
-        }
-    }
-
-    private fun callbacks(id: String, count: Int): List<JsonElement> = (0 until count).flatMap { at ->
-        listOf(
-            item("""{"type":"function_call","call_id":"callback-$id-$at","name":"Read","arguments":"{}"}"""),
-            item("""{"type":"function_call_output","call_id":"callback-$id-$at","output":"synthetic result"}"""),
-        )
-    }
-
-    private fun outer(id: String): JsonObject = item(
-        """{"type":"custom_tool_call","call_id":"$id","name":"exec","input":"return 'synthetic';"}""",
-    ) as JsonObject
-
-    private fun output(id: String): JsonElement =
-        item("""{"type":"custom_tool_call_output","call_id":"$id","output":"done"}""")
-
-    private fun body(items: List<JsonElement>): CodeModeBody =
-        CodeModeBody(RoundBody.Tree(JsonObject(mapOf("input" to JsonArray(items)))), Json)
-
-    private fun input(text: String): List<JsonElement> =
-        ((Json.parseToJsonElement(text) as JsonObject)["input"] as JsonArray).toList()
-
-    private fun item(text: String): JsonElement = Json.parseToJsonElement(text)
-
+internal class CodeModeNativeLogTest : CodeModeNativeAnchorTestSupport() {
     @Test
     fun `native rejection logs identify the session witness and actual placement branch`(@TempDir dir: Path) {
         for (branch in listOf("absent", "nativeOrder")) {
@@ -466,9 +406,14 @@ internal class CodeModeNativeLogTest {
         assertEquals(expectedBranch.reason(), error)
         val lines = mutableListOf<String>()
         CodexCodeModeWire(Json, { lines += it }).canonicalize(request, listOf(owner))
-        val prefix = "session syntheti native_following=${if (following) "present" else "absent"} native_branch=$branch"
-        val marker = CodeModeHistoryLog.context(owner, restored.nativeRejection)
-        assertTrue(marker.startsWith(prefix))
+        // Written out, not formatted by the product: the captured native stood once, or twice in the order case, whose
+        // client replays it three times; its callbacks start at item 6, and the witness item is not in this history.
+        val occurrences = if (branch == "absent") 1 to 0 else 2 to 3
+        val marker = "session syntheti native_following=${if (following) "present" else "absent"} " +
+            "native_branch=$branch native_owner_depth=0 native_bounds_lo=0 native_bounds_hi=6 " +
+            "native_witness_source=${if (following) "source" else "none"} native_witness_kind=unknown " +
+            "native_witness_resolved=false native_expected_occurrences=${occurrences.first} " +
+            "native_actual_occurrences=${occurrences.second}"
         assertEquals(
             "[code-mode] history rewrite skipped record active (outer active): $error; " +
                 "its client calls stay in the history as ordinary tool calls; $marker",

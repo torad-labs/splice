@@ -47,6 +47,13 @@ class UpstreamResponseTornBodyTest {
         assertEquals(413, upstream.status, "the refusal the provider sent is the turn's signal")
         assertTrue(text.startsWith("request too la"), "what arrived is kept, got '$text'")
         assertTrue(text.contains("omitted"), "and is marked cut short, got '$text'")
+
+        val unopened = UpstreamResponse(
+            client.get("http://upstream.invalid/"),
+            BodyChannelSource { throw SocketException("Connection reset") },
+        )
+        assertEquals("\n[… omitted …]", unopened.bodyTextLimited(4096), "nothing was read")
+        assertEquals(413, unopened.status)
         client.close()
     }
 }

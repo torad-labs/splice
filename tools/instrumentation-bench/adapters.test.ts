@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { decodeOtlp } from './otlp';
+import { collector } from './adapters';
 import { reconcileSinks, sinks, startTelemetry, telemetrySummary, type TelemetryPoint } from './telemetry';
 import { finalSchedule, materialize } from './schedule';
 import { defaults, validate } from './manifest';
@@ -14,6 +15,13 @@ const string = (id: number, value: string) => field(id, new TextEncoder().encode
 const fixed = (id: number, n: bigint) => { const bytes = Buffer.alloc(8); bytes.writeBigUInt64LE(n); return cat(varint(id * 8 + 1), bytes); };
 const attribute = (key: string, value: string) => cat(string(1, key), field(2, string(1, value)));
 const envelope = (item: Uint8Array, service = 'splice') => field(1, cat(field(1, field(1, attribute('service.name', service))), field(2, cat(field(1, string(1, 'splice.operator')), field(2, item)))));
+
+/** A synthetic verified desk whose control API is [controlBase]. */
+function ownedDesk(state: string, controlBase: string, processBuild: string): OwnedDesk {
+  return { pid: 123, state, mgmtKey: 'test-key', controlBase, assertIdentity: async () => {},
+    identity: { artifact_path: `${state}/synthetic.jar`, source_commit: '1'.repeat(40), artifact_sha256: '2'.repeat(64), artifact_receipt_sha256: '3'.repeat(64), process_build: processBuild,
+      config_revision: '4'.repeat(64), base_config_sha256: '5'.repeat(64), raw_config_sha256: '6'.repeat(64), pid: 123, start_ticks: '1', listeners: [], verification: 'linux-proc-listen-inodes', verified_at: new Date().toISOString() } };
+}
 
 test('OTLP validates concrete metric, span and event records and preserves event intervals', () => {
   const metric = envelope(cat(string(1, 'splice_requests_arrived'), field(7, field(1, cat(fixed(3, 1000000n), fixed(6, 7n))))));
@@ -90,9 +98,7 @@ test('live telemetry requires the artifact-bound build before accepting its firs
       memory: { observation: { reserved_bytes: 10, total_limit_bytes: 16 }, work: { leased_bytes: 4, limit_bytes: 16 }, owners: {} } });
   } });
   try {
-    const desk: OwnedDesk = { pid: 123, state, mgmtKey: 'test-key', controlBase: server.url.origin, assertIdentity: async () => {},
-      identity: { artifact_path: `${state}/synthetic.jar`, source_commit: '1'.repeat(40), artifact_sha256: '2'.repeat(64), artifact_receipt_sha256: '3'.repeat(64), process_build: processBuild,
-        config_revision: '4'.repeat(64), base_config_sha256: '5'.repeat(64), raw_config_sha256: '6'.repeat(64), pid: 123, start_ticks: '1', listeners: [], verification: 'linux-proc-listen-inodes', verified_at: new Date().toISOString() } };
+    const desk = ownedDesk(state, server.url.origin, processBuild);
     const manifest = defaults(); manifest.role = 'candidate'; manifest.collection.mode = 'local';
     const telemetry = await startTelemetry(manifest, desk, 0);
     const first = await telemetry.sample();
@@ -118,9 +124,7 @@ test('partial instrumentation status retains bounded issue and valid sink diagno
     return Response.json({ identity, as_of_ms, schema_version: 1, process_id: 123, collection_mode: 'local', status: 'partial', issues: issueRows, sinks: sinkRows });
   } });
   try {
-    const desk: OwnedDesk = { pid: 123, state, mgmtKey: 'test-key', controlBase: server.url.origin, assertIdentity: async () => {},
-      identity: { artifact_path: `${state}/synthetic.jar`, source_commit: '1'.repeat(40), artifact_sha256: '2'.repeat(64), artifact_receipt_sha256: '3'.repeat(64), process_build: processBuild,
-        config_revision: '4'.repeat(64), base_config_sha256: '5'.repeat(64), raw_config_sha256: '6'.repeat(64), pid: 123, start_ticks: '1', listeners: [], verification: 'linux-proc-listen-inodes', verified_at: new Date().toISOString() } };
+    const desk = ownedDesk(state, server.url.origin, processBuild);
     const manifest = defaults(); manifest.role = 'candidate'; manifest.collection.mode = 'local';
     const telemetry = await startTelemetry(manifest, desk, 0);
     const retained = await telemetry.sample();
@@ -189,9 +193,7 @@ test('profile binding separates unavailable runtime status from closed identity 
     return Response.json({ schema_version: 1, profile_id: '5110267d-d571-4290-a127-d7d16873408c', status: 'running', process_id: 123, identity });
   } });
   try {
-    const desk: OwnedDesk = { pid: 123, state, mgmtKey: 'test-key', controlBase: server.url.origin, assertIdentity: async () => {},
-      identity: { artifact_path: `${state}/synthetic.jar`, source_commit: '1'.repeat(40), artifact_sha256: '2'.repeat(64), artifact_receipt_sha256: '3'.repeat(64), process_build: processBuild,
-        config_revision: '4'.repeat(64), base_config_sha256: '5'.repeat(64), raw_config_sha256: '6'.repeat(64), pid: 123, start_ticks: '1', listeners: [], verification: 'linux-proc-listen-inodes', verified_at: new Date().toISOString() } };
+    const desk = ownedDesk(state, server.url.origin, processBuild);
     const manifest = defaults(); manifest.collection.profiles = true;
     const profile = await startProfile(manifest, desk, 1, state);
     expect(profile).not.toBeNull();
@@ -214,4 +216,78 @@ test('profile owner must match the measured boot and build while configuration s
   for (const changed of [{ bootId: 'other-boot' }, { build: 'other-build' }, { schemaVersion: 2 }, { version: '2' }, { build: 'unknown' }]) {
     expect(sameRuntimeOwner({ ...profile, ...changed }, runtime)).toBe(false);
   }
+});
+
+test('the collector rejects metric fields of the wrong wire type and reads histograms sent in several segments', async () => {
+  const exporter = collector(true, 1024 ** 2);
+  const send = async (metric: Uint8Array) => (await fetch(`${exporter.endpoint}/v1/metrics`, { method: 'POST', headers: { 'content-type': 'application/x-protobuf' }, body: envelope(metric) as Uint8Array<ArrayBuffer> })).status;
+  const gauge = (...fields: Uint8Array[]) => cat(string(1, 'splice_gate_permits'), field(5, field(1, cat(...fields))));
+  const histogram = (...fields: Uint8Array[]) => cat(string(1, 'splice_latency_seconds'), field(9, field(1, cat(fixed(3, 100n), fixed(4, 3n), ...fields))));
+  const uint64 = (value: bigint) => { const bytes = Buffer.alloc(8); bytes.writeBigUInt64LE(value); return bytes; };
+  const bound = Buffer.alloc(8); bound.writeDoubleLE(5);
+  try {
+    expect(await send(gauge(fixed(3, 100n), fixed(6, 7n)))).toBe(200);
+    expect(await send(gauge(fixed(3, 100n), field(6, new Uint8Array([7]))))).toBe(400);
+    expect(await send(gauge(field(3, uint64(100n)), fixed(6, 7n)))).toBe(400);
+    expect(await send(histogram(field(6, uint64(1n)), field(6, uint64(2n)), field(7, bound)))).toBe(200);
+    expect(await send(histogram(field(6, uint64(1n)), field(6, uint64(1n)), field(7, bound)))).toBe(400);
+    expect(exporter.counts).toMatchObject({ requests: 5, failed: 3, wire_invalid: 3, signals: { metrics: { requests: 2, records: 2, points: 2 } } });
+  } finally { await exporter.stop(); }
+});
+
+test('an export refused at the active cap still counts as an attempt', async () => {
+  const exporter = collector(true, 1024 ** 2, { mode: 'slow', delay_ms: 500, max_active: 1 });
+  const body = envelope(cat(string(1, 'splice_requests_arrived'), field(7, field(1, cat(fixed(3, 100n), fixed(6, 7n)))))) as Uint8Array<ArrayBuffer>;
+  const send = async () => (await fetch(`${exporter.endpoint}/v1/metrics`, { method: 'POST', headers: { 'content-type': 'application/x-protobuf' }, body })).status;
+  try {
+    expect((await Promise.all([send(), send(), send()])).sort()).toEqual([200, 503, 503]);
+    expect(exporter.counts).toMatchObject({ requests: 3, failed: 2, refused: 2, max_active: 1, active: 0 });
+  } finally { await exporter.stop(); }
+});
+
+test('counters read before the interval ended cannot bracket it, however late they were fetched', async () => {
+  const state = await mkdtemp('/tmp/splice-instrumentation-bracket-test-');
+  const processBuild = `compiled-artifact-inputs-sha256:${'a'.repeat(64)}`;
+  let asOf = 0, observed = 0;
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() {
+    return Response.json({ identity: { bootId: 'boot', build: processBuild, version: '1', configRevision: 'config' }, as_of_ms: asOf, schema_version: 1, process_id: 123, collection_mode: 'local', status: 'ok', sinks: point(asOf, ++observed).sinks,
+      memory: { observation: { reserved_bytes: 10, total_limit_bytes: 16 }, work: { leased_bytes: 4, limit_bytes: 16 }, owners: {} } });
+  } });
+  try {
+    const manifest = defaults(); manifest.role = 'candidate';
+    const telemetry = await startTelemetry(manifest, ownedDesk(state, server.url.origin, processBuild), 0);
+    asOf = Date.now() - 10_000; const first = await telemetry.sample();
+    const from_ms = first.sampled_until_ms, until_ms = from_ms + 1; await Bun.sleep(5);
+    asOf = until_ms - 5000; await telemetry.sample();
+    asOf = until_ms; await telemetry.sample();
+    expect(telemetry.points.map(p => p.status)).toEqual(['ok', 'ok', 'ok']);
+    const loss = (after: number) => telemetrySummary(telemetry.points, [{ repetition: 0, before: 0, after, from_ms, until_ms }]).intervals[0];
+    expect(loss(1)).toMatchObject({ value: null, reason: 'sink_interval_not_bracketed' });
+    expect(loss(2)).toMatchObject({ value: 0, reason: null });
+  } finally { await server.stop(true); await rm(state, { recursive: true, force: true }); }
+});
+
+test('a completed profile must be the one that was started', async () => {
+  const state = await mkdtemp('/tmp/splice-instrumentation-profile-id-test-');
+  const processBuild = `compiled-artifact-inputs-sha256:${'a'.repeat(64)}`, started = '5110267d-d571-4290-a127-d7d16873408c';
+  const identity = { bootId: 'profile-boot', build: processBuild, version: '1', configRevision: 'config' };
+  let completed = started;
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    const { pathname } = new URL(request.url), profile = { schema_version: 1, process_id: 123, identity };
+    if (pathname.endsWith('/artifact')) return new Response(null, { status: 404 });
+    if (pathname.endsWith('/stop')) return Response.json({ ...profile, profile_id: completed, status: 'completed', artifact_available: true, window_scope: 'recording', from_ms: 1000, until_ms: 2000, size_bytes: 100 });
+    return Response.json({ ...profile, profile_id: started, status: pathname.endsWith('/capabilities') ? 'supported' : 'running' });
+  } });
+  try {
+    const manifest = defaults(); manifest.collection.profiles = true;
+    const outcome = async () => {
+      const profile = await startProfile(manifest, ownedDesk(state, server.url.origin, processBuild), 0, state);
+      for (let sample = 0; sample < 2; sample++) profile!.bindRuntime({ ...identity, schemaVersion: 1 });
+      await profile!.stop(1000, 2000);
+      return profile!.receipt.error_class;
+    };
+    expect(await outcome()).toBe('profile_artifact_unavailable');
+    completed = '00000000-0000-4000-8000-000000000000';
+    expect(await outcome()).toBe('profile_terminal_identity_unverified');
+  } finally { await server.stop(true); await rm(state, { recursive: true, force: true }); }
 });

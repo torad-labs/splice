@@ -23,7 +23,7 @@ internal const val INCLUDE_USAGE: String = "include_usage"
  *  client's own JSON, which the sampling and output-format controls are read from: AnthropicRequest models neither. */
 internal data class ChatKnobs(val effort: String?, val cacheKey: String?, val idSlot: Int?, val raw: JsonObject)
 
-internal class ChatRequestAssembler(private val quirks: ChatQuirks, private val wire: ChatWireMapper) {
+internal class ChatRequestAssembler(private val quirks: ChatQuirks, private val toolInput: ChatToolInput) {
     private val room = ReasoningRoom()
     private val outputFormat = ChatOutputFormat()
 
@@ -39,7 +39,7 @@ internal class ChatRequestAssembler(private val quirks: ChatQuirks, private val 
             model = upstreamModel,
             messages = messages,
             stream = true,
-            tools = if (emitTools) wire.toolsArray(body) else null,
+            tools = if (emitTools) toolInput.definitions(body) else null,
             toolChoice = if (emitTools) ToolChoiceMapping.openAiToolChoice(body.toolChoice) else null,
             parallelToolCalls = serialToolCallsAsked(body, emitTools),
             reasoningEffort = if (quirks.reasoning.emitReasoningEffort) effort else null,

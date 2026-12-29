@@ -193,16 +193,16 @@ public class DayFiles @JvmOverloads constructor(
             .asSequence()
             .flatMap { (_, file) -> (readRolled(file) + readLines(file)).asSequence() }
 
-    /** Deletes every day file dated before [oldest], with its siblings. */
+    /** Deletes every day file dated before [oldest], with its siblings. Every such day is tried before the first that
+     *  could not go is thrown; the next sweep tries it again, and reads already leave it out. */
     @Throws(IOException::class)
     internal fun deleteBefore(oldest: LocalDate) {
         if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) return
         mutation.withLock {
-            for ((date, file) in days()) {
-                // A day that cannot be deleted now is swept again next time, and reads already leave it out.
-                if (date.isBefore(oldest)) {
-                    val _ = deleteDay(file)
-                }
+            val failed = days().filter { (date, _) -> date.isBefore(oldest) }
+                .flatMap { (_, file) -> deleteDay(file).entries }
+            failed.firstOrNull()?.let { (file, failure) ->
+                throw IOException("could not delete ${failed.size} expired day file(s), $file first", failure)
             }
         }
     }

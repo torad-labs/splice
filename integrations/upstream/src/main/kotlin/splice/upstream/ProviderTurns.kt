@@ -1,6 +1,4 @@
 // NEW: the per-turn request and liveness bag the Provider SPI threads.
-// Split from Provider.kt so the interface file is not billed for the DTOs
-// (concentration, 2026-08-19). Same-package FQCNs are unchanged.
 package splice.upstream
 
 import kotlinx.serialization.json.JsonObject

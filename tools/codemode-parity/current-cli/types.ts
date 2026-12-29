@@ -1,3 +1,5 @@
+import type { FreeformTool } from "./freeform-contract";
+
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type ObjectValue = { [key: string]: Json };
 export type AvailabilityToolMode = "direct" | "code_mode" | "code_mode_only";
@@ -61,5 +63,5 @@ export interface CliRun {
   auxiliaryRequests: number;
   cliProcess: CliProcess;
   hostProcesses: Array<{ pid: number; sha256: string }>;
-  freeformTool?: { binary: { path: string; sha256: string; bytes: number }; proof: { path: string; sha256: string; bytes: number } };
+  freeformTool?: FreeformTool;
 }

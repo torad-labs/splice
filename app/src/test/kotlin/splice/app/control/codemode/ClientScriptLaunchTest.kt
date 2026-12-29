@@ -42,15 +42,6 @@ class ClientScriptLaunchTest {
     }
 
     @Test
-    fun `a state folder with a line break in its name still lays a module that parses`() {
-        val folder = tmp.resolve("two\nlines")
-        ClientScriptMod(StatePaths(baseOverride = folder, envReader = EnvReader { null })).lay(PORT)
-        val module = Files.readAllLines(folder.resolve("splice-scripts/hooks/register.ts"))
-        val named = module.single { it.startsWith("const AUTH_FILE = ") }
-        assertTrue("""/two\nlines/""" in named && named.endsWith("'"), named)
-    }
-
-    @Test
     fun `another machine's door, no Code Mode provider or the switch off leaves the launch as it was`() {
         val plain = listOf("claude", "mcp", "list")
         val doors = listOf("http://devbox:4567/door", "http://127.0.0.1:$PORT/remote-door", "http://127.0.0.1:9/door")

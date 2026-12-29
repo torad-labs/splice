@@ -11,10 +11,6 @@
 // off for good with nothing in the log.
 package splice.upstream.local
 
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
-import splice.core.json.SpliceJson
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.upstream.transport.LocalHttp
 
@@ -29,23 +25,15 @@ public sealed class SlotsReading {
 /** [baseUrl] is the provider's OpenAI base (…/v1); /props lives at the server root beside it. */
 public class LlamaServerSlots(baseUrl: String, private val http: LocalHttp) {
     private val props = baseUrl.trimEnd('/').removeSuffix("/v1") + "/props"
-    private val json = SpliceJson.ignoreUnknown
+    private val json = RuntimeReplyJson("upstream.llama_slots.parse_json")
 
     /** The server's slot count, or why there is none. */
     public fun read(): SlotsReading {
         // No status check: an error reply (llama-server answers {"error": ...}) has no total_slots,
         // so the field itself is the test, and the status only explains its absence.
         val reply = http("GET", props, null) ?: return SlotsReading.Unreadable("$props is unreachable")
-        val count = JsonScalars.int(parse(reply.body), "total_slots")?.takeIf { it > 0 }
+        val count = JsonScalars.int(json.parse(reply.body), "total_slots")?.takeIf { it > 0 }
         return count?.let(SlotsReading::Count)
             ?: SlotsReading.Unreadable("$props answered HTTP ${reply.status} without a slot count")
-    }
-
-    // A /props body that is not a JSON object carries no slot count; read() reports that absence with the reply's status.
-    private fun parse(text: String): JsonObject? = try {
-        json.parseToJsonElement(text).jsonObject
-    } catch (failure: IllegalArgumentException) {
-        HandledFailures.record("upstream.llama_slots.parse_json", failure)
-        null
     }
 }

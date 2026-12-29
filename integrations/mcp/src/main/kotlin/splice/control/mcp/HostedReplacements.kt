@@ -30,10 +30,7 @@ private class ReplacementAttempt(
         if (!plans.track(plan, next)) return McpResult.Refused("MCP host stopped during replacement")
         val result = candidateStart(next)
         committed = result is McpResult.Served
-        if (committed) {
-            plan.old.close("drained replacement")
-            plans.retire(plan.old)
-        }
+        if (committed) plan.old.close("drained replacement")
         return result
     }
 
@@ -56,7 +53,6 @@ private class ReplacementAttempt(
         candidate?.let {
             it.close("replacement was not committed")
             plans.discard(it)
-            plans.retire(it)
         }
         // The old admission stays explicitly drained after refusal. Only management's resume may reopen it.
         plan.fence?.reopen()
@@ -124,8 +120,9 @@ internal class HostedReplacements(
         true
     }
 
-    fun resume(name: String): Boolean = synchronized(store.lock) {
-        store.bindings[name]?.let(store.servers::get)?.admission?.resume() ?: false
+    /** Whether [name]'s server took calls again; null when it is not running. */
+    fun resume(name: String): Boolean? = synchronized(store.lock) {
+        store.bindings[name]?.let(store.servers::get)?.admission?.resume()
     }
 
     suspend fun replace(name: String): McpResult<Unit> {

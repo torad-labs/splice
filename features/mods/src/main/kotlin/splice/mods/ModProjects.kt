@@ -185,18 +185,23 @@ public class ModProjects(
 
     /** Serve [root], a real path holding `.splice/mods`, while the operator trusts it. A linked worktree is served as
      *  its main checkout, so sessions in every worktree share one project. */
-    @Synchronized
     public fun serve(root: Path): Boolean {
         val real = PathProbe.real(root)
         val target = projectRoot(real)
         if (!trusted(real, target)) return false
+        // Told outside this lock: a listener stops the mods of projects let go, and a mod that is ending holds its own
+        // lock as it asks for its name here.
+        if (begins(target)) listeners.forEach { it(target) }
+        return true
+    }
+
+    /** Counts a use of [target]; whether that is what starts serving it. */
+    @Synchronized
+    private fun begins(target: Path): Boolean {
         val now = clock()
-        val wasServed = used.put(target, now)?.let { now - it < PROJECT_IDLE_MS } == true
-        if (!wasServed) {
-            log("[mods] serving the trusted project ${target.fileName}\n")
-            if (remembered.putIfAbsent(target, emptySet()) == null) saveRemembered()
-            listeners.forEach { it(target) }
-        }
+        if (used.put(target, now)?.let { now - it < PROJECT_IDLE_MS } == true) return false
+        log("[mods] serving the trusted project ${target.fileName}\n")
+        if (remembered.putIfAbsent(target, emptySet()) == null) saveRemembered()
         return true
     }
 

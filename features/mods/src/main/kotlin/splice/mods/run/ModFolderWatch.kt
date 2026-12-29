@@ -250,10 +250,11 @@ internal class ModFolderWatch(
         }
     }
 
-    /** Withdraws the packages of a watch fenced for good, which no later look would. */
+    /** Fences the watch for good and withdraws its packages, which no later look would. */
     fun release(): List<ModSupervisor> = synchronized(runner) {
+        val held = fence()
         roster.values.filter(::ours).forEach(::withdraw)
-        retiring.toList()
+        held + retiring
     }
 
     fun fence(): List<ModSupervisor> {

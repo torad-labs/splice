@@ -86,7 +86,7 @@ public class ModProjectFolders internal constructor(
             }
         }
         // Not under the lock on the folders: the runner takes that one while it holds its own.
-        idle.flatMap { it.fence() + it.release() }.distinct().forEach { it.stop("idle") }
+        idle.flatMap(ModFolderWatch::release).distinct().forEach { it.stop("idle") }
         return opened
     }
 }

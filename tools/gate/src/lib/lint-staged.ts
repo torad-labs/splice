@@ -168,12 +168,9 @@ function chunked<T>(items: readonly T[], size: number): T[][] {
   return chunks;
 }
 
-/** The real linters over a commit's mirrored files, which read [root]'s .editorconfig from beside them. */
+/** The real linters over a commit's mirrored files. */
 export function stagedLinters(root: string): StagedLint {
-  return async (mirror, files) => {
-    copyFileSync(join(root, ".editorconfig"), join(mirror, ".editorconfig"));
-    return lintOver(root, mirror, files);
-  };
+  return (mirror, files) => lintOver(root, mirror, files);
 }
 
 /** The real linters over [files] of the checked-out tree [root]. */
@@ -181,11 +178,12 @@ export function lintTree(root: string, files: readonly string[]): Promise<LintVe
   return lintOver(root, root, files);
 }
 
-/** Both linters, at the versions [root]'s catalog names, over [files] of [folder], which holds the .editorconfig ktlint reads.
+/** Both linters, at the versions [root]'s catalog names, over [files] of [folder]. ktlint reads [root]'s .editorconfig from beside them.
  *  The folder is read through its links, as in [ktlintOver]. */
 async function lintOver(root: string, folder: string, files: readonly string[]): Promise<LintVerdict> {
   try {
     const dir = realpathSync(folder);
+    if (folder !== root) copyFileSync(join(root, ".editorconfig"), join(dir, ".editorconfig"));
     const catalog = readFileSync(join(root, "gradle", "libs.versions.toml"), "utf8");
     const ktlintVersion = catalogVersion(catalog, "ktlint");
     const detektVersion = catalogVersion(catalog, "detekt");

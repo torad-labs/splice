@@ -1259,8 +1259,9 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
   };
 
   test("where a runner is named, a commit starts no linter and the push sends its changed Kotlin to them", async () => {
-    const { root, tip } = moneyPush();
-    writeFile(root, "tools/gate/index.ts", "");
+    const { root } = moneyPush();
+    change(root, "tools/gate/index.ts", "");
+    const tip = head(root);
     writeFile(root, MONEY, "package splice.core\n\nclass Money(val cents: Long)\n");
     git(root, ["add", MONEY]);
     // This scratch checkout holds no version catalog, so linters started by the commit could not judge, and would refuse it.

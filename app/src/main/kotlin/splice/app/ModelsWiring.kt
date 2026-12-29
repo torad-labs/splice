@@ -71,9 +71,6 @@ internal object ModelsWiring {
         )
         return command.models(args, env)
     }
-
-    /** §9i: each local provider in the file the daemon booted from ([path]), re-read per call like [reporter]. */
-    fun localRuntimes(snapshot: TopologySnapshot): LocalRuntimes = ProbedLocalRuntimes(snapshot)
 }
 
 /** Boot's rule for an unlisted local row, asked of the runtime itself (LocalRuntimeProbe.detect): Ollama, LM Studio and

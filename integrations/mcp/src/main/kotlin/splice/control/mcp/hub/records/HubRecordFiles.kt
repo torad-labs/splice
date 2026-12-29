@@ -8,6 +8,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.storage.io.SecureFile
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -91,6 +92,9 @@ internal class HubRecordFiles(private val dir: Path) {
         }
     } catch (failure: IOException) {
         HandledFailures.record("mcp.hub_record_files.scan", failure)
+        HubRecordScan.Unreadable
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("mcp.hub_record_files.scan_unchecked", failure)
         HubRecordScan.Unreadable
     }
 

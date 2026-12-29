@@ -25,10 +25,11 @@ class DoctorPathCheckTest {
         val bin = Files.createDirectories(home.resolve(".local/bin"))
         val claude = Files.writeString(bin.resolve("claude"), "#!/bin/sh\nprintf '9.9.9\\n'\n")
         assertTrue(claude.toFile().setExecutable(true))
+        val sameFolder = Files.createSymbolicLink(home.resolve("bin"), bin)
         val shell = Files.writeString(
             home.resolve("synthetic-shell"),
             "#!/bin/sh\n[ \"\$1\" = \"-lic\" ] || exit 2\n" +
-                "PATH=\"$bin\"; export PATH\nexec /bin/sh -c \"\$2\"\n",
+                "PATH=\"$sameFolder\"; export PATH\nexec /bin/sh -c \"\$2\"\n",
         )
         assertTrue(shell.toFile().setExecutable(true))
         val values = mapOf(

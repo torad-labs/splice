@@ -19,7 +19,7 @@ public data class ClaudeLoginLocation(
     public val target: ClaudeLoginTarget,
     public val storeDir: Path,
 ) {
-    public val credentials: Path get() = target.head.configDir.resolve(".credentials.json")
+    public val credentials: Path get() = target.head.configDir.resolve(CREDENTIALS_JSON)
 }
 
 /** Claude Code keeps its login in ~/.claude and its account record in the home-level ~/.claude.json. */

@@ -55,13 +55,22 @@ class KeyCommandTest {
             KeyCommand(TestHost.out, TestHost.err).key(listOf("set", "OPENROUTER_API_KEY", "--value", "sk-or-abc"), s),
         )
         assertEquals("sk-or-abc", s.read("OPENROUTER_API_KEY"))
-        assertTrue(KeyCommand(TestHost.out, TestHost.err).key(listOf("list"), s))
+        val listed = mutableListOf<String>()
+        assertTrue(KeyCommand({ listed += it }, TestHost.err).key(listOf("list"), s))
+        assertEquals(listOf("OPENROUTER_API_KEY = stored"), listed)
+
+        assertTrue(
+            KeyCommand(TestHost.out, TestHost.err).key(listOf("set", "OPENROUTER_API_KEY", "--value", "--stdin"), s),
+        )
+        assertEquals("--stdin", s.read("OPENROUTER_API_KEY"), "the word after --value is the value")
     }
 
     @Test
     fun `set without value and without console fails with guidance`(@TempDir tmp: Path) {
         val s = store(tmp)
-        assertFalse(KeyCommand(TestHost.out, TestHost.err).key(listOf("set", "OPENROUTER_API_KEY"), s))
+        val said = mutableListOf<String>()
+        assertFalse(KeyCommand(TestHost.out, { said += it }).key(listOf("set", "OPENROUTER_API_KEY"), s))
+        assertTrue("--stdin" in said.single() && "--value" in said.single(), said.toString())
         assertEquals(null, s.read("OPENROUTER_API_KEY"))
     }
 

@@ -1,11 +1,9 @@
 package splice.usage.sources.observability
 
-import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfIssue
-import splice.core.perf.observation.PerfScope
 import java.io.IOException
 
 /**
@@ -33,14 +31,8 @@ internal class PerfHourFold(private val hour: Long) {
             if (state.issues.size < MAX_HOUR_ISSUES && state.issues.add(issue)) charge(PerfHistorySize.held(issue))
         }
         for (point in snapshot.points) {
-            val key = point.metric to point.scope
-            val previous = state.points[key]
-            if (previous == null) {
-                charge(PerfHistorySize.held(point) + PERF_READ_CELL_OVERHEAD)
-                state.points[key] = point.copy(fromMs = hour)
-            } else {
-                state.points[key] = PerfPoints.merge(previous, point)
-            }
+            if (point !in state.points) charge(PerfHistorySize.held(point) + PERF_READ_CELL_OVERHEAD)
+            state.points.add(point.copy(fromMs = hour))
         }
     }
 
@@ -57,14 +49,14 @@ internal class PerfHourFold(private val hour: Long) {
                 identity,
                 hour,
                 hour + PERF_HOUR_MS,
-                state.points.values.toList(),
+                state.points.toList(),
                 PerfCoverage(hour, hour + PERF_HOUR_MS, state.covered, state.issues.toList()),
             )
         },
     )
 
     private class HourIdentity {
-        val points = LinkedHashMap<Pair<String, PerfScope>, PerfAggregatePoint>()
+        val points = PerfPoints()
         val issues = LinkedHashSet<PerfIssue>()
         var covered = 0L
     }

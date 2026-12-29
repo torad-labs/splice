@@ -4,14 +4,13 @@ import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIdentity
-import splice.core.perf.observation.PerfScope
 
 /** One time bucket of one boot, or of every boot once the fold has merged them; original point boundaries remain
  *  visible after coarsening. */
 internal class PerfReadBucket(identity: PerfIdentity) {
     // Oldest first, as the scan reads them: more than one only once the fold has merged boots.
     private val identities = linkedSetOf(identity)
-    private val points = LinkedHashMap<Pair<String, PerfScope>, PerfAggregatePoint>()
+    private val points = PerfPoints()
     private var first = Long.MAX_VALUE
     private var until = 0L
     private var observed = 0L
@@ -20,7 +19,7 @@ internal class PerfReadBucket(identity: PerfIdentity) {
         private set
 
     fun additional(point: PerfAggregatePoint): Long =
-        if ((point.metric to point.scope) in points) 0L else PerfHistorySize.held(point) + PERF_READ_CELL_OVERHEAD
+        if (point in points) 0L else PerfHistorySize.held(point) + PERF_READ_CELL_OVERHEAD
 
     /** What naming [identity] among this bucket's boots would add: nothing for one it already names. */
     fun additional(identity: PerfIdentity): Long =
@@ -40,10 +39,8 @@ internal class PerfReadBucket(identity: PerfIdentity) {
     }
 
     fun point(value: PerfAggregatePoint) {
-        val key = value.metric to value.scope
-        val previous = points[key]
         bytes += additional(value)
-        points[key] = if (previous == null) value else PerfPoints.merge(previous, value)
+        points.add(value)
     }
 
     fun absorb(value: PerfReadBucket) {
@@ -53,7 +50,7 @@ internal class PerfReadBucket(identity: PerfIdentity) {
         observed += value.observed
         observedEnd = maxOf(observedEnd, value.observedEnd)
         // Transfer owned working cells; no escaped snapshot exists during coarsening.
-        val iterator = value.points.values.iterator()
+        val iterator = value.points.iterator()
         while (iterator.hasNext()) {
             val next = iterator.next()
             point(next)
@@ -72,7 +69,7 @@ internal class PerfReadBucket(identity: PerfIdentity) {
             newest,
             first,
             until,
-            points.values.toList(),
+            points.toList(),
             PerfCoverage(first, until, observed),
         )
     }

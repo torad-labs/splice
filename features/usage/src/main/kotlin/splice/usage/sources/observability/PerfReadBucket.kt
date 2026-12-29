@@ -5,7 +5,6 @@ import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfScope
-import java.io.IOException
 
 /** One time bucket of one boot, or of every boot once the fold has merged them; original point boundaries remain
  *  visible after coarsening. */
@@ -44,7 +43,7 @@ internal class PerfReadBucket(identity: PerfIdentity) {
         val key = value.metric to value.scope
         val previous = points[key]
         bytes += additional(value)
-        points[key] = if (previous == null) value else merge(previous, value)
+        points[key] = if (previous == null) value else PerfPoints.merge(previous, value)
     }
 
     fun absorb(value: PerfReadBucket) {
@@ -81,22 +80,6 @@ internal class PerfReadBucket(identity: PerfIdentity) {
     fun identity(): PerfIdentity = identities.last()
 
     fun fromMs(): Long = first
-
-    private fun merge(a: PerfAggregatePoint, b: PerfAggregatePoint): PerfAggregatePoint {
-        if (a.buckets.size != b.buckets.size) throw IOException("aggregate histogram schema changed")
-        return a.copy(
-            fromMs = minOf(a.fromMs, b.fromMs),
-            untilMs = maxOf(a.untilMs, b.untilMs),
-            count = a.count + b.count,
-            sum = a.sum + b.sum,
-            min = listOfNotNull(a.min, b.min).minOrNull(),
-            max = listOfNotNull(a.max, b.max).maxOrNull(),
-            buckets = a.buckets.indices.map { a.buckets[it] + b.buckets[it] },
-            last = if (b.untilMs >= a.untilMs) b.last else a.last,
-            weightedSum = a.weightedSum + b.weightedSum,
-            coveredMs = a.coveredMs + b.coveredMs,
-        )
-    }
 }
 
 // Charge 2 KiB for each identity/time bucket before identity and point ownership.

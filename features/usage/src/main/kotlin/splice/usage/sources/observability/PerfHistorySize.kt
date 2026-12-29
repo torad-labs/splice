@@ -51,6 +51,13 @@ internal object PerfHistorySize {
         value.code,
     ) + text(value.source) + text(value.detail)
 
+    /** A decoded identity or issue as a fold holds it, never rendered or escaped. */
+    public fun held(value: PerfIdentity): Long = IDENTITY_BYTES +
+        heldText(value.bootId) + heldText(value.build) + heldText(value.version) + heldText(value.configRevision)
+
+    public fun held(value: PerfIssue): Long = HISTORY_ISSUE_OVERHEAD + heldText(value.code) + heldText(value.source) +
+        heldText(value.detail)
+
     public fun sink(value: PerfSinkStatus): Long = SINK_BYTES + text(value.sink)
 
     public fun coverage(value: PerfCoverage): Long {

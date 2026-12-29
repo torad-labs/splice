@@ -242,16 +242,13 @@ private class BudgetRig(root: Path, val budget: RecordingBudget) {
 
     /** The perf rows the head wrote, once [count] have landed (the append is asynchronous). */
     suspend fun perfRows(count: Int): List<JsonObject> = withTimeout(BUDGET_WAIT_MS) {
-        var lines = rowLines()
+        var lines = wholeRows(perfFile)
         while (lines.size < count) {
             delay(BUDGET_POLL_MS)
-            lines = rowLines()
+            lines = wholeRows(perfFile)
         }
         lines.map { Json.parseToJsonElement(it).jsonObject }
     }
-
-    private fun rowLines(): List<String> =
-        if (Files.exists(perfFile)) Files.readAllLines(perfFile).filter { it.isNotBlank() } else emptyList()
 
     suspend fun close() {
         head.stop()

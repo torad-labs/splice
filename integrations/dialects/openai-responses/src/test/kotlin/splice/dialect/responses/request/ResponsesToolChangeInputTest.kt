@@ -10,12 +10,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesToolChanges
 import splice.dialect.responses.ResponsesToolQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 class ResponsesToolChangeInputTest {
     /** A profile that takes tool changes inline, as Codex's does. */
@@ -66,45 +64,12 @@ class ResponsesToolChangeInputTest {
 
         val topLevelTools = request.getValue("tools").jsonArray
         assertEquals(listOf("weather"), topLevelTools.map { it.jsonObject["name"]?.jsonPrimitive?.content })
-        assertFalse(topLevelTools.any { it.jsonObject["name"]?.jsonPrimitive?.content == "deferred" })
     }
 
     @Test
     fun `inline tool additions preserve their schema and history prefix remains stable`() {
-        val prefix = """
-            {
-              "model":"m",
-              "messages":[
-                {"role":"user","content":"Start."},
-                {"role":"system","content":[
-                  {"type":"tool_addition","tool":{"type":"tool_definition","definition":{
-                    "name":"inline_lookup",
-                    "description":"Find a record",
-                    "input_schema":{"type":"object","properties":{"key":{"type":"string"}}}
-                  }}}
-                ]}
-              ]
-            }
-        """.trimIndent()
-        val prior = build(prefix)
-        val next = build(
-            """
-            {
-              "model":"m",
-              "messages":[
-                {"role":"user","content":"Start."},
-                {"role":"system","content":[
-                  {"type":"tool_addition","tool":{"type":"tool_definition","definition":{
-                    "name":"inline_lookup",
-                    "description":"Find a record",
-                    "input_schema":{"type":"object","properties":{"key":{"type":"string"}}}
-                  }}}
-                ]},
-                {"role":"user","content":"Use the newly loaded tool."}
-              ]
-            }
-            """.trimIndent(),
-        )
+        val prior = build(inlineLookup())
+        val next = build(inlineLookup(""",{"role":"user","content":"Use the newly loaded tool."}"""))
 
         val priorInput = prior.getValue("input").jsonArray
         val nextInput = next.getValue("input").jsonArray
@@ -149,14 +114,25 @@ class ResponsesToolChangeInputTest {
         )
     }
 
+    /** A conversation that adds inline_lookup, then goes on with [after]. */
+    private fun inlineLookup(after: String = ""): String = """
+        {
+          "model":"m",
+          "messages":[
+            {"role":"user","content":"Start."},
+            {"role":"system","content":[
+              {"type":"tool_addition","tool":{"type":"tool_definition","definition":{
+                "name":"inline_lookup",
+                "description":"Find a record",
+                "input_schema":{"type":"object","properties":{"key":{"type":"string"}}}
+              }}}
+            ]}$after
+          ]
+        }
+    """.trimIndent()
+
     private fun build(body: String): JsonObject {
         val parsed = AnthropicParse.parseAnthropicBody(body)
-        val options = BuildOptions(
-            compact = false,
-            models = ModelIds(original = "claude-openai--gpt-4.1", upstream = "gpt-4.1"),
-            reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-            handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
-        )
-        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, options).req
+        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, openAiOptions()).req
     }
 }

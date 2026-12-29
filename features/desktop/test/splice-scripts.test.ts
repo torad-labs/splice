@@ -143,7 +143,7 @@ test("multi-byte text too large in UTF-8 bytes is truncated cleanly within the b
   await session.script(1);
   const delivered = session.sent[0] as { id: string; text: string };
   expect(delivered.id).toBe("a");
-  expect(delivered.text.endsWith("\n[output truncated: too large for a script to carry]")).toBe(true);
+  expect(delivered.text).toMatch(/^界+\n\[output truncated: too large for a script to carry\]$/);
   expect(new TextEncoder().encode(JSON.stringify({ results: [delivered] })).byteLength).toBeLessThanOrEqual(3_500_000);
 });
 

@@ -87,8 +87,9 @@ public class ResponsesCodeModeProjection {
     private fun declaresNextFunction(input: JsonArray, pairIndex: Int, output: JsonObject): Boolean {
         val call = input[pairIndex] as? JsonObject ?: return false
         if (!isClientDeclaration(call, output)) return false
-        val next = input.drop(pairIndex + SEARCH_PAIR_SIZE).dropWhile { elementType(it) == TYPE_REASONING }
-            .firstOrNull() as? JsonObject
+        val next = (pairIndex + SEARCH_PAIR_SIZE until input.size)
+            .firstOrNull { elementType(input[it]) != TYPE_REASONING }
+            ?.let { input[it] as? JsonObject }
         return matchesDeclaredFunction(next, output)
     }
 

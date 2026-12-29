@@ -24,7 +24,7 @@ import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
-import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -92,7 +92,7 @@ internal class ServerBackupScheduleTest {
         first.open(noEnv)
         nextWait()
         val segment = Files.list(backups.resolve("splice-state/segments")).use { it.toList() }.single()
-        val stored = fileKey(segment)
+        Files.setLastModifiedTime(segment, STORED_AT)
         assertTrue(Files.size(latest) < Files.size(ledger) / 2, "the snapshot carries the whole ledger again")
 
         Files.writeString(ledger, "{\"row\":\"later\"}\n", APPEND)
@@ -103,7 +103,7 @@ internal class ServerBackupScheduleTest {
         nextWait()
         assertInstanceOf(ServerAnswer.Done::class.java, restarted.now())
         restarted.close()
-        assertEquals(stored, fileKey(segment), "a stored segment was uploaded again")
+        assertEquals(STORED_AT, Files.getLastModifiedTime(segment), "a stored segment was uploaded again")
 
         val fresh = work.resolve("fresh")
         store(fresh).restoreIfEmpty(noEnv)
@@ -143,12 +143,12 @@ internal class ServerBackupScheduleTest {
     /** [count] ledger lines of about a kilobyte each. */
     private fun rows(count: Int): List<String> =
         List(count) { """{"row":$it,"person":"δοκιμή${"x".repeat(1_000)}"}""" }
-
-    /** Which file this is: a file written again is another one, since every write replaces it whole. */
-    private fun fileKey(file: Path): Any? = Files.readAttributes(file, BasicFileAttributes::class.java).fileKey()
 }
 
 // About 10 MiB of rows: one segment of 8, and what follows it.
 private const val LONG_LEDGER_ROWS = 10_000
 
 private const val WAIT_MS = 10_000L
+
+// When the test says a stored segment was last written: any write of it after that moves the time on.
+private val STORED_AT = FileTime.from(Instant.parse("2020-01-01T00:00:00Z"))

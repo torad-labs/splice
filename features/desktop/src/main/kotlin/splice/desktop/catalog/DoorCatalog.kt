@@ -74,10 +74,7 @@ public enum class ModelDiscovery {
     DESKTOP,
     ;
 
-    public fun id(model: ServedModel): String = when (this) {
-        GATEWAY -> model.gatewayId
-        DESKTOP -> model.desktopId
-    }
+    public fun id(model: ServedModel): String = model.desktopId
 }
 
 public class DoorCatalog(
@@ -196,11 +193,7 @@ public class DoorCatalog(
     public fun desktopJson(): JsonArray = rowsJson(desktop.map { Listed(it.desktopId, it.fact.label, it.provider.key) })
 
     /** The picker as `splice claude --json` gives it: each row's canonical id, name and provider. */
-    public fun pickerJson(): JsonArray = rowsJson(
-        served.flatMap { model ->
-            model.rows.map { Listed(model.pickerId(it), labelOf(model, it), model.provider.key) }
-        },
-    )
+    public fun pickerJson(): JsonArray = rowsJson(picker().map { Listed(it.model, it.label, it.command) })
 
     private fun rowsJson(rows: List<Listed>): JsonArray = buildJsonArray {
         rows.forEach { row ->

@@ -110,6 +110,8 @@ internal object AlertLifecycle {
             prior.copy(
                 state = "resolved",
                 active = false,
+                pendingSince = null,
+                heldMs = 0,
                 resolvedAt = now,
                 recoverySince = null,
                 recoveredMs = held,

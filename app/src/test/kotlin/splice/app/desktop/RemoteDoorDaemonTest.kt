@@ -233,7 +233,9 @@ class RemoteDoorDaemonTest {
                         val statePaths = StatePaths(baseOverride = tmp.resolve("state"), envReader = { fixture[it] })
                         val mgmt = MgmtKey(statePaths).get()
                         val daemon = Daemon(
-                            topology = TopologyLoader.parse(toml(providerBase, provider)),
+                            topology = TopologyLoader.parse(
+                                anthropicHeadToml(controlPort, headPort, providerBase, provider),
+                            ),
                             statePaths = statePaths,
                             log = {},
                             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
@@ -269,24 +271,4 @@ class RemoteDoorDaemonTest {
     }
 
     private fun JsonObject.str(key: String): String = getValue(key).jsonPrimitive.content
-
-    private fun toml(base: String, key: Path): String = """
-        [daemon]
-        control_port = $controlPort
-
-        [providers.anthropic]
-        dialect = "anthropic-passthrough"
-        base_url = "$base"
-        auth = { kind = "api-key", file = "${key.toString().replace("\\", "/")}" }
-        [[providers.anthropic.models]]
-        id = "claude-opus-5-5"
-        context_window = 200000
-
-        [heads.anthropic]
-        provider = "anthropic"
-        port = $headPort
-        discovery_prefix = "claude-anthropic--"
-        pinned_model = "claude-opus-5-5"
-        claude = { command = "claude-anthropic" }
-    """.trimIndent()
 }

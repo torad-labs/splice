@@ -14,8 +14,7 @@ import splice.core.perf.SpeedCounters
 internal class PerfRowEncoder {
     /** One row as the console renders it: the numeric bag spread under its own keys, then the named
      *  facts written OVER it, so a key the writer put in both is reported by the typed fact and never
-     *  by the bag. `ts` is the only such key today and is skipped from the bag to avoid writing it
-     *  twice; the ordering is what makes that a safety net rather than a coincidence. */
+     *  by the bag. `ts` is skipped from the bag, so it is written once. */
     fun encode(
         row: PerfRow,
         gaps: TurnPriceGap,

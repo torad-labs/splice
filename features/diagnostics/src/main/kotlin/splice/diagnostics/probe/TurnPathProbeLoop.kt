@@ -88,6 +88,11 @@ public fun interface DaemonDraining {
     public fun began(): Boolean
 }
 
+/** Whether the head itself holds the port its probe asks. */
+public fun interface HeadBound {
+    public fun holds(): Boolean
+}
+
 public class TurnPathProbeLoop(
     private val key: String,
     private val probe: TurnPathProbe,
@@ -99,6 +104,7 @@ public class TurnPathProbeLoop(
     // cadence (was a bare delay). Both default to the exact prior values.
     private val dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
     private val ticker: Ticker = ProcessTicker(),
+    private val bound: HeadBound = HeadBound { true },
 ) {
     private var consecutiveFailures = 0
     private var drainNoted = false
@@ -114,7 +120,7 @@ public class TurnPathProbeLoop(
                 // ALARM was judged worse than a 60s detection floor on a fault that has already
                 // lasted hours by the time anyone looks.
                 if (!ticker.awaitTick(intervalMs)) return@launch
-                tick()
+                if (bound.holds()) tick()
             }
         }
         return supervise(launched)

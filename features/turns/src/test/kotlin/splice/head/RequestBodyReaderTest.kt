@@ -55,9 +55,16 @@ class RequestBodyReaderTest {
             recording.stop()
             recording.dump(capture)
         }
-        val events = RecordingFile.readAllEvents(capture)
-        assertTrue(events.any { it.getLong("allocationSize") >= bytes.size }, "the recorder must see the final String")
-        val stagedArrays = events.filter { event ->
+        val large = RecordingFile.readAllEvents(capture).filter { it.getLong("allocationSize") >= bytes.size }
+        assertTrue(
+            large.any { event ->
+                val frames = event.stackTrace?.frames.orEmpty()
+                frames.any { it.method.type.name == "splice.head.RequestBodyText" && it.method.name == "text" } &&
+                    frames.any { it.method.type.name == "java.lang.String" && it.method.name == "join" }
+            },
+            "the recorder must see the reader join its final String: $large",
+        )
+        val stagedArrays = large.filter { event ->
             val frames = event.stackTrace?.frames.orEmpty()
             val reader = frames.any { frame ->
                 frame.method.type.name.startsWith("splice.head.RequestBody") &&
@@ -66,7 +73,7 @@ class RequestBodyReaderTest {
             val finalString = frames.any { frame ->
                 frame.method.type.name == "java.lang.String" && frame.method.name in listOf("<init>", "join")
             }
-            event.getLong("allocationSize") >= bytes.size && reader && !finalString
+            reader && !finalString
         }
         assertTrue(
             stagedArrays.isEmpty(),

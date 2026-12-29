@@ -56,7 +56,8 @@ internal class TranscriptTitleRecords(
 
     fun line(text: String): String? {
         val first = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
-        return if (first.length <= SESSION_TITLE_CHARS) first else first.take(SESSION_TITLE_CHARS - 1).trimEnd() + "…"
+        if (first.length <= SESSION_TITLE_CHARS) return first
+        return redaction.cut(first, SESSION_TITLE_CHARS - 1).trimEnd() + "…"
     }
 
     private fun parseLine(raw: String): PickedTitle? {

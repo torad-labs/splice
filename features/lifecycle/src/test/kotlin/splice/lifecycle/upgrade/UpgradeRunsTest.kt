@@ -3,6 +3,17 @@
 // run is never pruned into a running one's place, and the launcher's scope runs the real shell contract.
 package splice.lifecycle.upgrade
 
+import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -12,10 +23,17 @@ import splice.core.util.EnvReader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 
 private const val MINUTE_MS = 60_000L
 private const val POLL_MS = 25L
+
+// why: a record is on disk for microseconds before its text is, so one start rarely meets a poll there; this many do.
+private const val RACED_STARTS = 2_000
+private const val STARTS_PER_INSTALL = 4
+private const val POLLING_CONSOLES = 4
 
 class UpgradeRunsTest {
 
@@ -76,6 +94,46 @@ class UpgradeRunsTest {
         assertEquals(ids.last(), runs(share).latest()?.id)
         assertTrue(launched.all { "--now" !in it }, "$launched")
     }
+
+    /** The console polls GET /api/upgrade/run while POST /api/upgrade starts a run. A record published before its
+     *  text was written answered that poll with a failure to parse an empty file. Each install starts fewer runs than
+     *  are kept, so no poll is reading a run while a later start prunes it. */
+    @Test
+    fun `a poll that meets a starting run reads its whole record or the run before it`(@TempDir shares: Path) =
+        testApplication {
+            val installs = List(RACED_STARTS / STARTS_PER_INSTALL) { install ->
+                val share = shares.resolve("$install").toString()
+                UpgradeRuns(EnvReader { if (it == "SPLICE_SHARE_DIR") share else null }) { dir, _ ->
+                    Files.writeString(dir.resolve(RUN_EXIT), "0")
+                    null
+                }
+            }
+            val serving = AtomicReference(installs.first())
+            val routes = UpgradeRunRoutes({ serving.get() }) { }
+            application {
+                routing {
+                    post("/api/upgrade") { routes.start(call) }
+                    get("/api/upgrade/run") { routes.status(call) }
+                }
+            }
+            coroutineScope {
+                val starting = AtomicBoolean(true)
+                val consoles = List(POLLING_CONSOLES) {
+                    async(Dispatchers.IO) {
+                        val answers = mutableSetOf<HttpStatusCode>()
+                        while (starting.get()) answers += client.get("/api/upgrade/run").status
+                        answers
+                    }
+                }
+                val started = installs.flatMap { install ->
+                    serving.set(install)
+                    List(STARTS_PER_INSTALL) { client.post("/api/upgrade").status }
+                }.toSet()
+                starting.set(false)
+                assertEquals(setOf(HttpStatusCode.Accepted), started)
+                assertEquals(List(POLLING_CONSOLES) { setOf(HttpStatusCode.OK) }, consoles.awaitAll())
+            }
+        }
 
     /** The scope's argv, then its tail (the run's shell) run for real under /bin/sh, as systemd-run
      *  --scope would run it: pid first, the command's output in the run's log, the exit code last. */

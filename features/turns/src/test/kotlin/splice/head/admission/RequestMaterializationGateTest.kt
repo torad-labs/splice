@@ -49,7 +49,7 @@ class RequestMaterializationGateTest {
     fun `a small heap reserves half for resident memory`() = runTest(UnconfinedTestDispatcher()) {
         val gate = RequestMaterializationGate(heap = HeapBudget(256 * MIB))
         val entered = everydayBodies(gate, 10) {
-            assertEquals(9, it, "128 MiB admits nine 13 MiB materializations")
+            assertEquals(1, it, "128 MiB admits nine 13 MiB materializations and the tenth waits")
         }
         assertEquals(10, entered)
     }
@@ -66,7 +66,7 @@ class RequestMaterializationGateTest {
     fun `fifty everyday bodies can materialize together`() = runTest(UnconfinedTestDispatcher()) {
         val gate = RequestMaterializationGate(heap = HeapBudget(DAEMON_HEAP))
         val _ = everydayBodies(gate, 50) {
-            assertEquals(50, it, "small requests must not inherit the full-body count cap")
+            assertEquals(0, it, "small requests must not inherit the full-body count cap")
         }
     }
 
@@ -221,12 +221,12 @@ class RequestMaterializationGateTest {
             assertEquals(512 * MIB, gate.heap.available.value, "the admitted body's charge was refunded")
         }
 
-    /** Asks for [count] 2 MiB bodies at once, holds each that enters open, hands [whileHeld] how many did, then lets
+    /** Asks for [count] 2 MiB bodies at once, holds each that enters open, hands [whileHeld] how many wait, then lets
      *  them all go. Answers how many entered in the end. */
     private suspend fun TestScope.everydayBodies(
         gate: RequestMaterializationGate,
         count: Int,
-        whileHeld: (entered: Int) -> Unit,
+        whileHeld: (waiting: Int) -> Unit,
     ): Int {
         val release = CompletableDeferred<Unit>()
         var entered = 0
@@ -239,7 +239,7 @@ class RequestMaterializationGateTest {
             }
         }
         try {
-            whileHeld(entered)
+            whileHeld(count - entered)
         } finally {
             release.complete(Unit)
             requests.forEach { it.await() }

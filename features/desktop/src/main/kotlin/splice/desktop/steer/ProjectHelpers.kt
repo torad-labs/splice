@@ -87,6 +87,17 @@ internal data class ProjectBinding(
     val parked: HelperThread? = null,
     val enabled: Boolean = true,
 ) {
+    /** A releasing worker can retry its empty reply and wake the main once. Neither is a new request. */
+    fun switched(on: Boolean): ProjectBinding {
+        val idle = worker?.takeIf { it.target != null }?.park()
+        val closing = if (!on && worker?.phase == HelperPhase.WORKING) {
+            idle?.target?.let { HelperBell(it, idle.token) }
+        } else {
+            null
+        }
+        return copy(enabled = on, worker = idle, bell = closing)
+    }
+
     fun reserve(whenMs: Long, message: ProjectMessage?): ProjectBinding {
         val current = requireNotNull(worker)
         return copy(

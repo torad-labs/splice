@@ -225,6 +225,15 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 val disabled = calls.setup("disable").json()
                 assertEquals("disabled", disabled.str("status"))
                 assertEquals(helper.target, disabled.getValue("threads").jsonArray.single().jsonPrimitive.content)
+                val retry = "[Your previous response had no visible output. " +
+                    "Please continue and produce a user-visible response.]"
+                assertNotEquals("msg_1", calls.turn(helper, retry).str("id"))
+                val closing = ProjectHook(main.session, "end", "start", notice = helper.target)
+                assertEquals(HttpStatusCode.NoContent, calls.hook(closing).status)
+                assertNotEquals("msg_1", calls.turn(main, NOTICE + helper.target).str("id"))
+                assertNotEquals("msg_1", calls.turn(main, retry).str("id"))
+                assertEquals(HttpStatusCode.NoContent, calls.hook(closing.copy(event = "finish")).status)
+                assertEquals("msg_1", calls.turn(main, "ordinary").str("id"))
                 assertEquals(HttpStatusCode.NoContent, calls.hook(ProjectHook(main.session, "off", "start")).status)
                 assertEquals("enrolled", calls.setup("enable").json().str("status"))
                 val next = calls.hook(ProjectHook(main.session, "back", "start")).json()

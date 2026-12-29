@@ -62,9 +62,7 @@ public class ProjectCoordinator internal constructor(
         if (existing == null) {
             if (enable) rows.add(ProjectBinding(main))
         } else if (existing.enabled != enable) {
-            // Keep the registered IDs hidden on the phone even while off. Invalidate any wake in flight.
-            val worker = existing.worker?.takeIf { it.target != null }?.park()
-            rows[rows.indexOf(existing)] = existing.copy(enabled = enable, worker = worker, bell = null)
+            rows[rows.indexOf(existing)] = existing.switched(enable)
         }
         true
     }

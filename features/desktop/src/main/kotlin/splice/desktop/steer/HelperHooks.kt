@@ -34,14 +34,25 @@ internal class HelperHooks(
     private val local = Regex("local_[0-9a-fA-F-]{36}")
 
     fun handle(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
-        val binding = book.read().singleOrNull { it.main.session == event.session } ?: return null
+        val binding = book.all().singleOrNull { it.main.session == event.session } ?: return null
         val file = chats.mainFile(binding.main) ?: return null
         if (!poll.owns(file, event.session)) return null
+        if (!binding.enabled) {
+            binding.bell?.let { closing(it, event) }
+            return null
+        }
         return when (event.event) {
             "start" -> begin(binding, event)
             "result" -> result(binding, event)
             "finish" -> forward(binding, event)
             else -> null
+        }
+    }
+
+    private fun closing(bell: HelperBell, event: ProjectHook) {
+        when (event.event) {
+            "start" -> if (bell.predecessor == event.notice) book.settle(bell, bell.copy(turn = event.turn))
+            "finish" -> if (bell.turn == event.turn) book.settle(bell, null)
         }
     }
 

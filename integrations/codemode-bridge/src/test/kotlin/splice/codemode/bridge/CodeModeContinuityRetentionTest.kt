@@ -134,7 +134,12 @@ internal class CodeModeContinuityRetentionTest {
         val client = fixture.client.map { if (it == repeated) forged else it } + next + callbacks(ordinary)
         val rewrite = history.canonicalize(body(client), fixture.completed + ordinary, emptyMap(), fixture.target)
         val ordinaryDefault = history.canonicalize(body(listOf(next) + callbacks(ordinary)), listOf(ordinary))
-        val expected = input(checkNotNull(ordinaryDefault.body))
+        val expected = listOf(
+            next,
+            item("""{"type":"custom_tool_call","call_id":"ordinary","name":"exec","input":"return 1"}"""),
+            item("""{"type":"custom_tool_call_output","call_id":"ordinary","output":"synthetic result"}"""),
+        )
+        assertEquals(expected, input(checkNotNull(ordinaryDefault.body)))
         assertEquals(expected, input(checkNotNull(rewrite.body)).takeLast(expected.size))
         assertNotNull(history.restoreBaseline(checkNotNull(rewrite.body), fixture.target).error)
     }

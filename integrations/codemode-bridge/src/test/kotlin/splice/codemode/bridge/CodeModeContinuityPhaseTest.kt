@@ -51,7 +51,7 @@ class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
         val upstream = next(manager, answered(read))
 
         assertEquals(2, runtime.cell.advances, "the replayed preface is the record's own, not new content")
-        assertEquals(1, prefaces(upstream), upstream)
+        assertEquals(listOf("commentary"), prefacePhases(upstream), upstream)
     }
 
     @Test
@@ -62,7 +62,7 @@ class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
 
             val upstream = next(bridge(readThenDone()), answered(read))
 
-            assertEquals(1, prefaces(upstream), upstream)
+            assertEquals(listOf("commentary"), prefacePhases(upstream), upstream)
             assertFalse(read in upstream, "the script's call went upstream as a client call: $upstream")
             assertTrue(logLines.none { "history rewrite skipped record" in it }, logLines.joinToString("\n"))
         }
@@ -80,7 +80,7 @@ class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
 
         val upstream = next(manager, conversation(history))
 
-        assertEquals(1, prefaces(upstream), upstream)
+        assertEquals(listOf("commentary"), prefacePhases(upstream), upstream)
     }
 
     @Test
@@ -103,7 +103,7 @@ class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
                 }
 
             assertEquals(2, runtime.cell.advances, "the script got its result")
-            assertEquals(1, prefaces(upstream), upstream)
+            assertEquals(1, prefacePhases(upstream).size, upstream)
         }
 
     /** The model says [PREFACE] and starts the script; the client answers its Read. The Read's id. */
@@ -175,7 +175,7 @@ class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
         )
         val input = buildResponsesTestRequest(CodexQuirks().defaultQuirks(), parsed, model = MODEL)
             .getValue("input").jsonArray
-        return input.filter { roleOf(it) == "assistant" }.map { it.jsonObject }
+        return input.filter { field(it, "role") == "assistant" }.map { it.jsonObject }
     }
 
     /** The state file as a v3 daemon left it: the version it stamped, its continuity with no phase. */
@@ -189,10 +189,15 @@ class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
         )
     }
 
-    private fun prefaces(body: String): Int =
-        Json.parseToJsonElement(body).jsonObject.getValue("input").jsonArray.count { PREFACE in it.toString() }
+    /** The phase of each copy of [PREFACE] in the posted input, every one of them in an assistant message. */
+    private fun prefacePhases(body: String): List<String?> =
+        Json.parseToJsonElement(body).jsonObject.getValue("input").jsonArray.flatMap { item ->
+            val copies = item.toString().split(PREFACE).size - 1
+            if (copies > 0) assertEquals("assistant", field(item, "role"), "the preface left its message: $item")
+            List(copies) { field(item, "phase") }
+        }
 
-    private fun roleOf(item: JsonElement): String? = (item.jsonObject["role"] as? JsonPrimitive)?.content
+    private fun field(item: JsonElement, name: String): String? = (item.jsonObject[name] as? JsonPrimitive)?.content
 }
 
 private const val V3 = 3

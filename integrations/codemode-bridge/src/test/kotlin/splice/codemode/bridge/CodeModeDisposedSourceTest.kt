@@ -80,6 +80,7 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
             assertEquals(1_400L, counters[PerfKeys.IN_TOKENS])
             assertNull(counters[PerfKeys.ABSORBED_ROUNDS], "the completed source is still the final owned request")
             assertNull(counters[PerfKeys.CUT_SOURCE_ROUNDS], "the runtime failure posted no request")
+            assertNull(state.registry.source.consume(state.record), "the source receipt is billed once")
         } finally {
             streams.stop()
         }

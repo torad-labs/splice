@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
@@ -45,6 +46,7 @@ class CodeModeClearedImageChainTest : CodeModeClearedChainSupport() {
         }
         assertFalse(sent.any { DARK_PNG in it.toString() })
         val gpts = scriptIds(chain.canonical)
+        assertEquals(listOf("outer-image-chain-1", "outer-image-chain-2"), gpts, "GPT was sent both scripts first")
         assertFalse(sent.any { JsonScalars.str(it, "call_id") in gpts })
     }
 

@@ -10,7 +10,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.core.parse.AnthropicParse
@@ -42,12 +41,11 @@ class CodeModeClearedCallbackChainTest : CodeModeClearedChainSupport() {
             }
             val next = message("Inspect next.")
             val sent = exchange(manager, cleared + next, completedOutcome()).second
-            val results = cleared.filter { JsonScalars.str(it, "type") == "function_call_output" }
-            assertTrue(results.isNotEmpty())
-            results.forEach { result ->
-                assertTrue(result in sent, "${JsonScalars.str(result, "call_id")} goes out cleared")
-            }
+            val pairs = cleared.filter { JsonScalars.str(it, "type") in CLIENT_CALL_TYPES }
+            assertEquals(4, pairs.size, "both scripts' calls and results")
+            assertEquals(pairs, sent.filter { JsonScalars.str(it, "type") in CLIENT_CALL_TYPES })
             val gpts = scriptIds(chain.canonical)
+            assertEquals(listOf("outer-chain-1", "outer-chain-2"), gpts, "GPT was sent both scripts before the clear")
             assertFalse(sent.any { JsonScalars.str(it, "call_id") in gpts })
             assertEquals(next, sent.last())
         }
@@ -191,3 +189,4 @@ class CodeModeClearedCallbackChainTest : CodeModeClearedChainSupport() {
 }
 
 private const val CHAIN_CLEAR_MARKER = "[Old tool result content cleared]"
+private val CLIENT_CALL_TYPES = setOf("function_call", "function_call_output")

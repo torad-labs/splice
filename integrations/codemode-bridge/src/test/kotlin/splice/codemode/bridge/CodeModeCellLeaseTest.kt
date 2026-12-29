@@ -44,10 +44,10 @@ class CodeModeCellLeaseTest {
         fixture.advance(29.minutes.inWholeMilliseconds)
         fixture.registry.retainedCells.sweep(null)
         fixture.alive["alive"] = null
-        fixture.advance(31.minutes.inWholeMilliseconds)
+        fixture.advance(34.minutes.inWholeMilliseconds - 1)
         fixture.registry.retainedCells.sweep(null)
-        assertEquals(CodeModePhase.ACTIVE, record.phase, "a missing poll is not thirty minutes of silence")
-        fixture.advance(59.minutes.inWholeMilliseconds)
+        assertEquals(CodeModePhase.ACTIVE, record.phase, "the five idle minutes run from the last positive sample")
+        fixture.advance(34.minutes.inWholeMilliseconds)
         fixture.registry.retainedCells.sweep(null)
         assertEquals(CodeModePhase.LOST, record.phase)
         fixture.registry.onHeadStop()

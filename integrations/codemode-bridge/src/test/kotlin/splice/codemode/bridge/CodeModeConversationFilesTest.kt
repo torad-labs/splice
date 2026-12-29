@@ -27,6 +27,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Collections
 import java.util.HexFormat
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -279,7 +280,12 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
                 registry.add(CodeModeRecords.of("alpha", 2, updatedAt = futureRecordTs))
             }
             assertTrue(writer.blocked.await(5, TimeUnit.SECONDS))
-            val completion = threads.submit { registry.complete(existing, "newer") }
+            val completing = CompletableFuture<Thread>()
+            val completion = threads.submit {
+                completing.complete(Thread.currentThread())
+                registry.complete(existing, "newer")
+            }
+            CodeModeHeldThread.await(completing.get(5, TimeUnit.SECONDS))
             assertFalse(completion.isDone, "completion must wait for admission to publish")
             writer.release.countDown()
             assertTrue(admission.get(5, TimeUnit.SECONDS))

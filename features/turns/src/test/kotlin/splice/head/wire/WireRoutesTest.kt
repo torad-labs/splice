@@ -12,16 +12,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
-import splice.core.turn.TurnScope
 import splice.core.util.WallClock
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.head.trace.openRouterMeta
 
 private const val HEAD = "claudex"
 
@@ -36,28 +32,11 @@ class WireRoutesTest {
         if (name == HEAD) listOf(TurnsHead(HEAD, noCompaction)) else emptyList()
     }
 
-    private fun meta(session: String) = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "medium",
-            summary = null,
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = "claude-openrouter--m1",
-            upstreamModel = "m1",
-            clientMaxTokens = 8000,
-        ),
-        scope = TurnScope(sessionId = session),
-    )
-
     /** A tap that kept three bodies, oldest first. */
     private fun tap(): WireTap {
         var now = 1_000L
         val tap = WireTap(keep = 5, now = WallClock { now++ })
-        listOf("""{"n":0}""", """{"n":1}""", """{"n":2}""").forEach { tap.record(meta("s-1"), it, null) }
+        listOf("""{"n":0}""", """{"n":1}""", """{"n":2}""").forEach { tap.record(openRouterMeta("s-1"), it, null) }
         return tap
     }
 

@@ -264,7 +264,7 @@ internal class AddChecks(
         }
         val sent = mapOf("Authorization" to "Bearer $bearer")
         val reply = http("POST", provider.baseUrl.trimEnd('/') + "/chat/completions", sent, body.toString())
-        val detail = reply?.let { "HTTP ${it.status} (${it.body.length} bytes)" } ?: "no answer from the endpoint"
+        val detail = reply?.let { "HTTP ${it.status} (${it.body.length} characters)" } ?: "no answer from the endpoint"
         val finding = reply?.let { AddFinding(AddCause.HTTP_STATUS, it.status) } ?: AddFinding(AddCause.NO_ANSWER)
         return AddCheck("live turn", reply?.status == HTTP_OK, detail, finding.takeIf { reply?.status != HTTP_OK })
     }

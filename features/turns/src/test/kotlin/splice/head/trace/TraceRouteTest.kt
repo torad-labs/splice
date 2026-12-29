@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -29,11 +30,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCapacityException
 import splice.core.perf.PerfSnapshot
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
-import splice.core.turn.TurnScope
 import splice.core.util.JsonWire
 import splice.core.util.WallClock
 import splice.head.TurnsHead
@@ -59,23 +55,6 @@ import java.nio.file.StandardOpenOption
 private const val DAY_ONE = 1_789_725_600_000L // 2026-09-18T10:00Z
 private const val HEAD = "openrouter"
 
-private fun meta(session: String) = TurnMeta(
-    compact = false,
-    reasoning = TurnReasoning(
-        showReasoning = ReasoningDisplay.TEXT,
-        effort = "medium",
-        summary = null,
-        budgetTokens = null,
-    ),
-    route = TurnRoute(
-        stream = true,
-        originalModel = "claude-openrouter--m1",
-        upstreamModel = "m1",
-        clientMaxTokens = 8000,
-    ),
-    scope = TurnScope(sessionId = session),
-)
-
 private fun attempt(n: Int) = WireAttempt(
     attempt = 1,
     request = syntheticWireRequest(
@@ -92,7 +71,7 @@ private fun record(dir: Path, owner: String, at: Long, id: String): splice.head.
     val clock = WallClock { DAY_ONE + at }
     val days = ActivityDays(dir, owner, 7, clock, true)
     val store = splice.head.syntheticTraceStore(days, owner, 1024, clock, TurnIdMint { id })
-    return store.begin(meta(id), ClientInbound("POST", "/v1/messages", emptyMap(), """{"find":"needle"}"""))
+    return store.begin(openRouterMeta(id), ClientInbound("POST", "/v1/messages", emptyMap(), """{"find":"needle"}"""))
 }
 
 private fun refusal(dir: Path, owner: String, at: Long, id: String) {
@@ -121,7 +100,7 @@ private val heads = TurnsHeadLookup { name ->
 }
 
 /** Turns as the daemon writes them: turn-1 (session alpha) and turn-2 (session beta), both ended. */
-private fun writeTrace(
+internal fun writeTrace(
     dir: Path,
     head: String = HEAD,
     time: Long = DAY_ONE,
@@ -138,7 +117,7 @@ private fun writeTrace(
     )
     listOf("alpha-session", "beta-session").forEachIndexed { n, session ->
         val trace = store.begin(
-            meta(session),
+            openRouterMeta(session),
             ClientInbound("POST", "/v1/messages", mapOf("authorization" to "[redacted]"), """{"client":$n}"""),
         )
         trace.responseText("data: {\"n\":$n}\n\n")
@@ -402,7 +381,9 @@ class TraceSearchPageTest {
 class TraceRouteTest {
 
     @Test
-    fun `both transcript readers select the newest captured request across the two routes`(@TempDir dir: Path) {
+    fun `both transcript readers select the session's own newest captured request across the two routes`(
+        @TempDir dir: Path,
+    ) {
         val sent = TraceSessionSent(split(dir))
         writeTrace(dir)
         writeTrace(dir, "providers.$HEAD", DAY_ONE + 10, "direct")
@@ -416,6 +397,12 @@ class TraceRouteTest {
         assertEquals("again-2", sent.newest(HEAD, "beta-session")?.turnId)
         assertEquals("again-2", sent.open(HEAD, "beta-session")?.use { it.turnId })
         assertEquals("direct-2", sent.newest("providers.$HEAD", "beta-session")?.turnId)
+        // A newer turn of a session whose id only begins with this one is another session's conversation.
+        refusal(dir, HEAD, 40, "beta-session-2")
+        assertEquals("again-2", sent.newest(HEAD, "beta-session")?.turnId)
+        assertEquals("again-2", sent.open(HEAD, "beta-session")?.use { it.turnId })
+        assertNull(sent.newest(HEAD, "beta"), "a prefix names no session")
+        assertNull(sent.open(HEAD, "beta"), "a prefix names no session")
     }
 
     @Test
@@ -463,7 +450,7 @@ class TraceRouteTest {
         val time = WallClock { DAY_ONE }
         val days = ActivityDays(dir, unfinished, 7, time, true)
         val store = splice.head.syntheticTraceStore(days, unfinished, 1024, time)
-        val pending = store.begin(meta("waiting"), ClientInbound("POST", "/v1/messages", emptyMap(), "{}"))
+        val pending = store.begin(openRouterMeta("waiting"), ClientInbound("POST", "/v1/messages", emptyMap(), "{}"))
         repeat(48) { pending.attempted(attempt(it)) }
         writeTrace(dir, newest, DAY_ONE + 10, "new", "recent_hit")
         writeTrace(dir, "unrelated", DAY_ONE + 20, "private", "recent_hit")
@@ -585,7 +572,8 @@ class TraceRouteTest {
             now = WallClock { DAY_ONE },
             ids = TurnIdMint { "document-turn" },
         )
-        val trace = store.begin(meta("alpha-session"), ClientInbound("POST", "/v1/messages", emptyMap(), body))
+        val inbound = ClientInbound("POST", "/v1/messages", emptyMap(), body)
+        val trace = store.begin(openRouterMeta("alpha-session"), inbound)
         trace.attempted(attempt(1))
         trace.finish("ok", PerfSnapshot(mapOf("total" to 120L), emptyMap()))
         assertTrue(AsyncFileIo.drain())

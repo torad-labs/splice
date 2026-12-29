@@ -162,7 +162,8 @@ class SeatdCliTest {
             override fun get(url: String, bearer: String): ControlReply {
                 assertEquals("http://127.0.0.1:3996/api/peers", url)
                 assertEquals("mgmt-secret", bearer)
-                return ControlReply(200, """{"peers":[{"name":"alpha","socket":"/tmp/cc-socks/99.sock"}]}""")
+                val alpha = """{"name":"alpha","alive":true,"socket":"/tmp/cc-socks/99.sock"}"""
+                return ControlReply(200, """{"peers":[$alpha]}""")
             }
 
             override fun post(url: String, bearer: String, jsonBody: String): PostReading {
@@ -223,10 +224,6 @@ class SeatdCliTest {
         Files.writeString(path, "#!/bin/sh\nexit 0\n")
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwxr-xr-x"))
         return path
-    }
-
-    private fun fixedLocator(path: Path?): SeatdLocator = object : SeatdLocator {
-        override fun find(): Path? = path
     }
 
     private fun envOf(vararg entries: Pair<String, String>): EnvReader {

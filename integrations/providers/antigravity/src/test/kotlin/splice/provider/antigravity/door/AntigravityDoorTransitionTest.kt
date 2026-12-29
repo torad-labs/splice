@@ -8,12 +8,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -24,20 +22,17 @@ import splice.core.util.WallClock
 import splice.provider.antigravity.PromptBlocks
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicInteger
 
 class AntigravityDoorTransitionTest {
     @TempDir
     lateinit var tempDir: Path
 
-    private val scriptIds = AtomicInteger(0)
-
     @Test
     fun `paused tools survive pool pressure and use full history after their owner shuts down`() = runBlocking {
         val promptLog = tempDir.resolve("live-prompts.log")
         val sessionLog = tempDir.resolve("live-sessions.log")
-        val script = writeFakeAgy(evictionToolAgyScript(promptLog, sessionLog))
-        val tools = lookupPriceTools()
+        val script = DoorTestFixtures.writeScript(tempDir, evictionToolAgyScript(promptLog, sessionLog))
+        val tools = DoorTestFixtures.lookupPriceTools()
         val other = RecordingSink()
         var now = 1_000L
         AntigravityDoorEngine(
@@ -50,10 +45,11 @@ class AntigravityDoorTransitionTest {
             clock = WallClock { now },
         ).use { engine ->
             val first = RecordingSink()
-            engine.serve(initialToolRequest(tools), "gem-4-neon", first)
+            engine.serve(DoorTestFixtures.toolRequest(tools, NVDA_QUESTION), "gem-4-neon", first)
             val (id, name, input) = first.tools.single()
             now += 10_000L
-            val paused = engine.serve(initialToolRequest(tools), "gem-4-neon", other, sessionHint = "another chat")
+            val question = DoorTestFixtures.toolRequest(tools, NVDA_QUESTION)
+            val paused = engine.serve(question, "gem-4-neon", other, sessionHint = "another chat")
             assertTrue(paused is DoorAgyTurnResult.Completed && paused.hasToolUse, "second chat paused: $paused")
             val follow = toolResultRequest(tools, ToolCallSpec(id, name, input), "detail-".repeat(400) + "TAIL_MARKER")
             val answer = RecordingSink()
@@ -94,8 +90,8 @@ class AntigravityDoorTransitionTest {
     fun `tool result survives engine restart and preserves error status and accompanying user text`() = runBlocking {
         val promptLog = tempDir.resolve("restart-prompts.log")
         val sessionLog = tempDir.resolve("restart-sessions.log")
-        val script = writeFakeAgy(evictionToolAgyScript(promptLog, sessionLog))
-        val tools = lookupPriceTools()
+        val script = DoorTestFixtures.writeScript(tempDir, evictionToolAgyScript(promptLog, sessionLog))
+        val tools = DoorTestFixtures.lookupPriceTools()
 
         val toolCall = AntigravityDoorEngine(
             scope = this,
@@ -105,9 +101,9 @@ class AntigravityDoorTransitionTest {
             resumeDir = tempDir.resolve("resume"),
         ).use { engine1 ->
             val sink1 = RecordingSink()
-            val res1 = engine1.serve(initialToolRequest(tools), "gem-4-neon", sink1)
+            val res1 = engine1.serve(DoorTestFixtures.toolRequest(tools, NVDA_QUESTION), "gem-4-neon", sink1)
             assertTrue(res1 is DoorAgyTurnResult.Completed && res1.hasToolUse, "turn 1 must pause: $res1")
-            val first = initialToolRequest(tools)
+            val first = DoorTestFixtures.toolRequest(tools, NVDA_QUESTION)
             val steer = buildJsonObject {
                 put("tools", tools)
                 putJsonArray("messages") {
@@ -201,16 +197,17 @@ class AntigravityDoorTransitionTest {
     @Test
     fun `cancelled ACP stop reason mid-stream fails honestly and evicts session`() = runBlocking {
         val sessionLog = tempDir.resolve("cancelled-sessions.log")
-        val script = writeFakeAgy(stopReasonSequenceAgyScript(sessionLog, "cancelled", "end_turn"))
+        val sequence = stopReasonSequenceAgyScript(sessionLog, "cancelled", "end_turn")
+        val script = DoorTestFixtures.writeScript(tempDir, sequence)
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             val sink1 = RecordingSink()
-            val res1 = engine.serve(chatRequest("explain"), "gem-4-neon", sink1)
+            val res1 = engine.serve(DoorTestFixtures.chatRequest("explain"), "gem-4-neon", sink1)
             assertTrue(res1 is DoorAgyTurnResult.Failed, "cancelled stop must fail honestly: $res1")
             assertTrue("cancelled" in (res1 as DoorAgyTurnResult.Failed).message, res1.message)
             assertEquals(listOf("Partial output"), sink1.text)
 
             val sink2 = RecordingSink()
-            val res2 = engine.serve(chatRequest("explain"), "gem-4-neon", sink2)
+            val res2 = engine.serve(DoorTestFixtures.chatRequest("explain"), "gem-4-neon", sink2)
             assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), res2)
             val sessions = Files.readAllLines(sessionLog).filter { it.isNotBlank() }
             assertEquals(2, sessions.size, "failed cancelled session must be evicted: $sessions")
@@ -219,10 +216,10 @@ class AntigravityDoorTransitionTest {
 
     @Test
     fun `mid-stream EOF after partial text fails honestly instead of clean completion`() = runBlocking {
-        val script = writeFakeAgy(midStreamEofAgyScript())
+        val script = DoorTestFixtures.writeScript(tempDir, midStreamEofAgyScript())
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             val sink = RecordingSink()
-            val res = engine.serve(chatRequest("stream then drop"), "gem-4-neon", sink)
+            val res = engine.serve(DoorTestFixtures.chatRequest("stream then drop"), "gem-4-neon", sink)
             assertTrue(res is DoorAgyTurnResult.Failed, "mid-stream EOF must fail honestly: $res")
             assertEquals(listOf("Halfway through"), sink.text)
         }
@@ -237,49 +234,28 @@ class AntigravityDoorTransitionTest {
             "",
         )
         for (stopField in badStops) {
-            val script = writeFakeAgy(singleResultPayloadAgyScript(stopField, omitResult = false))
+            val payload = singleResultPayloadAgyScript(stopField, omitResult = false)
+            val script = DoorTestFixtures.writeScript(tempDir, payload)
             AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
-                val res = engine.serve(chatRequest("check $stopField"), "gem-4-neon", RecordingSink())
+                val res = engine.serve(DoorTestFixtures.chatRequest("check $stopField"), "gem-4-neon", RecordingSink())
                 assertTrue(res is DoorAgyTurnResult.Failed, "stop [$stopField] must fail honestly: $res")
             }
         }
 
-        val noResultScript = writeFakeAgy(singleResultPayloadAgyScript("", omitResult = true))
+        val noResultScript = DoorTestFixtures.writeScript(tempDir, singleResultPayloadAgyScript("", omitResult = true))
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(noResultScript.toString())).use { engine ->
-            val res = engine.serve(chatRequest("no result field"), "gem-4-neon", RecordingSink())
+            val res = engine.serve(DoorTestFixtures.chatRequest("no result field"), "gem-4-neon", RecordingSink())
             assertTrue(res is DoorAgyTurnResult.Failed, "missing result must fail honestly: $res")
         }
 
-        val capScript = writeFakeAgy(singleResultPayloadAgyScript(""""stopReason":"max_tokens"""", omitResult = false))
+        val cap = singleResultPayloadAgyScript(""""stopReason":"max_tokens"""", omitResult = false)
+        val capScript = DoorTestFixtures.writeScript(tempDir, cap)
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(capScript.toString())).use { engine ->
-            val res = engine.serve(chatRequest("hit cap"), "gem-4-neon", RecordingSink())
+            val res = engine.serve(DoorTestFixtures.chatRequest("hit cap"), "gem-4-neon", RecordingSink())
             assertTrue(res is DoorAgyTurnResult.Completed, "max_tokens must complete as incomplete: $res")
             val completed = res as DoorAgyTurnResult.Completed
             assertFalse(completed.hasToolUse)
             assertTrue(completed.incomplete, "max_tokens must mark incomplete=true")
-        }
-    }
-
-    private fun lookupPriceTools(): JsonArray = buildJsonArray {
-        add(
-            buildJsonObject {
-                put("name", "lookup_price")
-                put("description", "Lookup a ticker price")
-                putJsonObject("input_schema") {
-                    put("type", "object")
-                    putJsonObject("properties") {
-                        putJsonObject("symbol") { put("type", "string") }
-                    }
-                }
-            },
-        )
-    }
-
-    private fun initialToolRequest(tools: JsonArray): JsonObject = buildJsonObject {
-        put("model", "gem-4-neon")
-        put("tools", tools)
-        putJsonArray("messages") {
-            add(buildJsonObject { put("role", "user"); put("content", "what is NVDA price?") })
         }
     }
 
@@ -295,7 +271,7 @@ class AntigravityDoorTransitionTest {
         put("model", "gem-4-neon")
         put("tools", tools)
         putJsonArray("messages") {
-            add(buildJsonObject { put("role", "user"); put("content", "what is NVDA price?") })
+            add(buildJsonObject { put("role", "user"); put("content", NVDA_QUESTION) })
             add(
                 buildJsonObject {
                     put("role", "assistant")
@@ -330,33 +306,10 @@ class AntigravityDoorTransitionTest {
         if (isError) put("is_error", true)
     }
 
-    private fun chatRequest(text: String): JsonObject = buildJsonObject {
-        put("model", "gem-4-neon")
-        putJsonArray("messages") {
-            add(buildJsonObject { put("role", "user"); put("content", text) })
-        }
-    }
-
-    private fun evictionToolAgyScript(promptLog: Path, sessionLog: Path): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        mcp_url=""
-        mcp_auth=""
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            mcp_url=${'$'}(echo "${'$'}line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
-            mcp_auth=${'$'}(echo "${'$'}line" | sed -n 's/.*"value":"\(Bearer [^"]*\)".*/\1/p')
-            echo "new" >> "$sessionLog"
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-evict\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    private fun evictionToolAgyScript(promptLog: Path, sessionLog: Path): String = DoorTestFixtures.agyScript(
+        session = "sess-evict",
+        onNew = """echo new >> "$sessionLog"""",
+        onPrompt = """
             echo "${'$'}line" >> "$promptLog"
             if [[ "${'$'}line" == *"for lookup_price ("* ]]; then
               echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-evict\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Continued with completed tool result\"}}}}"
@@ -367,54 +320,32 @@ class AntigravityDoorTransitionTest {
               echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-evict\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Live result\"}}}}"
               echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":20,\"outputTokens\":12}}}"
             fi
-          fi
-        done
-    """.trimIndent()
+        """.trimIndent(),
+    )
 
-    private fun stopReasonSequenceAgyScript(sessionLog: Path, firstStop: String, secondStop: String): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "new" >> "$sessionLog"
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-stop\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    private fun stopReasonSequenceAgyScript(
+        sessionLog: Path,
+        firstStop: String,
+        secondStop: String,
+    ): String = DoorTestFixtures.agyScript(
+        session = "sess-stop",
+        onNew = """echo new >> "$sessionLog"""",
+        onPrompt = """
             count=${'$'}(wc -l < "$sessionLog" | tr -d ' ')
             stop="$firstStop"
             if [[ "${'$'}count" -ge 2 ]]; then stop="$secondStop"; fi
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-stop\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Partial output\"}}}}"
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"${'$'}stop\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
-          fi
-        done
-    """.trimIndent()
+        """.trimIndent(),
+    )
 
-    private fun midStreamEofAgyScript(): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-eof\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
+    private fun midStreamEofAgyScript(): String = DoorTestFixtures.agyScript(
+        session = "sess-eof",
+        onPrompt = """
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-eof\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Halfway through\"}}}}"
             exit 0
-          fi
-        done
-    """.trimIndent()
+        """.trimIndent(),
+    )
 
     private fun singleResultPayloadAgyScript(stopField: String, omitResult: Boolean): String {
         val tail = if (omitResult) {
@@ -428,50 +359,14 @@ class AntigravityDoorTransitionTest {
             val escaped = body.replace("\"", "\\\"")
             """echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{$escaped}}""""
         }
-        return """
-            #!/usr/bin/env bash
-            set -euo pipefail
-            while IFS= read -r line; do
-              if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-                echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-              elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-                echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-res\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-              elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-                echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-              elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+        return DoorTestFixtures.agyScript(
+            session = "sess-res",
+            onPrompt = """
                 echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-res\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Chunk\"}}}}"
                 $tail
-              fi
-            done
-        """.trimIndent()
-    }
-
-    private fun writeFakeAgy(script: String): Path {
-        val file = tempDir.resolve("fake-agy-${scriptIds.incrementAndGet()}.sh")
-        Files.writeString(file, script + "\n")
-        file.toFile().setExecutable(true)
-        return file
-    }
-
-    private class RecordingSink : DoorAgySink {
-        val thinking = mutableListOf<String>()
-        val text = mutableListOf<String>()
-        val tools = mutableListOf<Triple<String, String, String>>()
-
-        override suspend fun onThinking(text: String) {
-            thinking += text
-        }
-
-        override suspend fun onText(text: String) {
-            this.text += text
-        }
-
-        override suspend fun onToolUse(id: String, name: String, inputJson: String) {
-            tools += Triple(id, name, inputJson)
-        }
+            """.trimIndent(),
+        )
     }
 }
+
+private const val NVDA_QUESTION = "what is NVDA price?"

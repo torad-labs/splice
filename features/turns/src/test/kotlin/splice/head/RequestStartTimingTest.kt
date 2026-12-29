@@ -129,7 +129,6 @@ class RequestStartTimingTest {
                 val response = async(Dispatchers.IO) { timingPost(rig.port, "timed") }
                 try {
                     assertTrue(write.entered.await(TIMING_TIMEOUT_MS, TimeUnit.MILLISECONDS))
-                    delay(TIMING_WAIT_MS)
                     write.advance(TIMING_WAIT_MS)
                     write.release.countDown()
                     assertTrue(response.await().contains("message_stop"))
@@ -259,7 +258,6 @@ class RequestStartTimingTest {
 private class TimingRig(
     private val root: Path,
     maxInflight: Int = 0,
-    heapBytes: Long = 0,
     prepDelay: Boolean = false,
     write: DelayedUpstreamWrite? = null,
     models: HeadDeps.CurrentModels = HeadDeps.CurrentModels {},
@@ -268,7 +266,7 @@ private class TimingRig(
     private val upstream = MockChatGptUpstream()
     val provider = TimingProvider(timingProvider(upstream.baseUrl), prepDelay)
     val gate = InflightGate(maxInflight = { maxInflight }, maxQueued = { 4 })
-    val heap = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, heapBytes))
+    val heap = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes))
     private val elapsed = clock ?: write?.clock ?: ElapsedClock(MonoClock::nowMs)
     private val identity = PerfIdentity("timing", "test", "test", "test")
     val observations = PerfAccumulator(identity)

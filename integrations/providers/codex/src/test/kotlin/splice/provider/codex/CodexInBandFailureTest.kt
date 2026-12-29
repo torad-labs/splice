@@ -12,19 +12,18 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.FailureCause
-import splice.core.index.WireBlockIndex
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnOutcome
 import splice.core.turn.WatchdogBudget
+import splice.dialect.responses.QuietWireSink
 import splice.dialect.responses.ReasoningSettings
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import splice.upstream.TurnSignals
-import splice.upstream.sse.WireSink
 import kotlin.time.Duration.Companion.seconds
 
 class CodexInBandFailureTest {
@@ -66,7 +65,7 @@ class CodexInBandFailureTest {
             sessionId = "in-band",
         )
         val outcome = codex.streamTranslator(built.meta, TurnSignals(clientGone = { false }, watchdogFired = { null }))
-            .driveTurn(listOf(Json.parseToJsonElement(event).jsonObject).asFlow(), QuietSink())
+            .driveTurn(listOf(Json.parseToJsonElement(event).jsonObject).asFlow(), QuietWireSink())
         return assertInstanceOf(TurnOutcome.Failure::class.java, outcome)
     }
 
@@ -74,19 +73,5 @@ class CodexInBandFailureTest {
         override suspend fun credentials() = Credentials.Bearer("tok")
         override suspend fun refresh() = credentials()
         override suspend fun describe() = AuthDescription(true, "chatgpt-oauth", emptyMap())
-    }
-
-    private class QuietSink : WireSink {
-        private var next = 0
-        override suspend fun openText(): WireBlockIndex = WireBlockIndex(next++)
-        override suspend fun openThinking(): WireBlockIndex = WireBlockIndex(next++)
-        override suspend fun openTool(id: String, name: String): WireBlockIndex = WireBlockIndex(next++)
-        override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-        override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-        override suspend fun closeBlock(index: WireBlockIndex) = Unit
-        override suspend fun closeAll() = Unit
-        override suspend fun addTextBlock(text: String) = Unit
-        override suspend fun addRedactedThinking(data: String) = Unit
     }
 }

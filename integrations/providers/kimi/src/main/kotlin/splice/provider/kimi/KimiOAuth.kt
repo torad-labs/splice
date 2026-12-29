@@ -170,7 +170,7 @@ internal class KimiOAuth {
 
     /**
      * Plan-tier 401s are entitlement rejections, NOT token expiry — a refresh will not fix them.
-     * KimiAuthProvider uses this to veto the transport's otherwise-correct single refresh on 401.
+     * KimiReplies reads them as the plan limit they are, so the 401 plans no refresh.
      */
     public fun isPlanTierRejection(body: String): Boolean {
         val lower = body.lowercase()

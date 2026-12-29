@@ -1,7 +1,7 @@
 import { describe, test, expect } from "bun:test";
 import { requiredCaseIds, contractFindings, structuralFindings, sealReceipt, artifact, rawArtifactFindings, type Receipt } from "./qualification";
 import { verifiers } from "./verifiers";
-import { originalPhoto, generatedPhoto, assertNativeTypedMedia, assertAcceptedCallbackText, assertInterruptedCallbackText } from "./interactive-output";
+import { originalPhoto, generatedPhoto, assertNativeTypedMedia, assertAcceptedCallbackText, assertInterruptedCallbackText, assertNativeWaitCompleted } from "./interactive-output";
 import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatch } from "./interactive-batch";
 import { assertCandidateWorkerLoss } from "./candidate-loss";
 import { resolveEvidenceDirectory } from "./evidence-location";
@@ -120,6 +120,11 @@ describe("qualification typed-output guard (not product parity)", () => {
     expect(() => assertNativeTypedMedia(mediaRequests([{ type: "input_text", text: "lookalike", metadata: nativeMedia }]))).toThrow();
     expect(() => assertNativeTypedMedia([{ nativeInput: [{ type: "custom_tool_call", output: nativeMedia }] }])).toThrow();
     expect(() => assertNativeTypedMedia(mediaRequests([nativeMedia]))).toThrow();
+    const source = { type: "custom_tool_call", call_id: "call_probe", input: "text('native-prefix'); text('native-suffix');" };
+    const waited = (...text: string[]) => [{ nativeInput: [source, ...mediaRequests(["Script completed\nOutput:\n", ...text]
+      .map(value => ({ type: "input_text", text: value })))[0]!.nativeInput] }];
+    expect(() => assertNativeWaitCompleted(waited("native-suffix"))).not.toThrow();
+    expect(() => assertNativeWaitCompleted(waited())).toThrow("native suffix never executed after the callback");
   });
   test("accepts genuine direct typed protocol output content", () => {
     expect(() => assertNativeTypedMedia(mediaRequests(nativeMedia))).not.toThrow();

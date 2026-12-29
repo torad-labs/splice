@@ -66,8 +66,6 @@ private const val TERMINAL_REFUSED = "the terminal did not take it: "
 /** The name a read gives the prompt above the choices, which an answer sends back as it got it. */
 private const val PANEL = "panel"
 
-// why: how many monitors the panes share, so two acts in one pane never interleave and a pane splice will not see
-// again leaves nothing behind. Two panes that share a monitor only take turns.
 private const val LAUNCH_PANE_GONE =
     "the terminal this session was started in is gone; open it where it runs now"
 private const val LAUNCH_PANE_TAKEN =
@@ -91,26 +89,17 @@ public class SessionDrive(
      *  ends a session reads them before it types anything (SessionContinue). */
     internal val feedback: FeedbackDrafts = FeedbackDrafts { null },
 ) {
-    /** The numbered choices a screen lists, in the order a person reads them. */
-    private val choiceKeys = listOf(
-        SessionKey.CHOICE_1, SessionKey.CHOICE_2, SessionKey.CHOICE_3, SessionKey.CHOICE_4, SessionKey.CHOICE_5,
-        SessionKey.CHOICE_6, SessionKey.CHOICE_7, SessionKey.CHOICE_8, SessionKey.CHOICE_9,
-    )
-
-    /** Where the numbered keys begin, so a choice answers with the digit the person presses. */
-    private val firstChoice = SessionKey.CHOICE_1.ordinal
-
     /** The pane turns every act takes, End's included (SessionEnd). */
     internal val turns = PaneTurns()
 
-    private val unwired = refuse(HttpStatusCode.ServiceUnavailable, NO_TERMINAL_TO_DRIVE, Refusal.NO_TERMINAL)
+    private val unwired = Refusals.reply(HttpStatusCode.ServiceUnavailable, NO_TERMINAL_TO_DRIVE, Refusal.NO_TERMINAL)
 
     /** Give the session [text] as the person would: whole, line breaks intact, then submitted. The client takes it at
      *  once when idle and queues it mid-turn, which is its behaviour and not splice's to change. What is sent is
      *  exactly [text]: a prompt that already holds words is refused with them, and emptied first only when [clear]
      *  says so. */
     public fun say(session: String, text: String, clear: Boolean = false): JsonReply {
-        if (text.isBlank()) return refuse(HttpStatusCode.BadRequest, "a message needs words in it")
+        if (text.isBlank()) return Refusals.reply(HttpStatusCode.BadRequest, "a message needs words in it")
         return inPane(
             session,
             SAY_NOT_OURS,
@@ -137,7 +126,7 @@ public class SessionDrive(
                 held.takeIf { it.isNotBlank() }
                     ?.let { Refusals.reply(HttpStatusCode.Conflict, DRAFT_HELD, Refusal.DRAFT, it) }
             },
-            onFailure = { refuse(HttpStatusCode.Conflict, DRAFT_UNREAD + SafeFailureText.render(it), REFUSED) },
+            onFailure = { Refusals.reply(HttpStatusCode.Conflict, DRAFT_UNREAD + SafeFailureText.render(it), REFUSED) },
         )
 
     /** Answer what the session is waiting on as the person would: a numbered choice by its digit, and a menu drawn
@@ -155,8 +144,8 @@ public class SessionDrive(
         asked: String? = null,
     ): JsonReply {
         driver() ?: return unwired
-        val key = choiceKeys.getOrNull(choice - 1)
-            ?: return refuse(HttpStatusCode.BadRequest, "a choice is one of the numbered options, 1 to 9")
+        val key = choices.choiceKeys.getOrNull(choice - 1)
+            ?: return Refusals.reply(HttpStatusCode.BadRequest, "a choice is one of the numbered options, 1 to 9")
         var offer: ScreenOffer? = null
         return inPane(
             session,
@@ -168,9 +157,9 @@ public class SessionDrive(
                 val unread = read.exceptionOrNull()
                 when {
                     unread != null ->
-                        refuse(HttpStatusCode.Conflict, CHOICE_UNREAD + SafeFailureText.render(unread), REFUSED)
+                        Refusals.reply(HttpStatusCode.Conflict, CHOICE_UNREAD + SafeFailureText.render(unread), REFUSED)
                     offer?.moved(key, label, panel, asked) == true ->
-                        refuse(HttpStatusCode.Conflict, SCREEN_MOVED, Refusal.SCREEN_MOVED)
+                        Refusals.reply(HttpStatusCode.Conflict, SCREEN_MOVED, Refusal.SCREEN_MOVED)
                     else -> null
                 }
             },
@@ -198,9 +187,7 @@ public class SessionDrive(
         val obj = JsonScalars.objectOrNull(Json, body)
         return answer(
             session,
-            obj?.let {
-                JsonScalars.long(it, "choice")
-            }?.toInt() ?: 0,
+            JsonScalars.int(obj, "choice") ?: 0,
             obj?.let { JsonScalars.str(it, "label") },
             obj?.get(PANEL)?.let(::shown),
             obj?.let { JsonScalars.str(it, "asked") },
@@ -252,7 +239,7 @@ public class SessionDrive(
                 acted.acted(session)
                 turns.acting(session)
                 Cancellables.runCatchingCleanup { act(driving, pane) }.exceptionOrNull()?.let {
-                    refuse(HttpStatusCode.BadGateway, TERMINAL_REFUSED + SafeFailureText.render(it), REFUSED)
+                    Refusals.reply(HttpStatusCode.BadGateway, TERMINAL_REFUSED + SafeFailureText.render(it), REFUSED)
                 }
             }
         } ?: JsonReply(HttpStatusCode.OK, "{}")
@@ -283,7 +270,7 @@ public class SessionDrive(
     }
 
     private fun refused(sentence: String, reason: Refusal) =
-        Located(refusal = refuse(HttpStatusCode.Conflict, sentence, reason))
+        Located(refusal = Refusals.reply(HttpStatusCode.Conflict, sentence, reason))
 
     /** Either the pane to act in or the refusal, never both. SessionContinue reads it to end a client in its pane. */
     internal data class Located(val pane: SessionPane? = null, val refusal: JsonReply? = null)
@@ -309,7 +296,7 @@ public class SessionDrive(
                     add(
                         buildJsonObject {
                             // The digit the person presses, which is the same number POST .../answer takes.
-                            put("choice", choice.key.ordinal - firstChoice + 1)
+                            put("choice", choices.choiceKeys.indexOf(choice.key) + 1)
                             put("label", choice.label)
                         },
                     )
@@ -317,7 +304,4 @@ public class SessionDrive(
             }
         }.toString(),
     )
-
-    private fun refuse(status: HttpStatusCode, sentence: String, reason: Refusal? = null) =
-        Refusals.reply(status, sentence, reason)
 }

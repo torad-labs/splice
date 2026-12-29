@@ -1,6 +1,5 @@
-// NEW: the two response shapes the proxy serves WITHOUT an upstream turn (2026-09-05): the activity
-// label (ActivityLabel — composed here) and a detached compaction's recorded answer (CompactionReplay
-// — replayed here). Both hold the admission slot for their own duration only, ride the same quota
+// NEW: the responses the proxy serves WITHOUT an upstream turn of their own (2026-09-05): the activity label
+// (ActivityLabel) and what a retry follows, a recorded or held answer (CompactionReplay). They ride the same quota
 // headers and usage payload a driven turn does, and write through SseResponse exactly as TurnStreamer does,
 // so Claude Code cannot tell them from a model's answer — which is the point.
 package splice.head.admission

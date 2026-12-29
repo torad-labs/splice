@@ -50,34 +50,36 @@ internal class PerfQueryWork(private val clock: WallClock, private val sources: 
             ?: return queryError("memory_busy", "shared_work_budget", "busy")
         var retained = false
         return try {
-            val result = result(query, operation, read)
-            val chars = result.toString().length.toLong()
-            if (chars > QUERY_REPLY_CHARS) return queryError("result_limit", "query_result_exceeds_budget", "partial")
-            val bytes = chars * QUERY_JSON_CHARGE + RESULT_OVERHEAD
-            lease.retain(result, bytes)
+            val reply = reply(query, operation, read)
+            if (!reply.fits) return queryError("result_limit", "query_result_exceeds_budget", "partial")
+            lease.retain(reply.json, reply.encoded.length * QUERY_JSON_CHARGE + RESULT_OVERHEAD)
             retained = true
-            result
+            reply.json
         } finally {
             if (!retained) lease.close()
         }
     }
 
-    private fun result(request: PerfQuery, operation: String?, read: PerfQueryResult): JsonObject {
+    private fun reply(request: PerfQuery, operation: String?, read: PerfQueryResult): EncodedReply {
         // Selection is current before a hit, and still inside query admission and the work lease.
         val query = PerfObjectiveQuery.resolve(request, sources)
-            ?: return queryError(
-                "objective_selection_unavailable",
-                "objective_missing_mismatched_or_cohort_unavailable",
+            ?: return EncodedReply(
+                queryError(
+                    "objective_selection_unavailable",
+                    "objective_missing_mismatched_or_cohort_unavailable",
+                ),
             )
         val now = clock()
         val warm = cached?.takeIf { matches(it, query, operation, now) }
-        val restored = warm?.let { JsonScalars.objectOrNull(Json, it.payload) }
-        if (restored != null) return restored
+        if (warm != null) {
+            val restored = JsonScalars.objectOrNull(Json, warm.payload)
+            if (restored != null) return EncodedReply(restored, warm.payload)
+        }
         // A stale cache is optional state; release it before the cold source phase.
         clearCache()
-        val result = read(query)
-        if (operation != null) cache(query, operation, now, result)
-        return result
+        val reply = EncodedReply(read(query))
+        if (operation != null && reply.fits) cache(query, operation, now, reply.encoded)
+        return reply
     }
 
     private fun matches(entry: CachedQuery, query: PerfQuery, operation: String?, now: Long): Boolean =
@@ -89,9 +91,8 @@ internal class PerfQueryWork(private val clock: WallClock, private val sources: 
         )
             .all { it }
 
-    private fun cache(query: PerfQuery, operation: String, now: Long, result: JsonObject) {
+    private fun cache(query: PerfQuery, operation: String, now: Long, encoded: String) {
         clearCache()
-        val encoded = result.toString()
         val bytes = encoded.length.toLong() * CHAR_CHARGE + RESULT_OVERHEAD
         val lease = PerfWorkBudget.acquire(bytes, PerfWorkBudget.Kind.QUERY_CACHE) ?: return
         val entry = CachedQuery(query, operation, now, encoded)
@@ -107,6 +108,11 @@ internal class PerfQueryWork(private val clock: WallClock, private val sources: 
 
 internal fun interface PerfQueryResult {
     operator fun invoke(query: PerfQuery): JsonObject
+}
+
+/** A reply with its text, rendered once for its size and for the cache. */
+private data class EncodedReply(val json: JsonObject, val encoded: String = json.toString()) {
+    val fits: Boolean get() = encoded.length <= QUERY_REPLY_CHARS
 }
 
 private data class CachedQuery(val query: PerfQuery, val operation: String, val atMs: Long, val payload: String)

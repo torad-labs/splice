@@ -9,26 +9,22 @@
 // the cached prefix twice.
 //
 // The first version of these tests never caught that, because every row they built was DISJOINT —
-// a shape production never writes. This file therefore pins against REAL bytes: `realSessionRows`
-// below are lines copied verbatim out of ~/.claude-codex/state/claude-deepseek-perf.jsonl (session
-// tag 8b5c4f28, the session the operator's report came from) and parsed the way PerfStats.numericFields
-// parses them. On the full 668-row session that file holds, the old arithmetic prices 46.465407 USD
+// a shape production never writes. This file therefore pins against REAL bytes: `realSessionJsonl`
+// below is lines copied verbatim out of ~/.claude-codex/state/claude-deepseek-perf.jsonl (session
+// tag 8b5c4f28, the session the operator's report came from) and read back through PerfStats.
+// On the full 668-row session that file holds, the old arithmetic prices 46.465407 USD
 // against a true 1.420652 — 32.7x — which is the defect. The three rows kept here reproduce it in
 // miniature at 2.66x, and the rest of this file's synthetic rows were rewritten into the inclusive
 // shape so none of them can encode the disjoint fiction again.
 package splice.usage.statusline
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.longOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import splice.core.model.HeadRates
 import splice.core.model.LongContextRates
 import splice.core.model.ModelCatalog
@@ -40,7 +36,11 @@ import splice.core.perf.PerfModelTotal
 import splice.core.perf.PerfSessionTail
 import splice.core.perf.PerfSessionTotal
 import splice.core.perf.PerfSessionTurn
+import splice.head.perf.PerfStats
 import splice.usage.perf.HeadSessionPerfSource
+import splice.usage.sources.PerfStatsSource
+import java.nio.file.Files
+import java.nio.file.Path
 
 private fun observed(input: Long, cached: Long = 0L, output: Long = 0L) = mapOf(
     "in_tokens" to input,
@@ -50,6 +50,8 @@ private fun observed(input: Long, cached: Long = 0L, output: Long = 0L) = mapOf(
 )
 
 class SessionCostTest {
+    @TempDir
+    lateinit var tmp: Path
 
     private val offPeak = ModelRates(input = 0.15, cacheRead = 0.003, output = 0.60)
     private val resellerMarkup = ModelRates(input = 0.30, cacheRead = 0.006, output = 1.20)
@@ -100,27 +102,14 @@ class SessionCostTest {
         {"ts":1789614122263,"model":"deepseek-flash","outcome":"ok","compact":false,"session":"8b5c4f28","gate":0,"recv":0,"parse":2,"build":2,"headers":1261,"first_frame":1261,"first_byte":1261,"first_delta":1640,"stream_end":2334,"finish":2334,"total":2334,"inflight":5,"async_io_drops":0,"req_bytes":453072,"upstream_req_bytes":451373,"attempts":1,"frames_out":170,"bytes_out":22409,"sse_bytes_in":22332,"events_in":170,"content_frames_out":168,"in_tokens":108852,"out_tokens":223,"cached_tokens":107776}
     """.trimIndent()
 
-    private val realSessionRows: List<JsonObject> = realSessionJsonl.lines().map(::parseRow)
-
-    private fun parseRow(line: String): JsonObject = Json.parseToJsonElement(line).jsonObject
-
     /** The full client session id. Only the first 8 characters ever reach the file (TurnDrive
-     *  truncates), so the tail is unknowable from the log by construction — which is exactly the
-     *  prefix match the reader performs, reproduced here rather than assumed. */
+     *  truncates), so the tail is unknowable from the log by construction, and the reader matches by prefix. */
     private val realSessionId = "8b5c4f28-9ad1-4c7a-b0e6-2f1c8d3e5a90"
 
-    /** PerfStats.numericFields, reproduced: every top-level primitive that parses as a Long. */
-    private fun numericFields(row: JsonObject): Map<String, Long> = buildMap {
-        row.forEach { (k, v) -> (v as? JsonPrimitive)?.longOrNull?.let { put(k, it) } }
-    }
-
-    /** PerfStats.belongsTo + numericFields over the real rows: the stored tag is a TRUNCATION of the
-     *  id the caller holds, so the filter is `askedId.startsWith(storedTag)`. */
-    private fun realTokens() = HeadSessionPerfSource { asked ->
-        val turns = realSessionRows
-            .filter { row -> (row["session"] as? JsonPrimitive)?.content?.let { asked.startsWith(it) } == true }
-            .map { row -> PerfSessionTurn((row["model"] as? JsonPrimitive)?.content, numericFields(row)) }
-        PerfSessionTail(turns, null)
+    /** The rows as the status line reads them: the file a head appended, through its own reader. */
+    private fun realTokens(): HeadSessionPerfSource {
+        val log = Files.writeString(tmp.resolve("claude-deepseek-perf.jsonl"), realSessionJsonl + "\n")
+        return PerfStatsSource(PerfStats(log))
     }
 
     @Test
@@ -256,23 +245,28 @@ class SessionCostTest {
         assertFalse(SessionCost(tokens(measuredTurns), null).rated("deepseek-flash"), "no catalog, no card")
     }
 
-    /** V4-240: a long-context tier bills one REQUEST by its own size, so a session is priced turn by
-     *  turn. Two 150k turns under a 200k tier are two base-rate turns; summed first, they would read
-     *  as one 300k request and bill every token at the tier. */
-    @Test
-    fun `a long-context tier prices each turn by its own size, never the session's sum`() {
+    /** Grok 4.7 with a dearer card for a request over 199,999 input tokens. */
+    private fun tieredGrokCatalog(): ModelCatalog {
         val tiered = ModelRates(
             input = 2.0,
             cacheRead = 0.5,
             output = 6.0,
             longContext = LongContextRates(overInputTokens = 199_999, input = 4.0, cacheRead = 1.0, output = 12.0),
         )
-        val catalog = ModelCatalog(
+        return ModelCatalog(
             discoveryPrefix = "claude-grok--",
             models = listOf(ModelEntry(id = "grok-4.7", label = "Grok 4.7", contextWindow = 500_000, rates = tiered)),
             defaultContextWindow = 500_000,
             pinnedModel = "grok-4.7",
         )
+    }
+
+    /** V4-240: a long-context tier bills one REQUEST by its own size, so a session is priced turn by
+     *  turn. Two 150k turns under a 200k tier are two base-rate turns; summed first, they would read
+     *  as one 300k request and bill every token at the tier. */
+    @Test
+    fun `a long-context tier prices each turn by its own size, never the session's sum`() {
+        val catalog = tieredGrokCatalog()
         val small = observed(150_000L, output = 1_000L)
         val large = observed(250_000L, output = 1_000L)
 
@@ -329,21 +323,6 @@ class SessionCostTest {
         )
         val cost = SessionCost(tokens(wroteCache), cacheWritingCatalog())
         assertEquals(0.375, cost.usdFor(sessionId, "sonnet-4-6")!!, 1e-12)
-        // What the pre-V4-85 arithmetic produced on the same row: with no cache_write_tokens counter
-        // the write was invisible, so all 100k sat in the miss bucket at the INPUT rate.
-        //   100000 * 3.00 = 300000.0 / 1e6 = 0.30
-        assertNotEquals(
-            0.30,
-            cost.usdFor(sessionId, "sonnet-4-6")!!,
-            "a cache write must not be billed at the cache-MISS rate",
-        )
-        // And dropping only the subtraction, keeping the bucket, bills the same tokens TWICE:
-        //   100000 * 3.00 + 100000 * 3.75 = 675000.0 / 1e6 = 0.675
-        assertNotEquals(
-            0.675,
-            cost.usdFor(sessionId, "sonnet-4-6")!!,
-            "the written tokens come OUT of the miss bucket; they must not be charged in both",
-        )
     }
 
     @Test
@@ -550,18 +529,6 @@ class SessionCostTest {
      *  jump when a session crosses from one path to the other. */
     @Test
     fun `TurnPrice, which prices the running total, prices each row exactly as the tail path does`() {
-        val tiered = ModelRates(
-            input = 2.0,
-            cacheRead = 0.5,
-            output = 6.0,
-            longContext = LongContextRates(overInputTokens = 199_999, input = 4.0, cacheRead = 1.0, output = 12.0),
-        )
-        val grok = ModelCatalog(
-            discoveryPrefix = "claude-grok--",
-            models = listOf(ModelEntry(id = "grok-4.7", label = "Grok 4.7", contextWindow = 500_000, rates = tiered)),
-            defaultContextWindow = 500_000,
-            pinnedModel = "grok-4.7",
-        )
         val grokRows = listOf(
             observed(150_000L, 40_000L, 1_000L),
             observed(250_000L, 200_000L, 3_000L),
@@ -574,7 +541,10 @@ class SessionCostTest {
                 "out_tokens" to 700L,
             ),
         )
-        val cases = listOf(Triple(grok, "grok-4.7", grokRows), Triple(cacheWritingCatalog(), "sonnet-4-6", sonnetRows))
+        val cases = listOf(
+            Triple(tieredGrokCatalog(), "grok-4.7", grokRows),
+            Triple(cacheWritingCatalog(), "sonnet-4-6", sonnetRows),
+        )
         for ((catalog, model, rows) in cases) {
             val tailPath = SessionCost(tokens(rows), catalog).usdFor(sessionId, model)!!
             assertEquals(tailPath, rows.sumOf { TurnPrice(catalog).usd(model, it)!! }, 1e-12, model)

@@ -12,8 +12,9 @@ export type RowShape<Axes extends readonly MatrixAxis[]> = {
 
 export type RowPredicate<Row extends Record<string, string>> = (row: Row) => boolean;
 
+/** The whole tuple, so no value can spell another pair's key. */
 function pairKey(axisA: string, valA: string, axisB: string, valB: string): string {
-  return `${axisA}=${valA}&&${axisB}=${valB}`;
+  return JSON.stringify([axisA, valA, axisB, valB]);
 }
 
 /** Enumerate every Cartesian row across `axes` that satisfies `isValid`. */
@@ -138,6 +139,8 @@ export function verifyPairwiseCoverage<const Axes extends readonly MatrixAxis[]>
   isValid: RowPredicate<RowShape<Axes>> = () => true,
 ): { readonly totalCartesian: number; readonly reachablePairCount: number; readonly coveredPairCount: number } {
   for (const [idx, row] of selected.entries()) {
+    const unknown = axes.find((axis) => !axis.values.includes((row as Record<string, string>)[axis.name]!));
+    if (unknown) throw new Error(`selected row ${idx} has no level of axis ${unknown.name}: ${JSON.stringify(row)}`);
     if (!isValid(row)) {
       throw new Error(`selected row ${idx} violates constraint predicate: ${JSON.stringify(row)}`);
     }

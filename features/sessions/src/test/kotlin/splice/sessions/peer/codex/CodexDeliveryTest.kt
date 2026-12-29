@@ -20,9 +20,8 @@ import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerSender
-import splice.sessions.peer.store.SendOutcome
 import splice.sessions.peer.store.SenderCheck
-import splice.sessions.registry.SessionRecord
+import splice.sessions.peer.store.SilentOutbox
 import java.nio.file.Path
 
 private const val GARY = "uds:/run/user/1000/cc-socks/42.sock"
@@ -34,8 +33,9 @@ class CodexDeliveryTest {
     private val log = LogSink { }
     private val self = PeerSender("/run/user/1000/cc-socks/7.sock", "codex-019a2f6c-4b1e-7c3d-9e8f-0a1b2c3d4e5f")
 
-    /** A Codex thread as the app-server would run it: what it was handed, and how it answers. */
-    private class Codex(private val answer: TurnStart, private val history: Boolean? = false) : CodexThread {
+    /** A Codex thread as the app-server would run it: what it was handed, how it answers, and the client ids its
+     *  history holds. */
+    private class Codex(private val answer: TurnStart, private val history: Set<String> = emptySet()) : CodexThread {
         val handed = mutableListOf<Pair<String, String>>()
 
         override suspend fun startTurn(clientId: String, text: String): TurnStart {
@@ -43,20 +43,12 @@ class CodexDeliveryTest {
             return answer
         }
 
-        override suspend fun holds(clientId: String): Boolean? = history
+        override suspend fun holds(clientId: String): Boolean = clientId in history
     }
 
     /** The senders' sockets, as receipts reach them. */
-    private class Senders : PeerOutbox {
+    private class Senders : PeerOutbox by SilentOutbox {
         val receipts = mutableListOf<Triple<String, String, DeliveryStatus>>()
-
-        override suspend fun send(
-            target: SessionRecord,
-            text: String,
-            sender: PeerSender,
-            msgId: String?,
-        ): SendOutcome =
-            SendOutcome.Submitted("unused")
 
         override suspend fun receipt(
             toAddress: String,
@@ -125,7 +117,7 @@ class CodexDeliveryTest {
         journalIssuingOnly(journal)
         journal.ackThrough(Long.MAX_VALUE)
         CodexLedger(journal).inheritAcknowledgedInbox()
-        val thread = Codex(TurnStart.Started("turn-2"), history = true)
+        val thread = Codex(TurnStart.Started("turn-2"), history = setOf("m-1"))
         deliver(journal, thread, senders) { codexRecords(journal).size == 2 }
         assertTrue(thread.handed.isEmpty(), "the message was sent to the thread a second time")
         assertEquals("started", JsonScalars.str(codexRecords(journal).last(), "outcome"))

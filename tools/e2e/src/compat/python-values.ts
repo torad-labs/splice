@@ -19,7 +19,6 @@
  *  It also carries the Python exception hierarchy (by the NAMES receipts record) and an argparse
  *  subset. tools/e2e/test/python-compat-values.test.ts pins the semantics with golden cases.
  */
-import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { constants as osConstants } from "node:os";
 import { isPyNum, isPyObj, type PyObj, type PyValue } from "./python-json.ts";
 
@@ -345,40 +344,48 @@ export interface Proc {
   wait(timeout?: number): Promise<number | null> | number | null;
 }
 
-export function popen(argv: string[], opts: { env: Record<string, string>; cwd: string; stdoutFd: number }): Proc {
-  const child: ChildProcess = nodeSpawn(argv[0] as string, argv.slice(1), {
-    cwd: opts.cwd,
-    env: opts.env,
-    stdio: ["inherit", opts.stdoutFd, opts.stdoutFd],
-  });
-  if (child.pid === undefined) {
-    // Popen raises synchronously; node reports a missing binary only through an async event.
-    child.on("error", () => {});
-    throw new FileNotFoundError(`[Errno 2] No such file or directory: ${pyRepr(argv[0] as string)}`);
-  }
-  let returncode: number | null = null;
-  const exited = new Promise<number>((res) => {
-    child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
-      returncode = code ?? -(osConstants.signals[signal as NodeJS.Signals] ?? 0);
-      res(returncode as number);
-    });
-  });
+export interface PopenOpts {
+  env: Record<string, string>;
+  cwd: string;
+  stdoutFd: number;
+  /** start_new_session: the child leads its own process group. */
+  detached?: boolean;
+}
+
+export function popen(argv: string[], opts: PopenOpts): Proc {
+  // Bun.spawn raises where Popen does, with the error the launch really met; node:child_process reports it later.
+  const child = (() => {
+    try {
+      return Bun.spawn(argv, {
+        cwd: opts.cwd,
+        env: opts.env,
+        stdio: ["inherit", opts.stdoutFd, opts.stdoutFd],
+        detached: opts.detached ?? false,
+      });
+    } catch (e) {
+      throw osError(e, argv[0]);
+    }
+  })();
+  const returncode = (): number | null =>
+    child.exitCode ?? (child.signalCode === null ? null : -osConstants.signals[child.signalCode as NodeJS.Signals]);
+  const exited = child.exited.then(() => returncode() as number);
   const signal = (sig: NodeJS.Signals) => {
     // Popen.send_signal: a reaped child is left alone, a vanished one is not an error.
-    if (returncode !== null) return;
+    if (returncode() !== null) return;
     try {
-      process.kill(child.pid as number, sig);
+      process.kill(child.pid, sig);
     } catch (e) {
       if ((e as { code?: string }).code !== "ESRCH") throw osError(e);
     }
   };
   return {
     pid: child.pid,
-    poll: () => returncode,
+    poll: returncode,
     terminate: () => signal("SIGTERM"),
     kill: () => signal("SIGKILL"),
     wait: (timeout?: number) => {
-      if (returncode !== null) return returncode;
+      const ended = returncode();
+      if (ended !== null) return ended;
       if (timeout === undefined) return exited;
       return new Promise<number>((res, rej) => {
         const t = setTimeout(() => rej(new TimeoutExpired(argv, timeout)), timeout * 1000);

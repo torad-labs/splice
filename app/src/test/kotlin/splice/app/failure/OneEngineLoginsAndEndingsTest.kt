@@ -13,41 +13,31 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.failure.ClientLines.assertLineWithoutAttempts
+import splice.app.failure.ClientLines.assertSpliceLine
 import splice.app.provider.HeadReplies
-import splice.core.auth.RefreshCall
 import splice.core.budget.BudgetBlock
 import splice.core.budget.HeadBudget
 import splice.core.turn.ReasoningDisplay
 import splice.core.util.LogSink
-import splice.dialect.anthropic.PassthroughProvider
-import splice.dialect.anthropic.PassthroughQuirks
 import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesRoundTripQuirks
-import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.ProviderRequest
-import splice.head.scripted.ScriptedHead
-import splice.head.scripted.ScriptedHeads
 import splice.head.scripted.ScriptedLogin
 import splice.head.scripted.ScriptedReply
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
-import splice.oauth.codex.CodexRefresh
-import splice.provider.codex.auth.CodexAuthProvider
 import splice.provider.muse.MUSE_CONTINUES_REASONING_ONLY
 import splice.upstream.ProviderTuning
 import java.nio.file.Path
 import java.time.Instant
-import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
-
-/** The prefix every line a person reads opens with. */
-private const val PREFIX = "[splice] "
 
 /** What a line says where Claude Code sends the turn again itself. */
 private const val RESENDS = "Claude Code sends this turn again."
@@ -60,13 +50,6 @@ private const val UNAUTHORIZED = 401
 private const val PAYMENT_REQUIRED = 402
 private const val FORBIDDEN = 403
 private const val TOO_MANY_REQUESTS = 429
-
-/** Where the renewing head's login exchanges its refresh token: the scripted provider answers any path. */
-private const val TOKEN_PATH = "/oauth/token"
-
-/** A signed-in codex login whose opaque access token serves as it is until a refusal asks for a renewal. */
-private const val CODEX_LOGIN =
-    """{"tokens":{"access_token":"scripted-access","refresh_token":"scripted-refresh","account_id":"scripted"}}"""
 
 /** How Muse's head reasons in these routes. */
 private val REASONING = ReasoningSettings(ReasoningDisplay.TEXT, replay = false, effort = "high", summary = "detailed")
@@ -109,7 +92,7 @@ class OneEngineLoginsAndEndingsTest {
                     reply { status(BAD_REQUEST); body(INVALID_GRANT) },
                     reply { anthropicAnswer("not reached") },
                 )
-                val head = renewing(tmp)
+                val head = RenewingHead.start(this, tmp)
 
                 val answer = head.client.send()
 
@@ -117,7 +100,7 @@ class OneEngineLoginsAndEndingsTest {
                 // meets the same refusal, so the turn ends on the first one with the line that says to sign in.
                 assertEquals(1, provider.requests.count { it.path == TOKEN_PATH }, answer.describe())
                 assertEquals(1, provider.requests.count { it.path != TOKEN_PATH }, answer.describe())
-                assertLine(answer, "login expired and could not be renewed")
+                assertLineWithoutAttempts(answer, "login expired and could not be renewed")
             }
         }
 
@@ -142,7 +125,7 @@ class OneEngineLoginsAndEndingsTest {
             for (answer in listOf(credit, forbidden, budget)) {
                 assertFalse(answer.status in LOGIN_STATUSES, answer.describe())
                 assertFalse(answer.error?.type in LOGIN_TYPES, answer.describe())
-                assertTrue(lineOf(answer).startsWith(PREFIX), answer.describe())
+                assertSpliceLine(answer)
             }
             assertEquals(asked, provider.requests.size, "the budget refused its turn before the provider was asked")
         }
@@ -163,8 +146,8 @@ class OneEngineLoginsAndEndingsTest {
             assertTrue("ENC-1" in continuation, "the continuation carries the reasoning it continues: $continuation")
             assertTrue(ASK_FOR_THE_ANSWER in continuation, "and asks for the answer it never gave: $continuation")
             // Section 8's row: CONTINUE_REASONING once, then End (R), with the empty answer's line.
-            assertLine(answer, "without an answer")
-            assertLine(answer, RESENDS)
+            assertLineWithoutAttempts(answer, "without an answer")
+            assertLineWithoutAttempts(answer, RESENDS)
         }
     }
 
@@ -206,34 +189,9 @@ class OneEngineLoginsAndEndingsTest {
         )
     }
 
-    /** A head whose codex login renews through the scripted provider's token path. */
-    private suspend fun ScriptedHeads.renewing(tmp: Path): ScriptedHead {
-        val login = tmp.resolve("auth.json").also { it.writeText(CODEX_LOGIN) }
-        return custom("renewing") { tuning, log ->
-            val tokenUrl = provider.baseUrl + TOKEN_PATH
-            val auth = CodexAuthProvider(
-                authPath = login,
-                authCacheMs = 0,
-                refreshCall = RefreshCall { CodexRefresh(log).refresh(tokenUrl, it) },
-                log = log,
-            )
-            PassthroughProvider(tuning.copy(auth = auth), PassthroughQuirks(tuning.key))
-        }
-    }
-
     /** Which pooled login [request] was signed with. */
     private fun login(request: ProviderRequest): String? =
         request.headers["authorization"]?.removePrefix("Bearer ${ScriptedLogin.FIRST}-")
-
-    /** The line the client was given: an in-band error event's message, or the error body of a status. */
-    private fun lineOf(answer: ClientAnswer): String = answer.error?.message.orEmpty()
-
-    private fun assertLine(answer: ClientAnswer, fragment: String) {
-        val line = lineOf(answer)
-        assertTrue(line.startsWith(PREFIX), "a person reads one [splice] line: ${answer.describe()}")
-        assertTrue(fragment in line, "says \"$fragment\": $line")
-        assertFalse("attempt" in line, line)
-    }
 }
 
 /** Muse's head as its arm (MuseResponsesArm) assembles it for these rounds: the Responses dialect with Muse's quirk

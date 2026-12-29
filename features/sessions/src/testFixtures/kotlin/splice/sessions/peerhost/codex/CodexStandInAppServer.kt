@@ -24,6 +24,8 @@ class CodexStandInAppServer(
     socket: Path,
     private val thread: String,
     private val status: String = "idle",
+    /** What the server does on the open WebSocket before it reads the first request. */
+    private val beforeReading: CodexStandInAppServer.(OutputStream) -> Unit = {},
 ) : AutoCloseable {
     /** The params of the turn/start the peer sent. */
     val turnStart = CompletableFuture<JsonObject>()
@@ -49,6 +51,7 @@ class CodexStandInAppServer(
             val input = DataInputStream(Channels.newInputStream(channel).buffered())
             val output = Channels.newOutputStream(channel)
             upgrade(input, output)
+            beforeReading(output)
             var message = read(input)
             while (message != null) {
                 answer(Json.parseToJsonElement(message).jsonObject, output)
@@ -77,7 +80,12 @@ class CodexStandInAppServer(
 
     private fun upgrade(input: DataInputStream, output: OutputStream) {
         val request = ByteArrayOutputStream()
-        while (!request.toString(Charsets.US_ASCII).endsWith("\r\n\r\n")) request.write(input.read())
+        while (!request.toString(Charsets.US_ASCII).endsWith("\r\n\r\n")) {
+            val byte = input.read()
+            check(byte >= 0) { "the client hung up inside its upgrade request" }
+            check(request.size() < MAX_REQUEST_BYTES) { "the client's upgrade request passed 16 KiB" }
+            request.write(byte)
+        }
         val key = request.toString(Charsets.US_ASCII).lines()
             .first { it.startsWith("Sec-WebSocket-Key:", ignoreCase = true) }.substringAfter(':').trim()
         val accept = Base64.getEncoder().encodeToString(
@@ -105,7 +113,8 @@ class CodexStandInAppServer(
         return if (first and OPCODE_MASK == CLOSE_FRAME) null else text.toString(Charsets.UTF_8)
     }
 
-    private fun send(output: OutputStream, text: String) {
+    /** Sends [text] as one text frame. */
+    fun send(output: OutputStream, text: String) {
         val bytes = text.toByteArray(Charsets.UTF_8)
         val head = when {
             bytes.size < SHORT_LENGTH -> byteArrayOf(TEXT_FRAME.toByte(), bytes.size.toByte())
@@ -128,6 +137,9 @@ private const val MASK_BYTES = 4
 private const val OPCODE_MASK = 0x0F
 private const val CLOSE_FRAME = 0x8
 private const val TEXT_FRAME = 0x81
+
+// why: the client's upgrade request is under 200 bytes; the client itself allows the answer 16 KiB.
+private const val MAX_REQUEST_BYTES = 16_384
 
 private const val GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 

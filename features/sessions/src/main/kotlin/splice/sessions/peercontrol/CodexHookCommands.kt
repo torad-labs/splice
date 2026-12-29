@@ -9,8 +9,15 @@ internal class CodexHookCommands {
     private val redirectToken = Regex("""^(?:[0-9]*[<>].*|&>.*)$""")
     private val bareRedirectToken = Regex("""^(?:[0-9]*(?:>>?|<<?|[<>]&)|&>>?)$""")
 
-    public fun isSpliceCommand(command: String): Boolean =
-        "splice peer codex" in command || "peer codex attach" in command || "peer codex detach" in command
+    // What a hand-written wrapper does around the call: read the session id with jq, and set its exit code.
+    private val wrapperStep = Regex("""^(?:[A-Za-z_][A-Za-z0-9_]*=\$\((?:cat|jq)\b|(?:jq|exit|true)\b)""")
+
+    /** True when [command] calls `splice peer codex attach|detach`, itself or in a hand-written wrapper, and does
+     *  nothing else. A command that only names the call, or runs a step of its own beside it, is the person's. */
+    public fun isSpliceCommand(command: String): Boolean {
+        val (calls, others) = splitStatements(script(command.trim())).partition { isSplicePeerCall(scanTokens(it)) }
+        return calls.isNotEmpty() && others.all(wrapperStep::containsMatchIn)
+    }
 
     /** True when [command] invokes `splice peer codex <verb>` directly (any binary path or quoted flags). */
     public fun isValidDirect(command: String, verb: String): Boolean {
@@ -33,14 +40,18 @@ internal class CodexHookCommands {
     }
 
     private fun unwrapLegacy(trimmed: String, verb: String): String {
-        val outer = scanTokens(trimmed)
-        val hasShellArgs = outer.size >= MIN_SHELL_WRAPPER_TOKENS && outer[1].value == "-c"
-        val script = if (hasShellArgs && outer[0].isShellBin()) outer[SHELL_SCRIPT_INDEX].value else trimmed
-        val stmt = splitStatements(script).firstOrNull { isSplicePeerCall(scanTokens(it)) }
+        val stmt = splitStatements(script(trimmed)).firstOrNull { isSplicePeerCall(scanTokens(it)) }
             ?: return "splice peer codex $verb"
         val cleaned = stripLegacyArgs(scanTokens(stmt)).toMutableList()
         cleaned[VERB_INDEX] = Token(verb, verb)
         return cleaned.joinToString(" ") { it.raw }
+    }
+
+    /** The script `sh -c` runs in [trimmed], or [trimmed] itself when it is no such call. */
+    private fun script(trimmed: String): String {
+        val outer = scanTokens(trimmed)
+        val hasShellArgs = outer.size >= MIN_SHELL_WRAPPER_TOKENS && outer[1].value == "-c"
+        return if (hasShellArgs && outer[0].isShellBin()) outer[SHELL_SCRIPT_INDEX].value else trimmed
     }
 
     private fun stripLegacyArgs(tokens: List<Token>): List<Token> {

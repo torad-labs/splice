@@ -100,7 +100,7 @@ class LaunchProfilesConfigTest {
 
     @Test
     fun `angle brackets and newlines in a block marker refuse boot at drop_blocks`() {
-        for (marker in listOf("<tag", "tag>", "line\\nbreak")) {
+        for (marker in listOf("<tag", "tag>", "line\\nbreak", "line\\rbreak")) {
             val toml = "[launch.profiles.work]\ndrop_blocks = [\"$marker\"]\n"
             assertEquals(listOf("launch.profiles.work.drop_blocks"), refusedAt(toml), marker)
         }

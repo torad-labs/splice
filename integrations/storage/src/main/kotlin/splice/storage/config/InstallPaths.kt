@@ -74,13 +74,10 @@ public class LauncherLinks {
         val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }
             .onFailure { HandledFailures.record("launcher_links.read_symlink", it) }
             .getOrNull() ?: return false
-        val normalizedShim = launchShim.toAbsolutePath().normalize()
-        return when {
-            target == launchShim || target == normalizedShim -> true
-            !target.isAbsolute -> Cancellables.runCatchingBestEffort { Files.isSameFile(link, launchShim) }
-                .onFailure { HandledFailures.record("launcher_links.is_same_file", it) }
-                .getOrDefault(false)
-            else -> false
-        }
+        if (target.isAbsolute) return target.normalize() == launchShim.toAbsolutePath().normalize()
+        // A relative target starts at the link's folder, not this process's, so its text proves nothing.
+        return Cancellables.runCatchingBestEffort { Files.isSameFile(link, launchShim) }
+            .onFailure { HandledFailures.record("launcher_links.is_same_file", it) }
+            .getOrDefault(false)
     }
 }

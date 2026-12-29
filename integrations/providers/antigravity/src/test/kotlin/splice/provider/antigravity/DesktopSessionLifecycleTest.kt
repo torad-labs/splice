@@ -9,6 +9,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -35,6 +36,11 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class DesktopSessionLifecycleTest {
     @TempDir
     lateinit var tmp: Path
+
+    private val bridges = mutableListOf<McpBridge>()
+
+    @AfterEach
+    fun closeBridges() = bridges.forEach(McpBridge::close)
 
     @Test
     fun `shutdown before open publishes never emits orphan SESSION_END and cleans up record and inbox`() = runBlocking {
@@ -266,7 +272,7 @@ internal class DesktopSessionLifecycleTest {
             object : BridgeConnected {
                 override fun connected(serverName: String) = Unit
             },
-        )
+        ).also { bridges += it }
         val envTarget =
             CoordinatorEnv(claude, strictMcp = false, cwd = project(), env = env(), log = LogSink {}, skills = shelf())
         val started = StartedAgy(connection = null, scratch = null, reason = "no agy in lifecycle test")

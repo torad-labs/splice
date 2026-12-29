@@ -130,7 +130,7 @@ class UpstreamDirectorySourceTest {
         server.start()
         try {
             val base = "http://127.0.0.1:${server.address.port}"
-            val ok = UpstreamDirectorySource(ServerUpstreamSource(url = "$base/upstreams"), dir)
+            val ok = UpstreamTexts(dir).directory(ServerUpstreamSource(url = "$base/upstreams"))
             try {
                 assertEquals(payload.get(), ok.read())
                 payload.set("""{"upstreams":[{"name":"gpu-1","url":"http://10.0.0.30:8080/v1"}]}""")
@@ -139,7 +139,7 @@ class UpstreamDirectorySourceTest {
                 ok.close()
             }
 
-            val err = UpstreamDirectorySource(ServerUpstreamSource(url = "$base/error"), dir)
+            val err = UpstreamTexts(dir).directory(ServerUpstreamSource(url = "$base/error"))
             try {
                 val failure = runCatching { err.read() }.exceptionOrNull()
                 assertEquals("upstreams URL returned HTTP 503", err.diagnosis(checkNotNull(failure)))
@@ -165,9 +165,8 @@ class UpstreamDirectorySourceTest {
         }
         server.start()
         try {
-            val huge = UpstreamDirectorySource(
+            val huge = UpstreamTexts(dir).directory(
                 ServerUpstreamSource(url = "http://127.0.0.1:${server.address.port}/huge"),
-                dir,
             )
             try {
                 val failure = withTimeout(10_000) { runCatching { huge.read() }.exceptionOrNull() }
@@ -184,21 +183,14 @@ class UpstreamDirectorySourceTest {
     @Test
     fun `command source reads stdout with cleared env and rejects non-zero exit`() = runBlocking {
         val output = """[{"name":"gpu-1","url":"http://10.0.0.21:8080/v1"}]"""
-        val ok = UpstreamDirectorySource(
-            ServerUpstreamSource(command = listOf("/usr/bin/printf", "%s", output)),
-            dir,
-        )
+        val ok = UpstreamTexts(dir).directory(ServerUpstreamSource(command = listOf("/usr/bin/printf", "%s", output)))
         assertEquals(output, ok.read())
 
-        val clearedEnv = UpstreamDirectorySource(
-            ServerUpstreamSource(command = listOf("/usr/bin/env")),
-            dir,
-        )
+        val clearedEnv = UpstreamTexts(dir).directory(ServerUpstreamSource(command = listOf("/usr/bin/env")))
         assertEquals("", clearedEnv.read(), "command must run with cleared environment")
 
-        val bad = UpstreamDirectorySource(
+        val bad = UpstreamTexts(dir).directory(
             ServerUpstreamSource(command = listOf("/bin/sh", "-c", "printf '[]'; exit 4")),
-            dir,
         )
         val failure = runCatching { bad.read() }.exceptionOrNull()
         assertEquals("upstreams command exited 4", bad.diagnosis(checkNotNull(failure)))

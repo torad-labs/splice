@@ -5,7 +5,6 @@
 // listed, with the reason where it is not.
 package splice.app.desktop
 
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
@@ -34,34 +33,8 @@ import splice.storage.config.FileHeldKey
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.Executors
-
-/** An Anthropic Messages provider whose `/v1/models` lists [ids]. */
-private class ListsProvider(ids: List<String>) {
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    private val pool = Executors.newCachedThreadPool()
-    private val listing = ids.joinToString(",", """{"data":[""", "]}") { """{"id":"$it"}""" }.toByteArray()
-    val baseUrl get() = "http://127.0.0.1:${server.address.port}"
-
-    init {
-        server.executor = pool
-        server.createContext("/") { ex ->
-            val _ = ex.requestBody.readBytes()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(200, listing.size.toLong())
-            ex.responseBody.use { it.write(listing) }
-        }
-        server.start()
-    }
-
-    fun stop() {
-        server.stop(0)
-        pool.shutdownNow()
-    }
-}
 
 class DoorCommandDaemonTest {
     private val client = HttpClient(CIO)
@@ -73,8 +46,19 @@ class DoorCommandDaemonTest {
 
     @Test
     fun `a door command starts on its head's model with its rows, or the door's whole picker`(@TempDir tmp: Path) {
-        val anthropic = ListsProvider(listOf("claude-opus-5-5"))
-        val xai = ListsProvider(listOf("grok-4.7", "grok-mini"))
+        try {
+            ModelListServer(listOf("claude-opus-5-5")).use { anthropic ->
+                ModelListServer(listOf("grok-4.7", "grok-mini")).use { xai ->
+                    launches(tmp, toml(tmp, anthropic.baseUrl, xai.baseUrl))
+                }
+            }
+        } finally {
+            client.close()
+        }
+    }
+
+    /** What each door command's launch starts on, and what the door lists, on a daemon booted from [toml]. */
+    private fun launches(tmp: Path, toml: String) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val fixture = mapOf(
             "XDG_CONFIG_HOME" to tmp.resolve("config").toString(),
@@ -85,7 +69,7 @@ class DoorCommandDaemonTest {
                 val mgmt = MgmtKey(statePaths).get()
                 val terminal = FileHeldKey(statePaths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get()
                 val daemon = Daemon(
-                    topology = TopologyLoader.parse(toml(tmp, anthropic.baseUrl, xai.baseUrl)),
+                    topology = TopologyLoader.parse(toml),
                     statePaths = statePaths,
                     log = {},
                     refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
@@ -108,9 +92,6 @@ class DoorCommandDaemonTest {
                 }
             }
         }
-        anthropic.stop()
-        xai.stop()
-        client.close()
     }
 
     /** `splice claude --json`'s providers: each one, whether it is in the picker, and why not. */

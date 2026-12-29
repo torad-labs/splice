@@ -80,7 +80,11 @@ class RoundSpliceSalvageTest {
         )
         for (failed in shapes) {
             val out = rounds.withFailureSalvage(rounds.billedAfter(spent, failed), RoundUsage()) as TurnOutcome.Failure
-            assertEquals(spent.followedBy(own), out.salvagedUsage, "$failed")
+            val billed = out.salvagedUsage
+            assertEquals(AbsorbedRounds(rounds = 1, inputTokens = 100, outputTokens = 3), billed.absorbed, "$failed")
+            assertEquals(120L, billed.inputTokens, "$failed")
+            assertEquals(10L, billed.outputTokens, "$failed")
+            assertEquals(spent.followedBy(own), billed, "$failed")
         }
     }
 

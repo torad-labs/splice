@@ -45,7 +45,7 @@ internal class CodeModeNativeCells : AutoCloseable {
     fun retain(key: String, cell: NativeCodeModeCell, notificationCallId: String): Boolean = synchronized(ownership) {
         val id = key to cell.cellId
         if (!interrupts.holds(key, cell)) {
-            if (id in completed) owned += id
+            if (completed.containsKey(id)) owned += id
             return@synchronized false
         }
         val previous = cells.putIfAbsent(id, CodeModeHeldNativeCell(cell, notificationCallId))

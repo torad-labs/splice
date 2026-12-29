@@ -40,10 +40,14 @@ class PerfQueryEvidenceLimitTest {
                 assertEquals("false", JsonScalars.str(counts, "population_complete"))
                 assertEquals("partial", JsonScalars.str(result, "status"))
                 assertTrue(result.toString().contains("request_point_limit"))
-                val cells = result.getValue("series").jsonArray.sumOf {
-                    it.jsonObject.getValue("metrics").jsonObject.size
-                }
-                assertTrue(cells <= 2_048)
+                val series = result.getValue("series").jsonArray.map { it.jsonObject }
+                val cells = series.sumOf { it.getValue("metrics").jsonObject.size }
+                assertTrue(cells in 1..2_048, "$cells cells")
+                // What was counted before the limit stays: the first request's model still shows its one arrival.
+                val firstArrival = series.filter {
+                    JsonScalars.str(it.getValue("scope").jsonObject, "model") == "model-0"
+                }.firstNotNullOf { it.getValue("metrics").jsonObject["requests_arrived"] }
+                assertEquals("1.0", JsonScalars.str(firstArrival.jsonObject, "sum"))
             } finally {
                 PerfWorkBudget.release(result)
             }

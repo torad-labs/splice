@@ -186,6 +186,8 @@ class DetachedCompactionTearTest {
             assertEquals(OK, replacement.status, replacement.describe())
             assertEquals("fresh summary", replacement.text, replacement.describe())
             awaitLog(head, "ending superseded detached compaction")
+            // Its upstream is still held, so only the cancel can end the stale drive before the release.
+            awaitLog(head, "detached compaction ended without a terminal frame")
             provider.release()
         }
     }

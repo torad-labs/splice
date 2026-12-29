@@ -23,9 +23,6 @@
 # declaration-and-wiring diff, never a rename storm. Lambda literals AT CALL SITES are untouched —
 # SAM conversion means `timed("auth") { … }` is unchanged.
 #
-# PROMOTED 2026-08-17 (HD-22 wave 4b) from the dormant .rules/kotlin/ast-grep pack, which was wired
-# to nothing and so had never run. 246 at census, cleared to 0 across 14 modules over waves 4a/4b.
-#
 # INLINE-FUNCTION PARAMETERS ARE EXEMPT (added HD-21) — a rule defect fixed, not a code defect
 # waived. 18 of the census sites were named `block`, all parameters of higher-order utilities
 # (`Cancellables.runCatchingCancellable`, `DaemonBoundary.runCatchingDaemonBoundary`,

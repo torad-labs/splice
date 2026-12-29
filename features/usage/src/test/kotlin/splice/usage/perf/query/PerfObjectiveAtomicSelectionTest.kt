@@ -21,7 +21,7 @@ class PerfObjectiveAtomicSelectionTest {
                 mapOf("model" to "selected"),
             )
         })
-        val result = service.summary(PerfQuery(0, 60_000, objectiveId = "latency"))
+        val result = service.use { it.summary(PerfQuery(0, 60_000, objectiveId = "latency")) }
         try {
             val query = result.getValue("query").jsonObject
             assertEquals("coherent", JsonScalars.str(query, "objective_revision"))
@@ -39,7 +39,7 @@ class PerfObjectiveAtomicSelectionTest {
             override fun objective(id: String): PerfObjectiveSet = PerfObjectiveSet(id, "old", completionMs = 100.0)
             override fun objectiveCohort(id: String): Map<String, String> = emptyMap()
         })
-        val result = service.summary(PerfQuery(0, 60_000, objectiveId = "latency"))
+        val result = service.use { it.summary(PerfQuery(0, 60_000, objectiveId = "latency")) }
         try { assertEquals("error", JsonScalars.str(result, "status")) } finally { PerfWorkBudget.release(result) }
     }
 }

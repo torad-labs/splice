@@ -16,7 +16,8 @@
 // route then waits for Claude Code to register that id ([SessionArrival], with a deadline) and answers one of:
 //   200  the member is up, with an empty body: the page reads its session off the team.
 //   404  no such team or slot.   409  nothing started, and the reason (archived, already running, not launchable).
-//   502  the terminal would not open.   503  there is no terminal to start it in.
+//   502  the terminal would not open, or opened and could not be recorded (SessionPanes), which closes it again: splice
+//        could not reach the member after a restart.   503  there is no terminal to start it in.
 //   202  the terminal opened and Claude Code is asking something before it registers (its folder trust question, a
 //        first-run prompt), also with an empty body. The slot stays bound and the pane stays open; the page
 //        reads the question off .../screen and answers it on his click only, through .../answer. splice never answers
@@ -43,11 +44,13 @@ import kotlinx.serialization.json.put
 import splice.core.session.SessionPane
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 import splice.sessions.http.Refusal
 import splice.sessions.http.Refusals
 import splice.sessions.http.SessionDrive
 import splice.sessions.prompt.ScreenChoices
+import splice.sessions.registry.SESSION_PANES_FILE
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
 import splice.sessions.teams.Team
@@ -67,6 +70,8 @@ private const val NOT_REGISTERED_CODE = "not_registered"
 
 // why: enough of the bottom of the screen to read the question a prompt asks, and not a page of scrollback.
 internal const val SCREEN_TAIL_LINES = 12
+private const val UNRECORDED =
+    "the terminal opened but could not be recorded in $SESSION_PANES_FILE, so the member was not started: "
 private const val NO_TERMINAL = "splice has no terminal to start sessions in yet"
 
 /** The member a request names, or the reply that says there is none. */
@@ -92,6 +97,9 @@ public class TeamStart(
 ) {
     /** How a screen is read for a question asked before the session registers: the drive's own reading. */
     private val choices = ScreenChoices()
+
+    /** How a start that never registered ends. */
+    private val unregistered = UnregisteredPane()
 
     /** The slots a start is under way for, by team id and slot id (the header's ONE START AT A TIME PER SLOT). */
     private val starting: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
@@ -190,15 +198,29 @@ public class TeamStart(
         return Cancellables.runCatchingCleanup {
             driving.terminal.open(session, command.argv + flags, folder)
         }.fold(
-            onSuccess = { pane ->
-                driving.panes.remember(session, pane)
-                awaitUp(store, driving, member, session, pane)
-            },
+            onSuccess = { pane -> record(store, driving, member, session, pane) },
             onFailure = {
                 giveBack(store, member, session)
                 Refusals.reply(HttpStatusCode.BadGateway, "the terminal would not open: ${it.message}")
             },
         )
+    }
+
+    /** Records [pane] as [session]'s, then waits for the member to come up. A pane that cannot be recorded is closed and
+     *  the slot given back: splice could not reach the member there after a restart. */
+    private suspend fun record(
+        store: TeamStore,
+        driving: SessionDriver,
+        member: Located.Member,
+        session: String,
+        pane: SessionPane,
+    ): JsonReply {
+        val failure = Cancellables.runCatchingCleanup { driving.panes.remember(session, pane) }.exceptionOrNull()
+            ?: return awaitUp(store, driving, member, session, pane)
+        val closing = Cancellables.runCatchingCleanup { driving.terminal.close(pane) }
+            .fold({ "" }, { "; its terminal would not close: ${it.message}" })
+        giveBack(store, member, session)
+        return Refusals.reply(HttpStatusCode.BadGateway, UNRECORDED + SafeFailureText.render(failure) + closing)
     }
 
     /** A slot whose start stopped on a question: its session never registered (a member that came up and later ended
@@ -252,25 +274,17 @@ public class TeamStart(
         session: String,
         pane: SessionPane,
     ): JsonReply {
-        // The bottom of the screen, blank lines dropped: the question a prompt is holding on is the last thing on it.
-        val screen = Cancellables.runCatchingCleanup { driving.terminal.screen(pane) }
-            .fold(
-                { it.lines().filter(String::isNotBlank).takeLast(SCREEN_TAIL_LINES).joinToString("\n") },
-                { "(the screen could not be read: ${it.message})" },
-            )
-        val closing = Cancellables.runCatchingCleanup { driving.terminal.close(pane) }
-            .fold({ "" }, { "; its terminal would not close: ${it.message}" })
-        driving.panes.forget(session)
+        val ended = unregistered.end(driving, session, pane)
         giveBack(store, member, session)
         val said = "${member.slot.id} did not start: Claude Code had not registered after ${ARRIVAL_SECONDS}s"
         return JsonReply(
             HttpStatusCode.GatewayTimeout,
             buildJsonObject {
-                put("error", said + closing)
+                put("error", said + ended.closing)
                 // The same fact by name, with the wait as a number: the card says "Waited 45 s" from these two.
                 put("code", NOT_REGISTERED_CODE)
                 put("waited_s", ARRIVAL_SECONDS)
-                put("screen", screen)
+                put("screen", ended.screen)
             }.toString(),
         )
     }

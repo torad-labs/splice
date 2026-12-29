@@ -24,7 +24,7 @@ internal object PerfEvidencePageMetadata {
         fields.remove("known_matching")?.let { fields["known_matching_events"] = it }
         fields["record_unit"] = JsonPrimitive("observation")
         fields["source"] = JsonPrimitive("observations")
-        fields["join"] = JsonPrimitive("requestId across all pages; observationId deduplicated")
+        fields["join"] = JsonPrimitive("boot_id+request_id across all pages; boot_id+observation_id deduplicated")
         return JsonObject(fields)
     }
 }

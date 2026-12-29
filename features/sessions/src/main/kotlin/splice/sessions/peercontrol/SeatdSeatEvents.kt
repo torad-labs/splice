@@ -45,9 +45,13 @@ import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 import java.io.BufferedReader
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 // why: seatd's usage exit (`seatd help`): a seatd whose subscribe takes no --all or --until-stdin-closes.
 private const val SEATD_USAGE_EXIT = 2
+
+// why: a seatd that refuses says so and exits at once; a program still running after this is no refusal of seatd's.
+private const val REFUSAL_EXIT_MS = 2_000L
 
 // why: a refused subscription waits this, doubled per refusal in a row; a restarting seatd is back within a second.
 private const val RESUBSCRIBE_FIRST_MS = 1_000L
@@ -184,8 +188,11 @@ public class SeatdSeatEvents(
     private suspend fun follow(process: Process, reader: BufferedReader): Held {
         val first = line(reader)
         if (first == null || !accepted(first)) {
-            val code = runInterruptible(io) { process.waitFor() }
-            return if (code == SEATD_USAGE_EXIT) Held.UNSUPPORTED else Held.REFUSED
+            val exited = runInterruptible(io) {
+                process.outputStream.close()
+                process.waitFor(REFUSAL_EXIT_MS, TimeUnit.MILLISECONDS)
+            }
+            return if (exited && process.exitValue() == SEATD_USAGE_EXIT) Held.UNSUPPORTED else Held.REFUSED
         }
         namesStale = true
         detailsStale = true
@@ -193,7 +200,7 @@ public class SeatdSeatEvents(
         log("[seatd] following seat events\n")
         while (true) {
             val next = line(reader) ?: return Held.ENDED
-            if (OUTPUT_EVENT !in next) parse(next)?.let(::take)
+            if (OUTPUT_EVENT !in next) parse(next)?.let { take(it) }
         }
     }
 
@@ -218,12 +225,13 @@ public class SeatdSeatEvents(
         )
     }
 
-    private fun take(event: SeatEvent) {
+    /** Lays [event] over the view, then tells a seat's end, waiting for a reader of [exits] with too many before him. */
+    private suspend fun take(event: SeatEvent) {
         synchronized(lock) {
             sinceList?.add(event)
             apply(event)
         }
-        if (event.kind == "exit" && event.seat != null) ended.tryEmit(event.seat)
+        if (event.kind == "exit" && event.seat != null) ended.emit(event.seat)
     }
 
     /** One event onto the view; the caller holds [lock]. */

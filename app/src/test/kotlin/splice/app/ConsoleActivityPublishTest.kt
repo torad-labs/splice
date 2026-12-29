@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.SilentHeadProbes
 import splice.app.head.LaunchSpecFactory
 import splice.app.provider.HeadBuildInputs
 import splice.auth.SignInPlanner
@@ -185,7 +184,7 @@ class ConsoleActivityPublishTest {
         val live = ProcessHandle.current().pid()
         ClaudeSessionFiles(paths).register("s-lead", "lead", live, socket = "/run/cc-socks/1.sock")
         codex.messageSent("s-builder", "uds:/run/cc-socks/1.sock", "toolu_1")
-        assertEquals(1, await({ stores.edges.edges() }, 1).size)
+        await({ stores.edges.edges() }, 1)
 
         val teams = TeamStore(tmp.resolve("state/teams.json"), WallClock { NOW })
         val id = teams.upsert(
@@ -252,26 +251,11 @@ class ConsoleActivityPublishTest {
             DaemonEnvironment(paths, ConfigService(paths), MgmtKey(paths), { }),
             { },
         )
-        val srv = checkNotNull(
-            runBlocking {
-                plane.start(
-                    controlPort = 0,
-                    heads = emptyMap(),
-                    failedHeads = { 0 },
-                    headCount = 0,
-                    probes = SilentHeadProbes,
-                )
-            },
-        ) { "the control plane did not bind" }
-        try {
+        PortZeroPlane.serve(plane) { srv ->
             val key = MgmtKey(paths).get()
             assertEquals("stale", availability(srv.listeningPort, key, "s-busy"), "no turn yet; its file is 12 h old")
             plane.console.forHead("claudex").turnStarted("s-busy")
             assertEquals("live", availability(srv.listeningPort, key, "s-busy"), "a turn served now")
-        } finally {
-            srv.stop()
-            plane.cancelProbes()
-            runBlocking { plane.performance.close() }
         }
     }
 

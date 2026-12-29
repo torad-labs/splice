@@ -41,27 +41,22 @@ private const val HOUR = 60 * 60 * 1000L
  *  it is reconciled against have to lose exactly the hours it loses (HistoryWindow.onTheHour). */
 private val SEVEN_DAY_CUT = (NOW - 7 * DAY) / HOUR * HOUR
 
-private fun at(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long =
-    ZonedDateTime.of(year, month, day, hour, minute, 0, 0, UTC).toInstant().toEpochMilli()
-
-private fun row(ts: Long): String = """{"ts":$ts,"model":"m","outcome":"ok","in_tokens":7}"""
-
 class HistoryRoutesTest {
     @Test
     fun `what splice holds reads back by day, from the oldest record's own moment`(@TempDir tmp: Path) {
         val paths = paths(tmp)
         write(
             paths,
-            at(2026, 10, 8, 9, 30),
-            at(2026, 10, 8, 17, 5),
-            at(2026, 10, 10, 15, 11),
+            utcMinute(2026, 10, 8, 9, 30),
+            utcMinute(2026, 10, 8, 17, 5),
+            utcMinute(2026, 10, 10, 15, 11),
         )
 
         val body = ok(routes(paths).read(HistoryWindow(7, UTC)))
 
         assertEquals(3, body.getValue("held").jsonObject.getValue("turns").jsonPrimitive.int)
         assertEquals(
-            at(2026, 10, 8, 9, 30),
+            utcMinute(2026, 10, 8, 9, 30),
             body.getValue("held").jsonObject.getValue("oldest_epoch_ms").jsonPrimitive.long,
             "the bar begins at the oldest record's own minute, which is what Since names",
         )
@@ -83,11 +78,11 @@ class HistoryRoutesTest {
         val paths = paths(tmp)
         write(
             paths,
-            at(2026, 10, 1, 12, 0), // gone: days before the cut
-            at(2026, 10, 3, 14, 10), // gone: the cut day, an hour before the cut
-            at(2026, 10, 3, 14, 59), // gone: the last minute before the hour the cut lands on
-            at(2026, 10, 3, 15, 10), // kept: inside that hour, which goes whole or not at all
-            at(2026, 10, 9, 8, 0), // kept
+            utcMinute(2026, 10, 1, 12, 0), // gone: days before the cut
+            utcMinute(2026, 10, 3, 14, 10), // gone: the cut day, an hour before the cut
+            utcMinute(2026, 10, 3, 14, 59), // gone: the last minute before the hour the cut lands on
+            utcMinute(2026, 10, 3, 15, 10), // kept: inside that hour, which goes whole or not at all
+            utcMinute(2026, 10, 9, 8, 0), // kept
         )
 
         val body = ok(routes(paths).read(HistoryWindow(35, UTC), proposedDays = "7"))
@@ -113,25 +108,36 @@ class HistoryRoutesTest {
     @Test
     fun `a yes saves the window and deletes exactly the turns that were counted`(@TempDir tmp: Path) {
         val paths = paths(tmp)
-        val old = at(2026, 10, 1, 12, 0)
+        val old = utcMinute(2026, 10, 1, 12, 0)
         // 14:50 and 15:13 sit either side of the hour the cut lands on, so the generation holding
         // both is the one that has to be rewritten rather than kept or deleted whole.
-        write(paths, old, at(2026, 10, 3, 14, 50), at(2026, 10, 3, 15, 13), at(2026, 10, 9, 8, 0))
+        write(
+            paths,
+            old,
+            utcMinute(2026, 10, 3, 14, 50),
+            utcMinute(2026, 10, 3, 15, 13),
+            utcMinute(2026, 10, 9, 8, 0),
+        )
         val archived = paths.perfArchiveDir.resolve(
             PerfArchiveName(paths.perfStatsFile("h").fileName.toString()).of(old),
         )
-        Files.writeString(archived, row(old) + "\n")
+        Files.writeString(archived, requestRow(old) + "\n")
         val saved = ArrayList<String>()
         val routes = routes(paths, HistoryWindowStore { saved += it; null })
         val offered = ok(routes.read(HistoryWindow(35, UTC), proposedDays = "7")).getValue("cut").jsonObject
         val moment = offered.getValue("cutoff_epoch_ms").jsonPrimitive.long
+        assertEquals(
+            3,
+            offered.getValue("turns").jsonPrimitive.int,
+            "the offer counts the two live rows before the cut and the archived one",
+        )
 
         ok(routes.save("""{"days":7,"delete_before_epoch_ms":$moment}"""))
 
         assertEquals(listOf("7"), saved, "the window the person chose is what was persisted")
         assertEquals(
-            listOf(at(2026, 10, 3, 15, 13), at(2026, 10, 9, 8, 0)),
-            Files.readAllLines(paths.perfStatsFile("h")).map { stampOf(it) },
+            listOf(utcMinute(2026, 10, 3, 15, 13), utcMinute(2026, 10, 9, 8, 0)),
+            Files.readAllLines(paths.perfStatsFile("h")).map { stampOfRow(it) },
             "the straddled generation keeps its newer rows and loses only the older ones",
         )
         assertFalse(Files.exists(archived), "a generation with nothing left in it goes whole")
@@ -142,7 +148,7 @@ class HistoryRoutesTest {
     @Test
     fun `a moment the window does not reach is refused, and nothing is saved or deleted`(@TempDir tmp: Path) {
         val paths = paths(tmp)
-        write(paths, at(2026, 10, 3, 15, 10), at(2026, 10, 9, 8, 0))
+        write(paths, utcMinute(2026, 10, 3, 15, 10), utcMinute(2026, 10, 9, 8, 0))
         val saved = ArrayList<String>()
         val routes = routes(paths, HistoryWindowStore { saved += it; null })
 
@@ -157,10 +163,9 @@ class HistoryRoutesTest {
     @Test
     fun `a turn with no readable timestamp is never counted into a cut and never deleted`(@TempDir tmp: Path) {
         val paths = paths(tmp)
-        write(paths, at(2026, 10, 1, 12, 0))
         Files.writeString(
             paths.perfStatsFile("h"),
-            row(at(2026, 10, 1, 12, 0)) + "\n" + """{"model":"m","outcome":"torn"}""" + "\n",
+            requestRow(utcMinute(2026, 10, 1, 12, 0)) + "\n" + """{"model":"m","outcome":"torn"}""" + "\n",
         )
         val routes = routes(paths)
 
@@ -184,7 +189,7 @@ class HistoryRoutesTest {
     @Test
     fun `a reading that is not whole says so and refuses to delete on it`(@TempDir tmp: Path) {
         val paths = paths(tmp)
-        write(paths, at(2026, 10, 3, 15, 10))
+        write(paths, utcMinute(2026, 10, 3, 15, 10))
         // A directory wearing a record's name: something is there, and splice cannot read it.
         Files.createDirectories(paths.stateDir.resolve("other-perf.jsonl"))
         val saved = ArrayList<String>()
@@ -206,7 +211,7 @@ class HistoryRoutesTest {
     @Test
     fun `a window that is not a number of days or the word forever is refused by name`(@TempDir tmp: Path) {
         val paths = paths(tmp)
-        write(paths, at(2026, 10, 9, 8, 0))
+        write(paths, utcMinute(2026, 10, 9, 8, 0))
 
         // The console's picker cannot send these, so whoever reads this refusal is editing
         // splice.toml or the env var in a terminal, and needs to see what they wrote.
@@ -225,7 +230,7 @@ class HistoryRoutesTest {
     @Test
     fun `forever names no cut, so a save under it deletes nothing`(@TempDir tmp: Path) {
         val paths = paths(tmp)
-        write(paths, at(2026, 1, 1, 1, 0), at(2026, 10, 9, 8, 0))
+        write(paths, utcMinute(2026, 1, 1, 1, 0), utcMinute(2026, 10, 9, 8, 0))
         val saved = ArrayList<String>()
         val routes = routes(paths, HistoryWindowStore { saved += it; null })
 
@@ -244,7 +249,7 @@ class HistoryRoutesTest {
     @Test
     fun `the rate is measured over the last week, not over everything held`(@TempDir tmp: Path) {
         val paths = paths(tmp)
-        write(paths, at(2026, 1, 1, 1, 0), at(2026, 10, 9, 8, 0))
+        write(paths, utcMinute(2026, 1, 1, 1, 0), utcMinute(2026, 10, 9, 8, 0))
 
         val body = ok(routes(paths).read(HistoryWindow(null, UTC)))
 
@@ -264,23 +269,23 @@ class HistoryRoutesTest {
         val paths = paths(tmp)
         write(
             paths,
-            at(2026, 10, 9, 23, 59), // yesterday, a minute before midnight: gone
-            at(2026, 10, 10, 0, 1), // today, a minute after it: kept
-            at(2026, 10, 10, 15, 11), // today: kept
+            utcMinute(2026, 10, 9, 23, 59), // yesterday, a minute before midnight: gone
+            utcMinute(2026, 10, 10, 0, 1), // today, a minute after it: kept
+            utcMinute(2026, 10, 10, 15, 11), // today: kept
         )
         val routes = routes(paths)
 
         val proposed = ok(routes.read(HistoryWindow(35, UTC), proposedDays = "0"))
         val cut = proposed.getValue("cut").jsonObject
-        assertEquals(at(2026, 10, 10, 0, 0), cut.getValue("cutoff_epoch_ms").jsonPrimitive.long)
+        assertEquals(utcMinute(2026, 10, 10, 0, 0), cut.getValue("cutoff_epoch_ms").jsonPrimitive.long)
         assertEquals(1, cut.getValue("turns").jsonPrimitive.int, "only yesterday's turn is on offer")
         assertTrue(proposed.getValue("window").jsonObject.getValue("nothing").jsonPrimitive.content.toBoolean())
 
-        ok(routes.save("""{"days":0,"delete_before_epoch_ms":${at(2026, 10, 10, 0, 0)}}"""))
+        ok(routes.save("""{"days":0,"delete_before_epoch_ms":${utcMinute(2026, 10, 10, 0, 0)}}"""))
 
         assertEquals(
-            listOf(at(2026, 10, 10, 0, 1), at(2026, 10, 10, 15, 11)),
-            Files.readAllLines(paths.perfStatsFile("h")).map { stampOf(it) },
+            listOf(utcMinute(2026, 10, 10, 0, 1), utcMinute(2026, 10, 10, 15, 11)),
+            Files.readAllLines(paths.perfStatsFile("h")).map { stampOfRow(it) },
             "today's spend is still there, which is what the Day figure is measured against",
         )
     }
@@ -290,7 +295,7 @@ class HistoryRoutesTest {
         @TempDir tmp: Path,
     ) {
         val paths = paths(tmp)
-        write(paths, at(2026, 10, 1, 12, 0), at(2026, 10, 9, 8, 0))
+        write(paths, utcMinute(2026, 10, 1, 12, 0), utcMinute(2026, 10, 9, 8, 0))
         val routes = routes(paths, others = HistoryStores { "the hourly totals are locked" })
 
         val body = ok(routes.save("""{"days":7,"delete_before_epoch_ms":$SEVEN_DAY_CUT}"""))
@@ -307,7 +312,7 @@ class HistoryRoutesTest {
     }
 
     private fun write(paths: StatePaths, vararg stamps: Long) {
-        Files.writeString(paths.perfStatsFile("h"), stamps.joinToString("\n") { row(it) } + "\n")
+        Files.writeString(paths.perfStatsFile("h"), stamps.joinToString("\n") { requestRow(it) } + "\n")
     }
 
     private fun routes(
@@ -319,7 +324,4 @@ class HistoryRoutesTest {
     private fun ok(reply: splice.http.JsonReply) = Json.parseToJsonElement(
         reply.body.also { assertEquals(HttpStatusCode.OK, reply.status, it) },
     ).jsonObject
-
-    private fun stampOf(line: String): Long = Json.parseToJsonElement(line).jsonObject
-        .getValue("ts").jsonPrimitive.long
 }

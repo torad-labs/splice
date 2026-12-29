@@ -36,6 +36,10 @@
 package splice.head.transport
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -77,8 +81,6 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** What one upstream connection does with its turn. */
@@ -121,10 +123,6 @@ private const val PERF_POLL_MS = 50L
 private val CLIENT_MESSAGE_ID = Regex("\"id\":\"(msg_[^\"]+)\"")
 
 private const val HOLD_MS = 6_000L
-
-/** V4-116: the armed mid-output stall-re-anchor tier the stall arms run under. A reply inside a
- *  few multiples of this can only have come from the tier — the heads' streamIdle is 120_000ms. */
-private const val STALL_TIER_MS = 1_000L
 private const val SCENARIO_PREFIX = "tear-scenario-"
 private val SCENARIO_MARKER = Regex("${SCENARIO_PREFIX}\\d+")
 
@@ -140,7 +138,7 @@ private const val REANCHORS_FIELD = "\"reanchors\":"
 private const val FROM_SCRATCH_FIELD = "\"reanchors_from_scratch\":"
 
 /** The re-sends the post made itself, below the round. */
-private const val RETRIES_FIELD = "\"retries\":"
+private const val RETRIES_FIELD = "retries"
 
 /** An Anthropic-shaped upstream that can die mid-response. [acts] is consumed by request index within
  *  the scenario marker carried by that turn, the last entry repeating, so an authorized retry from an
@@ -374,21 +372,12 @@ class MidStreamTearContinuesTest {
     private var prefillPort = 0
     private var honestPort = 0
 
-    /** V4-116: the two heads with the mid-output stall tier ARMED. Everything else about them is
-     *  the same head, so an arm that passes here and fails on [prefillPort] is measuring the tier
-     *  and nothing else. 1000ms is far below the 120s streamIdle these heads run under — a reply
-     *  inside a couple of seconds can only have come from the stall tier. */
-    private var stallPrefillPort = 0
-    private var stallHonestPort = 0
-
     @BeforeAll
     fun setUp(@TempDir tempDir: Path) = runBlocking {
         tmp = tempDir
         upstream.start()
         prefillPort = startHead(prefill = true)
         honestPort = startHead(prefill = false)
-        stallPrefillPort = startHead(prefill = true, stallMs = STALL_TIER_MS)
-        stallHonestPort = startHead(prefill = false, stallMs = STALL_TIER_MS)
         // no warm-up: each head binds before start returns (Ktor Netty bind(...).sync(); V4-139)
     }
 
@@ -402,7 +391,7 @@ class MidStreamTearContinuesTest {
      *  the port (0, so the OS assigns one with no lease-then-bind window) is known only after. */
     private val perfFiles = mutableMapOf<Int, java.nio.file.Path>()
 
-    private suspend fun startHead(prefill: Boolean, stallMs: Long? = null): Int {
+    private suspend fun startHead(prefill: Boolean): Int {
         val id = heads.size
         val provider = PassthroughProvider(
             tuning = ProviderTuning(
@@ -416,15 +405,8 @@ class MidStreamTearContinuesTest {
                 auth = TearTestAuth(),
                 locations = ProviderLocations(baseUrl = upstream.baseUrl),
                 // Deliberately large: no watchdog may fire inside these windows, or the arms
-                // measure a stall instead of a tear. [stallMs] arms the V4-116 mid-output
-                // stall-re-anchor tier — the ONLY tier small enough to fire here, which is what
-                // makes the stall arms below measure the re-anchor rather than the tear.
-                watchdog = WatchdogBudget(
-                    120.seconds,
-                    120.seconds,
-                    300.seconds,
-                    stallReanchor = stallMs?.milliseconds ?: Duration.INFINITE,
-                ),
+                // measure a stall instead of a tear.
+                watchdog = WatchdogBudget(120.seconds, 120.seconds, 300.seconds),
             ),
             quirks = PassthroughQuirks(
                 providerTag = if (prefill) "deepseek-like" else "muse-like",
@@ -606,7 +588,8 @@ class MidStreamTearContinuesTest {
         // V4-444: and the ROW says which kind of re-POST that was: the post's own retry, which no
         // round controller made and no re-anchor budget paid for.
         val row = perfRow(honestPort, before, received)
-        assertTrue(row.contains(RETRIES_FIELD + "1"), "the re-send is one retry of the post, got: " + row)
+        val retries = Json.parseToJsonElement(row).jsonObject[RETRIES_FIELD]?.jsonPrimitive?.int
+        assertEquals(1, retries, "the re-send is one retry of the post, got: " + row)
         assertFalse(row.contains(REANCHORS_FIELD), "no round was started for it, got: " + row)
         assertFalse(row.contains(FROM_SCRATCH_FIELD), "and none was started over, got: " + row)
     }

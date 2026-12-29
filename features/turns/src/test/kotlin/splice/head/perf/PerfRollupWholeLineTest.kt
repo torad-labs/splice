@@ -81,11 +81,4 @@ class PerfRollupWholeLineTest {
         assertEquals(50, counted.get())
         assertEquals(50, wholeLines(file).size)
     }
-
-    private fun awaitPerfWrites(file: Path, stats: PerfStats) {
-        // The tracked append finishes its whole-line callback before this file's write settles.
-        assertTrue(AsyncFileIo.awaitFile(file)) {
-            "Perf writes did not settle: sink=${stats.sink.status()}, lane=${AsyncFileIo.workSnapshot}"
-        }
-    }
 }

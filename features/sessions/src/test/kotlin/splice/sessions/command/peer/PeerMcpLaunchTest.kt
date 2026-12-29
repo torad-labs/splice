@@ -7,6 +7,7 @@ package splice.sessions.command.peer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.util.EnvReader
 import splice.sessions.peerhost.PeerMcpLaunch
@@ -27,7 +28,8 @@ class PeerMcpLaunchTest {
     fun `the peer server is one word right after the binary, naming the peer server alone`() {
         val argv = peer.inFront(listOf("/bin/claude", "-p", "--", "--draw", "a chart"))
         assertEquals("/bin/claude", argv.first())
-        val config = argv[1].substringAfter("--mcp-config=")
+        assertTrue(argv[1].startsWith("--mcp-config="), argv[1])
+        val config = argv[1].removePrefix("--mcp-config=")
         assertEquals(
             setOf("splice-peers"),
             Json.parseToJsonElement(config).jsonObject.getValue("mcpServers").jsonObject.keys,

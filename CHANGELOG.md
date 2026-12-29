@@ -21,6 +21,12 @@
   Claude Desktop chats. One file installs and updates both. Splice doesn't run it and gives chats no way to reach it.
 
 ### Fixed
+- **`splice add provider` accepts a definition whose door command names its provider**, as the guide writes it.
+- **`splice check-config` reports a tier or row that names a model a fixed list doesn't have**, instead of passing and
+  skipping the route at start, and `splice doctor` names a provider the gateway serves no model of.
+- **A provider whose credential command fails says what the command said**, not only "signed out".
+- **`error_messages = "whole"` keeps the addresses in a provider's message.**
+- **`splice perf` lists turns made with your own Claude login.**
 - **`picker` in `splice.toml` works on the gateway.** `picker = false` keeps a provider out of `/model` (its models still
   run when named, and `splice claude` says why), and `picker = true` lists every model its endpoint lists.
 - **What a person sends to a Cowork chat from Torad Code no longer waits for an idle computer.** It goes in while they

@@ -19,8 +19,9 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -137,7 +138,7 @@ class SeatWatchersE2ETest {
                     assertFalse("cc-worker" in names(get("/api/peers")), "a peer whose seat ended is still listed")
                 }
             } finally {
-                scope.cancel()
+                runBlocking { scope.coroutineContext.job.cancelAndJoin() } // its writes end before the folder is deleted
             }
         } finally {
             owner.destroyForcibly().waitFor()
@@ -165,7 +166,7 @@ class SeatWatchersE2ETest {
                 withTimeout(SEAT_EVENT_MS) { while (store.get("cc-worker") != null) delay(LOOK_MS) }
             }
         } finally {
-            scope.cancel()
+            runBlocking { scope.coroutineContext.job.cancelAndJoin() } // its writes end before the folder is deleted
             owner.destroyForcibly().waitFor()
         }
     }

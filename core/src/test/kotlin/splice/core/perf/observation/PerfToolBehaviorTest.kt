@@ -56,7 +56,8 @@ class PerfToolBehaviorTest {
         val refining = AtomicBoolean(true)
         val executor = Executors.newSingleThreadExecutor()
         try {
-            val refined = executor.submit { while (refining.get()) request.update(PerfScope(transport = "http")) }
+            val refine = Runnable { while (refining.get()) request.update(PerfScope(transport = "http")) }
+            val refined = executor.submit(refine)
             val kept = (1..100_000).all { turn ->
                 request.update(PerfScope(transport = "ws"), PerfLinks(turnId = "turn-$turn"))
                 request.links.turnId == "turn-$turn"

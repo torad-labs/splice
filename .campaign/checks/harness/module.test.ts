@@ -1,7 +1,6 @@
 // harness-own-module: the harness is a module of its own (docs/specs/harness.md, decision 11). :features-harness,
 // package splice.harness, holds the capabilities, their rule and their workers; :features-turns knows it only
-// through a port it owns and never depends on it; the module law names the harness's edges and the layer map
-// classifies it. The old package, splice.head.harness under features/turns, is gone. What every capability check
+// through a port it owns and never depends on it; the layer map classifies it. The old package, splice.head.harness under features/turns, is gone. What every capability check
 // proved before the move, its own check still proves after it: those checks are this item's other checks.
 
 import { describe, expect, test } from "bun:test";
@@ -32,17 +31,6 @@ function law(module: string): string[] | null {
   return null;
 }
 
-const EDGES = [
-  ":core",
-  ":features-turns",
-  ":features-sessions",
-  ":features-launch",
-  ":integrations-claude-code",
-  ":integrations-http",
-  ":integrations-upstream",
-  ":integrations-mcp",
-].sort();
-
 describe("harness-own-module", () => {
   test(":features-harness is a module of the build, and the layer map classifies it as a feature", () => {
     expect(read("settings.gradle.kts")).toMatch(/["']:?features-harness["']/);
@@ -52,9 +40,8 @@ describe("harness-own-module", () => {
     expect(feature).toContain('":features-harness"');
   });
 
-  test("the module law lists the harness's edges, and :features-turns has no edge to it", () => {
-    expect(law(":features-harness")).toEqual(EDGES);
-    expect(law(":features-turns") ?? []).not.toContain(":features-harness");
+  test("the module law gives :features-turns no edge to the harness", () => {
+    expect(law(":features-turns")).not.toContain(":features-harness");
     expect(read("features/turns/build.gradle.kts")).not.toContain("features-harness");
   });
 

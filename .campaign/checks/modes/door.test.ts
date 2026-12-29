@@ -5,7 +5,8 @@
 // gets the handler's text as the call's result (an error result when the handler refuses the input), and later
 // requests carry the call and its result back where the model made them. A head splice.toml turns it off for, Claude
 // Desktop's own sessions (the template's manifest leaves them out) and a splice with no [modes.template] are not
-// offered it; a session on a head's own command and the terminal's `claude` on the door are.
+// offered it; a session on a head's own command and the terminal's `claude` on the door are. The ccdsession mode
+// ships on, so its tools are offered beside the template's wherever its manifest allows, mode by mode in name order.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { turnOn } from "../desktop/lib/desktop.ts";
@@ -21,6 +22,8 @@ setDefaultTimeout(120_000);
 
 const SYSTEM = "You are Claude Code, Anthropic's official CLI for Claude.";
 const ASTRA = "claude-astra--astra-large";
+/** The tools of the ccdsession mode, which ships on for every caller but Claude Desktop (modes/ccdsession/mode.toml). */
+const CCD = ["spawn_task", "dismiss_task", "mark_chapter"].map((t) => `mcp__ccd_session__${t}`);
 
 let up: AgentProvider;
 let s: Splice;
@@ -63,7 +66,7 @@ describe("modes-door", () => {
     expect(got.length).toBe(2);
     const prompt = templatePrompt();
     for (const t of got) {
-      expect(names(t.body)).toEqual(["Read", TOOL]);
+      expect(names(t.body)).toEqual(["Read", ...CCD, TOOL]);
       expect(toolsOf(t.body).at(-1)).toEqual(templateTool());
       expect(systemText(t.body).trimEnd().endsWith(prompt)).toBe(true);
       expect(systemText(t.body).startsWith(SYSTEM)).toBe(true);
@@ -123,7 +126,7 @@ describe("modes-door", () => {
   test("a head splice.toml turns it off for is not offered it", async () => {
     const { session, sent } = await first(borealis, `Plan ${mark()}.`);
     expect(sent.status).toBe(200);
-    expect(names(up.of(session).at(-1)!.body)).toEqual(["Read"]);
+    expect(names(up.of(session).at(-1)!.body)).toEqual(["Read", ...CCD]);
     expect(systemText(up.of(session).at(-1)!.body)).not.toContain(templatePrompt());
   });
 
@@ -133,7 +136,7 @@ describe("modes-door", () => {
     const here = crypto.randomUUID();
     const t = await doorSend(x.url, x.key, here, [{ role: "user", content: [{ type: "text", text: `Plan ${mark()}.` }] }], ASTRA);
     expect(t.status, t.body).toBe(200);
-    expect(names(up.of(here).at(-1)!.body)).toEqual(["Read", TOOL]);
+    expect(names(up.of(here).at(-1)!.body)).toEqual(["Read", ...CCD, TOOL]);
 
     const d = turnOn(s, "--model", ASTRA);
     const desk = crypto.randomUUID();
@@ -152,7 +155,7 @@ describe("modes-door: shipped off", () => {
       const l = await launch(plain, "claude-astra");
       const { session, sent } = await first(l, `Plan ${mark()}.`);
       expect(sent.status).toBe(200);
-      expect(names(up.of(session).at(-1)!.body)).toEqual(["Read"]);
+      expect(names(up.of(session).at(-1)!.body)).toEqual(["Read", ...CCD]);
     } finally {
       await plain.dispose();
     }

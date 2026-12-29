@@ -38,7 +38,12 @@ public class QuotaHistory(
 ) {
     private val file: Path =
         headQuotaFile.resolveSibling("${headQuotaFile.fileName.toString().removeSuffix(".json")}-history.jsonl")
+
+    /** The reading of the newest line written: a change whose line was lost is still a change at the next reading. */
     private var last: QuotaSnapshot? = null
+
+    /** The last write failed. Each repeat of the lost reading tries again, so only the first failure is logged. */
+    private var failing = false
 
     /** The same file under another login's name: a login added to a running head writes where its head does. */
     public fun forLogin(other: String): QuotaHistory = QuotaHistory(headQuotaFile, other, log)
@@ -48,11 +53,18 @@ public class QuotaHistory(
     public fun kept(reading: QuotaSnapshot, text: String) {
         if (reading.isEmpty) return
         val before = last
-        last = reading
         if (before != null && sameStanding(before, reading)) return
         val line = "{\"login\":${JsonPrimitive(login)},\"reading\":$text}"
-        Cancellables.runCatchingCancellable { JsonlSink.appendLine(file, line, QUOTA_HISTORY_MAX_BYTES) }
-            .onFailure { log("[quota] ${file.fileName} write FAILED (${SafeFailureText.render(it)})\n") }
+        Cancellables.runCatchingCancellable { JsonlSink.appendLine(file, line, QUOTA_HISTORY_MAX_BYTES) }.fold(
+            onSuccess = {
+                last = reading
+                failing = false
+            },
+            onFailure = {
+                if (!failing) log("[quota] ${file.fileName} write FAILED (${SafeFailureText.render(it)})\n")
+                failing = true
+            },
+        )
     }
 
     private fun sameStanding(a: QuotaSnapshot, b: QuotaSnapshot): Boolean =

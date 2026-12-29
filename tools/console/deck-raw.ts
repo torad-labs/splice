@@ -58,8 +58,7 @@ function eachDeclaration(css: string, each: (d: Declaration) => void): void {
   for (let i = 0; i < css.length; i++) {
     const c = css[i];
     if (c === '"' || c === "'") {
-      const close = css.indexOf(c, i + 1);
-      i = close < 0 ? css.length : close;
+      while (++i < css.length && css[i] !== c) if (css[i] === "\\") i++;
     } else if (c === "{") {
       stack.push(css.slice(start, i).trim());
       start = i + 1;
@@ -81,6 +80,8 @@ const HEX = /#[0-9a-fA-F]{3,8}\b/g;
 // a colour function of literal channels (rgb(from var(--c) r g b) derives from a token, and is allowed)
 const COLOUR_FN = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\((?!\s*from\b)/g;
 
+const QUOTED = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g;
+
 /** A page's CSS: raw lengths, figures and colours in its rules, and kit tokens its :root redefines. */
 export function checkCss(file: string, src: string, tokens = kitTokens()): Finding[] {
   const out: Finding[] = [];
@@ -88,11 +89,11 @@ export function checkCss(file: string, src: string, tokens = kitTokens()): Findi
   eachDeclaration(css, (d) => {
     const line = lineAt(css, d.index);
     const text = `${d.name}: ${d.value}`.replace(/\s+/g, " ").slice(0, 110);
-    if (d.inRoot) {
+    if (d.inRoot && d.name.startsWith("--")) {
       if (tokens.has(d.name)) out.push({ file, line, why: `redefines the kit token ${d.name}`, text });
       return;
     }
-    const value = d.value.replace(/url\([^)]*\)/g, "url()").replace(/"[^"]*"|'[^']*'/g, '""');
+    const value = d.value.replace(/url\([^)]*\)/g, "url()").replace(QUOTED, '""');
     const hex = value.match(HEX) || [];
     const fns = (value.match(COLOUR_FN) || []).map((f) => f.slice(0, -1));
     const numbers = (value.replace(HEX, "#").match(NUMBER) || []).filter((n) => !ALLOWED.has(n));
@@ -114,13 +115,15 @@ const JS_RULES: [RegExp, string][] = [
   [/\brgba?\(\s*\d[^)]*\)?/, "rgb colour"],
 ];
 
-/** A page's JS: literal lengths, colours and radii written into styles or markup. Icon glyphs (a 24-unit viewBox) are
- *  drawing geometry, like a font, and are exempt. */
+const GLYPH = /<svg\b[^>]*viewBox="0 0 24 24"[^>]*>[\s\S]*?<\/svg>/g;
+
+/** A page's JS: literal lengths, colours and radii written into styles or markup. The radii an icon glyph (a 24-unit
+ *  viewBox) is drawn with are geometry, like a font's, and are exempt. */
 export function checkJs(file: string, src: string): Finding[] {
   const out: Finding[] = [];
-  const js = blank(blank(src, /\/\*[\s\S]*?\*\//g), /^\s*\/\/.*$/gm);
+  const js = blank(blank(src, /\/\*[\s\S]*?\*\//g), /^\s*\/\/.*$/gm)
+    .replace(GLYPH, (glyph) => blank(glyph, /(?<![\w-])rx?="[^"]*"/g));
   js.split("\n").forEach((line, i) => {
-    if (/viewBox="0 0 24 24"/.test(line)) return;
     for (const [re, why] of JS_RULES) {
       const m = re.exec(line);
       if (m) out.push({ file, line: i + 1, why: `${why} ${m[0]}`, text: line.trim().slice(0, 110) });

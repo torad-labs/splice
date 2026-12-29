@@ -11,6 +11,7 @@ import splice.storage.io.JsonlAppendProof
 import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.APPEND
 
 class PerfSessionAccountIndexTest {
     @TempDir
@@ -61,6 +62,19 @@ class PerfSessionAccountIndexTest {
             }
         }
         assertEquals("account-0", PerfRowsFileSource(file).account("session-0"))
+
+        // An index with room for one long account name keeps its limit when the other session's account comes too.
+        val asked = setOf("first", "second")
+        val named = "a".repeat(60_000)
+        val two = home.resolve("two-perf.jsonl")
+        Files.writeString(two, row(10, "first", named) + "\n")
+        val roomy = PerfSessionAccountIndex()
+        PerfRowsFileSource(two, sessionAccounts = roomy).sessionAccounts(asked)
+        Files.writeString(two, row(20, "second", "other") + "\n", APPEND)
+        val tight = PerfSessionAccountIndex(limitBytes = roomy.retainedBytes)
+        val held = PerfRowsFileSource(two, sessionAccounts = tight).sessionAccounts(asked)
+        assertEquals(mapOf("first" to named), held.accounts)
+        assertTrue(tight.retainedBytes <= roomy.retainedBytes, "${tight.retainedBytes} of ${roomy.retainedBytes}")
     }
 
     @Test
@@ -122,7 +136,7 @@ class PerfSessionAccountIndexTest {
         Files.writeString(file, row(10, "session", "complete") + "\n" + row(20, "session", "partial"))
         val source = PerfRowsFileSource(file)
         assertEquals("partial", source.account("session"))
-        Files.writeString(file, "garbage", java.nio.file.StandardOpenOption.APPEND)
+        Files.writeString(file, "garbage", APPEND)
         assertEquals("complete", source.account("session"))
     }
 

@@ -95,13 +95,16 @@ public class HelperGateway(
             worker.phase == HelperPhase.RINGING -> null
             worker.phase == HelperPhase.STOPPED || chats.stopped(worker) -> null
             last.contains(RESUMED) -> ring(binding.copy(worker = worker.copy(rotate = true)), binding)
-            worker.phase == HelperPhase.STARTING -> {
-                val active = worker.copy(session = cli, phase = HelperPhase.WORKING)
-                if (book.replace(binding, binding.copy(worker = active))) chats.step(match.file) else null
-            }
+            worker.phase == HelperPhase.STARTING -> activate(match, worker, cli)
             worker.phase == HelperPhase.WORKING -> hold(binding, worker, cli, match.file)
             else -> null
         }
+    }
+
+    private fun activate(match: Bound, worker: HelperThread, cli: String): LocalTool? {
+        val active = worker.copy(session = cli, phase = HelperPhase.WORKING)
+        if (!book.replace(match.binding, match.binding.copy(worker = active))) return null
+        return chats.step(match.file)
     }
 
     private suspend fun delivery(match: Bound, cli: String): LocalTool? {

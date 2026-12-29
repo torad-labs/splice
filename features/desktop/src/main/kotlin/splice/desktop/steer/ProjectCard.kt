@@ -45,20 +45,24 @@ public data class ProjectCard(
     internal fun accepts(input: JsonObject, text: String): Boolean {
         val question = normalized(input, "question")
         val options = input["options"] as? JsonArray ?: return false
-        val fields = mutableListOf(question, normalized(input, "context"))
-        for (item in options) {
-            val option = item as? JsonObject ?: return false
-            fields.add(normalized(option, "label"))
-            fields.add(normalized(option, "consequence"))
-        }
-        fields.add(JsonScalars.str(input, "recommended") ?: return false)
-        fields.add(normalized(input, "reason"))
-        if (digest(Json.encodeToString(fields)) != revision) return false
+        if (revisionOf(input, question, options) != revision) return false
         if (choice != null) return choice in options.indices
         val quote = "> $question\n\n"
         if (!text.startsWith(quote)) return false
         val reply = text.removePrefix(quote)
         return if (kind == "skip") reply == "Skip this question" else reply.isNotBlank()
+    }
+
+    private fun revisionOf(input: JsonObject, question: String, options: JsonArray): String? {
+        val fields = mutableListOf(question, normalized(input, "context"))
+        for (item in options) {
+            val option = item as? JsonObject ?: return null
+            fields.add(normalized(option, "label"))
+            fields.add(normalized(option, "consequence"))
+        }
+        fields.add(JsonScalars.str(input, "recommended") ?: return null)
+        fields.add(normalized(input, "reason"))
+        return digest(Json.encodeToString(fields))
     }
 
     private fun normalized(input: JsonObject, name: String): String =

@@ -59,11 +59,7 @@ internal class ProjectDecisions(private val paths: SignedSteerPaths) {
 
         fun read(path: Path) {
             Files.newBufferedReader(path).useLines { lines ->
-                for (line in lines) {
-                    if (!relevant(line)) continue
-                    val row = JsonScalars.strictObjectOrNull(Json, line) ?: continue
-                    observe(row)
-                }
+                lines.filter(::relevant).mapNotNull { JsonScalars.strictObjectOrNull(Json, it) }.forEach(::observe)
             }
         }
 
@@ -76,10 +72,14 @@ internal class ProjectDecisions(private val paths: SignedSteerPaths) {
             val body = row["message"] as? JsonObject ?: return
             val content = body["content"] as? JsonArray ?: return
             for (block in content.filterIsInstance<JsonObject>()) {
-                when (JsonScalars.str(block, "type")) {
-                    "tool_use" -> if (role == ASSISTANT) tool(block)
-                    "tool_result" -> if (role == USER) resultBlock(block)
-                }
+                observeBlock(role, block)
+            }
+        }
+
+        private fun observeBlock(role: String?, block: JsonObject) {
+            when (JsonScalars.str(block, "type")) {
+                "tool_use" -> if (role == ASSISTANT) tool(block)
+                "tool_result" -> if (role == USER) resultBlock(block)
             }
         }
 

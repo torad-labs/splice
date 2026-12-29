@@ -59,15 +59,21 @@ public class ProjectCoordinator internal constructor(
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
         if (event.event in setOf("clear", "abort", "finish")) clearPermission(poll, event)
-        if (event.event == "confirm") return confirm(poll, event)
-        val reply = when (event.event) {
+        return when (event.event) {
+            "confirm" -> confirm(poll, event)
             PERMISSION_EVENT, "ready", "abort" -> {
                 observe(poll, event)
                 null
             }
-            else -> hooks.handle(poll, event)
+            else -> handleTurn(poll, event)
         }
-        if (event.event == "start") bindRecipient(poll, event, reply)
+    }
+
+    private fun handleTurn(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
+        val reply = hooks.handle(poll, event)
+        if (event.event == "start") {
+            if (reply != null || bindRecipient(poll, event)) inbox.notifySession(event.session)
+        }
         if (reply != null || event.event in setOf("result", "finish")) changed()
         return reply
     }
@@ -80,17 +86,12 @@ public class ProjectCoordinator internal constructor(
         return bell.id == message.id && bell.recipientTurn == turn
     }
 
-    private fun bindRecipient(poll: ProjectPoll, event: ProjectHook, reply: HelperDispatch?) {
-        if (reply != null) {
-            inbox.notifySession(event.session)
-            return
-        }
-        val token = event.token ?: return
-        val binding = observedBinding(poll, event.session) ?: return
-        val bell = binding.bell ?: return
-        if (!bell.forwarded || bell.destination?.session != event.session) return
-        if (bell.token != token || bell.recipientTurn != null) return
-        if (book.settle(bell, bell.copy(recipientTurn = event.turn))) inbox.notifySession(event.session)
+    private fun bindRecipient(poll: ProjectPoll, event: ProjectHook): Boolean {
+        val token = event.token ?: return false
+        val bell = observedBinding(poll, event.session)?.bell ?: return false
+        if (!bell.forwarded || bell.destination?.session != event.session) return false
+        if (bell.token != token || bell.recipientTurn != null) return false
+        return book.settle(bell, bell.copy(recipientTurn = event.turn))
     }
 
     private fun confirm(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {

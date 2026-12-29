@@ -53,6 +53,10 @@ internal class ServerStreamIdleTest {
     @Volatile
     private var closing = STOP
 
+    /** Whether the head's connection breaks once the test lets it go on, before its answer has ended. */
+    @Volatile
+    private var breaks = false
+
     /** A head that starts its answer with [opening], falls silent until the test lets it go on, and then ends it with
      *  [closing]. */
     private val head = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -65,6 +69,8 @@ internal class ServerStreamIdleTest {
             body.write(opening.toByteArray())
             body.flush()
             check(goOn.tryAcquire(HEARD_WITHIN_MS, TimeUnit.MILLISECONDS)) { "the test never let the head go on" }
+            // The JDK's server drops the connection of a handler that throws, with the answer's end unwritten.
+            if (breaks) error("the head broke off")
             exchange.use {
                 body.write(closing.toByteArray())
                 body.flush()
@@ -177,6 +183,38 @@ internal class ServerStreamIdleTest {
         assertCutShort(heard)
     }
 
+    @Test
+    fun `a stream that closed in the middle of an event is a 502 in the ledger, an upstream error`() {
+        assertCutShort(cutAfter(DELTA.dropLast(1)))
+        assertUpstreamError()
+    }
+
+    @Test
+    fun `a stream whose connection broke is a 502 in the ledger, an upstream error`() {
+        breaks = true
+        assertCutShort(cutAfter(""))
+        assertUpstreamError()
+    }
+
+    private fun assertUpstreamError() {
+        awaitRow()
+        val row = rows().single()
+        assertEquals("502", row.getValue("status").jsonPrimitive.content, row.toString())
+        assertEquals("upstream_error", row.getValue("outcome").jsonPrimitive.content, row.toString())
+    }
+
+    @Test
+    fun `an event far longer than one read reaches its client whole, wherever the reads cut it`() {
+        val long = "event: long\r\ndata: ${"\u00e9".repeat(LONG_EVENT_CHARS)}\r\n\r\n"
+        opening = long.dropLast(1)
+        closing = "\n" + STOP
+        goOn.release()
+
+        val answer = send(serve(streamIdleSeconds = 0)).get(HEARD_WITHIN_MS, TimeUnit.MILLISECONDS)
+
+        assertEquals(long + STOP, answer.body().use { it.readBytes().decodeToString() })
+    }
+
     /** A turn whose head writes a whole word and then [unfinished], and closes its connection: what its client hears,
      *  once it has heard the message's start and the word. */
     private fun cutAfter(unfinished: String): Hearing {
@@ -242,6 +280,9 @@ private const val STREAMED = """{"model":"m","stream":true,"messages":[]}"""
 
 // How often a test looks for the row the ledger writes once a turn ends.
 private const val ROW_POLL_MS = 20L
+
+// Many times what the relay reads at once.
+private const val LONG_EVENT_CHARS = 400_000
 
 private const val START = "event: message_start\ndata: {\"type\":\"message_start\"}\n\n"
 private const val DELTA =

@@ -85,10 +85,8 @@ class DesktopPeerQueueTest {
         val late = Sender()
         queue.add("too late", late)
         assertEquals(DeliveryStatus.DROPPED, checkNotNull(late.now()).first)
-    }
 
-    @Test
-    fun `a session whose only worker ends it is not held up`() {
+        // A session that ends on its queue's only thread is not held up.
         val worker = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
         val alone = DesktopPeerQueue(worker.asCoroutineDispatcher(), LogSink {})
         worker.submit { alone.close() }.get(WAIT_MS, TimeUnit.MILLISECONDS)

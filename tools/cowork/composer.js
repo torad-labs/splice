@@ -16,7 +16,7 @@ const background = pause === "background";
 const own = pause !== "wake" && pause !== "guarded";
 /** The person said to send it whatever stands there. */
 const atOnce = pause === "now";
-const INTERRUPTED = 75, HERE = 10, EDITED = 11, OVER = 13, NOT_SHOWN = 14, WAITS = 15, PENDING = 17;
+const INTERRUPTED = 75, HERE = 10, EDITED = 11, OVER = 13, NOT_SHOWN = 14, WAITS = 15, REFERENCE = 16, PENDING = 17;
 const STEADY_MS = 700;
 const TYPING_GAP_MS = 500;
 let outcome = 0;
@@ -101,6 +101,42 @@ function holds(entry, expected) {
   if (!expected) return isEmpty(entry);
   const seen = lines(entry), wanted = expected.split("\n").map(ink);
   return wanted.length > 100 && seen.length < wanted.length ? wanted.join("").endsWith(ink(seen.join(""))) && ink(seen.join("")) !== "" : ink(seen.join("")) === wanted.join("");
+}
+
+// In a project thread Desktop may replace the final card ID with a single inline
+// reference. Its visible label doesn't identify the card. Check the literal body
+// here and compare the copied reference with the signed ID before allowing Send.
+function cardReference(entry) {
+  if (act?.kind !== "reply" || !act.card || !at.includes("?thread=")) return false;
+  const suffix = "\nCard: " + act.card;
+  if (!text.endsWith(suffix)) return false;
+  const rows = children(entry);
+  const last = rows.pop();
+  return !!last && /^Card: \ufffc ?$/.test(textOf(last)) &&
+    rows.map(words).map(line => line === "\n" ? "" : line).join("\n") === text.slice(0, -suffix.length);
+}
+
+let copying = "open";
+function copyReference(app) {
+  const editor = composer(app);
+  if (!editor || !cardReference(editor.entry) || hasFile(app) || dialogs(app) || input() || isOver()) {
+    outcome = PENDING;
+    return true;
+  }
+  if (copying === "open" || copying === "selected") {
+    contextMenu(editor.entry, copying === "open");
+    copying = copying === "open" ? "select" : "copy";
+    later(60);
+    return false;
+  }
+  const item = only(menuItem(app, copying === "select" ? "Select" : "Copy").filter(enabled));
+  if (!item) return false;
+  if (input()) { outcome = PENDING; return true; }
+  click(item);
+  if (copying === "copy") return true;
+  copying = "selected";
+  later(80);
+  return false;
 }
 
 function click(node) {
@@ -205,8 +241,9 @@ let pieceStep = "menu";
 
 function perform(app, editor) {
   const { entry, send } = editor;
-  if (action === "submit") {
-    if (!holds(entry, text)) {
+  if (action === "submit" || action === "submit-reference") {
+    const matches = () => action === "submit-reference" ? !input() && cardReference(entry) : holds(entry, text);
+    if (!matches()) {
       if (own) { outcome = PENDING; return true; }
       if (input()) { blurEntry(entry); outcome = EDITED; return true; }
       return false;
@@ -215,7 +252,7 @@ function perform(app, editor) {
     // A question is in the log before it is on screen, and words sent then would answer it.
     if (inTheWay(app) || activity() || (!act?.request && openRequests(logged()).length)) { outcome = INTERRUPTED; return true; }
     if (isOver()) { outcome = OVER; return true; }
-    if (!isHere(documentUri(entry)) || !isHere(documentUri(send)) || hasFile(app) || !holds(entry, text)) { outcome = EDITED; return true; }
+    if (!isHere(documentUri(entry)) || !isHere(documentUri(send)) || hasFile(app) || !matches()) { outcome = EDITED; return true; }
     click(send);
     return true;
   }
@@ -498,16 +535,20 @@ function check() {
     const editor = composer(app);
     return !!editor && state(editor.entry, A.StateType.FOCUSED);
   }
+  if (action === "copy-reference") return copyReference(app);
   if (action === "verify-paste") {
     const editor = composer(app);
     if (!editor || isEmpty(editor.entry)) return false;
-    if (hasFile(app) || lines(editor.entry).join("\n") !== draft) outcome = PENDING;
+    if (hasFile(app)) outcome = PENDING;
+    else if (draft === text && cardReference(editor.entry)) outcome = REFERENCE;
+    else if (lines(editor.entry).join("\n") !== draft) outcome = PENDING;
     return true;
   }
   if (action === "withdraw") return withdraw(app);
   if (pasted) {
     const editor = composer(app);
     if (!editor) return false;
+    if (cardReference(editor.entry)) { outcome = REFERENCE; return true; }
     if (holds(editor.entry, text)) {
       blurEntry(editor.entry);
       return true;
@@ -591,7 +632,7 @@ function extend() {
   const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste-piece", "wake-resume"].includes(action);
   expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, lent ? 1500 : 8000, () => {
     expiry = 0;
-    if (action === "verify-paste") outcome = PENDING;
+    if (["verify-paste", "copy-reference", "submit-reference"].includes(action)) outcome = PENDING;
     else if (background || action === "press") outcome = inserted || pressedAny ? PENDING : NOT_SHOWN;
     else if (own && (pasted || action === "submit")) outcome = PENDING;
     else if (lent) outcome = INTERRUPTED;

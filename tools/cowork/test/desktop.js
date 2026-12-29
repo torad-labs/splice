@@ -59,14 +59,37 @@ const wake = ARGV[5] === "wake" || ARGV[5] === "guarded";
 const paragraphs = wake || window ? screen.draft.split("\n").map(line => node("paragraph", line)) : [];
 const context = {
   get_n_actions: () => 1, get_action_name: () => "showContextMenu",
-  do_action() { page.children.push(paste); return true; },
+  do_action() {
+    const item = screen.reference ? (screen.selected ? copy : select) : paste;
+    page.children.push(item);
+    return true;
+  },
 };
 const document = { get_parent: () => context, get_role_name: () => "document web", grab_focus: () => true };
+const select = {
+  ...node("MENU_ITEM", "Select All"),
+  do_action() { screen.selected = true; page.children.pop(); return true; },
+};
+const copy = {
+  ...node("MENU_ITEM", "Copy"),
+  do_action() {
+    screen.clipboard = screen.reference;
+    screen.selected = false;
+    page.children.pop();
+    save();
+    return true;
+  },
+};
 const paste = {
   ...node("MENU_ITEM", "Paste"),
   do_action() {
     screen.draft += screen.clipboard;
-    paragraphs.splice(0, paragraphs.length, node("paragraph", screen.draft));
+    if (inThread && act?.card && screen.draft.endsWith("\nCard: " + act.card)) {
+      const address = (screen.parent ?? uri.split("?thread=")[1]) + "/" + act.card;
+      screen.reference = screen.draft.slice(0, -act.card.length) + "@" + address + " ";
+      screen.draft = screen.draft.slice(0, -act.card.length) + "\ufffc ";
+    }
+    paragraphs.splice(0, paragraphs.length, ...screen.draft.split("\n").map(line => node("paragraph", line)));
     save();
     if (screen.interrupt === "enter") send.do_action();
     if (screen.interrupt === "guard") process.exit(75);
@@ -103,7 +126,8 @@ const send = {
   ...node("PUSH_BUTTON", inThread ? "Send" : "Send message"),
   get_state_set: () => ({ contains: flag => flag === "SHOWING" || (flag === "ENABLED" && !!screen.draft) }),
   do_action() {
-    screen.submitted = screen.draft;
+    screen.submitted = screen.reference ? screen.reference.replace("\nCard: @", "\nCard: ").trimEnd() : screen.draft;
+    delete screen.reference;
     (screen.messages ??= []).push(screen.submitted);
     screen.draft = "";
     paragraphs.length = 0;

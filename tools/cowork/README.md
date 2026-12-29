@@ -53,6 +53,11 @@ open decision card even after its turn has ended.
   reply box. It never pastes into the project's main composer. After a pause
   in typing, Desktop returns to the original chat by its exact link, without
   copying or clearing the draft.
+* Desktop can display the last card ID of a thread reply as a title instead.
+  The helper checks the text before that reference, then uses the thread's
+  Select All and Copy actions to verify both the thread ID and signed card ID
+  before Send. The clipboard comparison stays local. The receipt accepts the
+  original text or that exact thread-qualified card in the original chat's log.
 * The original ID and audit offset are recorded before inserting or pressing.
   If a press or Enter may already have sent the message, the log settles that
   request. If a keyboard loan ends during Paste, the helper gives back the

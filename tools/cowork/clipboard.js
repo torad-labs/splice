@@ -83,9 +83,20 @@ function next() {
   input.read_line_async(0, null, async (stream, result) => {
     const [line] = stream.read_line_finish_utf8(result);
     if (line === null) return given ? undefined : giveBack();
-    const { text, back } = JSON.parse(line);
+    const { text, back, expected } = JSON.parse(line);
     if (back) giveBack();
-    else {
+    else if (expected) {
+      // Copy of our own card exposes the two IDs hidden by the displayed reference.
+      // Leave any other clipboard owner alone. Only the comparison result leaves GJS.
+      const type = TEXT.find(t => offered.includes(t));
+      const copied = !mine && type && await read(type);
+      if (!copied || new TextDecoder().decode(copied.get_data()).trimEnd() !== expected) {
+        print("different");
+        next();
+        return;
+      }
+      offer(serving);
+    } else {
       if (!kept) await keep();
       const bytes = new GLib.Bytes(new TextEncoder().encode(text));
       offer(new Map(TEXT.map(type => [type, bytes])));

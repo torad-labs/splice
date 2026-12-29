@@ -53,14 +53,13 @@ import splice.http.JsonReply
 import splice.storage.config.StatePaths
 import java.time.ZoneId
 import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.hours
 
 // why: a week of writing is enough to say what a month of it costs in disk, and short enough to
 // answer for how the person works now rather than how they worked a month ago.
-private val RATE_WINDOW_MS = 168.hours.inWholeMilliseconds
+private const val RATE_WINDOW_DAYS = 7L
 
 // why: the rate is quoted a month at a time, and a month is 30 days for this purpose.
-private val RATE_MONTH_MS = 30.days.inWholeMilliseconds
+private const val RATE_MONTH_DAYS = 30L
 
 private const val BYTES = "bytes"
 
@@ -181,8 +180,6 @@ public class HistoryRoutes(
         }
     }
 
-    /** The window and moment a save carries, or null when the body does not name a window. */
-
     /** What a save body asked for. [Asked.window] is null when the body named no window splice
      *  understands, and [Asked.word] is then what it did name, for the refusal to quote. */
     private fun asked(request: String): Asked {
@@ -234,7 +231,7 @@ public class HistoryRoutes(
 
     /** What a month of writing at the last week's pace occupies. */
     private fun rate(held: HistoryHeld): Long =
-        held.bytesSince(clock() - RATE_WINDOW_MS) * RATE_MONTH_MS / RATE_WINDOW_MS
+        held.bytesSince(clock() - RATE_WINDOW_DAYS.days.inWholeMilliseconds) * RATE_MONTH_DAYS / RATE_WINDOW_DAYS
 
     /** The refusal for a window that is neither days nor forever, quoting what arrived. */
     private fun notAWindow(value: String?): JsonReply =

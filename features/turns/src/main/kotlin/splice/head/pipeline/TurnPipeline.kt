@@ -1,11 +1,11 @@
 // PORT-OF: the post-machine turn logic from server/src/codex/stream.mjs runStreamTurn tail +
 // codex-proxy.mjs handleMessages @ pre-public-port-baseline — invariants: after the stream machine returns its
 // TurnOutcome, the gateway (not the provider) runs promote-to-text (only when no text AND no
-// tools — compact needs a text channel), the honesty gates (empty compact => api_error, never
-// an empty success; completed-but-empty non-compact that the mirror will not cover => api_error),
-// the mirror
-// (L2, one call), then the SOLE terminal emit. A Failure => emitError; ClientAbandoned =>
-// abandon(); a stream that never started + failure still emits an honest error frame.
+// tools — compact needs a text channel), the honesty gates (StreamPromote: an empty compact or an
+// empty answer nothing covers => the retryable overloaded error, never an empty success; a message the
+// model closed with nothing in it => a clean end), the mirror (L2, one call), then the SOLE terminal
+// emit. A Failure => emitError; ClientAbandoned => abandon(); a stream that never started + failure
+// still emits an honest error frame.
 package splice.head.pipeline
 
 import splice.core.failure.ClientWire

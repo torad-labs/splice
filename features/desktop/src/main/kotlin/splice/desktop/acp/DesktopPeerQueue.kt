@@ -4,13 +4,10 @@
 package splice.desktop.acp
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.future.asCompletableFuture
 import kotlinx.coroutines.job
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.HandledFailures
@@ -21,6 +18,8 @@ import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.upstream.LifecycleScope
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 // why: one peer's largest send burst is 100 (`splice peer limit`), and 100 texts of 32 KiB stay near 3 MB.
 private const val ACP_PEER_WAITING_MAX = 100
@@ -95,16 +94,16 @@ internal class DesktopPeerQueue(
     }
 
     /** Ends the queue: every message still waiting is lost, and its sender is told before this returns, because the
-     *  process may end right after. */
+     *  process may end right after. The wait runs on the calling thread with a limit of its own, so it also ends when
+     *  the caller holds the only thread the senders could be told on. */
     public fun close() {
         waiting.cancel()
         val untold = telling.coroutineContext.job.children.toList()
-        telling.launch { settle(untold) }.asCompletableFuture().join()
-    }
-
-    private suspend fun settle(untold: List<Job>) {
-        val told = withTimeoutOrNull(ACP_PEER_LAST_RECEIPTS_MS) { untold.joinAll() }
-        if (told == null) log("[antigravity] the session ended before every waiting message's sender was told\n")
+        val told = CountDownLatch(untold.size)
+        untold.forEach { sender -> sender.invokeOnCompletion { told.countDown() } }
+        if (!told.await(ACP_PEER_LAST_RECEIPTS_MS, TimeUnit.MILLISECONDS)) {
+            log("[antigravity] the session ended before every waiting message's sender was told\n")
+        }
     }
 
     private suspend fun follow(message: DesktopPeerMessage, sender: DesktopPeerReceipt) {

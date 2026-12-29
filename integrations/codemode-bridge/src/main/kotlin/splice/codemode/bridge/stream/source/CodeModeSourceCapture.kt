@@ -11,7 +11,6 @@ import splice.codemode.bridge.stream.batch.CodeModeBatchAdmissions
 import splice.codemode.bridge.stream.batch.CodeModeCompletedSources
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.TurnOutcome
-import splice.core.turn.noRequestUsage
 import splice.upstream.sse.CustomToolSource
 
 /** One response owns its reader and bill; each executable item owns an independent durable source cursor. */
@@ -45,15 +44,14 @@ internal class CodeModeSourceCapture(
         when (event) {
             is CustomToolSource.Started -> capture(event.call).observe(event, witness)
             is CustomToolSource.Completed -> {
-                capture(
-                    event.call,
-                ).observe(event.copy(snapshot = CodeModeItemPrefix.of(event.snapshot, event.call)), witness)
-                val record = checkNotNull(items[event.call.callId]?.record)
-                sealed.add(record)
+                val item = capture(event.call)
+                item.observe(event.copy(snapshot = CodeModeItemPrefix.of(event.snapshot, event.call)), witness)
+                // An item disposed before its seal never runs, and the one running now goes on without it.
+                if (item.itemComplete) sealed.add(checkNotNull(item.record))
             }
             is CustomToolSource.Delta -> checkNotNull(items[event.callId]).observe(event, witness)
             is CustomToolSource.Continuity -> {
-                val single = event.copy(snapshot = itemOutcome(event.snapshot, event.callId, true))
+                val single = event.copy(snapshot = CodeModeItemOutcomes.success(event.snapshot, event.callId, true))
                 checkNotNull(items[event.callId]).observe(single, witness)
                 admissions.capture(event.snapshot)
             }
@@ -97,19 +95,10 @@ internal class CodeModeSourceCapture(
 
     private fun forExecution(outcome: TurnOutcome): TurnOutcome =
         if (outcome is TurnOutcome.Success && execution.record != null) {
-            itemOutcome(outcome, checkNotNull(execution.record).origin.outerCallId, true)
+            CodeModeItemOutcomes.success(outcome, checkNotNull(execution.record).origin.outerCallId, true)
         } else {
             outcome
         }
-
-    private fun itemOutcome(
-        outcome: TurnOutcome.Success,
-        id: String,
-        bill: Boolean,
-    ): TurnOutcome.Success = outcome.copy(
-        usage = if (bill) outcome.usage else noRequestUsage,
-        handoffs = outcome.handoffs.copy(customCalls = outcome.handoffs.customCalls.filter { it.callId == id }),
-    )
 
     fun endAdmissions() {
         // Every added item may own a startup ticket, including an earlier unfinished item when another sealed first.

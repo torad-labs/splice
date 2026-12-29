@@ -125,9 +125,10 @@ public class PerfStats(
         )
         // #523: a serving head counts the row here; a retired head leaves it for the next daemon and counts nothing.
         val counted = retired.settle(row, whole) {
-            meta.session?.let { session ->
+            // Kept under the full id: sessions that share a tag must not read each other's cost or ending.
+            (meta.transcript.sessionId ?: meta.session)?.let { session ->
                 endings.note(
-                    meta.transcript.sessionId ?: session,
+                    session,
                     SessionEnding(
                         meta.outcome,
                         meta.account.label,

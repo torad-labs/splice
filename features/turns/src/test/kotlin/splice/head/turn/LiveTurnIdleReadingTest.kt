@@ -13,11 +13,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import splice.core.head.GateHealth
 import splice.core.perf.TurnPerf
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.util.ElapsedClock
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
@@ -31,17 +28,21 @@ import splice.upstream.Ticker
 import splice.upstream.retry.InflightGate
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** How long a turn holds its slot before it is listed. */
+private const val PREPARED_MS = 200L
+
 class LiveTurnIdleReadingTest {
     private var now = 1_000L
     private val clock = ElapsedClock { now }
     private val turns = LiveTurns(clock = clock)
 
-    // The gate's clock is deliberately different: live-turn readings own their time origin.
-    private val gate = InflightGate({ 4 }, clock = ElapsedClock { -10_000L })
+    // The gate counts from another origin on purpose: a live turn's silence is read against its own.
+    private val gate = InflightGate({ 4 }, clock = ElapsedClock { now - 11_000L })
     private val registry = LiveTurnsByHead().apply { put("test", turns) }
     private val routes = LiveTurnsRoutes(
         TurnsHeadLookup { listOf(TurnsHead("test", NoCompaction)) },
         LiveTurnsSource { registry },
+        LiveGateSource { GateHealth(live = gate.snapshot().live) },
     )
 
     private object NoCompaction : HeadCompactSource {
@@ -50,24 +51,10 @@ class LiveTurnIdleReadingTest {
 
     private fun admit(): InflightGate.Slot = runBlocking {
         val slot = gate.admittedSlot()
-        now += 200L // Preparation happened after the gate was acquired.
+        now += PREPARED_MS // Preparation happened after the gate was acquired.
         turns.admitted(
             slot,
-            TurnMeta(
-                compact = false,
-                reasoning = TurnReasoning(
-                    showReasoning = ReasoningDisplay.TEXT,
-                    effort = "high",
-                    summary = "detailed",
-                    budgetTokens = null,
-                ),
-                route = TurnRoute(
-                    stream = true,
-                    originalModel = "model",
-                    upstreamModel = "model",
-                    clientMaxTokens = 100,
-                ),
-            ),
+            liveTurnMeta(),
             messagesHash = null,
             perf = TurnPerf(clock = clock),
         )
@@ -129,6 +116,8 @@ class LiveTurnIdleReadingTest {
                 now += 1L
                 val row = reading()
                 assertEquals(1L, row.getValue("idle_ms").jsonPrimitive.long)
+                val age = PREPARED_MS + 401L * (n + 1)
+                assertEquals(age, row.getValue("age_ms").jsonPrimitive.long, "the turn's age runs on through each byte")
             }
         } finally {
             slot.release()

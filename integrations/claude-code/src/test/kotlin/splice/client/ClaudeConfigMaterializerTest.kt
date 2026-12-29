@@ -394,12 +394,11 @@ class ClaudeConfigMaterializerTest {
             loginHook.contains("nohup"),
             "nothing may be spawned: a detached api-key login has no TTY and cannot prompt",
         )
-        // capture hook: env name, quote-anchored pattern, store via splice key set --stdin, blocked
+        // capture hook: env name, token pattern, store via splice key set --stdin (run in KeyCaptureNoRestartTest)
         val capture = dir.resolve("splice-key-capture-hook.sh").readText()
         assertTrue(capture.contains("OPENROUTER_API_KEY"))
         assertTrue(capture.contains("sk-or-[A-Za-z0-9_-]{20,}"))
         assertTrue(capture.contains("splice key set OPENROUTER_API_KEY --stdin"))
-        assertTrue(capture.contains("\\\"prompt\\\""))
         // settings.json wires BOTH UserPromptSubmit hooks
         val settings = Json.parseToJsonElement(dir.resolve("settings.json").readText()).jsonObject
         val ups = settings["hooks"]!!.jsonObject["UserPromptSubmit"]!!.jsonArray.toString()

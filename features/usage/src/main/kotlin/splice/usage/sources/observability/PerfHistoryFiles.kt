@@ -2,6 +2,7 @@ package splice.usage.sources.observability
 
 import kotlinx.serialization.encodeToString
 import splice.core.json.SpliceJson
+import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.storage.io.SecureFile
 import java.io.IOException
@@ -137,17 +138,17 @@ internal class PerfHistoryFiles(private val directory: Path) {
             StandardOpenOption.CREATE,
             StandardOpenOption.WRITE,
         )
-        val held = try {
-            channel.tryLock() != null
-        } catch (failure: OverlappingFileLockException) {
-            HandledFailures.record("perf_history_files.lock_overlap", failure)
-            false
+        var held = false
+        return Cancellables.withCleanup({ if (!held) channel.close() }) {
+            held = try {
+                channel.tryLock() != null
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("perf_history_files.lock_overlap", failure)
+                false
+            }
+            if (!held) throw IOException("aggregate store busy")
+            channel
         }
-        if (!held) {
-            channel.close()
-            throw IOException("aggregate store busy")
-        }
-        return channel
     }
 
     fun remove(entry: PerfHistoryEntry) { Files.deleteIfExists(entry.path) }

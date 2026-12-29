@@ -153,10 +153,10 @@ internal class HeldTurn(
         val probeAt = registry.nextProbeMs(this)
         val roomAt = ask.moves.model?.let { now + MODEL_ROOM_CHECK_MS }
         val next = listOfNotNull(resetAt, probeAt, roomAt, wallEndMs, maxAt).min()
-        return when (race(next, registry.waitFor(this), lost)) {
+        return when (race(next, lost, registry.waitFor(this))) {
             Woke.Timer -> timerEnded(ask, resetAt, probeAt)
             Woke.ClientGone -> HoldEnd.CLIENT_GONE
-            Woke.Signaled -> signaled(ask)
+            Woke.Signaled -> signaled(ask, minOf(wallEndMs, maxAt), lost)
         }
     }
 
@@ -175,10 +175,10 @@ internal class HeldTurn(
         }
     }
 
-    private suspend fun signaled(ask: HoldAsk): HoldEnd? {
+    private suspend fun signaled(ask: HoldAsk, boundAt: Long, lost: Deferred<Unit>): HoldEnd? {
         val signal = registry.takeSignal(this)
         return if (signal is Signal.Wake) {
-            woken(signal.wake, ask).also { if (it == HoldEnd.RESUME) registry.sent(this, wall()) }
+            woken(signal.wake, ask, boundAt, lost).also { if (it == HoldEnd.RESUME) registry.sent(this, wall()) }
         } else {
             null
         }
@@ -190,21 +190,34 @@ internal class HeldTurn(
         return HoldEnd.RESUME
     }
 
-    /** What a wake does: a login answered, so the turn goes a second after each turn ahead of it; a probe asked for
-     *  goes at once; a login that joined takes the turn where it can serve it. Null where it cannot: the turn goes on
-     *  waiting as it was. Until Nov 12, 2026 any join ended the hold, and a turn the new login could not serve (the
-     *  same model spent there too) ended on its limit, in a session that had been waiting to continue by itself. */
-    private suspend fun woken(wake: HoldWake, ask: HoldAsk): HoldEnd? = when (wake) {
-        is HoldWake.Served -> {
-            waiter.wait((registry.rank(this) + 1) * WAKE_STAGGER_STEP_MS)
-            HoldEnd.RESUME
-        }
+    /** What a wake does: a login answered, so the turn goes a second after each turn ahead of it ([staggered]); a probe
+     *  asked for goes at once; a login that joined takes the turn where it can serve it. Null where it cannot: the turn
+     *  goes on waiting as it was. Until Nov 12, 2026 any join ended the hold, and a turn the new login could not serve
+     *  (the same model spent there too) ended on its limit, in a session that had been waiting to continue by itself. */
+    private suspend fun woken(
+        wake: HoldWake,
+        ask: HoldAsk,
+        boundAt: Long,
+        lost: Deferred<Unit>,
+    ): HoldEnd? = when (wake) {
+        is HoldWake.Served -> staggered(boundAt, lost)
         HoldWake.Allowed, is HoldWake.TryNow -> HoldEnd.RESUME
         HoldWake.Joined -> if (ask.moves.login?.invoke(ask.cause) == false) {
             null
         } else {
             registry.leave(this)
             HoldEnd.LOGIN_JOINED
+        }
+    }
+
+    /** The turn's own second after its login answered. It still holds until then, so a client that leaves ends it, and
+     *  so does [boundAt], its session's wall or its seven days, whichever is sooner: null, and [waitOut] names which. */
+    private suspend fun staggered(boundAt: Long, lost: Deferred<Unit>): HoldEnd? {
+        val goesOnAt = wall() + (registry.rank(this) + 1) * WAKE_STAGGER_STEP_MS
+        return when {
+            race(minOf(goesOnAt, boundAt), lost) == Woke.ClientGone -> HoldEnd.CLIENT_GONE
+            wall() >= boundAt -> null
+            else -> HoldEnd.RESUME
         }
     }
 
@@ -215,13 +228,13 @@ internal class HeldTurn(
         data object Signaled : Woke()
     }
 
-    /** The first of: the wall clock reaching [untilMs], a wake, the client leaving. What is left is read as the wait
-     *  begins, so a turn that was slow to get here does not wake that much late. */
-    private suspend fun race(untilMs: Long, wake: Deferred<Unit>, lost: Deferred<Unit>): Woke = coroutineScope {
+    /** The first of: the wall clock reaching [untilMs], the client leaving, a [wake] where one is listened for. What is
+     *  left is read as the wait begins, so a turn that was slow to get here does not wake that much late. */
+    private suspend fun race(untilMs: Long, lost: Deferred<Unit>, wake: Deferred<Unit>? = null): Woke = coroutineScope {
         val timer = async { waiter.wait((untilMs - wall()).coerceAtLeast(0L)) }
         try {
             select {
-                wake.onAwait { Woke.Signaled }
+                if (wake != null) wake.onAwait { Woke.Signaled }
                 timer.onAwait { Woke.Timer }
                 lost.onAwait { Woke.ClientGone }
             }

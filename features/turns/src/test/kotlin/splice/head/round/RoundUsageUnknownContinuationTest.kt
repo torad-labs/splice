@@ -17,7 +17,7 @@ class RoundUsageUnknownContinuationTest {
     fun `no-request values are identities before and after a posted round`() {
         for (posted in listOf(Usage(inputTokens = 100, outputTokens = 7), Usage(reported = emptySet()), Usage())) {
             val total = RoundUsage().plusRound(noRequestUsage).plusRound(posted)
-                .plusTerminal(noRequestUsage.copy(outputTokens = 0)).toUsage()
+                .plusRound(noRequestUsage.copy(outputTokens = 0)).toUsage()
             assertEquals(posted, total)
         }
     }
@@ -34,7 +34,7 @@ class RoundUsageUnknownContinuationTest {
     fun `known output from a prefix never makes an input-only continuation exact`() {
         val first = Usage(inputTokens = 100, outputTokens = 7)
         val next = Usage(inputTokens = 120, reported = UsageField.entries.toSet() - UsageField.OUTPUT)
-        val row = TurnBill.counters(RoundUsage().plusRound(first).plusTerminal(next).toUsage())
+        val row = TurnBill.counters(RoundUsage().plusRound(first).plusRound(next).toUsage())
         assertEquals(220L, TurnBill.total(row).input)
         assertEquals(7L, TurnBill.total(row).output)
         assertNull(TurnBill.usd(row, rates))
@@ -53,7 +53,7 @@ class RoundUsageUnknownContinuationTest {
     @Test
     fun `an unreported terminal absorbs known input once and leaves its request unknown`() {
         val usage = RoundUsage().plusRound(Usage(inputTokens = 100, outputTokens = 7))
-            .plusTerminal(Usage(reported = emptySet())).toUsage()
+            .plusRound(Usage(reported = emptySet())).toUsage()
         val row = TurnBill.counters(usage)
         assertEquals(100L, TurnBill.total(row).input)
         assertNull(TurnBill.usd(row, rates))

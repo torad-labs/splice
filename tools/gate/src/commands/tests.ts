@@ -15,6 +15,10 @@ export function tests(argv: readonly string[]): number {
     console.error(`gate tests: unknown argument ${option}`);
     return 2;
   }
+  if (argv.length > (option === "--list" ? 2 : 1)) {
+    console.error(`gate tests: ${option} does not take ${argv.slice(option === "--list" ? 2 : 1).join(" ")}`);
+    return 2;
+  }
   const { repoRoot } = layout();
   const { findings, tests: total } = worthlessTests(testSourcesOf(repoRoot), readIn(repoRoot));
   if (option === "--list") {

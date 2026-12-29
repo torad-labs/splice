@@ -299,7 +299,8 @@ Your message to walk-b was not delivered (dropped: the session ended before it t
 - **It cannot loop.** The line names no sender, so it arrives as from `shell@<machine>` and brings no receipt back. A
   line that is itself lost is only logged.
 - **When it cannot be sent.** A shell has no inbox, so nothing can be sent to it. A writer whose machine is offline at
-  that moment is not told later. Splice remembers the last 4,096 messages it carried this way, and forgets them when
+  that moment is not told later. A line its machine has no room for under its send rate is tried once a second for a
+  minute. Splice remembers the last 4,096 messages it carried this way, and forgets them when
   the daemon restarts. In each case the log of the receiving machine says that the writer could not be told, except
   after a restart, when the recipient's own log says that its receipt could not be sent.
 - **The stand-in stays.** While a session here holds a message, the stand-in of its writer keeps its socket, also when

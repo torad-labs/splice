@@ -5,7 +5,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { slottedHead } from "../desktop/lib/desktop.ts";
-import { type Session, session, toDoor } from "../door/lib/claude.ts";
+import { type Session, session } from "../door/lib/claude.ts";
 import { Splice, freePort, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { KEYS, type Message, opening } from "./lib/capability.ts";
@@ -31,7 +31,7 @@ beforeAll(async () => {
       contextGetter(["astra", "borealis"]),
     { ...KEYS, PATH: fake.path },
   );
-  toDoor(s);
+  // with no head for `claude`, it is on the door already
   x = await session(s);
 }, 300_000);
 

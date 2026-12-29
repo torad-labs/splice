@@ -50,10 +50,13 @@ internal class PerfTailReader(private val file: Path, private val log: LogSink, 
 
     private fun modelOf(row: JsonObject): String? = Text.MODEL.string(row)?.takeIf { it.isNotBlank() }
 
-    /** A legacy tag is a prefix of the full client id; an empty tag must never select every turn. */
+    /** A row that names its session's full id belongs to that id alone. Its tag, a prefix of the id that sessions can
+     *  share, decides only for an older row that names nothing else and for a caller that asks by the tag itself. An
+     *  empty tag must never select every turn. */
     private fun belongsTo(row: JsonObject, sessionId: String): Boolean {
-        val tag = Text.SESSION.string(row)?.takeIf { it.isNotEmpty() } ?: return false
-        return sessionId.startsWith(tag)
+        val tag = Text.SESSION.string(row)?.takeIf { it.isNotEmpty() }
+        val rowId = Text.SESSION_ID.string(row)
+        return if (rowId == null || sessionId == tag) tag != null && sessionId.startsWith(tag) else sessionId == rowId
     }
 
     // read is best-effort by design: a missing/corrupt file yields empty; a bad line is skipped.

@@ -46,11 +46,10 @@ class CodeModeStartFailureLogTest {
         }
 
         assertFalse(SCRIPT_WORDS in line, line)
-        assertEquals(
-            "IOException: IllegalStateException: IOException: IllegalStateException",
-            line.substringAfter(START_LINE).replace(SITE, ""),
-            line,
-        )
+        // The first may be a copy: a failure that crosses coroutines is copied, with the original as its cause.
+        val named = line.substringAfter(START_LINE).replace(SITE, "").split(": ")
+        assertEquals(4, named.size, line)
+        assertEquals(setOf("IOException", "IllegalStateException"), named.toSet(), line)
     }
 
     /** The head's log line for a script whose host fails with [failure] before taking it. */

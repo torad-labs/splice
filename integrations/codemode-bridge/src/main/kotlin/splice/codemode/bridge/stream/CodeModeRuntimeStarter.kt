@@ -28,6 +28,7 @@ import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.upstream.codemode.availability.CodeModeAvailabilityPlan
 import splice.upstream.failure.CodeModeCapacityException
+import splice.upstream.failure.CodeModeInfrastructureException
 import splice.upstream.failure.CodeModeStartException
 import splice.upstream.failure.CodeModeToolException
 import java.io.IOException
@@ -142,7 +143,7 @@ internal class CodeModeRuntimeStarter(
      *  message may contain script or tool bytes, so the log names each cause's kind and where it was thrown. */
     fun failed(record: CodeModeRecord, error: Exception?): TurnOutcome.Failure {
         val chain = generateSequence<Throwable>(error) { it.cause }.take(START_FAILURE_CAUSES)
-            .joinToString(": ") { "${it::class.simpleName}${SafeFailureText.site(it)}" }
+            .joinToString(": ", transform = ::kind)
             .ifEmpty { "runtime exception" }
         config.log("[code-mode] ${record.id.take(CODE_MODE_RECORD_LOG_CHARS)}: runtime failed to start: $chain")
         val detail = if (error is CodeModeStartException) {
@@ -159,6 +160,11 @@ internal class CodeModeRuntimeStarter(
             evidence = FailureEvidence(detail),
             salvagedUsage = noRequestUsage,
         )
+    }
+
+    private fun kind(cause: Throwable): String {
+        val fault = if (cause is CodeModeInfrastructureException) " ${cause.category}/${cause.faultClass}" else ""
+        return "${cause::class.simpleName}$fault${SafeFailureText.site(cause)}"
     }
 
     /** Cancellation after native adoption preserves the cell; earlier admission retains why it could not start. */

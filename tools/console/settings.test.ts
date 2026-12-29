@@ -105,6 +105,32 @@ test("Projects shows how many splice found, and no count when splice did not say
   } finally { s.answers["/api/projects"] = found; }
 }, 30_000);
 
+test("When a budget runs out names each budget that is not in force, and an open panel follows the file", async () => {
+  s.answers["GET /api/config"] = { effective: { ...effective, budgetDefaultAction: "warn" }, knobs: { budgetDefaultAction: { scope: "default" } } };
+  const typo = "acme: The action must be warn or block, not 'blok'. This command has no cap until the row is fixed.";
+  s.answers["GET /api/budgets"] = { unreadable: null, budgets: [], wrong_rows: [{ command: "acme", reason: typo }] };
+  const page = await at();
+  const edited = async (budgets: unknown) => {
+    s.answers["GET /api/budgets"] = budgets;
+    await page.evaluate(() => window.dispatchEvent(new Event("splice:signed-in")));
+  };
+  try {
+    await page.locator('[data-part="limits"]').click();
+    const row = glass(page).locator('[data-item="budgetDefaultAction"]');
+    await expect(row).toContainText(`budgets.json, ${typo}`);
+
+    await edited({ unreadable: "/home/you/.splice/state/budgets.json could not be read", budgets: [], wrong_rows: [] });
+    await expect(row).toContainText("no budget applies until the file is fixed");
+    await expect(row).not.toContainText(typo);
+
+    await edited({ unreadable: null, budgets: [], wrong_rows: [] });
+    await expect(row).not.toContainText("no budget applies");
+  } finally {
+    await page.close();
+    delete s.answers["GET /api/budgets"];
+  }
+}, 30_000);
+
 test("every live daemon setting has an enabled control in a Settings panel", async () => {
   s.answers["GET /api/config"] = { effective: { ...effective, ...live, quotaPoll: "auto" }, knobs: { effort: { words: effortWords } } };
   const page = await at();

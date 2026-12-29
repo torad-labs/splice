@@ -59,8 +59,9 @@ Open or update the PR: branch publication alone does not start required PR CI. T
 candidate gets the diff-selected source checks, compilers, tests and platform jobs there.
 
 Pre-commit keeps the staged Kotlin checks, rule cases, module boundaries and allowlist checks. In a checkout that names a
-runner it starts no JVM: ktlint and detekt judge the push's changed Kotlin files through the runner instead, and a finding
-stops the push. There the hooks of every worktree run one gate, checked out under `.git/splice-gate` by
+runner it starts no JVM: ktlint and detekt judge the push's changed Kotlin files once instead, on this machine, and a finding
+stops the push. `git config splice.checksGroup <command>` names a command prefix that keeps them inside a limit you set,
+such as a group of processes that shares a few cores. There the hooks of every worktree run one gate, checked out under `.git/splice-gate` by
 `bun tools/gate hook install`: run that again from an updated `main` when the hooks' own code changes.
 TypeScript's whole-project census runs in CI, not on each edit. For local feedback against
 main, use `bun tools/gate run --since origin/main` on the committed change. The unqualified

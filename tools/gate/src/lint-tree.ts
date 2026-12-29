@@ -1,5 +1,5 @@
-// ktlint and detekt over the Kotlin files a push changes, on the machine the runner sends them to. Pre-push bundles this file
-// into the tree it sends (hook/lint-leg.ts), so the pushed commit is linted the same way whatever gate it carries.
+// ktlint and detekt over the Kotlin files a push changes (hook/lint-leg.ts), in a process of its own so it can run inside the
+// checkout's checks group. It judges the folder it is started in.
 import { readFileSync } from "node:fs";
 import { lintTree } from "./lib/lint-staged.ts";
 

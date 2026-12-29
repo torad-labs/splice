@@ -116,7 +116,7 @@ export async function commitLegsLeg(lay: Layout, deps: HookDeps = {}): Promise<n
 export async function commitGate(lay: Layout, deps: HookDeps = {}): Promise<number> {
   const legs = await commitLegsLeg(lay, deps);
   if (legs !== 0) return legs;
-  // Where a runner is named, the push sends it both linters over what it changes (lint-leg.ts): a commit starts no JVM.
+  // Where a runner is named, the push runs both linters over what it changes (lint-leg.ts): a commit starts no JVM.
   return preCommit(lay, deps.lint ?? (keptOffHere(lay.repoRoot) ? undefined : stagedLinters(lay.repoRoot)));
 }
 

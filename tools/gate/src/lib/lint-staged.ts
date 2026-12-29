@@ -12,7 +12,7 @@
 // change no file.
 //
 // WHERE IT RUNS. On a machine that names a runner (elsewhere.ts) a commit starts no JVM: the same two linters judge the push's
-// changed files there instead (hook/lint-leg.ts), and a finding stops the push. With many worktrees committing at once, two
+// changed files once instead (hook/lint-leg.ts), and a finding stops the push. With many worktrees committing at once, two
 // JVMs per commit took the machine the sessions share to a load of 76 (Dec 29, 2026).
 //
 // WHAT THIS DOES NOT COVER. The full-module run stays in pre-push. Detekt here has no type resolution and sees one

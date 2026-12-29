@@ -111,13 +111,13 @@ export async function judgeIn(
     const checks = publicationLegs(legs, changed);
     // The commits of a machine that names a runner were not linted there (commitGate), so the push is. Any other push has gradle
     // lint every module in scope.
-    const lint = namesRunner({ buildRoot: lay.repoRoot, env: Bun.env }) ? await lintLeg(root, changed) : undefined;
-    const [failed, linted] = await Promise.all([runDirectLegs(root, checks), runLegsElsewhere(root, lint === undefined ? [] : [lint])]);
+    const lint = namesRunner({ buildRoot: lay.repoRoot, env: Bun.env }) ? lintLeg(lay.repoRoot, root, changed) : undefined;
+    const judged = lint === undefined ? checks : [...checks, lint];
+    const failed = await runDirectLegs(root, judged);
     const moved = movedRefs(lay.repoRoot, refs);
-    const errors = [...failed, ...linted.failed].map(leg => leg.task);
-    if (linted.broken !== undefined) errors.push(linted.broken);
+    const errors = failed.map(leg => leg.task);
     if (moved.length) errors.push("moved");
-    const scope = `publication: prTitle${[...checks, ...(lint === undefined ? [] : [lint])].map(leg => ", " + leg.task).join("")}; validation: required PR CI`;
+    const scope = `publication: prTitle${judged.map(leg => ", " + leg.task).join("")}; validation: required PR CI`;
     deps.timings?.({
       at: isoSeconds(new Date()), sha: head, scope, gradleS: null, cancelled: null, configS: null, tasks: [],
       verdict: errors.length ? `fail:${errors.join(",")}` : "sent:pr-ci",

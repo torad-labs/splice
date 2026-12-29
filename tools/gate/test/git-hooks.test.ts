@@ -1238,19 +1238,21 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
     expect((await judge(root, pushOf(root, head(root)), ssh, { legs: [allowlist] })).result).toBe(1);
   });
 
-  /** Runs [work] on a machine whose checkout at [root] names a runner that answers with [answer], a shell body. */
+  /** Runs [work] on a machine whose checkout at [root] names a runner and a checks group; both answer with [answer], a shell body. */
   const withRunner = async <T,>(root: string, answer: string, work: () => Promise<T>): Promise<T> => {
     const bin = dir("splice-lint-runner-");
     writeFileSync(join(bin, "job-runner"), `#!/bin/sh\n${answer}\n`, { mode: 0o755 });
-    git(root, ["config", "--local", "splice.gradleRunnerPortable", "job-runner"]);
-    const before = { PATH: Bun.env.PATH, CI: Bun.env.CI, SPLICE_GRADLE_HERE: Bun.env.SPLICE_GRADLE_HERE };
+    const names = ["splice.gradleRunnerPortable", "splice.checksGroup"];
+    for (const name of names) git(root, ["config", "--local", name, "job-runner"]);
+    const before = { PATH: Bun.env.PATH, CI: Bun.env.CI, SPLICE_GRADLE_HERE: Bun.env.SPLICE_GRADLE_HERE, SPLICE_PLACED: Bun.env.SPLICE_PLACED };
     try {
       Bun.env.PATH = `${bin}:${before.PATH ?? ""}`;
       delete Bun.env.CI;
       delete Bun.env.SPLICE_GRADLE_HERE;
+      delete Bun.env.SPLICE_PLACED;
       return await work();
     } finally {
-      git(root, ["config", "--local", "--unset", "splice.gradleRunnerPortable"]);
+      for (const name of names) git(root, ["config", "--local", "--unset", name]);
       for (const [key, value] of Object.entries(before)) {
         if (value === undefined) delete Bun.env[key];
         else Bun.env[key] = value;
@@ -1258,7 +1260,7 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
     }
   };
 
-  test("where a runner is named, a commit starts no linter and the push sends its changed Kotlin to them", async () => {
+  test("where a runner is named, a commit starts no linter and the push runs them over its changed Kotlin in the checks group", async () => {
     const { root } = moneyPush();
     change(root, "tools/gate/index.ts", "");
     const tip = head(root);
@@ -1271,19 +1273,18 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
     expect((await captured(() => commitGate(lay(root), { legs: NO_LEGS }))).result).toBe(1);
 
     const list = join(dir("splice-lint-list-"), "files.json");
-    const answer = (status: number, output: string) =>
-      `cp .splice-lint/files.json "${list}"; echo 'splice-legs: ${Buffer.from(JSON.stringify([{ status, output, seconds: 1 }])).toString("base64")}'`;
     const pushed = (runner: string) => withRunner(root, runner, () => judge(root, pushOf(root, tip), ssh));
     const finding = "ktlint  core/src/main/kotlin/splice/core/Money.kt:3:10: Missing spacing";
-    const red = await pushed(answer(1, finding));
+    const red = await pushed(`for last; do :; done; cp "$last" "${list}"; echo '${finding}'; exit 1`);
     expect(red.result).toBe(1);
     expect(red.text).toContain(finding);
     expect(red.lines[0]?.verdict).toBe("fail:ktlint, detekt");
     expect(JSON.parse(readFileSync(list, "utf8"))).toEqual([MONEY]);
-    expect((await pushed(answer(0, ""))).result).toBe(0);
-    const unreachable = await pushed("exit 1");
-    expect(unreachable.result).toBe(1);
-    expect(unreachable.text).toContain("SPLICE_GRADLE_HERE=1");
+    expect((await pushed("exit 0")).result).toBe(0);
+    // A group that starts what it is given runs the linters themselves, and a tree they cannot judge does not pass.
+    const real = await pushed('exec "$@"');
+    expect(real.result).toBe(1);
+    expect(real.text).toContain("ktlint/detekt could not judge");
   });
 
   test("a changed class filters each checked module's test task to the classes that reach it, and the mode line names them", async () => {

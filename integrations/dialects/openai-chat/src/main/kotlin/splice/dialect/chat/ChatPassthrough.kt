@@ -64,7 +64,6 @@ public class PassedChatStream internal constructor(
     private val usageAsked: Boolean,
     private val meter: ChatAnswerMeter,
 ) {
-    private val json = ChatPassthrough()
     private var done = false
 
     /** [event], one event of the server's stream without the blank line that ends it, as the client gets it: itself,
@@ -74,8 +73,7 @@ public class PassedChatStream internal constructor(
         val data = event.lineSequence().filter { it.startsWith(DATA_FIELD) }
             .joinToString("\n") { it.removePrefix(DATA_FIELD).trim() }
         if (data == CHAT_DONE) done = true
-        meter.data(data)
-        val frame = unasked(data) ?: return event
+        val frame = meter.data(data)?.takeIf { !usageAsked && it[FRAME_USAGE] is JsonObject } ?: return event
         val failed = (frame[FRAME_ERROR] ?: JsonNull) != JsonNull
         if (!failed && (frame[FRAME_CHOICES] as? JsonArray).isNullOrEmpty()) return null
         val plain = "$DATA_FIELD ${JsonWire.string(JsonObject(frame - FRAME_USAGE))}"
@@ -87,10 +85,6 @@ public class PassedChatStream internal constructor(
         meter.closed()
         return "$DATA_FIELD $CHAT_DONE".takeUnless { done }
     }
-
-    /** [data] as the frame it is, when it carries usage this stream's client did not ask for; else null. */
-    private fun unasked(data: String): JsonObject? =
-        if (usageAsked) null else json.objectOf(data)?.takeIf { it[FRAME_USAGE] is JsonObject }
 }
 
 // The two fields of a chat request the relay reads, and the three of a stream's frame.

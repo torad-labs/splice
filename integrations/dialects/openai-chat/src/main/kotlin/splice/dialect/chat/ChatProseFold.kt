@@ -1,6 +1,3 @@
-// PORT-OF: ChatStreamTranslator.kt @ e2e0d0f — invariants unchanged: the prose-shape rules (which
-// key carries CoT, how a final message dedups against streamed prose, how a refusal fragment
-// accumulates) moved out verbatim. Stateless — every buffer stays on the caller and is passed in.
 package splice.dialect.chat
 
 import kotlinx.serialization.json.JsonObject

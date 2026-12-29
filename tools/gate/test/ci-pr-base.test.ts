@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pullRequestBase } from "../src/ci/pr-base.ts";
+import { macLanes } from "../src/ci/platforms.ts";
 import { pathsSince } from "../src/commands/hook.ts";
 import { ciChanges, ciSelection } from "../src/lib/ci-selection.ts";
 import { layout } from "../src/lib/repo.ts";
@@ -135,7 +136,7 @@ test("a merge compares actual Kotlin blobs, keeping literals, token boundaries, 
   }
 });
 
-test("the PR platform command and Gradle planner keep laws, unfiltered suites and journeys while skipping inert reruns", () => {
+test("the PR macOS lanes and Gradle planner keep laws, unfiltered suites and journeys while skipping inert reruns", () => {
   const root = mkdtempSync("/tmp/splice-ci-platforms-");
   const code = "package splice.core\n\nclass Value\n";
   const config = "core/src/main/kotlin/splice/core/config/Knob.kt";
@@ -150,13 +151,8 @@ test("the PR platform command and Gradle planner keep laws, unfiltered suites an
     const head = snapshot(root, "ordinary comment");
     git(root, "checkout", "main");
     git(root, "merge", "--no-ff", "feature", "-m", "candidate");
-    const output = join(root, "lanes");
-    const command = Bun.spawnSync([process.execPath, join(repo, "tools/gate/src/ci/platforms.ts")], {
-      cwd: root, env: { ...process.env, GITHUB_EVENT_NAME: "pull_request", GITHUB_OUTPUT: output, PR_HEAD_SHA: head },
-    });
-    expect(command.exitCode, command.stderr.toString()).toBe(0);
-    expect(readFileSync(output, "utf8")).toBe("macos=[]\ndocker=[]\n");
-    const { changed, comments } = ciChanges(root, base);
+    const { changed, comments } = ciChanges(root, pullRequestBase(root, head));
+    expect(macLanes(changed, comments)).toEqual([]);
     const scope = ciSelection(repo, changed, comments);
     expect(scope.direct.map((row) => row.task)).toContain("gateRules");
     expect(scope.gradle).toContain(":core:check");

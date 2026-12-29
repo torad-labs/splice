@@ -1,15 +1,30 @@
 # The Docker E2E in CI: fresh install, modern CLI upgrade from the CDN, and the pre-0.4 installer upgrade
 # from GitHub. All run offline against in-container mocks, using the pinned real Claude Code.
 #
-# PRs run affected journeys in parallel. Main and manual runs share one jar and image. Main runs nothing when a pull
-# request's run already passed every journey on exactly the same content (`tested`).
+# PRs that change what the journeys read run them in two parallel lanes. Main and manual runs share one jar and
+# image. Main runs nothing when a pull request's run already passed every journey on exactly the same content (`tested`).
 name: e2e-docker
 
 on:
   push:
     branches: [main]
+  # Everything starts it except the paths below, which these journeys do not test. GitHub reads the list itself, so a pull
+  # request that changes nothing else asks for no runner. A required check cannot live here: it would wait forever.
   pull_request:
     branches: [main]
+    paths:
+      - '**'
+      - '!*.md'
+      - '!docs/**'
+      - '!**/src/test/**'
+      - '!**/src/testFixtures/**'
+      - '!app/src/main/resources/console/**'
+      - '!fixtures/conformance/**'
+      - '!quality/rules/**'
+      - '!tools/console/*.test.ts'
+      - '!tools/e2e/test/**'
+      - '!tools/gate/test/**'
+      - '!.github/workflows/coverage.yml'
   workflow_dispatch:
 
 permissions:
@@ -60,18 +75,13 @@ jobs:
           done
           echo "No pull request run passed exactly this content (tree $tree), so everything runs." | tee -a "$GITHUB_STEP_SUMMARY"
 
-  platforms:
-    uses: ./.github/workflows/platforms.yml
-
   docker-e2e:
-    needs: [platforms, tested]
-    if: >-
-      !cancelled() && needs.platforms.result == 'success' && needs.platforms.outputs.docker != '[]'
-      && !needs.tested.outputs.run
+    needs: tested
+    if: ${{ !cancelled() && !needs.tested.outputs.run }}
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(needs.platforms.outputs.docker) }}
+        lane: ${{ fromJSON(github.event_name == 'pull_request' && '["fresh","upgrade"]' || '["all"]') }}
     runs-on: ubuntu-latest
     # Measured locally: the jar ~5 min cold, the image ~2 min, the fresh run ~1.5 min, the upgrade
     # rehearsal ~1 min, the plan limit ~4 min (its probe and its client each wait out a window).
@@ -138,14 +148,13 @@ jobs:
           if-no-files-found: warn
 
   # What `tested` looks for: an artifact named after this workflow and the content this run passed, left only when every
-  # journey main runs passed, so never by a run whose diff selected none. A failed upload costs a second run on main,
-  # never this one its verdict.
+  # journey main runs passed. A failed upload costs a second run on main, never this one its verdict.
   record:
-    needs: [platforms, docker-e2e]
+    needs: docker-e2e
     if: >-
       !cancelled() && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-      && needs.platforms.outputs.docker == '["fresh","upgrade"]' && needs.docker-e2e.result == 'success'
+      && needs.docker-e2e.result == 'success'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:

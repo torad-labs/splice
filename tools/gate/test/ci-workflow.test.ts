@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {layout} from '../src/lib/repo.ts';
 import { macMatrix, splitJourneys } from '../src/ci/journey-shards.ts';
 import { partitionGraph, verifyReceipts, type Receipt } from '../src/ci/plan.ts';
-import { platformLanes } from '../src/ci/platforms.ts';
+import { macLanes } from '../src/ci/platforms.ts';
 const workflow=Bun.YAML.parse(readFileSync(join(layout().repoRoot,'.github/workflows/ci.yml'),'utf8')) as {jobs:Record<string,any>};
 test('the existing required context joins all worker results without advisory workflows',()=>{
  expect(workflow.jobs.gate.needs).toEqual(['plan','workers','test-workers','macos']);
@@ -30,7 +30,7 @@ test("the macOS job and gate require planned journeys even with no extra platfor
   const check = gate.steps[0];
   expect(check.env.MACOS_MATRIX).toBe("${{ needs.plan.outputs.macos }}");
   expect(macos.strategy.matrix).toBe("${{ fromJSON(needs.plan.outputs.macos) }}");
-  const lanes = platformLanes(["app/src/main/resources/console/deck.css"]).macos;
+  const lanes = macLanes(["app/src/main/resources/console/deck.css"]);
   expect(lanes).toEqual([]);
   const plan = partitionGraph([{ path: ":e2eFullMatrix", deps: [], kind: "ladder", actions: true }], [], 1);
   splitJourneys(plan);

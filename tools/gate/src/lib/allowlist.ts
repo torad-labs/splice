@@ -50,8 +50,9 @@ export class AllowlistError extends Error {}
  *  different in JS). */
 export function validEre(pattern: string): string | null {
   const proc = spawnSync("grep", ["-E", "--", pattern], { input: "x\n" });
-  // 0 = matched, 1 = no match; both mean the pattern compiled. 2 = bad regex. A grep that never ran, or was killed, has none.
-  if (proc.status === null) throw new Error(`allowlist: grep did not judge ${pattern}: ${proc.error?.message ?? `killed by ${proc.signal}`}`);
+  // 0 = matched, 1 = no match; both mean the pattern compiled. 2 = bad regex. A grep that never ran, or was killed, has none:
+  // Bun 1.4.2 leaves its status undefined, 1.4.3 makes it null.
+  if (typeof proc.status !== "number") throw new Error(`allowlist: grep did not judge ${pattern}: ${proc.error?.message ?? `killed by ${proc.signal}`}`);
   return proc.status > 1 ? proc.stderr.toString().trim() || "invalid extended regex" : null;
 }
 

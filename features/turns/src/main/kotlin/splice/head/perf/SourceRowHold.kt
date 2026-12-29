@@ -93,6 +93,6 @@ internal class HeldRows(private val waits: RowWaits = RowWaits { }) {
 
     /** Every waiting row, written now; a round that settles afterwards changes nothing. */
     fun flush() {
-        waiting.toList().forEach(SourceRowHold::flush)
+        ArrayList(waiting).forEach(SourceRowHold::flush)
     }
 }

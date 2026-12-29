@@ -17,18 +17,20 @@ async function launch(fault: string): Promise<CurrentGrpcReference> {
 }
 const open = (host: CurrentGrpcReference) => host.operation({ method: "session/open", sessionId: "s" }).response;
 const execute = (host: CurrentGrpcReference, enabled_tools: unknown[] = []) => host.operation({ method: "session/execute", sessionId: "s", request: { tool_call_id: "call", source: "text('x')", enabled_tools } });
+/** Why a wait for no frame at all ended. Awaited here: under Bun 1.4.2 `expect(...).rejects` holds back the stream events it waits for. */
+const ended = (host: CurrentGrpcReference, timeoutMs?: number) => host.wait(() => false, timeoutMs).then(() => "a frame", (error: Error) => error.message);
 const received = (host: CurrentGrpcReference, method: string) => host.stderr.join("").split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(row => row.direction === "received" && row.method === method).map(row => row.value);
 
 test("a session lease the host ends is a failure at once, before and after the session opened", async () => {
   expect((await open(await launch("lease-end-before-open"))).result).toEqual({ status: "error", message: "the host ended the session lease" });
   const host = await launch("lease-end"); await open(host);
-  await expect(host.wait(() => false)).rejects.toThrow("the host ended the session lease");
+  expect(await ended(host)).toBe("the host ended the session lease");
 });
 
 test("closing a session ends its lease without failing the driver", async () => {
   const host = await launch("normal"); await open(host);
   expect((await host.operation({ method: "session/shutdown", sessionId: "s" }).response).result.status).toBe("ok");
-  await expect(host.wait(() => false, 200)).rejects.toThrow("observation timed out");
+  expect(await ended(host, 200)).toBe("current gRPC reference observation timed out");
 });
 
 test("a failed execution answers the waiter of the phase it reached", async () => {

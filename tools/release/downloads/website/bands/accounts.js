@@ -1,13 +1,11 @@
 // accounts band: the rotation plays once. The markup at rest is the end of it (the first ChatGPT login locked, the second serving,
-// and the line that says it moved). When the band first scrolls into view, the two logins start as they were before the limit hit,
-// then the first locks at 440 ms and the second takes over at 700 ms. Without scripts, motion or an observer, the page keeps the end.
+// and the line that says it moved). When the Rotation view is first open on screen, the two logins start as they were before the limit
+// hit, then the first locks at 440 ms and the second takes over at 700 ms. Without scripts, motion or an observer, the page keeps the end.
 (function () {
   "use strict";
-  var band = document.querySelector(".ac-in");
-  var rail = band ? band.querySelector("[data-rotate]") : null;
-  if (!band || !rail) return;
-  if (!document.documentElement.classList.contains("pg-js") || band.classList.contains("is-seen")) return;
-  if (!window.MutationObserver || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+  var rail = document.querySelector(".ac-in [data-rotate]");
+  if (!rail || !document.documentElement.classList.contains("pg-js")) return;
+  if (!window.IntersectionObserver || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
   var cards = rail.querySelectorAll(":scope > .card");
   if (cards.length !== 2) return;
 
@@ -51,8 +49,6 @@
 
   var first = serving(cards[0]);
   var second = waiting(cards[1]);
-  // keep the rail as tall as it ends, so nothing below it moves while the two logins change
-  rail.style.minHeight = rail.offsetHeight + "px";
   cards[0].replaceWith(first);
   cards[1].replaceWith(second);
 
@@ -61,14 +57,21 @@
     from.replaceWith(to);
   }
 
-  var watcher = new MutationObserver(function () {
-    if (!band.classList.contains("is-seen")) return;
+  // the rail is in a view that is not drawn until someone picks it, so it comes on screen, and has a height, only then
+  var watcher = new IntersectionObserver(function (entries) {
+    if (!entries[entries.length - 1].isIntersecting) return;
     watcher.disconnect();
+    // keep the rail as tall as it ends, so nothing below it moves while the two logins change
+    first.replaceWith(done[0]);
+    second.replaceWith(done[1]);
+    rail.style.minHeight = rail.offsetHeight + "px";
+    done[0].replaceWith(first);
+    done[1].replaceWith(second);
     setTimeout(function () { swap(first, done[0]); }, lockedAt);
     setTimeout(function () {
       swap(second, done[1]);
       setTimeout(function () { rail.style.minHeight = ""; }, 600);
     }, takenAt);
   });
-  watcher.observe(band, { attributes: true, attributeFilter: ["class"] });
+  watcher.observe(rail);
 })();

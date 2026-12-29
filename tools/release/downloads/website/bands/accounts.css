@@ -109,7 +109,6 @@
 .ac-tiles .pd-stat b { font: 600 var(--fig-focal)/1.25 var(--font-data); letter-spacing: -.01em; }
 .ac-tiles .pd-stat.lead b { font-size: var(--fig-hero); }
 .ac-tiles .pd-stat > span { gap: calc(.75 * var(--u)); }
-.ac-tiles .pd-stat b { line-height: 1.25; }
 
 /* ---------- the plate picks its shape from its own width: two columns where each card keeps its 45 rem, one where it cannot ---------- */
 @container acw (max-width: 91rem) {
@@ -135,8 +134,7 @@
   .ac-plate .meter.day.ac-budget > .chip.tag { grid-row: 1; }
   .ac-plate .meter.day.ac-budget > :is(.label:not(.ads-k), .dayline, .when) { grid-row: 2; }
   .ac-plate .meter.day.ac-budget > .editor { grid-row: 3; }
-  .ac-plate .meter.day.ac-budget > :is(.ads-k, .capbox, .pct) { grid-row: 4; }
-  .ac-plate .meter.day.ac-budget > :is(.ads-k, .capbox, .pct) { align-self: start; }
+  .ac-plate .meter.day.ac-budget > :is(.ads-k, .capbox, .pct) { grid-row: 4; align-self: start; }
   .ac-plate .meter.day.ac-budget > .capbox { margin-bottom: 2.2rem; }
   .ac-plate .meter.day.ac-budget > .ads-k, .ac-plate .meter.day.ac-budget > .pct { margin-top: 0; padding-top: 0; }
   .ac-plate .meter.day.ac-budget > .dayrun { grid-row: 5; height: auto; align-self: stretch; }
@@ -207,7 +205,7 @@
   #accounts .ac-in > .ac-hd > .pg-art::after { content: none; }
 }
 
-/* ---------- the three views: radios hold the choice, :has() shows the chosen one in place ----------
+/* ---------- the views: radios hold the choice, :has() shows the chosen one in place ----------
    Only the selected view sets the height. Otherwise a tall Rotation list leaves a gap below the Accounts image. */
 .ac-in:has(.ac-rd-current:checked) .ac-tab-current, .ac-in:has(.ac-rd-acc:checked) .ac-tab-acc, .ac-in:has(.ac-rd-bud:checked) .ac-tab-bud, .ac-in:has(.ac-rd-cmd:checked) .ac-tab-cmd { background: var(--sel-face); color: var(--sel-ink); box-shadow: inset 0 0 0 .1rem var(--sel-line); }
 .ac-in:has(.ac-rd-current:focus-visible) .ac-tab-current, .ac-in:has(.ac-rd-acc:focus-visible) .ac-tab-acc, .ac-in:has(.ac-rd-bud:focus-visible) .ac-tab-bud, .ac-in:has(.ac-rd-cmd:focus-visible) .ac-tab-cmd { outline: var(--ink-w) solid var(--text); outline-offset: .18rem; }
@@ -239,7 +237,6 @@
 .ac-plate .meter.day.ac-budget { padding: calc(2 * var(--u)) calc(2 * var(--u)) 1.45rem; }
 @container acw (max-width: 48rem) {
   .ac-plate .ac-add { padding-block: calc(2 * var(--u)); }
-  .ac-plate .meter.day.ac-budget { padding: calc(2 * var(--u)) calc(2 * var(--u)) 1.45rem; }
   .ac-plate .meter.day.ac-budget > .dayrun { margin-right: 1.1rem; }
 }
 
@@ -249,7 +246,7 @@
 
 /* ---------- reveal: one motion per part, each under 600 ms, on the console's tokens ----------
    The heading, line and tabs rise 1.5rem over --t-move (420 ms) on --e-out; the plate follows 90 ms later; each meter grows over --t-snap
-   (240 ms) once the plate is up. Then the rotation plays once, as accounts.js sets it: at 440 ms the first ChatGPT login locks (the lock pops
+   (240 ms) once the plate is up. The rotation plays once, when its view is first open, as accounts.js sets it: at 440 ms the first ChatGPT login locks (the lock pops
    over --t-pop, its line rises over --t-snap), at 700 ms the next socket lights over --t-hover and the moves line is drawn. A view opened
    later grows its own meters again. ---------- */
 @keyframes ac-rise { 0% { opacity: 0; transform: none; } 1% { opacity: 0; transform: translateY(1.5rem); } 100% { opacity: 1; transform: none; } }

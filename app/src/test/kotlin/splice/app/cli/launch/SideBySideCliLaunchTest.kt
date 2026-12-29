@@ -112,6 +112,29 @@ class SideBySideCliLaunchTest {
         }
     }
 
+    @Test
+    fun `a login command the disk refuses leaves the built-in login on`(@TempDir home: Path) = runBlocking {
+        UserHome.within(home) {
+            Files.writeString(Files.createDirectories(home.resolve(".claude")).resolve("commands"), "not a folder")
+            val (_, terminal) = openTerminal(emptyList(), withHookTarget = false)
+
+            val spec = requireNotNull(terminal.launch())
+
+            assertFalse("DISABLE_LOGIN_COMMAND" in spec.env, "no /login is left to sign in with")
+        }
+    }
+
+    @Test
+    fun `a person's own login command keeps answering instead of the built-in one`(@TempDir home: Path) = runBlocking {
+        UserHome.within(home) {
+            val commands = Files.createDirectories(home.resolve(".claude/commands"))
+            Files.writeString(commands.resolve("login.md"), "my own login\n")
+            val (_, terminal) = openTerminal(emptyList(), withHookTarget = false)
+
+            assertEquals("1", requireNotNull(terminal.launch()).env["DISABLE_LOGIN_COMMAND"])
+        }
+    }
+
     private suspend fun openTerminal(
         served: List<ServedProvider>,
         withHookTarget: Boolean,

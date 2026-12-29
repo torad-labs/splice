@@ -24,39 +24,23 @@ internal class NetworkDoorWindowTest {
 
     @Test
     fun `reads the starting model context window from the published catalog over a stale fallback`() {
-        val provider = provider("realinfer", listOf(ModelEntry("Inkwell-2-Small", contextWindow = 409_600)))
         val catalog = ProviderCatalog(
             listOf(CatalogModel("realinfer", "Inkwell-2-Small", "Inkwell 2 Small", contextWindow = 442_368)),
         )
-        val lineup = DesktopLineup(
-            providers = listOf(provider),
-            models = listOf(
-                DoorModel("claude-realinfer--Inkwell-2-Small", "Inkwell 2 Small", "realinfer", "Inkwell-2-Small"),
-            ),
-            leftOut = emptyList(),
-            aliases = SelectorAliases(listOf("realinfer")),
-            catalog = catalog,
-        )
-
-        val resolved = windows.of(lineup, "claude-realinfer--Inkwell-2-Small")
-        assertEquals(442_368L, resolved)
+        assertEquals(442_368L, inkwellWindow(serving = 409_600, catalog))
     }
 
     @Test
     fun `falls back to the provider serving window when the catalog has not published yet`() {
-        val provider = provider("realinfer", listOf(ModelEntry("Inkwell-2-Small", contextWindow = 442_368)))
-        val lineup = DesktopLineup(
-            providers = listOf(provider),
-            models = listOf(
-                DoorModel("claude-realinfer--Inkwell-2-Small", "Inkwell 2 Small", "realinfer", "Inkwell-2-Small"),
-            ),
-            leftOut = emptyList(),
-            aliases = SelectorAliases(listOf("realinfer")),
-            catalog = ProviderCatalog(),
-        )
+        assertEquals(442_368L, inkwellWindow(serving = 442_368, ProviderCatalog()))
+    }
 
-        val resolved = windows.of(lineup, "claude-realinfer--Inkwell-2-Small")
-        assertEquals(442_368L, resolved)
+    /** The window read for a provider's one model, which it serves at [serving], with [catalog] published. */
+    private fun inkwellWindow(serving: Long, catalog: ProviderCatalog): Long? {
+        val selector = "claude-realinfer--Inkwell-2-Small"
+        val provider = provider("realinfer", listOf(ModelEntry("Inkwell-2-Small", contextWindow = serving)))
+        val model = DoorModel(selector, "Inkwell 2 Small", "realinfer", "Inkwell-2-Small")
+        return windows.of(lineupOf(provider to listOf(model)).copy(catalog = catalog), selector)
     }
 
     @Test

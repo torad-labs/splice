@@ -7,12 +7,15 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.Dispatchers.Unconfined
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -87,7 +90,7 @@ internal class DoorPickerRowsTest {
                 models = listOf(model("antigravity", "gemini-4-neon")),
             ),
         )
-        val catalog = DoorCatalog(catalogued(lineup))
+        val catalog = DoorCatalog(lineup.catalogued(tmp))
         assertEquals(listOf("work-a--m"), catalog.picker().map { it.model })
         assertEquals(
             listOf("work-a--m", "antigravity--gem-4-neon"),
@@ -150,7 +153,7 @@ internal class DoorPickerRowsTest {
         val routing = DoorRouting()
         val first = ask("work--team-large")
         assertEquals("work", routing.of(lineup, first, null, named = true)?.provider?.key)
-        val discovered = DoorCatalog(catalogued(lineup)).discovery().getValue("data").jsonArray
+        val discovered = DoorCatalog(lineup.catalogued(tmp)).discovery().getValue("data").jsonArray
         val opus = discovered.map { it.jsonObject.getValue("id").jsonPrimitive.content }
             .single { it == "claude-opus-5-5" }
         val selected = ask(opus)
@@ -205,7 +208,7 @@ internal class DoorPickerRowsTest {
         val id = "claude-opus-5-5"
         val row = ModelEntry(id, "Opus 5.5", contextWindow = 200_000, maxContextWindow = 1_000_000)
         val lineup = lineupOf(provider("claude", rows = listOf(row)) to listOf(model("claude", id)))
-        val discovered = DoorCatalog(catalogued(lineup)).discovery().getValue("data").jsonArray.single().jsonObject
+        val discovered = DoorCatalog(lineup.catalogued(tmp)).discovery().getValue("data").jsonArray.single().jsonObject
         assertEquals("1000000", discovered.getValue("max_input_tokens").jsonPrimitive.content)
         assertEquals("true", discovered.getValue("supports_1m").jsonPrimitive.content)
     }
@@ -213,7 +216,8 @@ internal class DoorPickerRowsTest {
     @Test
     fun `a configured 1M window is the bar for a model's 1M variant in Desktop's rows`() {
         val row = ModelEntry("team-wide", "Team Wide", contextWindow = 600_000)
-        val lineup = catalogued(lineupOf(provider("work", rows = listOf(row)) to listOf(model("work", "team-wide"))))
+        val lineup = lineupOf(provider("work", rows = listOf(row)) to listOf(model("work", "team-wide")))
+            .catalogued(tmp)
 
         // Desktop's shipped million: a 600,000 window has no 1M variant to advertise.
         val shipped = DoorCatalog(lineup)
@@ -260,9 +264,8 @@ internal class DoorPickerRowsTest {
     fun `Desktop discovery lists its working selector and routes it to the same provider model`() {
         val id = "gpt-6.2-sol"
         val row = ModelEntry(id, "GPT-6.2 Sol", contextWindow = 272_000)
-        val lineup = catalogued(
-            lineupOf(provider("claude-codex", rows = listOf(row)) to listOf(model("claude-codex", id))),
-        )
+        val lineup = lineupOf(provider("claude-codex", rows = listOf(row)) to listOf(model("claude-codex", id)))
+            .catalogued(tmp)
         val catalog = DoorCatalog(lineup)
         val gateway = catalog.discovery().getValue("data").jsonArray.single().jsonObject
         val desktop = catalog.discovery(surface = ModelDiscovery.DESKTOP).getValue("data").jsonArray.single().jsonObject
@@ -289,7 +292,7 @@ internal class DoorPickerRowsTest {
         )
         val row = listedEntry(id, "Muse Spark 1.3 Contributor", listing)
         val museProvider = provider("muse", rows = listOf(row), baseUrl = "https://api.meta.ai/v1")
-        val lineup = catalogued(lineupOf(museProvider to listOf(model("muse", id))))
+        val lineup = lineupOf(museProvider to listOf(model("muse", id))).catalogued(tmp)
         val catalog = DoorCatalog(lineup)
         val gateway = catalog.discovery().getValue("data").jsonArray.single().jsonObject
         val desktop = catalog.discovery(surface = ModelDiscovery.DESKTOP).getValue("data").jsonArray.single().jsonObject
@@ -312,6 +315,19 @@ internal class DoorPickerRowsTest {
         discovered = true,
         listed = DiscoveredModel(id, label, 1_000_000, runtimeMetadata = ModelRuntimeMetadata(listing = listing)),
     )
+
+    @Test
+    fun `an alias the provider lists for a model is not an id the door reads`() {
+        val source = buildJsonObject { putJsonArray("aliases") { add("old-name") } }
+        val fact = CatalogModel("work", "wide", "Wide", contextWindow = 200_000, source = source)
+        val lineup = lineupOf(provider("work") to listOf(model("work", "wide")))
+            .copy(catalog = ProviderCatalog(listOf(fact)))
+        val catalog = DoorCatalog(lineup)
+
+        assertNull(catalog.forwarded.single()["aliases"])
+        val discovered = catalog.discovery().getValue("data").jsonArray.single().jsonObject
+        assertFalse("old-name" in discovered["aliases"].toString(), "$discovered")
+    }
 
     @Test
     fun `reasoning without named effort levels does not invent an effort selector`() {
@@ -338,17 +354,12 @@ internal class DoorPickerRowsTest {
             levels = mapOf("low" to "low", "medium" to "high", "high" to "high", "xhigh" to "max", "max" to "max"),
             modelPattern = "^GLM-5[.]3-Flash",
         )
-        val lineup = catalogued(
-            lineupOf(
-                provider("claude", rows = listOf(ModelEntry(opus, "Opus", contextWindow = 200_000))) to
-                    listOf(model("claude", opus)),
-                provider(
-                    "realinfer",
-                    rows = listOf(ModelEntry(glm, contextWindow = 491_520)),
-                    vocabulary = vocabulary,
-                ) to listOf(model("realinfer", glm)),
-            ),
-        )
+        val lineup = lineupOf(
+            provider("claude", rows = listOf(ModelEntry(opus, "Opus", contextWindow = 200_000))) to
+                listOf(model("claude", opus)),
+            provider("realinfer", rows = listOf(ModelEntry(glm, contextWindow = 491_520)), vocabulary = vocabulary) to
+                listOf(model("realinfer", glm)),
+        ).catalogued(tmp)
         val catalog = DoorCatalog(lineup)
         val row = catalog.discovery().getValue("data").jsonArray
             .single { it.jsonObject.getValue("id").jsonPrimitive.content.endsWith("zai-5.3-Flash") }.jsonObject
@@ -372,21 +383,6 @@ internal class DoorPickerRowsTest {
         model,
         session = "same-session",
     )
-
-    private fun lineupOf(vararg providers: Pair<DoorProvider, List<DoorModel>>): DesktopLineup =
-        DesktopLineup(
-            providers.map { it.first },
-            providers.flatMap { it.second },
-            emptyList(),
-            SelectorAliases(providers.map { it.first.key }),
-        )
-
-    /** [lineup] with the catalog its providers publish, as the daemon publishes it. */
-    private fun catalogued(lineup: DesktopLineup): DesktopLineup {
-        val published = PublishedCatalog(CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined)
-        runBlocking { published.publish(lineup) }
-        return lineup.copy(catalog = published.current)
-    }
 
     private fun provider(
         key: String,
@@ -443,7 +439,6 @@ internal class LiveSelectorTest {
             assertEquals("claude-xai--4.7", desktop)
             assertEquals(desktop, terminal)
             assertEquals("grok-4.7", lineup.find(desktop)?.second?.upstream)
-            assertEquals("grok-4.7", lineup.find(terminal)?.second?.upstream)
             assertEquals("grok-4.6", lineup.find("claude-xai--grok-4.6")?.second?.upstream)
 
             current = boot.copy(models = listOf(old.copy(id = "4.7"), old.copy(id = "grok-4.7")))

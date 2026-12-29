@@ -110,6 +110,8 @@ class TeamDoorDaemonTest {
         val onBeta = turn("claude-beta--beta-1", everything)
         assertEquals(200, onBeta.statusCode(), onBeta.body())
         assertTrue("beta-ok" in onBeta.body(), onBeta.body())
+        val named = json.parseToJsonElement(onBeta.body()).jsonObject.getValue("model").jsonPrimitive.content
+        assertEquals("claude-beta--beta-1", named, "the reply names the model as the server's list does")
         assertEquals(listOf("claude-alpha--alpha-1", "claude-beta--beta-1"), models(everything))
     }
 

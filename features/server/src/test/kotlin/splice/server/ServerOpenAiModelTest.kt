@@ -15,37 +15,25 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.server.relay.ChatServer
-import splice.server.relay.HeadUpstreams
 import java.net.http.HttpResponse
 import java.nio.file.Path
 
 internal class ServerOpenAiModelTest {
     @TempDir lateinit var state: Path
 
-    private val box = ScriptedBox("box")
-    private var opened: OpenAiRig? = null
+    private val fixture = BoxFixture()
+    private val box = fixture.box
 
     /** Server mode over `claude-team`, whose provider speaks openai-chat on [box], and one person's key. */
-    private fun serve(): Pair<OpenAiRig, String> {
-        val upstreams = object : HeadUpstreams {
-            override fun chat(head: String): ChatServer? = BoxServer(box.base).takeIf { head == "team" }
-        }
-        val rig = OpenAiRig(state, upstreams).also { opened = it }
-        return rig to rig.keyFor("ola@example.com")
-    }
+    private fun serve(): Pair<OpenAiRig, String> = fixture.serve(state)
 
     @AfterEach
     fun stop() {
-        opened?.close()
-        box.stop()
+        fixture.stop()
     }
 
     /** The one object [answer]'s body is. */
     private fun body(answer: HttpResponse<String>): JsonObject = Json.parseToJsonElement(answer.body()).jsonObject
-
-    /** The error of [refused], which must be in OpenAI's shape: one `error` object and nothing beside it. */
-    private fun openAiError(refused: HttpResponse<String>): JsonObject = openAiError(refused.body())
 
     @Test
     fun `an id with a slash is one model's id, however the client escapes it`() {
@@ -67,7 +55,7 @@ internal class ServerOpenAiModelTest {
         for (id in listOf("gpt-not-served", "team")) {
             val missing = rig.model(key, id)
             assertEquals(404, missing.statusCode())
-            val error = openAiError(missing)
+            val error = openAiError(missing.body())
             assertEquals("invalid_request_error", error.getValue("type").jsonPrimitive.content)
             assertEquals(JsonNull, error["param"])
             val said = error.getValue("message").jsonPrimitive.content
@@ -89,7 +77,7 @@ internal class ServerOpenAiModelTest {
         rig.catalog.rows = catalogRows.take(1)
         val missing = rig.model(key, "team/coder-32b")
         assertEquals(404, missing.statusCode(), missing.body())
-        assertTrue("team/coder-32b" in openAiError(missing).getValue("message").jsonPrimitive.content)
+        assertTrue("team/coder-32b" in openAiError(missing.body()).getValue("message").jsonPrimitive.content)
         assertTrue(box.asked.isEmpty())
     }
 }

@@ -25,13 +25,12 @@ public class PeerLimitRoute(private val parts: PeerParts, private val limits: Pe
         answer(name, jsonBody.parse(call)).send(call)
     }
 
-    private fun answer(name: String, body: JsonObject?): PeerAnswer {
-        val reset = (body?.get("default") as? JsonPrimitive)?.booleanOrNull == true
+    private suspend fun answer(name: String, body: JsonObject?): PeerAnswer {
+        val reset = (body?.get("default") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
         val asked = if (reset) null else limitOf(body)
         val refusal = asked?.refusal()
         return when {
-            !parts.store.wellFormed(name) || parts.store.get(name) == null ->
-                PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER)
+            !parts.store.wellFormed(name) -> PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER)
             !reset && asked == null -> PeerReplies.refuse(
                 HttpStatusCode.BadRequest,
                 "body must be {\"perMinute\": N, \"burst\": B} or {\"default\": true}",

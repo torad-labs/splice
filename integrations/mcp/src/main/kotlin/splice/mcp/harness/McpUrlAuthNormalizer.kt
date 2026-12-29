@@ -55,7 +55,7 @@ public class McpUrlAuthNormalizer {
         var foundValue: String? = null
         val kept = mutableListOf<String>()
         rawQuery.split('&').filter { it.isNotEmpty() }.forEach { part ->
-            val key = part.substringBefore('=')
+            val key = percentDecodeRfc3986(part.substringBefore('='))
             val value = part.substringAfter('=', "")
             if (key == targetKey && value.isNotEmpty()) {
                 foundValue = percentDecodeRfc3986(value)
@@ -72,14 +72,14 @@ public class McpUrlAuthNormalizer {
         val bytes = ByteArrayOutputStream(raw.length)
         var i = 0
         while (i < raw.length) {
-            val ch = raw[i]
-            if (ch == '%') {
+            if (raw[i] == '%') {
                 val decodedByte = decodeHexPair(raw, i) ?: return null
                 bytes.write(decodedByte)
                 i += PERCENT_ESCAPE_WIDTH
             } else {
-                bytes.write(ch.toString().toByteArray(Charsets.UTF_8))
-                i += 1
+                val end = raw.indexOf('%', i).takeIf { it >= 0 } ?: raw.length
+                bytes.write(raw.substring(i, end).toByteArray(Charsets.UTF_8))
+                i = end
             }
         }
         return bytes.toString(Charsets.UTF_8)

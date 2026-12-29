@@ -150,8 +150,7 @@ internal class TraceChunkRead(
     }
 
     private fun matching(reference: TraceChunkReference): TracePackEntry =
-        format.entry(channel, reference.offset)
-            ?.takeIf { it.raw == reference.length && it.hash == reference.hash }
+        TracePackBytes.entry(channel, format, reference.offset, reference.length, reference.hash)
             ?: throw IOException("invalid trace body chunk entry at byte ${reference.offset}: $file")
 
     private fun bounds(offset: Long, length: Int) {

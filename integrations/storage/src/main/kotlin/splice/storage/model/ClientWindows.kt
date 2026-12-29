@@ -37,10 +37,10 @@ import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.LruSizing
 import splice.core.util.SafeFailureText
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 
 private const val DEFAULT_CAPACITY = 512
 
@@ -84,11 +84,11 @@ public class ClientWindows(
     private fun load(path: Path) {
         if (!Files.exists(path)) return
         try {
-            val entries = Json.parseToJsonElement(Files.readString(path)).jsonObject
+            // Read whole before any of it counts: a store ignored for one entry's shape is ignored entirely.
+            val saved = Json.parseToJsonElement(Files.readString(path)).jsonObject
+                .mapValues { (_, value) -> value.jsonPrimitive.longOrNull }
             synchronized(lock) {
-                entries.forEach { (id, value) ->
-                    value.jsonPrimitive.longOrNull?.takeIf { it > 0 }?.let { windows[id] = it }
-                }
+                saved.forEach { (id, window) -> if (window != null && window > 0) windows[id] = window }
             }
         } catch (e: IOException) {
             log(unreadable(path, SafeFailureText.render(e)))
@@ -102,15 +102,12 @@ public class ClientWindows(
     }
 
     // Least-recently-touched first, the map's own iteration order, so a reload keeps the eviction
-    // order. tmp + ATOMIC_MOVE: a concurrent reader (the next daemon) never sees a torn file.
+    // order. The next daemon writes the same file during a handover: each write is staged under its own name.
     private fun persist(path: Path) = synchronized(ioLock) {
         val snapshot = synchronized(lock) { windows.toMap() }
         val json = JsonWire.string(buildJsonObject { snapshot.forEach { (id, window) -> put(id, window) } })
         try {
-            path.parent?.let { Files.createDirectories(it) }
-            val tmp = path.resolveSibling("${path.fileName}.tmp")
-            Files.writeString(tmp, json)
-            Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            SecureFile.writeAtomic0600(path, json)
         } catch (e: IOException) {
             log("[windows] client-window registry not saved to $path: ${SafeFailureText.render(e)}\n")
         }

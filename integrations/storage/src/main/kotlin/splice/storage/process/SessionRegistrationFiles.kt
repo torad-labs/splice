@@ -10,7 +10,7 @@ public object SessionRegistrationFiles : DirectoryStream.Filter<Path> {
     /** The pid [file] is named for, or null when its name is not a registration's. */
     public fun pid(file: Path): Long? {
         val name = file.fileName.toString()
-        return name.removeSuffix(".json").toLongOrNull()?.takeIf { name == "$it.json" }
+        return name.removeSuffix(".json").toLongOrNull()?.takeIf { it > 0 && name == "$it.json" }
     }
 
     override fun accept(file: Path): Boolean = pid(file) != null

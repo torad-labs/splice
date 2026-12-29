@@ -19,8 +19,9 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -34,17 +35,11 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.api.ControlAudit
-import splice.app.control.mount.ControlGuard
 import splice.app.peer.PeersWiring
-import splice.core.config.Knob
 import splice.core.config.UserHome
-import splice.core.failure.HeadVoice
 import splice.core.topology.LaunchDoors
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
-import splice.head.admission.AdmissionErrorBody
-import splice.http.ingress.HeapIngress
 import splice.sessions.peer.store.PeerLabel
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRequest
@@ -57,7 +52,6 @@ import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.process.LaunchOwners
-import splice.upstream.memory.JvmHeap
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -144,7 +138,7 @@ class SeatWatchersE2ETest {
                     assertFalse("cc-worker" in names(get("/api/peers")), "a peer whose seat ended is still listed")
                 }
             } finally {
-                scope.cancel()
+                runBlocking { scope.coroutineContext.job.cancelAndJoin() } // it writes in the folder
             }
         } finally {
             owner.destroyForcibly().waitFor()
@@ -172,7 +166,7 @@ class SeatWatchersE2ETest {
                 withTimeout(SEAT_EVENT_MS) { while (store.get("cc-worker") != null) delay(LOOK_MS) }
             }
         } finally {
-            scope.cancel()
+            runBlocking { scope.coroutineContext.job.cancelAndJoin() } // it writes in the folder
             owner.destroyForcibly().waitFor()
         }
     }
@@ -305,7 +299,7 @@ class SeatWatchersE2ETest {
     ) = testApplication {
         val key = MgmtKey(StatePaths(baseOverride = tmp.resolve("control")))
         val registry = SessionRegistry(Files.createDirectories(tmp.resolve("registry")), RouteOfPid { _ -> error("") })
-        val mount = wiring.mount(store, registry, guard(key, store), log) { services }
+        val mount = wiring.mount(store, registry, peerGuardFor(key, log, store), log) { services }
         application { routing { mount.register(this) } }
         val bearer = "Bearer ${key.get()}"
         test(
@@ -319,19 +313,6 @@ class SeatWatchersE2ETest {
             },
         )
     }
-
-    private fun guard(key: MgmtKey, store: PeerStore) = ControlGuard(
-        key,
-        ControlAudit(log),
-        log,
-        HeapIngress(
-            JvmHeap.budget,
-            { Knob.MAX_REQUEST_BYTES.count().toInt() },
-            AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-            readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-        ),
-        peers = store,
-    )
 
     /** A Claude Code peer with its own inbox, owned by [pid], bound to [seat] when one is named. */
     private fun register(store: PeerStore, name: String, pid: Long, seat: String?) = runBlocking {

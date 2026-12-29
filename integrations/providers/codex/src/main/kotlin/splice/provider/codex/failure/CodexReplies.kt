@@ -114,11 +114,10 @@ public object CodexReplies : ProviderDeviation {
         )
     }
 
-    /** The window the plan body named, as a line says it; a window of its own length is named by none of the three. */
-    private fun window(claim: String): LimitWindow = when {
-        claim == FIVE_HOUR_CLAIM -> LimitWindow.FIVE_HOUR
-        claim == SEVEN_DAY_CLAIM -> LimitWindow.WEEKLY
-        claim.startsWith("${SEVEN_DAY_CLAIM}_") -> LimitWindow.MODEL_WEEKLY
+    /** The window the plan body named, as a line says it; a window of its own length is named by neither. */
+    private fun window(claim: String): LimitWindow = when (claim) {
+        FIVE_HOUR_CLAIM -> LimitWindow.FIVE_HOUR
+        SEVEN_DAY_CLAIM -> LimitWindow.WEEKLY
         else -> LimitWindow.OTHER
     }
 

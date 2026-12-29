@@ -42,13 +42,23 @@ import java.util.concurrent.ConcurrentHashMap
 private const val TRACE_CENSUS_OWNER_BYTES = 1024L
 
 /** What a reader asked for: the newest [last] turns, of the sessions starting with [session] when one is
- *  given, or the one turn whose id is [turn]. */
-internal data class TraceAsk(val last: Int, val session: String? = null, val turn: String? = null) {
+ *  given, or the one turn whose id is [turn]. With [exactSession], only of the session whose id is [session]:
+ *  `splice trace --session` takes the start of an id, and a transcript read is one session's conversation. */
+internal data class TraceAsk(
+    val last: Int,
+    val session: String? = null,
+    val turn: String? = null,
+    val exactSession: Boolean = false,
+) {
     /** How many turns answer it: one, for a turn id. */
     val wanted: Int get() = if (turn != null) 1 else last
 
     fun admits(id: String, sessionId: String?): Boolean =
-        (turn == null || id == turn) && (session == null || sessionId?.startsWith(session) == true)
+        (turn == null || id == turn) && (session == null || names(session, sessionId))
+
+    /** A blank id is no session, so an exact ask for one admits nothing. */
+    private fun names(asked: String, sessionId: String?): Boolean =
+        if (exactSession) asked.isNotBlank() && sessionId == asked else sessionId?.startsWith(asked) == true
 }
 
 /** The turns asked for, oldest first, and the store they came from: [onDisk] turns on disk and

@@ -16,7 +16,14 @@ import splice.accounts.availability.ProviderAvailability
 import splice.accounts.availability.ProviderModelAvailability
 import splice.accounts.availability.RuntimeHealth
 import splice.core.testing.TestPorts
+import splice.core.util.HandledFailures
+import splice.upstream.transport.LocalHttp
 import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+private const val LATE_S = 10L
 
 class LocalRuntimeHealthTest {
     private val servers = mutableListOf<HttpServer>()
@@ -68,6 +75,33 @@ class LocalRuntimeHealthTest {
         assertEquals(null, readings["ollama"])
         val ollamaRow = RuntimeHealth().apply(open("ollama"), readings["ollama"])
         assertEquals(AvailabilityStatus.AVAILABLE, ollamaRow.status)
+
+        // a read that ignores its interruption does not hold the answer past its time
+        val release = CountDownLatch(1)
+        val deaf = LocalHttp { _, _, _ ->
+            while (release.count > 0) {
+                try {
+                    release.await()
+                } catch (failure: InterruptedException) {
+                    HandledFailures.record("test.deaf_runtime", failure)
+                }
+            }
+            null
+        }
+        // Without the bound the read below ends only when this releases it, long after its time.
+        val late = thread {
+            val _ = release.await(LATE_S, TimeUnit.SECONDS)
+            release.countDown()
+        }
+        val started = System.nanoTime()
+
+        val held = LocalRuntimeHealth(waitMs = 100L, http = deaf).read(mapOf("deaf" to "http://127.0.0.1:9/v1"))
+
+        val took = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)
+        release.countDown()
+        late.join()
+        assertTrue(took < LATE_S, "the read held the answer ${took}s")
+        assertEquals(setOf("deaf"), held.keys)
     }
 
     private fun open(key: String) = ProviderAvailability(

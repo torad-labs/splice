@@ -142,6 +142,10 @@ class SocketReader {
       this.waiter = res;
     });
   }
+  /** Waits for the first byte of what comes next, or for the end. */
+  async arrived(): Promise<void> {
+    if (this.buf.length === 0 && !this.ended) await this.more();
+  }
   async readline(limit: number): Promise<Buffer> {
     for (;;) {
       const nl = this.buf.indexOf(0x0a);
@@ -184,23 +188,16 @@ class Connection implements Request {
   headers = new Headers([]);
   closeConnection = true;
   private headerBuf: string[] = [];
-  private dead = false;
   readonly rfile;
   readonly wfile;
 
   constructor(socket: Socket, private readonly reader: SocketReader, private readonly protocolVersion: string) {
-    socket.on("close", () => {
-      this.dead = true;
-    });
-    socket.on("error", () => {
-      this.dead = true;
-    });
     this.rfile = { read: (n: number) => reader.read(n) };
     this.wfile = {
       write: (data: Uint8Array | string) => {
         // A socket write in Python raises on a peer that has gone; node reports it asynchronously,
         // so a write after the close/error event is the raise.
-        if (this.dead || socket.destroyed) throw new BrokenPipeError("[Errno 32] Broken pipe");
+        if (socket.destroyed) throw new BrokenPipeError("[Errno 32] Broken pipe");
         socket.write(typeof data === "string" ? Buffer.from(data, "latin1") : data);
       },
       flush: () => {},
@@ -263,7 +260,7 @@ class Connection implements Request {
       return;
     }
     if (!(await this.parseRequest(raw))) return;
-    const method = methods[this.command];
+    const method = Object.hasOwn(methods, this.command) ? methods[this.command] : undefined;
     if (method === undefined) {
       this.sendError(501, `Unsupported method (${pyRepr(this.command)})`);
       return;
@@ -353,20 +350,23 @@ export interface PyServer {
 }
 
 /** ThreadingHTTPServer((host, port), Handler): bound and listening when it returns, one concurrent
- *  task per connection, server_close() waiting for every in-flight request (block_on_close). */
+ *  task per connection, server_close() waiting for every in-flight request (block_on_close) and dropping a kept-alive
+ *  connection that has asked for nothing more. */
 export async function threadingHTTPServer(host: string, port: number, methods: Methods, protocolVersion = "HTTP/1.0"): Promise<PyServer> {
   const inflight = new Set<Promise<void>>();
-  const sockets = new Set<Socket>();
+  const idle = new Set<Socket>();
+  let closing = false;
   const server: Server = netCreateServer((socket) => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
     const reader = new SocketReader(socket);
     const task = (async () => {
       try {
         for (;;) {
+          idle.add(socket);
+          await reader.arrived();
+          idle.delete(socket);
           const conn = new Connection(socket, reader, protocolVersion);
           await conn.handleOne(methods);
-          if (conn.closeConnection) break;
+          if (conn.closeConnection || closing) break;
         }
       } catch (error) {
         // socketserver.handle_error: report, then shut the connection with nothing more written.
@@ -393,7 +393,10 @@ export async function threadingHTTPServer(host: string, port: number, methods: M
     serveForever: () => stopped,
     shutdown: () => stop(),
     serverClose: async () => {
-      await new Promise<void>((res) => server.close(() => res()));
+      closing = true;
+      const closed = new Promise<void>((res) => server.close(() => res()));
+      for (const socket of idle) socket.destroy();
+      await closed;
       await Promise.allSettled([...inflight]);
     },
   };
@@ -442,8 +445,24 @@ export async function httpRequest(
   for (const [k, v] of headers) lines.push(`${k}: ${v}`);
   socket.write(Buffer.from(lines.join("\r\n") + "\r\n\r\n", "latin1"));
   if (body !== null) socket.write(body);
-  const response = await parseResponse(reader, () => failure, method);
+  const response = await parseResponse(reader, () => failure, method).catch((e: unknown) => {
+    socket.destroy();
+    throw e;
+  });
   return { response, close: () => socket.destroy() };
+}
+
+/** read(n) over read1: up to n bytes, reading until n or the end. */
+async function readUpTo(read1: (n: number) => Promise<Uint8Array>, n: number): Promise<Uint8Array> {
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  while (total < n) {
+    const part = await read1(n - total);
+    if (part.length === 0) break;
+    parts.push(part);
+    total += part.length;
+  }
+  return Buffer.concat(parts);
 }
 
 async function parseResponse(reader: SocketReader, failure: () => Error | null, method: string): Promise<ClientResponse> {
@@ -507,18 +526,8 @@ async function parseResponse(reader: SocketReader, failure: () => Error | null, 
   return {
     status,
     getheader: (name, dflt) => headers.get(name, dflt ?? null),
-    read1: (n) => next(n),
-    read: async (n) => {
-      const parts: Uint8Array[] = [];
-      let total = 0;
-      while (total < n) {
-        const part = await next(n - total);
-        if (part.length === 0) break;
-        parts.push(part);
-        total += part.length;
-      }
-      return Buffer.concat(parts);
-    },
+    read1: next,
+    read: (n) => readUpTo(next, n),
   };
 }
 
@@ -586,17 +595,7 @@ export function httpsConnection(host: string, timeoutS: number): UpstreamConnect
               return Array.isArray(v) ? v.join(", ") : v;
             },
             read1,
-            read: async (n) => {
-              const parts: Uint8Array[] = [];
-              let total = 0;
-              while (total < n) {
-                const p = await read1(n - total);
-                if (p.length === 0) break;
-                parts.push(p);
-                total += p.length;
-              }
-              return Buffer.concat(parts);
-            },
+            read: (n) => readUpTo(read1, n),
           });
         });
         req.setTimeout(timeoutS * 1000, () => req.destroy(Object.assign(new Error("timed out"), { code: "PYTIMEOUT" })));

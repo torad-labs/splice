@@ -183,8 +183,9 @@ class UpgradeFrom064TopologyTest {
 
         val same = sibling + "system_prompt_mode = \"replace\"\n"
         val agreed = TopologyFindings.warnings(TopologyLoader.parse(PROVIDER + head + same))
-        val moves = agreed.filter { it.path.startsWith("heads.realinfer.system_prompt") }.map { it.move }
-        assertTrue(moves.all { it != null }, "heads served one prompt move it together: $agreed")
+        val moved = agreed.filter { it.path.startsWith("heads.realinfer.system_prompt") }
+        assertEquals(paths, moved.map { it.path }.toSet(), "$agreed")
+        assertTrue(moved.all { it.move != null }, "heads served one prompt move it together: $agreed")
     }
 
     @Test

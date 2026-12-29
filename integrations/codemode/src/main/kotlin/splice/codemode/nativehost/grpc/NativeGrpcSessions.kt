@@ -44,18 +44,21 @@ internal class NativeGrpcSessions(
         }
 
     private suspend fun openBinding(localId: String, request: DynamicMessage): NativeGrpcSession {
-        check(!closed.get() && lifetime.isActive) { "Native gRPC session registry is closed" }
+        requireOpen()
         check(!bindings.containsKey(localId) && opening.add(localId)) { "Native gRPC session is already open" }
-        var lease: NativeGrpcLease? = null
+        var opened: NativeGrpcLease? = null
         var transferred = false
         val openingSpan = tracing.start("code_mode.grpc.open_session")
         try {
-            lease = openingSpan.run {
-                NativeGrpcDeadlines.startup("session opening") { admit(localId, request, openingSpan.traceparent) }
+            val lease = openingSpan.run {
+                NativeGrpcDeadlines.startup("session opening") {
+                    // Kept inside the deadline: a timeout that lands after admission discards what this block returns.
+                    admit(localId, request, openingSpan.traceparent).also { opened = it }
+                }
             }
             val session = lease.first.await()
             val binding = NativeGrpcSessionBinding(session, lease)
-            check(!closed.get() && lifetime.isActive) { "Native gRPC session registry is closed" }
+            requireOpen()
             check(bindings.putIfAbsent(localId, binding) == null) { "Native gRPC session is already open" }
             pendingLeases.remove(lease)
             lease.activate { invalidate(localId, it) }
@@ -72,10 +75,18 @@ internal class NativeGrpcSessions(
             opening.remove(localId)
             if (!transferred) {
                 bindings.remove(localId)?.close()
-                lease?.let { pendingLeases.remove(it) }
-                lease?.close()
+                opened?.let(::discard)
             }
         }
+    }
+
+    private fun requireOpen() {
+        check(!closed.get() && lifetime.isActive) { "Native gRPC session registry is closed" }
+    }
+
+    private fun discard(lease: NativeGrpcLease) {
+        pendingLeases.remove(lease)
+        lease.close()
     }
 
     private suspend fun subscribe(binding: NativeGrpcSessionBinding) {
@@ -113,10 +124,7 @@ internal class NativeGrpcSessions(
                 }
                 lastFailure = error
             } finally {
-                if (!admitted) {
-                    pendingLeases.remove(lease)
-                    lease.close()
-                }
+                if (!admitted) discard(lease)
             }
         }
         throw requireNotNull(lastFailure)

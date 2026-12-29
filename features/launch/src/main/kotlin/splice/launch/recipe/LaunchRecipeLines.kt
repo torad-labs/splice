@@ -1,6 +1,7 @@
 // The exec recipe in the line form the POSIX launch shim reads with `read`, no JSON parser and no eval: one record per
-// line, a letter, a space, then the value. A value's backslash, newline and carriage return are written \\, \n and \r,
-// so any argv word or environment value is one line; the shim undoes exactly those three.
+// line, a letter, a space, then the value. A value's backslash, newline, carriage return and tab are written \\, \n, \r
+// and \t, so any argv word or environment value is one line and a tab only ever separates a choice from its label; the
+// shim's printf %b undoes them.
 package splice.launch.recipe
 
 import splice.launch.LaunchRecipe
@@ -42,5 +43,5 @@ internal object LaunchRecipeLines {
     }
 
     private fun escape(value: String): String =
-        value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+        value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
 }

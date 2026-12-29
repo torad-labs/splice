@@ -91,6 +91,7 @@ class DesktopDoorWindowTest {
             // estimate, the configured one 3.2 times it.
             val shipped = countOf(asked(tmp.resolve("shipped-count"), runtime, DesktopConfig(), COUNT))
             val counted = countOf(asked(tmp.resolve("configured-count"), runtime, configured, COUNT))
+            assertTrue(shipped > 0, "a prompt that has text counts to something: $shipped")
             assertEquals((shipped / 5 * 3.2).toLong(), counted)
         }
     }

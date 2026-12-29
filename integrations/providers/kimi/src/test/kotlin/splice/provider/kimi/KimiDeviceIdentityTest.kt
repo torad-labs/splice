@@ -1,5 +1,5 @@
-// NEW: KimiDeviceIdentity pins — the five X-Msh-* headers and ASCII sanitization (CJK hostname
-// stripped; empty result -> "unknown"; Ktor throws on non-Latin1 header values).
+// NEW: KimiDeviceIdentity pins — the five X-Msh-* headers and their sanitization (CJK and control characters
+// stripped; blank result -> "unknown"; Ktor throws on a header value that holds either).
 package splice.provider.kimi
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -26,7 +26,7 @@ class KimiDeviceIdentityTest {
     }
 
     @Test
-    fun `non-ASCII header values are stripped and empty becomes unknown`() {
+    fun `header values keep their printable ASCII and a blank one becomes unknown`() {
         val id = KimiDeviceIdentity(
             rawHostname = "主机名", // pure CJK -> stripped to empty -> "unknown"
             osName = "Linux-测试",
@@ -38,5 +38,9 @@ class KimiDeviceIdentityTest {
         assertEquals("Linux- 6.1 x86_64", headers["X-Msh-Device-Model"]) // CJK stripped from os.name
         // every header value is Latin1-safe (Ktor requirement)
         assertTrue(headers.values.all { v -> v.all { it.code < 0x80 } })
+
+        val broken = KimiDeviceIdentity(rawHostname = "my\r\nhost\t", osName = "", osVersion = "", osArch = "")
+        assertEquals("myhost", broken.headers()["X-Msh-Device-Name"], "a line break would end the header")
+        assertEquals("unknown", broken.headers()["X-Msh-Device-Model"], "two spaces name no model")
     }
 }

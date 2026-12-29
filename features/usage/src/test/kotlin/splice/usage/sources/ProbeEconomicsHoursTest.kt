@@ -22,6 +22,16 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 
 class ProbeEconomicsHoursTest {
+    /** What [file] shows of a rollup that counted a request and a local step in hour 20 and again in hour 21. */
+    private fun readAfterWorkInTwoHours(dir: Path, file: Path): EconomicsRead.Rows {
+        var now = 20 * PROBE_HOUR + 123
+        val store = store(dir, WallClock { now })
+        recordWork(store)
+        now = 21 * PROBE_HOUR + 123
+        recordWork(store)
+        return shown(store, file)
+    }
+
     // Live, Oct 11: claude-splice's archives hold probes from Oct 1, and that held every later hour. Probes are retired, so
     // an hour more than one past the newest one has none to take off.
     @Test
@@ -60,12 +70,7 @@ class ProbeEconomicsHoursTest {
             atHour(20 * PROBE_HOUR + 123, MODELED_WORK_ROW, LOCAL_WORK_ROW) +
                 atHour(21 * PROBE_HOUR + 123, MODELED_WORK_ROW),
         )
-        var now = 20 * PROBE_HOUR + 123
-        val store = store(dir, WallClock { now })
-        recordWork(store)
-        now = 21 * PROBE_HOUR + 123
-        recordWork(store)
-        val read = shown(store, file)
+        val read = readAfterWorkInTwoHours(dir, file)
         assertEquals(listOf(20 * PROBE_HOUR, 21 * PROBE_HOUR), read.rows.map { it.hour })
         assertEquals(emptyList<Long>(), read.notRead, "no probe is in the span, so the rollup stands")
         assertEquals(1L, read.rows.last().localSteps, "the figure is the rollup's, as counted")
@@ -79,12 +84,7 @@ class ProbeEconomicsHoursTest {
             atHour(20 * PROBE_HOUR + 123, MODELED_WORK_ROW) +
                 atHour(21 * PROBE_HOUR + 123, MODELED_WORK_ROW, LOCAL_WORK_ROW),
         )
-        var now = 20 * PROBE_HOUR + 123
-        val store = store(dir, WallClock { now })
-        recordWork(store)
-        now = 21 * PROBE_HOUR + 123
-        recordWork(store)
-        val read = shown(store, file)
+        val read = readAfterWorkInTwoHours(dir, file)
         assertEquals(listOf(21 * PROBE_HOUR), read.rows.map { it.hour })
         assertEquals(listOf(20 * PROBE_HOUR), read.notRead, "the log may have begun part-way through that hour")
     }

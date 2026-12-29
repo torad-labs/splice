@@ -120,7 +120,7 @@ public class ChatAnswerMeter internal constructor(private val clock: Clock = Clo
     /** Whether [frame]'s first choice carries any of the model's own output. */
     private fun speaks(frame: JsonObject): Boolean {
         val choice = (frame[FRAME_CHOICES] as? JsonArray)?.firstOrNull() as? JsonObject ?: return false
-        val said = (choice[CHOICE_DELTA] ?: choice[CHOICE_MESSAGE]) as? JsonObject ?: return false
+        val said = choice[CHOICE_DELTA] as? JsonObject ?: choice[CHOICE_MESSAGE] as? JsonObject ?: return false
         sawChoice = true
         return said.any { (field, value) -> field in MODEL_FIELDS && carries(value) }
     }
@@ -138,4 +138,4 @@ private val required = setOf(UsageMeasure.INPUT, UsageMeasure.OUTPUT, UsageMeasu
 private const val FRAME_MODEL = "model"
 private const val CHOICE_DELTA = "delta"
 private const val CHOICE_MESSAGE = "message"
-private val MODEL_FIELDS = setOf("content", "reasoning_content", "reasoning", "tool_calls", "refusal")
+private val MODEL_FIELDS = reasoningKeys + setOf("content", "tool_calls", "refusal")

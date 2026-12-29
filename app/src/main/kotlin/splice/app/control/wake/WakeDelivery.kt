@@ -63,14 +63,15 @@ internal class WakeDelivery(
         val reason = (seat as? Seat.None)?.reason ?: (seat as? Seat.Unknown)?.reason.orEmpty()
         val unanswered = out.ledger.last(ask.session)?.unanswered(ask.stoppedAtMs) == true
         val noWayIn = seat is Seat.None
-        return if (unanswered) unreached(ask, reason, noWayIn) else ownInbox(ask, reason, noWayIn)
+        val mayHaveArrived = unanswered && !open.nothingSent(ask)
+        return if (mayHaveArrived) unreached(ask, reason, noWayIn) else ownInbox(ask, reason, noWayIn)
     }
 
     private suspend fun ownInbox(ask: WakeAsk, reason: String, noWayIn: Boolean): Boolean {
         val text = words(ask)
         return when (val sent = out.notes.send(ask.stopped.record, text)) {
             NoteOutcome.Submitted -> done(ask, WakeAction.WOKEN, "released", text)
-            is NoteOutcome.Refused -> unreached(ask, reason, noWayIn)
+            is NoteOutcome.Refused -> unreached(ask, reason, noWayIn, nothingSent = true)
             // it may have arrived, so it is not sent again
             is NoteOutcome.Failed -> done(ask, WakeAction.UNREACHABLE, "could not reach", sent.reason)
         }
@@ -82,7 +83,7 @@ internal class WakeDelivery(
     private fun leave(ask: WakeAsk, reason: String): Boolean {
         write(ask, WakeAction.LEFT_ALONE, reason)
         open.close(ask.session)
-        log("[session-wake] left ${LogSafe.str(ask.session)} alone: $reason")
+        log("[session-wake] left ${LogSafe.str(ask.session)} alone: ${LogSafe.str(reason)}")
         return false
     }
 
@@ -94,9 +95,13 @@ internal class WakeDelivery(
         if (begun == null) write(ask, WakeAction.SENDING, text)
         return when (val sent = out.sender.send(seat, "splice-wake-${ask.session}-${ask.stoppedAtMs}", text)) {
             WakeAnswer.Taken -> done(ask, WakeAction.WOKEN, "released", text)
-            // nothing was typed, now or at an earlier try
+            // nothing was typed now; an earlier try that got no clear answer may have been
             is WakeAnswer.Refused ->
-                if (begun == null) ownInbox(ask, sent.reason, false) else unreached(ask, sent.reason, noWayIn = false)
+                if (begun == null || open.nothingSent(ask)) {
+                    ownInbox(ask, sent.reason, noWayIn = false)
+                } else {
+                    unreached(ask, sent.reason, noWayIn = false)
+                }
             is WakeAnswer.Unsure -> {
                 unreached(ask, sent.reason, noWayIn = false)
                 true
@@ -112,8 +117,8 @@ internal class WakeDelivery(
     }
 
     /** Nothing was started, so the next session need not wait. */
-    private fun unreached(ask: WakeAsk, reason: String, noWayIn: Boolean): Boolean {
-        when (open.keep(ask, reason, noWayIn)) {
+    private fun unreached(ask: WakeAsk, reason: String, noWayIn: Boolean, nothingSent: Boolean = false): Boolean {
+        when (open.keep(ask, reason, noWayIn, nothingSent)) {
             OpenWakes.Kept.GIVEN_UP -> {
                 write(ask, WakeAction.UNREACHABLE, reason)
                 open.close(ask.session)

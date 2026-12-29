@@ -104,10 +104,12 @@ base=https://splice.torad.ai/download/v0.7.1
 curl -fsSLO "$base/sha256sums.txt"
 curl -fsSLO "$base/splice-linux-amd64.jar"
 curl -fsSLO "$base/splice-launch"
-grep -E ' (splice-linux-amd64\.jar|splice-launch)$' sha256sums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
+for file in splice-linux-amd64.jar splice-launch; do
+  grep " $file\$" sha256sums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
+done
 ```
 
-Each `sha256sum -c` line must read `OK`. To check what is already installed, hash the live jar and compare it with the line for your platform's jar in `sha256sums.txt` (the installed jar is a copy of the platform's jar, so its hash is the same):
+You must see exactly two lines, `splice-linux-amd64.jar: OK` (your jar's name) and `splice-launch: OK`. A file that `sha256sums.txt` does not list gets an error instead of an `OK`. To check what is already installed, hash the live jar and compare it with the line for your platform's jar in `sha256sums.txt` (the installed jar is a copy of the platform's jar, so its hash is the same):
 
 ```bash
 sha256sum ~/.local/share/splice/splice.jar

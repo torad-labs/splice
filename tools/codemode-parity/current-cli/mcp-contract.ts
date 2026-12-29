@@ -96,6 +96,7 @@ export function parseMcpTranscript(bytes: string): McpTranscript {
           assert.deepEqual(response.result, call.expected.result, "Actual peer tool result differs from its bound input");
         }
       } else if (request.method === mcpDiscovery.method) {
+        assert.equal(response.result, undefined, "A refused protocol cannot also claim a successful result");
         assert.deepEqual(response.error, mcpDiscovery.refusal, "MCP peer did not refuse the newer protocol");
       } else assert.equal(response.error, undefined, "MCP peer returned an unexpected protocol failure");
     }

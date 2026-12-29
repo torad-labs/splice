@@ -128,6 +128,7 @@ class ClaudeConfigIsolationTest {
                     "may be created there under this policy",
             )
         }
+        assertEquals(emptySet<String>(), before.keys - after.keys, "removed from the vanilla config dir")
         (after.keys intersect before.keys).forEach { kept ->
             assertEquals(before[kept], after[kept], "$kept under the vanilla config dir was modified by materialize")
         }

@@ -7,12 +7,6 @@ package splice.storage.retired
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
-import splice.core.json.SpliceJson
-import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
-import splice.storage.io.SecureFile
-import java.nio.file.Files
 import java.nio.file.Path
 
 // why: the one file name, in the state dir the daemon and the CLI share.
@@ -31,22 +25,15 @@ public data class CommandRetirement(
 
 /** The retired commands, one JSON file in the state dir. Every call reads the file, so a daemon and the CLI agree. */
 public class CommandRetirements(stateDir: Path) {
-    private val file: Path = stateDir.resolve(COMMAND_RETIREMENTS_FILE)
-    private val json = SpliceJson.ignoreUnknown
+    private val records = RetirementRecords(
+        stateDir.resolve(COMMAND_RETIREMENTS_FILE),
+        CommandRetirement.serializer(),
+        CommandRetirement::key,
+        "command_retirements.read",
+    )
 
-    public fun all(): List<CommandRetirement> {
-        if (!Files.isRegularFile(file)) return emptyList()
-        // A record that cannot be read retires nothing: every command launches and installs as before.
-        return Cancellables.runCatchingCancellable {
-            json.decodeFromString(ListSerializer(CommandRetirement.serializer()), Files.readString(file))
-        }.fold(
-            onSuccess = { it },
-            onFailure = { failure ->
-                HandledFailures.record("command_retirements.read", failure)
-                emptyList()
-            },
-        )
-    }
+    /** A record that cannot be read retires nothing: every command launches and installs as before. */
+    public fun all(): List<CommandRetirement> = records.all()
 
     /** The retirement of the head keyed or commanded [name], or null when it is not retired. */
     public fun of(name: String): CommandRetirement? = all().let { all ->
@@ -55,13 +42,12 @@ public class CommandRetirements(stateDir: Path) {
 
     /** Records [retirement], replacing an earlier record of the same key. */
     public fun retire(retirement: CommandRetirement) {
-        write(all().filterNot { it.key == retirement.key } + retirement)
+        records.put(retirement)
     }
 
     /** Forgets [key]: its command is back. */
     public fun restored(key: String) {
-        val kept = all()
-        if (kept.any { it.key == key }) write(kept.filterNot { it.key == key })
+        records.remove(key)
     }
 
     /** What a launch of the retired [retirement]'s command is told, before Claude Code starts. */
@@ -69,13 +55,5 @@ public class CommandRetirements(stateDir: Path) {
         val pick = retirement.selector?.let { "/model $it" } ?: "/model"
         return "`${retirement.command}` is retired: run `claude` and type `$pick`, or bring it back with " +
             "`splice claude restore ${retirement.command}`"
-    }
-
-    private fun write(retirements: List<CommandRetirement>) {
-        Files.createDirectories(file.parent)
-        SecureFile.writeAtomic0600(
-            file,
-            json.encodeToString(ListSerializer(CommandRetirement.serializer()), retirements),
-        )
     }
 }

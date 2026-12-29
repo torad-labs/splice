@@ -2,8 +2,8 @@
 package splice.codemode.host
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import splice.codemode.CODE_MODE_FATAL_FRAME_TYPE
 import splice.codemode.CodeModeFatalFrame
 import splice.codemode.CodeModeFields
@@ -33,7 +33,7 @@ internal class CodeModeHostMetrics(private val timeoutMs: Long = DEFAULT_WORKER_
         if (CodeModeFields.requiredString(reply, "type") == CODE_MODE_FATAL_FRAME_TYPE) CodeModeFatalFrame.parse(reply)
         CodeModeFields.requireKeys(reply, setOf("type", "count"))
         if (CodeModeFields.requiredString(reply, "type") != "engines") throw IOException("Invalid engine reply")
-        return reply["count"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 0 }
+        return (reply["count"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 }
             ?: throw IOException("Invalid engine metric")
     }
 }

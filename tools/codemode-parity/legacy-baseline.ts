@@ -16,6 +16,8 @@ export async function observeLegacyBaseline(java: string, jar: string): Promise<
   const fail = (error: Error) => { failure = error; if (pending) { clearTimeout(pending.timer); pending.reject(error); pending = undefined; } };
   child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk.toString("utf8")));
   child.on("error", fail);
+  // A Java that cannot be started closes without an exit.
+  const ended = new Promise<void>(resolve => { child.once("exit", () => resolve()); child.once("close", () => resolve()); });
   child.on("exit", (code, signal) => fail(new Error(`legacy worker exited: code=${code} signal=${signal}`)));
   child.stdout.on("data", (chunk: Buffer) => {
     bytes = Buffer.concat([bytes, chunk]);
@@ -50,10 +52,9 @@ export async function observeLegacyBaseline(java: string, jar: string): Promise<
     return { response: await next(), transcript, stderr };
   } finally {
     child.stdin.end();
-    if (child.exitCode === null && child.signalCode === null) await new Promise<void>(resolve => {
-      const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
-      child.once("exit", () => { clearTimeout(timer); resolve(); });
-    });
+    const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
+    await ended;
+    clearTimeout(timer);
   }
 }
 

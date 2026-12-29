@@ -21,15 +21,11 @@ public class RecordedSessions(
     override fun read(): List<SessionRecord> = list().sessions
 
     override fun list(): SessionListing {
-        val listing = source.list().let { it.copy(sessions = it.sessions.map(::joined)) }
+        val registered = source.list()
+        val listing = registered.copy(sessions = registered.sessions.map { it.joined(seen::headOf) })
         seen.note(listing.sessions)
         val present = listing.sessions.mapNotNullTo(HashSet()) { it.sessionId }
         return listing.copy(sessions = listing.sessions + seen.absent(present).map(seen::ended))
-    }
-
-    private fun joined(record: SessionRecord): SessionRecord {
-        val head = record.sessionId?.takeIf { record.wantsHead() }?.let(seen::headOf) ?: return record
-        return record.copy(route = SessionRoute.Head(head))
     }
 }
 
@@ -51,12 +47,7 @@ public class ArrivalJoinedSessions(
 
     override fun list(): SessionListing {
         val listing = source.list()
-        return listing.copy(sessions = listing.sessions.map(::joined))
-    }
-
-    private fun joined(record: SessionRecord): SessionRecord {
-        val head = record.sessionId?.takeIf { record.wantsHead() }?.let(arrivals::invoke) ?: return record
-        return record.copy(route = SessionRoute.Head(head))
+        return listing.copy(sessions = listing.sessions.map { it.joined(arrivals) })
     }
 }
 

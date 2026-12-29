@@ -41,6 +41,10 @@ internal class AgyTurn(
     private val answered = HashSet<String>()
     private val openSubagents = LinkedHashMap<String, SubagentCall>()
 
+    /** Calls answered for agy before it finished them, which may outlive their turn: what agy says of one later draws
+     *  no second card or result. */
+    private val outlived = HashSet<String>()
+
     /** The message being drawn, the model it names and the context it reports. */
     val draw: MessageDraw = MessageDraw(frames, out)
 
@@ -59,7 +63,8 @@ internal class AgyTurn(
     fun afterTurn(update: JsonObject) {
         if (JsonScalars.str(update, "sessionUpdate") != "tool_call_update") return
         val id = JsonScalars.str(update, "toolCallId") ?: return
-        val status = JsonScalars.str(update, "status")?.takeIf { it == TOOL_COMPLETED || it == TOOL_FAILED } ?: return
+        val status = ending(update) ?: return
+        outlived.remove(id)
         if (openSubagents.remove(id) != null) out(taskFrames.notification(id, status, cards.resultText(update)))
     }
 
@@ -82,7 +87,8 @@ internal class AgyTurn(
     }
 
     /** Ends the message still open, with the turn's [stop], pairing any still-open tool call with its `tool_result`
-     *  for `claude --resume` and closing open subagent panes as `stopped` when the turn was cancelled or failed. */
+     *  for `claude --resume` and closing open subagent panes as `stopped` when the turn was cancelled or failed. The
+     *  turn's calls are then forgotten, so agy may use their ids again. */
     fun end(stop: String?, close: TurnClose = TurnClose.NORMAL) {
         finish(if (draw.callsTools) TOOL_USE_BLOCK else stop)
         val (fallback, failed) = when (close) {
@@ -91,6 +97,8 @@ internal class AgyTurn(
             TurnClose.FAILED -> UNFINISHED_TOOL_RESULT to true
         }
         closePendingTools(fallback, failed)
+        tools.clear()
+        answered.clear()
         if (failed) closeOpenSubagents()
     }
 
@@ -105,21 +113,30 @@ internal class AgyTurn(
 
     private fun closePendingTools(fallback: String, failed: Boolean) {
         for (id in tools.keys) {
-            if (answered.add(id)) emitResult(id, fallback, failed)
+            if (answered.add(id)) {
+                outlived += id
+                emitResult(id, fallback, failed)
+            }
         }
     }
 
     /** An ACP `tool_call` or `tool_call_update`: its card when it is new, its result once it completed or failed. */
     private fun tool(call: JsonObject) {
         val id = JsonScalars.str(call, "toolCallId") ?: return
-        if (id !in tools) started(id, call)
-        val status = JsonScalars.str(call, "status") ?: return
-        val over = status == TOOL_COMPLETED || status == TOOL_FAILED
-        if (!over) return
+        if (id !in tools) {
+            if (id in outlived && JsonScalars.str(call, "sessionUpdate") == "tool_call_update") return afterTurn(call)
+            started(id, call)
+        }
+        val status = ending(call) ?: return
+        outlived.remove(id)
         val text = cards.resultText(call)
         if (answered.add(id)) emitResult(id, text, status == TOOL_FAILED)
         if (openSubagents.remove(id) != null) out(taskFrames.notification(id, status, text))
     }
+
+    /** How [call] ended, completed or failed; null while it has not. */
+    private fun ending(call: JsonObject): String? =
+        JsonScalars.str(call, "status")?.takeIf { it == TOOL_COMPLETED || it == TOOL_FAILED }
 
     /** A chunk of text or thought on the open message (or a new one once a tool result closed the previous). */
     private fun stream(type: String, chunk: String) {

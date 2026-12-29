@@ -165,7 +165,7 @@ internal class AddPrepare(
     ): AddPrepared {
         val held = file.topology.providers[key]?.takeIf { describes(args, profile, it) }
             ?: return AddPrepared.Refused(AddRefusal.Held(key, AddHeldProblem.Taken), conflict = true)
-        val models = modelRows.given(args, profile)
+        val models = modelRows.given(args)
         // The provider keeps the key it has, even one the `local` profile would not ask for: the checks use it, and
         // nothing is written to keys.toml.
         val own = profile.provider.copy(requiresKey = held.auth.kind == API_KEY)

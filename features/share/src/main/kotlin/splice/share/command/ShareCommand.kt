@@ -24,6 +24,7 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.daemonclient.DaemonRestart
 import splice.daemonclient.command.VerbExit
+import splice.share.server.DOOR_STARTING
 import splice.share.server.ShareAddresses
 import splice.share.server.ShareDirectory
 import splice.share.server.ShareReach
@@ -89,7 +90,7 @@ public class ShareCommand(
         }
         val here = "http://127.0.0.1:${share.port}"
         return when (val read = directory.read(here)) {
-            is RemoteAnswer.Had -> sharing(share, read.value, (directory.door(here) as? RemoteAnswer.Had)?.value)
+            is RemoteAnswer.Had -> sharing(share, read.value, directory.door(here))
             is RemoteAnswer.Refused -> {
                 err.line("$SHARE_VERB: sharing is on in ${file.path}, but nothing here answers on it: ${read.why}")
                 err.line("  is splice running? ${CYAN}splice restart$RESET")
@@ -99,22 +100,32 @@ public class ShareCommand(
     }
 
     /** The door at [server] (door-network), the one add that puts another machine's `claude` on it, and the gateway
-     *  variables a Claude Code without splice runs on it with. A door still starting is said, not left blank. */
-    private fun sharing(share: ShareConfig, info: ShareInfo, door: SharedDoorLaunch?): Int {
+     *  variables a Claude Code without splice runs on it with. A door still starting is said, and so is why one does
+     *  not answer at all. */
+    private fun sharing(share: ShareConfig, info: ShareInfo, door: RemoteAnswer<SharedDoorLaunch>): Int {
         val reach = reachOf(share, info.machine, LogSink { err.line(it.trimEnd()) })
         val server = reach.server ?: run {
             err.line("$SHARE_VERB: ${info.machine} has no address on a LAN, so no other machine can reach it")
             return VerbExit.REFUSED
         }
         out.line("sharing is on: $BOLD$server$RESET, on ${info.machine}'s LAN and tailnet")
-        if (door == null) {
-            out.line("  its door is still starting; ${CYAN}splice share status$RESET again in a moment")
-            return VerbExit.DONE
+        when (door) {
+            is RemoteAnswer.Had -> doorLines(server, door.value)
+            is RemoteAnswer.Refused -> return doorless(door.why)
         }
-        doorLines(server, door)
         val others = reach.addresses - server
         if (others.isNotEmpty()) out.line("${DIM}by address: ${others.joinToString(", ")}$RESET")
         return VerbExit.DONE
+    }
+
+    /** Why this machine's door gave no launch: it is still starting, which ends by itself, or [why]. */
+    private fun doorless(why: String): Int {
+        if (DOOR_STARTING in why) {
+            out.line("  its door is still starting; ${CYAN}splice share status$RESET again in a moment")
+            return VerbExit.DONE
+        }
+        err.line("$SHARE_VERB: its door does not answer: $why")
+        return VerbExit.REFUSED
     }
 
     /** The door at [server]: how many models it serves, the one add that puts another machine's `claude` on it, and the

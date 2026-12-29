@@ -30,7 +30,7 @@ class CodeModeRuntimeTest {
 
     @Test
     fun `dependent await yields a second batch without restarting source`() = runBlocking {
-        runtime().use { runtime ->
+        referenceRuntime().use { runtime ->
             val cell = runtime.start(
                 source = """
                     const first = await tools.call("Read", {file: "first"});
@@ -51,7 +51,7 @@ class CodeModeRuntimeTest {
      *  The old eight-call cap split the settled read group and made the script cross two tool barriers. */
     @Test
     fun `calls past one batch wait for the next batch and keep their ids in step`() = runBlocking {
-        runtime().use { runtime ->
+        referenceRuntime().use { runtime ->
             val cell = runtime.start(
                 source = """
                     const reads = await Promise.allSettled(
@@ -73,7 +73,7 @@ class CodeModeRuntimeTest {
 
     @Test
     fun `new calls carry completed script output while sibling callback remains outstanding`() = runBlocking {
-        runtime().use { runtime ->
+        referenceRuntime().use { runtime ->
             val cell = runtime.start(
                 source = """
                     const winner = await Promise.race([
@@ -135,7 +135,7 @@ class CodeModeRuntimeTest {
             listOf("1", "2").map { CodeModeCall(it, "Read", buildJsonObject { put("pad", "") }) },
         )
         val room = CodeModeLimits.MAX_FRAME_BYTES - CodeModeProtocol.encodeFrame(bare).size
-        runtime().use { runtime ->
+        referenceRuntime().use { runtime ->
             val cell = runtime.start(
                 source = """
                     const pads = [${room / 2}, ${room - room / 2}];
@@ -163,9 +163,6 @@ class CodeModeRuntimeTest {
             assertFalse(spawn.first.isDone, "a refused script started a host")
         }
     }
-
-    private fun runtime(): JvmCodeModeRuntime =
-        JvmCodeModeRuntime(launch = HostLaunch(classpath = testClasspath), advanceTimeoutMs = SCRIPT_DEADLINE_MS)
 
     private fun calls(step: CodeModeStep): List<CodeModeCall> {
         assertTrue(step is CodeModeStep.Calls)

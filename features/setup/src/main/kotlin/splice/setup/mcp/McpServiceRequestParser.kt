@@ -190,7 +190,7 @@ internal class McpServiceRequestParser {
 
     private fun validUrl(value: String): Boolean = try {
         val uri = URI(value)
-        uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
+        uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()
     } catch (failure: java.net.URISyntaxException) {
         HandledFailures.record("cli.mcp_service.parse_url", failure)
         false

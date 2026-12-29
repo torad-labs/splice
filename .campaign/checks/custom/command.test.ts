@@ -11,13 +11,13 @@ import { slottedHead } from "../desktop/lib/desktop.ts";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { ask, lane, listedRows, picker, session, toDoor } from "../door/lib/claude.ts";
-import { MODEL, ranAs } from "./lib/team.ts";
+import { MODEL, SELECTOR, ranAs } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
 
 const OTHER = "claude-other--other-model";
-const BIG = `claude-acme--${MODEL}`;
-const SMALL = "claude-acme--glm-mini";
+const BIG = SELECTOR;
+const SMALL = "claude-acme--zai-mini";
 const HAIKU = "anthropic.claude-haiku-5-5";
 const OPUS = "anthropic.claude-opus-5-5";
 

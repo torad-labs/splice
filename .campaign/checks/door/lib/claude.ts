@@ -209,7 +209,13 @@ export function desk(s: Splice): Desk {
   return { bin, opened: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []) };
 }
 
-/** A turn through the door with the launch's own address and key, as the session's Claude Code sends it. */
+/** The headers the launch has Claude Code add to every request. */
+export function customHeaders(x: Session): Record<string, string> {
+  const lines = (x.sets.ANTHROPIC_CUSTOM_HEADERS ?? "").split("\n").filter(Boolean);
+  return Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]));
+}
+
+/** A turn through the door with the launch's own address, key and headers, as the session's Claude Code sends it. */
 export function ask(x: Session, o: { model?: string; session?: string; content?: string } = {}): Promise<Turn> {
-  return doorTurn(x.url, { key: x.key, model: o.model, session: o.session ?? crypto.randomUUID(), content: o.content });
+  return doorTurn(x.url, { key: x.key, model: o.model, session: o.session ?? crypto.randomUUID(), content: o.content, headers: customHeaders(x) });
 }

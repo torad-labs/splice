@@ -47,8 +47,9 @@ beforeAll(async () => {
   for (const g of [served, declared, broken]) g.open = true;
   served.servedWindow = SERVED;
   s = await Splice.boot(
-    provider("served", served, await freePort(), `served_window = { url = "${served.propsUrl}", field = "default_generation_settings.n_ctx" }`) +
-      provider("declared", declared, await freePort()) +
+    // the first model's window is the session's; a count is never told smaller than it is, so the largest goes first
+    provider("declared", declared, await freePort()) +
+      provider("served", served, await freePort(), `served_window = { url = "${served.propsUrl}", field = "default_generation_settings.n_ctx" }`) +
       provider("broken", broken, await freePort(), `served_window = { url = "${broken.url}/no-such-route", field = "default_generation_settings.n_ctx" }`),
   );
   toDoor(s);

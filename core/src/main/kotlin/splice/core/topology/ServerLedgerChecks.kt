@@ -83,7 +83,7 @@ public class ServerLedgerChecks(private val server: ServerConfig) {
         val actions = KnobWords.BUDGET_ACTIONS.joinToString(" or ") { "\"$it\"" }
         return listOfNotNull(
             TopologyFinding("$BUDGETS.person_daily_usd", "must be an amount in dollars, more than 0")
-                .takeIf { budgets.personDailyUsd?.let { it <= 0.0 } == true },
+                .takeUnless { budgets.personDailyUsd?.let { it.isFinite() && it > 0.0 } ?: true },
             TopologyFinding("$BUDGETS.action", "must be $actions")
                 .takeUnless { budgets.action in KnobWords.BUDGET_ACTIONS },
         )

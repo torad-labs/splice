@@ -55,6 +55,7 @@ import splice.usage.testing.PerfRowsFixture
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 internal const val CONTENTION_HEAD = "synthetic-playground"
 
@@ -78,6 +79,10 @@ internal class PlaygroundControlRead(
 // Phase separation needs real cold/warm reads, not the independently covered full-history scale.
 private const val PROFILE_HISTORY_REQUESTS = 256
 
+// why: the control server runs two performance reads at a time and lets two more wait their turn (PerfHttpWork), so of
+// four console reads two can be inside their history before the first is answered.
+private const val READS_AT_ONCE = 2
+
 internal class PlaygroundContentionFixture(
     private val root: Path,
     scope: CoroutineScope,
@@ -89,8 +94,11 @@ internal class PlaygroundContentionFixture(
 
     @Volatile var bodyDelayMs = 0L
 
-    @Volatile var readStarted = CompletableDeferred<Unit>()
+    /** Done once [READS_AT_ONCE] console reads are inside their history at the same time. */
+    @Volatile var readsRunning = CompletableDeferred<Unit>()
         private set
+
+    private val readsEntered = AtomicInteger()
 
     @Volatile private var readReleased = CountDownLatch(1)
 
@@ -146,7 +154,8 @@ internal class PlaygroundContentionFixture(
     }
 
     fun beginReads() {
-        readStarted = CompletableDeferred()
+        readsRunning = CompletableDeferred()
+        readsEntered.set(0)
         readReleased = CountDownLatch(1)
     }
 
@@ -219,7 +228,8 @@ internal class PlaygroundContentionFixture(
                 override fun path() = ""
             },
             perfRows = PerfRowsSource { since ->
-                readStarted.complete(Unit)
+                // A read inside stays here until the sample releases it, so each entry before then is another read.
+                if (readsEntered.incrementAndGet() == READS_AT_ONCE) readsRunning.complete(Unit)
                 source.window(since).also {
                     check(readReleased.await(PROFILE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
                         "the Playground sample did not release the synthetic console read"

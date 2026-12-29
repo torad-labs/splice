@@ -138,8 +138,9 @@ class AccountSurfacesTest {
         assertEquals("session-7", seenSession)
         assertTrue(line.contains("backup"), line)
         assertFalse(line.contains("5-hour quota exhausted"), "the switch reason stays off the line: $line")
-        assertTrue(line.contains("87%"), line)
-        assertFalse(line.contains(" 1%"), line)
+        val drawn = line.replace(Regex("\u001B\\[[0-9;]*m"), "")
+        val fiveHour = Regex("5h \\S+ (\\d+)%").findAll(drawn).map { it.groupValues[1] }.toList()
+        assertEquals(listOf("87"), fiveHour, "one 5h bar, the selected account's and not the client's 1%: $drawn")
     }
 
     @Test

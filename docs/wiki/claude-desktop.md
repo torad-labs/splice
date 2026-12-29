@@ -43,7 +43,7 @@ After it enables Desktop, `on` offers to install the [managed Code-tab launcher]
 | `splice desktop on --door <address> [--model <id>]` | Put the isolated **Claude (Splice)** profile on [another machine's door](door-and-launchers.md#claude-splice-on-another-machines-door) instead of this one's; your regular Claude Desktop is left alone. The address is read as `splice remote add` reads one (`devbox.lan` is `http://devbox.lan:3097/door`), and the machine must answer its door first, or nothing changes. Not with `--replace-default`. `splice desktop on` without `--door` puts Claude (Splice) back on this machine's door. |
 | `splice desktop [--json]` | Show the mode, whether Desktop has used the changed configuration since launch, the door, default, picker, omitted providers or heads with reasons, feature availability by mode, and the last door turn. `--json` prints the daemon's state document. `splice doctor` names the mode and warns when Desktop needs to be reopened or when Desktop is enabled but `seatd` is missing. |
 | `splice desktop off` | Close the door and undo whichever configuration `on` installed — the isolated profile by default, or your regular Desktop's with `--replace-default`; then quit and reopen whichever app was on splice. |
-| `splice desktop rotate-key` | Replace only the Desktop key. The old key is refused immediately; the helper gives Desktop the new key within five minutes in app mode. |
+| `splice desktop rotate-key` | Replace only the Desktop key. The old key is refused immediately; the credential helper gives Claude Desktop or Claude (Splice) the new key within five minutes. |
 | `splice desktop wrapper [--print \| --check \| --install]` | Show, check or install the [managed Code-tab launcher](#managed-code-tab-launcher). A wrong argument prints the usage and exits 2. |
 | `splice desktop credential`, `splice desktop launch …`, `splice desktop code-pipe` | Internal entry points that Desktop and its launcher run; see [internal entry points](#internal-entry-points). |
 
@@ -378,7 +378,7 @@ When there is a choice, Desktop offers a numbered menu on a terminal. Type a num
 | `splice desktop on`: a managed Desktop configuration blocks gateway mode (including side-by-side) | **Use terminal splice launch claude** (prints that command), **Show blocking path** (prints the managed file's path) |
 | `splice desktop on`: no provider is in the door | The command exits without enabling Desktop. For a missing provider, run `splice setup`; for a provider without models, check `splice status`. To use another machine's door instead, run `splice desktop on --door <address>` ([Claude (Splice) on another machine's door](door-and-launchers.md#claude-splice-on-another-machines-door)). |
 | `splice launch claude-desktop` when the runtime is missing | Opens directly and says what is off |
-| `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (prints `splice launch claude`), **Cancel** |
+| `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (runs `splice launch claude`), **Cancel** |
 | `splice launch claude-desktop`: Claude Desktop not found | **Retry / inspect doctor**, **Launch terminal claude instead**, **Cancel** |
 | `splice setup` if the runtime download fails | **Try again**, **Go on without seatd** or **Stop** |
 | `agy` installed but signed out | **Run 'agy acp --login' now & restart daemon**, **Skip for later** |

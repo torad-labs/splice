@@ -35,6 +35,22 @@ class OneLoginNoticeTest {
         // Nov 17, 2026: there is no second mark. Past 95% it is the notice already said, so nothing more is sent.
         assertEquals(near.key, notices.of(roster(week(96))).single().key)
         assertEquals(emptyList<LoginNotice>(), notices.of(roster(week(79))), "below the mark nothing is said")
+
+        // Two logins of one account have one limit between them, so they are told of like one login.
+        val shared = notices.of(sharedAccount()).single()
+        assertTrue(
+            shared.text.startsWith("solo's logins are all of one account, and Spare has used 91% of its weekly limit"),
+            shared.text,
+        )
+    }
+
+    /** The roster of "solo" with two logins of one account, the second read later and so fuller. */
+    private fun sharedAccount(): String {
+        val rows = listOf("Work" to "null", "Spare" to "\"spare\"").mapIndexed { at, (name, label) ->
+            """{"heads":["solo"],"label":"$name","account_labels":{"solo":$label},"display_name":"$name",""" +
+                """"credential_present":true,"available":true,"ref":"acct-1"${week(85 + at * 6)}}"""
+        }
+        return """{"accounts":[${rows.joinToString()}]}"""
     }
 
     @Test

@@ -8,11 +8,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
-import splice.dialect.responses.ResponsesLiteQuirks
-import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 class ResponsesToolResultVariantsTest {
     @Test
@@ -119,32 +114,18 @@ class ResponsesToolResultVariantsTest {
         else -> """{"type":"json","value":{"rotation":$rotation,"index":$index}}"""
     }
 
-    private fun buildRequest(content: String, callId: String, isError: Boolean? = null): JsonObject {
-        val errorField = isError?.let { ",\"is_error\":$it" }.orEmpty()
-        val body = """
+    private fun buildRequest(content: String, callId: String): JsonObject = openAiRequest(
+        """
             {
               "model":"m",
               "max_tokens":100,
               "tools":[{"name":"read","input_schema":{"type":"object"}}],
               "messages":[
                 {"role":"assistant","content":[{"type":"tool_use","id":"$callId","name":"read","input":{}}]},
-                {"role":"user","content":[{"type":"tool_result","tool_use_id":"$callId"$errorField,
+                {"role":"user","content":[{"type":"tool_result","tool_use_id":"$callId",
                   "content":[$content]}]}
               ]
             }
-        """.trimIndent()
-        val parsed = AnthropicParse.parseAnthropicBody(body)
-        val options = BuildOptions(
-            compact = false,
-            models = ModelIds(original = "claude-openai--gpt-test", upstream = "gpt-test"),
-            reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-            handoff = ReasoningHandoff(
-                replay = InjectPriorReasoning(false),
-                decode = { null },
-            ),
-        )
-        return ResponsesRequestBuilder(
-            ResponsesQuirks(providerTag = "openai", lite = ResponsesLiteQuirks()),
-        ).build(parsed.typed, parsed.raw, options).req
-    }
+        """.trimIndent(),
+    )
 }

@@ -21,7 +21,6 @@ import splice.desktop.setup.DesktopAppMode
 import splice.desktop.setup.DesktopPrograms
 import splice.sessions.command.hook.StreamDevice
 import splice.sessions.command.hook.StreamTerminal
-import splice.setup.capability.AFTER_CHANGE
 import splice.setup.desktop.ManagedSettingsInstaller
 import splice.setup.desktop.ManagedUninstallResult
 import splice.setup.desktop.SudoRunner
@@ -42,15 +41,12 @@ public class DesktopRetire(
     public fun retire() {
         val record = records.get()
         when {
-            record.appLibrary != null -> takeOut()
+            record.appLibrary != null -> takeOut(TOOK_OUT, "left Claude Desktop's configuration as it is")
             record.on && !app.hasBeside() -> {
                 output.line("$STILL_SET $DESKTOP_ENV_PLACE:")
                 DesktopEnvironment().names.forEach { output.line("  $it") }
             }
-            record.on -> {
-                app.takeOut(includeIsolated = true)
-                records.update { it.copy(on = false) }
-            }
+            record.on -> takeOut(null, "could not take all of Claude (Splice) out")
         }
         retireManagedSettings()
     }
@@ -73,7 +69,7 @@ public class DesktopRetire(
     private fun reportManagedRevert(result: ManagedUninstallResult) {
         when (result) {
             ManagedUninstallResult.NotInstalled -> Unit
-            is ManagedUninstallResult.Uninstalled -> reportUninstalled(result)
+            is ManagedUninstallResult.Uninstalled -> result.said().forEach(output::line)
             is ManagedUninstallResult.ManualRequired -> reportRevertCommands(
                 "splice: managed settings at ${result.file} still name Splice's wrapper (${result.reason}).",
                 result.commands,
@@ -85,35 +81,23 @@ public class DesktopRetire(
         }
     }
 
-    private fun reportUninstalled(result: ManagedUninstallResult.Uninstalled) {
-        val how = if (result.usedSudo) "using sudo" else "directly"
-        val kind = if (result.dropIn) "drop-in " else ""
-        val verb = when {
-            result.removedFile -> "removed"
-            result.restoredPrior -> "restored previous"
-            else -> "stripped Splice keys from"
-        }
-        output.line("splice: $verb managed settings ${kind}at ${result.file} ($how).")
-        result.backup?.let { output.line("splice: backed up previous managed settings to $it.") }
-        output.line("splice: $AFTER_CHANGE.")
-    }
-
     private fun reportRevertCommands(headline: String, commands: List<String>) {
         output.line(headline)
         commands.forEach { output.line("  $it") }
     }
 
-    /** splice's configuration taken out of Desktop's library, its helper removed, and the record left off. */
-    private fun takeOut() {
+    /** splice's configuration taken out of Desktop's library, its helper removed, and the record left off, which [done]
+     *  says; [failed] is said, with why, when a file stops that, and uninstall goes on. */
+    private fun takeOut(done: String?, failed: String) {
         Cancellables.runCatchingCancellable {
             app.takeOut(includeIsolated = true)
             records.update { it.copy(on = false) }
         }.fold(
-            onSuccess = { output.line(TOOK_OUT) },
+            onSuccess = { if (done != null) output.line(done) },
             onFailure = {
                 output.line(
-                    "splice: left Claude Desktop's configuration as it is: ${config.library}: " +
-                        "${SafeFailureText.render(it)}; `splice desktop off` takes it out",
+                    "splice: $failed: ${config.library}: ${SafeFailureText.render(it)}; " +
+                        "`splice desktop off` takes it out",
                 )
             },
         )

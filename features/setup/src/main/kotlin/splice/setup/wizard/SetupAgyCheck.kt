@@ -17,6 +17,9 @@ import splice.terminal.ChoicePrompt
 import java.nio.file.Files
 import java.nio.file.Path
 
+/** How a sign-in offered here went: it signs agy in, and only a daemon started after it runs its models. */
+internal enum class AgyLogin { NOT_RUN, RESTART_FAILED, DONE }
+
 /** Summary of agy <-> Claude Desktop readiness checks. */
 internal data class AgyCheckReport(
     val agyBinary: Path?,
@@ -24,19 +27,9 @@ internal data class AgyCheckReport(
     val managedPolicyReady: Boolean = false,
     val geminiShimReady: Boolean = false,
     val authStatus: AgyAuthStatus = AgyAuthStatus.UNKNOWN,
-    val loginRan: Boolean = false,
+    val login: AgyLogin = AgyLogin.NOT_RUN,
 ) {
-    val openCount: Int
-        get() = if (agyBinary == null) {
-            0
-        } else {
-            listOf(
-                !seatdReady,
-                !managedPolicyReady,
-                !geminiShimReady,
-                authStatus == AgyAuthStatus.SIGNED_OUT && !loginRan,
-            ).count { it }
-        }
+    val loginRan: Boolean get() = login != AgyLogin.NOT_RUN
 }
 
 internal class SetupAgyCheck(
@@ -62,8 +55,8 @@ internal class SetupAgyCheck(
         val auth = Cancellables.runCatchingCancellable { probes.auth(agy) }
             .onFailure { out.line("  ! agy sign-in probe failed (${SafeFailureText.render(it)})") }
             .getOrDefault(AgyAuthStatus.UNKNOWN)
-        val loginRan = handleAuth(agy, auth)
-        return AgyCheckReport(agy, seatdReady, policyReady, shimReady, auth, loginRan)
+        val login = handleAuth(agy, auth)
+        return AgyCheckReport(agy, seatdReady, policyReady, shimReady, auth, login)
     }
 
     internal fun findAgy(): Path? = env("PATH").orEmpty()
@@ -113,19 +106,19 @@ internal class SetupAgyCheck(
         return ok
     }
 
-    private fun handleAuth(agy: Path, status: AgyAuthStatus): Boolean = when (status) {
+    private fun handleAuth(agy: Path, status: AgyAuthStatus): AgyLogin = when (status) {
         AgyAuthStatus.SIGNED_IN -> {
             out.line("  ok: agy is signed in")
-            false
+            AgyLogin.NOT_RUN
         }
         AgyAuthStatus.UNKNOWN -> {
             out.line("  ! agy sign-in could not be checked now (run `agy acp --login` if Gemini models do not appear)")
-            false
+            AgyLogin.NOT_RUN
         }
         AgyAuthStatus.SIGNED_OUT -> offerLogin(agy)
     }
 
-    private fun offerLogin(agy: Path): Boolean {
+    private fun offerLogin(agy: Path): AgyLogin {
         val picked = recovery.choose(
             "  ! agy is not signed in yet:",
             listOf(
@@ -136,20 +129,19 @@ internal class SetupAgyCheck(
         )
         if (picked != 0) {
             out.line("  Run `agy acp --login` and `splice restart` later to activate Gemini models.")
-            return false
+            return AgyLogin.NOT_RUN
         }
         val loggedIn = probes.login(agy)
         if (!loggedIn) {
             out.line("  `agy acp --login` did not complete; run it later followed by `splice restart`.")
-            return false
+            return AgyLogin.NOT_RUN
         }
-        val restarted = restart()
-        if (!restarted) {
+        if (!restart()) {
             out.line("  agy signed in, but daemon restart failed; run `splice restart`.")
-        } else {
-            out.line("  ok: agy signed in and daemon restarted")
+            return AgyLogin.RESTART_FAILED
         }
-        return true
+        out.line("  ok: agy signed in and daemon restarted")
+        return AgyLogin.DONE
     }
 }
 

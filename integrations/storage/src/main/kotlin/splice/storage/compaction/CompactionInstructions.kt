@@ -29,10 +29,11 @@ public class CompactionInstructions(
     private val log: LogSink = LogSink(DaemonLog::write),
 ) {
     private data class Rule(
+        /** The rule's inline text; null when it names a [file]. */
         val text: String?,
         val scope: CompactionScope,
         val source: String,
-        /** The `file =` behind [text], re-read when it changes; null for inline text. */
+        /** The `file =` that holds the text, read again when it changes; null for inline text. */
         val file: Path? = null,
         /** Its `file =` could not be read when the table was built. */
         val unreadable: Boolean = false,
@@ -40,7 +41,7 @@ public class CompactionInstructions(
         val model: String? = null,
     )
 
-    private data class FileText(val modified: FileTime?, val text: String?)
+    private data class FileText(val modified: FileTime, val text: String)
 
     private data class ProjectRule(
         val path: Path,
@@ -54,15 +55,22 @@ public class CompactionInstructions(
         val global: Rule?,
         val models: Map<String, Rule>,
         val projects: List<ProjectRule>,
-    )
+    ) {
+        /** Every rule, in [resolve]'s precedence. The two project tiers differ only by whether the entry also named a
+         *  model, and [resolve] prefers the one that did. */
+        fun rules(): List<Rule> = projects.sortedBy { it.model == null }.map { it.rule } + models.values +
+            listOfNotNull(global)
+
+        fun projectRule(project: Path, model: String?): Rule? = projects.asSequence()
+            .filter { it.model == model && project.startsWith(it.path) }
+            .maxByOrNull { it.path.nameCount }
+            ?.rule
+    }
 
     private val files = HashMap<Path, FileText>()
 
     @Volatile
     private var table: Table = tableOf(config)
-    private val global: Rule? get() = table.global
-    private val models: Map<String, Rule> get() = table.models
-    private val projects: List<ProjectRule> get() = table.projects
 
     /** splice.toml's [compaction] table as it now reads: its rules replace the ones in force when it changed, so the
      *  next compaction resolves against it (§7: the console edits the same table, Oct 12). A table that breaks a rule
@@ -119,10 +127,11 @@ public class CompactionInstructions(
      *  absolute path wins. An unknown project has no project tier and falls to the model rule, then global;
      *  empty text remains an opt-out. */
     public fun resolve(model: String, project: Path?): EffectiveCompactionInstructions {
+        val table = table
         val normalized = project?.normalize()?.takeIf { it.isAbsolute }?.let(::realPath)
-        val selected = normalized?.let { path -> projectRule(path, model) ?: projectRule(path, null) }
-            ?: models[model]
-            ?: global
+        val selected = normalized?.let { path -> table.projectRule(path, model) ?: table.projectRule(path, null) }
+            ?: table.models[model]
+            ?: table.global
         return selected?.let(::effective)
             ?: EffectiveCompactionInstructions(null, CompactionScope.CLIENT, CompactionScope.CLIENT.wire)
     }
@@ -134,21 +143,14 @@ public class CompactionInstructions(
      *  compaction instructions are in play, and the tempting way to serve that is for the route to
      *  walk the config itself — which would be a second implementation of a lookup that already has
      *  one owner, and the two would drift the first time precedence changed. So the enumeration sits
-     *  here, over the same [global] / [models] / [projects] fields [resolve] reads and through the
-     *  same [currentText], and the pin in v4136 asserts the two cannot disagree: every resolve
+     *  here, over the same [Table] [resolve] reads and through the same [effective], and the pin in
+     *  v4136 asserts the two cannot disagree: every resolve
      *  outcome must appear here, by scope and by source.
      *
      *  Precedence ORDER, not precedence RESOLUTION: this returns all configured rules including ones
      *  a longer project path would shadow, because the operator question is "what is configured",
      *  and [resolve] remains the only thing that answers "what applies to this turn". */
-    public fun rules(): List<EffectiveCompactionInstructions> = buildList {
-        // project-model before project: the two project tiers differ only by whether the entry also
-        // named a model, and [resolve] prefers the model-bearing one.
-        addAll(projects.filter { it.model != null }.map { it.rule })
-        addAll(projects.filter { it.model == null }.map { it.rule })
-        addAll(models.values)
-        global?.let(::add)
-    }.map(::effective)
+    public fun rules(): List<EffectiveCompactionInstructions> = table.rules().map(::effective)
 
     /** The configured rules a compaction in [project] can resolve to, in [resolve]'s precedence:
      *  exactly the distinct outcomes of [resolve] over every model for that project, no more.
@@ -164,16 +166,17 @@ public class CompactionInstructions(
      *  rule and then global.
      *  Empty means no rule applies anywhere in it: the client's own instructions stand. */
     public fun rulesFor(project: Path): List<EffectiveCompactionInstructions> {
+        val table = table
         val path = project.normalize().takeIf { it.isAbsolute }?.let(::realPath)
-            ?: return (models.values + listOfNotNull(global)).map(::effective)
-        val projectModels = projects.mapNotNull { it.model }.distinct()
-            .mapNotNull { model -> projectRule(path, model)?.let { model to it } }
-        val projectWide = projectRule(path, null)
+            ?: return (table.models.values + listOfNotNull(table.global)).map(::effective)
+        val projectModels = table.projects.mapNotNull { it.model }.distinct()
+            .mapNotNull { model -> table.projectRule(path, model)?.let { model to it } }
+        val projectWide = table.projectRule(path, null)
         val taken = projectModels.map { it.first }.toSet()
         val below = if (projectWide != null) {
             listOf(projectWide)
         } else {
-            models.filterKeys { it !in taken }.values + listOfNotNull(global)
+            table.models.filterKeys { it !in taken }.values + listOfNotNull(table.global)
         }
         return (projectModels.map { it.second } + below).map(::effective)
     }
@@ -181,33 +184,34 @@ public class CompactionInstructions(
     /** Each rule whose `file =` could not be read when the table was built, by its source
      *  (`model:x file:/p unreadable`). Boot refuses on them with every other finding (fail-closed law), where a
      *  running daemon only disables the rule. */
-    public fun unreadable(): List<String> =
-        (projects.map { it.rule } + models.values + listOfNotNull(global)).filter { it.unreadable }.map { it.source }
+    public fun unreadable(): List<String> = table.rules().filter { it.unreadable }.map { "${it.source} unreadable" }
 
-    private fun effective(rule: Rule): EffectiveCompactionInstructions =
-        EffectiveCompactionInstructions(currentText(rule), rule.scope, rule.source, rule.model)
+    /** [rule] with its text as of now. A file that can't be read disables the rule, and the source says so, until it can
+     *  be read again. */
+    private fun effective(rule: Rule): EffectiveCompactionInstructions {
+        val text = if (rule.file == null) rule.text else textOf(rule.file, rule.source)
+        val source = if (rule.file != null && text == null) "${rule.source} unreadable" else rule.source
+        return EffectiveCompactionInstructions(text, rule.scope, source, rule.model)
+    }
 
-    /** A file rule's text as of now: re-read when the file's modification time moved since the last
-     *  read (one stat per compaction), so an edit is live without a restart and a file that becomes
-     *  unreadable disables the rule the way it would have at boot (review 2026-09-14). */
-    private fun currentText(rule: Rule): String? {
-        val file = rule.file ?: return rule.text
-        // An unreadable mtime only misses the cache; the read below logs its own failure.
+    /** What [file] holds now, or null, said in the log, when it can't be read. The text is kept only when the file's
+     *  modification time is known and the same on both sides of the read, so an edit is live without a restart (review
+     *  2026-09-14) and one that lands during a read is read next time; until then one stat answers. */
+    private fun textOf(file: Path, source: String): String? {
         val modified = PathProbe.modified(file)
-        val readable = Files.isReadable(file)
-        val cached = synchronized(files) { files[file] }
-        val cachedText = cached?.takeIf { it.modified == modified }?.text
-        if (cachedText != null && readable) return cachedText
+        val kept = synchronized(files) { files[file] }?.takeIf { it.modified == modified }
+        if (kept != null && Files.isReadable(file)) return kept.text
 
         val text = Cancellables.runCatchingCancellable { readFile(file) }
             .onFailure { failure ->
                 log(
                     "[compaction] $file unreadable (${SafeFailureText.render(failure)}); " +
-                        "custom instructions disabled for ${rule.source}\n",
+                        "custom instructions disabled for $source\n",
                 )
             }
             .getOrNull()
-        synchronized(files) { files[file] = FileText(modified, text) }
+        val stable = modified?.takeIf { it == PathProbe.modified(file) }
+        if (text != null && stable != null) synchronized(files) { files[file] = FileText(stable, text) }
         return text
     }
 
@@ -215,11 +219,6 @@ public class CompactionInstructions(
      *  the path as given. */
     private fun realPath(path: Path): Path =
         PathProbe.resolved(path) ?: path
-
-    private fun projectRule(project: Path, model: String?): Rule? = projects.asSequence()
-        .filter { it.model == model && project.startsWith(it.path) }
-        .maxByOrNull { it.path.nameCount }
-        ?.rule
 
     private fun ruleFor(
         instructions: String?,
@@ -232,22 +231,8 @@ public class CompactionInstructions(
         if (file == null) return null
 
         val path = resolvePath(file)
-        return Cancellables.runCatchingCancellable { readFile(path) }
-            .fold(
-                onSuccess = { text ->
-                    // The file was just read; a null mtime only forces a re-read next time.
-                    val modified = PathProbe.modified(path)
-                    synchronized(files) { files[path] = FileText(modified, text) }
-                    Rule(text, scope, "$source file:$path", path)
-                },
-                onFailure = { failure ->
-                    log(
-                        "[compaction] $path unreadable (${SafeFailureText.render(failure)}); " +
-                            "custom instructions disabled for $source\n",
-                    )
-                    Rule(null, scope, "$source file:$path unreadable", unreadable = true)
-                },
-            )
+        val named = "$source file:$path"
+        return Rule(null, scope, named, path, unreadable = textOf(path, named) == null)
     }
 
     private fun resolvePath(raw: String): Path {

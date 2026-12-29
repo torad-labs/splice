@@ -93,7 +93,6 @@ textarea::placeholder { color: var(--muted); }
 @media (max-width: 720px) {
   .header h1 { width: 100%; }
   .save-state { margin-left: 0; }
-  .screen-switcher nav { left: 0; }
   .screen-heading { align-items: flex-start; }
   .justification { grid-template-columns: 1fr; gap: 1rem; }
   body { padding-bottom: calc(10rem + env(safe-area-inset-bottom)); }

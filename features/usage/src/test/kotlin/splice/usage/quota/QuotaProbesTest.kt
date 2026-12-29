@@ -9,8 +9,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
 import splice.core.usage.QuotaReadReason
 import splice.core.util.Cancellables
@@ -19,10 +17,6 @@ import splice.core.util.WallClock
 
 class QuotaProbesTest {
     private val now = 1_788_000_000_000L
-    private class FixedAuth(private val creds: Credentials?) : AuthProvider {
-        override suspend fun credentials(): Credentials? = creds
-        override suspend fun describe(): AuthDescription = AuthDescription(creds != null, "test")
-    }
 
     @Test
     fun `BearerGetProbe extraHeaders default carries no vendor headers`() = runTest {

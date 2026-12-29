@@ -7,6 +7,7 @@ import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
@@ -111,17 +112,14 @@ class TurnLifecyclePreDispatchTest(@param:TempDir private val root: Path) {
         val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         upstream.createContext("/v1/messages") { exchange ->
             posted += exchange.requestBody.use { it.readAllBytes() }.decodeToString()
-            val sse = listOf(
+            val sse = nativeSse(
                 "message_start" to """{"message":{"id":"msg_1","model":"$PRE_MODEL","usage":{"input_tokens":1}}}""",
                 "content_block_start" to """{"index":0,"content_block":{"type":"text","text":""}}""",
                 "content_block_delta" to """{"index":0,"delta":{"type":"text_delta","text":"ok"}}""",
                 "content_block_stop" to """{"index":0}""",
                 "message_delta" to """{"delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}""",
                 "message_stop" to "{}",
-            ).joinToString("") { (type, fields) ->
-                val tail = if (fields == "{}") "}" else ",${fields.drop(1)}"
-                "event: $type\ndata: {\"type\":\"$type\"$tail\n\n"
-            }
+            )
             val bytes = sse.encodeToByteArray()
             exchange.responseHeaders.add("Content-Type", "text/event-stream")
             exchange.sendResponseHeaders(200, bytes.size.toLong())
@@ -140,6 +138,15 @@ class TurnLifecyclePreDispatchTest(@param:TempDir private val root: Path) {
         val body = """{"model":"$PRE_MODEL","stream":false,"max_tokens":16,""" +
             """"metadata":{"user_id":"$userId"},"messages":[{"role":"user","content":"hi"}]}"""
         HttpClient(CIO).use { client ->
+            suspend fun post(epoch: String): HttpResponse = client.post("http://127.0.0.1:$port/v1/messages") {
+                bearerAuth("test-inference-token")
+                header("Content-Type", "application/json")
+                header("x-claude-code-session-id", PRE_SESSION)
+                header("x-splice-launch-owner", PRE_OWNER)
+                header("x-qgre-policy-epoch", epoch)
+                setBody(body)
+            }
+
             val r403 = client.post("http://127.0.0.1:$port/v1/messages") {
                 bearerAuth("test-inference-token")
                 header("Content-Type", "application/json")
@@ -158,27 +165,13 @@ class TurnLifecyclePreDispatchTest(@param:TempDir private val root: Path) {
             assertFalse(seenHeaders.last().any { it.equals("x-api-key", ignoreCase = true) })
             assertFalse(seenHeaders.last().any { it.equals("cookie", ignoreCase = true) })
 
-            val r409 = client.post("http://127.0.0.1:$port/v1/messages") {
-                bearerAuth("test-inference-token")
-                header("Content-Type", "application/json")
-                header("x-claude-code-session-id", PRE_SESSION)
-                header("x-splice-launch-owner", PRE_OWNER)
-                header("x-qgre-policy-epoch", "stale")
-                setBody(body)
-            }
+            val r409 = post(epoch = "stale")
             assertEquals(409, r409.status.value)
             assertEquals("false", r409.headers["x-should-retry"])
             assertTrue(r409.bodyAsText().contains("stale rollout epoch"))
             assertTrue(posted.isEmpty(), "denied 409 /v1/messages call must never reach upstream serving")
 
-            val r200 = client.post("http://127.0.0.1:$port/v1/messages") {
-                bearerAuth("test-inference-token")
-                header("Content-Type", "application/json")
-                header("x-claude-code-session-id", PRE_SESSION)
-                header("x-splice-launch-owner", PRE_OWNER)
-                header("x-qgre-policy-epoch", "7")
-                setBody(body)
-            }
+            val r200 = post(epoch = "7")
             assertEquals(200, r200.status.value)
             assertEquals(1, posted.size)
         }

@@ -122,8 +122,8 @@ internal class RepoResolver(
     }
 
     private fun linked(level: Path, dotGit: Path): RepoRoot? {
-        val gitDir = pointer(dotGit, "gitdir:")?.let { level.resolve(it).normalize() } ?: return null
-        val common = pointer(gitDir.resolve("commondir"), "")?.let { gitDir.resolve(it).normalize() }
+        val gitDir = pointer(dotGit, "gitdir:", level) ?: return null
+        val common = pointer(gitDir.resolve("commondir"), "", gitDir)
         val repo = common?.let { if (it.fileName?.toString() == ".git") it.parent else it }
         return if (repo == null || repo == level) {
             RepoRoot(level.toString())
@@ -132,8 +132,9 @@ internal class RepoResolver(
         }
     }
 
-    /** The first line of a git pointer file with [prefix] stripped, or null when it is not one. */
-    private fun pointer(file: Path, prefix: String): String? {
+    /** The folder a git pointer file's first line names after [prefix], from [base]; null when the file is not a pointer
+     *  or names no path. */
+    private fun pointer(file: Path, prefix: String, base: Path): Path? {
         if (!Files.isRegularFile(file)) return null
         // An unreadable or absent pointer file means "not this layout", which is the answer the caller branches on.
         return try {
@@ -147,6 +148,8 @@ internal class RepoResolver(
             ?.removePrefix(prefix)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+            ?.let(PathProbe::spelled)
+            ?.let { base.resolve(it).normalize() }
     }
 
     private fun absolute(cwd: String): Boolean = cwd.startsWith("/") && cwd.none { it.code == 0 }

@@ -54,7 +54,7 @@ public class PipeLeg(
     public suspend fun ended(): Int = process.onExit().await().exitValue()
 
     /** Ends the program for a switch: its input closed, then stopped when it is still running after [graceMs], then
-     *  killed after as long again; its exit code. */
+     *  killed after as long again, with whatever it started that is still there; its exit code. */
     public suspend fun stop(graceMs: Long): Int {
         endInput()
         val finished = withTimeoutOrNull(graceMs) { ended() }
@@ -63,7 +63,7 @@ public class PipeLeg(
         val started = process.toHandle().descendants().toList()
         started.forEach(ProcessHandle::destroy)
         process.destroy()
-        val stopped = withTimeoutOrNull(graceMs) { ended() }
+        val stopped = withTimeoutOrNull(graceMs) { ended().also { started.forEach { it.onExit().await() } } }
         if (stopped != null) return stopped
         started.forEach(ProcessHandle::destroyForcibly)
         process.destroyForcibly()

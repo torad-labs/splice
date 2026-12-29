@@ -73,7 +73,7 @@ internal class ServerAdmin(
 
     private suspend fun adminRoute(call: ApplicationCall, path: List<String>): ServerAnswer? = when (path) {
         listOf(USAGE_ROUTE) ->
-            reads.usage.report(call.request.queryParameters).takeIf { call.request.httpMethod == HttpMethod.Get }
+            reads.usage.takeIf { call.request.httpMethod == HttpMethod.Get }?.report(call.request.queryParameters)
         listOf(AUDIT_ROUTE) ->
             reads.audit
                 ?.takeIf { call.request.httpMethod == HttpMethod.Get }

@@ -3,11 +3,11 @@
 // it's a local-jsx command no hook can reach anyway; so we (1) drop a custom commands/login.md —
 // which is why the head's `commands` must be a REAL dir, not a whole-dir symlink to global — that
 // submits a unique sentinel, and (2) install a UserPromptSubmit hook that catches the sentinel,
-// runs the head's sign-in detached, and blocks the model turn. For api-key heads we additionally
+// opens splice's accounts page, and blocks the model turn. For api-key heads we additionally
 // (3) install a token-capture hook: a BARE provider token pasted as the whole message is stored
 // to keys.toml via `splice key set --stdin` and BLOCKED before it ever reaches the model context
 // (so it never travels upstream through the gateway), and (4) — only while the key is missing —
-// a SessionStart advertiser that tells the model to offer the paste flow. The bash texts live in
+// a SessionStart advertiser that points the person at the accounts page. The bash texts live in
 // LoginHookScripts.kt, the script/commands-dir filesystem mechanics in HookScriptFiles.kt and
 // HeadCommandsDir.kt; wire() returns the settings.json hook entries to merge, keyed by event.
 package splice.client.login
@@ -155,7 +155,7 @@ internal object LoginInterception {
             log(
                 "[login] key-setup advertiser NOT installed in $configDir " +
                     "(${SafeFailureText.render(failure)})" +
-                    "; the paste flow stays undiscoverable this launch\n",
+                    "; the missing key goes unannounced this launch\n",
             )
             emptyMap()
         }

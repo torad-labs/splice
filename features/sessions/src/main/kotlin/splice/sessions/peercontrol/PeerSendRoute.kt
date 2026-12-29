@@ -231,19 +231,25 @@ public class PeerSendRoute(
         if (wait is SendAllowance.Wait) {
             return PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
         }
-        val body = buildJsonObject {
-            put("from", config.name)
-            put("to", remote.to)
-            put("text", sending.text)
-            sending.request.id?.let { put("id", it) }
-        }
-        val answer = when (val reply = tailnet.send(remote.machine, body)) {
+        val answer = when (val reply = tailnet.send(remote.machine, posted(config.name, remote.to, sending))) {
             is TailnetPeerReply.Answered -> PeerAnswer(HttpStatusCode.fromValue(reply.status), reply.body)
             is TailnetPeerReply.Unavailable ->
                 PeerReplies.unavailable(HttpStatusCode.fromValue(reply.status), reply.reason)
         }
         recordRemote(config, remote, sending, answer)
         return answer
+    }
+
+    /** What the other machine is posted. The pin goes along, since only that machine sees which process its target is. */
+    private fun posted(from: String, to: String, sending: Sending): JsonObject = buildJsonObject {
+        put("from", from)
+        put("to", to)
+        put("text", sending.text)
+        sending.request.id?.let { put("id", it) }
+        sending.request.pin?.let { pin ->
+            put("pid", pin.pid)
+            pin.procStart?.let { put("procStart", it) }
+        }
     }
 
     /** The other machine's answer kept in this peer's sent mail, as a local send's is: its id, the address it went to

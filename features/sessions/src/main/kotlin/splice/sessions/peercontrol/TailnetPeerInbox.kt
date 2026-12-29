@@ -65,8 +65,14 @@ public class TailnetPeerInbox(
     private val lock = Any()
     private val answered = LinkedHashMap<String, Answered>()
 
-    /** A send under a caller's id that went: its text's digest, its target, and what it was answered. */
-    private data class Answered(val digest: String, val to: String, val answer: PeerAnswer)
+    /** A send under a caller's id that went, or that failed part way and may have arrived: its text's digest, its
+     *  target, and what it was answered. */
+    private data class Answered(val digest: String, val to: String, val answer: PeerAnswer) {
+        val went: Boolean get() = answer.status.value in HttpStatus.OK..HttpStatus.MAX_SUCCESS
+        val mayHaveArrived: Boolean get() = answer.status == HttpStatusCode.BadGateway
+
+        fun sameSend(request: PeerSendRequest, target: String): Boolean = digest == request.digest && to == target
+    }
 
     /** Who sent: the peer [name] its machine claims (null for a shell), or a plain session's name with its
      *  [sessionId], and that [machine], as Tailscale names it. */
@@ -149,39 +155,49 @@ public class TailnetPeerInbox(
         return if (socket == null) PeerSender(socket = "", name = shown, inbox = false) else PeerSender(socket, shown)
     }
 
-    /** The id read, then met: a repeat of a send that went answers it again, and another message under the same id is
-     *  refused. Sends under one id wait on one lock, so of those that arrive together only the first goes. */
+    /** The id read, then met: a repeat of a send that went answers it again, one of a send that may have arrived goes
+     *  only to a receiver that keeps ids, and another message under the same id is refused. Sends under one id wait on
+     *  one lock, so of those that arrive together only the first goes. */
     private suspend fun checked(sender: Sender, to: String, text: String, body: JsonObject): PeerAnswer {
         val request = PeerSendRequests.of(body, text)
         request.refusal(body)?.let { return PeerReplies.refuse(HttpStatusCode.BadRequest, it) }
         sender.peer?.let(tailnet::heard)
-        val id = request.id ?: return delivered(sender, to, text, request)
+        val id = request.id ?: return delivered(sender, to, text, request, IdTurn.Fresh)
         val key = "${sender.key}\n$id"
         return idLocks[key.hashCode().mod(REMOTE_ID_LOCKS)].withLock {
             val kept = synchronized(lock) { answered[key] }
             when {
-                kept == null -> delivered(sender, to, text, request).also { answer -> keep(key, request, to, answer) }
-                kept.digest != request.digest || kept.to != to ->
+                kept == null -> delivered(sender, to, text, request, IdTurn.Fresh)
+                    .also { answer -> keep(key, Answered(request.digest, to, answer)) }
+                !kept.sameSend(request, to) ->
                     PeerReplies.refuse(HttpStatusCode.Conflict, "another message was sent under this id")
-                else -> kept.answer.copy(
+                kept.went -> kept.answer.copy(
                     status = HttpStatusCode.OK,
                     body = JsonObject(kept.answer.body + ("repeat" to JsonPrimitive(true))),
                 )
+                else -> delivered(sender, to, text, request, IdTurn.Unconfirmed)
+                    .also { answer -> keep(key, Answered(request.digest, to, answer)) }
             }
         }
     }
 
-    private fun keep(key: String, request: PeerSendRequest, to: String, answer: PeerAnswer) {
-        if (answer.status.value !in HttpStatus.OK..HttpStatus.MAX_SUCCESS) return
+    private fun keep(key: String, sent: Answered) {
+        if (!sent.went && !sent.mayHaveArrived) return
         synchronized(lock) {
-            answered[key] = Answered(request.digest, to, answer)
+            answered[key] = sent
             if (answered.size > REMOTE_IDS_KEPT) answered.remove(answered.keys.first())
         }
     }
 
-    /** The target resolved as a local send resolves it, the pin met, the rate taken, and the message handed to the
-     *  same driver a local send uses, as from [sender], which has no inbox here. */
-    private suspend fun delivered(sender: Sender, to: String, text: String, request: PeerSendRequest): PeerAnswer {
+    /** The target resolved as a local send resolves it, the pin and the id's [turn] met, the rate taken, and the
+     *  message handed to the same driver a local send uses, as from [sender], which has no inbox here. */
+    private suspend fun delivered(
+        sender: Sender,
+        to: String,
+        text: String,
+        request: PeerSendRequest,
+        turn: IdTurn,
+    ): PeerAnswer {
         val resolution = drivers.resolve(to)
         val target = when (val resolved = resolution.target) {
             is PeerTarget.One -> resolved.record
@@ -189,7 +205,7 @@ public class TailnetPeerInbox(
             is PeerTarget.SharedSocket,
             -> return PeerReplies.unresolved(resolved)
         }
-        PeerSendRequests.targetRefusal(target, request, IdTurn.Fresh)?.let {
+        PeerSendRequests.targetRefusal(target, request, turn)?.let {
             return PeerReplies.refuse(HttpStatusCode.Conflict, it)
         }
         val wait = rate.take(sender.key)

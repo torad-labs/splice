@@ -221,7 +221,8 @@ name too. A send from a shell with no peer bound and no `--as` arrives as `shell
   Another user's node shared into the tailnet, a tagged node, a LAN address, a browser page, or a machine where the
   `tailscale` CLI is missing or not logged in is refused with 403 and a sentence saying why. The message is then
   resolved and delivered exactly as a local send is, under the sender's rate (20 at once, 60 a minute per
-  `<from>@<machine>`), with the same text limit and the same `id` rules. It never goes through seatd.
+  `<from>@<machine>`), with the same text limit, the same `id` rules and the same `--pid` pin, met by the process
+  that runs there. It never goes through seatd.
 - **What another machine can read.** `GET /peers` gives each peer's and seat's `name`, `displayName`, `seat`, `alive`
   and `transport`, and each plain Claude Code session's `name`, `sessionId`, `alive`, `transport` and
   `"source": "session"` ([below](#sessions-on-your-other-machines)); nothing else: no socket, key, pid, path, working

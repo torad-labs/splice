@@ -31,6 +31,7 @@
 package splice.head.perf
 
 import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -73,6 +74,11 @@ private const val NOT_WHOLE = "the records did not read whole: "
 // days or `forever`, so this is read by someone editing splice.toml or the env var in a terminal,
 // and the person fixing the file needs to see what they wrote.
 private const val NOT_A_WINDOW = "historyRetentionDays takes a number of days or forever, not"
+
+private const val MOMENT = "delete_before_epoch_ms"
+
+// why: said to whoever wrote the save by hand, because the console sends back a moment it was handed.
+private const val NOT_A_MOMENT = "$MOMENT takes a time in epoch milliseconds, not"
 
 // why: the same refusal TurnKeptRoutes gives for the same cause, so one unwired install reads the
 // same way on both rows of Your data.
@@ -134,6 +140,7 @@ public class HistoryRoutes(
         val source = paths ?: return refuse(HttpStatusCode.ServiceUnavailable, NOT_WIRED)
         val asked = asked(request)
         if (asked.window == null) return notAWindow(asked.word)
+        if (asked.badMoment != null) return refuse(HttpStatusCode.BadRequest, "$NOT_A_MOMENT ${asked.badMoment}")
         val window = asked.window
         return Cancellables.runCatchingCancellable { apply(window, asked.deleteBefore, source) }.fold(
             onSuccess = { it },
@@ -184,17 +191,17 @@ public class HistoryRoutes(
     /** The window and moment a save carries, or null when the body does not name a window. */
 
     /** What a save body asked for. [Asked.window] is null when the body named no window splice
-     *  understands, and [Asked.word] is then what it did name, for the refusal to quote. */
+     *  understands, and [Asked.word] is then what it did name, for the refusal to quote. [Asked.badMoment] is a moment
+     *  it named that is not one: the cut it asked for cannot be made, and a save without that cut is not what it asked. */
     private fun asked(request: String): Asked {
         val read = Cancellables.runCatchingCancellable { json.parseToJsonElement(request).jsonObject }
             .onFailure { log("[history] a save body that is not JSON was refused: ${SafeFailureText.render(it)}\n") }
         val document = read.getOrNull() ?: return Asked(null, null, "")
         val word = (document["days"] as? JsonPrimitive)?.content.orEmpty()
-        return Asked(
-            HistoryWindowWords.of(word, zone),
-            (document["delete_before_epoch_ms"] as? JsonPrimitive)?.longOrNull,
-            word,
-        )
+        val named = document[MOMENT]?.takeUnless { it is JsonNull }
+        val moment = (named as? JsonPrimitive)?.longOrNull
+        val badMoment = if (moment == null) named?.toString() else null
+        return Asked(HistoryWindowWords.of(word, zone), moment, word, badMoment)
     }
 
     /** [window] is the one being chosen when a read proposes one, else the one in force. */
@@ -243,5 +250,10 @@ public class HistoryRoutes(
     private fun refuse(status: HttpStatusCode, why: String): JsonReply =
         JsonReply(status, JsonWire.string(buildJsonObject { put("error", why) }))
 
-    private data class Asked(val window: HistoryWindow?, val deleteBefore: Long?, val word: String)
+    private data class Asked(
+        val window: HistoryWindow?,
+        val deleteBefore: Long?,
+        val word: String,
+        val badMoment: String? = null,
+    )
 }

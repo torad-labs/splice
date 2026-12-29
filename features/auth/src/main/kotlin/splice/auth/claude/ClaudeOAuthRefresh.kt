@@ -36,8 +36,7 @@ import splice.core.util.LoopbackOverride
 import splice.core.util.WallClock
 import splice.core.wire.HttpStatus
 import splice.oauth.AuthHttpClientFactory
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
+import java.util.concurrent.TimeUnit
 
 // why: Claude Code's own token endpoint and OAuth client, read from the installed 2.1.289 binary's config block.
 // A login made by that client can only be rotated by that client's id. Named for Claude rather than TOKEN_URL and
@@ -128,9 +127,9 @@ public class ClaudeOAuthRefresh(
     private fun rotated(fields: JsonObject): ClaudeRefreshedTokens? = token(fields, "access_token")?.let { access ->
         token(fields, "refresh_token")?.let { refreshed ->
             val now = clock()
-            val longest = (Long.MAX_VALUE - now).milliseconds.inWholeSeconds
+            val longest = TimeUnit.MILLISECONDS.toSeconds(Long.MAX_VALUE - now)
             JsonScalars.long(fields, "expires_in")?.takeIf { it in 1..longest }?.let { lifetime ->
-                ClaudeRefreshedTokens(access, refreshed, now + lifetime.seconds.inWholeMilliseconds)
+                ClaudeRefreshedTokens(access, refreshed, now + TimeUnit.SECONDS.toMillis(lifetime))
             }
         }
     }

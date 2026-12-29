@@ -22,7 +22,9 @@ class PeerLimitsTest {
     }
 
     @Test
-    fun `a peer sends 20 at once and 60 a minute until it is given a limit of its own`(@TempDir dir: Path) {
+    fun `a peer sends 20 at once and 60 a minute until it is given a limit of its own`(
+        @TempDir dir: Path,
+    ) = runBlocking {
         val store = registered(dir, "harbor")
         val limits = PeerLimits(store)
 

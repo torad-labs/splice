@@ -236,6 +236,13 @@ class AgyMcpAdoptAndLifecycleTest {
         }
         assertEquals("{malformed-user-file", Files.readString(bad))
 
+        val listed = """{"theme":"dark","mcpServers":[{"name":"mine","command":"mine"}]}"""
+        Files.writeString(bad, listed)
+        assertThrows(IOException::class.java) {
+            writer.sync(bad, mapOf("srv" to buildJsonObject { put("command", "node") }))
+        }
+        assertEquals(listed, Files.readString(bad))
+
         val good = tmp.resolve("good.json")
         writer.sync(
             good,

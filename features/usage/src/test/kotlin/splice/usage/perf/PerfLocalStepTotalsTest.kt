@@ -25,29 +25,16 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.model.ModelRates
 import splice.core.perf.PerfKeys
 import splice.core.util.WallClock
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
-import splice.usage.UsageHeadSinks
-import splice.usage.UsageHeadStatusline
-import splice.usage.UsageHeadWarn
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.UsageView
 
 private const val NOW = 5_000L
 private const val SESSION = "step-session"
 
 class PerfLocalStepTotalsTest {
-    private val billed = mapOf(
-        PerfKeys.IN_TOKENS to 1_000L,
-        PerfKeys.CACHED_TOKENS to 900L,
-        PerfKeys.OUT_TOKENS to 100L,
-        PerfKeys.CACHE_WRITE_TOKENS to 0L,
-    )
+    private val billed = PerfFixtures.billedTokens
 
     private fun row(ts: Long, fields: Map<String, Long>, outcome: String = "ok") = PerfRow(
         ts = ts,
@@ -67,24 +54,7 @@ class PerfLocalStepTotalsTest {
     )
 
     private fun ApplicationTestBuilder.mount(rows: List<PerfRow>) {
-        val catalog = ModelCatalog(
-            discoveryPrefix = "synthetic--",
-            models = listOf(
-                ModelEntry("m", contextWindow = 100_000, rates = ModelRates(1.0, 0.1, 4.0)),
-                ModelEntry("free", contextWindow = 100_000),
-            ),
-            defaultContextWindow = 100_000,
-        )
-        val head = UsageHead(
-            key = "synthetic",
-            label = "Synthetic",
-            usage = HeadUsageSource { UsageView(0, 0, null) },
-            warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-            sinks = UsageHeadSinks(
-                perfRows = PerfRowsSource { since -> PerfRowsWindow(rows.filter { it.ts >= since }) },
-            ),
-            statusline = UsageHeadStatusline(catalog = catalog),
-        )
+        val head = PerfFixtures.syntheticHead(rows)
         val lookup = object : UsageHeadLookup {
             override fun byName(name: String): List<UsageHead> = listOf(head)
         }

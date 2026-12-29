@@ -18,6 +18,9 @@ private const val FIVE_HOUR_MINUTES = 300L
 // The weekly ChatGPT plan window (7 days), in the same unit.
 private const val SEVEN_DAY_MINUTES = 10_080L
 
+// The latest reset an instant can carry in milliseconds, the unit every hold counts in; a later one is no reset.
+private const val LATEST_RESET_SECONDS = Long.MAX_VALUE / 1000
+
 /** What a 429 body says about the plan window it spent, split out of CodexAuthProvider and read by [CodexReplies]. */
 internal class CodexPlanLimitBody {
     /** V4-377: a 429 `usage_limit_reached` naming a reset in the future is a spent plan window, not a
@@ -30,7 +33,8 @@ internal class CodexPlanLimitBody {
         val reset = namedReset(body, nowEpochSeconds)?.takeIf { it > nowEpochSeconds } ?: return null
         val minutes = number(WINDOW_MINUTES_RE, body)?.takeIf { it > 0L }
         val seconds = minutes?.let(TimeUnit.MINUTES::toSeconds)
-        val bounded = seconds?.let { minOf(reset, nowEpochSeconds + it) } ?: reset
+        val bounded = (seconds?.let { minOf(reset, after(nowEpochSeconds, it)) } ?: reset)
+            .takeIf { it <= LATEST_RESET_SECONDS } ?: return null
         // V4-444: the window's LENGTH crosses in seconds, the unit every splice surface counts in; the minutes are
         // this body's spelling and stop here.
         return PlanLimit(windowClaim(minutes), bounded, windowSeconds = seconds)
@@ -38,7 +42,11 @@ internal class CodexPlanLimitBody {
 
     /** The reset the body names: an absolute instant first, else a duration from [nowEpochSeconds]. */
     private fun namedReset(body: String, nowEpochSeconds: Long): Long? =
-        number(RESETS_AT_RE, body) ?: number(RESETS_IN_RE, body)?.let { nowEpochSeconds + it }
+        number(RESETS_AT_RE, body) ?: number(RESETS_IN_RE, body)?.let { after(nowEpochSeconds, it) }
+
+    /** [seconds] after [nowEpochSeconds], held at the largest count rather than wrapping into the past. */
+    private fun after(nowEpochSeconds: Long, seconds: Long): Long =
+        if (seconds > Long.MAX_VALUE - nowEpochSeconds) Long.MAX_VALUE else nowEpochSeconds + seconds
 
     private fun number(pattern: Regex, body: String): Long? = pattern.find(body)?.groupValues?.get(1)?.toLongOrNull()
 

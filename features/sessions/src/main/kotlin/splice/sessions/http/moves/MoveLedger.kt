@@ -14,8 +14,8 @@
 // on the command it was started with and never on its head's (Oct 26, 2026). What it goes back to is decided with the
 // move, before its client ends (WayBack), since a door session is on no head and its command is read from that client.
 // The answer says the move did not happen, why ("no_start": it could not start; "no_answer": it did not come back in
-// time), whether it went on where it was, the last lines of the attempt's terminal, and the line he would type to
-// resume it himself.
+// time; "refused": the terminal did not take the command that starts it), whether it went on where it was, the last
+// lines of the attempt's terminal, and the line he would type to resume it himself.
 //
 // THE LEDGER (Oct 11, the transcript's move mark): where Continue on keeps a move that came back: the command and model
 // it went on, the command and model it left, and the moment he pressed, so the mark reads "Continued on [to] · from
@@ -31,6 +31,7 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
+import splice.sessions.http.Refusal
 import splice.sessions.http.teams.ARRIVAL_SECONDS
 import splice.sessions.http.teams.SCREEN_TAIL_LINES
 import splice.sessions.http.teams.SessionDriver
@@ -82,8 +83,9 @@ private sealed class Landing {
     data class Missed(val reason: String) : Landing()
 }
 
-/** The terminal an attempt runs in, and how it was started there. */
-internal data class Attempt(val pane: SessionPane, val ran: Ran)
+/** The terminal an attempt runs in, how it was started there, and what the terminal answered when it did not take the
+ *  command, which may be running all the same: a send can fail after its line reached the shell. */
+internal data class Attempt(val pane: SessionPane, val ran: Ran, val refused: Throwable? = null)
 
 /** How an attempt was started: in a terminal splice opened for it, as a line typed into the shell the client left in
  *  front, or in the pane the session ran in, started again in place (a relaunch, Oct 26, 2026). */
@@ -147,24 +149,46 @@ internal class MoveArrival(
                 pid != null && pid != left && driving.terminal.hosts(pane, pid)
         }?.sessionId
 
+    /** The new command got no terminal once the client had ended ([failure]): the session goes on where it was, in a
+     *  new terminal [beside] the one it ran in. */
+    suspend fun unopened(driving: SessionDriver, move: Move, beside: SessionPane?, failure: Throwable): JsonReply {
+        ledger?.failed(move.session)
+        val pane = move.back.argv?.let { argv ->
+            Cancellables.runCatchingCleanup { opened(driving, move, argv, beside) }
+                .onFailure { HandledFailures.record("move_arrival.open_back", it) }
+                .getOrNull()
+        }
+        val wentBack = pane != null &&
+            land(driving, pane, move.session, move.back.on, move.pid) is Landing.Up
+        return unmoved(move, Refusal.REFUSED.key, refusal(failure), wentBack)
+    }
+
     /** Close the attempt and resume the session on the command it left, when it was running before the move. */
     private suspend fun back(driving: SessionDriver, attempt: Attempt, move: Move, missed: String): JsonReply {
         val screen = tail(driving, attempt)
         ledger?.failed(move.session)
-        val backOn = goBack(driving, attempt, move)
-        return JsonReply(
-            if (missed == MISSED_NO_START) HttpStatusCode.BadGateway else HttpStatusCode.GatewayTimeout,
+        val wentBack = goBack(driving, attempt, move) != null
+        val refused = attempt.refused ?: return unmoved(move, missed, why(move, missed), wentBack, screen)
+        return unmoved(move, Refusal.REFUSED.key, refusal(refused), wentBack, screen)
+    }
+
+    /** What the terminal answered instead of taking a command. */
+    fun refusal(failure: Throwable): String = "the terminal did not take it: " + SafeFailureText.render(failure)
+
+    /** The answer of a move that did not happen: [why], under its [reason], and where the session is now. */
+    private fun unmoved(move: Move, reason: String, why: String, wentBack: Boolean, screen: String = ""): JsonReply =
+        JsonReply(
+            if (reason == MISSED_NO_ANSWER) HttpStatusCode.GatewayTimeout else HttpStatusCode.BadGateway,
             buildJsonObject {
-                put("error", sentence(move, missed, backOn != null))
-                put("reason", missed)
-                if (missed == MISSED_NO_ANSWER) put("waited_s", ARRIVAL_SECONDS)
+                put("error", why + whereNow(move, wentBack))
+                put("reason", reason)
+                if (reason == MISSED_NO_ANSWER) put("waited_s", ARRIVAL_SECONDS)
                 put("moved", false)
-                put("back", backOn != null)
+                put("back", wentBack)
                 put("resume", "cd " + shellWord(move.folder) + " && " + line(move.back.typed))
                 if (screen.isNotEmpty()) put("screen", screen)
             }.toString(),
         )
-    }
 
     /** The pane the session went on in, on the command it left; null when it was not running, splice cannot start that
      *  command, or it did not come up. */
@@ -183,8 +207,7 @@ internal class MoveArrival(
                 Ran.OPENED -> {
                     driving.terminal.close(attempt.pane)
                     driving.panes.forget(move.session)
-                    driving.terminal.open(move.session, argv, move.folder, attempt.pane)
-                        .also { driving.panes.remember(move.session, it) }
+                    opened(driving, move, argv, attempt.pane)
                 }
                 Ran.RESTARTED -> driving.terminal.restart(attempt.pane, argv, move.folder)
                     ?.also { driving.panes.remember(move.session, it) }
@@ -195,6 +218,11 @@ internal class MoveArrival(
                 }
             }
         }.onFailure { HandledFailures.record("move_arrival.reopen", it) }.getOrNull()
+
+    /** [argv] started for [move]'s session in a new terminal [beside] another, which is its pane from here on. */
+    private fun opened(driving: SessionDriver, move: Move, argv: List<String>, beside: SessionPane?): SessionPane =
+        driving.terminal.open(move.session, argv, move.folder, beside)
+            .also { driving.panes.remember(move.session, it) }
 
     /** The bottom of the attempt's screen: the question a first-run prompt holds on is the last thing on it. A screen
      *  that could not be read says so in its place, as a team start's does (TeamStart), never as no screen at all. A
@@ -209,18 +237,16 @@ internal class MoveArrival(
             { "(the screen could not be read: ${SafeFailureText.render(it)})" },
         )
 
-    private fun sentence(move: Move, missed: String, wentBack: Boolean): String {
-        val why = if (missed == MISSED_NO_START) {
-            if (move.relaunch) "its relaunch did not start" else "${move.head} did not start"
-        } else {
-            "it had not come back on ${move.head} after ${ARRIVAL_SECONDS}s"
-        }
-        val where = when {
-            move.pid == null -> ""
-            wentBack -> ", so it went on where it was, on ${move.back.on}"
-            else -> ", and it could not be resumed on ${move.back.on}"
-        }
-        return why + where
+    private fun why(move: Move, missed: String): String = when {
+        missed != MISSED_NO_START -> "it had not come back on ${move.head} after ${ARRIVAL_SECONDS}s"
+        move.relaunch -> "its relaunch did not start"
+        else -> "${move.head} did not start"
+    }
+
+    private fun whereNow(move: Move, wentBack: Boolean): String = when {
+        move.pid == null -> ""
+        wentBack -> ", so it went on where it was, on ${move.back.on}"
+        else -> ", and it could not be resumed on ${move.back.on}"
     }
 
     /** One argv word as a POSIX shell reads it back: as it is when plainly safe, single-quoted otherwise. */

@@ -9,14 +9,12 @@
  *             source, or tool-output content is written to the receipt.
  *   mock      Exercise the PACKAGED bridge through an isolated daemon and loopback upstream. No
  *             real credentials or vendor calls; client tools use the probe's in-memory workspace.
- *   guidance  The frozen synthetic repository and evidence oracles for the prompt-only A/B. It is
- *             data plus its oracles: `--selftest` is its only arm.
  *   compare   The explicitly approved bounded comparison in one disposable, isolated daemon. Uses
  *             an existing ChatGPT auth file without modifying it. THIS CONSUMES SUBSCRIPTION
  *             QUOTA: never add it to the default gate.
  *
- * `--selftest` on an arm runs that arm's bun test file and returns its status; the suites live in
- * tools/e2e/test/code-mode*.test.ts. No command here ever calls process.exit — the verb returns a
+ * The frozen synthetic repository and evidence oracles of the prompt-only A/B are in code-mode-guidance.ts. The suites are
+ * bun tests: `bun test tools/e2e/test/harness tools/e2e/test/code-mode*.test.ts`. No command here ever calls process.exit — the verb returns a
  * status to tools/e2e/index.ts, and a signalled child reports as a shell would (128+signum,
  * tools/gate/src/lib/status.ts).
  *
@@ -216,7 +214,7 @@ const ARMS: Record<string, (argv: string[]) => number | Promise<number>> = {
 
 export async function codeMode(argv: readonly string[]): Promise<number> {
   const [arm, ...rest] = argv;
-  const run = arm === undefined ? undefined : ARMS[arm];
+  const run = arm !== undefined && Object.hasOwn(ARMS, arm) ? ARMS[arm] : undefined;
   if (run === undefined) {
     process.stderr.write(
       `e2e code-mode: ${arm === undefined ? "no arm given" : `no such arm "${arm}"`} — ` +

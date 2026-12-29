@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -18,6 +19,7 @@ import splice.sessions.activity.RecipientResolution
 import splice.sessions.http.teams.SentTextSource
 import splice.sessions.http.teams.TeamSource
 import splice.sessions.http.teams.TeamsRoutes
+import splice.sessions.teams.Team
 import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
@@ -25,18 +27,26 @@ import java.nio.file.Path
 class TeamHistoryTest {
     @TempDir lateinit var tmp: Path
 
+    /** The team routes over [rig], with no sent text found in the [searched] transcript trees. */
+    private fun routes(rig: TeamRig, searched: List<String> = emptyList()) = TeamsRoutes(
+        teams = TeamSource { rig.store },
+        heads = emptyMap(),
+        registry = rig.registry,
+        activity = ActivitySource { rig.stores },
+        texts = SentTextSource { _, _, ids -> SentTexts(null, emptyMap(), ids, searched) },
+        clock = WallClock { AT },
+    )
+
+    /** When each message the team's chat shows was sent. */
+    private fun shownAt(routes: TeamsRoutes, team: Team): List<Long> =
+        Json.parseToJsonElement(routes.reads.chat(team.id, null).body).jsonObject.getValue("messages").jsonArray
+            .map { it.jsonObject.getValue("at").jsonPrimitive.long }
+
     @Test
     fun `a day older than the configured edge window is not an empty conversation`() {
         val rig = TeamRig(tmp, retentionDays = 2)
         val team = rig.team()
-        val routes = TeamsRoutes(
-            teams = TeamSource { rig.store },
-            heads = emptyMap(),
-            registry = rig.registry,
-            activity = ActivitySource { rig.stores },
-            texts = SentTextSource { _, _, ids -> SentTexts(null, emptyMap(), ids) },
-            clock = WallClock { AT },
-        )
+        val routes = routes(rig)
         val day = "2026-09-14"
         for (reply in listOf(routes.reads.chat(team.id, day), routes.reads.activity(team.id, day))) {
             val body = Json.parseToJsonElement(reply.body).jsonObject
@@ -54,16 +64,9 @@ class TeamHistoryTest {
         rig.now = cutoff + hour
         rig.stores.edges.record(MessageEdge(LEAD, "uds:/run/2.sock", rig.now, "toolu_kept"))
         rig.stores.activity.label(LEAD, "claude", ActivityAction("Kept sample"), rig.now)
-        AsyncFileIo.drain()
+        assertTrue(AsyncFileIo.drain(), "the file lane drained")
         rig.now = AT
-        val routes = TeamsRoutes(
-            teams = TeamSource { rig.store },
-            heads = emptyMap(),
-            registry = rig.registry,
-            activity = ActivitySource { rig.stores },
-            texts = SentTextSource { _, _, ids -> SentTexts(null, emptyMap(), ids) },
-            clock = WallClock { AT },
-        )
+        val routes = routes(rig)
         val from = (cutoff - 19 * hour).toString()
         val to = (cutoff + 5 * hour).toString()
         val chat = Json.parseToJsonElement(routes.reads.chat(team.id, null, from, to).body).jsonObject
@@ -91,22 +94,13 @@ class TeamHistoryTest {
                 recipient = RecipientResolution.NoHolder,
             ),
         )
-        AsyncFileIo.drain()
+        assertTrue(AsyncFileIo.drain(), "the file lane drained")
         val stored = Files.readAllLines(tmp.resolve("activity/edges-2026-09-18.jsonl"))
             .map { Json.parseToJsonElement(it).jsonObject }
         assertTrue("to_session" !in stored[0], "a legacy row has no resolution marker")
         assertEquals("null", stored[1].getValue("to_session").toString())
-        val routes = TeamsRoutes(
-            teams = TeamSource { rig.store },
-            heads = emptyMap(),
-            registry = rig.registry,
-            activity = ActivitySource { rig.stores },
-            texts = SentTextSource { _, _, ids -> SentTexts(null, emptyMap(), ids) },
-            clock = WallClock { AT },
-        )
-        val messages = Json.parseToJsonElement(routes.reads.chat(team.id, null).body)
-            .jsonObject.getValue("messages").jsonArray.map { it.jsonObject }
-        assertEquals(1, messages.size, "the explicit null cannot be reassigned to the current name holder")
+        val routes = routes(rig)
+        assertEquals(listOf(AT), shownAt(routes, team), "the explicit null is not given to the current name holder")
         assertEquals("toolu_legacy", rig.stores.edges.edges().single { it.recipient == RecipientResolution.Legacy }.id)
     }
 
@@ -138,18 +132,15 @@ class TeamHistoryTest {
             )
         }
         rig.stores.edges.record(MessageEdge(LEAD, "builder", AT, "toolu_ambiguous"))
-        AsyncFileIo.drain()
-        val routes = TeamsRoutes(
-            teams = TeamSource { rig.store },
-            heads = emptyMap(),
-            registry = rig.registry,
-            activity = ActivitySource { rig.stores },
-            texts = SentTextSource { _, _, ids -> SentTexts(null, emptyMap(), ids) },
-            clock = WallClock { AT },
+        rig.stores.edges.record(MessageEdge(LEAD, "uds:/run/2.sock", AT + 1, "toolu_addressed"))
+        assertTrue(AsyncFileIo.drain(), "the file lane drained")
+        val routes = routes(rig)
+        assertEquals(setOf("toolu_ambiguous", "toolu_addressed"), rig.stores.edges.edges().map { it.id }.toSet())
+        assertEquals(
+            listOf(AT + 1),
+            shownAt(routes, team),
+            "a unique team holder is not enough when the registry has two holders; an address names one",
         )
-        val messages = Json.parseToJsonElement(routes.reads.chat(team.id, null).body)
-            .jsonObject.getValue("messages").jsonArray
-        assertEquals(0, messages.size, "a unique team holder is not enough when the registry has two holders")
     }
 
     @Test
@@ -162,18 +153,11 @@ class TeamHistoryTest {
                 """"messagingSocketPath":"/run/2.sock","name":"main"}""",
         )
         rig.stores.edges.record(MessageEdge(LEAD, "main", AT, "toolu_subagent"))
-        AsyncFileIo.drain()
-        val routes = TeamsRoutes(
-            teams = TeamSource { rig.store },
-            heads = emptyMap(),
-            registry = rig.registry,
-            activity = ActivitySource { rig.stores },
-            texts = SentTextSource { _, _, ids -> SentTexts(null, emptyMap(), ids) },
-            clock = WallClock { AT },
-        )
-        val messages = Json.parseToJsonElement(routes.reads.chat(team.id, null).body)
-            .jsonObject.getValue("messages").jsonArray
-        assertEquals(0, messages.size)
+        rig.stores.edges.record(MessageEdge(LEAD, "uds:/run/2.sock", AT + 1, "toolu_member"))
+        assertTrue(AsyncFileIo.drain(), "the file lane drained")
+        val routes = routes(rig)
+        assertEquals(setOf("toolu_subagent", "toolu_member"), rig.stores.edges.edges().map { it.id }.toSet())
+        assertEquals(listOf(AT + 1), shownAt(routes, team), "only what was sent to the member itself")
     }
 
     @Test
@@ -188,15 +172,8 @@ class TeamHistoryTest {
         for ((index, recipient) in listOf("builder", "builder [9c0d12]", "main", "code-review").withIndex()) {
             rig.stores.edges.record(MessageEdge(LEAD, recipient, AT + index, "toolu_history_$index"))
         }
-        AsyncFileIo.drain()
-        val routes = TeamsRoutes(
-            teams = TeamSource { rig.store },
-            heads = emptyMap(),
-            registry = rig.registry,
-            activity = ActivitySource { rig.stores },
-            texts = SentTextSource { _, _, ids -> SentTexts(null, emptyMap(), ids, listOf("/old/one", "/old/two")) },
-            clock = WallClock { AT },
-        )
+        assertTrue(AsyncFileIo.drain(), "the file lane drained")
+        val routes = routes(rig, searched = listOf("/old/one", "/old/two"))
         val messages = Json.parseToJsonElement(routes.reads.chat(team.id, null).body)
             .jsonObject.getValue("messages").jsonArray.map { it.jsonObject }
         assertEquals(2, messages.size, "old names and ref names are hand-offs, subagents are not")

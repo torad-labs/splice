@@ -20,9 +20,10 @@ design constraint, 2026-07-13).
 
 ## Rule inventory
 
-The console's walls left with the console UI on Oct 7, 2026. The Kotlin walls
-(`quality/rules/kotlin/`) guard the gateway. The 2026-07-18 additions are the **preventive walls**
-distilled from that day's incidents:
+The Kotlin walls (`quality/rules/kotlin/`) guard the gateway. The console walls (`quality/rules/console/`)
+keep hex colours out of the console's CSS, JavaScript and HTML, and swallowed exceptions out of the
+JavaScript under `app/src/main/resources/`. The TypeScript wall (`quality/rules/ts/`) keeps swallowed
+exceptions out of `tools/`. Three Kotlin walls each prevent a repeat of an incident:
 
 | rule | scope | wall |
 |---|---|---|
@@ -58,8 +59,8 @@ Node tree on 2026-08-10; their Kotlin successors live in `quality/rules/kotlin/`
   with `ast-grep test --skip-snapshot-tests` — the harness bypasses
   `files:` scoping, so path exemptions are proven by the orchestrator tests
   and the tree gate instead.
-- Deliberate code exceptions: `// ast-grep-ignore: <rule-id>` with a written
-  justification on the same or previous line.
+- Do not suppress a rule with `ast-grep-ignore`. When a rule flags code, fix the code. When the rule is
+  wrong, correct its matcher in a reviewed change and add the code it misjudged as a `valid:` case.
 - Wall infrastructure (this directory, `.claude/hooks/`, `.claude/settings.json`,
   `sgconfig.yml`) is directly editable. The write-time grant gate that used to
   block it — `SPLICE_WALLS_OK=1` plus the `dev/walls-grant/` command kit — was

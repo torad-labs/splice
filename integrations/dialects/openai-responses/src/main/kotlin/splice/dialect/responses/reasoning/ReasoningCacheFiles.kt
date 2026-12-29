@@ -18,13 +18,17 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.io.JSONL_LOCK_SUFFIX
 import splice.storage.io.JsonlForce
+import splice.storage.io.JsonlMended
 import splice.storage.io.JsonlSink
 import splice.storage.io.JsonlWhole
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.util.concurrent.ConcurrentHashMap
 
 internal class ReasoningCacheFiles(
@@ -66,7 +70,7 @@ internal class ReasoningCacheFiles(
             val open = SecureFile.ownerOnlyDirectory(dir)
             if (open != null) return inMemoryOnly("it is not owner-only: $open")
             Files.list(dir).use { entries -> entries.filter { conversationOf(it) != null }.toList() }
-                .map { it to Files.getLastModifiedTime(it) }
+                .mapNotNull { file -> writtenAt(file)?.let { file to it } }
                 .sortedBy { it.second }
                 .map { it.first }
         } catch (failure: IOException) {
@@ -75,12 +79,21 @@ internal class ReasoningCacheFiles(
         return listed.mapNotNull { read(it) }
     }
 
+    /** When [file] was last written, or null when another daemon removed it since it was listed: that conversation
+     *  is over, and the rest are restored without it. */
+    private fun writtenAt(file: Path): FileTime? = try {
+        Files.getLastModifiedTime(file)
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("reasoning_cache.restore_listed_file_gone", failure)
+        null
+    }
+
     /** Append one admitted round to [key]'s file. False when it could not be written: the file is then
      *  removed, so the disk never holds a conversation with a round missing from its middle. */
     fun append(key: String, round: StoredRound): Boolean {
         val file = fileOf(key)
         return try {
-            if (Files.notExists(file)) SecureFile.createNew0600(file, ByteArray(0))
+            if (Files.notExists(file)) created(file)
             val line = (lines.encodeToString(StoredRound.serializer(), round) + "\n").toByteArray(Charsets.UTF_8)
             val before = known.of(key)
             JsonlSink.appendLine(file, line, Long.MAX_VALUE, JsonlSink.NO_ARCHIVE, force)
@@ -96,9 +109,17 @@ internal class ReasoningCacheFiles(
         }
     }
 
+    /** [file], new and 0600. Another daemon that created it since the look keeps it: both append to the one file. */
+    private fun created(file: Path) {
+        try {
+            SecureFile.createNew0600(file, ByteArray(0))
+        } catch (failure: FileAlreadyExistsException) {
+            HandledFailures.record("reasoning_cache.created_by_another_daemon", failure)
+        }
+    }
+
     fun replace(key: String, rounds: List<StoredRound>): Boolean = try {
-        val contents = rounds.joinToString("\n", postfix = "\n") { lines.encodeToString(StoredRound.serializer(), it) }
-        JsonlWhole.replace(fileOf(key), contents)
+        JsonlWhole.replace(fileOf(key), contentsOf(rounds))
         known.saw(key, fileOf(key))
         true
     } catch (failure: IOException) {
@@ -106,6 +127,9 @@ internal class ReasoningCacheFiles(
         drop(key)
         false
     }
+
+    private fun contentsOf(rounds: List<StoredRound>): String =
+        rounds.joinToString("\n", postfix = "\n") { lines.encodeToString(StoredRound.serializer(), it) }
 
     /** Remove [key]'s file, and the lock JsonlSink.appendLine keeps beside it (the ActivityDays siblings). */
     fun drop(key: String) {
@@ -151,20 +175,14 @@ internal class ReasoningCacheFiles(
         val why = try {
             // Its stamp is taken before its bytes: a record another process adds after this read then shows as a file
             // that differs. The bytes are read under the appends' own lock, so a line another process is still
-            // writing is never seen half written and mended away as a write cut short.
+            // writing is never seen half written and mended away as a write cut short; and they are mended inside
+            // that same hold, so a record another process adds is in the bytes read or follows the mended ones.
             known.saw(key, file)
-            val bytes = JsonlWhole.read(file)
-            val ended = bytes.lastIndexOf(NEWLINE) + 1
-            // Strict up to the last newline (a line there that is not text is not a round); what follows it may end
-            // mid-character, so it is read leniently and judged as a round or not.
-            val finished = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, ended)).lineSequence()
-                .filter(String::isNotBlank).map { lines.decodeFromString(StoredRound.serializer(), it) }.toList()
-            val unfinished = String(bytes, ended, bytes.size - ended, Charsets.UTF_8).takeIf(String::isNotBlank)
-            val last = unfinished?.let(::roundOrNull)
-            val rounds = finished + listOfNotNull(last)
-            if (rounds.isNotEmpty() && rounds.all(StoredRound::whole)) {
-                val stored = StoredConversation(key, rounds)
-                return if (unfinished == null) stored else mended(stored, cut = last == null)
+            val held = JsonlWhole.mend(file, ::judged)
+            if (held.rounds.isNotEmpty() && held.rounds.all(StoredRound::whole)) {
+                if (held.mended != null) known.wrote(key, file, held.mended)
+                if (held.cut) logCut(key, held.rounds.size)
+                return StoredConversation(key, held.rounds)
             }
             "an empty conversation or round"
         } catch (failure: IOException) {
@@ -191,19 +209,26 @@ internal class ReasoningCacheFiles(
         null
     }
 
-    /** [stored] written back as whole lines, so the next round starts on a line of its own instead of joining what
-     *  the cut write left. A file that cannot be written again is removed ([replace]), and its conversation is then
-     *  not restored: half of it must never be what the disk holds. */
-    private fun mended(stored: StoredConversation, cut: Boolean): StoredConversation? {
-        if (!replace(stored.key, stored.rounds)) return null
-        if (cut) {
-            log(
-                "[reasoning-cache] conversation ${stored.key.take(KEY_LOG_CHARS)}… ended in a line cut short (a " +
-                    "write that never finished): its ${stored.rounds.size} whole record(s) are kept, the cut one " +
-                    "is gone",
-            )
-        }
-        return stored
+    /** The rounds [bytes] hold. A last line with no newline after it has the file written again as whole lines, so the
+     *  next round starts on a line of its own instead of joining what the cut write left. */
+    private fun judged(bytes: ByteArray): JsonlMended<HeldRounds> {
+        val ended = bytes.lastIndexOf(NEWLINE) + 1
+        // Strict up to the last newline (a line there that is not text is not a round); what follows it may end
+        // mid-character, so it is read leniently and judged as a round or not.
+        val finished = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, ended)).lineSequence()
+            .filter(String::isNotBlank).map { lines.decodeFromString(StoredRound.serializer(), it) }.toList()
+        val unfinished = String(bytes, ended, bytes.size - ended, Charsets.UTF_8).takeIf(String::isNotBlank)
+        val last = unfinished?.let(::roundOrNull)
+        val rounds = finished + listOfNotNull(last)
+        val mended = if (unfinished != null && rounds.isNotEmpty()) contentsOf(rounds) else null
+        return JsonlMended(HeldRounds(rounds, mended, cut = unfinished != null && last == null), mended)
+    }
+
+    private fun logCut(key: String, kept: Int) {
+        log(
+            "[reasoning-cache] conversation ${key.take(KEY_LOG_CHARS)}… ended in a line cut short (a " +
+                "write that never finished): its $kept whole record(s) are kept, the cut one is gone",
+        )
     }
 
     private fun inMemoryOnly(why: String): List<StoredConversation>? {
@@ -236,6 +261,13 @@ private class KnownFiles {
         if (stamp == null) known.remove(key) else known[key] = stamp
     }
 
+    /** This process put [contents] in [file]'s place. Known only while the file is exactly that long: a longer one
+     *  holds a record another process has added since, and the next look reads it. */
+    fun wrote(key: String, file: Path, contents: String) {
+        val now = stampOf(file) ?: return
+        if (now.bytes == contents.toByteArray(Charsets.UTF_8).size.toLong()) known[key] = now
+    }
+
     /** This process appended [added] bytes to [file], known as [before] until then. It is known again only when it
      *  is that file with exactly those bytes more. Anything else was written by another process too, and stays
      *  unknown, so the next look reads it. */
@@ -266,6 +298,10 @@ private data class FileStamp(val bytes: Long, val modified: String, val file: St
     fun grew(earlier: FileStamp?, added: Int): Boolean =
         bytes == (earlier?.bytes ?: 0L) + added && (earlier == null || earlier.file == file)
 }
+
+/** What a file's bytes hold: its rounds, the file's new contents when it was [mended], and whether its last line was
+ *  cut short. */
+private data class HeldRounds(val rounds: List<StoredRound>, val mended: String?, val cut: Boolean)
 
 /** One conversation as the disk holds it: its rounds in the order they were admitted. */
 internal data class StoredConversation(val key: String, val rounds: List<StoredRound>)

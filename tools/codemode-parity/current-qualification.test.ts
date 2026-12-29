@@ -42,6 +42,7 @@ describe("current completeness gate", () => {
     expect(() => assertFailedToolOutputRestart(write, read, nonce)).not.toThrow();
     const rejected = structuredClone(read); rejected.retained[0]!.disposition = "REJECT";
     expect(() => assertFailedToolOutputRestart(write, rejected, nonce)).toThrow();
+    expect(() => assertFailedToolOutputRestart(write, { ...read, retained: [] }, nonce)).toThrow("retained result");
     const reissued = structuredClone(read); reissued.callbacks.push(structuredClone(reissued.callbacks[0]!));
     expect(() => assertFailedToolOutputRestart(write, reissued, nonce)).toThrow();
   });

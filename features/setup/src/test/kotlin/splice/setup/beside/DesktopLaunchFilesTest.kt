@@ -333,6 +333,67 @@ class DesktopLaunchFilesTest {
         }
 
     @Test
+    fun `only a session's own options keep the hub's servers from it, and a prompt after them does not`() =
+        UserHome.within(home) {
+            val hub = "--mcp-config=${home.resolve("hub.json")}"
+            val door = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            door.createContext("/hooks/desktop-mcp") { ex ->
+                val said = "$hub\n".toByteArray()
+                ex.sendResponseHeaders(200, said.size.toLong())
+                ex.responseBody.use { it.write(said) }
+            }
+            door.start()
+            try {
+                val f = DesktopFileRig(home)
+                f.putIn(door.address.port)
+                val onDoor = mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:${door.address.port}/door")
+                val hosted = listOf(
+                    listOf("--", "--bare"),
+                    listOf("--", "--setting-sources=project"),
+                    listOf("--setting-sources", "user,project"),
+                    listOf("--setting-sources=project, user"),
+                )
+                val alone = listOf(
+                    listOf("--bare", "--", "a prompt"),
+                    listOf("--setting-sources", "project"),
+                    listOf("--setting-sources=project,local"),
+                    listOf("--setting-sources", ""),
+                )
+                for (words in hosted + alone) {
+                    f.run(onDoor, extraWords = words)
+                    assertEquals(words in hosted, hub in f.args(), "$words")
+                }
+            } finally {
+                door.stop(0)
+            }
+        }
+
+    @Test
+    fun `a prompt that names splice-peers does not cost the session its peer server`() = UserHome.within(home) {
+        val f = DesktopFileRig(home)
+        f.putIn(4567)
+        val door = mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/door")
+        val own = f.doorWords[1]
+        val prompt = """explain "splice-peers""""
+        val config = """{"mcpServers":{"splice-peers":{"command":"existing"}}}"""
+        val unrelated = listOf(
+            listOf("-p", prompt),
+            listOf("--", "--mcp-config=$config"),
+            listOf("--mcp-config=/one.json", prompt),
+            listOf("--mcp-config", "/one.json", "-p", prompt),
+        )
+        val configured = listOf(
+            listOf("--mcp-config", config),
+            listOf("--mcp-config", "/one.json", config),
+            listOf("--mcp-config=$config", "-p", prompt),
+        )
+        for (words in unrelated + configured) {
+            f.run(door, extraWords = words)
+            assertEquals(words in unrelated, own in f.args(), "$words")
+        }
+    }
+
+    @Test
     fun `desktop launcher defaults prompt cache TTL to 1h on the door only and preserves caller overrides`() =
         UserHome.within(home) {
             val f = DesktopFileRig(home)

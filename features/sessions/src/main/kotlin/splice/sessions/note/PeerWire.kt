@@ -134,11 +134,18 @@ public object PeerWire {
     /** A peer's message to the session [sessionId], from [sender]: `from` and `from-name` both come from the sender.
      *  The frame's `from` takes the receipts and the envelope's `from` takes the replies (spec, Facts). A sender on
      *  another machine has no inbox here, and its frame names none: only its `from-name`, `<peer>@<machine>`. */
-    public fun encodeMessage(msgId: String, sessionId: String?, text: String, sender: PeerSender): String =
+    public fun encodeMessage(
+        msgId: String,
+        sessionId: String?,
+        text: String,
+        sender: PeerSender,
+        journalAck: Boolean = false,
+    ): String =
         buildJsonObject {
             put("msgV", WIRE_VERSION)
             put("msg_id", msgId)
             put("type", "user")
+            if (journalAck) put("splice_ack", true)
             sessionId?.let { put("session_id", it) }
             put("priority", "next")
             sender.frameFrom?.let { put("from", it) }
@@ -150,6 +157,12 @@ public object PeerWire {
                 },
             )
         }.toString() + "\n"
+
+    /** Exact, one-line reply to a single Splice send. This is not a peer delivery receipt. */
+    internal fun journalAck(id: String): ByteArray = (buildJsonObject {
+        put("type", "splice_journaled")
+        put("msg_id", id)
+    }.toString() + "\n").encodeToByteArray()
 
     /** The receipt for the message [origMsgId], from [sender]. [detail] is cut to 200 characters. */
     internal fun encodeReceipt(
@@ -209,6 +222,7 @@ public object PeerWire {
             text = envelope.text,
             sessionId = JsonScalars.str(obj, "session_id"),
             replyAddress = envelope.fromAddress ?: from,
+            journalAck = obj["splice_ack"] == JsonPrimitive(true),
         )
     }
 

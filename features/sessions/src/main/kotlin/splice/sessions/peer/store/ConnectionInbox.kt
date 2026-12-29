@@ -4,10 +4,15 @@
 // which forwards each message there, is the other.
 package splice.sessions.peer.store
 
+/** Confirm the local journal write, not forwarding, reading or starting a turn. */
+public fun interface JournalAck {
+    public suspend operator fun invoke(id: String)
+}
+
 /** A handler for each connection, by whether it presented the socket's token, and the answer to a message that came
  *  behind a wrong one. */
 public interface ConnectionInbox {
-    public fun forConnection(tokenPresented: Boolean): InboxHandler
+    public fun forConnection(tokenPresented: Boolean, saved: JournalAck): InboxHandler
 
     public suspend fun onDenied(frame: InboundFrame.Message)
 }

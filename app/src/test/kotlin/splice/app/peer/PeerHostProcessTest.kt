@@ -6,7 +6,10 @@
 // exits.
 package splice.app.peer
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -14,14 +17,22 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.EndedProcesses
+import splice.core.util.LogSink
+import splice.sessions.note.PeerNoteSocket
 import splice.sessions.peer.helper.HelperFile
 import splice.sessions.peer.helper.HelperFiles
 import splice.sessions.peer.helper.PeerRegistryFiles
 import splice.sessions.peer.helper.PeerStateFiles
+import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peer.store.SendOutcome
 import splice.sessions.peerhost.PEER_HOST_COMMAND
+import splice.sessions.registry.RouteOfPid
+import splice.sessions.registry.SessionRegistry
+import splice.sessions.registry.SessionRoute
 import splice.sessions.testing.PeerHostFixture
 import splice.storage.io.SecureFile
 import java.nio.file.Files
@@ -30,6 +41,7 @@ import java.nio.file.StandardWatchEventKinds
 import java.util.concurrent.TimeUnit
 
 private const val WAIT_MS = 20_000L
+private const val CHAT_COUNT = 100
 
 /** A state folder, its registry, and the one host process this test starts and always ends. */
 private class HostFixture(dir: Path) : AutoCloseable {
@@ -54,6 +66,7 @@ private class HostFixture(dir: Path) : AutoCloseable {
     fun start(): Process {
         val process = ProcessBuilder(
             ProcessHandle.current().info().command().orElse("java"),
+            "-Dkotlinx.coroutines.io.parallelism=8",
             "-cp", System.getProperty("codeMode.testClasspath", System.getProperty("java.class.path")),
             "splice.app.MainKt", PEER_HOST_COMMAND,
             "--settings", settings.toString(), "--state", state.toString(),
@@ -105,6 +118,51 @@ private class HostFixture(dir: Path) : AutoCloseable {
 }
 
 class PeerHostProcessTest {
+    @Test
+    fun `one hundred sockets confirm saved messages and keep one copy across a host restart`(@TempDir dir: Path) {
+        HostFixture(dir).use { fixture ->
+            val chats = (1..CHAT_COUNT).map { "chat-$it" }
+            val names = chats + "writer"
+            fixture.peers(*names.toTypedArray())
+            val host = fixture.start()
+            deliver(fixture, chats, listOf("first"))
+            host.destroy()
+            assertTrue(host.waitFor(WAIT_MS, TimeUnit.MILLISECONDS), fixture.report())
+            names.forEach { PeerHostFixture.request(fixture.state, it) }
+            val next = fixture.start()
+            try {
+                // Resend the original IDs as well as fresh messages through the replacement sockets.
+                deliver(fixture, chats, listOf("first", "second"))
+            } finally {
+                next.destroy()
+                assertTrue(next.waitFor(WAIT_MS, TimeUnit.MILLISECONDS), fixture.report())
+            }
+        }
+    }
+
+    private fun deliver(fixture: HostFixture, chats: List<String>, rounds: List<String>) = runBlocking {
+        val sender = PeerSender(fixture.running("writer").socket, "writer")
+        chats.forEach { fixture.running(it) }
+        val registry = SessionRegistry(fixture.registry, RouteOfPid { SessionRoute.Unknown })
+        val targets = registry.read().associateBy { it.name }
+        val wire = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(fixture.registry))
+        for (chat in chats) {
+            val target = targets.getValue(chat)
+            for (round in rounds) {
+                val id = "$chat-$round"
+                val outcome = wire.send(target, "Mail for $chat in $round", sender, id)
+                assertEquals(SendOutcome.Submitted(id), outcome, chat)
+            }
+            // Acknowledgment must come after the actual file write. Don't wait for the journal here.
+            val journal = PeerJournal(PeerStateFiles(fixture.state, chat).dir, LogSink {})
+            val rows = journal.read(0, CHAT_COUNT, setOf("message")).items
+            assertEquals(rounds.map { "$chat-$it" }, rows.map { it.getValue("id").jsonPrimitive.content })
+            assertEquals(rounds.map { "Mail for $chat in $it" }, rows.map { it.getValue("text").jsonPrimitive.content })
+            assertTrue(rows.all { it.getValue("auth").jsonPrimitive.content == "token" })
+            assertTrue(rows.all { it.getValue("from").jsonObject.getValue("name").jsonPrimitive.content == "writer" })
+        }
+    }
+
     @Test
     fun `one host serves every peer, each under a pid of its own`(@TempDir dir: Path) {
         HostFixture(dir).use { fixture ->

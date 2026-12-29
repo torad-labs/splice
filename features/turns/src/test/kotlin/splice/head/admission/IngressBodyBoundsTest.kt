@@ -7,7 +7,7 @@ import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
-import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -42,7 +42,7 @@ class IngressBodyBoundsTest {
                     post("/") {
                         val body = call.receiveChannel()
                         if (body.awaitContent()) reading.countDown()
-                        call.respondText(body.readRemaining().readString())
+                        call.respondText(body.readBuffer().readString())
                     }
                 }
             }

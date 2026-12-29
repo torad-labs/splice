@@ -9,12 +9,12 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.storage.config.InstallPaths
 import splice.storage.io.PathProbe
+import splice.storage.io.PathResolution
 import splice.storage.process.ExecutablePath
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** Finds the seatd under [env]'s PATH, bin folder and splice's own store. */
@@ -145,29 +145,13 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
 
     /** [path] resolved, or null when it is absent. Probes of optional PATH and temp roots routinely name missing
      *  folders, so absence is quiet; any other filesystem failure is still a handled failure. */
-    private fun real(path: Path): Path? = when (val resolved = resolve(path)) {
-        is Resolution.Found -> resolved.path
-        is Resolution.Absent -> null
-        is Resolution.Failed -> {
+    private fun real(path: Path): Path? = when (val resolved = PathProbe.resolution(path)) {
+        is PathResolution.Found -> resolved.path
+        is PathResolution.Absent -> null
+        is PathResolution.Failed -> {
             HandledFailures.record("seatd_on_machine.real_path", resolved.failure)
             null
         }
-    }
-
-    private fun resolve(path: Path): Resolution = try {
-        Resolution.Found(path.toRealPath())
-    } catch (failure: NoSuchFileException) {
-        Resolution.Absent(failure)
-    } catch (failure: IOException) {
-        Resolution.Failed(failure)
-    }
-
-    private sealed class Resolution {
-        data class Found(val path: Path) : Resolution()
-
-        data class Absent(val failure: NoSuchFileException) : Resolution()
-
-        data class Failed(val failure: IOException) : Resolution()
     }
 }
 

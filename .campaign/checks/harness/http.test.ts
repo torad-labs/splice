@@ -6,8 +6,8 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Splice, freePort } from "../server/lib/harness.ts";
-import { type Launched, launch } from "../speed/lib/session.ts";
-import { IDLE, KEYS, type Message, PRINT, Provider, type SendOptions, Worker, blocks, capability, first, head, opening, presentedKey, send, today } from "./lib/capability.ts";
+import { type Launched, launch, presentedKey } from "../speed/lib/session.ts";
+import { IDLE, KEYS, type Message, PRINT, Provider, type SendOptions, Worker, blocks, capability, first, head, opening, send, today } from "./lib/capability.ts";
 
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);

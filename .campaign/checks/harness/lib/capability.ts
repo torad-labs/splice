@@ -4,7 +4,7 @@
 
 import type { Splice } from "../../server/lib/harness.ts";
 import type { Launched } from "../../speed/lib/session.ts";
-import { sessionKey } from "../../speed/lib/session.ts";
+import { presentedKey } from "../../speed/lib/session.ts";
 
 export { line as statusLine } from "./held.ts";
 
@@ -273,11 +273,6 @@ export function opening(typed: string): Block[] {
 /** `blocks` as Claude Code sends them on a later turn, when its cache marks have moved off them. */
 export function unmarked(blocks: Block[]): Block[] {
   return blocks.map(({ cache_control: _, ...rest }) => rest);
-}
-
-/** The key the session's Claude Code presents: the gateway's, where the launch puts it on the gateway, else the head's own. */
-export function presentedKey(l: Launched): string {
-  return l.sets.ANTHROPIC_AUTH_TOKEN ?? sessionKey(l);
 }
 
 const DEVICE = "c0ffee".repeat(11).slice(0, 64);

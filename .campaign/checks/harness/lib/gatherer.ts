@@ -15,7 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Splice } from "../../server/lib/harness.ts";
 import type { Launched } from "../../speed/lib/session.ts";
-import { type Block, type Message, Provider, type SeenTurn, presentedKey } from "./capability.ts";
+import { type Block, type Message, Provider, type SeenTurn } from "./capability.ts";
+import { presentedKey } from "../../speed/lib/session.ts";
 
 export { sessionOf } from "./capability.ts";
 

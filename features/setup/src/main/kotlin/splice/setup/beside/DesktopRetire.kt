@@ -107,7 +107,7 @@ public class DesktopRetire(
             app.takeOut(includeIsolated = true)
             records.update { it.copy(on = false) }
         }.fold(
-            onSuccess = { done?.let(output::line) },
+            onSuccess = { if (done != null) output.line(done) },
             onFailure = {
                 output.line(
                     "splice: $failed: ${config.library}: ${SafeFailureText.render(it)}; " +

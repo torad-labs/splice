@@ -87,44 +87,6 @@ class AntigravityDoorEngineTest {
     }
 
     @Test
-    fun `Desktop Send now during thinking delivers just the correction and keeps the owner afterward`() =
-        runBlocking {
-            val script = DoorTestFixtures.writeScript(tempDir, multiTurnAgyScript())
-            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
-                val model = "gem-4-neon"
-                val started = CompletableDeferred<Unit>()
-                val first = chatRequest(listOf("user" to "hold-until-interrupted"))
-                val request = async { engine.serve(first, model, RecordingSink(started)) }
-                started.await()
-                val correction = buildJsonObject {
-                    put("role", "user")
-                    putJsonArray("content") {
-                        val parts = listOf("hold-until-interrupted\n", "[This turn ended before it finished.]\n", "new")
-                        for (part in parts) {
-                            add(buildJsonObject { put("type", "text"); put("text", part) })
-                        }
-                    }
-                }
-                val reply = RecordingSink()
-                val second = buildJsonObject { putJsonArray("messages") { add(correction) } }
-                engine.serve(second, model, reply)
-                val stopped = request.await()
-                assertTrue(stopped is DoorAgyTurnResult.Completed && stopped.interrupted)
-                assertEquals(listOf("reply-2"), reply.text)
-                val more = buildJsonObject {
-                    putJsonArray("messages") {
-                        add(correction)
-                        add(buildJsonObject { put("role", "assistant"); put("content", "reply-2") })
-                        add(buildJsonObject { put("role", "user"); put("content", "continue") })
-                    }
-                }
-                val next = RecordingSink()
-                engine.serve(more, model, next)
-                assertEquals(listOf("reply-3"), next.text)
-            }
-        }
-
-    @Test
     fun `a warm prompt fits even when replaying that conversation would overflow`() = runBlocking {
         val script = DoorTestFixtures.writeScript(tempDir, multiTurnAgyScript())
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
@@ -440,8 +402,7 @@ class AntigravityDoorEngineTest {
         onPrompt = """
             prompt_count=${'$'}((prompt_count + 1))
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-1\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"thinking-${'$'}prompt_count\"}}}}"
-            if [[ "${'$'}line" == *"hold-until-interrupted"* && "${'$'}line" == *"new"* ]]; then exit 1; fi
-            if [[ "${'$'}line" == *"hold-until-interrupted"* ]]; then
+            if [[ "${'$'}line" == *"hold-until-interrupted"* && "${'$'}prompt_count" == 3 ]]; then
               read -r command
               [[ "${'$'}command" == *'"method":"session/cancel"'* ]] || exit 1
               echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"cancelled\"}}"

@@ -141,6 +141,53 @@ class DesktopGeminiTransportTest {
     }
 
     @Test
+    fun `Send now folded into a single user message keeps the process and sends only the correction`() =
+        chat { desktop, agy ->
+            val first = desktop.send(listOf("Check the build"))
+            assertEquals(listOf("Check the build"), agy.given(0))
+            agy.givesUp(0, 0, BROKEN, limited = true)
+            assertTrue(first.notice().contains("limiting requests"))
+            val folded = buildJsonArray {
+                addJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") {
+                        val parts = listOf("Check the build\n", "[This turn ended before it finished.]\n", "Version?")
+                        for (part in parts) {
+                            addJsonObject {
+                                put("type", "text")
+                                put("text", part)
+                            }
+                        }
+                    }
+                }
+            }
+            val steer = desktop.sendMessages(folded)
+            val prompt = agy.given(1).joinToString("")
+            assertTrue("Version?" in prompt && "Check the build" !in prompt, prompt)
+            agy.says(1, 0, "7")
+            agy.ends(1, 1)
+            assertEquals("7", steer.rest())
+            assertTrue(first.rest().contains("Stopped for the new message"))
+            val next = desktop.sendMessages(
+                buildJsonArray {
+                    add(folded.single())
+                    addJsonObject {
+                        put("role", "assistant")
+                        put("content", "7")
+                    }
+                    addJsonObject {
+                        put("role", "user")
+                        put("content", "Since when?")
+                    }
+                },
+            )
+            assertEquals(listOf("Since when?"), agy.given(2))
+            agy.says(2, 0, "Noon.")
+            agy.ends(2, 1)
+            assertEquals("Noon.", next.rest())
+        }
+
+    @Test
     fun `a rate limit inside a generation failure keeps the turn open and steering goes straight through`() {
         for (diagnostic in listOf(false, true)) {
             chat(tempDir.resolve("limit-$diagnostic")) { desktop, agy ->

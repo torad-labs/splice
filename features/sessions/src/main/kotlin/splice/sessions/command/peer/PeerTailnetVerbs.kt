@@ -9,9 +9,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ShareConfig
 import splice.core.util.Cancellables
@@ -72,13 +70,10 @@ internal class PeerTailnetVerbs(
     fun destination(to: String): PeerDestination = if ('@' !in to) PeerDestination.Here(to) else destinations.route(to)
 
     /** [text] to [remote] with no sender named: the other machine shows it as from `shell@<this machine>`. It names
-     *  [PeerDestination.Machine.to], a plain session's id where the daemon found one. */
-    suspend fun send(remote: PeerDestination.Machine, text: String, id: String?, json: Boolean): Int {
-        val body = buildJsonObject {
-            put("to", remote.to)
-            put("text", text)
-            id?.let { put("id", it) }
-        }
+     *  [PeerDestination.Machine.to], a plain session's id where the daemon found one. The id and the pin in [flags]
+     *  ([PeerSendFlags]) go along: only that machine sees which process its session is. */
+    suspend fun send(remote: PeerDestination.Machine, text: String, flags: Map<String, String>, json: Boolean): Int {
+        val body = PeerSendFlags.body(remote.to, text, flags)
         return finish(routes.send(remote.machine, port(), body), json) { JsonScalars.str(it, "msgId") }
     }
 

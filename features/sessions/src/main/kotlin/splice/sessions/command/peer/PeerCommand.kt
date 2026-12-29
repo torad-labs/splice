@@ -218,28 +218,28 @@ internal class PeerCommand(
         if ("--as" in parsed.values) {
             null
         } else {
-            straight(to, text, parsed.values["--id"], JSON_SWITCH in parsed.switches)
+            straight(to, text, parsed.values, JSON_SWITCH in parsed.switches)
         }
 
-    private suspend fun straight(to: String, text: String, id: String?, json: Boolean): Int? =
+    private suspend fun straight(to: String, text: String, flags: Map<String, String>, json: Boolean): Int? =
         when (val destination = tailnet.destination(to)) {
             is PeerDestination.Machine -> if (call.bound()) {
                 null
             } else {
-                tailnet.send(destination, text, id, json)
+                tailnet.send(destination, text, flags, json)
             }
             is PeerDestination.Malformed -> {
                 err.line("splice peer: ${destination.reason}")
                 VerbExit.BAD_USAGE
             }
-            is PeerDestination.Here -> if (call.bound()) null else located(destination.target, text, id, json)
+            is PeerDestination.Here -> if (call.bound()) null else located(destination.target, text, flags, json)
         }
 
     /** A plain [to] from a caller with no peer bound: the daemon says where it is. A session on another of the
      *  owner's machines is sent to straight, as from this machine's shell; several, or none, are the daemon's refusal
      *  and its exit code. Null when a session here has the name, or the daemon cannot be asked with the management
      *  key, and the send goes on as it always did. */
-    private suspend fun located(to: String, text: String, id: String?, json: Boolean): Int? {
+    private suspend fun located(to: String, text: String, flags: Map<String, String>, json: Boolean): Int? {
         val key = LocalDaemon(env, err).key() ?: return null
         val asked = ControlRequest("POST", "/api/peers/locate", buildJsonObject { put("to", to) })
         return when (val answer = call.call(asked, key)) {
@@ -251,7 +251,7 @@ internal class PeerCommand(
                     null
                 } else {
                     val wire = JsonScalars.str(answer.body, "to") ?: peer
-                    tailnet.send(PeerDestination.Machine(peer, machine, wire), text, id, json)
+                    tailnet.send(PeerDestination.Machine(peer, machine, wire), text, flags, json)
                 }
             }
         }

@@ -22,6 +22,17 @@ class ServerBudgetCheckProcessTest {
             """
             [server]
             listen = "127.0.0.1:${TestPorts.reserve()}"
+            commands = ["box"]
+
+            [providers.box]
+            dialect = "openai-chat"
+            base_url = "http://box.invalid/v1"
+            local = false
+            auth = { kind = "api-key", env = "BOX_KEY" }
+
+            [[providers.box.models]]
+            id = "demo-1"
+            context_window = 200000
 
             [server.budgets]
             person_daily_usd = $daily

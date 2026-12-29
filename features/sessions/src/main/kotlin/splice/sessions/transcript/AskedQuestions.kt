@@ -59,6 +59,7 @@ internal object AskedQuestions {
     private fun labels(options: JsonElement?): List<String> = (options as? JsonArray).orEmpty().take(MAX_OPTIONS)
         .mapNotNull { option -> text((option as? JsonObject)?.get("label"))?.take(ASKED_LABEL_CHARS) }
 
-    private fun text(element: JsonElement?): String? =
+    /** The words of a JSON string, trimmed; null for a blank one and for any other value. */
+    fun text(element: JsonElement?): String? =
         (element as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
 }

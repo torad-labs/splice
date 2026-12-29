@@ -16,6 +16,7 @@ import splice.dialect.responses.tools.TOOL_CALLER_NAME
 import splice.dialect.responses.tools.ToolCaller
 import splice.upstream.StreamTranslator
 import splice.upstream.sse.WireSink
+import splice.upstream.transport.BufferCapacity
 
 /** A round's translator, reading the backend's stream with the caller's calls already turned into the calls they
  *  name. */
@@ -33,14 +34,18 @@ internal class ResponsesCallerTranslator(private val round: StreamTranslator) : 
  * told a call's name before its arguments, so a call of the caller is held until its arguments are whole and then
  * goes on as one call of the named tool.
  *
- * A call that names no tool (malformed arguments, or none by the time the round ends) goes on exactly as the backend
- * sent it: there is no tool to hand it to, the fold judges it as it judges any call, and Claude Code refuses a tool it
- * does not have, which tells the model what it did.
+ * A call that names no tool (malformed arguments, or none by the time the round ends) goes on as the backend sent it,
+ * its arguments in one piece: there is no tool to hand it to, the fold judges it as it judges any call, and Claude Code
+ * refuses a tool it does not have, which tells the model what it did.
+ *
+ * What is held meets the same caps as what the fold holds (BufferCapacity). A backend that passes one has its held
+ * calls handed on, and the fold's own guard ends the round on them.
  */
 internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller()) {
 
     /** The calls of the caller the backend has not finished sending, by output index. */
     private val held = hashMapOf<Int, HeldCall>()
+    private var heldArgumentChars = 0
 
     /** [event] as the model meant it: nothing while a call of the caller is still arriving, that call as a call of
      *  the tool it names once it is whole, and any other event as it came. */
@@ -49,7 +54,7 @@ internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller(
         val at = JsonScalars.int(event, OUTPUT_INDEX)
         val call = at?.let(held::get)
         return when {
-            type in ROUND_ENDS -> unfinished() + event
+            type in ResponsesRoundEnd.ALL -> unfinished() + event
             at == null -> listOf(event)
             type == CALL_ITEM_ADDED && callsCaller(event) -> hold(at, event)
             call == null -> listOf(event)
@@ -64,16 +69,38 @@ internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller(
     }
 
     private fun hold(at: Int, event: JsonObject): List<JsonObject> {
+        release(at)
         held[at] = HeldCall(event)
-        return emptyList()
+        return pastCapacity()
+    }
+
+    private fun release(at: Int) {
+        held.remove(at)?.let { heldArgumentChars -= it.arguments.length }
+    }
+
+    /** The held calls once they pass what a round may hold, so the fold judges them; nothing while they are within. */
+    private fun pastCapacity(): List<JsonObject> {
+        val past = BufferCapacity.over(
+            textLen = 0,
+            thinkingLen = 0,
+            toolIndexCount = held.size,
+            pendingArgsLen = heldArgumentChars,
+        )
+        return if (past) unfinished() else emptyList()
+    }
+
+    /** One delta of [call]'s arguments, which go on to Claude Code only once the call is whole. */
+    private fun arrive(call: HeldCall, delta: JsonObject): List<JsonObject> {
+        heldArgumentChars += call.take(delta)
+        return pastCapacity()
     }
 
     /** The next event of the held call [call]. */
     private fun next(at: Int, call: HeldCall, type: String, event: JsonObject): List<JsonObject> = when (type) {
-        ARGUMENTS_DELTA -> call.arrive(event)
+        ARGUMENTS_DELTA -> arrive(call, event)
         ARGUMENTS_DONE -> whole(at, call, event, JsonScalars.str(event, ITEM_ARGUMENTS))
         CALL_ITEM_DONE -> whole(at, call, event, JsonScalars.str(event[EVENT_ITEM] as? JsonObject, ITEM_ARGUMENTS))
-            .also { held.remove(at) }
+            .also { release(at) }
         else -> listOf(event)
     }
 
@@ -84,8 +111,8 @@ internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller(
         val named = opened ?: caller.named(stated?.takeIf { it.isNotEmpty() } ?: call.arguments.toString())
         return when {
             named == null -> {
-                held.remove(at)
-                call.sent + event
+                release(at)
+                call.sent() + event
             }
             opened == null -> {
                 call.named = named
@@ -98,8 +125,9 @@ internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller(
 
     /** The calls of the caller the round ended on before they were whole, as the backend sent them. */
     private fun unfinished(): List<JsonObject> {
-        val rest = held.entries.sortedBy { it.key }.map { it.value }.filter { it.named == null }.flatMap { it.sent }
+        val rest = held.entries.sortedBy { it.key }.map { it.value }.filter { it.named == null }.flatMap { it.sent() }
         held.clear()
+        heldArgumentChars = 0
         return rest
     }
 
@@ -120,19 +148,26 @@ internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller(
     )
 }
 
-/** One call of the caller: the event that opened it, everything the backend has sent of it, its arguments so far, and
- *  the call it turned out to name once it went on as that tool's. */
+/** One call of the caller: the event that opened it, its arguments so far, and the call it turned out to name once it
+ *  went on as that tool's. */
 private class HeldCall(val added: JsonObject) {
-    val sent = mutableListOf(added)
     val arguments = StringBuilder()
     var named: NamedCall? = null
+    private var firstDelta: JsonObject? = null
 
-    /** Takes one delta of the call's arguments, which goes on to Claude Code only once the call is whole. */
-    fun arrive(delta: JsonObject): List<JsonObject> {
-        sent.add(delta)
-        arguments.append(JsonScalars.strOrEmpty(delta[DELTA]))
-        return emptyList()
+    /** Takes one delta of the call's arguments and says how many characters it brought. */
+    fun take(delta: JsonObject): Int {
+        val text = JsonScalars.strOrEmpty(delta[DELTA])
+        if (firstDelta == null) firstDelta = JsonObject(delta - DELTA)
+        arguments.append(text)
+        return text.length
     }
+
+    /** The call as the backend sent it, every delta of its arguments joined into one. */
+    fun sent(): List<JsonObject> = listOfNotNull(
+        added,
+        firstDelta?.let { JsonObject(it + (DELTA to JsonPrimitive(arguments.toString()))) },
+    )
 }
 
 private const val EVENT_ITEM = "item"
@@ -143,7 +178,3 @@ private const val CALL_ITEM_ADDED = "response.output_item.added"
 private const val CALL_ITEM_DONE = "response.output_item.done"
 private const val ARGUMENTS_DELTA = "response.function_call_arguments.delta"
 private const val ARGUMENTS_DONE = "response.function_call_arguments.done"
-
-/** The events a round ends on: a call of the caller still held then will never be whole. */
-private val ROUND_ENDS =
-    setOf("response.completed", "response.done", "response.incomplete", "response.failed", "response.error", "error")

@@ -10,6 +10,7 @@ import splice.core.mcp.McpServerSpec
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -29,18 +30,25 @@ public class FileMcpRootsVerdicts(private val file: Path? = null, private val lo
     private fun read(): Set<String> {
         val path = file?.takeIf { Files.exists(it) } ?: return emptySet()
         return try {
-            Files.readAllLines(path).map(String::trim).filter(String::isNotEmpty).toSet()
+            lines(path)
         } catch (e: IOException) {
             log("splice: could not read the MCP roots verdicts (${SafeFailureText.render(e)}); probing servers again\n")
             emptySet()
         }
     }
 
-    @Synchronized
+    private fun lines(path: Path): Set<String> =
+        Files.readAllLines(path).map(String::trim).filter(String::isNotEmpty).toSet()
+
+    /** Adds this holder's verdicts to the file's: a retiring daemon and the one after it share the file. */
     private fun write() {
         val path = file ?: return
         try {
-            SecureFile.writeAtomic0600(path, digests.sorted().joinToString("\n", postfix = "\n"))
+            Files.createDirectories(path.parent)
+            TopologyFileLock.held(path) {
+                if (!Files.notExists(path)) digests.addAll(lines(path))
+                SecureFile.writeAtomic0600(path, digests.sorted().joinToString("\n", postfix = "\n"))
+            }
         } catch (e: IOException) {
             log("splice: could not keep the MCP roots verdicts (${SafeFailureText.render(e)}); restarts probe again\n")
         }

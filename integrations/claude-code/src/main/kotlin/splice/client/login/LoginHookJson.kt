@@ -2,11 +2,17 @@
 // input, decoding it. The hook used to pattern-match the raw JSON, which is not the prompt: field
 // order, nesting and escapes (a JSON-escaped tab, or a backslash-solidus spelling of /login) all
 // changed what it saw. This scanner walks the bytes once, tracks depth, decodes string escapes
-// (\n \t \r \b \f and the quoted pair; \uXXXX is kept literal, it can spell neither /login nor a
-// label) and returns the value of the depth-1 "prompt" key, whatever comes before or after it. No
-// jq, no interpreter: the hook's own no-dependency rule. Byte-wise under LC_ALL=C so a long paste costs
-// one pass; the caller skips the scan unless the raw input mentions /login or the sentinel at all.
+// (\n \t \r \b \f, the quoted pair, and a \uXXXX that spells an ASCII character; any other \uXXXX is
+// kept literal, since no command holds one) and returns the value of the depth-1 "prompt" key,
+// whatever comes before or after it. No jq, no interpreter: the hook's own no-dependency rule.
+// Byte-wise under LC_ALL=C so a long paste costs one pass; the caller skips the scan
+// unless the raw input mentions what it looks for ([LoginHookJson.promptAmong]).
 package splice.client.login
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** The bash text with `%D%` standing for `$`, so the Kotlin raw string carries no templates. */
 private val SCANNER = """
@@ -24,7 +30,9 @@ private val SCANNER = """
     |          r) cur+=%D%'\r' ;;
     |          b) cur+=%D%'\b' ;;
     |          f) cur+=%D%'\f' ;;
-    |          u) cur+="\\u%D%{s:i+1:4}"; i=%D%((i + 4)) ;;
+    |          u) c=%D%{s:i+1:4}; i=%D%((i + 4))
+    |             if [[ %D%c == 00[0-7]* ]]; then printf -v c '%b' "\\x%D%{c:2}"; else c="\\u%D%c"; fi
+    |             cur+=%D%c ;;
     |          *) cur+=%D%c ;;
     |        esac
     |        esc=''
@@ -53,8 +61,34 @@ private val SCANNER = """
     |}
 """.trimMargin() + "\n"
 
+// why: a command line is a few hundred bytes; a prompt past this is an ordinary one, never scanned
+private const val MAX_SCAN_BYTES = 16384
+
 internal object LoginHookJson {
     /** Defines `json_prompt`: reads `$input`, sets `$prompt` and returns 0 when a top-level prompt
      *  string exists, 1 otherwise. */
     fun scanner(): String = SCANNER.replace("%D%", "$")
+
+    /** The bash condition that the raw input holds [pattern], a glob whose fixed text is quoted. */
+    fun holds(pattern: String): String = "${'$'}input == *$pattern*"
+
+    /** [scanner] for an input that meets [asked], a bash condition on its raw text, or spells a character by its
+     *  \uXXXX, which could hide what [asked] looks for. Any other input, and a large paste, is an ordinary prompt and
+     *  is never scanned: a command line is a few hundred bytes, which keeps the hook well inside its budget. [ordinary] is
+     *  what bash runs for those. */
+    fun promptAmong(asked: String, ordinary: String): String = buildString {
+        val d = "$"
+        appendLine("[[ $asked || ${holds("'\\u00'[2-7]")} ]] || $ordinary")
+        appendLine("[ \"$d{#input}\" -le $MAX_SCAN_BYTES ] || $ordinary")
+        append(scanner())
+    }
+
+    /** The hook's decision as real JSON: the turn blocked, and [reason] shown to the person. */
+    fun block(reason: String): String = Json.encodeToString(
+        JsonObject.serializer(),
+        buildJsonObject {
+            put("decision", "block")
+            put("reason", reason)
+        },
+    )
 }

@@ -35,8 +35,13 @@ valid:
     }
   # not an IOException catch at all
   - 'try { parse(body) } catch (e: SerializationException) { log(e) }'
+  # a paired catch nested in another arm belongs to its own try
+  - |
+    try { parse(body) } catch (e: SerializationException) {
+        try { flush() } catch (x: IOException) { gone() } catch (x: IllegalStateException) { gone() }
+    }
 invalid:
-  # the census, both sites
+  # an unpaired catch, for the per-frame write and the keepalive ping
   - |
     try {
         coalesced.write(frame)
@@ -68,3 +73,9 @@ invalid:
     } catch (e: IllegalStateException) {
         gone()
     }
+  # nor may one nested in the IOException arm itself, or a comment there
+  - |
+    try { write() } catch (e: IOException) {
+        try { close() } catch (x: IllegalStateException) { gone() }
+    }
+  - 'try { write() } catch (e: IOException) { /* x: IllegalStateException */ gone() }'

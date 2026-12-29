@@ -9,7 +9,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.index.WireBlockIndex
 import splice.core.turn.TurnOutcome
@@ -194,7 +193,6 @@ class PassthroughOutputShapeTest {
             frame("""{"type":"message_stop"}"""),
         )
         val success = drive(events)
-        assertTrue(success.shape.outputShape.startsWith("opened=[] closed=[] stop_reason=none "))
         assertEquals("opened=[] closed=[] stop_reason=none $ZERO_INPUT", success.shape.outputShape)
     }
 }

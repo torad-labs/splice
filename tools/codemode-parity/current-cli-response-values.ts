@@ -11,7 +11,7 @@ type Review = {
   sourceRevision: string; sourceTree: string;
   roots: Array<{ path: string; sha256: string; gitBlob: string }>;
   root: { owner: Pin };
-  variants: Array<{ wireType: string; unit: Pin; fields: Array<{ wireKey: string; unit: Pin }> }>;
+  variants: Array<{ wireType: string; unit: Pin; fields: Array<{ wireKey: string; required: boolean; unit: Pin }> }>;
   outputProjection: { payload: Pin; bodyField: Pin; body: Pin; variants: Array<{ unit: Pin; tuple: Pin; shape: string }> };
 };
 const review: Review = JSON.parse(readFileSync(resolve(import.meta.dir, "current-cli-response-values.json"), "utf8"));
@@ -68,6 +68,9 @@ export function cliResponseMemberValues(source: CliRun, candidate: ObjectValue, 
     const target = targets[index]!;
     assert.equal(target.type, value.type); assert.equal(target.call_id, value.call_id, "CLI DTO call ownership changed");
     const variant = review.variants.find(item => item.wireType === value.type)!;
+    for (const { wireKey } of variant.fields.filter(field => field.required)) {
+      assert.ok(value[wireKey] !== undefined && target[wireKey] !== undefined, `CLI DTO ${value.type} lacks its required ${wireKey}`);
+    }
     const path: Path = ["observations", observation, "input", sourceIndex];
     // Whole declaration observations require the whole raw item. In particular, an output's stripped `id`
     // cannot silently disappear, and matching normalized timing arrays cannot certify the raw payload body.

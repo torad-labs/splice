@@ -70,13 +70,15 @@ class PerfLiveCompletenessTest {
             override fun rows(head: String): PerfRowsSource? = null
             override fun live(): PerfAggregateSnapshot = accumulator.snapshot()
         })
-        val result: JsonObject = service.summary(PerfQuery(from, until, source = "live"))
-        try {
-            assertEquals("ok", JsonScalars.str(result, "status"), result["coverage"].toString())
-            assertEquals("true", JsonScalars.str(result.getValue("coverage").jsonObject, "complete"))
-            assertEquals((until - from).toString(), JsonScalars.str(result, "observed_duration_ms"))
-        } finally {
-            PerfWorkBudget.release(result)
+        service.use {
+            val result: JsonObject = it.summary(PerfQuery(from, until, source = "live"))
+            try {
+                assertEquals("ok", JsonScalars.str(result, "status"), result["coverage"].toString())
+                assertEquals("true", JsonScalars.str(result.getValue("coverage").jsonObject, "complete"))
+                assertEquals((until - from).toString(), JsonScalars.str(result, "observed_duration_ms"))
+            } finally {
+                PerfWorkBudget.release(result)
+            }
         }
     }
 }

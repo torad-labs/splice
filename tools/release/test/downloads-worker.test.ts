@@ -17,7 +17,7 @@ type Entry = { tag_name: string; prerelease: boolean; draft: boolean; published_
 const entry = (tag: string): Entry => ({ tag_name: tag, prerelease: tag.includes("-"), draft: false, published_at: "2026-10-31T00:00:00Z" });
 
 function bucket(objects: Record<string, string>): Bucket {
-  const meta = (key: string) => ({ size: objects[key]!.length, httpEtag: `"${key}"`, httpMetadata: { contentType: "application/octet-stream" } });
+  const meta = (key: string) => ({ size: objects[key]!.length, etag: key, httpEtag: `"${key}"`, httpMetadata: { contentType: "application/octet-stream" } });
   return {
     async get(key, options) {
       if (!(key in objects)) return null;
@@ -32,14 +32,14 @@ function bucket(objects: Record<string, string>): Bucket {
 
 /** The website's static assets: [files] by path, 404 for anything else, the way the assets binding answers. Inside the
  *  worker the binding's reply carries no content-length (measured on splice.torad.ai, Oct 31), so neither does this. */
-function assets(files: Record<string, string>) {
+function assets(files: Record<string, string>, etag = '"site file"') {
   return {
     async fetch(request: Request) {
       const path = new URL(request.url).pathname;
       if (!(path in files)) return new Response("site: not found", { status: 404 });
       const bytes = new TextEncoder().encode(files[path]);
       const body = request.method === "HEAD" ? null : new ReadableStream<Uint8Array>({ start(c) { c.enqueue(bytes); c.close(); } });
-      return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
+      return new Response(body, { headers: { "content-type": "text/html; charset=utf-8", etag } });
     },
   };
 }
@@ -95,6 +95,48 @@ describe("splice.torad.ai", () => {
     expect(await other.text()).toBe("jar 0.4.0");
   });
 
+  // A release is published while clients ask for it, so an object can appear or be replaced between two reads.
+  test("a file published while it is asked for is still missing, never a 200 with a length and no bytes", async () => {
+    const published = bucket(objects);
+    const reply = await worker.fetch(new Request("https://splice.torad.ai/download/v0.4.0/splice.jar"), { RELEASES: { ...published, get: async () => null }, ASSETS: assets({}) });
+    expect(reply.status).toBe(404);
+    expect(await reply.text()).toBe("not found: /download/v0.4.0/splice.jar\n");
+  });
+
+  test("a range of a list that is replaced between two reads answers one list, whole", async () => {
+    const before = feed("v0.4.0");
+    const after = feed("v0.5.0", "v0.4.0");
+    for (const headers of [{ range: "bytes=0-1", "if-range": '"before"' }, { range: "bytes=0-1" }] as Record<string, string>[]) {
+      let now = { etag: "before", body: before };
+      const stored = () => ({ size: now.body.length, etag: now.etag, httpEtag: `"${now.etag}"` });
+      const replaced: Bucket = {
+        async get(_key, options) {
+          if (options && options.onlyIf.etagMatches !== now.etag) return stored();
+          const { offset, length } = options?.range ?? { offset: 0, length: now.body.length };
+          return { ...stored(), body: new Response(now.body.slice(offset, offset + length)).body! };
+        },
+        async head() {
+          const found = stored();
+          now = { etag: "after", body: after };
+          return found;
+        },
+      };
+      const reply = await worker.fetch(new Request("https://splice.torad.ai/download/releases.json", { headers }), { RELEASES: replaced, ASSETS: assets({}) });
+      expect(reply.status).toBe(200);
+      expect(reply.headers.get("etag")).toBe('"after"');
+      expect(reply.headers.get("content-length")).toBe(String(after.length));
+      expect(await reply.text()).toBe(after);
+    }
+  });
+
+  // The publisher's flag and the tag's own suffix each keep a release out of /latest, whatever the other says.
+  test("/latest passes over a prerelease that only its tag or only its flag marks", async () => {
+    for (const marked of [{ ...entry("v2.0.0-beta.1"), prerelease: false }, { ...entry("v2.0.0"), prerelease: true }]) {
+      const reply = await site({ "releases.json": JSON.stringify([marked, entry("v1.0.0")]) })("/download/latest/splice.jar");
+      expect(reply.headers.get("location")).toBe("https://splice.torad.ai/download/v1.0.0/splice.jar");
+    }
+  });
+
   test("HEAD answers like GET without a body", async () => {
     const reply = await get("/download/v0.4.0/splice.jar", "HEAD");
     expect(reply.status).toBe(200);
@@ -143,9 +185,9 @@ describe("the rest of splice.torad.ai", () => {
   // on an iPhone. The assets binding answers the whole file, so the worker cuts the range out of it.
   test("answers a byte range of a site file, as Safari asks for the film", async () => {
     const film = Array.from({ length: 100 }, (_, i) => String.fromCharCode(33 + (i % 90))).join("");
-    const env = { RELEASES: bucket({}), ASSETS: assets({ "/film.mp4": film }) };
-    const ask = (range?: string) =>
-      worker.fetch(new Request("https://splice.torad.ai/film.mp4", { headers: range ? { range } : {} }), env);
+    const env = { RELEASES: bucket({}), ASSETS: assets({ "/film.mp4": film }, '"this film"') };
+    const ask = (range?: string, from?: string) =>
+      worker.fetch(new Request("https://splice.torad.ai/film.mp4", { headers: { ...(range && { range }), ...(from && { "if-range": from }) } }), env);
     for (const [range, start, end] of [["bytes=10-19", 10, 19], ["bytes=95-", 95, 99], ["bytes=-5", 95, 99], ["bytes=90-500", 90, 99], ["bytes=0-0", 0, 0]] as const) {
       const reply = await ask(range);
       expect(reply.status).toBe(206);
@@ -160,6 +202,13 @@ describe("the rest of splice.torad.ai", () => {
     const past = await ask("bytes=100-");
     expect(past.status).toBe(416);
     expect(past.headers.get("content-range")).toBe("bytes */100");
+    const same = await ask("bytes=10-19", '"this film"');
+    expect(same.status).toBe(206);
+    expect(await same.text()).toBe(film.slice(10, 20));
+    const other = await ask("bytes=10-19", '"the film before it"');
+    expect(other.status).toBe(200);
+    expect(other.headers.get("content-range")).toBeNull();
+    expect(await other.text()).toBe(film);
   });
 
   test("is never written to", async () => {

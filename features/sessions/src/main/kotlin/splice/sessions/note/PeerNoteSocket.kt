@@ -29,10 +29,12 @@ import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -48,7 +50,7 @@ private const val FILE_TYPE_MASK = 0xF000
 private const val SOCKET_TYPE = 0xC000
 
 // why: a key file holds three short fields; anything larger is not one, and is not read whole.
-private const val MAX_KEY_FILE_BYTES = 4_096L
+private const val MAX_KEY_FILE_BYTES = 4_096
 
 // why: a peerToken is 32 hex characters; a longer value is not a token the client minted.
 private const val MAX_TOKEN_CHARS = 256
@@ -56,7 +58,8 @@ private const val MAX_TOKEN_CHARS = 256
 // why: the scheme Claude Code writes before a socket path in every `from` address.
 private const val ADDRESS_SCHEME = "uds:"
 
-private val OTHERS = setOf(
+/** The modes a peer's socket and its folder may not have: each is this user's alone. */
+internal val groupOrOthers: Set<PosixFilePermission> = setOf(
     PosixFilePermission.GROUP_READ,
     PosixFilePermission.GROUP_WRITE,
     PosixFilePermission.GROUP_EXECUTE,
@@ -93,13 +96,11 @@ public class PeerNoteSocket(
 
     override suspend fun send(target: SessionRecord, text: String, sender: PeerSender, msgId: String?): SendOutcome {
         val socket = target.process.messagingSocketPath?.let(PathProbe::spelled)
-        val refused = refusal(target, socket, text, sender)
-        if (refused != null || socket == null) {
-            return refused ?: SendOutcome.Refused(HttpStatusCode.Conflict.value, NO_SOCKET)
-        }
         val id = msgId ?: newId.next()
-        val frame = keys.auth(target) + PeerWire.encodeMessage(id, target.sessionId, text, sender)
-        return when (val outcome = write(socket, frame)) {
+        val message = PeerWire.encodeMessage(id, target.sessionId, text, sender)
+        refusal(target, socket, message, text, sender)?.let { return it }
+        val inbox = checkNotNull(socket) { "a target with no socket is refused" }
+        return when (val outcome = write(inbox, keys.auth(target) + message)) {
             NoteOutcome.Submitted -> SendOutcome.Submitted(id)
             is NoteOutcome.Refused -> SendOutcome.Refused(outcome.status.value, outcome.reason)
             is NoteOutcome.Failed -> SendOutcome.Failed(outcome.reason)
@@ -139,11 +140,18 @@ public class PeerNoteSocket(
         return real?.fileName == socket.fileName && real.parent == PathProbe.resolved(folder)
     }
 
-    /** Why a peer's message may not go to [target] on [socket], or null when it may. */
-    private fun refusal(target: SessionRecord, socket: Path?, text: String, sender: PeerSender): SendOutcome? {
+    /** Why a peer's [message], the frame [text] makes, may not go to [target] on [socket], or null when it may. */
+    private fun refusal(
+        target: SessionRecord,
+        socket: Path?,
+        message: String,
+        text: String,
+        sender: PeerSender,
+    ): SendOutcome? {
         val version = PeerVersions.refusal(target.client)
         val wording = PeerWire.textRefusal(text)
         val unwritable = unwritable(sender)
+        val overlong = PeerWire.lineRefusal(message)
         return when {
             version != null -> SendOutcome.Refused(HttpStatusCode.UnprocessableEntity.value, version)
             socket == null -> SendOutcome.Refused(HttpStatusCode.Conflict.value, NO_SOCKET)
@@ -152,6 +160,7 @@ public class PeerNoteSocket(
                 SendOutcome.Refused(status.value, wording)
             }
             unwritable != null -> SendOutcome.Failed(unwritable)
+            overlong != null -> SendOutcome.Refused(HttpStatusCode.PayloadTooLarge.value, overlong)
             else -> null
         }
     }
@@ -212,7 +221,7 @@ public class PeerNoteSocket(
 
     private fun onlyThisUser(path: Path): Boolean {
         if (Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).name != user) return false
-        return Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS).none { it in OTHERS }
+        return Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS).none { it in groupOrOthers }
     }
 }
 
@@ -242,18 +251,24 @@ internal class PeerKeyFiles(private val registryDirs: List<Path>) {
     /** The `peerToken` a key file holds, or null when the file is missing, a link, oversized, or holds no token. A missing
      *  token only means the frame goes with no auth line, which Claude Code takes on Linux. */
     private fun token(file: Path): String? {
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || oversized(file)) return null
-        val obj = PathProbe.text(file)?.let { JsonScalars.objectOrNull(json, it) } ?: return null
+        val obj = text(file)?.let { JsonScalars.objectOrNull(json, it) } ?: return null
         return (obj["peerToken"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?.takeIf { it.isNotBlank() && it.length <= MAX_TOKEN_CHARS }
     }
 
-    /** True when [file] is past the key-file cap, or its size cannot be read: either way it is no key file. */
-    private fun oversized(file: Path): Boolean = try {
-        Files.size(file) > MAX_KEY_FILE_BYTES
-    } catch (failure: IOException) {
-        HandledFailures.record("peer_key_files.size", failure)
-        true
+    /** The text of the key file at [file], or null when it is none. It is opened without following a link and read to
+     *  one byte past the cap, so a file that grows, or is swapped for a link, between two steps is not taken. */
+    private fun text(file: Path): String? {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null
+        return try {
+            val bytes = Files.newByteChannel(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use {
+                Channels.newInputStream(it).readNBytes(MAX_KEY_FILE_BYTES + 1)
+            }
+            bytes.takeIf { it.size <= MAX_KEY_FILE_BYTES }?.decodeToString(throwOnInvalidSequence = true)
+        } catch (failure: IOException) {
+            HandledFailures.record("peer_key_files.read", failure)
+            null
+        }
     }
 
     /** The key file's name for a socket: the lowercase hex sha256 of its path, as Claude Code names it. */

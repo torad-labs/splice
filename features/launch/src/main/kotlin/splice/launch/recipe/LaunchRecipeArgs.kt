@@ -18,6 +18,7 @@ package splice.launch.recipe
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.client.ClaudeArgv
 import splice.client.mcp.HUB_PLUGIN_FLAG
 import splice.client.mcp.OWN_MCP_FILE_PREFIX
 import splice.core.mcp.MCP_CONFIG_FLAG
@@ -42,7 +43,11 @@ public object LaunchRecipeArgs {
      *  build of splice put them. A --dangerously-skip-permissions the launch put first stays. */
     public fun callerArgs(arguments: List<String>, state: Path, wrapped: Boolean): List<String> {
         val scriptMod = ScriptModWords(state).words
-        val launched = arguments.filterNot { splicesWord(it, state) || it in scriptMod }
+        // only where Claude Code reads an option: the same word in a prompt or as an option's value is the person's
+        val options = ClaudeArgv.placed(arguments).map { it.index }.toSet()
+        val launched = arguments.filterIndexed { at, word ->
+            at !in options || !(splicesWord(word, state) || word in scriptMod)
+        }
         val skip = launched.take(1).filter { it == DANGEROUSLY_SKIP }
         var at = skip.size
         val settings = launched.getOrNull(at + 1)
@@ -100,17 +105,11 @@ public object LaunchRecipeArgs {
      *  follows its value: the flag is then that word's. The launch the relaunch makes names each again in front while
      *  it applies, and none once not. */
     private fun withoutServers(words: List<String>, state: Path): List<String> {
-        val kept = mutableListOf<String>()
-        var at = 0
-        while (at < words.size) {
-            if (words[at] == MCP_CONFIG_FLAG && splices(words.getOrNull(at + 1), state)) {
-                if (words.getOrNull(at + 2)?.startsWith("-") == false) kept += words[at]
-                at += 2
-            } else {
-                kept += words[at++]
-            }
-        }
-        return kept
+        val dropped = ClaudeArgv.placed(words)
+            .filter { it.name == MCP_CONFIG_FLAG && it.attached == null && splices(it.following.firstOrNull(), state) }
+            .flatMap { if (it.following.size == 1) listOf(it.index, it.index + 1) else listOf(it.index + 1) }
+            .toSet()
+        return words.filterIndexed { at, _ -> at !in dropped }
     }
 
     /** Whether [value], given to `--mcp-config`, is one of the servers splice gives every launch: the daemon's own

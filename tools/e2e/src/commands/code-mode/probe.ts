@@ -1,29 +1,23 @@
-import { dumps, isPyObj, loadsBytes, obj, type PyObj, type PyValue } from "../../compat/python-json.ts";
+import { dumps, loadsBytes, obj, type PyObj, type PyValue } from "../../compat/python-json.ts";
 import { httpRequest, httpsConnection, type UpstreamConnection } from "../../compat/python-http.ts";
 import {
-  AttributeError, cpCompare, get, hashKey, isHTTPException, isKeyError, isOSError, isTypeError, isValueError,
+  AttributeError, get, hashKey, isHTTPException, isKeyError, isOSError, isTypeError, isValueError,
   iter, KeyError, pyEq, pyIn, pyName, pyRoundInt, setKey, sub, truthy, typeName, ValueError,
 } from "../../compat/python-values.ts";
 import { type Scenario } from "../code-mode-guidance.ts";
-import { MAX_BODY, int } from "./protocol.ts";
+import { MAX_BODY, int, sortKeys, sortKeysDump, toolDefinition } from "./protocol.ts";
 
-function definition(name: string, description: string, properties: [string, PyValue][]): PyValue {
-  return obj([["name", name], ["description", description], ["input_schema", obj([
-    ["type", "object"], ["properties", obj(properties)], ["required", properties.map(([k]) => k)],
-    ["additionalProperties", false],
-  ])]]);
-}
 const str = obj([["type", "string"]]);
 
 export const PROBE_TOOLS: PyValue[] = [
-  definition("Read", "Read a named file in the synthetic workspace.", [["file_path", str]]),
-  definition("Write", "Replace one synthetic workspace file.", [["file_path", str], ["content", str]]),
-  definition("Agent", "Start a background arithmetic job. Its result arrives in a completion notification; do not poll.", [
+  toolDefinition("Read", "Read a named file in the synthetic workspace.", [["file_path", str]]),
+  toolDefinition("Write", "Replace one synthetic workspace file.", [["file_path", str], ["content", str]]),
+  toolDefinition("Agent", "Start a background arithmetic job. Its result arrives in a completion notification; do not poll.", [
     ["prompt", str],
   ]),
-  definition("mcp__release__lookup", "Look up the next release version.", []),
+  toolDefinition("mcp__release__lookup", "Look up the next release version.", []),
   ...Array.from({ length: 8 }, (_, i) =>
-    definition(`mcp__unrelated__operation_${i}`, "An unrelated integration, not needed by these tasks.", [])),
+    toolDefinition(`mcp__unrelated__operation_${i}`, "An unrelated integration, not needed by these tasks.", [])),
 ];
 
 export const PROBE_CASES: [string, string][] = [
@@ -33,15 +27,11 @@ export const PROBE_CASES: [string, string][] = [
   ["background-result", "Start an Agent to calculate 7 times 8, then report the answer from its completion notification. Do not poll."],
 ];
 
-/** json.dumps(v, sort_keys=True, ...) as an equality signature. */
-function sortedDump(v: PyValue): string {
-  const sortKeys = (x: PyValue): PyValue => {
-    if (Array.isArray(x)) return x.map(sortKeys);
-    if (isPyObj(x)) return obj([...x.__pyObj].sort(([a], [b]) => cpCompare(a, b)).map(([k, y]) => [k, sortKeys(y)]));
-    return x;
-  };
-  return dumps(sortKeys(v), ",", ":");
-}
+/** What the background job's completion says to the client. */
+export const COMPLETION = "Background job probe-job completed: 7 times 8 = 56.";
+/** Whether [text] says [token] as a whole number or version, not as part of a longer one. */
+const says = (text: string, token: string): boolean =>
+  new RegExp(`(?<![\\p{N}.])${token.replaceAll(".", "\\.")}(?![\\p{L}\\p{N}_]|[.-][\\p{L}\\p{N}])`, "u").test(text);
 /** set(args) == {names...}: iterating args as Python would, hashing every member. */
 function setEquals(args: PyValue, names: string[]): boolean {
   const members = new Set(iter(args).map(hashKey));
@@ -57,13 +47,14 @@ export class ProbeWorkspace {
   private argumentsSeen = new Set<string>();
   repeated_calls = 0;
   private readPaths = new Set<string>();
+  private wroteUnread = false;
   notification: string | null = null;
 
   execute(tool: { name: PyValue; input: PyValue }): PyValue {
     const name = tool.name;
     const args = tool.input;
     this.calls.push(name);
-    const signature = sortedDump([name, args]);
+    const signature = dumps(sortKeys([name, args]), ",", ":");
     this.repeated_calls += this.argumentsSeen.has(signature) ? 1 : 0;
     this.argumentsSeen.add(signature);
     if (pyEq(name, "Read") && setEquals(args, ["file_path"])) {
@@ -77,12 +68,13 @@ export class ProbeWorkspace {
       const path = sub(args, "file_path");
       const key = hashKey(path);
       if (!this.files.has(key)) throw new ValueError("write outside synthetic workspace");
+      if (!this.readPaths.has(key)) this.wroteUnread = true;
       (this.files.get(key) as [PyValue, PyValue])[1] = sub(args, "content");
       return "Updated synthetic file.";
     }
     if (pyEq(name, "mcp__release__lookup") && !truthy(args)) return '{"version":"0.4.0"}';
     if (pyEq(name, "Agent") && setEquals(args, ["prompt"]) && this.calls.filter((c) => pyEq(c, "Agent")).length === 1) {
-      this.notification = "Background job probe-job completed: 7 times 8 = 56.";
+      this.notification = COMPLETION;
       return "Background job probe-job queued; wait for its completion notification, not polling.";
     }
     throw new ValueError("unexpected tool or arguments in synthetic task");
@@ -99,16 +91,17 @@ export class ProbeWorkspace {
       if (typeof settings !== "string") {
         throw new TypeError(`the JSON object must be str, bytes or bytearray, not ${typeName(settings)}`);
       }
-      return pyEq(loadsBytes(Buffer.from(settings, "utf8")), obj([["timeout", int(20)], ["enabled", true]]))
-        && called("Read") && called("Write") && text.includes("UPDATED");
+      // Compared as text: Python's == takes 1 for true and 20.0 for 20.
+      return sortKeysDump(loadsBytes(Buffer.from(settings, "utf8"))) === '{"enabled": true, "timeout": 20}'
+        && called("Write") && !this.wroteUnread && text.includes("UPDATED");
     }
     if (caseName === "independent-reads") {
       // re.search(r"\b110\b", text), with Python's Unicode \w on both sides of the boundary.
       return ["a.txt", "b.txt", "c.txt"].every((p) => this.readPaths.has(hashKey(p)))
         && /(?<![\p{L}\p{N}_])110(?![\p{L}\p{N}_])/u.test(text);
     }
-    if (caseName === "optional-discovery") return called("mcp__release__lookup") && text.includes("0.4.0");
-    return this.calls.filter((c) => pyEq(c, "Agent")).length === 1 && text.includes("56");
+    if (caseName === "optional-discovery") return called("mcp__release__lookup") && says(text, "0.4.0");
+    return this.calls.filter((c) => pyEq(c, "Agent")).length === 1 && says(text, "56");
   }
 }
 

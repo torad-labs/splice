@@ -19,16 +19,17 @@ import java.io.IOException
 
 /** Owns the optional no-generation prefix round, separate from normal client-facing WS turns. */
 internal class ResponsesWsPrefiller(
-    private val enabled: Boolean,
     private val transport: WsUpstream,
     private val session: ResponsesWsSession,
     private val identity: ResponsesWsIdentity,
     private val metadata: ResponsesWsRequestMetadata,
     private val wssUrl: String,
+    /** The prefix rides the same socket as the round, so the peer's frame limit holds for it too. */
+    private val frameLimit: WsFrameLimit,
     private val log: LogSink,
 ) {
     fun context(seed: PrefillSeed): PrefillContext? {
-        if (!enabled || session.hasChain(seed.chain)) return null
+        if (session.hasChain(seed.chain)) return null
         val prefillRequest = ResponsesWsPrefill.request(seed.request) ?: return null
         return PrefillContext(seed.chain, seed.key, seed.request, prefillRequest, seed.headers, seed.meta, seed.perf)
     }
@@ -58,13 +59,7 @@ internal class ResponsesWsPrefiller(
         try {
             val round = prefillRound(context, clientMetadata, timing)
             pending = round.commit
-            val result = when {
-                round.flow == null -> PrefillResult(false, null, "transport_unavailable")
-                else -> {
-                    context.perf?.add(PerfKeys.WS_PREFILL_ROUNDS, 1)
-                    consume(round.flow, context.meta)
-                }
-            }
+            val result = answered(round, context)
             val finalResult = when {
                 !result.clean -> result
                 pending == null -> PrefillResult(false, null, "prefill_commit_missing")
@@ -85,6 +80,15 @@ internal class ResponsesWsPrefiller(
         }
     }
 
+    private suspend fun answered(round: PrefillRound, context: PrefillContext): PrefillResult = when {
+        round.oversized -> PrefillResult(false, null, "prefill_frame_too_large")
+        round.flow == null -> PrefillResult(false, null, "transport_unavailable")
+        else -> {
+            context.perf?.add(PerfKeys.WS_PREFILL_ROUNDS, 1)
+            consume(round.flow, context.meta)
+        }
+    }
+
     /** The key's digest and the client session, the form every socket line names. */
     private fun who(key: String, meta: TurnMeta): String =
         "${identity.logKey(key)} session=${meta.scope.sessionId ?: "-"}"
@@ -101,6 +105,7 @@ internal class ResponsesWsPrefiller(
         timing: WsAttemptTiming?,
     ): PrefillRound {
         var commit: ResponsesWsIdentity.PendingCommit? = null
+        var oversized = false
         val flow = transport.round(
             key = context.key,
             handshake = WsHandshake(wssUrl, context.headers),
@@ -114,15 +119,20 @@ internal class ResponsesWsPrefiller(
                 connection.generation,
                 clientMetadata,
             )
-            commit = ResponsesWsIdentity.PendingCommit(
-                context.prefillRequest,
-                connection.generation,
-                built.epoch,
-            )
-            log("[ws] ${who(context.key, context.meta)} prefill send code=reusable_instruction_tool_prefix\n")
-            built.frame.json
+            oversized = frameLimit.over(connection.label, built.frame.json)
+            if (oversized) {
+                null
+            } else {
+                commit = ResponsesWsIdentity.PendingCommit(
+                    context.prefillRequest,
+                    connection.generation,
+                    built.epoch,
+                )
+                log("[ws] ${who(context.key, context.meta)} prefill send code=reusable_instruction_tool_prefix\n")
+                built.frame.json
+            }
         }
-        return PrefillRound(flow, commit)
+        return PrefillRound(flow, commit, oversized)
     }
 
     private suspend fun consume(flow: Flow<JsonObject>, meta: TurnMeta): PrefillResult {
@@ -179,7 +189,12 @@ internal class ResponsesWsPrefiller(
 
     private data class PrefillResult(val clean: Boolean, val responseId: String?, val reason: String)
 
-    private data class PrefillRound(val flow: Flow<JsonObject>?, val commit: ResponsesWsIdentity.PendingCommit?)
+    private data class PrefillRound(
+        val flow: Flow<JsonObject>?,
+        val commit: ResponsesWsIdentity.PendingCommit?,
+        /** The prefix was over the peer's frame limit, so nothing was sent. */
+        val oversized: Boolean,
+    )
 }
 
 // why: keep a silent upstream from holding the user's turn indefinitely during internal setup.

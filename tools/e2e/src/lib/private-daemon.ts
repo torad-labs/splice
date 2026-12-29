@@ -32,9 +32,9 @@ export async function waitForDaemonHealth(proc: DaemonProcess, port: number, tim
     });
     if (res?.ok) {
       // A stranger's body is never echoed: not JSON, or no pid of ours, is the same answer.
-      const body = await res.json().catch(() => null) as { ok?: boolean; pid?: number; process?: { pid?: number } } | null;
+      const body = await res.json().catch(() => null) as { ok?: unknown; pid?: number; process?: { pid?: number } } | null;
       if (proc.pid === undefined || (body?.pid ?? body?.process?.pid) !== proc.pid) throw new DaemonStartError("control port belongs to a different process");
-      if (body?.ok) return;
+      if (body?.ok === true) return;
     }
     await Bun.sleep(150);
   }

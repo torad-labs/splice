@@ -36,18 +36,25 @@ internal class PerfHttpWork(val io: CoroutineDispatcher = ProcessDispatchers().i
         withAdmission(call) { PerfWorkPhase.query().use { running.withPermit { block.run() } } }
     }
 
+    /** A slot comes back a moment after its reply is written, and the console sends its next read as each reply
+     *  lands. A read that finds every slot taken waits that moment out before it is refused, so it is never refused
+     *  for a slot whose answer its client already holds. */
     private suspend fun withAdmission(call: ApplicationCall, block: PerfControlWork) {
-        if (!admit()) {
-            return refusal(
-                call,
-                "busy",
-                "control_query_capacity",
-                HttpStatusCode.TooManyRequests,
-            )
-        }
+        var held = admitted.tryAcquire()
         try {
             val completed = withTimeoutOrNull(DEADLINE_MS) {
-                block.run()
+                if (!held) {
+                    // Noted where it is taken: the wait may run out between taking the slot and saying so.
+                    withTimeoutOrNull(ADMISSION_GRACE_MS) {
+                        admitted.acquire()
+                        held = true
+                    }
+                }
+                if (held) {
+                    block.run()
+                } else {
+                    refusal(call, "busy", "control_query_capacity", HttpStatusCode.TooManyRequests)
+                }
                 true
             }
             if (completed != true) refusal(call, "busy", "control_query_deadline", HttpStatusCode.ServiceUnavailable)
@@ -55,15 +62,9 @@ internal class PerfHttpWork(val io: CoroutineDispatcher = ProcessDispatchers().i
             HandledFailures.record("control.perf_http_work.admission_io", failure)
             refusal(call, "error", "performance_io_failure", HttpStatusCode.InternalServerError)
         } finally {
-            admitted.release()
+            if (held) admitted.release()
         }
     }
-
-    /** A slot comes back a moment after its reply is written, and the console sends its next read as each reply
-     *  lands. A read that finds every slot taken waits that moment out before it is refused, so it is never refused
-     *  for a slot whose answer its client already holds. */
-    private suspend fun admit(): Boolean =
-        admitted.tryAcquire() || withTimeoutOrNull(ADMISSION_GRACE_MS) { admitted.acquire() } != null
 
     suspend fun respond(call: ApplicationCall, telemetry: PerfTelemetry?, read: PerfJsonRead) {
         val started = MonoClock.nowMs()

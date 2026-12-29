@@ -94,8 +94,11 @@ internal class CodexDesktopThread(
             return CodexGreeting.Refused(it)
         }
         val status = withTimeoutOrNull(DESKTOP_SNAPSHOT_MS) { firstStatus.await() }
-        return status?.let { CodexGreeting.Loaded(it) }
-            ?: CodexGreeting.Refused(lost ?: "the desktop owner did not provide the thread's current status")
+        return when (status) {
+            null -> CodexGreeting.Refused(lost ?: "the desktop owner did not provide the thread's current status")
+            NOT_LOADED -> CodexGreeting.Refused("the desktop has not loaded the thread")
+            else -> CodexGreeting.Loaded(status)
+        }
     }
 
     override suspend fun startTurn(clientId: String, text: String): TurnStart {
@@ -119,7 +122,7 @@ internal class CodexDesktopThread(
             "client-status-changed" -> {
                 val disconnected = JsonScalars.str(params, "status") == "disconnected"
                 if (JsonScalars.str(params, "clientId") == owner && disconnected) {
-                    events.send(CodexEvent("thread/closed", buildJsonObject { put(CODEX_THREAD_ID_FIELD, thread) }))
+                    events.send(CodexEvent(THREAD_CLOSED, buildJsonObject { put(CODEX_THREAD_ID_FIELD, thread) }))
                     firstStatus.complete(null)
                     close()
                 }
@@ -140,7 +143,7 @@ internal class CodexDesktopThread(
             lastStatus = status
             events.send(
                 CodexEvent(
-                    "thread/status/changed",
+                    THREAD_STATUS_CHANGED,
                     buildJsonObject {
                         put(CODEX_THREAD_ID_FIELD, thread)
                         put("status", buildJsonObject { put("type", status) })
@@ -191,7 +194,7 @@ internal class CodexDesktopThread(
                 val gone = answer is CodexIpcAnswer.Error && answer.reason == "no-client-found"
                 val changed = answer is CodexIpcAnswer.Result && actual != expected
                 if (gone || changed) {
-                    events.send(CodexEvent("thread/closed", buildJsonObject { put(CODEX_THREAD_ID_FIELD, thread) }))
+                    events.send(CodexEvent(THREAD_CLOSED, buildJsonObject { put(CODEX_THREAD_ID_FIELD, thread) }))
                     close()
                     true
                 } else {

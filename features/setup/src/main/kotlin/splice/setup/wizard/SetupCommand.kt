@@ -17,7 +17,6 @@ import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewayReadiness
 import splice.daemonclient.gateway.GatewayState
 import splice.daemonclient.gateway.LoopbackGateway
-import splice.desktop.setup.DesktopMode
 import splice.launch.install.InstallCommand
 import splice.launch.install.InstallLayout
 import splice.launch.install.InstallResult
@@ -31,7 +30,6 @@ import splice.setup.capability.DesktopFacts
 import splice.setup.desktop.DESKTOP_REASSURANCE
 import splice.setup.desktop.DoorLiveTurn
 import splice.topology.TopologyLoader
-import java.nio.file.Files
 import java.nio.file.Path
 
 /** The `setup` verb, and `setup --update` (SetupUpdate). Production constructs with defaults. */
@@ -88,7 +86,7 @@ internal class SetupCommand(
         val facts = detect()
         menu.printDetected(facts)
         val path = TopologyLoader.configPath(env)
-        val launchers = effects.launchers()
+        val launchers = effects.launchers
         val picker = effects.heads(profiles, prompts, env)
         // The list of plans is the first question, so leaving it with Escape or Ctrl-C ends setup.
         val heads = picker.offer(facts, path) ?: return WizardAnswer.Cancelled("cancelled")
@@ -111,7 +109,7 @@ internal class SetupCommand(
         selection: HeadSelection,
     ): WizardAnswer {
         val bin = InstallLayout().localBin(env)
-        val launchers = effects.launchers()
+        val launchers = effects.launchers
         val hasProvider = selection.heads.isNotEmpty() || hasExistingProviders(path)
         val enableDesktop = offerDesktopGateway(facts.capabilities?.desktop, hasProvider)
         if (!hasProvider && !confirmDeferral()) {
@@ -150,28 +148,17 @@ internal class SetupCommand(
         return frame.confirm("Continue without connecting a local provider?", false)
     }
 
-    private fun hasExistingProviders(path: Path): Boolean {
-        if (!Files.exists(path)) return false
-        return Cancellables.runCatchingBestEffort {
-            val topology = TopologyLoader.read(path)
-            topology.providers.isNotEmpty() || topology.heads.isNotEmpty()
-        }
+    private fun hasExistingProviders(path: Path): Boolean =
+        Cancellables.runCatchingBestEffort { ConfiguredProviders().any(path) }
             .onFailure { HandledFailures.record("cli.setup.read_topology", it) }
             .getOrDefault(false)
-    }
 
     private fun offerDesktopGateway(desktop: DesktopFacts?, hasProvider: Boolean): Boolean {
         val offered = hasProvider && prompts.hasConsole() && desktop?.offersGateway() == true
         if (desktop == null || !offered) return false
         frame.step(DESKTOP_REASSURANCE)
-        val question = if (desktop.mode == DesktopMode.STANDARD) {
-            "Move Claude Desktop from the older Code-tab door to Claude (Splice) gateway mode now " +
-                "(`splice desktop on`)?"
-        } else {
-            "Turn on Claude (Splice) gateway mode now (`splice desktop on`)?"
-        }
         // Enter turns it on (Dec 9, 2026; it was No): Claude (Splice) leaves the regular app as it is.
-        return frame.confirm(question, true)
+        return frame.confirm(DesktopQuestion().of(desktop.mode), true)
     }
 
     private suspend fun install(plan: WizardAnswer.Plan): Boolean {

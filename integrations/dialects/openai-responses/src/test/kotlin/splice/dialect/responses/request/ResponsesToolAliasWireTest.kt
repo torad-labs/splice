@@ -4,7 +4,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -25,6 +24,17 @@ import splice.upstream.ToolNameShortener
 private const val MUSE_CAP = 64
 private const val LONG_NAME = "mcp__plugin_some_long_server_name__a_long_tool_name_from_claude_code_123456789"
 
+private val MUSE = ResponsesQuirks(
+    lite = ResponsesLiteQuirks(),
+    providerTag = "muse",
+    backend = ResponsesBackendQuirks(
+        promptCache = PromptCachePolicy(
+            key = CacheKeyStrategy.SESSION_OR_FIRST_MESSAGE_HASH,
+            retention = "24h",
+        ),
+    ),
+)
+
 private fun museOptions(sessionId: String? = "session-1") = BuildOptions(
     compact = false,
     models = ModelIds(
@@ -43,28 +53,25 @@ private fun museOptions(sessionId: String? = "session-1") = BuildOptions(
     ),
     sessionId = sessionId,
 )
+
 class ResponsesToolAliasWireTest {
     @Test
     fun `session cache identity survives a changed opening message and falls back when unkeyed`() {
-        val builder = ResponsesRequestBuilder(
-            ResponsesQuirks(
-                lite = ResponsesLiteQuirks(),
-                providerTag = "muse",
-                backend = ResponsesBackendQuirks(
-                    promptCache = PromptCachePolicy(
-                        key = CacheKeyStrategy.SESSION_OR_FIRST_MESSAGE_HASH,
-                        retention = "24h",
-                    ),
-                ),
-            ),
-        )
+        val builder = ResponsesRequestBuilder(MUSE)
         val one = AnthropicParse.parseAnthropicBody("""{"model":"m","messages":[{"role":"user","content":"one"}]}""")
         val two = AnthropicParse.parseAnthropicBody("""{"model":"m","messages":[{"role":"user","content":"two"}]}""")
         val keyedOne = builder.build(one.typed, one.raw, museOptions()).req.getValue("prompt_cache_key")
         val keyedTwo = builder.build(two.typed, two.raw, museOptions()).req.getValue("prompt_cache_key")
         assertEquals(keyedOne, keyedTwo)
-        val unkeyed = builder.build(two.typed, two.raw, museOptions(null)).req.getValue("prompt_cache_key")
-        assertNotEquals(keyedOne, unkeyed)
+        val unkeyed = listOf(one, two).map { body ->
+            builder.build(body.typed, body.raw, museOptions(null)).req
+                .getValue("prompt_cache_key").jsonPrimitive.content
+        }
+        // The first 16 bytes of the SHA-256 of "one" and of "two".
+        assertEquals(
+            listOf("splice-7692c3ad3540bb803c020b3aee66cd88", "splice-3fc4ccfe745870e2c0d99f71f30ff065"),
+            unkeyed,
+        )
     }
 
     @Test
@@ -94,19 +101,7 @@ class ResponsesToolAliasWireTest {
         )
         val opts = museOptions()
         val names = ToolNameShortener(MUSE_CAP) { }
-        val quirks = ResponsesQuirks(
-            lite = ResponsesLiteQuirks(),
-            providerTag = "muse",
-            backend = ResponsesBackendQuirks(
-                promptCache = PromptCachePolicy(
-                    key = CacheKeyStrategy.SESSION_OR_FIRST_MESSAGE_HASH,
-                    retention = "24h",
-                ),
-            ),
-            tools = ResponsesToolQuirks(
-                emitToolChoice = true,
-            ),
-        )
+        val quirks = MUSE.copy(tools = ResponsesToolQuirks(emitToolChoice = true))
         val req = ResponsesRequestBuilder(quirks, names).build(parsed.typed, parsed.raw, opts).req
         val alias = req.getValue("tools").jsonArray.first().jsonObject.getValue("name").jsonPrimitive.content
         assertTrue(alias.length <= MUSE_CAP)

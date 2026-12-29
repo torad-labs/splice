@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.client.desktop.DesktopAppConfig
 import splice.core.config.UserHome
@@ -29,6 +30,8 @@ import splice.setup.DaemonUp
 import splice.setup.TestHost
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
+import splice.topology.TopologyStatePaths
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -130,7 +133,16 @@ class SideBySideLaunchersTest {
                 daemon = TestHost.daemon,
             )
             val door = "http://127.0.0.1:3096/door"
+            // A helper that can't be written leaves Desktop off: nothing is recorded on before it is set up.
+            val paths = TopologyStatePaths(env).current()
+            val blocked = Files.createDirectories(paths.stateDir.resolve("desktop-credential/held"))
+            assertThrows<IOException> { desktop.prepareProfile(door) }
+            assertFalse(DesktopRecords(paths.desktopFile) {}.get().on)
+            Files.delete(blocked)
+            Files.delete(blocked.parent)
+
             val profile = desktop.prepareProfile(door)
+            assertTrue(DesktopRecords(paths.desktopFile) {}.get().on)
             assertEquals(home.resolve(".config/claude-splice"), profile)
             assertFalse(Files.exists(defaultClaudeDir), "default Claude Desktop config must stay untouched")
             val isolatedLib = profile.resolve("Claude-3p/configLibrary")

@@ -47,7 +47,7 @@ internal class SessionKeys(
         val replaced = mcp.replaced(started, environment.arguments(pid), environment.configHome(pid, home))
         return when {
             replaced == true -> Held.YES
-            turn == null -> Held.ENVIRONMENT_UNREAD
+            turn == null || proof == null -> Held.ENVIRONMENT_UNREAD
             replaced == null -> Held.MCP_UNREAD
             else -> Held.NO
         }

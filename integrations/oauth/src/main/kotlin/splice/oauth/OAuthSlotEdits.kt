@@ -5,9 +5,15 @@ package splice.oauth
 
 import splice.core.topology.AuthKind
 import splice.upstream.credentials.CredentialLock
+import splice.upstream.credentials.CredentialRefresh
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+
+// why: a refresh gives up on a busy lock after a while and runs unlocked, because it checks its own work afterwards. An
+// edit cannot: a peer's refresh that lands later writes the removed or renamed login back. So an edit waits until the
+// peer is done; a refresh ends on its own network timeouts, and the lock of a process that died is already free.
+private const val UNTIL_FREE_MS = Long.MAX_VALUE
 
 internal class OAuthSlotEdits(
     private val validation: OAuthAccountValidation,
@@ -30,7 +36,7 @@ internal class OAuthSlotEdits(
         val quota = if (label == PRIMARY) null else dir.resolve("$label-quota$JSON_SUFFIX")
         val owned = listOfNotNull(credential, quota)
         if (owned.none { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }) return false
-        return CredentialLock.withLock(credential) {
+        return CredentialLock.withLock(credential, UNTIL_FREE_MS) {
             val removed = owned.map(Files::deleteIfExists).any { it }
             if (removed) Files.deleteIfExists(OAuthNames().file(dir, label))
             removed
@@ -47,17 +53,14 @@ internal class OAuthSlotEdits(
         validation.requireLabel(label)
         validation.requireLabel(newLabel)
         val credential = dir.resolve("$label$JSON_SUFFIX")
-        if (!Files.isRegularFile(credential, LinkOption.NOFOLLOW_LINKS)) {
-            refuse("no OAuth account labeled '$label'")
-        }
-        // An orphaned alias must neither be inherited nor stop a move after the credential has already moved.
-        val targets = listOf(dir.resolve("$newLabel$JSON_SUFFIX"), OAuthNames().file(dir, newLabel))
-        if (label != newLabel && targets.any { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }) {
-            refuse("an OAuth account is already labeled '$newLabel'")
-        }
-        // Under the lock every refresh of this file holds across its read, POST and write: a refresh in flight
-        // writes its rotated tokens first and they move with the account, instead of re-creating the old file.
-        val destination = CredentialLock.withLock(credential) {
+        // Asked before the lock too: an unknown label never creates a lock file.
+        requireLogin(credential, label)
+        // Both labels are held: every refresh of this login holds its lock across its read, POST and write, so one in
+        // flight writes its rotated tokens first and they move with the account; and another edit or sign-in onto the
+        // new label lands before the look below or waits for this move.
+        val destination = holding(setOf(credential, dir.resolve("$newLabel$JSON_SUFFIX"))) {
+            requireLogin(credential, label)
+            requireFree(dir, label, newLabel)
             // Unreadable and unparseable both refuse below by the same name.
             val parsed = validation.jsonObjectOrNull(credential) ?: refuse("credential for '$label' is not valid JSON")
             val written = writes.writeLabeled(kind, dir, newLabel, parsed)
@@ -71,6 +74,27 @@ internal class OAuthSlotEdits(
         OAuthNames().move(dir, label, newLabel)
         return destination
     }
+
+    private fun requireLogin(credential: Path, label: String) {
+        if (!Files.isRegularFile(credential, LinkOption.NOFOLLOW_LINKS)) {
+            refuse("no OAuth account labeled '$label'")
+        }
+    }
+
+    private fun requireFree(dir: Path, label: String, newLabel: String) {
+        // An orphaned alias must neither be inherited nor stop a move after the credential has already moved.
+        val targets = listOf(dir.resolve("$newLabel$JSON_SUFFIX"), OAuthNames().file(dir, newLabel))
+        if (label != newLabel && targets.any { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }) {
+            refuse("an OAuth account is already labeled '$newLabel'")
+        }
+    }
+
+    /** Runs [edit] holding the lock of every credential in [credentials], taken in one order by every edit so that two
+     *  edits naming the same labels never wait for each other. */
+    private suspend fun <T> holding(credentials: Set<Path>, edit: CredentialRefresh<T>): T =
+        credentials.sorted().fold(edit) { inner, credential ->
+            CredentialRefresh { CredentialLock.withLock(credential, UNTIL_FREE_MS, block = inner) }
+        }.invoke()
 
     private fun refuse(reason: String): Nothing = throw OAuthAccountRefused(reason)
 }

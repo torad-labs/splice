@@ -122,11 +122,12 @@ describe("the accounts band's rotation", () => {
     await page.waitForTimeout(1_500);
     const { seen, tall, rail } = await page.evaluate<{ seen: string[]; tall: number[]; rail: number[] }>(`new Promise((done) => {
       const seen = [], tall = [], rail = [];
-      const until = performance.now() + 3000;
+      const from = performance.now(), until = from + 3000;
       const look = () => {
         const now = [...document.querySelectorAll("[data-rotate] > .card")].map((c) => (c.classList.contains("held") ? "at its limit" : c.classList.contains("serving") ? "serving" : "waiting")).join(", ");
         const line = document.querySelector("[data-rotate]");
-        if (seen.at(-1) !== now) { seen.push(now); tall.push(line.parentElement.offsetHeight); rail.push(line.offsetHeight); }
+        if (seen.at(-1) !== now) { seen.push(now); rail.push(line.offsetHeight); }
+        if (performance.now() > from + 100) tall.push(line.parentElement.offsetHeight); // once the view is open
         if (performance.now() < until) requestAnimationFrame(look); else done({ seen, tall, rail });
       };
       document.querySelector('label[for="ac-v-acc"]').click();

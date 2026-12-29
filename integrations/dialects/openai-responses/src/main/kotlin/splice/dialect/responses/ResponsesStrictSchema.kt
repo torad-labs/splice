@@ -231,10 +231,12 @@ internal object ResponsesStrictSchema {
 
         /** Whether a reference reaches, through further references, the schema it sits in. */
         private fun circular(): Boolean {
-            val defs = ((root[DEFS] as? JsonObject).orEmpty() + (root[DEFINITIONS] as? JsonObject).orEmpty())
-            if ("#" in references(root)) return true
-            val edges = defs.mapValues { (_, schema) -> references(schema).map { it.substringAfterLast('/') } }
-            return defs.keys.any { start -> reaches(edges, start, start) }
+            val edges = mutableMapOf("#" to references(root))
+            for (table in listOf(DEFS, DEFINITIONS)) {
+                (root[table] as? JsonObject).orEmpty()
+                    .forEach { (name, schema) -> edges["#/$table/$name"] = references(schema) }
+            }
+            return edges.keys.any { start -> reaches(edges, start, start) }
         }
     }
 

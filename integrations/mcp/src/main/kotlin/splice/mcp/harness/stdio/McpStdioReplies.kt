@@ -14,7 +14,6 @@ import kotlinx.serialization.json.putJsonObject
 import splice.core.terminal.TerminalOutput
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
-import java.io.BufferedReader
 
 internal class McpStdioReplies {
     /** [text], a JSON body, written to [out] a message per line; the messages it held. Anything but JSON objects is
@@ -29,10 +28,9 @@ internal class McpStdioReplies {
         return messages
     }
 
-    /** [reader]'s `message` events written to [out] a message per line until the stream ends; the messages when
+    /** The `message` events of [events] written to [out] a message per line until the stream ends; the messages when
      *  [keep] (a reply to one request, which ends), none for a stream that may never end. */
-    public fun events(reader: BufferedReader, out: TerminalOutput, keep: Boolean = true): List<JsonObject> {
-        val events = McpSseEvents(reader)
+    public fun events(events: McpSseEvents, out: TerminalOutput, keep: Boolean = true): List<JsonObject> {
         val messages = mutableListOf<JsonObject>()
         var event = events.next()
         while (event != null) {

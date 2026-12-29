@@ -14,6 +14,7 @@ import splice.core.util.JsonScalars
 import java.io.InputStream
 import java.net.http.HttpClient
 import java.net.http.HttpResponse
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 public class McpStreamableHttp(
@@ -30,12 +31,22 @@ public class McpStreamableHttp(
     @Volatile
     private var stream: InputStream? = null
 
+    /** The answers being read, closed with the transport: a server may never end one. */
+    private val answering = ConcurrentHashMap.newKeySet<InputStream>()
+
     override suspend fun open(out: TerminalOutput): String? = null
 
     override suspend fun send(message: JsonObject, wire: String, out: TerminalOutput): McpStdioSent {
         val response = client.sendAsync(requests.post(wire, session), STREAMED).await()
-        response.headers().firstValue(STDIO_SESSION_HEADER).ifPresent { session.id = it }
-        return withContext(io) { answer(message, response, out) }
+        val body = response.body()
+        answering += body
+        return try {
+            if (closed.get()) body.close()
+            withContext(io) { answer(message, response, out) }
+        } finally {
+            answering -= body
+            body.close()
+        }
     }
 
     /** Opens the server's own stream once, when it has given a session; a server that keeps none answers otherwise.
@@ -49,7 +60,7 @@ public class McpStreamableHttp(
             stream = body
             val open = requests.ok(response) && requests.streams(response)
             if (open && !closed.get()) {
-                withContext(io) { replies.events(body.bufferedReader(), out, keep = false) }
+                withContext(io) { replies.events(McpSseEvents(body.bufferedReader()), out, keep = false) }
             }
         } finally {
             body.close()
@@ -59,36 +70,37 @@ public class McpStreamableHttp(
     override suspend fun close() {
         closed.set(true)
         stream?.close()
+        answering.forEach { it.close() }
         if (session.id == null) return
         client.sendAsync(requests.end(session), HttpResponse.BodyHandlers.discarding()).await()
     }
 
-    private fun answer(message: JsonObject, response: HttpResponse<InputStream>, out: TerminalOutput): McpStdioSent =
-        response.body().use { body ->
-            if (requests.ok(response)) {
-                val answered = if (requests.streams(response)) {
-                    replies.events(body.bufferedReader(), out)
-                } else {
-                    replies.whole(body.readAllBytes().toString(Charsets.UTF_8), out)
-                }
-                agreed(message, answered)
-                if (replied(message, answered)) McpStdioSent.Delivered else McpStdioSent.Unanswered
+    private fun answer(message: JsonObject, response: HttpResponse<InputStream>, out: TerminalOutput): McpStdioSent {
+        val body = response.body()
+        return if (requests.ok(response)) {
+            val answered = if (requests.streams(response)) {
+                replies.events(McpSseEvents(body.bufferedReader()), out)
             } else {
-                McpStdioSent.Refused(response.statusCode())
+                replies.whole(body.readAllBytes().toString(Charsets.UTF_8), out)
             }
+            val reply = reply(message, answered)
+            (reply?.get(STDIO_RESULT) as? JsonObject)?.let { agreed(message, it, response) }
+            val request = STDIO_ID in message && STDIO_METHOD in message
+            if (reply != null || !request) McpStdioSent.Delivered else McpStdioSent.Unanswered
+        } else {
+            McpStdioSent.Refused(response.statusCode())
         }
-
-    /** Whether [answered] holds the reply [message] needs: one with its id when it is a request, nothing otherwise. */
-    private fun replied(message: JsonObject, answered: List<JsonObject>): Boolean {
-        val id = message[STDIO_ID]
-        val request = id != null && STDIO_METHOD in message
-        return !request || answered.any { it[STDIO_ID] == id }
     }
 
-    /** The protocol version the server agreed, kept from its answer to [message] when that was `initialize`. */
-    private fun agreed(message: JsonObject, answered: List<JsonObject>) {
+    /** The result or error in [answered] for [message]; the server's own request may carry the same id. */
+    private fun reply(message: JsonObject, answered: List<JsonObject>): JsonObject? = answered.firstOrNull {
+        it[STDIO_ID] == message[STDIO_ID] && STDIO_METHOD !in it && (STDIO_RESULT in it || "error" in it)
+    }
+
+    /** The session and protocol version the server gave, kept when [message] is the `initialize` [result] answers. */
+    private fun agreed(message: JsonObject, result: JsonObject, response: HttpResponse<InputStream>) {
         if (JsonScalars.str(message, STDIO_METHOD) != STDIO_INITIALIZE) return
-        val result = answered.firstOrNull { it[STDIO_ID] == message[STDIO_ID] }?.get("result") as? JsonObject
+        response.headers().firstValue(STDIO_SESSION_HEADER).ifPresent { session.id = it }
         JsonScalars.str(result, "protocolVersion")?.let { session.version = it }
     }
 }
@@ -98,4 +110,5 @@ private val STREAMED: HttpResponse.BodyHandler<InputStream> = HttpResponse.BodyH
 /** A JSON-RPC message's method, id, and the method that starts an MCP session. */
 internal const val STDIO_METHOD: String = "method"
 internal const val STDIO_ID: String = "id"
+private const val STDIO_RESULT = "result"
 internal const val STDIO_INITIALIZE: String = "initialize"

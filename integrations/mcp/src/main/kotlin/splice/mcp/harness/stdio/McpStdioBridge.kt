@@ -10,10 +10,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
@@ -23,6 +25,7 @@ import splice.http.WireJson
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.OutputStream
+import kotlin.time.Duration.Companion.seconds
 
 public class McpStdioBridge(
     /** The server's name, as the client's errors and the bridge's own lines on stderr name it. */
@@ -40,12 +43,18 @@ public class McpStdioBridge(
     /** Bridges [input] to the server and the server to [output] until [input] ends; false when the server could not
      *  be reached at all, which a client sees as a server that failed to start. */
     public suspend fun run(input: BufferedReader, output: OutputStream): Boolean = coroutineScope {
-        val lines = Channel<String>(Channel.UNLIMITED)
-        val out = TerminalOutput { lines.trySend(it) }
+        val lines = Channel<String>(STDIO_WAITING_LINES)
+        // A client that reads slowly slows the server's streams down, rather than have them pile up here.
+        val out = TerminalOutput { lines.trySendBlocking(it) }
         val writer = launch(io) {
-            for (line in lines) {
-                output.write((line + "\n").toByteArray(Charsets.UTF_8))
-                output.flush()
+            try {
+                for (line in lines) {
+                    output.write((line + "\n").toByteArray(Charsets.UTF_8))
+                    output.flush()
+                }
+            } finally {
+                // With no writer left, whoever waits for room is let go.
+                lines.cancel()
             }
         }
         val listening = McpStdioListening(this)
@@ -59,9 +68,8 @@ public class McpStdioBridge(
             refused == null
         } finally {
             // However the bridge ends, cancelled included, the session is ended and every stream stopped.
-            ending = true
             withContext(NonCancellable) {
-                reached("end its session") { transport.close() }
+                end()
                 listening.stop()
                 lines.close()
                 writer.join()
@@ -78,16 +86,36 @@ public class McpStdioBridge(
         "a request to it could not be made (${SafeFailureText.render(failure)})"
     }
 
-    /** Every line of [input] handed on, until it ends; requests launched side by side, the rest in order. */
+    /** The session ended and the server's streams closed, once. */
+    private suspend fun end() {
+        if (ending) return
+        ending = true
+        reached("end its session") { transport.close() }
+    }
+
+    /** Every line of [input] handed on, until it ends; requests launched side by side, the rest in order. The client
+     *  has gone at the end of [input], so what the server has not answered by then gets a bounded time. */
     private suspend fun read(
         input: BufferedReader,
         out: TerminalOutput,
         listening: McpStdioListening,
-    ) = supervisorScope {
-        var line = withContext(io) { input.readLine() }
-        while (line != null) {
-            if (line.isNotBlank()) handle(line, out, this, listening)
-            line = withContext(io) { input.readLine() }
+    ) = coroutineScope {
+        // Reading goes on while a message waits for its turn, or the end of [input] would go unseen until then.
+        val inbox = Channel<String>(Channel.UNLIMITED)
+        val delivering = launch { supervisorScope { for (line in inbox) handle(line, out, this, listening) } }
+        try {
+            var line = withContext(io) { input.readLine() }
+            while (line != null) {
+                if (line.isNotBlank()) inbox.send(line)
+                line = withContext(io) { input.readLine() }
+            }
+            inbox.close()
+            withTimeoutOrNull(STDIO_ANSWER_WITHIN) { delivering.join() }
+        } finally {
+            if (!delivering.isCompleted) {
+                delivering.cancel()
+                withContext(NonCancellable) { end() }
+            }
         }
     }
 
@@ -135,13 +163,13 @@ public class McpStdioBridge(
         } catch (failure: IllegalArgumentException) {
             "Splice could not make the request to '$name' (${SafeFailureText.render(failure)})"
         }
-        if (why == null) return
+        if (why == null || ending) return
         err.line("splice mcp stdio: $why")
         request?.let { out.line(replies.error(it, STDIO_SERVER_ERROR, why)) }
     }
 
-    /** [step] run, a failure to reach the server said on stderr; whether it went through. */
-    private inline fun reached(what: String, step: () -> Unit): Boolean {
+    /** [step] run, a failure to reach the server said on stderr. */
+    private inline fun reached(what: String, step: () -> Unit) {
         val failure = try {
             step()
             null
@@ -151,9 +179,15 @@ public class McpStdioBridge(
             failed
         }
         failure?.let { err.line("splice mcp stdio: could not $what for '$name' (${SafeFailureText.render(it)})") }
-        return failure == null
     }
 }
+
+// why: enough lines to keep a client that reads at its own pace fed, few enough that a stream it falls behind on waits.
+private const val STDIO_WAITING_LINES = 64
+
+// why: a client that closes stdin has gone, though a script piping one request in still reads its answer; five seconds
+// covers an ordinary one and lets a server that never answers go.
+private val STDIO_ANSWER_WITHIN = 5.seconds
 
 private val STDIO_ROUTING_FIELDS = setOf(STDIO_METHOD, STDIO_ID)
 

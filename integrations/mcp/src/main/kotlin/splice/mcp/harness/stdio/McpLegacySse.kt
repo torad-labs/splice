@@ -11,7 +11,6 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
 import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
-import java.io.BufferedReader
 import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
@@ -36,7 +35,7 @@ public class McpLegacySse(
     private var stream: InputStream? = null
 
     @Volatile
-    private var reader: BufferedReader? = null
+    private var events: McpSseEvents? = null
 
     @Volatile
     private var endpoint: URI? = null
@@ -53,8 +52,8 @@ public class McpLegacySse(
         // The stream is closed if it names no endpoint in time, which ends the read below with an IOException.
         CompletableFuture.delayedExecutor(SSE_OPEN_WITHIN.toMillis(), TimeUnit.MILLISECONDS)
             .execute { if (endpoint == null) body.close() }
-        val events = body.bufferedReader().also { reader = it }
-        endpoint = withContext(io) { endpointOf(events) }
+        val heard = McpSseEvents(body.bufferedReader()).also { events = it }
+        endpoint = withContext(io) { endpointOf(heard) }
         return if (endpoint == null) "its event stream named no endpoint at its own address" else null
     }
 
@@ -66,9 +65,9 @@ public class McpLegacySse(
     }
 
     override suspend fun listen(out: TerminalOutput) {
-        val events = reader ?: return
+        val heard = events ?: return
         if (closed.get() || !listening.compareAndSet(false, true)) return
-        withContext(io) { replies.events(events, out, keep = false) }
+        withContext(io) { replies.events(heard, out, keep = false) }
     }
 
     override suspend fun close() {
@@ -78,10 +77,9 @@ public class McpLegacySse(
 
     /** Where messages go, read from [events] up to the event naming it; null when the stream ends first, or names an
      *  address that is malformed or at another origin, since the target's headers go wherever the endpoint points. */
-    private fun endpointOf(events: BufferedReader): URI? {
-        val sse = McpSseEvents(events)
-        var event = sse.next()
-        while (event != null && event.name != SSE_ENDPOINT_EVENT) event = sse.next()
+    private fun endpointOf(events: McpSseEvents): URI? {
+        var event = events.next()
+        while (event != null && event.name != SSE_ENDPOINT_EVENT) event = events.next()
         val named = event?.let {
             try {
                 target.url.resolve(it.data.trim())

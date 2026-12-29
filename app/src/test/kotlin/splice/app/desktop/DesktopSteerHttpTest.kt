@@ -472,6 +472,44 @@ internal class DesktopSteerHttpTest {
         esac
     """.trimIndent()
 
+    @Test
+    fun `idle before a missed handoff offers the unread ID again without skipping the next one`() =
+        UserHome.within(tempDir.resolve("home-idle")) {
+            testApplication {
+                val fx = desktopPeerFixture(tempDir.resolve("state-idle"), tempDir.resolve("xdg-idle"))
+                val rig = steerRig(fx.stateDir, generateEd25519(), xdgConfigHome = fx.xdg)
+                routing { rig.routes.register(this) }
+                val delivery = DesktopPeerDirectDelivery({ rig.steer }, { fx.mailbox }, LogSink {})
+                delivery.use {
+                    delivery.startRecovery()
+                    coroutineScope {
+                        val first = async { rig.steer.takeNext(fx.cliId, 5_000L) }
+                        while (!rig.steer.isListening(fx.cliId)) yield()
+                        delivery.deliver(fx.dpPeer, "msg-busy", "eli", "Please review PR #42", null)
+                        val original = requireNotNull(first.await())
+                        val idle = client.post("/hooks/steer/project") {
+                            header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                            contentType(ContentType.Application.Json)
+                            setBody(
+                                """{"session":"${fx.cliId}","host":"main","action":"state","status":"idle"}""",
+                            )
+                        }
+                        assertTrue(idle.bodyAsText().contains("ok"))
+                        val again = async { rig.steer.takeNext(fx.cliId, 5_000L) }
+                        while (!rig.steer.isListening(fx.cliId)) yield()
+                        rig.steer.recordReceipt(original.id, splice.desktop.steer.SteerDelivery.MISSED)
+                        val offered = requireNotNull(again.await())
+                        assertEquals(original.id, offered.id)
+                        assertFalse(offered.asUser)
+                        assertEquals(0L, fx.mailbox.readCursor(fx.dpPeer))
+                        rig.steer.recordReceipt(offered.id, splice.desktop.steer.SteerDelivery.ENTERED)
+                        withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) != 1L) yield() }
+                        assertEquals(1L, fx.mailbox.counts(fx.dpPeer).unread)
+                    }
+                }
+            }
+        }
+
     private data class DesktopPeerFixture(
         val stateDir: Path,
         val xdg: Path,
@@ -488,7 +526,11 @@ internal class DesktopSteerHttpTest {
         val cliId = UUID.randomUUID().toString()
         val spaceId = "space-123"
         val chatFile = orgDir.resolve("$localId.json")
-        Files.writeString(chatFile, """{"sessionId":"$localId","cliSessionId":"$cliId","spaceId":"$spaceId"}""")
+        Files.createDirectories(orgDir.resolve(localId.removePrefix("local_").take(8)).resolve("host-cwd"))
+        Files.writeString(
+            chatFile,
+            """{"sessionId":"$localId","cliSessionId":"$cliId","spaceId":"$spaceId","hostLoopMode":true,"model":"m"}""",
+        )
         val dpSuffix = UUID.nameUUIDFromBytes("$chatFile:\"$spaceId\"".toByteArray())
             .toString().replace("-", "").take(28)
         val dpPeer = "dp-$dpSuffix"

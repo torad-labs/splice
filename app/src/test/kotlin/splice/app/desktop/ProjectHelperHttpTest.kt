@@ -178,7 +178,9 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
             val item = poll(main, wake.turn).json()
             assertEquals(PHONE_WORDS, item.str("text"))
             val proof = Json.decodeFromJsonElement(CardConfirmation.serializer(), item.getValue("confirmation"))
-            assertEquals(CardConfirmation(main.target, action), proof)
+            assertEquals(action, proof.card)
+            assertEquals(main.target, proof.target)
+            assertNotEquals(null, proof.step)
             return wake.copy(event = "ready", token = item.str("id"), confirmation = proof)
         }
 
@@ -355,6 +357,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 calls.hook(ready)
                 val close = calls.turn(main, NOTICE + helper.target).tool()
                 assertEquals(CLOSE_TOOL, close.str("name"))
+                assertEquals(ready.confirmation?.step, close.str("id"))
                 val args = close.getValue("input").jsonObject
                 assertEquals(setOf("message_id", "chose"), args.keys)
                 assertEquals(card().id, args.str("message_id"))
@@ -410,7 +413,7 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 routing { daemon.routes.register(this) }
                 val calls = Calls(client, daemon)
                 val ready = calls.wakeChoice(card())
-                val wrong = CardConfirmation(main.target, card().copy(choice = 0))
+                val wrong = ready.confirmation?.copy(card = card().copy(choice = 0))
                 calls.hook(ready.copy(confirmation = wrong))
                 calls.hook(ready.copy(turn = "wrong"))
                 calls.hook(ready.copy(token = "wrong"))

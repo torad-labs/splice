@@ -148,10 +148,11 @@ public class HelperGateway(
         if (bell.destination?.session != cli) return null
         val ready = withTimeoutOrNull(READY_MS) { coordinator.changes.first { coordinator.accepted(bell) } }
         if (!bell.choice) return tool
-        val card = coordinator.decide(bell, ready != null && CLOSE_DECISION in names) ?: return tool
+        val card = coordinator.decide(bell, ready != null && CLOSE_DECISION in names)
+            ?: return tool.copy(id = bell.stepId)
         val choice = requireNotNull(card.choice)
         return LocalTool(
-            "toolu_splice_card_${bell.token}",
+            bell.stepId,
             CLOSE_DECISION,
             buildJsonObject {
                 put("message_id", card.id)

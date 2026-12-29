@@ -22,7 +22,11 @@ type FetchFn = (
 type ReadAuthFn = () => Promise<string>
 type SleepFn = (ms: number) => Promise<unknown>
 type SubmitFn = (opts: { text: string; asUser?: true; wait: false }) => Promise<unknown>
-type CardConfirmation = { target: string; card: { id: string; revision: string; kind: string; choice?: number } }
+type CardConfirmation = {
+  target: string
+  card: { id: string; revision: string; kind: string; choice?: number }
+  step?: string
+}
 type HeldItem = { id: string; text: string; asUser: boolean; turnId: string; confirmation?: CardConfirmation }
 type ProjectAction = { token: string; thread?: string }
 
@@ -339,7 +343,10 @@ export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     if (e?.agentId) return next(e)
     const localClose = e.tool === 'mcp__session_info__close_decision' && e.tool_use_id.startsWith('toolu_splice_card_')
-    const item = heldQueue.find(row => row.confirmation && row.turnId === activeTurnId)
+    // Native coordination calls (including rearming the helper) can precede the model's tool.
+    // Only the reserved close or its text-only replacement may release this choice.
+    const item = heldQueue.find(row => row.confirmation && row.turnId === activeTurnId &&
+      (!row.confirmation.step || row.confirmation.step === e.tool_use_id))
     if (item && sessionId) {
       const confirmation = item.confirmation!
       const card = confirmation.card

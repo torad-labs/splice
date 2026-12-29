@@ -84,7 +84,10 @@ test.each(["chosen", "desk", "late"])("a %s decision uses its own signed ticket 
   const idle = Promise.withResolvers<Response>();
   const ready = Promise.withResolvers<void>();
   const receipt = Promise.withResolvers<string>();
-  const confirmation = { target: "local_chat", card: { id: "cmsg_exact", revision: "v1", kind: "choice", choice: 1 } };
+  const confirmation = {
+    target: "local_chat", step: "toolu_splice_card_one",
+    card: { id: "cmsg_exact", revision: "v1", kind: "choice", choice: 1 },
+  };
   const ticket = "project:option:ticket";
   const inbox = [Response.json({ id: ticket, text: "Choose green", asUser: true, confirmation })];
   const server = Bun.serve({
@@ -128,7 +131,8 @@ test.each(["chosen", "desk", "late"])("a %s decision uses its own signed ticket 
       tool: "mcp__session_info__close_decision", tool_use_id: "toolu_splice_card_one",
       message_id: "cmsg_exact", chose: 1,
     };
-    const call = scenario === "late" ? { tool: "ToolSearch", tool_use_id: "toolu_load" } : close;
+    await run("tool.call", { tool: "mcp__session_info__send_message", tool_use_id: "toolu_rearm" });
+    const call = scenario === "late" ? { tool: "ToolSearch", tool_use_id: confirmation.step } : close;
     const outcome = await run("tool.call", call, async () => "native result");
     if (scenario === "desk") {
       expect(outcome).toHaveProperty("deny");

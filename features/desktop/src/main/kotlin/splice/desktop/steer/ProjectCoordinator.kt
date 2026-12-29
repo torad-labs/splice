@@ -86,6 +86,13 @@ public class ProjectCoordinator internal constructor(
         return bell.id == message.id && bell.recipientTurn == turn
     }
 
+    internal fun confirmation(message: ProjectMessage, turn: String): CardConfirmation? {
+        val card = message.card ?: return null
+        val bell = book.read().mapNotNull { it.bell }.singleOrNull { it.id == message.id }
+        val step = bell?.takeIf { it.choice && it.recipientTurn == turn }?.stepId
+        return CardConfirmation(message.target, card, step)
+    }
+
     private fun bindRecipient(poll: ProjectPoll, event: ProjectHook): Boolean {
         val token = event.token ?: return false
         val bell = observedBinding(poll, event.session)?.bell ?: return false

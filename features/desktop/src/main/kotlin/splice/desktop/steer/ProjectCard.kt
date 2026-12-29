@@ -18,7 +18,7 @@ private const val UUID_VARIANT_MASK = 0x3fffffffffffffffL
 
 /** Echoed by the process holding the one-time ticket. Never accepted as a source of tool arguments. */
 @Serializable
-public data class CardConfirmation(val target: String, val card: ProjectCard)
+public data class CardConfirmation(val target: String, val card: ProjectCard, val step: String? = null)
 
 /** The bridge signs the full rendered decision ID, its revision, the intent and the zero-based choice. */
 @Serializable

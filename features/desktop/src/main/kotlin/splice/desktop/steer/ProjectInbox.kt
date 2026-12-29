@@ -133,7 +133,7 @@ public class ProjectInbox internal constructor(
             val message = row.message
             val ticket = "$PROJECT_TICKET${message.id}:${UUID.randomUUID()}"
             rows[rows.indexOf(row)] = row.copy(ticket = ticket, takenAt = now, turn = poll.turn)
-            val confirmation = message.card?.let { CardConfirmation(message.target, it) }
+            val confirmation = coordinator.confirmation(message, poll.turn)
             DeliveredSteer(ticket, message.text, confirmation = confirmation)
         }
     }
@@ -186,7 +186,7 @@ public class ProjectInbox internal constructor(
         val row = rows.singleOrNull { it.ticket == ticket } ?: return@edit false
         val message = row.message
         if (row.turn != poll.turn || message.session != event.session) return@edit false
-        val proof = message.card?.let { CardConfirmation(message.target, it) }
+        val proof = coordinator.confirmation(message, poll.turn)
         if (event.confirmation != proof || !matches(message, poll)) return@edit false
         verified(message) && available(message)
     }

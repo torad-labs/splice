@@ -14,6 +14,7 @@ package splice.lifecycle.units
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.core.util.SafeFailureText
 import splice.lifecycle.process.SystemctlClient
 import splice.storage.io.SecureFile
 import java.nio.file.Files
@@ -43,7 +44,7 @@ public class SpliceUnits(
      *  file that overrides splice's where one does. Nothing is enabled, started, stopped or restarted. */
     public fun lay(units: Map<String, ByteArray>) {
         val laid = units.filter { (name, bytes) -> write(name, bytes) }.keys
-        val retired = retireLegacy(units.keys)
+        val retired = retireLegacy(units.filter { (name, bytes) -> holds(name, bytes) }.keys)
         laid.forEach { output.line("splice: laid $it in $unitDir") }
         retired.forEach { output.line("splice: removed the $it splice wrote in $overrideDir, so its laid one runs") }
         units.keys.map(overrideDir::resolve).filter { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }.forEach {
@@ -122,18 +123,21 @@ public class SpliceUnits(
     }
 
     /** Removes the copies of [names] splice's earlier installs wrote into [overrideDir] while they still hold the
-     *  bytes [legacyRecord] recorded, and forgets those names; a copy someone changed since is theirs and stays.
-     *  Returns the names removed. */
+     *  bytes [legacyRecord] recorded, and forgets those names; a copy someone changed since is theirs and stays. One
+     *  that could not be removed is said and stays recorded, so the next lay tries again. Returns the names removed. */
     private fun retireLegacy(names: Set<String>): List<String> {
         val recorded = legacy()
         val due = recorded.keys.filter { it in names }
         if (due.isEmpty()) return emptyList()
-        val removed = due.filter { name ->
+        val ours = due.filter { name -> held(overrideDir.resolve(name))?.let(::sha256) == recorded[name] }
+        val removed = ours.filter { name ->
             val file = overrideDir.resolve(name)
-            held(file)?.let(::sha256) == recorded[name] &&
-                Cancellables.runCatchingBestEffort { Files.delete(file) }.isSuccess
+            Cancellables.runCatchingBestEffort { Files.delete(file) }
+                .onFailure { output.line("splice: could not remove its old $file (${SafeFailureText.render(it)})") }
+                .isSuccess
         }
-        val kept = recorded - due.toSet()
+        val stuck = ours - removed.toSet()
+        val kept = recorded.filterKeys { it !in due || it in stuck }
         Cancellables.runCatchingBestEffort {
             if (kept.isEmpty()) {
                 Files.deleteIfExists(legacyRecord)

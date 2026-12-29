@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.turn.TurnOutcome
+import splice.upstream.sse.StopSequenceCut
 
 private fun ev(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
 
@@ -92,6 +93,28 @@ class ResponsesStopSequenceTest {
         assertTrue(sink.calls.none { "</bl" in it || "extra" in it }, "nothing from the stop on reaches the client")
         assertEquals("</block>", outcome.stopSequence)
         assertEquals("ok", outcome.text.bodyText)
+
+        val split = RecordingSink()
+        val cut = StopSequenceCut(split, listOf("END"))
+        cut.addTextBlock("aE")
+        cut.addTextBlock("NDz")
+        assertEquals(listOf("addText:a"), split.calls, "a stop split between two whole blocks is found too")
+        assertEquals("END", cut.matched)
+
+        val unmatched = RecordingSink()
+        with(StopSequenceCut(unmatched, listOf("END"))) {
+            addTextBlock("aE")
+            closeAll()
+        }
+        assertEquals(listOf("addText:a", "closeAll", "addText:E"), unmatched.calls, "no stop followed the held text")
+
+        val rounds = StopSequenceCut(RecordingSink(), listOf("END"))
+        rounds.addTextBlock("old ")
+        rounds.roundBegins()
+        rounds.addTextBlock("newE")
+        rounds.discard()
+        rounds.addTextBlock("END")
+        assertEquals("old ", rounds.shownText, "a dropped round leaves what was settled before it")
     }
 
     @Test

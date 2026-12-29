@@ -72,7 +72,8 @@ function rig() {
       (!path.startsWith("/etc/claude-") && real(path.replace("/tmp/.X11-unix/X", "${bin}/X").replace("/tmp/.X", "${bin}/X"))) }));`);
   const begin = (...args: string[]) => {
     const child = spawn(process.execPath, ["--preload", preload, TOOL, ...args, "--root", root], {
-      env: { PATH: bin, HOME: person, SPLICE_JAR: join(bin, "app-all.jar") },
+      // Bun keeps its caches in HOME unless told otherwise, and that is the person's here.
+      env: { PATH: bin, HOME: person, SPLICE_JAR: join(bin, "app-all.jar"), BUN_INSTALL: join(dir, "bun"), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
     });
     clean.push(() => void child.kill("SIGKILL"));
     return child;

@@ -85,7 +85,7 @@ class HeadServerOversizedFrameTraceTest {
             name = ProviderName(key = "codex", label = "claudex"),
             catalog = solCatalog(),
             pinnedModel = "gpt-5.6-sol",
-            auth = FixedBearerAuth(),
+            auth = SignedInAuth(),
             locations = ProviderLocations(baseUrl = mock.baseUrl),
             watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
             loginCommand = "claudex login",

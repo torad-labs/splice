@@ -36,8 +36,8 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.WallClock
-import splice.head.FixedLogin
 import splice.head.HeadHealthCounters
+import splice.head.SignedInAuth
 import splice.head.admission.TurnQuota
 import splice.head.claudexProvider
 import splice.head.perf.PerfStats
@@ -173,7 +173,7 @@ class TurnEndingAccountingTest {
             PoolAccount(
                 label,
                 label == "one",
-                FixedLogin(),
+                SignedInAuth(),
                 AccountQuotaSource(quota::snapshot),
                 RateLimitCooldown(ElapsedClock { 0L }),
             )

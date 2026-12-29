@@ -114,7 +114,8 @@ internal class WorkerArtifactPins(
         if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) return false
         val name = directory.fileName.toString()
         if (!PIN_OWNER_NAME.matches(name)) return false
-        val pid = name.substringBefore('-').toLong()
+        // A number past Long is no process id, so nothing proves that directory's owner dead.
+        val pid = name.substringBefore('-').toLongOrNull() ?: return false
         val process = processes.inspect(pid)
         // Neither a missing recorded birth nor an unavailable observed birth proves a live owner dead.
         return when {

@@ -71,9 +71,18 @@ class ClaudeAccountPoolArmTest {
 
         val wired = assemble(paths)
 
-        val files = wired.accounts.map { it.quota.file }
-        assertEquals(files.distinct(), files, "no two logins share a quota snapshot")
-        assertEquals(paths.quotaFile(HEAD), wired.accounts.first().quota.file, "the caller's stays where it was")
+        val folders = paths.stateDir.resolve("claude-accounts").resolve(HEAD)
+        assertEquals("claude-code", wired.accounts.first().label)
+        assertEquals(listOf("claude-code", "home", "work"), wired.accounts.map { it.label }.sorted())
+        assertEquals(
+            mapOf(
+                "claude-code" to paths.quotaFile(HEAD),
+                "work" to folders.resolve("work").resolve("quota.json"),
+                "home" to folders.resolve("home").resolve("quota.json"),
+            ),
+            wired.accounts.associate { it.label to it.quota.file },
+            "the caller's stays where it was, and each added login's is in its own folder",
+        )
         assertTrue(wired.accounts.all { it.credential.present })
     }
 

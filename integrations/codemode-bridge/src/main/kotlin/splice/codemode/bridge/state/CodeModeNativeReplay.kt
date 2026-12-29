@@ -31,10 +31,10 @@ internal class CodeModeNativeReplay(
     private val origins = ancestors(records).flatMap { record ->
         record.carry.source().nativeReplay.map { CodeModeNativeOrigin(record, it) }
     }
-    private val replay = input.replayItems.groupBy { it.logicalOffset }.mapValues { (_, segments) ->
+    val replay = input.replayItems.groupBy { it.logicalOffset }.mapValues { (_, segments) ->
         segments.flatMap { it.items }
     }
-    private val nativeReplay = input.nativeSegments.groupBy { it.logicalOffset }.mapValues { (_, segments) ->
+    val nativeReplay = input.nativeSegments.groupBy { it.logicalOffset }.mapValues { (_, segments) ->
         segments.flatMap { it.items }
     }
 

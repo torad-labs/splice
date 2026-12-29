@@ -1,10 +1,11 @@
 // The probe's daemon is started on ports it released first, so what answers there may be a stranger. The management key
-// goes only to the daemon the probe spawned, and a daemon that never became ready is not left running.
+// goes only to the daemon the probe spawned, on the control port and on the head port, and a daemon that never became ready is not left running.
 import { expect, test } from "bun:test";
+import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isErrno } from "../gate/src/lib/handled-error";
+import { alive } from "../lib/testing/alive.ts";
 import { freePort } from "../lib/testing/ports.ts";
 import { startOwnedDaemon } from "./interactive-gateway";
 
@@ -22,22 +23,12 @@ Bun.serve({ hostname: "127.0.0.1", port: Number(/control_port = (\d+)/.exec(toml
   seen("control", req);
   return Response.json({ ok: true, pid: honest ? process.pid : 1 });
 } });
-Bun.serve({ hostname: "127.0.0.1", port: Number(/^port = (\d+)/m.exec(toml)[1]), fetch(req) {
+if (!existsSync(join(here, "headless"))) Bun.serve({ hostname: "127.0.0.1", port: Number(/^port = (\d+)/m.exec(toml)[1]), fetch(req) {
   seen("head", req);
   return req.headers.get("authorization") ? Response.json({ data: [] }) : new Response("no", { status: 401 });
 } });
 `;
 const KEY = "synthetic-management-key";
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    if (isErrno(err, "ESRCH")) return false;
-    throw err;
-  }
-}
 
 async function rig(honest: boolean) {
   const dir = mkdtempSync(join(tmpdir(), "probe-ownership-"));
@@ -50,7 +41,7 @@ async function rig(honest: boolean) {
   const start = () => startOwnedDaemon([process.execPath, join(dir, "stub.ts")], dir,
     { PATH: process.env.PATH ?? "/usr/bin:/bin", SPLICE_CONFIG: config }, { control, head }, join(dir, "mgmt-key"));
   const read = (name: string) => readFileSync(join(dir, name), "utf8");
-  return { dir, start, read };
+  return { dir, head, start, read };
 }
 
 test("a stranger on the control port never receives the management key, and the spawned daemon is stopped", async () => {
@@ -68,12 +59,33 @@ test("a stranger on the control port never receives the management key, and the 
 
 test("the daemon that answers as the spawned child is ready once its head accepts the key", async () => {
   const { dir, start, read } = await rig(true);
-  const daemon = await start();
+  let daemon: ChildProcess | undefined;
   try {
+    daemon = await start();
     expect(daemon.pid).toBe(Number(read("stub.pid")));
     expect(read("seen.log")).toContain(`head /v1/models Bearer ${KEY}`);
   } finally {
-    process.kill(-daemon.pid!, "SIGKILL");
+    if (daemon) process.kill(-daemon.pid!, "SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stranger on the head port never receives the management key, though the control port is the spawned daemon's", async () => {
+  const { dir, head, start, read } = await rig(true);
+  writeFileSync(join(dir, "headless"), "");
+  const seen: (string | null)[] = [];
+  const stranger = Bun.serve({ hostname: "127.0.0.1", port: head, fetch(req) {
+    seen.push(req.headers.get("authorization"));
+    return Response.json({ data: [] });
+  } });
+  let daemon = undefined as ChildProcess | undefined;
+  try {
+    await expect(start().then(started => { daemon = started; })).rejects.toThrow("head port belongs to a different process");
+    expect(seen).toEqual([]);
+    expect(alive(Number(read("stub.pid")))).toBe(false);
+  } finally {
+    if (daemon) process.kill(-daemon.pid!, "SIGKILL");
+    await stranger.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
 });

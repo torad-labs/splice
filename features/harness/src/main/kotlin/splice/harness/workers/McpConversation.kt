@@ -38,7 +38,12 @@ internal class McpConversation(private val wire: McpWire) {
     private suspend fun opening(): WorkerEnd? {
         val answer = ask("initialize", initialization(), null) ?: return WorkerEnd.Failed("it ended before it answered")
         if (answer[ERROR] != null) return WorkerEnd.Failed("it refused to open the conversation")
-        JsonScalars.str(answer[RESULT] as? JsonObject, "protocolVersion")?.let(wire::negotiated)
+        val result = answer[RESULT] as? JsonObject ?: return WorkerEnd.Failed("its answer holds no result")
+        val version = JsonScalars.strOrEmpty(result["protocolVersion"])
+        if (version !in MCP_PROTOCOL_VERSIONS) {
+            return WorkerEnd.Failed("splice does not speak its MCP version ($version)")
+        }
+        wire.negotiated(version)
         wire.post(notification("notifications/initialized"))
         return null
     }
@@ -159,6 +164,9 @@ internal class McpConversation(private val wire: McpWire) {
 private const val VERSION_KEY = "jsonrpc"
 private const val JSONRPC_VERSION = "2.0"
 private const val MCP_PROTOCOL_VERSION = "2025-06-18"
+
+// why: every published MCP version so far; opening a conversation and calling a tool are the same in each.
+private val MCP_PROTOCOL_VERSIONS = setOf("2024-11-05", "2025-03-26", MCP_PROTOCOL_VERSION, "2025-11-25")
 
 // why: JSON-RPC 2.0 reserves -32601 for "Method not found" (spec section 5.1); a request the server sends this
 // client for a method it does not have is answered with it.

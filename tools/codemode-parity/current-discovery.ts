@@ -25,7 +25,7 @@ export function assertDeferredDiscovery(value: any, nonce: string): void {
     ["hidden-tool", { value: `old-${nonce}` }, `client-result-0-${nonce}`], ["fresh.tool", { value: `new-${nonce}` }, `client-result-1-${nonce}`],
   ]);
   assert.equal(new Set(value.callbacks.map((item: any) => item.id)).size, 2, "callbacks must have distinct actual ownership");
-  assert.ok(value.outcomes.every((item: any) => item === "Success"), "discovery flow did not finish all production turns");
+  assert.deepEqual(value.outcomes, ["Success", "Success", "Success"], "discovery flow did not finish all production turns");
   const posted = value.posted.at(-1); assert.ok(Array.isArray(posted));
   assert.equal(posted.some((item: any) => ["tool_search_call", "tool_search_output"].includes(item.type)), false, "nested discovery became unrelated top-level search history");
   for (const [version, name, resultStage] of [["old", "hidden_tool", 0], ["new", "fresh_tool", 1]] as const) {
@@ -36,6 +36,7 @@ export function assertDeferredDiscovery(value: any, nonce: string): void {
     assert.match(search.tools[0].description, /Lookup value/); assert.match(search.tools[0].description, /Promise</);
     assert.deepEqual(result(posted, `invoke-${version}-${nonce}`), [{ type: "input_text", text: name }, { type: "input_text", text: `client-result-${resultStage}-${nonce}` }]);
   }
+  assert.equal(value.declarations.length, 3, "every production turn must declare its tools");
   for (const declaration of value.declarations) {
     const offered = declaredTools(declaration).filter((tool: any) => tool.name === "exec"); assert.equal(offered.length, 1, "production declaration must offer exec once");
     const exec = offered[0];

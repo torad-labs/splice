@@ -11,6 +11,8 @@ internal class SessionReadResume(
     private val out: TerminalOutput,
     private val err: TerminalOutput,
 ) {
+    private val problems = SeatdProblems(err)
+
     fun read(args: List<String>): Int? {
         val parsed = SessionFlagParser(setOf(FLAG_SINCE), setOf(FLAG_CAPTURE, SEATD_JSON_FLAG)).parse(args)
         val name = parsed?.words?.singleOrNull() ?: return null
@@ -41,13 +43,13 @@ internal class SessionReadResume(
 
     private fun runRead(name: String, since: String?, capture: Boolean, jsonOut: Boolean): Int =
         when (val statusReply = seatd.status(name)) {
-            SeatdReply.MissingBinary -> missingSeatd()
-            is SeatdReply.Failed -> failed(statusReply)
+            SeatdReply.MissingBinary -> problems.missing()
+            is SeatdReply.Failed -> problems.failed(statusReply)
             is SeatdReply.Ok -> {
                 val screenReply = if (capture) seatd.capture(name) else seatd.readScreen(name, since)
                 when (screenReply) {
-                    SeatdReply.MissingBinary -> missingSeatd()
-                    is SeatdReply.Failed -> failed(screenReply)
+                    SeatdReply.MissingBinary -> problems.missing()
+                    is SeatdReply.Failed -> problems.failed(screenReply)
                     is SeatdReply.Ok -> {
                         val snapshot = SessionFormatting.parseRead(
                             name,
@@ -77,8 +79,8 @@ internal class SessionReadResume(
 
     private fun runResume(name: String, sessionId: String?, attach: Boolean, jsonOut: Boolean): Int =
         when (val reply = seatd.resume(name, sessionId)) {
-            SeatdReply.MissingBinary -> missingSeatd()
-            is SeatdReply.Failed -> failed(reply)
+            SeatdReply.MissingBinary -> problems.missing()
+            is SeatdReply.Failed -> problems.failed(reply)
             is SeatdReply.Ok -> {
                 if (attach) {
                     attachResumed(name)
@@ -90,8 +92,8 @@ internal class SessionReadResume(
         }
 
     private fun attachResumed(name: String): Int = when (val attached = seatd.attach(name)) {
-        SeatdReply.MissingBinary -> missingSeatd()
-        is SeatdReply.Failed -> failed(attached)
+        SeatdReply.MissingBinary -> problems.missing()
+        is SeatdReply.Failed -> problems.failed(attached)
         is SeatdReply.Ok -> 0
     }
 
@@ -109,16 +111,6 @@ internal class SessionReadResume(
         if (peer is PeerLookupOutcome.Unavailable) {
             err.line("splice session: peer status unavailable (${peer.reason})")
         }
-    }
-
-    private fun missingSeatd(): Int {
-        err.line("splice session: $SEATD_MISSING_MESSAGE")
-        return 1
-    }
-
-    private fun failed(reply: SeatdReply.Failed): Int {
-        err.line("splice session: ${reply.reason}")
-        return if (reply.exitCode == 0) 1 else reply.exitCode
     }
 }
 

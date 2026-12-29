@@ -11,6 +11,7 @@ import splice.storage.io.JsonlAppendProof
 import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.APPEND
 
 class PerfSessionAccountIndexTest {
     @TempDir
@@ -21,6 +22,22 @@ class PerfSessionAccountIndexTest {
 
     private fun row(ts: Long, session: String, account: String): String =
         """{"ts":$ts,"outcome":"ok","session_id":"$session","account":"$account"}"""
+
+    /** Reads a line's facts with field names of its own, as one source does. */
+    private fun decoder(): PerfLineDecode {
+        val rows = PerfRowDecode(PerfFieldNames(1024))
+        return PerfLineDecode { raw ->
+            val parsed = rows.decode(raw).getOrThrow()
+            PerfCachedLine(
+                parsed.row,
+                parsed.numericBytes,
+                null,
+                PerfModelHint.UNSEEN,
+                PerfDropsHint(false, null),
+                false,
+            )
+        }
+    }
 
     @Test
     fun `restart seed selects newest known full session identity despite delayed append order`() {
@@ -61,6 +78,19 @@ class PerfSessionAccountIndexTest {
             }
         }
         assertEquals("account-0", PerfRowsFileSource(file).account("session-0"))
+
+        // An index with room for one long account name keeps its limit when the other session's account comes too.
+        val asked = setOf("first", "second")
+        val named = "a".repeat(60_000)
+        val two = home.resolve("two-perf.jsonl")
+        Files.writeString(two, row(10, "first", named) + "\n")
+        val roomy = PerfSessionAccountIndex()
+        PerfRowsFileSource(two, sessionAccounts = roomy).sessionAccounts(asked)
+        Files.writeString(two, row(20, "second", "other") + "\n", APPEND)
+        val tight = PerfSessionAccountIndex(limitBytes = roomy.retainedBytes)
+        val held = PerfRowsFileSource(two, sessionAccounts = tight).sessionAccounts(asked)
+        assertEquals(mapOf("first" to named), held.accounts)
+        assertTrue(tight.retainedBytes <= roomy.retainedBytes, "${tight.retainedBytes} of ${roomy.retainedBytes}")
     }
 
     @Test
@@ -122,7 +152,7 @@ class PerfSessionAccountIndexTest {
         Files.writeString(file, row(10, "session", "complete") + "\n" + row(20, "session", "partial"))
         val source = PerfRowsFileSource(file)
         assertEquals("partial", source.account("session"))
-        Files.writeString(file, "garbage", java.nio.file.StandardOpenOption.APPEND)
+        Files.writeString(file, "garbage", APPEND)
         assertEquals("complete", source.account("session"))
     }
 
@@ -132,19 +162,11 @@ class PerfSessionAccountIndexTest {
         val current = home.resolve("perf.jsonl")
         Files.writeString(archived, row(10, "older", "old-account") + "\n")
         Files.writeString(current, row(20, "recent", "recent-account") + "\n")
-        val decoder = PerfRowDecode(PerfFieldNames(1024))
         var decodedBytes = 0L
+        val rows = decoder()
         val decode = PerfLineDecode { raw ->
             decodedBytes += raw.toByteArray(Charsets.UTF_8).size
-            val parsed = decoder.decode(raw).getOrThrow()
-            PerfCachedLine(
-                parsed.row,
-                parsed.numericBytes,
-                null,
-                PerfModelHint.UNSEEN,
-                PerfDropsHint(false, null),
-                false,
-            )
+            rows.decode(raw)
         }
         val index = PerfSessionAccountIndex(scanBytes = Files.size(current), scanGenerations = 1)
         val ids = setOf("older", "recent", "absent")
@@ -154,8 +176,12 @@ class PerfSessionAccountIndexTest {
         val before = decodedBytes
         assertEquals(snapshot, index.accounts(ids, listOf(archived), listOf(current), decode))
         assertEquals(before, decodedBytes, "even unresolved older sessions do not trigger a second seed")
-        val full = PerfSessionAccountIndex().accounts(setOf("absent"), listOf(archived), listOf(current), decode)
-        assertTrue(full.accounts.isEmpty())
+        val full = PerfSessionAccountIndex().accounts(ids, listOf(archived), listOf(current), decode)
+        assertEquals(
+            mapOf("older" to "old-account", "recent" to "recent-account"),
+            full.accounts,
+            "an index that reads every generation knows the older session, and no history knows the absent one",
+        )
     }
 
     @Test
@@ -165,18 +191,7 @@ class PerfSessionAccountIndexTest {
         val second = row(20, "recent", "recent-account") + "\n"
         Files.writeString(file, first + second)
         val reader = PerfAccountRows(second.toByteArray(Charsets.UTF_8).size.toLong())
-        val decoder = PerfRowDecode(PerfFieldNames(1024))
-        val decode = PerfLineDecode { raw ->
-            val parsed = decoder.decode(raw).getOrThrow()
-            PerfCachedLine(
-                parsed.row,
-                parsed.numericBytes,
-                null,
-                PerfModelHint.UNSEEN,
-                PerfDropsHint(false, null),
-                false,
-            )
-        }
+        val decode = decoder()
         val version = JsonlAppendProof.version(file)
         val scanned = reader.scan(
             PerfAccountRows.Generation(file, version),

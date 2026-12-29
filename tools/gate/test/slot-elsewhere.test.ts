@@ -104,6 +104,8 @@ describe("Gradle on another machine", () => {
     const installed = worktree([matching]);
     expect(noMachineFor(installed.location({ RUNNER_STATUS: "75" }))).toBeUndefined();
     for (const status of [64, 75, 255]) expect(await installed.run(checks, { RUNNER_STATUS: String(status) })).toBe(status);
+    // A runner that only queues the job answers 0 at once. Gradle has judged nothing.
+    expect(await installed.run(checks, { RUNNER_STATUS: "0" })).toBe(75);
     expect(installed.builtHere()).toBe(false);
   });
 

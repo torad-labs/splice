@@ -67,9 +67,11 @@ if (process.platform !== "darwin" && process.env.CAPTURE_HERE !== "1") {
   process.exit(0);
 }
 
+// --out can name any folder, so only what an earlier run left is cleared from it: its report and its pictures
 const dir = join(ROOT, out || join("build", "reply-view-captures", "here"));
-rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir, { recursive: true });
+const OURS = new RegExp(`^(report\\.txt|(${SCENES.join("|")})-(${THEMES.join("|")})-\\d+(-screen)?\\.png)$`);
+for (const f of readdirSync(dir)) if (OURS.test(f)) rmSync(join(dir, f));
 
 const LIVE: Ev[] = [
   ev("hello", { session: SESSION, live: ["L1"] }),
@@ -89,9 +91,12 @@ const SETTLE: Msg[] = [
 ];
 
 async function openAll(page: Page) {
-  for (const d of await page.locator(".rv details").all()) {
-    if (!(await d.evaluate((el) => (el as HTMLDetailsElement).open))) await d.locator("summary").first().click().catch(() => {});
+  const folds = page.locator(".rv details");
+  for (const d of await folds.all()) {
+    if (!(await d.evaluate((el) => (el as HTMLDetailsElement).open))) await d.locator("summary").first().click();
   }
+  const closed = await folds.evaluateAll((els) => els.filter((d) => !(d as HTMLDetailsElement).open).length);
+  if (closed) throw new Error(`${closed} folds stayed closed`);
 }
 
 async function scene(st: Stub, s: Scene, size: typeof PHONE, theme: Theme): Promise<Opened> {

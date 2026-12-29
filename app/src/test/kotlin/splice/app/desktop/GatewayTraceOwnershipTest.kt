@@ -322,6 +322,14 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
                 for (key in listOf("box", "providers.box")) {
                     assertEquals((key != owner).toString(), get("$key/capture").text("enabled"), key)
                 }
+                turn(gateway = true)
+                turn(gateway = false)
+                val other = if (owner == "box") "providers.box" else "box"
+                assertEquals("0", get("$owner/trace/kept").text("records"), "$owner is off, so it kept neither turn")
+                val kept = trace(other, "--last", "9", "--json").map { Json.parseToJsonElement(it).jsonObject }
+                assertEquals(1, kept.mapNotNull { it["turn"] }.distinct().size, "$other kept its own turn alone: $kept")
+                val said = read(other).getValue("client").jsonObject.text("body")
+                assertEquals(other == "box", "listener-message" in said, "$other: $said")
             }
         }
     }

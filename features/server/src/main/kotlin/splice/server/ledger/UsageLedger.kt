@@ -116,7 +116,8 @@ internal class UsageLedger(
     suspend fun between(from: Instant, to: Instant, person: String? = null): List<LedgerRow> = withContext(io) {
         val (held, span) = synchronized(state) {
             fold()
-            index.held(from, to) to index.span(from, to)
+            val rows = index.held(from, to)
+            rows to if (rows == null) index.span(from, to) else null
         }
         val rows = held ?: span?.let { reread(it) }.orEmpty().filter { Instant.parse(it.at) in from..<to }
         rows.filter { row -> person == null || row.person == person }

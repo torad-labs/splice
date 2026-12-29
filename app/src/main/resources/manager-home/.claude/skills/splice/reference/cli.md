@@ -89,12 +89,13 @@ daemon use is the restart and probe it offers at the end (`AddCommand.kt`). `sta
 | 1 | The verb ran and failed or refused. A verb that refuses prints one line starting `splice:` |
 | 2 | The verb is unknown or its words are not a verb's: usage printed |
 | 3 | `check-config`: splice would refuse to boot on this `splice.toml`; every finding is printed. `peer`: the daemon is not answering |
-| 4 | `peer` only: rate limited (429) |
+| 4 | An answer is needed before the verb can finish, and it prints the options. `install`: a command was left out because its name is taken. `upgrade` and `restart`: a choice about the config is open. `peer`: rate limited (429) |
 | 5 | `peer` only: the transport failed (502 or 503), such as a peer whose helper is not running |
 
 `doctor` exits 1 only on a real failure (a stopped daemon or an unused unsigned head is not one). `models`
-exits 1 when a declared row is over a published ceiling or no longer served. `install` exits 1 when a
-wrapper name is taken or the head is unknown. `upgrade` exits 1 when it refused or the wait expired.
+exits 1 when a declared row is over a published ceiling or no longer served. `install` exits 4 when it linked
+the free names and left a taken one out, and 1 when it refused. `upgrade` exits 4 when it needs an answer (see
+upgrade below), and 1 when it refused with nothing to choose or the wait expired.
 
 Source: `Cli.kt` (2 and the `guarded` failure boundary), `ConfigPreflight.kt:22-56` (`CONFIG_REFUSED_EXIT = 3`),
 `DoctorCommand.kt` (verdict), `ModelsCommand.kt:46` (true when providers agree), `Command.kt:60-72` (install).
@@ -170,27 +171,35 @@ The console's Sessions page uses "ended" for what this verb calls `gone` (see ac
 splice usage --json
 ```
 
-Prints every command's logins and their plan windows as one JSON document on one line, for a program that reads
+Prints every provider's logins and their plan windows as one JSON document on one line, for a program that reads
 them when it needs them (a menu that opens, a window that comes back). It asks the running daemon once; it keeps
 nothing and watches nothing. The shape:
 
 ```
-{"version":1,"commands":[{"head":"<head key>","command":"<what the person types>","next":"<label>"|null,
-  "next_model":"<model>"|null,
+{"version":2,"providers":[{"provider":"<provider key>","label":"<name>","served":true|false,"left_out":"<why>"|null,
+  "next":"<label>"|null,"next_model":"<model>"|null,
+  "status":"<STATUS>","open_accounts":N,"total_accounts":N,"earliest_reset_epoch_seconds":N|null,
   "accounts":[{"label":"<label>"|null,"name":"<display name>","kind":"<kind>","plan":"<plan>"|null,
     "five_hour":{"used_percent":N,"resets_at_epoch_seconds":N,"current":true|false}|null,
     "seven_day":{"used_percent":N,"resets_at_epoch_seconds":N,"current":true|false}|null,
     "models":[{"model":"<model>","used_percent":N,"resets_at_epoch_seconds":N}],
     "held":[{"model":"<model>","until_epoch_seconds":N}],
-    "observed_at_epoch_seconds":N|null}]}]}
+    "observed_at_epoch_seconds":N|null,"available":true|false,"unavailable_reason":"<why>"|null}]}]}
 ```
 
-`next` is the login the command's next request goes to, where the command has several; which login a running
+There is one entry per provider that has a login, whether or not a command of its own runs it. `served` says whether the
+gateway serves the provider, and `left_out` why not. `status` sums its logins up: `available`, `partial`,
+`exhausted`, `unknown`, `unauthenticated`, `not_ready` (its runtime is down or loading) or `no_models`.
+`open_accounts` of `total_accounts` can take a request now, and `earliest_reset_epoch_seconds` is when the first
+used-up window resets. On a login, `available` and `unavailable_reason` say the same for it alone. Version 1, before 0.7.0, had
+`commands`, one entry per command; a program that reads it finds no such list now.
+
+`next` is the login the provider's next request goes to, where the provider has several; which login a running
 session is on is that session's own fact and is not here. `next_model` is the model that answer is for: the one most
-of the command's recent turns asked for, null until a turn has named one. A login can be out of one model's week and
+of the provider's recent turns asked for, null until a turn has named one. A login can be out of one model's week and
 still serve the others, so a turn of another model may go to another login, and `held` says which models each login
-cannot serve. `label` is the name the command's pool knows a login by,
-which is what `next` holds, and null for a command with one login. A window is null where the provider gave no reading of it, and its
+cannot serve. `label` is the name the provider's pool knows a login by,
+which is what `next` holds, and null for a provider with one login. A window is null where the provider gave no reading of it, and its
 `current` is false once its reset has passed with no newer reading. `models` holds a plan's per-model weeks,
 `held` the models a login cannot serve yet and until when, `observed_at_epoch_seconds` when the login was last
 heard. A command with no login is left out. Within one `version`, fields are only added. When the daemon gave no

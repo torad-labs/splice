@@ -40,9 +40,10 @@ internal class NativeCodexMcpFiles(paths: StatePaths) {
             throw NativeCodexMcpConfigFailure("Could not read the Codex user configuration layer.", failure)
         }
 
-    public suspend fun prepareWrite(target: Path, secure: Boolean): Boolean =
+    /** Backs [target] up and makes it owner-only before Codex writes headers or environment values into it. */
+    public suspend fun prepareWrite(target: Path): Boolean =
         withContext(ioDispatcher) {
-            backupIfPresent(target) && ensureSecureBeforeWrite(target, secure)
+            backupIfPresent(target) && ensureSecureBeforeWrite(target)
         }
 
     public suspend fun tighten(target: Path): Boolean = withContext(ioDispatcher) { tightenOnIo(target) }
@@ -70,12 +71,8 @@ internal class NativeCodexMcpFiles(paths: StatePaths) {
         return true
     }
 
-    private fun ensureSecureBeforeWrite(target: Path, secure: Boolean): Boolean =
-        when {
-            !secure -> true
-            Files.exists(target) -> tightenOnIo(target)
-            else -> createSecureConfig(target)
-        }
+    private fun ensureSecureBeforeWrite(target: Path): Boolean =
+        if (Files.exists(target)) tightenOnIo(target) else createSecureConfig(target)
 
     private fun createSecureConfig(target: Path): Boolean =
         try {

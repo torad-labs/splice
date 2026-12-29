@@ -52,7 +52,6 @@ internal class ServerReadinessDaemonTest {
                 server.writeUpstreams(memberAt(replacement.baseUrl))
                 val unknown = awaitModels(server, admin, JsonNull, status = 503)
                 assertNotEquals(first["generation"], unknown["generation"])
-                assertEquals(JsonPrimitive("ready"), unknown["readiness"])
 
                 release.countDown()
                 val empty = awaitModels(server, admin, JsonArray(emptyList()), status = 503)

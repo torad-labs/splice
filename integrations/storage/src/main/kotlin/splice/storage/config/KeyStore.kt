@@ -310,7 +310,7 @@ public class KeyStore(
 
     /** The tryLock poll half of [withStoreLock] (split: depth wall). Throws on a wedged peer. */
     private fun acquireBounded(channel: FileChannel): java.nio.channels.FileLock {
-        val deadline = System.currentTimeMillis() + LOCK_WAIT_MS
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LOCK_WAIT_MS)
         while (true) {
             val lock = try {
                 channel.tryLock()
@@ -319,7 +319,7 @@ public class KeyStore(
                 null // held by this JVM via another channel — same contention, same poll
             }
             if (lock != null) return lock
-            check(System.currentTimeMillis() < deadline) {
+            check(System.nanoTime() - deadline < 0) {
                 "keys.toml locked by a peer for over ${LOCK_WAIT_MS}ms; refusing to write, existing keys preserved"
             }
             Thread.sleep(LOCK_POLL_MS)

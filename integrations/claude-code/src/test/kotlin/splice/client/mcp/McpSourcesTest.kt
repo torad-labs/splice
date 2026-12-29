@@ -54,34 +54,29 @@ class McpSourcesTest {
 
     @Test
     fun `every reader is honestly empty on an untouched dir, then non-empty once fixtures exist`(@TempDir home: Path) {
-        val untouched = listOf(
+        fun scans() = listOf(
             GlobalMcpServersReader(home)(),
             ProjectMcpServersReader(home)(),
             RepoMcpJsonReader(home)(),
             PluginMcpJsonReader(home)(),
             PluginInlineReader(home)(),
         )
-        untouched.forEach { scan -> assertTrue(scan.registrations.isEmpty(), "${scan.kind} on an empty dir") }
+        scans().forEach { scan -> assertTrue(scan.registrations.isEmpty(), "${scan.kind} on an empty dir") }
         writeFixtures(home)
-        listOf(
-            GlobalMcpServersReader(home)(),
-            ProjectMcpServersReader(home)(),
-            RepoMcpJsonReader(home)(),
-            PluginMcpJsonReader(home)(),
-            PluginInlineReader(home)(),
-        ).forEach { scan ->
+        scans().forEach { scan ->
             assertTrue(scan.registrations.isNotEmpty(), "${scan.kind} found nothing with fixtures present")
         }
     }
 
     @Test
-    fun `a plugins dir shared by a symlink is counted once, not once per home that links to it`(@TempDir home: Path) {
-        val realPlugins = home.resolve(".claude").resolve("plugins")
+    fun `a plugins dir that is a symlink is read, and counted once for the homes linking to it`(@TempDir home: Path) {
+        val realPlugins = home.resolve("dotfiles").resolve("plugins")
         realPlugins.resolve("cache/mp/plug1/1.0.0").createDirectories()
         realPlugins.resolve("cache/mp/plug1/1.0.0/.mcp.json")
             .writeText("""{"mcpServers":{"shared-tool":{"command":"npx"}}}""")
-        home.resolve(".claude-work").createDirectories()
-        Files.createSymbolicLink(home.resolve(".claude-work").resolve("plugins"), realPlugins)
+        for (name in listOf(".claude", ".claude-work")) {
+            Files.createSymbolicLink(home.resolve(name).createDirectories().resolve("plugins"), realPlugins)
+        }
 
         val scan = PluginMcpJsonReader(home)()
         assertEquals(1, scan.rootsScanned.size, scan.rootsScanned.toString())

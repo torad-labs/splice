@@ -13,8 +13,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import ts from "typescript";
 import { childrenOf, declarationModifiers, declarationName, directChild, functionName, namedOf, propertyName } from "./kotlin-source/ast.ts";
-import { kotlinParser, TEST_ANNOTATIONS, type TsNode } from "./kotlin-source/core.ts";
+import { parseKotlin, TEST_ANNOTATIONS, type TsNode } from "./kotlin-source/core.ts";
 import { extractStringLiteral } from "./kotlin-source/strings.ts";
+import { workingTreeFiles } from "./sources.ts";
 
 export type Fault = "asserts-nothing" | "echo" | "counts-calls" | "no-entrance";
 
@@ -65,7 +66,7 @@ interface Source {
   readonly units: readonly Unit[];
   /** Kotlin: the package. TypeScript: none. */
   readonly home: string | undefined;
-  /** Kotlin: each name an import brings, by its full path. TypeScript: by the file it is imported from. */
+  /** The `shared` key (Declarations) of each name an import brings, under the name it has here. */
   readonly imports: ReadonlyMap<string, string>;
 }
 
@@ -141,7 +142,7 @@ function readKotlin(node: TsNode, unit: Unit, values: Set<string>): void {
 }
 
 function kotlinSource(file: string, text: string): Source {
-  const tree = kotlinParser.parse(text);
+  const tree = parseKotlin(text);
   if (!tree) throw new Error(`test-worth: ${file} could not be parsed`);
   const units: Unit[] = [];
   const add = (node: TsNode, name: string | undefined, isTest: boolean): void => {
@@ -185,6 +186,17 @@ function tsCallee(call: ts.CallExpression): string {
   return ts.isPropertyAccessExpression(target) ? target.name.text : "";
 }
 
+const isFunction = (node: ts.Node): boolean => ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+
+/** The test [node] registers: its title, and what is judged as its body. */
+function registeredTest(node: ts.Node): { title: ts.Expression; parts: readonly ts.Node[] } | undefined {
+  if (!ts.isCallExpression(node)) return undefined;
+  const [title, ...rest] = node.arguments;
+  if (!title || !rest.some(isFunction)) return undefined;
+  const root = node.expression.getText().split(/[.(]/)[0];
+  return root === "test" || root === "it" ? { title, parts: [node.expression, ...rest] } : undefined;
+}
+
 /** The `expect(...)` a matcher such as `.not.toEqual(...)` hangs on. */
 function expectBelow(node: ts.Expression): ts.CallExpression | undefined {
   let at: ts.Expression = node;
@@ -193,6 +205,8 @@ function expectBelow(node: ts.Expression): ts.CallExpression | undefined {
 }
 
 function readTs(node: ts.Node, unit: Unit, values: Set<string>): void {
+  // A test a function registers is a unit of its own.
+  if (registeredTest(node)) return;
   if (ts.isStringLiteralLike(node)) addValue(values, node.text);
   else if (ts.isNumericLiteral(node)) addValue(values, node.text);
   else if (ts.isIdentifier(node)) unit.refs.add(node.text);
@@ -223,41 +237,53 @@ function readTs(node: ts.Node, unit: Unit, values: Set<string>): void {
 function tsSource(file: string, text: string): Source {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const units: Unit[] = [];
-  const add = (node: ts.Node, name: string, isTest: boolean, parts: readonly ts.Node[] = [node]): void => {
+  const add = (node: ts.Node, name: string, isTest: boolean, parts: readonly ts.Node[] = [node]): Unit => {
     const unit = unitOf(name, file, source.getLineAndCharacterOfPosition(node.getStart()).line + 1, isTest, true);
     for (const part of parts) readTs(part, unit, unit.given);
     unit.refs.delete(name);
     units.push(unit);
+    return unit;
   };
-  const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node)) {
-      const root = node.expression.getText().split(/[.(]/)[0] ?? "";
-      const [title, ...rest] = node.arguments;
-      const body = rest.findLast((argument) => ts.isArrowFunction(argument) || ts.isFunctionExpression(argument));
-      if ((root === "test" || root === "it") && title && body) {
-        add(node, ts.isStringLiteralLike(title) ? title.text : title.getText(), true, [node.expression, ...rest]);
-        return;
+  const factories = new Set<string>();
+  const calls: ts.CallExpression[] = [];
+  /** [within] is the function around [node]. What it declares is its own, but the tests it registers are the file's. */
+  const visit = (node: ts.Node, within?: string): void => {
+    const registered = registeredTest(node);
+    if (registered) {
+      const { title, parts } = registered;
+      const unit = add(node, ts.isStringLiteralLike(title) ? title.text : title.getText(), true, parts);
+      if (within !== undefined) {
+        unit.refs.add(within);
+        factories.add(within);
       }
-    }
-    if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) {
-      add(node, node.name.text, false);
       return;
     }
-    if (ts.isVariableDeclaration(node) && node.initializer) {
-      for (const name of namesOf(node.name)) add(node, name, false);
+    if (ts.isCallExpression(node)) calls.push(node);
+    if (within === undefined && (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) {
+      const name = node.name.text;
+      add(node, name, false);
+      ts.forEachChild(node, (child) => visit(child, name));
       return;
     }
-    ts.forEachChild(node, visit);
+    if (within === undefined && ts.isVariableDeclaration(node) && node.initializer) {
+      const names = namesOf(node.name);
+      for (const name of names) add(node, name, false);
+      if (isFunction(node.initializer)) ts.forEachChild(node.initializer, (child) => visit(child, names[0]));
+      return;
+    }
+    ts.forEachChild(node, (child) => visit(child, within));
   };
   visit(source);
+  // What a caller hands a function that registers tests is part of those tests.
+  for (const call of calls) if (factories.has(tsCallee(call))) add(call, tsCallee(call), false, call.arguments);
   const imports = new Map<string, string>();
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
     const path = statement.moduleSpecifier.text;
     if (!path.startsWith(".")) continue;
-    const from = normalize(join(dirname(file), path)).replace(/\.js$/, "");
+    const from = normalize(join(dirname(file), path)).replace(/\.(?:js|tsx?)$/, "");
     const names = statement.importClause?.namedBindings;
-    if (names && ts.isNamedImports(names)) for (const name of names.elements) imports.set(name.name.text, from);
+    if (names && ts.isNamedImports(names)) for (const name of names.elements) imports.set(name.name.text, `${from}#${(name.propertyName ?? name.name).text}`);
   }
   return { file, units, home: undefined, imports };
 }
@@ -292,7 +318,7 @@ class Declarations {
     const own = source.units.filter((one) => one.name === name && !one.isTest);
     if (own.length > 0) return own;
     const from = source.imports.get(name);
-    if (source.home === undefined) return from === undefined ? [] : (this.shared.get(`${from.replace(/\.tsx?$/, "")}#${name}`) ?? []);
+    if (from === undefined && source.home === undefined) return [];
     return this.shared.get(from ?? `${source.home}.${name}`)?.filter((one) => one.isTopLevel) ?? [];
   }
 }
@@ -380,8 +406,7 @@ export function testWorthProblems(findings: readonly TestFinding[], baseline: st
     const most = allowed.get(key) ?? 0;
     if (count <= most) continue;
     const here = findings.filter((finding) => keyOf(finding) === key);
-    const [first] = here;
-    if (!first) continue;
+    const first = here[0]!;
     const named = most === 0 ? here.map(({ line, name }) => `\n        ${first.file}:${line} "${name}"`).join("") : "";
     problems.push(`${first.fault}: ${first.file} has ${count}, and ${most} allowed: ${first.why}. ${INSTEAD[first.fault]}${named}`);
   }
@@ -393,9 +418,7 @@ export function testWorthProblems(findings: readonly TestFinding[], baseline: st
 }
 
 export function testSourcesOf(repoRoot: string): string[] {
-  const listed = Bun.spawnSync(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: repoRoot });
-  if (listed.exitCode !== 0) throw new Error(`test-worth: git ls-files failed: ${listed.stderr.toString()}`);
-  return listed.stdout.toString().split("\0").filter(isTestSource);
+  return workingTreeFiles(repoRoot).filter(isTestSource);
 }
 
 export const readIn = (repoRoot: string) => (file: string): string => readFileSync(join(repoRoot, file), "utf8");

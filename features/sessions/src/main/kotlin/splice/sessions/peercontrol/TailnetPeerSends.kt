@@ -32,7 +32,8 @@ public interface TailnetPeerSends {
     /** Where [to] sends: this machine, another machine of the tailnet, or nowhere, with why. */
     public suspend fun destination(to: String): PeerDestination
 
-    /** [body] (`{"from", "to", "text", "id"?}`) posted to [machine]'s `POST /peers/send`. */
+    /** [body] (`{"from", "to", "text", "id"?, "pid"?, "procStart"?}`, or `{"from", "unconfirmed": {…}}` with all but
+     *  `from` inside for one that may have arrived before) posted to [machine]'s `POST /peers/send`. */
     public suspend fun send(machine: String, body: JsonObject): TailnetPeerReply
 
     /** Every session the owner's other machines list now, and the senders heard from lately. */

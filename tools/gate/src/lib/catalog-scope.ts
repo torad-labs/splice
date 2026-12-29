@@ -9,12 +9,9 @@
 // resolved before the push, unless its module depends on one whose script does: the reader's `api` puts the new bytes on its
 // dependents' classpaths too. So a changed entry selects the modules whose scripts read it and their dependents (selector.ts),
 // and runs all of those modules' unit suites whole (test-impact.ts): a version bump changes bytes no reference walk can follow.
-// The dependents are the module graph's, which carries main-configuration edges only (project-deps.ts): a module that reaches a
-// reader through testImplementation alone (features/turns reaches :integrations-providers-codex so) is not selected by that edge.
-// On today's tree a version bump still selects every such module: grok and openai reach features/turns through testImplementation
-// alone, and each reads ktor-client-cio, which pins the same `ktor` version as the ktor-server entries features/turns reads. An edit
-// to one of those library lines alone (its module, or a version of its own) would slip; a catalog walk over the test-scoped edges
-// too, in the selector and in test-impact, would close the edge for good (reviews of PR 445, round 4, and PR 450, round 1).
+// The module graph carries main-configuration edges only (project-deps.ts), and a test runs on the new bytes too: features/turns
+// reaches :integrations-providers-codex through testImplementation alone. So the modules selected here include every module whose
+// script depends on a reader in any configuration, the test ones too, as the pull request's selection does (ci-selection.ts).
 //
 // WHAT RUNS EVERY MODULE. An entry build-logic, the root build or settings reads, because every module's build runs those, and one
 // a module's script reads when that script is itself a scope.json `full` path: quality/compiler-plugin/build.gradle.kts builds the
@@ -29,7 +26,9 @@
 // Pure: the caller reads the catalog before and after the push and the build texts, and nothing here starts a process.
 
 import { recordHandledError } from "./handled-error.ts";
+import { declaredProjectDeps } from "./project-deps.ts";
 import { catalogRule, fullRule, type ScopeRules } from "./scope.ts";
+import { withDependents } from "./selector.ts";
 
 export type CatalogSection = "versions" | "libraries" | "plugins" | "bundles";
 
@@ -60,7 +59,8 @@ export type CatalogImpact =
   | { readonly kind: "none" }
   /** Every module runs, for [why]. */
   | { readonly kind: "full"; readonly why: string }
-  /** These modules run, each for its reason; their dependents are the selector's call. */
+  /** These modules run, each for its reason: the readers and the modules whose scripts depend on one. The module law's dependents
+   *  are the selector's call. */
   | { readonly kind: "modules"; readonly modules: ReadonlyMap<string, string> };
 
 const SECTIONS: readonly CatalogSection[] = ["versions", "libraries", "plugins", "bundles"];
@@ -225,6 +225,21 @@ export interface CatalogImpactInput {
 
 const spelled = (aliases: readonly string[]): string => aliases.map((alias) => `\`${alias}\``).join(", ");
 
+/** [readers] and every module whose script depends on one of them in any configuration, directly or through others. */
+function withScriptDependents(readers: ReadonlyMap<string, string>, texts: readonly CatalogText[]): ReadonlyMap<string, string> {
+  const graph = new Map<string, readonly string[]>();
+  for (const { module, text } of texts) {
+    if (module !== undefined) graph.set(module, [...(graph.get(module) ?? []), ...declaredProjectDeps(text, true)]);
+  }
+  const selected = new Map(readers);
+  for (const [reader, why] of readers) {
+    for (const module of withDependents(new Set([reader]), [...graph.keys()], graph)) {
+      if (!selected.has(module)) selected.set(module, `it depends on ${reader}, and ${why}`);
+    }
+  }
+  return selected;
+}
+
 /** What the change from [before] to [after] of the catalog at [path] makes the pre-push run. */
 export function catalogImpact(input: CatalogImpactInput): CatalogImpact {
   const { path } = input;
@@ -273,7 +288,7 @@ export function catalogImpact(input: CatalogImpactInput): CatalogImpact {
       why: `${spelled(unplaced)} in ${path} changed, and no build script reads ${unplaced.length === 1 ? "it" : "them"}, so the selection cannot place the change`,
     };
   }
-  return { kind: "modules", modules };
+  return { kind: "modules", modules: withScriptDependents(modules, input.texts) };
 }
 
 export interface CatalogImpactOfInput {

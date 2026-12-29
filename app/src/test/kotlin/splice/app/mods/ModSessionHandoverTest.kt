@@ -178,7 +178,7 @@ class ModSessionHandoverTest {
 
             // the heads still take turns while the server stops, and a turn can call a mod's tool
             assertEquals("running", Files.readString(verdict).trim())
-            assertTrue(events.runner.eventually { true.takeIf { Files.exists(stopped) } })
+            events.runner.eventually { Unit.takeIf { Files.exists(stopped) } }
         }
     }
 
@@ -245,10 +245,17 @@ class ModSessionHandoverTest {
     }
 
     @Test
-    fun `a blocked stale mod record cannot delay the head or control listener`() = isolated {
+    fun `a mod blocked on its earlier run record delays neither the head nor the control`() = isolated {
         val events = ModEventsTestRig(root)
-        val record = events.runner.paths.modsDir.resolve("run/disabled.json")
-        BlockedModRead(record, root.resolve("opened")).use { read ->
+        val record = events.runner.paths.modsDir.resolve("run/recorder.json")
+        SessionDaemon(root, events).use { daemon ->
+            daemon.start()
+            daemon.install()
+            events.runner.eventually { Unit.takeIf { Files.exists(record) } }
+        }
+        Files.delete(record)
+        val opened = root.resolve("opened")
+        BlockedModRead(record, opened).use { read ->
             SessionDaemon(root, events).use { daemon ->
                 kotlinx.coroutines.coroutineScope {
                     val starting = launch(Dispatchers.IO) { daemon.start() }
@@ -257,6 +264,8 @@ class ModSessionHandoverTest {
                             daemon.awaitReady()
                             daemon.turn("not-blocked", daemon.launch(ProcessHandle.current().pid()))
                         }
+                        // Released only here, so the turn above was served while the daemon sat in this read.
+                        events.runner.eventually { true.takeIf { Files.exists(opened) } }
                     } finally {
                         read.release()
                         starting.join()

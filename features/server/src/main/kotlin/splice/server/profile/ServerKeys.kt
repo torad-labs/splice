@@ -185,10 +185,18 @@ public class ServerKeys(
     /** Imports a hash once. Conflicts include revoked and expired rows, which a repeat import must not revive. */
     internal suspend fun importKey(asked: KeyImport): ServerKey? = writer {
         val key = asked.row(clock.millis()).numbered(snapshot.nextGeneration)
-        if (key.hash in byHash || byHash.values.any { it.prefix == key.prefix }) return@writer null
+        if (held(key)) return@writer null
         publish(byHash + (key.hash to key))
         key
     }
+
+    /** Whether this worker has retired and keeps no new key. */
+    internal val retired: Boolean get() = writer.sealed
+
+    /** Whether [asked]'s hash or prefix is held already, so that importing it now would be refused. */
+    internal fun holds(asked: KeyImport): Boolean = held(asked.row(clock.millis()))
+
+    private fun held(key: ServerKey): Boolean = key.hash in byHash || byHash.values.any { it.prefix == key.prefix }
 
     /** A signed browser cookie only refers to a dashboard session, never to an inference key. */
     internal fun browserSession(reference: String): ServerKey? =

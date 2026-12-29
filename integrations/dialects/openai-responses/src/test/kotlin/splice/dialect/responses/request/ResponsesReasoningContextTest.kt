@@ -10,7 +10,6 @@ import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 class ResponsesReasoningContextTest {
     private val ordinary = ResponsesQuirks(providerTag = "openai", lite = ResponsesLiteQuirks())
@@ -34,7 +33,7 @@ class ResponsesReasoningContextTest {
         )
         val profile = ordinary.copy(reasoning = ordinary.reasoning.copy(summaryDelivery = "sequential_cutoff"))
         val builder = ResponsesRequestBuilder(profile)
-        val visible = options("gpt-4.1").copy(reasoning = RequestedReasoning(null, null, ReasoningDisplay.TEXT))
+        val visible = openAiOptions().copy(reasoning = RequestedReasoning(null, null, ReasoningDisplay.TEXT))
         val absent = builder.build(parsed.typed, parsed.raw, visible)
         val disabled = visible.copy(reasoning = visible.reasoning.copy(summary = "off"))
         val off = builder.build(parsed.typed, parsed.raw, disabled)
@@ -60,13 +59,6 @@ class ResponsesReasoningContextTest {
         val parsed = AnthropicParse.parseAnthropicBody(
             """{"model":"m","reasoning":{"context":"$context"},"messages":[{"role":"user","content":"hi"}]}""",
         )
-        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, options(model)).req
+        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, openAiOptions(model)).req
     }
-
-    private fun options(model: String): BuildOptions = BuildOptions(
-        compact = false,
-        models = ModelIds(original = "claude-openai--$model", upstream = model),
-        reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-        handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
-    )
 }

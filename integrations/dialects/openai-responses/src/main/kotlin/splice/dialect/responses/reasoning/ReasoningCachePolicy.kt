@@ -1,7 +1,4 @@
 // NEW: the reasoning cache's policy seams + the RC-4 item walk.
-// Split from ReasoningCache.kt so the store is not billed for the
-// request-amend walk (concentration, 2026-08-19). Same-package —
-// callers keep splice.dialect.responses.reasoning.ReasoningCachePolicy.
 package splice.dialect.responses.reasoning
 
 import kotlinx.serialization.json.JsonArrayBuilder
@@ -12,28 +9,12 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.jsonObject
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.request.ResponsesRequest
 import splice.dialect.responses.request.responsesRequestJson
 import java.security.MessageDigest
 import java.util.HexFormat
 
-/**
- * The reasoning cache's policy seams, as a type rather than the file-level functions they used
- * to be (Kotlin main sources carry no top-level functions). Stateless; the first two members keep
- * their old name and argument list, so a call site only gained a receiver. The third, the
- * conversation key, joined them in V4-334.
- */
 internal class ReasoningCachePolicy {
-
-    /** The gate for the RESPONSE-side reasoning-cache touch points (capture, collect):
-     *  quirks-enabled AND not a compaction turn — a compaction's own reasoning is never stored.
-     *  The REQUEST side (lookup, include-widening) deliberately does NOT route through here since
-     *  2026-09-05: a compaction is built exactly like a turn, cached reasoning items included, or
-     *  it shares no prompt-cache prefix with the session (ResponsesRequestBuilder.kt header). */
-    fun reasoningCacheActive(quirks: ResponsesQuirks, compact: Boolean): Boolean =
-        quirks.roundTrip.reasoningCache && !compact
-
     /** V4-334: the conversation a round belongs to — its opening's hash ([opening], TurnMeta's
      *  conversationKey) within ONE Claude Code session, so two sessions with a byte-identical first
      *  message are two conversations, and a resumed session (same id) finds its own. Without the idle

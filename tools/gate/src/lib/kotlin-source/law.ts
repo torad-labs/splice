@@ -1,5 +1,5 @@
 // The law task's direct doc inputs.
-import { kotlinParser, type TsNode } from "./core.ts";
+import { parseKotlin, type TsNode } from "./core.ts";
 import { closed, extractStringLiteral } from "./strings.ts";
 import {
   childrenOf,
@@ -17,7 +17,7 @@ import {
  *  mention outside those arguments, an unreadable script or interpolation keeps the ordinary build-input fallback. */
 export function outsideLawInputs(text: string): readonly string[] {
   const ok = closed(text, false);
-  const tree = kotlinParser.parse(text);
+  const tree = parseKotlin(text);
   if (!tree) return [];
   const strings: { node: TsNode; pieces: readonly string[]; value: string }[] = [];
   const lambdas: { node: TsNode; call: TsNode | undefined }[] = [];

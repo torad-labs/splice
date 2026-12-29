@@ -4,9 +4,10 @@
 // A hub change reaches nobody until its binary is rebuilt, qualified and installed, and an ordinary splice install
 // never rebuilds it: Kotlin/Native writes each source file's absolute path into the binary, so a build in an install's
 // throwaway tree can never hash to the pins (the maintainer's install script). This verb is the one place a pair is
-// built. It builds in one tree, /tmp/splice-hub-build, then prints the pair in tools/release/mcp-hub.sha256's format.
+// built. Each build has a tree of its own, /tmp/splice-hub-build-*, then prints the pair in tools/release/mcp-hub.sha256's
+// format.
 //
-// A fixed tree does NOT make a build reproducible, and no two builds of the same sources are expected to hash the same.
+// A fixed tree would NOT make a build reproducible, and no two builds of the same sources are expected to hash the same.
 // `strings` on the pairs kept on 2026-10-13 and 2026-10-19 finds the pre-push tree's path, <checkout>/.git/
 // splice-prepush/tree, in every binary and /tmp/splice-hub-build in none: Gradle's build cache (org.gradle.caching=true)
 // hands the compile back from the tree that first made it, with that tree's paths inside. The
@@ -32,8 +33,9 @@
 // `hub <sha>` qualifies nothing and starts nothing. The qualification is the maintainer's: only after it has run
 // the kept pair is `hub pin` run, and only then does the maintainer's install script install the pair and reload a hub
 // that is running. No unit and no installed binary is touched here.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { HUB_PINS as PINS, hubPins, Refusal, runner, sha256 } from "../lib/builds.ts";
 
 export const usage = [
   "hub <sha>                            build the MCP hub pair at <sha> and keep it under ../artifacts/mcp-hub/<sha>",
@@ -41,39 +43,14 @@ export const usage = [
   "hub place                            check the committed hub pair against the pins, put it where stageRelease reads it, warn if the hub sources moved",
 ].join("\n  ");
 
-const TREE = "/tmp/splice-hub-build";
 const HUB_KEPT = "../artifacts/mcp-hub";
 const HUB_BUILT = "integrations/mcp-hub/build/bin/linuxX64";
-const PINS = "tools/release/mcp-hub.sha256";
 const PAIR = "tools/release/mcp-hub";
 const SOURCES = "integrations/mcp-hub";
 const SOURCE_TREE = "tools/release/mcp-hub.tree";
 const HUB = ["holder", "front"] as const;
 
-class Refusal extends Error {}
-
-function run(argv: string[], cwd: string, quiet = true): string {
-  const child = Bun.spawnSync(argv, { cwd, stdin: "ignore", stdout: quiet ? "pipe" : "inherit", stderr: quiet ? "pipe" : "inherit" });
-  if (child.exitCode !== 0) {
-    const said = quiet ? `\n${child.stderr?.toString() ?? ""}${child.stdout?.toString() ?? ""}`.trimEnd() : "";
-    throw new Refusal(`release hub: ${argv.join(" ")} exited ${child.exitCode ?? child.signalCode}${said}`);
-  }
-  return quiet ? (child.stdout?.toString() ?? "").trim() : "";
-}
-
-function sha256(path: string): string {
-  return new Bun.CryptoHasher("sha256").update(readFileSync(path)).digest("hex");
-}
-
-/** The pins file as name to hash; a line without both is not a pin. */
-function pins(repoRoot: string): Map<string, string> {
-  const found = new Map<string, string>();
-  for (const line of readFileSync(join(repoRoot, PINS), "utf8").split("\n")) {
-    const [hash, name] = line.trim().split(/\s+/);
-    if (hash && name) found.set(name, hash);
-  }
-  return found;
-}
+const run = runner("hub");
 
 /** The one binary Gradle linked for [b], whatever its base name. */
 function built(tree: string, b: string): string {
@@ -86,26 +63,36 @@ function built(tree: string, b: string): string {
   return join(dir, only);
 }
 
+/** Put [pair] at [kept] in one step: half a pair there would be refused as already kept, and never built again. */
+function keep(pair: readonly { name: string; from: string }[], kept: string): void {
+  mkdirSync(dirname(kept), { recursive: true, mode: 0o700 });
+  const incoming = mkdtempSync(join(dirname(kept), `.${basename(kept)}-`));
+  try {
+    for (const { name, from } of pair) {
+      copyFileSync(from, join(incoming, name));
+      chmodSync(join(incoming, name), 0o700);
+    }
+    renameSync(incoming, kept);
+  } finally {
+    rmSync(incoming, { recursive: true, force: true });
+  }
+}
+
 function build(ref: string, repoRoot: string): number {
   const short = run(["git", "rev-parse", "--short=9", `${ref}^{commit}`], repoRoot);
   const kept = join(repoRoot, HUB_KEPT, short);
   if (existsSync(kept)) throw new Refusal(`release hub: ${kept} is already kept; a kept pair is never rebuilt over`);
-  if (existsSync(TREE)) run(["git", "worktree", "remove", "--force", TREE], repoRoot);
-  run(["git", "worktree", "add", "--detach", TREE, short], repoRoot);
+  const tree = mkdtempSync("/tmp/splice-hub-build-");
+  run(["git", "worktree", "add", "--detach", tree, short], repoRoot);
   try {
     // A fresh detached tree has no Node modules; the slot command loads the pinned TypeScript tooling too.
-    run(["bun", "install", "--frozen-lockfile"], TREE, false);
+    run(["bun", "install", "--frozen-lockfile"], tree, { quiet: false });
     run(["bun", "tools/gate", "slot", `hub-${short}`, "--",
       ":integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64",
-      ":integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64"], TREE, false);
-    mkdirSync(kept, { recursive: true, mode: 0o700 });
-    for (const b of HUB) {
-      const file = join(kept, `splice-mcp-${b}`);
-      copyFileSync(built(TREE, b), file);
-      chmodSync(file, 0o700);
-    }
+      ":integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64"], tree, { quiet: false });
+    keep(HUB.map((b) => ({ name: `splice-mcp-${b}`, from: built(tree, b) })), kept);
   } finally {
-    run(["git", "worktree", "remove", "--force", TREE], repoRoot);
+    run(["git", "worktree", "remove", "--force", tree], repoRoot);
   }
   console.log(`kept ${kept}; for the maintainer to qualify, then \`bun tools/release hub pin ${short}\`:`);
   for (const b of HUB) console.log(`${sha256(join(kept, `splice-mcp-${b}`))}  splice-mcp-${b}`);
@@ -156,7 +143,7 @@ function drift(repoRoot: string): string | null {
 }
 
 function place(repoRoot: string): number {
-  const pinned = pins(repoRoot);
+  const pinned = hubPins(repoRoot);
   // Both binaries are checked before either is placed, so a bad pair never leaves one of them behind.
   const pair = HUB.map((b) => {
     const name = `splice-mcp-${b}`;
@@ -188,7 +175,7 @@ export function hub(argv: string[], repoRoot: string): number {
   }
   try {
     if (first === "place") return place(repoRoot);
-    if (first === "pin") return pin(rest[0] ?? "", repoRoot);
+    if (first === "pin") return pin(rest[0]!, repoRoot);
     return build(first, repoRoot);
   } catch (error) {
     if (error instanceof Refusal) {

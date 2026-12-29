@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pullRequestBase } from "../src/ci/pr-base.ts";
+import { macLanes } from "../src/ci/platforms.ts";
 import { pathsSince } from "../src/commands/hook.ts";
 import { ciChanges, ciSelection } from "../src/lib/ci-selection.ts";
 import { layout } from "../src/lib/repo.ts";
@@ -135,7 +136,7 @@ test("a merge compares actual Kotlin blobs, keeping literals, token boundaries, 
   }
 });
 
-test("the PR platform command and Gradle planner keep laws, unfiltered suites and journeys while skipping inert reruns", () => {
+test("the PR macOS lanes and Gradle planner keep laws, unfiltered suites and journeys while skipping inert reruns", () => {
   const root = mkdtempSync("/tmp/splice-ci-platforms-");
   const code = "package splice.core\n\nclass Value\n";
   const config = "core/src/main/kotlin/splice/core/config/Knob.kt";
@@ -150,13 +151,8 @@ test("the PR platform command and Gradle planner keep laws, unfiltered suites an
     const head = snapshot(root, "ordinary comment");
     git(root, "checkout", "main");
     git(root, "merge", "--no-ff", "feature", "-m", "candidate");
-    const output = join(root, "lanes");
-    const command = Bun.spawnSync([process.execPath, join(repo, "tools/gate/src/ci/platforms.ts")], {
-      cwd: root, env: { ...process.env, GITHUB_EVENT_NAME: "pull_request", GITHUB_OUTPUT: output, PR_HEAD_SHA: head },
-    });
-    expect(command.exitCode, command.stderr.toString()).toBe(0);
-    expect(readFileSync(output, "utf8")).toBe("macos=[]\ndocker=[]\n");
-    const { changed, comments } = ciChanges(root, base);
+    const { changed, comments } = ciChanges(root, pullRequestBase(root, head));
+    expect(macLanes(changed, comments)).toEqual([]);
     const scope = ciSelection(repo, changed, comments);
     expect(scope.direct.map((row) => row.task)).toContain("gateRules");
     expect(scope.gradle).toContain(":core:check");
@@ -172,6 +168,32 @@ test("the PR platform command and Gradle planner keep laws, unfiltered suites an
     snapshot(root, "journey owner");
     const second = ciChanges(root, base);
     expect(ciSelection(repo, second.changed, second.comments).gradle).toContain(":envE2eMatrix");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a module whose settings and build script use Gradle's other spellings is checked, and so is what depends on it", () => {
+  const root = mkdtempSync("/tmp/splice-ci-spelling-");
+  try {
+    git(root, "init", "-b", "main");
+    write(root, "tools/gate/config/ladder.json", '{ "legs": [] }\n');
+    write(root, "gradle/module-law.txt", ":core ->\n");
+    // :core keeps the folder Gradle derives, :base:text a nested one, and :app is moved by a spaced mapping.
+    write(root, "settings.gradle.kts", 'include(":core", ":base:text")\ninclude( ":app" )\nproject( ":app" ).projectDir = file( "daemon/app/" )\n');
+    write(root, "core/build.gradle.kts", "");
+    write(root, "base/text/build.gradle.kts", "");
+    write(root, "daemon/app/build.gradle.kts", 'dependencies {\n  implementation(project( ":core" ))\n  runtimeOnly(project( path = ":base:text" ))\n}\n');
+    snapshot(root, "base");
+    const checked = (path: string): readonly string[] => {
+      write(root, path, "class Changed\n");
+      snapshot(root, path);
+      const { changed } = ciChanges(root, git(root, "rev-parse", "HEAD~1"));
+      return ciSelection(root, changed).gradle.filter((task) => task.endsWith(":check")).sort();
+    };
+    expect(checked(source)).toEqual([":app:check", ":core:check"]);
+    expect(checked("base/text/src/main/kotlin/Text.kt")).toEqual([":app:check", ":base:text:check"]);
+    expect(checked("daemon/app/src/main/kotlin/App.kt")).toEqual([":app:check"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

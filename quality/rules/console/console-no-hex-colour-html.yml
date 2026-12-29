@@ -8,7 +8,7 @@ files:
   - app/src/main/resources/console/*.html
 rule:
   kind: attribute_value
-  regex: '#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b'
+  regex: '#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b'
   inside:
     stopBy: end
     kind: attribute

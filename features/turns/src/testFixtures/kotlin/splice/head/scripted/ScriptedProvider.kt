@@ -34,8 +34,10 @@ import io.ktor.websocket.readText
 import io.netty.channel.Channel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -143,6 +145,15 @@ private class NettyLink(call: ApplicationCall) {
             else -> call
         }
         return checkNotNull(engineCall as? NettyApplicationCall) { "the scripted provider runs on Netty" }
+    }
+}
+
+/** A websocket the provider answers: the connection under it, and the [job] of the call that serves it. */
+private class ServedSocket(private val link: NettyLink, private val job: Job) {
+    /** Drops the connection and returns once Ktor has finished with it. */
+    suspend fun hangUp() {
+        link.drop()
+        job.join()
     }
 }
 
@@ -330,6 +341,7 @@ public class ScriptedProvider(private val time: VirtualTime) {
     /** Held to script and to take a request in, so the log's order is the order the replies went out in. */
     private val intake = Any()
     private val released = CompletableDeferred<Unit>()
+    private val sockets = CopyOnWriteArrayList<ServedSocket>()
     private val lifecycle = Mutex()
 
     @Volatile private var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
@@ -378,8 +390,12 @@ public class ScriptedProvider(private val time: VirtualTime) {
         server = engine
     }
 
-    /** Stops listening. */
+    /** Hangs up every websocket, then stops listening. Ktor finishes a websocket on Netty's event loop, so a loop that
+     *  ended first would leave it an exception that the next test is blamed for. A reply still in a delay ends only
+     *  when its clock closes, so close the clock before this. */
     public suspend fun stop(): Unit = lifecycle.withLock {
+        sockets.forEach { it.hangUp() }
+        sockets.clear()
         server?.stop(0, STOP_TIMEOUT_MS)
         server = null
         port = 0
@@ -400,6 +416,7 @@ public class ScriptedProvider(private val time: VirtualTime) {
 
     private suspend fun answerSocket(session: DefaultWebSocketServerSession) {
         val link = NettyLink(session.call)
+        sockets += ServedSocket(link, session.call.coroutineContext.job)
         val path = session.call.request.path()
         val headers = session.call.request.headers
         for (frame in session.incoming) {

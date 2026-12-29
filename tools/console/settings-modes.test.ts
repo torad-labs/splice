@@ -173,14 +173,9 @@ beforeAll(async () => {
     "/api/config": { effective: { effort: "high" }, layers: { perHead: {} }, knobs: {} },
     "/api/upgrade": { installed: "1.2.3", latest: "1.2.3", rollback_target: null },
     "/api/modes": () => ({ modes }),
-    "PUT /api/modes/visual": (_u: URL, body: unknown) => applyPut("visual", body),
-    "PUT /api/modes/template": (_u: URL, body: unknown) => applyPut("template", body),
-    "PUT /api/modes/templateapp": (_u: URL, body: unknown) => applyPut("templateapp", body),
-    "PUT /api/modes/ccdsession": (_u: URL, body: unknown) => applyPut("ccdsession", body),
+    ...Object.fromEntries(["visual", "template", "templateapp", "ccdsession", "gather", "takenapp", "blockedmod"]
+      .map((name) => [`PUT /api/modes/${name}`, (_u: URL, body: unknown) => applyPut(name, body)])),
     "PUT /api/modes/tableapp": (_u: URL, body: unknown) => ({ ...applyPut("tableapp", body), not_published: ["Claude-3p: the folder is read-only"] }),
-    "PUT /api/modes/gather": (_u: URL, body: unknown) => applyPut("gather", body),
-    "PUT /api/modes/takenapp": (_u: URL, body: unknown) => applyPut("takenapp", body),
-    "PUT /api/modes/blockedmod": (_u: URL, body: unknown) => applyPut("blockedmod", body),
   });
   browser = await launch();
 }, 30_000);

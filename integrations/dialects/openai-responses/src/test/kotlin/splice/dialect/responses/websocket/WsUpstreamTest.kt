@@ -8,9 +8,8 @@
 //     exceptionally (JDK contract: the returned future "can complete exceptionally with IOException
 //     / IllegalStateException"). A fake that threw synchronously would make the send-failure test
 //     green against code that cannot actually observe a send failure.
-//   * onClose closes the inbox with NO cause; onError closes it WITH an IOException cause. Those are
-//     different shapes, and only the second one ever worked. (V4-242: onClose now closes it with an
-//     IOException naming the close, so both carry a cause; round() must still return null on either.)
+//   * onClose closes the inbox with an IOException naming the close, and onError with one wrapping its
+//     error; round() must return null on either.
 //   * frames are delivered on the CALLER's thread, exactly as InboxListener.trySend allows — so the
 //     whole suite is deterministic with zero real time and zero threads. runTest's virtual clock is
 //     also the instrument for "did this fall back promptly or burn the whole budget".
@@ -133,7 +132,7 @@ private class FakeSocket(private val fx: Fixture) : WebSocket {
         listener.onBinary(this, ByteBuffer.allocate(1), true)
     }
 
-    /** The shape that used to escape round(): a close with NO cause. */
+    /** A normal close from the peer. */
     fun closeClean() {
         listener.onClose(this, WebSocket.NORMAL_CLOSURE, "bye")
     }
@@ -562,8 +561,9 @@ class WsUpstreamTest {
         assertEquals(1, fx.types().size)
         fx.now = IDLE_LIMIT
         fx.sweepNow()
-        assertTrue(fx.log.isNotEmpty())
-        fx.log.filter { it.startsWith("[ws]") }.forEach { assertTrue("session=$SESSION" in it, it) }
+        val socketLines = fx.log.filter { it.startsWith("[ws]") }
+        assertTrue(socketLines.isNotEmpty(), "the connect and the idle close are said: ${fx.log}")
+        socketLines.forEach { assertTrue("session=$SESSION" in it, it) }
     }
 }
 
@@ -905,8 +905,9 @@ class WsUpstreamLogHygieneTest {
     @Test
     fun `inbox closed before the first event logs only the digest`() = runTest {
         val key = rawKey("E")
-        val fx = Fixture().apply { onHandshake = { it.closeClean() } }.start()
+        val fx = Fixture().apply { reply = { socket, _ -> socket.closeClean() } }.start()
         assertNull(fx.up.round(key, WsHandshake(WSS_URL, HEADERS), TERMINAL) { FRAME })
+        assertTrue(fx.logged("inbox closed before first event"), "the path under test: ${fx.log}")
         assertSafeLogs(fx, key)
     }
 

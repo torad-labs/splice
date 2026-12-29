@@ -45,10 +45,6 @@ class CredentialExpiryTest {
         hostile.forEach { seconds ->
             val expiry = CredentialExpiry.expiryFromNowMs(NOW, seconds)
             assertTrue(expiry > NOW, "an expiry in the PAST is the refresh storm: $seconds -> $expiry")
-            assertTrue(
-                expiry <= NOW + SYNTHETIC_EXPIRY_TTL_MS,
-                "an unrepresentable lifetime must not become a never-expiring credential: $seconds -> $expiry",
-            )
             assertEquals(
                 NOW + SYNTHETIC_EXPIRY_TTL_MS,
                 expiry,

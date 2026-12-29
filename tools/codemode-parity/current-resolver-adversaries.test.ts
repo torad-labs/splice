@@ -1,31 +1,15 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
-import { foreignMemberScope, type AstMatch, type ScopeFile } from "./current-foreign-scope";
-import { astRules } from "./current-inventory";
-
-const temporary: string[] = [];
-afterEach(async () => { await Promise.all(temporary.splice(0).map(path => rm(path, { recursive: true, force: true }))); });
+import { expect, test } from "bun:test";
+import { auditScope } from "./_scope-fixture";
 
 async function audit(sources: Record<string, string>) {
-  const root = await mkdtemp(resolve(tmpdir(), "splice-resolver-adversary-test-")); temporary.push(root);
-  const files: ScopeFile[] = Object.entries(sources).map(([path, source]) => ({ path, source }));
-  for (const file of files) { const path = resolve(root, file.path); await mkdir(dirname(path), { recursive: true }); await writeFile(path, file.source); }
-  const child = Bun.spawn([resolve(import.meta.dir, "../../node_modules/.bin/ast-grep"), "scan", "--inline-rules", astRules(), "--json=compact", "--no-ignore", "hidden", root], { stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  expect(exit, stderr).toBe(0);
-  const raw: AstMatch[] = JSON.parse(stdout);
-  const result = foreignMemberScope(files, raw, root, ["codex-rs/code-mode"], [
+  const result = await auditScope(sources, [
     { path: "codex-rs/code-mode/Cargo.toml", source: '[package]\nname="codex-code-mode"\n' },
     { path: "codex-rs/protocol/Cargo.toml", source: '[package]\nname="codex-protocol"\n' },
   ]);
-  const state = (file: string, text: string) => raw.filter(node => node.file === resolve(root, file) && node.ruleId === "function_item" && node.text === text)
-    .map(node => result.selections.get(`${file}#function_item@${node.range.byteOffset.start}`)?.state);
-  return { ...result, state };
+  return { ...result, state: (file: string, text: string) => result.functions(file, node => node === text) };
 }
 
-// Each fixture is legal Rust. The retained independent rustc executions return seven:
+// The first three fixtures are legal Rust. The retained independent rustc executions of them return seven:
 // artifacts/session-completion-2026-10-27/architecture-resolver-adversarial-review.json.
 test("a qualified impl owner cannot shadow the actual type's default method", async () => {
   const result = await audit({

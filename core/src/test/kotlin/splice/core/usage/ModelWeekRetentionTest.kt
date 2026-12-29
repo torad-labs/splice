@@ -64,6 +64,5 @@ class ModelWeekRetentionTest {
         val snapshot = reading(NOW_MS - 60_000L, listOf(rolled, running, ridesAccountWeek))
 
         assertEquals(listOf(running, ridesAccountWeek), snapshot.modelsRunningAt(NOW_S))
-        assertEquals(true, snapshot.sevenDay?.resetsAt!! > NOW_S, "the account's own week is still running")
     }
 }

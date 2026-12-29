@@ -32,22 +32,47 @@ files:
   - "**/src/main/**/*.kts"
 rule:
   pattern: put($FIELD, $VAL)
-  inside:
-    kind: when_entry
-    stopBy: end
-    has:
-      kind: when_condition
-      has:
-        kind: simple_identifier
-        regex: '^forceStrictFalse$'
+  any:
+    - inside:
+        kind: when_entry
         stopBy: end
+        has:
+          kind: when_condition
+          has:
+            kind: simple_identifier
+            regex: '^forceStrictFalse$'
+            stopBy: end
+    # the same guard spelled as an if: its branch when the flag is set, or the else of its negation
+    - inside:
+        kind: if_expression
+        stopBy: end
+        field: consequence
+        all:
+          - has: {field: condition, matches: names-force-strict-false}
+          - not: {has: {field: condition, matches: negates-force-strict-false}}
+    - inside:
+        kind: if_expression
+        stopBy: end
+        field: alternative
+        has: {field: condition, matches: negates-force-strict-false}
+utils:
+  names-force-strict-false:
+    any:
+      - kind: simple_identifier
+        regex: '^forceStrictFalse$'
+      - has:
+          kind: simple_identifier
+          regex: '^forceStrictFalse$'
+          stopBy: end
+  negates-force-strict-false:
+    regex: '!\s*\(?\s*([A-Za-z_][A-Za-z0-9_]*\.)*forceStrictFalse\b|\bforceStrictFalse\s*(==\s*false|!=\s*true)\b'
 constraints:
   # FIELD is pinned (review #49): unconstrained, the rule fired on ANY put in the branch — a
   # future compliant edit that groups another builder call into it (e.g. put(FIELD_DEFER_LOADING,
   # true)) would be blocked mid-write. A wall that fires on compliant code teaches agents that
   # wall output is noise, which is the failure #924 is about.
   FIELD:
-    regex: '^FIELD_STRICT$'
+    regex: '^(FIELD_STRICT|"strict")$'
   VAL:
     not:
       regex: '^false$'

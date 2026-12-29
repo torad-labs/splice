@@ -88,7 +88,7 @@ public class PeerInbox(
         val detail = frame.detail?.take(PEER_INBOUND_DETAIL_CHARS)
         val entry = JournalRecords.ReceiptEntry(orig, frame.status, detail, sender)
         Cancellables.runCatchingCancellable { journal.appendReceipt(entry) }
-            .onFailure { note("a receipt could not be journaled (${LogSafe.str(SafeFailureText.render(it))})") }
+            .onFailure { note("a receipt could not be journaled (${SafeFailureText.render(it)})") }
     }
 
     /** A frame behind a wrong token: a `denied` receipt to the address it names, with no journal record. */
@@ -141,12 +141,12 @@ public class PeerInbox(
                 }
             },
             onFailure = { failure ->
-                note("a message could not be journaled (${LogSafe.str(SafeFailureText.render(failure))})")
+                note("a message could not be journaled (${SafeFailureText.render(failure)})")
                 Verdict(DeliveryStatus.DROPPED, PEER_DETAIL_JOURNAL)
             },
         )
 
     private fun note(reason: String) {
-        log("[peers] ${LogSafe.str(self.name)}: $reason")
+        log("[peers] ${LogSafe.str(self.name)}: ${LogSafe.str(reason)}")
     }
 }

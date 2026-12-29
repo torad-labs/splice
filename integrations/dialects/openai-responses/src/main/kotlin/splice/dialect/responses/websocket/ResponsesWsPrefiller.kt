@@ -21,13 +21,14 @@ import java.io.IOException
 internal class ResponsesWsPrefiller(
     private val transport: WsUpstream,
     private val session: ResponsesWsSession,
-    private val identity: ResponsesWsIdentity,
     private val metadata: ResponsesWsRequestMetadata,
     private val wssUrl: String,
     /** The prefix rides the same socket as the round, so the peer's frame limit holds for it too. */
     private val frameLimit: WsFrameLimit,
     private val log: LogSink,
 ) {
+    private val logKeys = WsLogKeys()
+
     fun context(seed: PrefillSeed): PrefillContext? {
         if (session.hasChain(seed.chain)) return null
         val prefillRequest = ResponsesWsPrefill.request(seed.request) ?: return null
@@ -91,12 +92,11 @@ internal class ResponsesWsPrefiller(
 
     /** The key's digest and the client session, the form every socket line names. */
     private fun who(key: String, meta: TurnMeta): String =
-        "${identity.logKey(key)} session=${meta.scope.sessionId ?: "-"}"
+        "${logKeys.logKey(key)} session=${meta.scope.sessionId ?: "-"}"
 
-    private fun bypass(context: PrefillContext, reason: String): Boolean {
+    private fun bypass(context: PrefillContext, reason: String) {
         context.perf?.add(PerfKeys.WS_PREFILL_BYPASSES, 1)
         log("[ws] ${who(context.key, context.meta)} prefill bypass code=$reason; the round goes to HTTP\n")
-        return false
     }
 
     private suspend fun prefillRound(

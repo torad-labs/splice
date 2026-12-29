@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type Box, exe, failNth, failOnce, flatInstall, install, intercept, jarBytes, releasedInstall, removeSandboxes, sandbox, shimBytes,
+  type Box, type Run, exe, failNth, failOnce, flatInstall, install, intercept, jarBytes, releasedInstall, removeSandboxes, sandbox, shimBytes,
   start, tree, until,
 } from "./install-fixture.ts";
 
@@ -163,14 +163,19 @@ describe("install.sh puts the previous installation back whole when it cannot re
       const started = join(box.dir, "init-started");
       const gate = join(box.dir, "init-gate");
       const run = start(box, { FAKE_INIT_STARTED: started, FAKE_INIT_GATE: gate });
-      await until(started);
-      expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "new"));
+      let r: Run;
+      try {
+        await until(started);
+        expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "new"));
 
-      run.proc.kill(signal);
-      // It exits on the signal, with its child (the fake jar, still waiting at the gate) not yet finished.
-      await run.proc.exited;
-      writeFileSync(gate, "");
-      const r = await run.done;
+        run.proc.kill(signal);
+        // It exits on the signal, with its child (the fake jar, still waiting at the gate) not yet finished.
+        await run.proc.exited;
+      } finally {
+        // Whatever failed above, the fake jar is let through its gate and the installer is gone before the sandbox is.
+        writeFileSync(gate, "");
+        r = await run.done;
+      }
 
       expect(r.code).not.toBe(0);
       expect(r.out).toContain("previous installation restored");
@@ -387,7 +392,7 @@ describe("install.sh records the release when nothing fails", () => {
     expect(r.code, r.out).toBe(0);
     expect(readlinkSync(join(box.share, "releases", "previous"))).toBe("9.8.0");
     expect(readlinkSync(join(box.share, "releases", "current"))).toBe("9.9.9");
-    expect(slots(box).sort()).toEqual(["9.8.0", "9.9.9", "current", "previous"]);
+    expect(slots(box)).toEqual(["9.8.0", "9.9.9", "current", "previous"]);
   });
 
   test("repeated rebuilt releases prune older rollback slots and keep only current and previous", async () => {

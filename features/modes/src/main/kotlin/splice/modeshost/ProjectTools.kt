@@ -103,8 +103,7 @@ public class ProjectTools(
     }
 
     private suspend fun offered(raw: Path, session: AgentSession, head: String, modes: DaemonModes): AgentOffer {
-        val root = projects.projectRoot(raw)
-        if (!projects.serve(raw)) return AgentOffer()
+        val root = projects.admitted(raw) ?: return AgentOffer()
         folders.ready(root, FIRST_LOAD_MS)
         val caller = ModeSessions.caller(session.caller)
         val archives = caller?.let { asking -> jars.catalog(root).filter { modes.state(it, head, asking).on } }

@@ -14,6 +14,7 @@ counts-calls	features/usage/src/test/kotlin/splice/usage/sources/PerfTurnsProjec
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModeJournalRecoveryTest.kt	2
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodexCodeModeBridgeTest.kt	3
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodexCodeModeHistoryTest.kt	1
+counts-calls	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesCustomCallTest.kt	1
 counts-calls	integrations/providers/codex/src/test/kotlin/splice/provider/codex/auth/CodexAuthTest.kt	4
 counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokAuthProviderTest.kt	1
 counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokAuthRefreshRecoveryTest.kt	1
@@ -401,7 +402,7 @@ no-entrance	build-logic/src/test/kotlin/splice/lawsuite/LawSuitesAggregateTest.k
 no-entrance	build-logic/src/test/kotlin/splice/lawsuite/ReadSetTest.kt	1
 no-entrance	build-logic/src/test/kotlin/splice/modulelaw/ModuleLawTableTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/auth/BearerTokenTest.kt	3
-no-entrance	core/src/test/kotlin/splice/core/auth/ClientAuthProviderTest.kt	6
+no-entrance	core/src/test/kotlin/splice/core/auth/ClientAuthProviderTest.kt	5
 no-entrance	core/src/test/kotlin/splice/core/auth/CommandCredentialTest.kt	7
 no-entrance	core/src/test/kotlin/splice/core/auth/CredentialExpiryTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/auth/CredentialKeyTest.kt	3
@@ -454,7 +455,7 @@ no-entrance	core/src/test/kotlin/splice/core/pool/UpstreamPoolTest.kt	17
 no-entrance	core/src/test/kotlin/splice/core/process/LinuxProcStatTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/prompt/HeadSystemPromptTest.kt	5
 no-entrance	core/src/test/kotlin/splice/core/prompt/ParagraphStripTest.kt	6
-no-entrance	core/src/test/kotlin/splice/core/prompt/SystemPromptLayersTest.kt	14
+no-entrance	core/src/test/kotlin/splice/core/prompt/SystemPromptLayersTest.kt	11
 no-entrance	core/src/test/kotlin/splice/core/reasoning/ReasoningHistoryTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/reasoning/ReasoningReplayEnvelopeTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/server/UpstreamAvailabilityTest.kt	7
@@ -500,7 +501,7 @@ no-entrance	core/src/test/kotlin/splice/core/util/SafeFailureTextTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/version/ClientUserAgentMemoryTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/version/ClientVersionTest.kt	7
 no-entrance	core/src/test/kotlin/splice/core/version/ClientVersionTrackerBoundTest.kt	1
-no-entrance	core/src/test/kotlin/splice/core/wire/ErrorEnvelopeBytesTest.kt	2
+no-entrance	core/src/test/kotlin/splice/core/wire/ErrorEnvelopeBytesTest.kt	1
 no-entrance	features/accounts/src/test/kotlin/splice/accounts/availability/AccountAvailabilityTest.kt	1
 no-entrance	features/accounts/src/test/kotlin/splice/accounts/availability/GatewayAvailabilityTest.kt	2
 no-entrance	features/accounts/src/test/kotlin/splice/accounts/availability/ServedModelsTest.kt	2
@@ -844,6 +845,7 @@ no-entrance	features/turns/src/test/kotlin/splice/head/ActivityLabelTest.kt	11
 no-entrance	features/turns/src/test/kotlin/splice/head/ClientKeepaliveFailureTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/GatewayStateAbsenceTest.kt	4
 no-entrance	features/turns/src/test/kotlin/splice/head/HeadFileWriteCleanupTest.kt	1
+no-entrance	features/turns/src/test/kotlin/splice/head/MessageEdgesTest.kt	3
 no-entrance	features/turns/src/test/kotlin/splice/head/PacedBurstTest.kt	15
 no-entrance	features/turns/src/test/kotlin/splice/head/PlanLimitSentenceTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/PolledStoreReadTest.kt	4
@@ -1282,7 +1284,7 @@ no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/CodeModeErrorBudgetTest.kt	4
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/CodeModeRestoreBudgetTest.kt	6
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/CodeModeSaveBudgetTest.kt	17
-no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/kept/CodeModeKeptStoreTest.kt	4
+no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/kept/CodeModeKeptStoreTest.kt	3
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/stream/CodeModeFlatNameSearchTest.kt	1
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/stream/CodeModeFreeformCallbackTest.kt	1
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/stream/CodeModeFunctionOutputTest.kt	10
@@ -1423,6 +1425,7 @@ no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialec
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/LoopGuardTest.kt	12
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesAliasedToolStreamTest.kt	1
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesCallerCallsTest.kt	5
+no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesCustomCallTest.kt	8
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesFoldTest.kt	3
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesHeldReasoningTest.kt	4
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesHeldSummaryTest.kt	9

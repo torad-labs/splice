@@ -27,6 +27,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Collections
 import java.util.HexFormat
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -152,28 +153,20 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
 
     @Test
     fun `parallel admissions of different conversations both survive on disk`() {
-        val blocked = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val writer = CodeModeStateWrite { path, text ->
-            if (path.fileName.toString() == nameOf("alpha")) {
-                blocked.countDown()
-                check(release.await(10, TimeUnit.SECONDS))
-            }
-            CodeModeStateJournal.write(path, text)
-        }
+        val writer = GatedWrite(armed = true, only = nameOf("alpha"))
         val registry = registry(writer = writer)
         val threads = Executors.newFixedThreadPool(2)
         try {
             val alpha = CodeModeRecords.of("alpha", 1, updatedAt = futureRecordTs)
             val first = threads.submit<Boolean> { registry.add(alpha) }
-            assertTrue(blocked.await(5, TimeUnit.SECONDS))
+            assertTrue(writer.blocked.await(5, TimeUnit.SECONDS))
             val beta = CodeModeRecords.of("beta", 1, updatedAt = futureRecordTs)
             val second = threads.submit<Boolean> { registry.add(beta) }
             assertTrue(second.get(30, TimeUnit.SECONDS), "beta persists without waiting for alpha")
-            release.countDown()
+            writer.release.countDown()
             assertTrue(first.get(5, TimeUnit.SECONDS))
         } finally {
-            release.countDown()
+            writer.release.countDown()
             threads.shutdownNow()
         }
         assertEquals(1, registry.recordsFor("alpha").size)
@@ -185,23 +178,14 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
 
     @Test
     fun `a newer snapshot equal to disk still waits behind the older pending generation`() {
-        val blocked = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val firstWrite = AtomicBoolean(false)
-        val writer = CodeModeStateWrite { path, text ->
-            if (firstWrite.compareAndSet(true, false)) {
-                blocked.countDown()
-                check(release.await(10, TimeUnit.SECONDS))
-            }
-            CodeModeStateJournal.write(path, text)
-        }
+        val writer = GatedWrite(armed = false)
         val registry = registry(writer = writer)
         val alpha = registry.script("alpha", output = "original")
-        firstWrite.set(true)
+        writer.armed.set(true)
         val threads = Executors.newFixedThreadPool(2)
         try {
             val older = threads.submit { registry.complete(alpha, "older") }
-            assertTrue(blocked.await(5, TimeUnit.SECONDS))
+            assertTrue(writer.blocked.await(5, TimeUnit.SECONDS))
             val newer = threads.submit { registry.complete(alpha, "original") }
             // Returning before the blocked predecessor proves this generation was incorrectly skipped.
             val returnedEarly = try {
@@ -211,12 +195,12 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
                 HandledFailures.record("test.conversation_files.await_durability", failure)
                 false
             }
-            release.countDown()
+            writer.release.countDown()
             older.get(5, TimeUnit.SECONDS)
             newer.get(5, TimeUnit.SECONDS)
             assertFalse(returnedEarly, "a save cannot claim durability behind an outstanding older write")
         } finally {
-            release.countDown()
+            writer.release.countDown()
             threads.shutdownNow()
         }
         assertEquals(listOf("original"), registry().outputs("alpha"))
@@ -262,31 +246,22 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
 
     @Test
     fun `parallel admissions of the same conversation both survive a restart`() {
-        val blocked = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val firstWrite = AtomicBoolean(true)
-        val writer = CodeModeStateWrite { path, text ->
-            if (firstWrite.compareAndSet(true, false)) {
-                blocked.countDown()
-                check(release.await(10, TimeUnit.SECONDS))
-            }
-            CodeModeStateJournal.write(path, text)
-        }
+        val writer = GatedWrite(armed = true)
         val registry = registry(writer = writer)
         val threads = Executors.newFixedThreadPool(2)
         try {
             val first = threads.submit<Boolean> {
                 registry.add(CodeModeRecords.of("alpha", 1, updatedAt = futureRecordTs))
             }
-            assertTrue(blocked.await(5, TimeUnit.SECONDS))
+            assertTrue(writer.blocked.await(5, TimeUnit.SECONDS))
             val second = threads.submit<Boolean> {
                 registry.add(CodeModeRecords.of("alpha", 2, updatedAt = futureRecordTs))
             }
-            release.countDown()
+            writer.release.countDown()
             assertTrue(first.get(5, TimeUnit.SECONDS))
             assertTrue(second.get(5, TimeUnit.SECONDS))
         } finally {
-            release.countDown()
+            writer.release.countDown()
             threads.shutdownNow()
         }
         assertEquals(2, registry.recordsFor("alpha").size)
@@ -295,32 +270,28 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
 
     @Test
     fun `completion during admission keeps the admitted record on disk`() {
-        val blocked = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val armed = AtomicBoolean(false)
-        val writer = CodeModeStateWrite { path, text ->
-            if (armed.compareAndSet(true, false)) {
-                blocked.countDown()
-                check(release.await(10, TimeUnit.SECONDS))
-            }
-            CodeModeStateJournal.write(path, text)
-        }
+        val writer = GatedWrite(armed = false)
         val registry = registry(writer = writer)
         val existing = registry.script("alpha", output = "original")
-        armed.set(true)
+        writer.armed.set(true)
         val threads = Executors.newFixedThreadPool(2)
         try {
             val admission = threads.submit<Boolean> {
                 registry.add(CodeModeRecords.of("alpha", 2, updatedAt = futureRecordTs))
             }
-            assertTrue(blocked.await(5, TimeUnit.SECONDS))
-            val completion = threads.submit { registry.complete(existing, "newer") }
+            assertTrue(writer.blocked.await(5, TimeUnit.SECONDS))
+            val completing = CompletableFuture<Thread>()
+            val completion = threads.submit {
+                completing.complete(Thread.currentThread())
+                registry.complete(existing, "newer")
+            }
+            CodeModeHeldThread.await(completing.get(5, TimeUnit.SECONDS), "the completion must wait for the admission")
             assertFalse(completion.isDone, "completion must wait for admission to publish")
-            release.countDown()
+            writer.release.countDown()
             assertTrue(admission.get(5, TimeUnit.SECONDS))
             completion.get(5, TimeUnit.SECONDS)
         } finally {
-            release.countDown()
+            writer.release.countDown()
             threads.shutdownNow()
         }
         val restored = registry().recordsFor("alpha")
@@ -602,6 +573,22 @@ internal class CodeModeSweepFailureTest : CodeModeFilesTestSupport() {
         override fun getZone(): java.time.ZoneId = ZoneOffset.UTC
         override fun withZone(zone: java.time.ZoneId): Clock = this
         override fun instant(): Instant = Instant.ofEpochMilli(now)
+    }
+}
+
+/** Holds the first write made while [armed] until [release]; with [only], the first write of the file so named. */
+private class GatedWrite(armed: Boolean, private val only: String? = null) : CodeModeStateWrite {
+    val armed = AtomicBoolean(armed)
+    val blocked = CountDownLatch(1)
+    val release = CountDownLatch(1)
+
+    override fun write(path: Path, text: String) {
+        val gated = only == null || path.fileName.toString() == only
+        if (gated && armed.compareAndSet(true, false)) {
+            blocked.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+        CodeModeStateJournal.write(path, text)
     }
 }
 

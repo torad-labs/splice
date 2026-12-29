@@ -24,7 +24,7 @@ object LadderTable {
             command = texts(row, "command", task) ?: error("$task: no command"),
             why = text(row, "why", task),
             dependsOn = texts(row, "dependsOn", task).orEmpty(),
-            fresh = row["fresh"] == true,
+            fresh = flag(row, "fresh", task),
             files = LegFiles(
                 inputs = texts(row, "inputs", task).orEmpty(),
                 creates = optionalText(row, "creates", task),
@@ -38,6 +38,11 @@ object LadderTable {
 
     private fun optionalText(row: Map<*, *>, key: String, owner: String): String? =
         if (row[key] == null) null else text(row, key, owner)
+
+    private fun flag(row: Map<*, *>, key: String, owner: String): Boolean {
+        val value = row[key] ?: return false
+        return value as? Boolean ?: error("$owner: `$key` is not true or false")
+    }
 
     private fun texts(row: Map<*, *>, key: String, owner: String): List<String>? {
         val value = row[key] ?: return null

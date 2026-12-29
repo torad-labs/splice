@@ -12,7 +12,7 @@ class SplicePortsTest {
 
     @Test
     fun `McpHubPort defaults to 3095 and honors valid SPLICE_MCP_HUB_PORT overrides`() {
-        assertEquals(DEFAULT_MCP_HUB_FRONT_PORT, McpHubPort(EnvReader { null }).resolve())
+        assertEquals(3095, McpHubPort(EnvReader { null }).resolve())
         assertEquals(4195, McpHubPort(EnvReader { if (it == "SPLICE_MCP_HUB_PORT") " 4195 " else null }).resolve())
         assertEquals(
             DEFAULT_MCP_HUB_FRONT_PORT,

@@ -11,11 +11,11 @@ import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.desktop.setup.ModAssets
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.storage.io.PathProbe
-import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -50,6 +50,7 @@ public class DesktopSteerMod(
     private val steerPaths: SignedSteerPaths,
     private val log: LogSink = LogSink {},
 ) {
+    private val assets = ModAssets(STEER_MOD_NAME)
     private val prettyJson = SpliceJson.pretty
     private val compactJson = SpliceJson.ignoreUnknown
     private val skippedAccountDirs = setOf("skills-plugin", "plugin-cache", "plugin-command")
@@ -62,12 +63,12 @@ public class DesktopSteerMod(
             "@auth_file@" to TurnKey(MgmtKey(paths)).headerFile().toAbsolutePath().toString(),
         )
         val owner = paths.stateDir.resolve("project-owner")
-        val hooks = Files.createDirectories(owner.resolve("hooks"))
-        val metadata = Files.createDirectories(owner.resolve(CLAUDE_PLUGIN_DIR))
-        writeIfChanged(metadata.resolve("plugin.json"), """{"name":"splice-project-owner","version":"1.0.0"}""")
-        writeIfChanged(hooks.resolve("hooks.json"), """{"modules":["./owner.ts"]}""")
-        writeIfChanged(hooks.resolve("owner.ts"), rendered("owner.ts", values))
-        writeIfChanged(owner.resolve("project-cli.sh"), rendered("project-cli.sh", values))
+        val hooks = owner.resolve("hooks")
+        val metadata = owner.resolve(CLAUDE_PLUGIN_DIR)
+        assets.write(metadata.resolve("plugin.json"), """{"name":"splice-project-owner","version":"1.0.0"}""")
+        assets.write(hooks.resolve("hooks.json"), """{"modules":["./owner.ts"]}""")
+        assets.write(hooks.resolve("owner.ts"), assets.text("owner.ts", values))
+        assets.write(owner.resolve("project-cli.sh"), assets.text("project-cli.sh", values))
         if (!steerPaths.hasPublicKey()) return
         for (orgDir in orgDirs()) {
             layInOrg(orgDir, values)
@@ -81,17 +82,7 @@ public class DesktopSteerMod(
             .resolve("uploads")
             .resolve("local-desktop-app-uploads")
             .resolve(STEER_MOD_NAME)
-        val hooks = pluginDir.resolve("hooks")
-        val targets = mapOf(
-            "plugin.json" to pluginDir.resolve(CLAUDE_PLUGIN_DIR).resolve("plugin.json"),
-            "hooks.json" to hooks.resolve("hooks.json"),
-            "register.ts" to hooks.resolve("register.ts"),
-        )
-        targets.forEach { (name, file) ->
-            val text = rendered(name, values)
-            Files.createDirectories(file.parent)
-            if (PathProbe.text(file) != text) SecureFile.writeAtomic0600(file, text)
-        }
+        assets.lay(pluginDir, values)
         registerInstalledPlugin(coworkPlugins.resolve("installed_plugins.json"), pluginDir.toAbsolutePath().toString())
         enablePlugin(orgDir.resolve("cowork_settings.json"))
     }
@@ -123,11 +114,11 @@ public class DesktopSteerMod(
             return
         }
         val existing = (read as? JsonFileRead.Valid)?.value
-        val existingPlugins = (existing?.get(KEY_PLUGINS) as? JsonObject) ?: JsonObject(emptyMap())
+        val existingPlugins = pluginList(file, existing, KEY_PLUGINS) ?: return
         val currentEntry = (existingPlugins[STEER_MOD_PLUGIN_ID] as? JsonArray)?.firstOrNull() as? JsonObject
         if (isCurrentEntry(currentEntry, installPath)) return
         val updated = buildInstalledPluginsDoc(existing, existingPlugins, currentEntry, installPath)
-        writeIfChanged(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
+        assets.write(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
     }
 
     private fun buildInstalledPluginsDoc(
@@ -171,7 +162,7 @@ public class DesktopSteerMod(
                 return
             }
         }
-        val existingEnabled = (existing?.get(KEY_ENABLED_PLUGINS) as? JsonObject) ?: JsonObject(emptyMap())
+        val existingEnabled = pluginList(file, existing, KEY_ENABLED_PLUGINS) ?: return
         // Respect both an existing `true` and an explicit user-configured `false`.
         if (STEER_MOD_PLUGIN_ID in existingEnabled) return
         val updatedEnabled = JsonObject(
@@ -183,7 +174,7 @@ public class DesktopSteerMod(
             existing?.forEach { (k, v) -> if (k != KEY_ENABLED_PLUGINS) put(k, v) }
             put(KEY_ENABLED_PLUGINS, updatedEnabled)
         }
-        writeIfChanged(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
+        assets.write(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
     }
 
     private fun readJsonFile(file: Path): JsonFileRead {
@@ -194,15 +185,11 @@ public class DesktopSteerMod(
         return JsonFileRead.Valid(parsed)
     }
 
-    private fun writeIfChanged(file: Path, text: String) {
-        Files.createDirectories(file.parent)
-        if (PathProbe.text(file) != text) SecureFile.writeAtomic0600(file, text)
+    /** The plugins [document], read from [file], lists under [key]: empty when it has no such key, null when what it
+     *  has there is no object, which is left as it is. */
+    private fun pluginList(file: Path, document: JsonObject?, key: String): JsonObject? {
+        val held = document?.get(key) ?: return JsonObject(emptyMap())
+        if (held !is JsonObject) log("[desktop-steer] leaving $file untouched ($key is not a JSON object)\n")
+        return held as? JsonObject
     }
-
-    private fun rendered(name: String, values: Map<String, String>): String {
-        val resource = checkNotNull(Thread.currentThread().contextClassLoader.getResource("splice-steer/$name"))
-        return values.entries.fold(resource.readText()) { body, (mark, value) -> body.replace(mark, word(value)) }
-    }
-
-    private fun word(value: String): String = value.replace("\\", "\\\\").replace("'", "\\'")
 }

@@ -4,10 +4,6 @@
 // "null". Two of the copies (kimi) filtered it; ~a dozen inline reads did not. This is the one
 // filtered reader. (`?.toLongOrNull()`/`?.toIntOrNull()` chains were already null-safe either way;
 // the fix matters for the String reads.)
-// The reads were top-level EXTENSIONS on kotlinx's JsonElement/JsonObject until the 2026-08-16 style
-// migration (HD-M8). Those receivers are foreign types, so the members cannot live on them; the
-// sanctioned home is this named object (the migration's pattern 5) and the receiver became the first
-// parameter — `el.str()` reads `JsonScalars.str(el)`. Same bodies, same names, same semantics.
 package splice.core.util
 
 import kotlinx.serialization.json.Json
@@ -34,15 +30,7 @@ public object JsonScalars {
     public fun strIfString(el: JsonElement?): String =
         (el as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
 
-    /**
-     * The scalar string at [key] of [obj] (JsonNull-safe).
-     *
-     * [obj] is NULLABLE for one reason: as an extension these reads were reached through safe calls
-     * (`tokens?.str(FIELD_ACCESS_TOKEN)`), and a null receiver yielded null. Taking the receiver as a
-     * nullable parameter keeps those call sites a plain receiver-to-argument move — a null [obj]
-     * still reads null — instead of wrapping each one in a `?.let { }`. Nothing that compiled before
-     * changes meaning; only calls that could not previously be written are newly expressible.
-     */
+    /** The scalar string at [key] of [obj] (JsonNull-safe); a null [obj] reads null, as an absent key does. */
     public fun str(obj: JsonObject?, key: String): String? = str(obj?.get(key))
 
     /** The scalar at [key] of [obj] parsed as Long, or null (null [obj] reads null — see [str]). */
@@ -60,7 +48,8 @@ public object JsonScalars {
      * Parsing is deliberately `toDoubleOrNull()?.toLong()`, not `toLongOrNull()`: JS-relay backends
      * emit token counts as floats (`"prompt_tokens": 1500.0`) and a strict Long parse reads those as
      * ABSENT, silently falling through to a zero bucket. This is the semantics the gateway's own
-     * usage reader already had; unifying on the strict one would have been a downgrade.
+     * usage reader already had; unifying on the strict one would have been a downgrade. `NaN` and
+     * `Infinity` parse as doubles and count nothing, so they are passed over for the next key.
      *
      * Every alias read in the tree routes here — the dialect translators, the Responses harvest and
      * the HUD payload builder — so a newly discovered alias is added in exactly one place. The
@@ -69,7 +58,7 @@ public object JsonScalars {
      */
     public fun firstLong(obj: JsonObject?, vararg keys: String): Long? =
         keys.firstNotNullOfOrNull { key ->
-            str(obj?.get(key))?.toDoubleOrNull()?.toLong()
+            str(obj?.get(key))?.toDoubleOrNull()?.takeIf(Double::isFinite)?.toLong()
         }
 
     /** [text] parsed by [json] as an object; null when it is not valid JSON or not an object. */

@@ -59,13 +59,7 @@ class CodexCodeModeInterruptionTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `lost partial batch preserves evidence and identifies the missing callback`() = runTest {
-        val batch = CodeModeStep.Calls(listOf(call("first", "Read"), call("second", "Edit")))
-        val runtime = ScriptedRuntime(ArrayDeque(listOf(batch)))
-        val manager = bridge(runtime)
-        val sink = RecordingSink()
-        manager.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink) {
-            RoundResult.Outcome(outerOutcome())
-        }
+        val (runtime, manager, sink) = parkedBatch(disableParallel = false)
         manager.onHeadStop()
         val result = CodeModeResult(sink.tools.first().id, "finished", true)
         var upstream = ""
@@ -89,13 +83,7 @@ class CodexCodeModeInterruptionTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `lost continuation rejects fabricated unexposed callbacks without consuming evidence`() = runTest {
-        val batch = CodeModeStep.Calls(listOf(call("first", "Read"), call("second", "Edit")))
-        val runtime = ScriptedRuntime(ArrayDeque(listOf(batch)))
-        val manager = bridge(runtime)
-        val sink = RecordingSink()
-        manager.interceptor(turn(), disableParallel = true).intercept(BASE_REQUEST, sink) {
-            RoundResult.Outcome(outerOutcome())
-        }
+        val (runtime, manager) = parkedBatch(disableParallel = true)
         manager.onHeadStop()
         val state = stateFiles.text()
         val pending = stateFiles.records().single()
@@ -114,13 +102,7 @@ class CodexCodeModeInterruptionTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `lost continuation routes changed accepted result upstream without rerunning worker`() = runTest {
-        val batch = CodeModeStep.Calls(listOf(call("first", "Read"), call("second", "Edit")))
-        val runtime = ScriptedRuntime(ArrayDeque(listOf(batch)))
-        val manager = bridge(runtime)
-        val first = RecordingSink()
-        manager.interceptor(turn(), disableParallel = true).intercept(BASE_REQUEST, first) {
-            RoundResult.Outcome(outerOutcome())
-        }
+        val (runtime, manager, first) = parkedBatch(disableParallel = true)
         val id = first.tools.single().id
         manager.interceptor(turn(id, "original"), disableParallel = true)
             .intercept(requestWithResult(id, "original"), RecordingSink()) { error("must not post") }
@@ -146,17 +128,18 @@ class CodexCodeModeInterruptionTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `catalog change interruption preserves the result already returned by the client`() = runTest {
-        val runtime = ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("read", "Read"))))))
-        val manager = bridge(runtime)
-        val sink = RecordingSink()
-        manager.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink) {
-            RoundResult.Outcome(outerOutcome())
-        }
-        val result = CodeModeResult(sink.tools.single().id, "completed before catalog changed", true)
-        val changed = turn(results = listOf(result)).copy(tools = setOf("Edit"))
+        val (runtime, manager, sink) = parkedBatch(disableParallel = false)
+        val result = CodeModeResult(sink.tools.first().id, "completed before catalog changed", true)
+        // The client answers Read and no longer has Edit. Nothing else changed, so only the catalog stops the script.
+        val changed = turn(results = listOf(result)).copy(tools = setOf("Read"))
+        val request = requestWithResult(result.id, result.output)
+        val refused = manager.interceptor(changed, disableParallel = false)
+            .intercept(request, RecordingSink()) { error("a script stopped by its catalog must not post") }.turn()
+        val reason = "code-mode tool 'Edit' is no longer in the current tool catalog"
+        assertEquals(reason, (refused as TurnOutcome.Failure).evidence.message)
         var upstream = ""
         val outcome = manager.interceptor(changed, disableParallel = false)
-            .intercept(siblingResults(listOf(result)), RecordingSink()) {
+            .intercept(request, RecordingSink()) {
                 upstream = it
                 RoundResult.Outcome(completedOutcome())
             }.turn()
@@ -168,8 +151,29 @@ class CodexCodeModeInterruptionTest : CodeModeBridgeTestSupport() {
         val completed = evidence.getValue("results").jsonArray.single().jsonObject
         assertEquals(result.output, completed.getValue("output").jsonPrimitive.content)
         assertEquals("true", completed.getValue("isError").jsonPrimitive.content)
+        assertEquals(reason, evidence.getValue("detail").jsonPrimitive.content)
+        val unresolved = evidence.getValue("unresolved").jsonArray.single().jsonObject
+        assertEquals(sink.tools.last().id, unresolved.getValue("id").jsonPrimitive.content)
         assertEquals(1, runtime.cell.advances)
     }
+
+    /** One script parked on a Read and an Edit call, issued together or, with [disableParallel], one at a time. */
+    private suspend fun parkedBatch(disableParallel: Boolean): ParkedBatch {
+        val batch = CodeModeStep.Calls(listOf(call("first", "Read"), call("second", "Edit")))
+        val runtime = ScriptedRuntime(ArrayDeque(listOf(batch)))
+        val manager = bridge(runtime)
+        val sink = RecordingSink()
+        manager.interceptor(turn(), disableParallel = disableParallel).intercept(BASE_REQUEST, sink) {
+            RoundResult.Outcome(outerOutcome())
+        }
+        return ParkedBatch(runtime, manager, sink)
+    }
+
+    private data class ParkedBatch(
+        val runtime: ScriptedRuntime,
+        val manager: CodexCodeModeBridge,
+        val sink: RecordingSink,
+    )
 
     private fun siblingResults(results: List<CodeModeResult>): String {
         val base = Json.parseToJsonElement(BASE_REQUEST).jsonObject.getValue("input").jsonArray

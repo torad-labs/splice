@@ -1,7 +1,4 @@
-// NEW: Anthropic tool / media wire shapes, split from AnthropicRequest.kt so the
-// request envelope is not billed for the tool catalogue (concentration, 2026-08-20).
-// Top-level names stay — ToolDefinition / ToolChoice / MediaSource are already
-// imported by that simple name across dialects.
+// NEW: Anthropic tool / media wire shapes.
 package splice.core.wire
 
 import kotlinx.serialization.SerialName

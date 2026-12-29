@@ -13,10 +13,10 @@ private const val AFTER_MONITOR_STOP =
     "Sending again meets the same stop, so check what this session did and continue in a new session."
 
 /** The fourteen leaves a provider reports. [ongoing]: the line opens a recovery, said as it happens. */
-internal class ProviderSentences(private val spoken: Spoken) {
+internal class ProviderSentences(private val spoken: Spoken, private val holds: HoldSentences) {
     fun said(cause: FailureCause.Provider, at: Position, facts: LineFacts, ongoing: Boolean): Said = when (cause) {
         is FailureCause.Provider.Limited -> limited(cause, facts.head, ongoing)
-        is FailureCause.Provider.NeedsPayment -> payment(cause, facts)
+        is FailureCause.Provider.NeedsPayment -> holds.credit(cause, facts, THEN_SEND_AGAIN)
         is FailureCause.Provider.Overloaded -> overloaded(cause, facts.head, ongoing)
         is FailureCause.Provider.ServerError -> server(cause.fault, at, facts.head, ongoing)
             .copy(quote = cause.said?.takeIf { it.text == DISCARDED_GENERATION })
@@ -72,21 +72,6 @@ internal class ProviderSentences(private val spoken: Spoken) {
                 Said(what, next = Next.Resend(SEND_AFTER))
             }
             Lift.Unstated -> Said("$head is still limiting requests", next = Next.Resend(SEND_LATER))
-        }
-    }
-
-    /** A spent account or an inactive subscription, named with the provider a person pays where it is known. */
-    private fun payment(cause: FailureCause.Provider.NeedsPayment, facts: LineFacts): Said {
-        val whose = facts.providerName?.let { "${facts.head}'s $it" } ?: "${facts.head}'s"
-        val with = facts.providerName?.let { " with $it" }.orEmpty()
-        return if (cause.subscription) {
-            Said("$whose subscription is not active", next = Next.Then("Renew it$with, then send the message again."))
-        } else {
-            Said(
-                "$whose account cannot pay for this turn",
-                cause.said,
-                Next.Then("Add credit$with, then send the message again."),
-            )
         }
     }
 

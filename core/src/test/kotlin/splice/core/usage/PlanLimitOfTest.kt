@@ -32,6 +32,9 @@ class PlanLimitOfTest {
             PlanLimit("seven_day", now + SEVEN_DAYS_SECONDS),
             PlanLimits.of(spent("seven_day", "${now + 30 * 86_400}"), now),
         )
+        for (claim in listOf("seven_day_opus", "seven_day_oauth_apps")) {
+            assertEquals(PlanLimit(claim, now + 60), PlanLimits.of(spent(claim, "${now + 60}"), now), claim)
+        }
     }
 
     @Test
@@ -66,6 +69,8 @@ class PlanLimitOfTest {
             ),
             "a reset already passed" to spent("five_hour", "${now - 1}"),
             "a reset that is not a number" to spent("five_hour", "soon"),
+            "a reset without end" to spent("five_hour", "Infinity"),
+            "a claim outside the seven-day family" to spent("seven_daylight", "${now + 3_600}"),
             "no unified family at all" to headers("retry-after" to "30"),
         )
         cases.forEach { (why, h) -> assertNull(PlanLimits.of(h, now), why) }

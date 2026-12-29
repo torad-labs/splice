@@ -3,11 +3,9 @@
 # Widened 2026-07-26 (audit §4/A.4): a `string_content` regex is a per-node substring
 # test — "end_" + "turn" reproduces the same runtime string with no node ever
 # containing `end_turn`, so the original rule was bypassable by splitting the
-# literal across an additive_expression. Added a second branch that catches a
-# two-operand additive_expression where each string_literal operand is exactly
-# one morpheme of the banned token (`^(end_?|_?turn)$`, anchored so a log line
-# like `stream ended: ${reason}` cannot trip it), excluding any operand pair that
-# contains an interpolated_expression (so runtime-built strings are not flagged).
+# literal across an additive_expression. A second branch catches the two-operand
+# splits that spell the token, "end_" + "turn" and "end" + "_turn", and no other pair
+# of its morphemes ("turn" + "turn" builds something else).
 id: kt-l3-end-turn-literal
 language: kotlin
 severity: error
@@ -25,21 +23,12 @@ rule:
             inside:
               matches: single-source-declaration
               stopBy: end
-    - all:
-        - kind: additive_expression
-        - has:
-            kind: string_literal
-            nthChild: 1
-            has:
-              kind: string_content
-              regex: "^(end_?|_?turn)$"
-        - has:
-            kind: string_literal
-            nthChild: 2
-            has:
-              kind: string_content
-              regex: "^(end_?|_?turn)$"
-        - not:
-            has:
-              stopBy: end
-              kind: interpolated_expression
+    # the token split in two, in order, with exactly one underscore between the halves
+    - kind: additive_expression
+      all:
+        - has: {nthChild: 1, kind: string_literal, regex: '^"end_"$'}
+        - has: {nthChild: 2, kind: string_literal, regex: '^"turn"$'}
+    - kind: additive_expression
+      all:
+        - has: {nthChild: 1, kind: string_literal, regex: '^"end"$'}
+        - has: {nthChild: 2, kind: string_literal, regex: '^"_turn"$'}

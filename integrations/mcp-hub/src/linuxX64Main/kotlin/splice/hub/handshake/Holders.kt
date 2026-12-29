@@ -58,6 +58,8 @@ data class Holder(val socket: String) {
 
     fun resetGeneration(nextGeneration: String) {
         cancelReverseResponseRetry()
+        reverseResponseRetries = 0
+        listed = false
         generation = nextGeneration
         attestedGeneration = null
         ready = false

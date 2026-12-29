@@ -37,6 +37,7 @@ import platform.posix.socket
 import platform.posix.unlink
 import platform.posix.write
 import splice.hub.handshake.Holder
+import splice.hub.holder.HolderControlWire
 import splice.hub.http.ACCEPTED
 import splice.hub.http.DaemonResponseParser
 import splice.hub.http.HolderLink
@@ -127,6 +128,23 @@ class HubCallStreamTest {
         assertEquals("", other.answer(ACCEPTED))
         assertEquals(emptyList(), events(client.answer(OK)))
         assertTrue(rig.upgradeReady())
+    }
+
+    @Test
+    fun aCancelledCallStaysChargedUntilARecordingHolderSaysItsServerHasTheCancel() {
+        checkNotNull(rig.holder.link).recorded = true
+        val client = rig.client(SESSION_A)
+        client.send(toolCall(token = 1))
+        val key = rig.forwardedKey()
+
+        val other = rig.client(SESSION_A)
+        other.send("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}""")
+        assertEquals("", other.answer(ACCEPTED))
+        assertEquals(emptyList(), events(client.answer(OK)), "the client is let go at once")
+        assertEquals(1, rig.hub.inFlight(), "the cancel may still be on its way to the server")
+
+        rig.hub.relay.inbound.control(rig.holder, HolderControlWire.settled(key))
+        assertEquals(0, rig.hub.inFlight())
     }
 
     @Test

@@ -215,6 +215,8 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
 
             val stream = head.client.open(launched())
             eventually { stream.soFar().notices.isNotEmpty() }
+            // The turn says it waits before it takes its place among the held ones, where a wake can reach it.
+            eventually { head.heldTurns().isNotEmpty() }
             time.advanceBy(5.minutes)
             head.quotaReading(QuotaSnapshot(QuotaWindow(12.0, reset.epochSecond, 18_000L), updatedAt = now()))
             runClock(500.milliseconds, atMost = 10.minutes) { stream.finished }
@@ -414,6 +416,8 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
 
             val held = head.client.open(launched())
             eventually { held.soFar().notices.isNotEmpty() }
+            // The turn says it waits before it takes its place among the held ones, where a wake can reach it.
+            eventually { head.heldTurns().isNotEmpty() }
             val other = head.client.send(launched())
             runClock(500.milliseconds, atMost = 1.minutes) { held.finished }
 

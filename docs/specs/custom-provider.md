@@ -36,7 +36,8 @@ finding, listed with every other boot finding, never a silent decode. A broken p
   means a credential it echoes back can reach a line splice writes or a diagnostic splice records. Any other string
   is a finding.
 - `[providers.<key>].picker = true | false` (absent = the door's own rule; a head's own `picker` wins over its
-  provider's). `true` lists every model the provider's endpoint lists beside the ones splice.toml declares for it
+  provider's). `false` keeps the provider's models out of `/model`: they still run when named, and `splice claude` names
+  the provider and why. `true` lists every model the provider's endpoint lists beside the ones splice.toml declares for it
   (declared first, then the listed ones not declared, in the endpoint's order), rather than only the declared rows —
   useful for a local runtime whose declared rows are a small allowlist but whose person wants the picker to show
   everything the runtime actually serves.

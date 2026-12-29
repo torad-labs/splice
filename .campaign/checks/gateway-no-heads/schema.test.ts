@@ -75,7 +75,7 @@ describe("gnh-schema", () => {
     const toml = (await providers("")).replace(`opus = "${PEBBLE}"`, 'opus = "Missing-Local-Model"');
     const r = await checked(toml);
     expect(r.code).toBe(3);
-    expect(r.text).toContain("providers.pebble.model_slots");
+    expect(r.text).toMatch(/providers\.pebble\b[^\n]*model_slots\.opus/);
     expect(r.text).toContain("Missing-Local-Model");
   });
 

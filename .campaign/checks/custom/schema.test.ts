@@ -111,12 +111,12 @@ models = "some"
       expect(up, log.slice(-6000)).toBe(true);
       const off = ["providers.acme", "providers.bare", "providers.keyed", "door.commands.claude-nohead", "door.commands.claude", "door.commands.claude-somemodels"];
       const named = [
-        /providers\.acme\.ca_file/,
+        /providers\.acme\b[^\n]*ca_file/,
         /providers\.acme\.error_messages/,
-        /providers\.acme\.served_window/,
+        /providers\.acme\b[^\n]*served_window/,
         /max_output_tokens/,
-        /providers\.bare\.auth/,
-        /providers\.keyed\.auth/,
+        /providers\.bare\b[^\n]*auth/,
+        /providers\.keyed\b[^\n]*auth/,
         /door\.commands\.claude-nohead/,
         /door\.commands\.claude(?![-\w])/,
         /door\.commands\.claude-somemodels/,

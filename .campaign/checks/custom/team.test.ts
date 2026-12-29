@@ -80,15 +80,6 @@ afterAll(async () => {
 });
 
 describe("cp-team", () => {
-  test("claude on the door and the team's own command list only the team's model, and start on it", async () => {
-    for (const command of ["claude", "claude-acme"]) {
-      const x = await session(s, command);
-      expect((await listedRows(x)).map((r) => r.model)).toEqual([SELECTOR]);
-      expect(x.sets.ANTHROPIC_MODEL).toBe(SELECTOR);
-    }
-    expect((lane(s).models ?? []).map((m) => m.label)).toEqual([LABEL]);
-  });
-
   test("signed out, a turn says how to sign in, and /login is splice's", async () => {
     const { t, tried } = await turn();
     expect(errorOf(t)?.message ?? "").toContain("/login");
@@ -104,6 +95,15 @@ describe("cp-team", () => {
     const { t } = await turn("claude-acme");
     expect(t.status).toBe(200);
     expect(t.reply).toBe(gw.model.reply());
+  });
+
+  test("claude on the door and the team's own command list only the team's model, and start on it", async () => {
+    for (const command of ["claude", "claude-acme"]) {
+      const x = await session(s, command);
+      expect((await listedRows(x)).map((r) => r.model)).toEqual([SELECTOR]);
+      expect(x.sets.ANTHROPIC_MODEL).toBe(SELECTOR);
+    }
+    expect((lane(s).models ?? []).map((m) => m.label)).toEqual([LABEL]);
   });
 
   test("the key renews by itself", async () => {

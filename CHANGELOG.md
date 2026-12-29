@@ -21,6 +21,8 @@
   Claude Desktop chats. One file installs and updates both. Splice doesn't run it and gives chats no way to reach it.
 
 ### Fixed
+- **`picker` in `splice.toml` works on the gateway.** `picker = false` keeps a provider out of `/model` (its models still
+  run when named, and `splice claude` says why), and `picker = true` lists every model its endpoint lists.
 - **What a person sends to a Cowork chat from Torad Code no longer waits for an idle computer.** It goes in while they
   use it, in a pause between two keys, and keeps a draft of theirs. On GNOME Wayland the new Keyboard lender extension
   lets it go in while another window is in use. `--now` works for answers and Stop too, and an answer pressed while

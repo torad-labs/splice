@@ -678,7 +678,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/server/src/main/kotlin/splice/server/audit/ServerAudit.kt" to mapOf("JsonlSink.appendLine(" to 1),
     // Server mode's atomic folder writes for hourly usage export and durable state snapshots.
     "features/server/src/main/kotlin/splice/server/storage/AtomicFolderWrite.kt" to mapOf("writeAtomic0600(" to 1),
-    "features/server/src/main/kotlin/splice/server/backup/ServerBackupStore.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/server/src/main/kotlin/splice/server/backup/ServerBackupStore.kt" to mapOf("writeAtomic0600(" to 2),
     "features/turns/src/main/kotlin/splice/head/compact/Compact.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "features/turns/src/main/kotlin/splice/head/compact/CompactionRecordings.kt" to mapOf("writeAtomic0600(" to 1),
     // A thread's capability record (Nov 17, 2026), in the disk page's `heads/<head>/capabilities/` row.

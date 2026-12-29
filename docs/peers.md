@@ -218,13 +218,17 @@ name too. A send from a shell with no peer bound and no `--as` arrives as `shell
   build-box with no `from`. The machine name must resolve to a tailnet address (100.64.0.0/10 or fd7a:115c:a1e0::/48):
   a name that resolves anywhere else is refused before anything is sent. A machine that does not answer is
   `unavailable` (503), and the reason says so when the message went out and may have arrived; its own
-  refusals (404 for no such session, 409, 413, 429) are passed back as it gave them.
+  refusals (404 for no such session, 409, 413, 429) are passed back as it gave them. An `--id` whose send may have
+  arrived is not sent again to a machine whose Splice is too old to tell a repeat from a new message, a Splice peer
+  there included: the answer (409) says what is known of the first send. Look it up with `splice peer status`, update
+  Splice there, or send under a new id.
 - **The receiving side.** The share listener answers `POST /peers/send` and `GET /peers` only to a caller on this
   machine's tailnet that `tailscale whois` names as an untagged node of the same Tailscale user as this machine.
   Another user's node shared into the tailnet, a tagged node, a LAN address, a browser page, or a machine where the
   `tailscale` CLI is missing or not logged in is refused with 403 and a sentence saying why. The message is then
   resolved and delivered exactly as a local send is, under the sender's rate (20 at once, 60 a minute per
-  `<from>@<machine>`), with the same text limit and the same `id` rules. It never goes through seatd.
+  `<from>@<machine>`), with the same text limit, the same `id` rules and the same `--pid` pin, met by the process
+  that runs there. It never goes through seatd.
 - **What another machine can read.** `GET /peers` gives each peer's and seat's `name`, `displayName`, `seat`, `alive`
   and `transport`, and each plain Claude Code session's `name`, `sessionId`, `alive`, `transport` and
   `"source": "session"` ([below](#sessions-on-your-other-machines)); nothing else: no socket, key, pid, path, working

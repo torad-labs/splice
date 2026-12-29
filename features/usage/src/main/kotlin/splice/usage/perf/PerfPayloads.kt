@@ -23,6 +23,10 @@ import splice.core.wire.ControlFields.PROVIDER
 import splice.usage.UsageHeads
 import splice.usage.perf.query.PerfQueryHttp
 
+/** The read error of a head whose owner wired no perf row source: its summary says so, never "no turns". */
+private const val UNWIRED_SUMMARY =
+    "the daemon wired no perf row source for this head; /api/perf/summary cannot report its turns"
+
 public class PerfPayloads(
     private val heads: UsageHeads,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
@@ -72,7 +76,7 @@ public class PerfPayloads(
     private fun foldHead(source: PerfRowsSource?, window: PerfWindow, now: Long): JsonObject {
         val since = now - window.ms
         return when (source) {
-            null -> summary.json(PerfRowsWindow(emptyList()), window, now)
+            null -> summary.json(PerfRowsWindow(emptyList(), readError = UNWIRED_SUMMARY), window, now)
             is ProjectedPerfRowsSource -> source.projected(since) { summary.json(it.window, window, now) }
             else -> summary.json(source.window(since), window, now)
         }

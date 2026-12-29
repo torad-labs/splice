@@ -74,7 +74,7 @@ public class UpstreamPools(
     public val nativeChat: NativeChatProviders = NativeChatProviders()
 
     // The most turns each server of a pool takes at once, server mode's `inflight_per_upstream` (#791): 0, any number.
-    @Volatile
+    // Read and set under [watchLock], so a pool being made and a cap being named never miss each other.
     private var each = 0
     private val order = ConcurrentHashMap<String, Int>()
     private val carried = ConcurrentHashMap<String, ServerHeaders>()
@@ -86,7 +86,7 @@ public class UpstreamPools(
     @Volatile
     private var singles = emptySet<String>()
 
-    // Guards the pool registry and directory reconciliation. Each pool guards its own member publications.
+    // Guards the making of pools, their cap and directory reconciliation. Each pool guards its own member publications.
     private val watchLock = Any()
     private val watchedByProvider = HashMap<String, Watched>()
     private val pendingUpstreams = HashMap<String, List<UpstreamConfig>>()
@@ -103,7 +103,7 @@ public class UpstreamPools(
      *  `inflight_per_upstream` (#791). The daemon says it as it wires server mode, before any head, and so before any
      *  pool, is built, so a pool holds its cap from its first turn, whoever sends it; and again at a live start, whose
      *  cap the pools already made take too. */
-    public fun capEach(most: Int) {
+    public fun capEach(most: Int): Unit = synchronized(watchLock) {
         each = most
         pools.values.forEach { it.capEach(most) }
     }
@@ -121,33 +121,31 @@ public class UpstreamPools(
         val one = UpstreamConfig(key, provider.baseUrl)
         val servers = provider.upstreams.ifEmpty { listOfNotNull(one.takeIf { single }) }
         if (servers.isEmpty() && !dynamic) return null
-        return pools.computeIfAbsent(key) {
-            order[key] = order.size
-            val plan = checks
-            val trust = plan.trust(key, provider)
-            val check = plan.of(provider, headers, ready, trust)
-            val pool = UpstreamPool(
-                key,
-                servers,
-                log,
-                cap = each,
-                startHealthy = check.startHealthy,
-                allowUnhealthyFallback = check is PoolCheck.Health,
-                recheckSeconds = TimeUnit.MILLISECONDS.toSeconds(check.everyMs).coerceAtLeast(1),
-            )
-            val models = if (provider.discovery.disabledByExclude) {
-                null
-            } else {
-                UpstreamModelProbe(
-                    provider,
-                    ready,
-                    trust,
-                    http,
-                    singleUrl = single && provider.upstreams.isEmpty(),
+        pools[key]?.let { return it }
+        // The provider's trust is read from disk, so before the lock.
+        val plan = checks
+        val trust = plan.trust(key, provider)
+        val check = plan.of(provider, headers, ready, trust)
+        val models = if (provider.discovery.disabledByExclude) {
+            null
+        } else {
+            UpstreamModelProbe(provider, ready, trust, http, singleUrl = single && provider.upstreams.isEmpty())
+        }
+        return synchronized(watchLock) {
+            pools.getOrPut(key) {
+                order[key] = order.size
+                val pool = UpstreamPool(
+                    key,
+                    servers,
+                    log,
+                    cap = each,
+                    startHealthy = check.startHealthy,
+                    allowUnhealthyFallback = check is PoolCheck.Health,
+                    recheckSeconds = TimeUnit.MILLISECONDS.toSeconds(check.everyMs).coerceAtLeast(1),
                 )
+                registerWatch(key, observations.Watched(pool, check, models))
+                pool
             }
-            registerWatch(key, observations.Watched(pool, check, models))
-            pool
         }
     }
 

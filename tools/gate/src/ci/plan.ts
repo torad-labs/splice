@@ -23,12 +23,16 @@ const JOURNEYS = [":envE2eMatrix", ":e2eFullMatrix", ":accountJourneys", ":modCl
 const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":loginRenewalPackaged", ...JOURNEYS, ":codeModePackagedMock", ":app:codeModePackagedTest"]);
 const TOOLING = new Set([":releaseTests", ":codeModeQualificationGuards", ":toolsLibTests"]);
 
+const PAGES = ["pagesServer", "pagesHarness", "pagesGateway", "pagesConsole", "pagesSignin"];
+
 const durations: Record<string, number> = observedDurations;
 const seconds = (path: string) => durations[path] ?? 30;
 
 /** The worker a boundary runs on. `jvm` stands for whichever JVM worker the balance picks. */
 function group(path: string, kind: string): string {
   if (path === ":consoleTests") return "browser";
+  // Each row of page checks boots its own daemons for minutes, so each has a worker to itself.
+  if (path.startsWith(":pages")) return path.slice(1);
   if (TOOLING.has(path)) return "tooling";
   // Alone since Dec 27, 2026: 291 s of a tooling worker whose other suites were done in 94.
   if (path === ":gateTests") return "gate-tests";
@@ -70,7 +74,7 @@ export function partitionGraph(
   const actions = tasks.filter((task) => task.actions && task.kind !== "aggregate" && task.path !== ":verifyTestDiscovery");
   const prerequisites = new Set(actions.flatMap((task) => [...dependencies(task.path)]));
   const obligations = actions.filter((task) => ["test", "ladder", "verification"].includes(task.kind) || !prerequisites.has(task.path));
-  const ids = ["source", "tooling", "gate-tests", "browser", "architecture", "native", "packaged", ...Array.from({ length: count }, (_, i) => `jvm-${i}`)];
+  const ids = ["source", "tooling", "gate-tests", "browser", "architecture", "native", "packaged", ...PAGES, ...Array.from({ length: count }, (_, i) => `jvm-${i}`)];
   const workers: Worker[] = ids.map((id) => ({ id, tasks: [], direct: [] }));
   const owner = (id: string) => workers.find((worker) => worker.id === id)!;
   const loads = Array.from({ length: count }, () => 0);

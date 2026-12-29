@@ -10,10 +10,8 @@ import splice.upstream.memory.JvmHeap
 import java.nio.file.Path
 
 internal object CodeModeJournalEncoding {
-    fun same(left: CodeModeRecordSnapshot?, right: CodeModeRecordSnapshot?): Boolean = left == right
-
     fun unchanged(record: CodeModeRecordSnapshot, prior: CodeModeRecordSnapshot?): Boolean =
-        same(record, prior) && prior?.encodedFieldBytes != null
+        record == prior && prior?.encodedFieldBytes != null
 
     /** Measures a loaded cell once; saves update only field sizes that actually changed. */
     fun liveBytes(

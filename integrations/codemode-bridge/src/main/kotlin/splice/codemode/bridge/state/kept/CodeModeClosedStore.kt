@@ -30,7 +30,7 @@ public class CodeModeClosedStore(
         val locks = artifacts.probeLocks(dir)
         if (locks.storeLocked) return
         trimDirectory(beforeMs, locks.heldDigests)
-        trimLegacy(beforeMs)
+        artifacts.trimLegacy(legacyFile, beforeMs, "codex.closed_store.legacy_vanished")
     }
 
     override fun clear() {
@@ -89,19 +89,6 @@ public class CodeModeClosedStore(
             }
         }
         return removedConversation
-    }
-
-    private fun trimLegacy(beforeMs: Long) {
-        if (!Files.isRegularFile(legacyFile, NOFOLLOW_LINKS)) return
-        val modified = try {
-            Files.getLastModifiedTime(legacyFile, NOFOLLOW_LINKS).toMillis()
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("codex.closed_store.legacy_vanished", failure)
-            return
-        }
-        if (modified < beforeMs) {
-            Files.deleteIfExists(legacyFile)
-        }
     }
 
     private fun isSpared(unit: List<Path>, heldDigests: Set<String>): Boolean =

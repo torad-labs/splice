@@ -3,9 +3,7 @@ package splice.codemode.nativehost
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import splice.codemode.nativehost.trace.NativeTraceContext
-import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
-import splice.upstream.codemode.NativeCodeModeCell
 import java.math.BigInteger
 import java.util.concurrent.ConcurrentHashMap
 
@@ -16,19 +14,8 @@ internal class NativeControlCell(
     private val sessionId: String,
     private val connection: NativeConnection,
     private val preemption: NativeControlPreemption? = null,
-) : NativeCodeModeCell {
+) : NativeResultlessCell() {
     private val observations = ConcurrentHashMap.newKeySet<NativeControlObservation>()
-
-    override suspend fun submitResults(results: List<CodeModeResult>) {
-        require(results.isEmpty()) { "A native control observation has no delegated calls" }
-    }
-
-    override suspend fun advance(results: List<CodeModeResult>): CodeModeStep {
-        submitResults(results)
-        return observe(DEFAULT_NATIVE_OBSERVE_MS)
-    }
-
-    override suspend fun observe(yieldTimeMs: Long): CodeModeStep = observe(BigInteger.valueOf(yieldTimeMs))
 
     override suspend fun observe(yieldTimeMs: BigInteger): CodeModeStep {
         require(
@@ -79,6 +66,4 @@ internal class NativeControlCell(
         val missing = (value["outcome"] as? JsonObject)?.containsKey("MissingCell") == true
         return if (missing && step is CodeModeStep.Completed) step.copy(error = "exec cell $cellId not found") else step
     }
-
-    override fun close(): Unit = Unit
 }

@@ -1,6 +1,3 @@
-// NEW: splice CLI dispatch (P5-CLI grows this). Suspend all the way down: Main.kt's process entry is the
-// one runBlocking that drives it. :app is exempt from no-println — a terminal tool writes to stdout.
-// Verbs live in Command.kt; doctor's checks in DoctorCommand.kt.
 package splice.app.cli
 
 /** The CLI entry seam: argv in, process exit code out. A class rather than a top-level function

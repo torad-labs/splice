@@ -1542,7 +1542,7 @@
     const claim = await API.post(at + '/claim', { surface: 'console' });
     if (!claim.ok) { composer.note('stalled', why(claim), 3000); await read(); return; }
     const sent = mode === 'here' ? await API.post('/api/sessions/' + enc(task.session_id) + '/say', { text: task.prompt }) : claim;
-    const kept = await API.post(at + '/resolve', { outcome: sent.ok ? mode : 'released' });
+    const kept = await API.post(at + '/resolve', { outcome: sent.ok ? mode : 'released', claim_id: claim.body?.claim_id });
     if (!sent.ok) composer.note('stalled', 'Not sent: ' + why(sent), 3500);
     else if (!kept.ok) composer.note('stalled', (mode === 'here' ? 'Sent to this session, but its card stays: ' : 'Not dismissed: ') + why(kept), 5000);
     else composer.note('idle', mode === 'here' ? 'Sent to this session' : 'Dismissed ' + task.title, 2500);

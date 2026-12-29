@@ -131,12 +131,16 @@ internal class CcdSessionModeTest {
 
         val other = spawn(mode, store, "sess-b", "Fix the second test")
         val url = "/api/suggested-tasks/$other"
-        post(claim, "$url/claim", buildJsonObject { put("surface", "console") }, store)
+        val held = post(claim, "$url/claim", buildJsonObject { put("surface", "console") }, store)
         post(resolve, "$url/resolve", buildJsonObject { put("outcome", "withdraw") }, store)
+        // A release names the claim it gives back, which only the claim's answer tells.
         val rel = post(
             CcdSessionMode().routes.first { it.path.endsWith("/resolve") },
             "$url/resolve",
-            buildJsonObject { put("outcome", "released") },
+            buildJsonObject {
+                put("outcome", "released")
+                put("claim_id", JsonScalars.str(held.body.jsonObject, "claim_id"))
+            },
             store,
         )
         assertEquals("dismissed", JsonScalars.str(rel.body.jsonObject["task"]!!.jsonObject, "state"))

@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 // why: the most one reply is kept. A screen is rows times columns, and even a very large terminal is well under a
 // megabyte of it; sixteen leaves room for a pane far past that and keeps a runaway reply from taking the memory.
@@ -50,36 +51,50 @@ internal class TmuxCommand(
         // wait for an exit that cannot come ends in the deadline killing a healthy capture. The input is written the
         // same way, beside the wait: a message bigger than the pipe blocks its write until the client reads it, and
         // a client that stops reading must meet the deadline, not hold the caller (and the pane's turn) forever.
+        val call = Call(args.first(), System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deadlineMs))
         val process = ProcessBuilder(argv).redirectErrorStream(true).start()
-        val output = readers.submit(Callable { kept(process.inputStream) })
-        val fed = readers.submit(
-            Callable {
-                process.outputStream.use { stdin -> if (input != null) stdin.write(input.toByteArray(Charsets.UTF_8)) }
-            },
-        )
-        if (!process.waitFor(deadlineMs, TimeUnit.MILLISECONDS)) {
-            // the kill closes the pipe's far end, which ends a write still blocked on it
+        try {
+            val output = readers.submit(Callable { kept(process.inputStream) })
+            val fed = readers.submit(
+                Callable {
+                    process.outputStream.use { stdin ->
+                        if (input != null) stdin.write(input.toByteArray(Charsets.UTF_8))
+                    }
+                },
+            )
+            if (!process.waitFor(deadlineMs, TimeUnit.MILLISECONDS)) throw unanswered(call)
+            val reply = TmuxReply(process.exitValue(), drained(output, call).toString(Charsets.UTF_8))
+            // a client that refused has its own line for why, which says more than the pipe it stopped reading
+            if (reply.ok) settled(fed, call, "input could not be written")
+            return reply
+        } finally {
+            // Nothing to a client that ended. One still running, past its deadline or because the caller was
+            // interrupted, is killed: that closes the pipe's far end, which ends a write still blocked on it.
             process.destroyForcibly()
-            throw IOException("tmux ${args.first()} did not answer within $deadlineMs ms")
         }
-        val reply = TmuxReply(process.exitValue(), drained(output, args.first()).toString(Charsets.UTF_8))
-        // a client that refused has its own line for why, which says more than the pipe it stopped reading
-        if (reply.ok) settled(fed, args.first(), "input could not be written")
-        return reply
     }
 
-    /** What the [output] reader kept of a [verb] call's reply; a reply past [MAX_REPLY_BYTES] is refused as too long
-     *  rather than cut short. */
-    private fun drained(output: Future<ByteArray?>, verb: String): ByteArray =
-        settled(output, verb, "reply could not be read")
-            ?: throw IOException("tmux $verb reply is more than $MAX_REPLY_BYTES bytes")
+    /** One client call: its [verb], and when by [System.nanoTime] its answer must be whole. */
+    private data class Call(val verb: String, val until: Long)
 
-    /** What [task] answered for a [verb] call; what stopped it is an IOException that says what [failed]. */
-    private fun <T> settled(task: Future<T>, verb: String, failed: String): T = try {
-        task.get()
+    private fun unanswered(call: Call, cause: Throwable? = null): IOException =
+        IOException("tmux ${call.verb} did not answer within $deadlineMs ms", cause)
+
+    /** What the [output] reader kept of [call]'s reply; a reply past [MAX_REPLY_BYTES] is refused as too long rather
+     *  than cut short. */
+    private fun drained(output: Future<ByteArray?>, call: Call): ByteArray =
+        settled(output, call, "reply could not be read")
+            ?: throw IOException("tmux ${call.verb} reply is more than $MAX_REPLY_BYTES bytes")
+
+    /** What [task] answered for [call], within the same deadline: a process the client left behind can hold the pipe
+     *  open long after the client ended. What stopped it is an IOException that says what [failed]. */
+    private fun <T> settled(task: Future<T>, call: Call, failed: String): T = try {
+        task.get(call.until - System.nanoTime(), TimeUnit.NANOSECONDS)
     } catch (stopped: ExecutionException) {
         val reason = SafeFailureText.render(stopped.cause ?: stopped)
-        throw IOException("tmux $verb $failed: $reason", stopped)
+        throw IOException("tmux ${call.verb} $failed: $reason", stopped)
+    } catch (late: TimeoutException) {
+        throw unanswered(call, late)
     }
 
     /** The same call, refused out loud when tmux refuses it: a caller that needs it to have happened. */

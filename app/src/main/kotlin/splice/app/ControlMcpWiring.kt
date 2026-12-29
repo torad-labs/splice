@@ -149,8 +149,7 @@ internal class ControlMcpWiring(
         runtime = McpHostConfig.Runtime(
             observations = observations,
             policyResolver = policies,
-            slice = (config.getConfig().asMap()[Knob.MCP_SLICE.key] as? String)?.takeIf { it.isNotBlank() }
-                ?: APP_MCP_SLICE,
+            slice = config.getConfig().mcpSlice.ifBlank { APP_MCP_SLICE },
             capture = McpHostConfig.Capture(McpToolResultStore(statePaths), ProcessDispatchers().io()),
         ),
     )

@@ -5,8 +5,7 @@ package splice.client
 // test surface is large). These pin the three codex gaps: (1) the strict local read runs before any
 // mutation, so a corrupt local aborts touching nothing; (2) no settings-symlink pre-delete window;
 // (3) the shared-link swap never destroys the operator's pre-existing file when a symlink create
-// fails. Fixtures are duplicated deliberately — a shared object would need a member-extension the
-// no-top-level-function law makes awkward to import, and the copies are a handful of lines.
+// fails.
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -24,25 +23,11 @@ import kotlin.io.path.writeText
 
 class ClaudeConfigMaterializerSafetyTest {
 
-    private val allPolicy = ClaudePolicy(
-        share = setOf("settings", "mcps", "agents", "commands", "skills", "hooks", "plugins", "CLAUDE.md"),
-        isolate = emptySet(),
-    )
-    private val statusline = "\"/usr/bin/curl\" -s :3096/statusline"
+    private val seed = MaterializerSeed()
 
-    private fun seedGlobal(home: Path) {
-        val g = home.resolve(".claude")
-        Files.createDirectories(g.resolve("agents"))
-        Files.createDirectories(g.resolve("commands"))
-        g.resolve("settings.json").writeText("""{"theme":"dark","permissions":{"allow":["Bash"]}}""")
-        g.resolve("CLAUDE.md").writeText("global rules")
-        home.resolve(".claude.json").writeText(
-            """{"mcpServers":{"fs":{"command":"x"}},"verbose":true,"theme":"dark","extra":"keepme"}""",
-        )
-    }
+    private fun seedGlobal(home: Path) = seed.global(home)
 
-    private fun spec(configDir: Path) =
-        MaterializeSpec(configDir, allPolicy, statusline)
+    private fun spec(configDir: Path) = seed.spec(configDir)
 
     // DR-11 redo (codex mutation-ordering catch): the strict .claude.json read used to run at the
     // END of writeClaudeJson, so a corrupt local aborted AFTER settings.json had already been
@@ -136,12 +121,13 @@ class ClaudeConfigMaterializerSafetyTest {
             dst.readText(),
             "a stale shared symlink must be repointed at the operator's global, not left on the decoy",
         )
+        assertEquals(home.resolve(".claude/CLAUDE.md"), Files.readSymbolicLink(dst), "a link still, not a copy")
     }
 
     private fun agentsOnlySpec(configDir: Path) = MaterializeSpec(
         configDir,
         ClaudePolicy(share = setOf("agents"), isolate = emptySet()),
-        statusline,
+        seed.statusline,
     )
 
     // DR-39 redo 3 (codex repro): `exists(src, NOFOLLOW)` read an untraversable global .claude as
@@ -219,13 +205,20 @@ class ClaudeConfigMaterializerSafetyTest {
     // does next (shared-link swaps, writeSettings, hook injection) landed in the operator's REAL
     // ~/.claude — including turning the global CLAUDE.md into a self-loop symlink.
     @Test
-    fun `a config_dir symlinked to the global claude dir is refused`(@TempDir home: Path) {
+    fun `a config_dir that reaches the global claude dir through a link is refused`(@TempDir home: Path) {
         seedGlobal(home)
         val configDir = home.resolve(".claude-x")
         Files.createSymbolicLink(configDir, home.resolve(".claude"))
 
-        assertThrows(IllegalArgumentException::class.java) {
-            ClaudeConfigMaterializer(home).materialize(spec(configDir))
+        // Read as text this is work/.claude; the disk follows the link first, and its parent is home.
+        Files.createDirectories(home.resolve("sub"))
+        Files.createDirectories(home.resolve("work"))
+        Files.createSymbolicLink(home.resolve("work/link"), home.resolve("sub"))
+
+        for (dir in listOf(configDir, home.resolve("work/link/../.claude"))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ClaudeConfigMaterializer(home).materialize(spec(dir))
+            }
         }
 
         assertEquals(
@@ -244,27 +237,14 @@ class ClaudeConfigMaterializerSafetyTest {
 // pre-gate into both modes. Strict read a REAL local .claude.json under an untraversable dir —
 // and any symlinked local — as "fresh head, safe to seed" and destroyed operator state; tolerant
 // silently blanked unreadable global sources and skipped readable dotfiles symlinks. Own class:
-// the safety suite above sits near the LargeClass ceiling. Fixtures duplicated per its header.
+// the safety suite above sits near the LargeClass ceiling.
 class JsonStateReadsSafetyTest {
 
-    private val allPolicy = ClaudePolicy(
-        share = setOf("settings", "mcps", "agents", "commands", "skills", "hooks", "plugins", "CLAUDE.md"),
-        isolate = emptySet(),
-    )
-    private val statusline = "\"/usr/bin/curl\" -s :3096/statusline"
+    private val seed = MaterializerSeed()
 
-    private fun seedGlobal(home: Path) {
-        val g = home.resolve(".claude")
-        Files.createDirectories(g.resolve("agents"))
-        g.resolve("settings.json").writeText("""{"theme":"dark","permissions":{"allow":["Bash"]}}""")
-        g.resolve("CLAUDE.md").writeText("global rules")
-        home.resolve(".claude.json").writeText(
-            """{"mcpServers":{"fs":{"command":"x"}},"verbose":true,"theme":"dark","extra":"keepme"}""",
-        )
-    }
+    private fun seedGlobal(home: Path) = seed.global(home, commands = false)
 
-    private fun spec(configDir: Path) =
-        MaterializeSpec(configDir, allPolicy, statusline)
+    private fun spec(configDir: Path) = seed.spec(configDir)
 
     // codex's red repro: a REAL local .claude.json under an untraversable head dir read as absent
     // through the pre-gate, and materialize rebuilt the file over the operator's keys. The

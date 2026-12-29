@@ -11,7 +11,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.testing.TestPorts
@@ -42,13 +41,13 @@ internal class ShareListenerTest {
         }
     }
 
-    private fun listening(withDoor: Boolean = true) {
+    private fun listening() {
         listener = ShareListener(
             ShareConfig(enabled = true, port = sharePort),
             machine = "devbox",
             io = Dispatchers.IO,
             log = {},
-            door = door.takeIf { withDoor },
+            door = door,
         ).also { it.start() }
     }
 
@@ -93,7 +92,6 @@ internal class ShareListenerTest {
             assertEquals(404, status, "$path: $body")
             val (type, message) = error(body)
             assertEquals("not_found_error", type, "$path: $body")
-            assertNotEquals("overloaded_error", type)
             assertTrue(listOf("door", "splice remote add http://127.0.0.1:$sharePort").all(message::contains), message)
         }
     }

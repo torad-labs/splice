@@ -15,8 +15,11 @@ public data class RequestEvidenceRetention(
 /** Only these files belong to the new evidence store; legacy perf logs and full traces are separate. */
 public object RequestEvidenceFormat {
     public const val RETENTION_FILE: String = "retention.json"
+    private val head = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+
+    // A name whose time no Long can hold is no segment's: eighteen digits always fit one.
     private val segment = Regex(
-        "evidence-([A-Za-z0-9][A-Za-z0-9_.-]{0,127})-([0-9]+)-" +
+        "evidence-(${head.pattern})-([0-9]{1,18})-" +
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.jsonl",
     )
 
@@ -25,6 +28,9 @@ public object RequestEvidenceFormat {
      * coarser clock than the one that stamps events, so a second is added.
      */
     public fun eventsBefore(writtenMs: Long): Long = writtenMs + WRITE_TIME_RESOLUTION_MS
+
+    /** Whether [name] can be a head's name in a segment's file name. */
+    internal fun isHead(name: String): Boolean = head.matches(name)
 
     public fun isSegment(name: String): Boolean = segment.matches(name)
 

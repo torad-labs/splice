@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
@@ -33,6 +34,11 @@ class CodeModeNativeInterruptTest {
         assertEquals("client", cells.services.clientSession("one"))
         assertTrue(interrupted(cells, "one", "client").isEmpty())
         assertEquals(null, cells.takeRetained("one", "active"))
+        // The interrupted cell had yielded just before, and its step hands it off only now.
+        assertFalse(cells.retain("one", active, "outer-active"))
+        assertEquals(null, cells.takeRetained("one", "active"))
+        assertEquals("outer-active", cells.missing("one", "active").notificationCallId)
+        assertTrue(cells.owns("one", "active"), "a wait on it is told it ended, not that its process was lost")
         assertEquals(listOf(CodeModeInterruptedCell("sibling", true)), interrupted(cells, "two", "client"))
     }
 

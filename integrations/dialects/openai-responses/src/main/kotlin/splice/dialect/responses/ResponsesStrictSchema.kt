@@ -84,10 +84,24 @@ internal object ResponsesStrictSchema {
     private fun nonEmpty(schema: JsonObject): Boolean =
         (listOf(ENUM) + UNIONS).all { key -> (schema[key] as? JsonArray)?.isNotEmpty() ?: (key !in schema) }
 
-    private fun acceptsNull(schema: JsonObject): Boolean =
-        NULL in types(schema) || (schema[ENUM] as? JsonArray)?.contains(JsonNull) == true ||
-            schema[CONST] == JsonNull ||
-            UNIONS.any { key -> (schema[key] as? JsonArray).orEmpty().any { it is JsonObject && acceptsNull(it) } }
+    /** Whether [schema] says null is valid: something in it names null, and no other constraint rules it out. */
+    private fun acceptsNull(schema: JsonObject): Boolean {
+        val constraints = schema.mapNotNull { (key, value) ->
+            when (key) {
+                FIELD_TYPE -> NULL in types(schema)
+                ENUM -> (value as? JsonArray)?.contains(JsonNull) == true
+                CONST -> value == JsonNull
+                "allOf" -> branchesIn(value).all(::acceptsNull)
+                in UNIONS -> branchesIn(value).any(::acceptsNull)
+                REF -> false
+                else -> null
+            }
+        }
+        return constraints.isNotEmpty() && constraints.all { it }
+    }
+
+    private fun branchesIn(union: JsonElement): List<JsonObject> =
+        (union as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 
     private fun reaches(edges: Map<String, List<String>>, start: String, target: String): Boolean {
         val seen = mutableSetOf<String>()
@@ -178,7 +192,7 @@ internal object ResponsesStrictSchema {
             PROPERTIES -> mapped(value as? JsonObject, level)
             ITEMS -> node(value, level)
             DEFS, DEFINITIONS -> mapped(value as? JsonObject, level = 1)
-            ADDITIONAL -> value.takeIf { (it as? JsonPrimitive)?.booleanOrNull != null }
+            ADDITIONAL -> value.takeIf { it is JsonPrimitive && !it.isString && it.booleanOrNull != null }
             in UNIONS -> listed(value as? JsonArray, level)
             else -> value
         }
@@ -208,18 +222,24 @@ internal object ResponsesStrictSchema {
         }
 
         /** An object schema closed and every key required, as the subset asks. A free-form object, or one that
-         *  requires a key it does not describe, has no closed form an answer to it could take. */
+         *  requires a key it does not describe, has no closed form an answer to it could take, and a subset without
+         *  a keyword the closed form needs cannot hold it. */
         private fun closed(source: JsonObject, out: MutableMap<String, JsonElement>): JsonObject? {
             val props = out[PROPERTIES] as? JsonObject ?: return null
             val required = names(source, REQUIRED)
             if (props.isEmpty() || !props.keys.containsAll(required)) return null
             if (subset.closedObjects) out[ADDITIONAL] = JsonPrimitive(false)
             if (subset.everyKeyRequired) {
-                out[PROPERTIES] = JsonObject(props.mapValues { (name, schema) -> optional(name in required, schema) })
+                val fields = props.mapValues { (name, schema) -> optional(name in required, schema) }
+                if (!fields.values.all(::taken)) return null
+                out[PROPERTIES] = JsonObject(fields)
                 out[REQUIRED] = JsonArray(props.keys.map(::JsonPrimitive))
             }
-            return JsonObject(out)
+            return JsonObject(out).takeIf(::taken)
         }
+
+        private fun taken(schema: JsonElement): Boolean =
+            schema is JsonObject && subset.keywords.containsAll(schema.keys)
 
         private fun optional(required: Boolean, schema: JsonElement): JsonElement {
             val node = schema as? JsonObject ?: return schema
@@ -258,7 +278,7 @@ internal object ResponsesStrictSchema {
                 if (!seen.add(next)) continue
                 val ref = ref(next)
                 if (ref == null) {
-                    UNIONS.forEach { key -> pending.addAll((next[key] as? JsonArray).orEmpty().mapNotNull(::asSchema)) }
+                    UNIONS.forEach { key -> pending.addAll(next[key]?.let(::branchesIn).orEmpty()) }
                 } else {
                     target(root, ref)?.let(pending::add)
                 }

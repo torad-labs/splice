@@ -330,9 +330,10 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "writeAtomic0600(" to 2,
     ),
     "app/src/main/kotlin/splice/app/head/SessionFallbackStore.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpConfigWriter.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpConfigWriter.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpManagedState.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/mcp/src/main/kotlin/splice/mcp/harness/CodexMcpTomlWriter.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/CodexMcpTomlWriter.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/McpConfigBackup.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/mcp/src/main/kotlin/splice/mcp/harness/NativeCodexMcpFiles.kt" to mapOf("writeAtomic0600(" to 2),
     // Codex peer hooks installed or migrated by `splice setup` / `splice setup --update`, in the ~/.codex/hooks.json disk page row.
     "features/sessions/src/main/kotlin/splice/sessions/peercontrol/CodexPeerHooks.kt" to
@@ -393,10 +394,9 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The console launch page, 0600, documented in the console-open.html disk page row.
     "features/setup/src/main/kotlin/splice/setup/status/ConsoleCommand.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/config/ConfigService.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/storage/src/main/kotlin/splice/storage/retired/CommandRetirements.kt" to mapOf(
-        "writeAtomic0600(" to 1,
-    ),
-    "integrations/storage/src/main/kotlin/splice/storage/retired/RetiredHeads.kt" to mapOf("writeAtomic0600(" to 1),
+    // Both retirement records: command-retirements.json and retired-heads.json.
+    "integrations/storage/src/main/kotlin/splice/storage/retired/RetirementRecords.kt" to
+        mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/speed/SessionSpeeds.kt" to mapOf("writeAtomic0600(" to 1),
     // Opt-in user MCP server registry and its content-addressed backups, in the mcp-registry.json disk page row.
     "integrations/storage/src/main/kotlin/splice/storage/mcp/McpUserRegistry.kt" to mapOf("writeAtomic0600(" to 2),
@@ -466,10 +466,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Dec 24, 2026: the stops of a plan limit splice acted on, in the session-wakes.jsonl disk page row.
     "app/src/main/kotlin/splice/app/control/wake/WakeLedger.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/config/TurnKey.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt" to mapOf(
-        "Files.move(" to 1,
-        "Files.writeString(" to 1,
-    ),
+    "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt" to mapOf("writeAtomic0600(" to 1),
     // Empty seatd mirror exclusion in each private, short-lived agy workspace.
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyScratch.kt" to
         mapOf("Files.createFile(" to 1),
@@ -656,6 +653,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "createNew0600(" to 1,
         "writeAtomic0600(" to 1,
     ),
+    // A purged peer's state folder, moved aside whole before it is deleted, in the disk page's state/peers rows.
+    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerMailbox.kt" to mapOf("Files.move(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt" to mapOf("writeAtomic0600(" to 4),
     // A peer's own send limit (Oct 27, 2026), in the disk page's limit.json row.
     "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerLimits.kt" to mapOf("writeAtomic0600(" to 1),
@@ -677,7 +676,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/server/src/main/kotlin/splice/server/audit/ServerAudit.kt" to mapOf("JsonlSink.appendLine(" to 1),
     // Server mode's atomic folder writes for hourly usage export and durable state snapshots.
     "features/server/src/main/kotlin/splice/server/storage/AtomicFolderWrite.kt" to mapOf("writeAtomic0600(" to 1),
-    "features/server/src/main/kotlin/splice/server/backup/ServerBackupStore.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/server/src/main/kotlin/splice/server/backup/ServerBackupStore.kt" to mapOf("writeAtomic0600(" to 2),
     "features/turns/src/main/kotlin/splice/head/compact/Compact.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "features/turns/src/main/kotlin/splice/head/compact/CompactionRecordings.kt" to mapOf("writeAtomic0600(" to 1),
     // A thread's capability record (Nov 17, 2026), in the disk page's `heads/<head>/capabilities/` row.
@@ -737,7 +736,10 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/MaterializeFiles.kt" to mapOf(
         "Files.move(" to 1,
     ),
-    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf("writeAtomic0600(" to 3),
+    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf(
+        "Files.move(" to 1,
+        "writeAtomic0600(" to 1,
+    ),
     // splice's /login, the one file it lays in the person's Claude folder: created only where nothing is there, and
     // one of splice's own written again (door-default, decision 5).
     "integrations/claude-code/src/main/kotlin/splice/client/login/DoorLogin.kt" to mapOf(
@@ -750,6 +752,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.writeString(" to 2,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/login/LoginOutcomeFile.kt" to mapOf(
+        "Files.move(" to 1,
         "writeAtomic0600(" to 1,
     ),
     // Terminal launch profiles (issue #791): a profile's own Claude folder, rebuilt before each `--profile` launch: its
@@ -762,7 +765,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/profile/ProfileLinks.kt" to
         mapOf("Files.createSymbolicLink(" to 2),
     "integrations/claude-code/src/main/kotlin/splice/client/profile/ProfilePluginCache.kt" to
-        mapOf("Files.createSymbolicLink(" to 2, "Files.move(" to 2, "writeAtomic0600(" to 1),
+        mapOf("Files.createSymbolicLink(" to 2, "Files.move(" to 3, "writeAtomic0600(" to 1),
     "integrations/claude-code/src/main/kotlin/splice/client/profile/ProfilePlugins.kt" to
         mapOf("writeAtomic0600(" to 1),
     "integrations/claude-code/src/main/kotlin/splice/client/resume/ResumeAcrossHeads.kt" to mapOf(
@@ -812,7 +815,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The re-linked entries, and the stage-and-swap (HeadRealDir) of the commands and skills dirs.
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/GlobalEntryLinks.kt" to mapOf(
         "Files.createSymbolicLink(" to 2,
-        "Files.move(" to 2,
+        "Files.move(" to 4,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/HeadCommandsDir.kt" to mapOf(
         "writeAtomic0600(" to 1,
@@ -825,7 +828,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/WrappedHead.kt" to mapOf(
         "Files.createSymbolicLink(" to 1,
         "Files.copy(" to 1,
-        "Files.move(" to 1,
+        "Files.move(" to 2,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/WrapStateStore.kt" to mapOf(
         "writeAtomic0600(" to 2,

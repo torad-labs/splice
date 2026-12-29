@@ -46,9 +46,15 @@ public data class RemotePeer(
     /** What tells this session from every other one listed: a plain session's id at its machine, else [address]. */
     public val key: String get() = sessionId?.let { "$SESSION_SOURCE:$it@$machine" } ?: address
 
-    /** An address that names this one session even beside another of its name on its machine: the short form of a
-     *  plain session's id at its machine, else [address]. */
-    public val idAddress: String get() = sessionId?.let { "${it.take(SESSION_SHORT_ID_CHARS)}@$machine" } ?: address
+    /** An address that names this one session among [listed], even beside another of its name on its machine: the
+     *  short form of a plain session's id at its machine, longer where another id there starts the same, else
+     *  [address]. */
+    public fun idAddress(listed: List<RemotePeer>): String {
+        val id = sessionId ?: return address
+        val others = listed.filter { it.machine == machine }.mapNotNull { it.sessionId } - id
+        val length = (SESSION_SHORT_ID_CHARS..id.length).firstOrNull { n -> others.none { it.startsWith(id.take(n)) } }
+        return "${id.take(length ?: id.length)}@$machine"
+    }
 
     /** Whether [query] names this session as a local target would: its name, its seat or its display name, and for
      *  a plain session its id or a prefix of it at least 8 characters long. */
@@ -85,14 +91,14 @@ public fun interface RemotePeerReads {
 /** The names remote sessions are listed under, beside the names [local] sessions here answer to. */
 public class RemotePeerLabels(private val local: Set<String>) {
     /** Each of [peers] under its plain name, unless a session here or another remote one has that name too; then
-     *  under its address, or, beside another of its name on its own machine, under [RemotePeer.idAddress]. */
+     *  under its address, or, beside another of its name on its own machine, under its [RemotePeer.idAddress]. */
     public fun of(peers: List<RemotePeer>): List<ListedPeer> {
         val unique = peers.distinctBy { it.key }
         val counts = unique.groupingBy { it.name }.eachCount()
         val addresses = unique.groupingBy { it.address }.eachCount()
         return unique.map { peer ->
             val label = when {
-                (addresses[peer.address] ?: 0) > 1 -> peer.idAddress
+                (addresses[peer.address] ?: 0) > 1 -> peer.idAddress(unique)
                 peer.name in local || (counts[peer.name] ?: 0) > 1 -> peer.address
                 else -> peer.name
             }

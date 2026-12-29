@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import splice.app.ConsoleEventPublisher
 import splice.app.TokenUrlRefreshCall
 import splice.app.head.HeadServerFactory
 import splice.app.head.HeadServing
@@ -20,6 +21,7 @@ import splice.app.provider.UpstreamFaultPlan
 import splice.auth.SignInPlanner
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.model.ModelRates
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
@@ -31,12 +33,19 @@ import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
+import splice.usage.budgets.BudgetEnforcement
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 
-internal class PlaygroundHeadFixture(private val root: Path) {
+internal class PlaygroundHeadFixture(
+    private val root: Path,
+    /** What the head's sends are weighed against; null builds a head with no budget. */
+    private val budgets: BudgetEnforcement? = null,
+    /** The model's rate card; null leaves it with none. */
+    private val rates: ModelRates? = null,
+) {
     fun login(account: String): kotlinx.serialization.json.JsonObject {
         val encoded = Base64.getUrlEncoder().withoutPadding()
         val header = encoded.encodeToString("""{"alg":"none"}""".toByteArray())
@@ -70,7 +79,10 @@ internal class PlaygroundHeadFixture(private val root: Path) {
                 {},
                 TokenUrlRefreshCall { _, _ -> error("synthetic assembly must not refresh") },
             ),
-            serving = HeadServing(HeadServerFactory(config, key, {}), registry),
+            serving = HeadServing(
+                HeadServerFactory(config, key, {}, console = budgets?.let { ConsoleEventPublisher(budgets = it) }),
+                registry,
+            ),
             launchSpecFactory = LaunchSpecFactory(
                 Topology(),
                 planner,
@@ -84,7 +96,7 @@ internal class PlaygroundHeadFixture(private val root: Path) {
                 startQuotaPoller = StartQuotaPoller { _, _, _, _ -> null },
             ),
         )
-        val model = ModelEntry("synthetic-model", contextWindow = 4_000)
+        val model = ModelEntry("synthetic-model", contextWindow = 4_000, rates = rates)
         val kimi = authKind == "kimi-oauth"
         val head = HeadConfig(if (kimi) "kimi" else "synthetic", 3099, "synthetic--", model.id)
         val provider = ProviderConfig(

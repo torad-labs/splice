@@ -3,9 +3,8 @@
 // THE FIXTURE IS THE LIVE SHAPE, not a hand-invented one, because that is the whole reason this
 // defect is real rather than theoretical: Claude Code sends exactly this — a user message whose
 // entire content is ONE base64 image block — the first time the operator pastes a screenshot with
-// no accompanying text. The allowlist drops `image` (DeepSeek's compatibility table does not list
-// it), the message was left with nothing, and the turn 400d. Shape and the real allowlist below are
-// taken from the shipped deepseek profile, so a change to either reddens this file.
+// no accompanying text. On a head whose allowlist has no `image`, the message was left with nothing and
+// the turn 400d. The allowlist below is synthetic: it stands for any such head, not for a shipped profile.
 package splice.dialect.anthropic
 
 import kotlinx.serialization.json.Json
@@ -17,14 +16,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.util.LogSink
-import java.util.Base64
 
 class EmptiedMessageTest {
     private val json = Json
 
-    /** The shipped deepseek allowlist, verbatim from app/src/main/resources/splice.example.toml. */
-    private val deepSeek = PassthroughQuirks(
-        providerTag = "claude-deepseek",
+    /** A head whose upstream takes no images. No shipped profile: a synthetic allowlist. */
+    private val noImages = PassthroughQuirks(
+        providerTag = "claude-no-images",
         request = PassthroughRequestQuirks(
             blockAllowlist = setOf(
                 "text",
@@ -40,9 +38,9 @@ class EmptiedMessageTest {
     @Test
     fun `a text-plus-image message keeps its text and loses only the image`() {
         val content = scrub(
-            deepSeek,
+            noImages,
             """{"role":"user","content":[{"type":"text","text":"what is wrong here?"},""" +
-                """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"${png()}"}}]}""",
+                """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"$PNG"}}]}""",
         ).single().jsonObject.getValue("content").jsonArray
 
         assertEquals(1, content.size, "the text survives and no marker is added")
@@ -56,7 +54,7 @@ class EmptiedMessageTest {
 
         assertEquals(
             before.toString(),
-            scrub(deepSeek, request).single().toString(),
+            scrub(noImages, request).single().toString(),
             "the fix must not move a byte on the path that was already correct",
         )
     }
@@ -65,11 +63,11 @@ class EmptiedMessageTest {
     fun `an already-empty array and a bare string are the client's shape and are left alone`() {
         assertEquals(
             """{"role":"user","content":[]}""",
-            scrub(deepSeek, """{"role":"user","content":[]}""").single().toString(),
+            scrub(noImages, """{"role":"user","content":[]}""").single().toString(),
         )
         assertEquals(
             """{"role":"user","content":"just text"}""",
-            scrub(deepSeek, """{"role":"user","content":"just text"}""").single().toString(),
+            scrub(noImages, """{"role":"user","content":"just text"}""").single().toString(),
         )
     }
 
@@ -78,7 +76,7 @@ class EmptiedMessageTest {
     @Test
     fun `with no allowlist the same image rides upstream untouched`() {
         val request = """{"role":"user","content":[{"type":"image","source":{"type":"base64",""" +
-            """"media_type":"image/png","data":"${png()}"}}]}"""
+            """"media_type":"image/png","data":"$PNG"}}]}"""
 
         assertEquals(
             json.parseToJsonElement(request).jsonObject.toString(),
@@ -93,7 +91,7 @@ class EmptiedMessageTest {
     fun `an emptied message both logs its dropped type and carries the substitute block`() {
         val logged = mutableListOf<String>()
         val scrubber = PassthroughMessageScrubber(
-            deepSeek,
+            noImages,
             PassthroughCacheControl(false),
             log = LogSink { line -> logged += line },
         )
@@ -101,7 +99,7 @@ class EmptiedMessageTest {
         val content = scrubber.scrubMessages(
             json.parseToJsonElement(
                 """[{"role":"user","content":[{"type":"image","source":{"type":"base64",""" +
-                    """"media_type":"image/png","data":"${png()}"}}]}]""",
+                    """"media_type":"image/png","data":"$PNG"}}]}]""",
             ),
         ).single().jsonObject.getValue("content").jsonArray
 
@@ -121,21 +119,6 @@ class EmptiedMessageTest {
             .scrubMessages(json.parseToJsonElement("[$message]"))
 }
 
-/** A structurally real PNG, the way Claude Code encodes a screenshot: the bytes a paste carries. */
-private fun png(): String {
-    val bytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) +
-        be32(IHDR_LEN) + "IHDR".toByteArray(Charsets.US_ASCII) + be32(SCREENSHOT_EDGE) + be32(SCREENSHOT_EDGE) +
-        byteArrayOf(PNG_BIT_DEPTH, PNG_COLOR_RGBA, 0, 0, 0)
-    return Base64.getEncoder().encodeToString(bytes)
-}
-
-private fun be32(v: Int): ByteArray =
-    byteArrayOf((v ushr BITS_24).toByte(), (v ushr BITS_16).toByte(), (v ushr BITS_8).toByte(), v.toByte())
-
-private const val IHDR_LEN = 13
-private const val SCREENSHOT_EDGE = 1512
-private const val PNG_BIT_DEPTH: Byte = 8
-private const val PNG_COLOR_RGBA: Byte = 6
-private const val BITS_8 = 8
-private const val BITS_16 = 16
-private const val BITS_24 = 24
+/** A one-pixel PNG, encoded the way Claude Code sends a pasted screenshot. */
+private const val PNG =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="

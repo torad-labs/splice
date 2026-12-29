@@ -31,22 +31,6 @@ private val MALFORMED = MuseMintAttempt.Denied("malformed key response")
 
 class MuseAuthProviderTest {
 
-    private fun authFile(
-        dir: Path,
-        accessToken: String = "account-access",
-        apiKey: String = "persisted-key",
-        extra: String = "",
-    ): Path {
-        val file = dir.resolve(".config").resolve("splice").resolve("auth").resolve("muse.json")
-        Files.createDirectories(file.parent)
-        Files.writeString(
-            file,
-            """{"access_token":"$accessToken","api_key":"$apiKey",
-                "splice_auth_kind":"muse-oauth","splice_account_label":"backup"$extra}""",
-        )
-        return file
-    }
-
     private fun provider(
         file: Path,
         logs: MutableList<String> = mutableListOf(),

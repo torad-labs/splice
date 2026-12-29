@@ -20,7 +20,7 @@ internal class SessionWall(
     fun capAtMs(): Long = if (endsAtMs == Long.MAX_VALUE) Long.MAX_VALUE else endsAtMs - marginMs
 }
 
-/** The size of the request a held turn keeps in memory while it waits. */
+/** What the heap budget charges the request a held turn keeps in memory while it waits. */
 internal fun interface KeptBytes {
     operator fun invoke(): Long
 }

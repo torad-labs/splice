@@ -1,11 +1,8 @@
 package splice.mcp.harness
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.topology.toml.TomlKeys
@@ -50,18 +47,21 @@ internal class NativeCodexMcpConfig(paths: StatePaths) {
         if (entries.isEmpty()) return false
         val target = files.configTarget(configFile)
         var layer = NativeCodexMcpLayers().read(session, configFile, target)
-        val pending = pendingUpdates(layer.config, entries)
+        val pending = pendingUpdates(layer.config, entries).keys
         if (pending.isEmpty()) {
             reload(session)
             return false
         }
-        val secure = containsBearerHeaders(layer.config) || pending.values.any(::containsBearerHeaders)
-        if (!files.prepareWrite(target, secure)) fail(CODEX_CONFIG_BACKUP_REASON)
-        pending.entries.forEachIndexed { index, (name, desiredEntry) ->
+        if (!files.prepareWrite(target)) fail(CODEX_CONFIG_BACKUP_REASON)
+        pending.forEachIndexed { index, name ->
             if (index > 0) layer = NativeCodexMcpLayers().read(session, configFile, target)
-            writeEntry(session, configFile, layer.version, name, desiredEntry)
+            // The version vouches for the layer just read, so the entry is worked out from that layer too: another
+            // program may have edited it since the last write.
+            pendingUpdates(layer.config, mapOf(name to entries.getValue(name)))[name]?.let { desired ->
+                writeEntry(session, configFile, layer.version, name, desired)
+            }
         }
-        if (secure && !files.tighten(target)) fail(CODEX_CONFIG_PERMISSION_REASON)
+        if (!files.tighten(target)) fail(CODEX_CONFIG_PERMISSION_REASON)
         reload(session)
         return true
     }
@@ -100,20 +100,6 @@ internal class NativeCodexMcpConfig(paths: StatePaths) {
             else -> fail(CODEX_CONFIG_ENTRY_REASON)
         }
     }
-
-    private fun containsBearerHeaders(element: JsonElement): Boolean =
-        when (element) {
-            is JsonObject ->
-                hasBearerHeaderKey(element) || element.values.any { value -> containsBearerHeaders(value) }
-            is JsonArray -> element.any { value -> containsBearerHeaders(value) }
-            is JsonPrimitive -> false
-        }
-
-    private fun hasBearerHeaderKey(objectValue: JsonObject): Boolean =
-        objectValue.keys.any { key ->
-            key.equals(CODEX_FIELD_AUTHORIZATION, ignoreCase = true) ||
-                key.equals(CODEX_FIELD_BEARER_ENV, ignoreCase = true)
-        }
 
     private suspend fun writeEntry(
         session: NativeCodexMcpRpcSession,

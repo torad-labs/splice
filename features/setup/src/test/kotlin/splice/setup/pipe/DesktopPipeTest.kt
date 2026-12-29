@@ -132,9 +132,12 @@ class DesktopPipeTest(@param:TempDir private val tmp: Path) {
         val script = "sleep 600 & echo \$! > '$child'; trap '' TERM; while :; do sleep 1; done"
         val legs = PipeLegs(GeminiTranslator { translator }, LegEnvironment { _, _ -> }, sessions)
         val leg = checkNotNull(legs.prepare(ClaudeLineReader().of(listOf("sh", "-c", script)))).start()
-        awaitFile(child)
-        val pid = Files.readString(child).trim().toLong()
-        leg.stop(STOP_GRACE_MS)
+        val pid = try {
+            awaitFile(child)
+            Files.readString(child).trim().toLong()
+        } finally {
+            leg.stop(STOP_GRACE_MS)
+        }
         awaitGone(pid)
     }
 
@@ -157,14 +160,8 @@ class DesktopPipeTest(@param:TempDir private val tmp: Path) {
     }
 
     /** Waits, with a deadline and never a sleep for a duration, until [text] is in the log [times] times. */
-    private fun awaitLog(text: String, times: Int = 1) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_MS)
-        while (true) {
-            val seen = if (Files.exists(log)) Files.readAllLines(log).count { it.startsWith(text) } else 0
-            if (seen >= times) return
-            check(System.nanoTime() < deadline) { "never saw '$text' $times times" }
-            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(POLL_MS))
-        }
+    private fun awaitLog(text: String, times: Int = 1) = awaitTrue("'$text' $times times") {
+        Files.exists(log) && Files.readAllLines(log).count { it.startsWith(text) } >= times
     }
 }
 

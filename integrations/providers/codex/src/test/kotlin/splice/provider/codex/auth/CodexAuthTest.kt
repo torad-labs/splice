@@ -4,8 +4,6 @@
 // introspection.
 package splice.provider.codex.auth
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
@@ -37,17 +35,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
-
-private fun jwt(payloadJson: String): String {
-    val enc = Base64.getUrlEncoder().withoutPadding()
-    val header = enc.encodeToString("""{"alg":"none"}""".toByteArray())
-    val payload = enc.encodeToString(payloadJson.toByteArray())
-    return "$header.$payload.sig"
-}
 
 // DR-186: the backstop InflightGateTest already puts on its racing arm ("a genuine leak hangs, and
 // must FAIL the suite, never wedge it"), applied to the other unbounded spin-wait. JUnit's
@@ -57,6 +47,7 @@ private fun jwt(payloadJson: String): String {
 private const val HANG_BACKSTOP_S = 60L
 
 class CodexAuthTest {
+    private val login = CodexLogin()
     private val oauth = CodexOAuth()
     private val noEnv: (String) -> String? = { null }
 
@@ -111,32 +102,13 @@ class CodexAuthTest {
     @AfterEach
     @Timeout(HANG_BACKSTOP_S)
     fun settlePrefetchBeforeTempDirCleanup(): Unit = runBlocking {
-        prefetchJob.children.toList().forEach { it.join() }
-    }
-
-    private val prefetchJob = SupervisorJob()
-    private val prefetchScope = CoroutineScope(prefetchJob + kotlinx.coroutines.Dispatchers.Default)
-
-    private fun provider(
-        tmp: Path,
-        clock: () -> Long,
-        refresh: suspend (String) -> RefreshAttempt<RefreshedTokens>,
-    ): Pair<CodexAuthProvider, Path> {
-        val authPath = tmp.resolve(".codex/auth.json")
-        return CodexAuthProvider(
-            authPath = authPath,
-            authCacheMs = 60_000,
-            clock = clock,
-            nowIso = { "2026-07-16T00:00:00Z" },
-            refreshCall = refresh,
-            prefetchScope = prefetchScope,
-        ) to authPath
+        login.settle()
     }
 
     @Test
     fun `cached read keys on mtime and ttl`(@TempDir tmp: Path) = runTest {
         var now = 1_000L
-        val (auth, path) = provider(tmp, { now }) { RefreshAttempt.Denied("test-denied") }
+        val (auth, path) = login.provider(tmp, { now }) { RefreshAttempt.Denied("test-denied") }
         Files.createDirectories(path.parent)
         path.writeText("""{"tokens":{"access_token":"tok-1","account_id":"acct-1"}}""")
         val first = auth.credentials() as Credentials.Bearer
@@ -148,6 +120,14 @@ class CodexAuthTest {
         path.writeText("""{"tokens":{"access_token":"tok-2"}}""")
         Files.setLastModifiedTime(path, FileTime.fromMillis(before + 1_000))
         assertEquals("tok-2", (auth.credentials() as Credentials.Bearer).token)
+        // a rewrite of the same length at the same mtime shows nothing: only the TTL uncovers it.
+        val stamp = Files.getLastModifiedTime(path)
+        path.writeText("""{"tokens":{"access_token":"tok-3"}}""")
+        Files.setLastModifiedTime(path, stamp)
+        now += 59_999
+        assertEquals("tok-2", (auth.credentials() as Credentials.Bearer).token)
+        now += 1
+        assertEquals("tok-3", (auth.credentials() as Credentials.Bearer).token)
     }
 
     // G1: a peer process (or the official codex CLI) rotated the token on disk while we were about to
@@ -157,7 +137,7 @@ class CodexAuthTest {
     fun `peer already rotated while we were about to refresh - POST skipped, peer token served`(@TempDir tmp: Path) =
         runTest {
             val calls = AtomicInteger(0)
-            val (auth, path) = provider(tmp, { 1_000L }) {
+            val (auth, path) = login.provider(tmp, { 1_000L }) {
                 calls.incrementAndGet()
                 RefreshAttempt.Denied("test-denied")
             }
@@ -204,7 +184,7 @@ class CodexAuthTest {
     ) = runTest {
         val posted = mutableListOf<String>()
         val path = tmp.resolve(".codex/auth.json")
-        val (auth, _) = provider(tmp, { 1_000L }) { token ->
+        val (auth, _) = login.provider(tmp, { 1_000L }) { token ->
             posted.add(token)
             path.writeText("""{"tokens":{"access_token":"acc","refresh_token":"R2"}}""")
             RefreshAttempt.Denied("test-denied")
@@ -216,15 +196,15 @@ class CodexAuthTest {
     }
 
     // G17: 60s remaining is inside the 5-minute proactive window but above the 30s stale floor —
-    // prefetch tier: the background refresh is fire-and-forget, so a failed refreshCall never
-    // affects the return value; the current token comes back immediately. Mirrors grok's test.
+    // prefetch tier. This login holds no refresh token, so the background renewal ends before any
+    // POST, and the current token comes back immediately all the same.
     @Test
-    fun `above the stale floor (prefetch tier), a failed background refresh still serves the current token`(
+    fun `above the stale floor (prefetch tier), a login with no refresh token still serves the current token`(
         @TempDir tmp: Path,
     ) = runTest {
         val now = 1_000_000L
         val access = jwt("""{"exp":${(now + 60_000) / 1000}}""")
-        val (auth, path) = provider(tmp, { now }) { RefreshAttempt.Denied("test-denied") }
+        val (auth, path) = login.provider(tmp, { now }) { RefreshAttempt.Denied("test-denied") }
         Files.createDirectories(path.parent)
         path.writeText("""{"tokens":{"access_token":"$access","account_id":"acct-1"}}""")
         assertEquals(access, (auth.credentials() as Credentials.Bearer).token)
@@ -235,7 +215,7 @@ class CodexAuthTest {
         val now = 1_000_000L
         val access = jwt("""{"exp":${(now - 1) / 1000}}""")
         val newAccess = jwt("""{"exp":${(now + 3_600_000) / 1000}}""")
-        val (auth, path) = provider(tmp, { now }) {
+        val (auth, path) = login.provider(tmp, { now }) {
             RefreshAttempt.Granted(RefreshedTokens(accessToken = newAccess, refreshToken = "refresh-2", idToken = null))
         }
         Files.createDirectories(path.parent)
@@ -256,7 +236,7 @@ class CodexAuthTest {
         val now = 1_000_000L
         val access = jwt("""{"exp":${(now + 10_000) / 1000}}""") // below the 30s stale floor, still valid
         val newAccess = jwt("""{"exp":${(now + 3_600_000) / 1000}}""")
-        val (auth, path) = provider(tmp, { now }) {
+        val (auth, path) = login.provider(tmp, { now }) {
             RefreshAttempt.Granted(RefreshedTokens(newAccess, "new-refresh", idToken = null))
         }
         Files.createDirectories(path.parent)
@@ -279,7 +259,7 @@ class CodexAuthTest {
 
     @Test
     fun `describe names the account by its ref and never exposes the id or tokens`(@TempDir tmp: Path) = runTest {
-        val (auth, path) = provider(tmp, { 1L }) { RefreshAttempt.Denied("test-denied") }
+        val (auth, path) = login.provider(tmp, { 1L }) { RefreshAttempt.Denied("test-denied") }
         assertFalse(auth.describe().present)
         Files.createDirectories(path.parent)
         path.writeText("""{"tokens":{"access_token":"secret","account_id":"acct12345678"},"last_refresh":"then"}""")
@@ -295,7 +275,7 @@ class CodexAuthTest {
     // G15: /mgmt/auth and /api/auth surface the suppressed state via describe().
     @Test
     fun `describe surfaces refresh_latched after a confirmed invalid_grant`(@TempDir tmp: Path) = runTest {
-        val (auth, path) = provider(tmp, { 1_000L }) { RefreshAttempt.InvalidGrant("dead") }
+        val (auth, path) = login.provider(tmp, { 1_000L }) { RefreshAttempt.InvalidGrant("dead") }
         Files.createDirectories(path.parent)
         path.writeText("""{"tokens":{"access_token":"acc","refresh_token":"dead-refresh"}}""")
         assertNull(auth.describe().fields["refresh_latched"])
@@ -310,7 +290,7 @@ class CodexAuthTest {
         // serves with zero refresh traffic; past it, the stale floor forces a blocking refresh.
         var now = 0L
         val calls = AtomicInteger(0)
-        val (auth, path) = provider(tmp, { now }) {
+        val (auth, path) = login.provider(tmp, { now }) {
             calls.incrementAndGet()
             RefreshAttempt.Granted(
                 RefreshedTokens(accessToken = jwt("""{"exp":99999999999}"""), refreshToken = "r2", idToken = null),
@@ -332,27 +312,13 @@ class CodexAuthTest {
 }
 
 /** DR-177's overflow arm, in its own class for the same reason the peer-rotation one below is —
- *  CodexAuthTest sits at detekt's LargeClass ceiling and this arm tips it. Same reason it carries
- *  its own copy of the provider helper. */
+ *  CodexAuthTest sits at detekt's LargeClass ceiling and this arm tips it. */
 class CodexExpiryOverflowTest {
-    private val prefetchJob = kotlinx.coroutines.SupervisorJob()
-    private val prefetchScope = CoroutineScope(prefetchJob + kotlinx.coroutines.Dispatchers.Default)
+    private val login = CodexLogin()
 
-    private fun provider(
-        tmp: Path,
-        clock: () -> Long,
-        refresh: suspend (String) -> RefreshAttempt<RefreshedTokens>,
-    ): Pair<CodexAuthProvider, Path> {
-        val authPath = tmp.resolve(".codex/auth.json")
-        return CodexAuthProvider(
-            authPath = authPath,
-            authCacheMs = 60_000,
-            clock = clock,
-            nowIso = { "2026-07-16T00:00:00Z" },
-            refreshCall = refresh,
-            prefetchScope = prefetchScope,
-        ) to authPath
-    }
+    @AfterEach
+    @Timeout(HANG_BACKSTOP_S)
+    fun settlePrefetchBeforeTempDirCleanup(): Unit = runBlocking { login.settle() }
 
     // DR-177: the exp claim went into a bare multiply by 1000, so an absurd one WRAPPED to a large
     // negative instant and the token read as expired on its very first read — a blocking refresh
@@ -367,7 +333,7 @@ class CodexExpiryOverflowTest {
         var now = 0L
         val calls = AtomicInteger(0)
         val hostile = jwt("""{"exp":${Long.MAX_VALUE}}""")
-        val (auth, path) = provider(tmp, { now }) {
+        val (auth, path) = login.provider(tmp, { now }) {
             calls.incrementAndGet()
             RefreshAttempt.Granted(
                 RefreshedTokens(accessToken = jwt("""{"exp":99999999999}"""), refreshToken = "r2", idToken = null),
@@ -388,26 +354,13 @@ class CodexExpiryOverflowTest {
 }
 
 /** DR-145's peer-rotation expiry arm, in its own class because CodexAuthTest is at detekt's
- *  LargeClass ceiling. Carries its own copy of the provider helper, which is private above. */
+ *  LargeClass ceiling. */
 class CodexPeerRotationExpiryTest {
-    private val prefetchJob = kotlinx.coroutines.SupervisorJob()
-    private val prefetchScope = CoroutineScope(prefetchJob + kotlinx.coroutines.Dispatchers.Default)
+    private val login = CodexLogin()
 
-    private fun provider(
-        tmp: Path,
-        clock: () -> Long,
-        refresh: suspend (String) -> RefreshAttempt<RefreshedTokens>,
-    ): Pair<CodexAuthProvider, Path> {
-        val authPath = tmp.resolve(".codex/auth.json")
-        return CodexAuthProvider(
-            authPath = authPath,
-            authCacheMs = 60_000,
-            clock = clock,
-            nowIso = { "2026-07-16T00:00:00Z" },
-            refreshCall = refresh,
-            prefetchScope = prefetchScope,
-        ) to authPath
-    }
+    @AfterEach
+    @Timeout(HANG_BACKSTOP_S)
+    fun settlePrefetchBeforeTempDirCleanup(): Unit = runBlocking { login.settle() }
 
     // DR-145 (provider sweep, 2026-08-31): peerRotation is a SECOND writer of the credential cache
     // and it took the JWT `exp` alone, with no fallback to the injected SH-01 synthesis that
@@ -421,7 +374,7 @@ class CodexPeerRotationExpiryTest {
         runTest {
             val now = 5_000_000_000L
             val calls = AtomicInteger(0)
-            val (auth, path) = provider(tmp, { now }) {
+            val (auth, path) = login.provider(tmp, { now }) {
                 calls.incrementAndGet()
                 RefreshAttempt.Denied("test-denied")
             }
@@ -558,6 +511,8 @@ class CodexAccountMetadataTest {
 
             val onDisk = kotlinx.serialization.json.Json.parseToJsonElement(Files.readString(file)).jsonObject
             val tokens = onDisk["tokens"]!!.jsonObject
+            assertEquals("new", tokens["access_token"]?.jsonPrimitive?.content)
+            assertEquals("rotated", tokens["refresh_token"]?.jsonPrimitive?.content)
             if (labeled) {
                 assertEquals("chatgpt-oauth", onDisk["splice_auth_kind"]?.jsonPrimitive?.content)
                 assertEquals("backup", onDisk["splice_account_label"]?.jsonPrimitive?.content)

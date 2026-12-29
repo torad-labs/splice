@@ -171,5 +171,5 @@ internal class WsConnectionPool(
 
     private fun minutes(ms: Long): Long = ms.milliseconds.inWholeMinutes
 
-    private fun openCount(): Int = synchronized(lock) { connections.values.sumOf { it.size } }
+    internal fun openCount(): Int = synchronized(lock) { connections.values.sumOf { it.size } }
 }

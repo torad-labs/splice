@@ -99,8 +99,9 @@ step "head contract + packaging: mockchat2 (claude-mockchat2--mock-chat-2 @64k, 
 # session's window as a launch does (x-splice-client-window) and the row by its own id, since Claude Code sizes a
 # claude- id from its own table whatever the launch said. The mock bills 12 input tokens, the reply
 # must report 6 (64k client / 128k row), and posting those 6 back must read "12/128k" under the row's
-# label, not the client's 6/64k. A post that matches no served reply
-# carries no factor the daemon can trust and is shown as sent: the pinned row is that control.
+# label, not the client's 6/64k. A post that matches no served reply carries no factor the daemon can
+# trust and is shown as sent: the pinned row is that control. Its session takes a turn of its own first,
+# because the line leaves out the counts of a session this head has not answered yet.
 # Posted with the management bearer, as the installed status-line command does.
 statusline_row() { # head model session usage-json expected-fragment...
   local head="$1" model="$2" session="$3" usage="$4" line; shift 4
@@ -115,21 +116,28 @@ EOF
     grep -qF -- "$frag" <<<"$line" || { echo "status line lacks '$frag'"; return 1; }
   done
 }
-scaled_row() {
-  local session="statusline-scaled-row" usage
-  usage="$(curl_mgmt -f -X POST "http://127.0.0.1:$CHAT2_HEAD_PORT/v1/messages" \
-    -H 'Content-Type: application/json' -H "x-claude-code-session-id: $session" \
+served_usage() { # model session: takes one turn on mockchat2, prints the usage its reply reports
+  curl_mgmt -f -X POST "http://127.0.0.1:$CHAT2_HEAD_PORT/v1/messages" \
+    -H 'Content-Type: application/json' -H "x-claude-code-session-id: $2" \
     -H 'x-splice-client-window: 64000' \
-    -d '{"model":"mock-chat-2-big","max_tokens":16,"stream":false,"messages":[{"role":"user","content":"hi"}]}' |
-    bun -e 'const u = JSON.parse(await Bun.stdin.text()).usage ?? {}; console.log(JSON.stringify({input_tokens: u.input_tokens ?? 0, cache_read_input_tokens: u.cache_read_input_tokens ?? 0, cache_creation_input_tokens: u.cache_creation_input_tokens ?? 0}))')" || {
-    echo "no turn on the 128k row"; return 1; }
+    -d "{\"model\":\"$1\",\"max_tokens\":16,\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" |
+    bun -e 'const u = JSON.parse(await Bun.stdin.text()).usage ?? {}; console.log(JSON.stringify({input_tokens: u.input_tokens ?? 0, cache_read_input_tokens: u.cache_read_input_tokens ?? 0, cache_creation_input_tokens: u.cache_creation_input_tokens ?? 0}))'
+}
+scaled_row() {
+  local session="scaled-row-statusline" usage
+  usage="$(served_usage mock-chat-2-big "$session")" || { echo "no turn on the 128k row"; return 1; }
   echo "reply usage: $usage"
   grep -qF '"input_tokens":6,' <<<"$usage" || { echo "the reply does not count the mock's 12 tokens as 6 of the 64k window"; return 1; }
   statusline_row mockchat2 mock-chat-2-big "$session" "$usage" "Chat 2 big (mock)" "12/128k"
 }
 step "status line: a scaled 128k row reads its served reply back as its label, real count and real window" scaled_row
-step "status line: the pinned 64k row shows an unmatched post as sent" statusline_row mockchat2 mock-chat-2 statusline-pinned-row \
-  '{"input_tokens":2000,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}' "Chat 2 (mock)" "32k/64k" "50%"
+pinned_row() {
+  local session="pinned-row-statusline"
+  served_usage claude-mockchat2--mock-chat-2 "$session" || { echo "no turn on the 64k row"; return 1; }
+  statusline_row mockchat2 mock-chat-2 "$session" \
+    '{"input_tokens":2000,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}' "Chat 2 (mock)" "32k/64k" "50%"
+}
+step "status line: the pinned 64k row shows an unmatched post as sent" pinned_row
 
 # ── 8. the real wrapper: Claude Code itself, print mode, through the head, to the mock ───────
 daemon_down() {

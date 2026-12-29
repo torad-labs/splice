@@ -241,7 +241,6 @@ class SseRoundConsumeTest {
             this,
             Job(),
             ClientFrameEmitted { true },
-            0,
         )
         try {
             post.post(inputs)
@@ -294,7 +293,6 @@ class SseRoundConsumeTest {
             this,
             Job(),
             ClientFrameEmitted { false },
-            0,
         )
         try {
             assertTrue((post.post(inputs) as RoundResult.Outcome).outcome is TurnOutcome.Success)
@@ -346,7 +344,6 @@ class SseRoundConsumeTest {
                         this,
                         Job(),
                         ClientFrameEmitted { true },
-                        0,
                     )
                     try {
                         (post.post(inputs) as RoundResult.Outcome).outcome
@@ -424,7 +421,6 @@ class SseRoundConsumeTest {
             scope = this,
             turnJob = Job(),
             frameEmittedThisRound = ClientFrameEmitted { true },
-            eventsBase = 0,
         )
         try {
             val response = UpstreamResponse(saved, BodyChannelSource { TailOnDemand(body, "data: [DONE]\n\n") })
@@ -483,7 +479,6 @@ class SseRoundConsumeTest {
             scope = this,
             turnJob = Job(),
             frameEmittedThisRound = ClientFrameEmitted { false },
-            eventsBase = 0,
         )
         try {
             // Attempt 1: events flow, then the stream ends without a terminal — the shape that

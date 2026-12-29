@@ -1916,7 +1916,6 @@ no-entrance	tools/gate/test/live-probe-workflow.test.ts	2
 no-entrance	tools/gate/test/no-dead-ends.test.ts	5
 no-entrance	tools/gate/test/no-python.test.ts	1
 no-entrance	tools/gate/test/packaged-worker.test.ts	6
-no-entrance	tools/gate/test/pre-push-e2e.test.ts	1
 no-entrance	tools/gate/test/prepush-scope.test.ts	17
 no-entrance	tools/gate/test/raw-nul.test.ts	1
 no-entrance	tools/gate/test/routing.test.ts	6

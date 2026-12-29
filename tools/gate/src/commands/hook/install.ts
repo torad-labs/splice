@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gitText } from "./refs.ts";
+import { gitText, shellQuote } from "./refs.ts";
 
 export const SHIM_BEGIN = "# >>> splice gate hook >>> written by `bun tools/gate hook install`; reinstall replaces it";
 export const SHIM_END = "# <<< splice gate hook <<<";
@@ -8,10 +8,6 @@ export const HOOK_VERBS = ["pre-commit", "pre-push"] as const;
 
 /** A gate that has this file lints a push once and starts no JVM for a commit. One without it is older than that. */
 export const LINTS_AT_PUSH = "tools/gate/src/commands/hook/lint-leg.ts";
-
-function shellQuote(text: string): string {
-  return `'${text.replace(/'/g, `'\\''`)}'`;
-}
 
 /** One hook shim: an exec of this CLI, so the verdict and the exit code are the CLI's own. A tree is judged by the gate it
  *  carries, as CI judges a PR head with that head's gate. [shared] judges a tree that carries none (one older than tools/gate,
@@ -41,12 +37,19 @@ export function sharedGate(root: string): string {
   return join(tree, "tools", "gate", "index.ts");
 }
 
-/** Writes both shims into [hooksDir]. Idempotent. Refuses to replace a hook that is not a splice shim, and leaves every
+/** Whether [text] is a shim install wrote and nothing else: one fence with only the interpreter line outside it. Any version's
+ *  shim passes, since what is inside the fence is install's own. */
+function isShim(text: string): boolean {
+  const close = `\n${SHIM_END}\n`;
+  return text.startsWith(`#!/bin/sh\n${SHIM_BEGIN}\n`) && text.indexOf(close) === text.length - close.length;
+}
+
+/** Writes both shims into [hooksDir]. Idempotent. Refuses to replace a hook that holds anything but a splice shim, and leaves every
  *  other hook in the directory (fence's post-commit) untouched. */
 export function installShims(hooksDir: string, bun: string, gate: string): string[] {
   for (const verb of HOOK_VERBS) {
     const path = join(hooksDir, verb);
-    if (existsSync(path) && !readFileSync(path, "utf8").includes(SHIM_BEGIN)) {
+    if (existsSync(path) && !isShim(readFileSync(path, "utf8"))) {
       throw new Error(`${path} exists and is not a splice gate shim; refusing to replace it`);
     }
   }

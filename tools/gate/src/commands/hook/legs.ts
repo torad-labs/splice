@@ -4,7 +4,7 @@ import { utf8Env } from "../../lib/locale.ts";
 import { BUILD_HERE, legsElsewhere } from "../../lib/elsewhere.ts";
 import { type Leg } from "../../lib/prepush-scope.ts";
 
-const LADDER = "tools/gate/config/ladder.json";
+export const LADDER = "tools/gate/config/ladder.json";
 const LINES_SHOWN_ON_FAILURE = 60;
 
 /** A child gate process's environment. A hook's GIT_* variables stay out of it: GIT_INDEX_FILE names the commit's
@@ -26,7 +26,12 @@ function tailOf(output: string): string {
 /** The ladder's rows, read from the checkout. A missing or malformed ladder throws: pre-push refuses rather than judge a
  *  scope it cannot name. */
 export function readLadder(root: string): Leg[] {
-  const parsed = JSON.parse(readFileSync(join(root, LADDER), "utf8")) as { legs?: unknown };
+  return parseLadder(readFileSync(join(root, LADDER), "utf8"));
+}
+
+/** The rows of the ladder [text]. */
+export function parseLadder(text: string): Leg[] {
+  const parsed = JSON.parse(text) as { legs?: unknown };
   if (!Array.isArray(parsed.legs)) throw new Error(`${LADDER} has no legs array`);
   const legs = parsed.legs as Leg[];
   const malformed = legs.filter((leg) => typeof leg?.task !== "string" || !Array.isArray(leg.command));

@@ -42,8 +42,8 @@ private const val STALE_CALLBACK_LINE =
 private const val STALE_CALLBACK_PAGE =
     "This sign-in is from an earlier attempt and was ignored. Finish the sign-in in the newest tab."
 
-/** `code=` in a pasted redirect URL or query fragment. */
-private val CODE_PARAM = Regex("""[?&#]code=([^&\s]+)""")
+/** `code=` in a pasted redirect URL or query fragment, or pasted by itself. */
+private val CODE_PARAM = Regex("""(?:^|[?&#])code=([^&#\s]+)""")
 
 /** Shortest thing accepted as a BARE code — below this it is almost certainly a stray key. */
 private const val MIN_BARE_CODE = 8
@@ -125,14 +125,14 @@ public class OAuthLoginFlow(
     ): String? {
         val race = AuthorizationRace()
         val server = createServer(port, account) ?: return null
-        val spec = signInAt(server.address.port)
         val pool = Executors.newSingleThreadExecutor()
-        server.executor = pool
-        server.createContext(spec.callback.path) { ex ->
-            handleCallback(ex, spec, race)
-        }
-        server.start()
         try {
+            val spec = signInAt(server.address.port)
+            server.executor = pool
+            server.createContext(spec.callback.path) { ex ->
+                handleCallback(ex, spec, race)
+            }
+            server.start()
             // The wait parks its thread for up to five minutes. Interruptible, so a cancelled sign-in leaves it at
             // once and the listener's port is free for the next one; until Nov 11, 2026 nothing could end it early.
             return runInterruptible { awaitCode(spec, race, observer, account) }

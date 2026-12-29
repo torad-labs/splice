@@ -1,5 +1,5 @@
 import { macMatrix, splitJourneys, shardCommand } from "./journey-shards.ts";
-import { macLanes } from "./platforms.ts";
+import { dockerLanes, macLanes } from "./platforms.ts";
 import { randomUUID } from "node:crypto";
 import { artifactHashes, readJourneyResults, type JourneyContext } from "../../../e2e/src/matrix/journey-results.ts";
 import { jarFingerprint } from "../../../e2e/test/recut-rehearsal.ts";
@@ -128,7 +128,7 @@ export async function prepare(base?: string): Promise<number> {
     browser: cases?.some(c => c.isolation === "browser") ?? false,
   }));
   const macos = macMatrix(macLanes(changed, diff?.comments), active);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `macos=${JSON.stringify(macos)}\nmatrix=${JSON.stringify({ include: include.filter(({ worker }) => !runsKotlinTests(worker)) })}\n` +
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `macos=${JSON.stringify(macos)}\ndocker=${JSON.stringify(dockerLanes(changed))}\nmatrix=${JSON.stringify({ include: include.filter(({ worker }) => !runsKotlinTests(worker)) })}\n` +
     `tests=${JSON.stringify({ include: include.filter(({ worker }) => runsKotlinTests(worker)) })}\n`);
   console.log(JSON.stringify({ workers: active.map((worker) => worker.id), selectedTasks: graph.length, obligations: plan.obligations.length }));
   if (staged) {

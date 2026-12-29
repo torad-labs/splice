@@ -6,44 +6,18 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import splice.core.topology.TopologyFinding
-import java.nio.file.Path
 
-class UpstreamConfigFindingsTest {
-    @TempDir lateinit var directory: Path
-
+class UpstreamConfigFindingsTest : TeamServerConfigFixture() {
     /** A head on the provider `box`, whose table holds [provider] after its dialect and auth. */
     private fun file(provider: String, dialect: String = "openai-chat"): String =
         """
         [providers.box]
         dialect = "$dialect"
-        auth = { kind = "api-key", env = "BOX_KEY" }
-        """.trimIndent() + "\n" + provider.trimIndent() + "\n" +
-            """
-            [[providers.box.models]]
-            id = "team-model"
-            label = "team-model"
-            context_window = 131072
-
-            [heads.box]
-            provider = "box"
-            port = 3190
-            discovery_prefix = "claude-box--"
-            pinned_model = "team-model"
-            [heads.box.claude]
-            command = "claude-team"
-            """.trimIndent() + "\n"
+        auth = $TEAM_API_KEY
+        """.trimIndent() + "\n" + provider.trimIndent() + "\n" + modelAndHead()
 
     private fun upstream(name: String, url: String): String =
         "[[providers.box.upstreams]]\nname = \"$name\"\nurl = \"$url\"\n"
-
-    /** The findings under the provider's table, as `check-config` lists them. */
-    private fun refused(toml: String): List<TopologyFinding> {
-        val read = ConfigFindings.read(toml, directory, configDir = directory)
-        return assertInstanceOf(ConfigRead.Refused::class.java, read, read.toString()).findings
-            .filter { it.path.startsWith("providers.box") }
-    }
 
     @Test
     fun `a provider that lists its servers boots with no base_url, checked every health_seconds`() {
@@ -65,7 +39,7 @@ class UpstreamConfigFindingsTest {
     fun `a provider with one base_url boots as before, and one with neither is asked for either`() {
         val one = ConfigFindings.read(file("base_url = \"http://10.0.0.21:8080/v1\""), directory, configDir = directory)
         assertInstanceOf(ConfigRead.Ready::class.java, one, one.toString())
-        val neither = refused(file("")).single()
+        val neither = refused(file(""), "providers.box").single()
         assertEquals("providers.box.base_url", neither.path)
         assertTrue(listOf("base_url", "[[providers.box.upstreams]]").all(neither.message::contains), neither.message)
     }
@@ -73,7 +47,7 @@ class UpstreamConfigFindingsTest {
     @Test
     fun `upstreams beside a base_url are refused, since they take its place`() {
         val both = "base_url = \"http://10.0.0.9:8080/v1\"\n" + upstream("gpu-1", "http://10.0.0.21:8080/v1")
-        val finding = refused(file(both)).single()
+        val finding = refused(file(both), "providers.box").single()
         assertEquals("providers.box.upstreams", finding.path)
         assertTrue(finding.message.contains("base_url"), finding.message)
     }
@@ -81,7 +55,7 @@ class UpstreamConfigFindingsTest {
     @Test
     fun `upstreams on a provider that does not speak openai-chat are refused`() {
         val listed = upstream("gpu-1", "http://10.0.0.21:8080/v1")
-        val findings = refused(file(listed, dialect = "openai-responses"))
+        val findings = refused(file(listed, dialect = "openai-responses"), "providers.box")
             .filter { it.path == "providers.box.upstreams" }
         assertTrue(findings.single().message.contains("openai-chat"), findings.toString())
     }
@@ -100,7 +74,7 @@ class UpstreamConfigFindingsTest {
                 "providers.box.upstreams[2].url",
                 "providers.box.health_seconds",
             ),
-            refused(file(listed)).map { it.path }.toSet(),
+            refused(file(listed), "providers.box").map { it.path }.toSet(),
         )
     }
 }

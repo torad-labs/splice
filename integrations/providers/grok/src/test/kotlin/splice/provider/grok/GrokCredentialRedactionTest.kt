@@ -15,7 +15,7 @@ class GrokCredentialRedactionTest {
     fun `a refresh result never prints its tokens`() {
         val rendered = GrokRefreshedTokens(
             accessToken = SECRET,
-            refreshToken = null,
+            refreshToken = SECRET,
             expiresIn = 3600,
         ).toString()
         assertFalse(rendered.contains(SECRET), rendered)

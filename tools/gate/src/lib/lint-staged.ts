@@ -11,6 +11,10 @@
 // and builds upon its defaults, as the gradle task does. Both judge the STAGED bytes (the mirror), run side by side, and
 // change no file.
 //
+// WHERE IT RUNS. On a machine that names a runner (elsewhere.ts) a commit starts no JVM: the same two linters judge the push's
+// changed files once instead (hook/lint-leg.ts), and a finding stops the push. With many worktrees committing at once, two
+// JVMs per commit took the machine the sessions share to a load of 76 (Dec 29, 2026).
+//
 // WHAT THIS DOES NOT COVER. The full-module run stays in pre-push. Detekt here has no type resolution and sees one
 // commit's files, exactly as the gradle `detekt` task has no type resolution; a rule that needs another file is pre-push's.
 import { spawn } from "node:child_process";
@@ -155,7 +159,6 @@ export function lintVerdict(formatted: Ran, analysed: Ran, dir: string): LintVer
   return { findings: [...ktlint, ...detekt] };
 }
 
-/** The real linters, at the versions [root]'s catalog names. The mirror is read through its links, as in [ktlintOver]. */
 /** Files per linter invocation: a merge brings thousands of Kotlin paths, past the argv limit of one spawn. */
 const LINT_BATCH = 200;
 
@@ -165,52 +168,62 @@ function chunked<T>(items: readonly T[], size: number): T[][] {
   return chunks;
 }
 
+/** The real linters over a commit's mirrored files. */
 export function stagedLinters(root: string): StagedLint {
-  return async (mirror, files) => {
-    try {
-      const dir = realpathSync(mirror);
-      const catalog = readFileSync(join(root, "gradle", "libs.versions.toml"), "utf8");
-      const ktlintVersion = catalogVersion(catalog, "ktlint");
-      const detektVersion = catalogVersion(catalog, "detekt");
-      if (ktlintVersion === undefined || detektVersion === undefined) {
-        return { error: "gradle/libs.versions.toml names no ktlint or no detekt version" };
-      }
-      const jdk = resolveJdk21();
-      if ("error" in jdk) return { error: jdk.error };
-      const java = join(jdk.javaHome, "bin", "java");
-      const [ktlint, detekt] = await Promise.all([toolFile("ktlint", ktlintVersion), toolFile("detekt", detektVersion)]);
-      copyFileSync(join(root, ".editorconfig"), join(dir, ".editorconfig"));
-      const env = { ...(Bun.env as Record<string, string>), JAVA_HOME: jdk.javaHome };
-      const findings: LintFinding[] = [];
-      const batches = chunked(files, LINT_BATCH);
-      for (const batch of batches) {
-        const sources = batch.filter((file) => file.endsWith(".kt"));
-        const [formatted, analysed] = await Promise.all([
-          run(java, ["-jar", ktlint, ...batch], dir, env),
-          sources.length === 0
-            ? Promise.resolve({ status: 0, output: "" })
-            : run(
-                java,
-                [
-                  "-jar",
-                  detekt,
-                  "--input",
-                  sources.map((file) => join(dir, file)).join(","),
-                  "--config",
-                  join(root, "quality", "detekt", "detekt.yml"),
-                  "--build-upon-default-config",
-                ],
-                dir,
-                env,
-              ),
-        ]);
-        const verdict = lintVerdict(formatted, analysed, dir);
-        if ("error" in verdict) return verdict;
-        findings.push(...verdict.findings);
-      }
-      return { findings };
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : String(error) };
+  return (mirror, files) => lintOver(root, mirror, files);
+}
+
+/** The real linters over [files] of the checked-out tree [root]. */
+export function lintTree(root: string, files: readonly string[]): Promise<LintVerdict> {
+  return lintOver(root, root, files);
+}
+
+/** Both linters, at the versions [root]'s catalog names, over [files] of [folder]. ktlint reads [root]'s .editorconfig from beside them.
+ *  The folder is read through its links, as in [ktlintOver]. */
+async function lintOver(root: string, folder: string, files: readonly string[]): Promise<LintVerdict> {
+  try {
+    const dir = realpathSync(folder);
+    if (folder !== root) copyFileSync(join(root, ".editorconfig"), join(dir, ".editorconfig"));
+    const catalog = readFileSync(join(root, "gradle", "libs.versions.toml"), "utf8");
+    const ktlintVersion = catalogVersion(catalog, "ktlint");
+    const detektVersion = catalogVersion(catalog, "detekt");
+    if (ktlintVersion === undefined || detektVersion === undefined) {
+      return { error: "gradle/libs.versions.toml names no ktlint or no detekt version" };
     }
-  };
+    const jdk = resolveJdk21();
+    if ("error" in jdk) return { error: jdk.error };
+    const java = join(jdk.javaHome, "bin", "java");
+    const [ktlint, detekt] = await Promise.all([toolFile("ktlint", ktlintVersion), toolFile("detekt", detektVersion)]);
+    const env = { ...(Bun.env as Record<string, string>), JAVA_HOME: jdk.javaHome };
+    const findings: LintFinding[] = [];
+    const batches = chunked(files, LINT_BATCH);
+    for (const batch of batches) {
+      const sources = batch.filter((file) => file.endsWith(".kt"));
+      const [formatted, analysed] = await Promise.all([
+        run(java, ["-jar", ktlint, ...batch], dir, env),
+        sources.length === 0
+          ? Promise.resolve({ status: 0, output: "" })
+          : run(
+              java,
+              [
+                "-jar",
+                detekt,
+                "--input",
+                sources.map((file) => join(dir, file)).join(","),
+                "--config",
+                join(root, "quality", "detekt", "detekt.yml"),
+                "--build-upon-default-config",
+              ],
+              dir,
+              env,
+            ),
+      ]);
+      const verdict = lintVerdict(formatted, analysed, dir);
+      if ("error" in verdict) return verdict;
+      findings.push(...verdict.findings);
+    }
+    return { findings };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
 }

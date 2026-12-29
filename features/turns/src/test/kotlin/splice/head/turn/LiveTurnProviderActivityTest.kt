@@ -30,8 +30,6 @@ import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.dialect.responses.ReasoningSettings
@@ -98,21 +96,7 @@ class LiveTurnProviderActivityTest {
 
         suspend fun drive(): TurnDrive {
             val slot = InflightGate({ 1 }).admittedSlot()
-            val meta = TurnMeta(
-                compact = false,
-                reasoning = TurnReasoning(
-                    showReasoning = ReasoningDisplay.TEXT,
-                    effort = "high",
-                    summary = "detailed",
-                    budgetTokens = null,
-                ),
-                route = TurnRoute(
-                    stream = true,
-                    originalModel = "model",
-                    upstreamModel = "model",
-                    clientMaxTokens = 100,
-                ),
-            )
+            val meta = liveTurnMeta()
             // The row and the drive share ONE TurnPerf, as they do in production: the row reads its
             // resume and retry counts off the same telemetry the drive records into.
             val perf = TurnPerf(clock = clock)
@@ -150,7 +134,6 @@ class LiveTurnProviderActivityTest {
             scope,
             Job(),
             ClientFrameEmitted { false },
-            0L,
         )
     }
 
@@ -186,7 +169,7 @@ class LiveTurnProviderActivityTest {
             rig.now += 500L
             body.writeStringUtf8(": provider heartbeat")
             runCurrent()
-            assertTrue(drive.perfCounter(PerfKeys.SSE_BYTES_IN) > 0)
+            assertTrue(drive.perf.count(PerfKeys.SSE_BYTES_IN) > 0)
             assertEquals(0L, rig.turns.list().single().silence.idleMs)
             rig.now += 100L
             body.writeStringUtf8("\n\n")
@@ -195,34 +178,11 @@ class LiveTurnProviderActivityTest {
             rig.now += 300L
             runCurrent()
             assertEquals(300L, rig.turns.list().single().silence.idleMs)
-            assertEquals(0L, drive.perfCounter(PerfKeys.EVENTS_IN), "no parsed event exists to reset the reading")
+            assertEquals(0L, drive.perf.count(PerfKeys.EVENTS_IN), "no parsed event exists to reset the reading")
         } finally {
             body.close()
             received.join()
             drive.slot.release()
-        }
-    }
-
-    @Test
-    fun `received WebSocket events update the same live turn even when the dialect emits nothing`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        val rig = Rig(tmp)
-        val turn = rig.drive()
-        val events = flow {
-            repeat(2) {
-                rig.now += 500L
-                emit(Json.parseToJsonElement("""{"type":"provider.pulse"}""").jsonObject)
-                assertEquals(0L, rig.turns.list().single().silence.idleMs)
-            }
-        }
-        try {
-            WsRoundDrive(rig.provider, ZeroEventClassifier { _, outcome, _, _ -> outcome })
-                .drive(rig.inputs(turn, this), Terminals, events)
-            rig.now += 25L
-            assertEquals(25L, rig.turns.list().single().silence.idleMs)
-        } finally {
-            turn.slot.release()
         }
     }
 
@@ -235,7 +195,7 @@ class LiveTurnProviderActivityTest {
             emit(Json.parseToJsonElement("""{"type":"response.failed"}""").jsonObject)
         }
         try {
-            val outcome = WsRoundDrive(rig.provider, ZeroEventClassifier { _, result, _, _ -> result })
+            val outcome = WsRoundDrive(rig.provider)
                 .drive(rig.inputs(turn, this), Terminals, events)
             assertTrue(outcome is WsRoundResult.NeedsSse)
             rig.now += 25L

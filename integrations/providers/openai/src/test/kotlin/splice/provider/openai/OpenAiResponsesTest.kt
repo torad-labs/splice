@@ -22,29 +22,19 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.budget.NoHeadBudget
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
 import splice.head.awaitListening
-import splice.head.compact.CompactStats
-import splice.head.compact.FileCompactionRecordings
-import splice.head.compact.ShadowClassifier
-import splice.head.perf.PerfStats
-import splice.head.turn.LiveTurns
-import splice.head.usage.UsageStore
-import splice.storage.model.ClientWindows
+import splice.head.headDeps
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import splice.upstream.credentials.ApiKeyAuthProvider
-import splice.upstream.retry.InflightGate
-import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
@@ -78,7 +68,7 @@ class OpenAiResponsesTest {
         head = HeadServer(
             provider = provider,
             listenPort = 0,
-            deps = testDeps(tmp),
+            deps = headDeps(tmp),
         )
         head.start()
         awaitListening(port)
@@ -127,31 +117,3 @@ class OpenAiResponsesTest {
             assertEquals("basic" to null, mock.upstreamAccountIds.last())
         }
 }
-
-/** A LOCAL mirror of the :daemon-head fixture (campaign/v4105/HeadDepsFixture.kt), because that is in
- *  another module test source set and this module cannot see it. Small on purpose: this module has
- *  exactly one head shape, so there is nothing here to share with a second rig. */
-private fun testDeps(tmp: java.nio.file.Path): HeadDeps = HeadDeps(
-    traffic = HeadDeps.HeadTraffic(
-        upstream = UpstreamClient(30_000),
-        gate = InflightGate({ 0 }),
-        liveTurns = LiveTurns(),
-    ),
-    tokens = HeadDeps.HeadTokens(turnKey = { "test-inference-token" }, managementKey = { "test-operator-token" }),
-    log = {},
-    stores = HeadDeps.HeadStores(
-        usageStore = UsageStore(tmp.resolve("u.json"), tmp.resolve("r.json")),
-        perfStats = PerfStats(tmp.resolve("p.jsonl")),
-        economicsStore = null,
-        compaction = HeadDeps.HeadCompaction(
-            compactStats = CompactStats(tmp.resolve("c.jsonl")),
-            compactionRecordings = FileCompactionRecordings(tmp.resolve("compactions"), log = {}),
-        ),
-        shadow = ShadowClassifier(log = {}),
-        clientWindows = ClientWindows(),
-        captures = HeadDeps.HeadCaptures(wireTap = null, trace = null),
-    ),
-    quotaBundle = HeadDeps.HeadQuota(null, null, emptyMap(), NoHeadBudget, HeadDeps.CredentialAccountNames { null }),
-    seams = HeadDeps.HeadSeams(),
-    policy = HeadDeps.HeadPolicy(),
-)

@@ -1,7 +1,3 @@
-// NEW: the deep cache_control stripper — split out of PassthroughRequestBuilder.kt (2026-08-17,
-// concentration campaign). The single most shared primitive in the file, called by five other
-// collaborators; its own doc comment already noted it duplicates MfjsSanitizer's depth-capped
-// recursion. Every relocated member kept its identical name and argument list.
 package splice.dialect.anthropic
 
 import kotlinx.serialization.json.JsonArray

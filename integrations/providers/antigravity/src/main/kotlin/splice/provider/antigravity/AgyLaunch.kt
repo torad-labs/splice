@@ -28,7 +28,6 @@ internal class AgyLaunch(
     private val io: CoroutineDispatcher,
     private val extraEnv: Map<String, String> = emptyMap(),
 ) {
-    /** agy started for [claude] in [scope]. */
     fun start(claude: ClaudeArgs, scope: CoroutineScope, forwardOptions: Boolean = true): StartedAgy {
         val flags = claude.addDirs.flatMap { listOf("--add-dir", it) } +
             listOfNotNull(SKIP_PERMISSIONS.takeIf { claude.permissionMode == BYPASS_MODE })

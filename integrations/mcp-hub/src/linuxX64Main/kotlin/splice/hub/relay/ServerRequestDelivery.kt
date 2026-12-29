@@ -106,14 +106,12 @@ internal class ServerRequestLedger(private val keys: RelayWireKeys = RelayWireKe
     ) {
         require((saved?.size ?: 0) <= MAX_RETAINED_REVERSE) { "the persisted reverse ledger exceeds its item limit" }
         saved?.forEach { (key, value) ->
-            (value as? JsonObject)?.let { body ->
-                restored(key, body, holder, sessions)?.let { asked ->
-                    requests[key] = asked
-                    retainedResponseBytes += asked.response.utf8Bytes.toLong()
-                    require(retainedResponseBytes <= MAX_RETAINED_RESPONSE_BYTES) {
-                        "the persisted reverse ledger exceeds its byte limit"
-                    }
-                }
+            val body = requireNotNull(value as? JsonObject) { "a persisted server request is not a JSON object" }
+            val asked = restored(key, body, holder, sessions)
+            requests[key] = asked
+            retainedResponseBytes += asked.response.utf8Bytes.toLong()
+            require(retainedResponseBytes <= MAX_RETAINED_RESPONSE_BYTES) {
+                "the persisted reverse ledger exceeds its byte limit"
             }
         }
     }
@@ -158,9 +156,11 @@ internal class ServerRequestLedger(private val keys: RelayWireKeys = RelayWireKe
         body: JsonObject,
         holder: (String) -> Holder,
         sessions: Map<String, Session>,
-    ): ServerRequestOutstanding? {
-        val socket = Rpc.str(body, SOCKET) ?: return null
-        val generation = Rpc.str(body, GENERATION) ?: return null
+    ): ServerRequestOutstanding {
+        val socket = requireNotNull(Rpc.str(body, SOCKET)) { "a persisted server request names no holder socket" }
+        val generation = requireNotNull(Rpc.str(body, GENERATION)) {
+            "a persisted server request names no holder generation"
+        }
         keys.retained(key)
         val response = Rpc.str(body, RESPONSE)
         return ServerRequestOutstanding(

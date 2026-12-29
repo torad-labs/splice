@@ -1,18 +1,5 @@
-// NEW: Oct 10, 2026 — the per-session facts a row carries that the registry does not hold.
-//
-// WHAT THESE HAVE IN COMMON, which is why they are one value and not two more constructor parameters.
-// Each is a port the daemon supplies and features/sessions cannot reach for itself; each answers a
-// question about ONE session that its registry entry cannot (which login proved it, how many turns it
-// has run); each takes a request-scoped snapshot through `forRecords` before any row is serialized, so
-// one bounded lookup serves a whole listing; and each writes ITS OWN keys onto the row through its own
-// `write`, so SessionsRoutes never learns the shape of what it publishes. That is a role, not a bag:
-// a third such fact — a session's plan limit, say — joins it by satisfying the same four properties,
-// and anything that satisfies only some of them does not belong here.
-//
-// It arrived when `turnsOf` took SessionsRoutes' constructor to eight parameters and LongParameterList
-// refused it. The wall was right to: the constructor had accumulated two populations, the registry and
-// transcript machinery a row is BUILT from, and the optional daemon sources it is DECORATED with. This
-// names the second one.
+// NEW: Oct 10, 2026 — the per-session facts a row carries that the registry does not hold: the daemon supplies each,
+// and each writes its own keys onto the row.
 package splice.sessions.http
 
 import kotlinx.serialization.json.JsonObjectBuilder

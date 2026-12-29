@@ -6,12 +6,16 @@
 package splice.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.time.Duration.Companion.seconds
 
 class ShimHeadersTest {
     private val shim: String = requireNotNull(System.getProperty("splice.launchShim")) { "splice.launchShim unset" }
+
+    @TempDir
+    lateinit var tmp: Path
 
     /** What the session sends with the caller's [ambient] headers (null: none set), [recipe], and [noHold] env. */
     private fun sent(ambient: String?, recipe: String, noHold: String? = null): String {
@@ -26,12 +30,9 @@ class ShimHeadersTest {
             put("SHIM", shim)
             put("RECIPE", recipe)
         }
-        builder.redirectErrorStream(true)
-        val process = builder.start()
-        val output = process.inputStream.readBytes().decodeToString()
-        assertTrue(process.waitFor(30, TimeUnit.SECONDS), "the shim's functions did not finish")
-        assertEquals(0, process.exitValue(), output)
-        return output
+        val ended = BoundedChild.run(builder.redirectErrorStream(true), tmp, within = 30.seconds)
+        assertEquals(0, ended.exit, ended.output)
+        return ended.output
     }
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
@@ -94,12 +95,9 @@ class ShimHeadersTest {
                 put("SHIM", shim)
                 put("RECIPE", recipe)
             }
-            builder.redirectErrorStream(true)
-            val process = builder.start()
-            val output = process.inputStream.readBytes().decodeToString()
-            assertTrue(process.waitFor(30, TimeUnit.SECONDS), "apply_recipe did not finish")
-            assertEquals(0, process.exitValue(), output)
-            return output
+            val ended = BoundedChild.run(builder.redirectErrorStream(true), tmp, within = 30.seconds)
+            assertEquals(0, ended.exit, ended.output)
+            return ended.output
         }
         assertEquals("1h", applied(null))
         assertEquals("5m", applied("5m"))

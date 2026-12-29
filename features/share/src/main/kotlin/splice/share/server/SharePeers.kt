@@ -6,7 +6,9 @@
 //
 //   GET  /peers         the sessions here a caller may address: name, displayName, seat, alive, transport; and for
 //                       a plain Claude Code session, name, sessionId, alive, transport and source "session"
-//   POST /peers/send    {"from"?, "fromSession"?, "to", "text", "id"?}: one message to one session here
+//   POST /peers/send    {"from"?, "fromSession"?, "to", "text", "id"?, "pid"?, "procStart"?}: one message to one
+//                       session here. When an earlier send of it may have arrived, all but the sender is under
+//                       "unconfirmed" instead, which a splice from before this shape refuses as malformed (400)
 //
 // Dec 21, 2026 (docs/specs/door-network.md decision 8, addendum of Dec 21, 2026): `fromSession` is a plain Claude Code
 // session's id, sent with its session name as `from`, for a sender that is no named peer.

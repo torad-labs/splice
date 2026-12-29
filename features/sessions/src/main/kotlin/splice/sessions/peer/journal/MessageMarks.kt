@@ -26,7 +26,7 @@ internal sealed class JournalAdmission {
 
 internal object MessageMarks {
     fun of(entry: JournalRecords.MessageEntry): MessageMark =
-        MessageMark(entry.from.sessionId ?: entry.from.address ?: entry.from.claimedName, digest(entry.text))
+        MessageMark(entry.from.sessionId ?: entry.from.address ?: entry.from.claimedName, MessageDigests.of(entry.text))
 
     /** The mark of a journaled message record, or null when the record is not one. */
     fun of(record: JsonObject): MessageMark? {
@@ -35,7 +35,7 @@ internal object MessageMarks {
         val sender = from?.let {
             JsonScalars.str(it, "sessionId") ?: JsonScalars.str(it, "address") ?: JsonScalars.str(it, "claimedName")
         }
-        return MessageMark(sender, digest(text))
+        return MessageMark(sender, MessageDigests.of(text))
     }
 
     /** How [mark] meets the [held] mark of the same id: null when the id is new. */
@@ -44,8 +44,6 @@ internal object MessageMarks {
         mark -> JournalAdmission.Repeat
         else -> JournalAdmission.Conflict
     }
-
-    fun digest(text: String): String = MessageDigests.of(text)
 }
 
 /** The SHA-256 of a message's text, in lowercase hex: what an inbox and an outbox keep of a text instead of the text. */

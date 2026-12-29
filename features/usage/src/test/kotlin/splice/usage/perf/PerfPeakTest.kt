@@ -87,4 +87,15 @@ class PerfPeakTest {
         val served = answer(listOf(row(ts = 100, total = 100), row(ts = 200, total = 100)), "peak=1")
         assertEquals("1", served.getValue("at_once").jsonObject.getValue("peak").jsonPrimitive.content)
     }
+
+    @Test
+    fun `a row whose wait is longer than its time does not lower the peak of the requests around it`() {
+        val inverted = PerfRow(ts = 10, outcome = "ok", fields = mapOf("admit_wait_ms" to 10L))
+        val served = answer(listOf(inverted, row(ts = 18, total = 7), row(ts = 17, total = 5)), "peak=1")
+
+        val atOnce = served.getValue("at_once").jsonObject
+        assertEquals("2", atOnce.getValue("peak").jsonPrimitive.content, "the two that overlapped from 12 to 17")
+        assertEquals("12", atOnce.getValue("at").jsonPrimitive.content)
+        assertEquals("3", atOnce.getValue("counted").jsonPrimitive.content)
+    }
 }

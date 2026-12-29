@@ -248,7 +248,7 @@ every = "1h"
   cached and completion tokens, time to first token, duration, prefill and decode rates (from llama-server's
   `timings`), cost from the model's rate card. Never prompt or reply text.
 - `splice server usage rows [--since 1h | --from T --to T] [--person E] --json`.
-- `splice server usage report --by person|team|current-team|day|model|device --since|--from/--to
+- `splice server usage report --by person|team|current-team|day|model|command|device --since|--from/--to
   --format json|csv|md`, the same from `GET /api/server/usage` and, for admins, `GET /server/api/usage`. Each
   group carries requests, errors, client_gone, tokens, cost and reference cost.
 - Export writes `<prefix>/splice-usage/YYYY/MM/DD/HH.jsonl` (UTC hour of each row) on `export --now` and every

@@ -29,6 +29,9 @@ private const val AGY_BINARY = "agy"
 // The folders agy keeps under ~/.gemini, which Gemini CLI does not.
 private val AGY_FOLDERS = listOf("antigravity", "antigravity-cli")
 
+/** The apps servers are taken in from, the one whose entry wins a shared name first. */
+internal val importSources: List<McpImportSource> = McpImportSource.entries - McpImportSource.MANUAL
+
 /** One MCP server discovered on disk from a harness config file. */
 public data class DiscoveredMcpServer(
     public val name: String,
@@ -85,12 +88,7 @@ public class McpHarnessDiscovery(
     public fun discover(sources: List<McpImportSource> = defaultSources()): List<DiscoveredMcpServer> =
         sources.flatMap(::discoverSource)
 
-    public fun defaultSources(): List<McpImportSource> = listOf(
-        McpImportSource.CLAUDE_CODE,
-        McpImportSource.CLAUDE_DESKTOP,
-        McpImportSource.AGY,
-        McpImportSource.CODEX,
-    )
+    public fun defaultSources(): List<McpImportSource> = importSources
 
     private fun discoverSource(source: McpImportSource): List<DiscoveredMcpServer> = when (source) {
         McpImportSource.CLAUDE_CODE -> readJsonServers(source, claudeCodeFile(), agyShape = false)

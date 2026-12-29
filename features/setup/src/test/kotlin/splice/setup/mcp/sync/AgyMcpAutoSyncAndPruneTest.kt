@@ -102,7 +102,7 @@ class AgyMcpAutoSyncAndPruneTest {
             assertEquals("http://127.0.0.1:3096/mcp/compact/local-app", serverUrlOf(afterPreserved, "local-app"))
             assertEquals("http://127.0.0.1:3096/mcp/compact/exa", serverUrlOf(afterPreserved, "exa"))
             assertEquals("http://127.0.0.1:3096/mcp/compact/ast-grep", serverUrlOf(afterPreserved, "ast-grep"))
-            assertEquals("https://user-own.example/mcp", serverUrlOf(afterPreserved, "custom"))
+            assertEquals("https://user_own.example/mcp", serverUrlOf(afterPreserved, "custom"))
             assertTrue(setOf("ast-grep", "exa", "local-app").all { it in AgyManagedFixture(paths).read() })
             assertFalse("custom" in AgyManagedFixture(paths).read())
 
@@ -120,14 +120,14 @@ class AgyMcpAutoSyncAndPruneTest {
             agyFile,
             """{"mcpServers":{"local-app":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
                 """"exa":{"serverUrl":"https://mcp.exa.ai/mcp"},""" +
-                """"custom":{"serverUrl":"https://user-own.example/mcp"},""" +
+                """"custom":{"serverUrl":"https://user_own.example/mcp"},""" +
                 """"ast-grep":{"serverUrl":"http://127.0.0.1:3096/mcp/ast-grep","headers":{"X-Splice-Head":"agy"}}}}""",
         )
         Files.writeString(
             home.resolve(".claude.json"),
             """{"mcpServers":{"local-app":{"type":"http","url":"http://127.0.0.1:7740/mcp"},""" +
                 """"exa":{"type":"http","url":"https://mcp.exa.ai/mcp?exaApiKey=test-key"},""" +
-                """"custom":{"type":"http","url":"https://shared.example/mcp"},""" +
+                """"custom":{"type":"http","url":"https://shared_app.example/mcp"},""" +
                 """"ast-grep":{"command":"uvx","args":["ast-grep-server"]}}}""",
         )
         return home

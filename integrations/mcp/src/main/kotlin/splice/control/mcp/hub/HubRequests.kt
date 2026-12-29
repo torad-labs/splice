@@ -20,17 +20,17 @@ internal class HubRequests(
     private val sharing: McpSharing,
     private val startBound: McpHandshakeBudget,
     private val log: LogSink,
-    private val sweep: HubSweep,
-) {
+    private val front: HubFront,
+) : HubRequestCalls {
     private val codec = JsonRpcCodec()
 
-    fun resolve(body: String): McpHubReply {
+    override fun resolve(body: String): McpHubReply {
         val targeted = targets.target(body)
         return targeted.target?.let(targets::found) ?: targets.refused(targeted)
     }
 
     /** Attestation reads only the recorded holder owner and never reconstructs a target from current configuration. */
-    fun attest(body: String): McpHubReply {
+    override fun attest(body: String): McpHubReply {
         val socket = JsonScalars.str(codec.parse(body), HubFields.SOCKET)?.takeIf { it.isNotEmpty() }
             ?: return targets.error(HttpStatus.BAD_REQUEST, "the attestation names no holder socket")
         val generation = holders.generation(socket)
@@ -46,7 +46,7 @@ internal class HubRequests(
         )
     }
 
-    suspend fun start(body: String): McpHubReply {
+    override suspend fun start(body: String): McpHubReply {
         val targeted = targets.target(body)
         val target = targeted.target ?: return targets.refused(targeted)
         return when (val configured = targets.launch(target)) {
@@ -55,26 +55,33 @@ internal class HubRequests(
         }
     }
 
-    fun listing(body: String): McpHubReply {
+    override fun listing(body: String): McpHubReply {
         val targeted = targets.target(body)
         val target = targeted.target ?: return targets.refused(targeted)
         val parsed = codec.parse(body)
         val initialize = parsed?.get("initialize") as? JsonObject
             ?: return targets.error(HttpStatus.BAD_REQUEST, "the listing names no initialize result")
-        listings.keep(target.listing, initialize, parsed["tools"] as? JsonObject)
+        if (answersFor(target, JsonScalars.str(parsed, HubFields.LAUNCH).orEmpty())) {
+            listings.keep(target.listing, initialize, parsed["tools"] as? JsonObject)
+        }
         return McpHubReply(HubResponses.NO_CONTENT, null)
     }
 
-    fun roots(body: String): McpHubReply {
+    /** The front saves a route's holder before it sends that holder a call. When the saved one is not [target]'s, the
+     *  configuration changed after the holder started, and its tools are not the ones [target] serves. */
+    private fun answersFor(target: HubTarget, launch: String): Boolean {
+        val route = front.report()?.routes?.firstOrNull { it.server == target.spec.name && it.launch == launch }
+        return route == null || route.socket == holders.socket(target.key).toString()
+    }
+
+    override fun roots(body: String): McpHubReply {
         val targeted = targets.target(body)
         val target = targeted.target ?: return targets.refused(targeted)
         if (target.shared) rootsAsked(target)
         return McpHubReply(HubResponses.NO_CONTENT, null)
     }
 
-    fun sweep(now: Long, idleMs: Long) = sweep.sweep(now, idleMs)
-
-    fun attached(front: HubFront): Map<String, Set<String>> {
+    fun attached(): Map<String, Set<String>> {
         val bindings = front.report()?.bindings ?: return emptyMap()
         val names = holders.records.files.serverBySocket()
         return bindings.filter { it.launch.isNotEmpty() }

@@ -77,7 +77,7 @@ export async function desktopProfiles(sb: EnvSandbox): Promise<void> {
   writeStub(binary, `
     import { existsSync, readFileSync, writeFileSync } from "node:fs";
     import { join } from "node:path";
-    const data = process.argv.find(arg => arg.startsWith("--user-data-dir="))?.split("=")[1]
+    const data = process.argv.find(arg => arg.startsWith("--user-data-dir="))?.slice("--user-data-dir=".length)
       ?? join(process.env.XDG_CONFIG_HOME, "Claude-3p");
     const file = join(data, "claude_desktop_config.json");
     const notes = existsSync(file) && !!JSON.parse(readFileSync(file, "utf8")).mcpServers?.notes;

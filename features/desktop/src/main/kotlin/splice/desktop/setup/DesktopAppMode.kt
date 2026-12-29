@@ -49,7 +49,7 @@ public enum class DesktopMode(public val wire: String) {
 }
 
 /** The MCP servers a Desktop on the gateway has, by [names], and whether the one open now has read them ([loaded]):
- *  null where the door sees no start of it. */
+ *  null where the door has seen no start of it. */
 public data class DesktopServers(public val names: Set<String>, public val loaded: Boolean?) {
     /** The servers as `splice doctor` says them. */
     public fun said(): String = "MCP servers: ${names.joinToString().ifEmpty { "none" }}"
@@ -281,8 +281,9 @@ public class DesktopAppMode(
         }
     }
 
-    /** Whether a side-by-side Claude (Splice) profile exists beside the user's default Claude Desktop. */
-    public fun hasBeside(): Boolean = library.beside().any { it.appliedOther(null) != null }
+    /** Whether a Desktop beside the regular one applies splice's configuration: Claude (Splice). A second Desktop on a
+     *  configuration of the person's own is not one. */
+    public fun hasBeside(): Boolean = library.beside().any { it.appliesSplice() }
 
     /** Which mode Desktop is in: a managed configuration decides over every profile; then side-by-side Claude
      *  (Splice), whatever the regular app applies beside it; then another configuration the regular app applies; then
@@ -328,7 +329,7 @@ public class DesktopAppMode(
             DesktopMode.SIDE_BY_SIDE -> library.isolated.servers()
             DesktopMode.OFF, DesktopMode.STANDARD, DesktopMode.OTHER -> return null
         }
-        return DesktopServers(names, (record.mcpRead.orEmpty() == names).takeIf { record.remoteDoor == null })
+        return DesktopServers(names, record.mcpRead?.let { it == names }.takeIf { record.remoteDoor == null })
     }
 
     /** Whether Desktop has been reopened since splice last changed its configuration, as a request on that change says:

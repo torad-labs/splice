@@ -37,7 +37,14 @@ jobs:
             echo "::error::v${version} is already published on splice.torad.ai/download — bump the version on main first (Versions.kt, app/src/main/dist/bin/splice-launch, package.json move together)."
             exit 1
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null 2>&1; then
+          # Exit 2 is git's answer for "no such tag". Any other failure is no answer.
+          tag_lookup=0
+          git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null || tag_lookup=$?
+          if [ "$tag_lookup" != 0 ] && [ "$tag_lookup" != 2 ]; then
+            echo "::error::could not look up tag v${version} (git exit ${tag_lookup}) — re-run this check."
+            exit 1
+          fi
+          if [ "$tag_lookup" = 0 ]; then
             echo "::error::tag v${version} already exists — this promotion would release nothing. Bump the version on main first (Versions.kt, app/src/main/dist/bin/splice-launch, package.json move together)."
             exit 1
           fi

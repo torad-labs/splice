@@ -92,8 +92,8 @@ internal class WsRoundDrive(
         // ends without handing the translator the deciding event. The three statements after driveTurn are
         // exactly the ones a round about to be re-served over SSE must NOT run: the perf mark, the zero-event
         // classification and roundEnded, which commits the chaining state. The translator still sees an
-        // ended flow, so [SseReserve.gate] keeps its closing call off the client: it must author no terminal, or
-        // the client would see that terminal followed by the SSE round's content.
+        // ended flow, so [SseReserve.gate] keeps what it writes on the way out off the client: it must author no
+        // content and no terminal, or the client would see them followed by the SSE round's own.
         val raw = provider.streamTranslator(drive.meta, signals).driveTurn(instrumented, reserve.gate(inputs.sink))
         reserve.detail?.let {
             return WsRoundResult.NeedsSse(it, reserve.reasonCode ?: "pre_output_failure", reserve.freshSocket)

@@ -23,6 +23,7 @@ import splice.core.turn.SERVED_TURN_HEADER
 import splice.server.ServerRig
 import splice.server.SetClock
 import splice.server.StandInHead
+import splice.server.ledger.sendTurn
 import splice.server.profile.ServerMode
 import java.net.InetSocketAddress
 import java.net.URI
@@ -30,7 +31,6 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -90,14 +90,6 @@ internal class ServerMetricsTest {
         return answer.body()
     }
 
-    private fun send(key: String): CompletableFuture<HttpResponse<String>> {
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:${rig.port}/claude-team/v1/messages"))
-            .header("Content-Type", "application/json")
-            .header("x-api-key", key)
-            .POST(HttpRequest.BodyPublishers.ofString("""{"model":"m","messages":[]}"""))
-        return http.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString())
-    }
-
     /** The value of the one sample [line] begins, as Prometheus text writes it; null when the scrape has no such
      *  line. */
     private fun sample(text: String, line: String): String? =
@@ -140,7 +132,9 @@ internal class ServerMetricsTest {
         assertTrue(text.contains("tenant_ttft_seconds_sum{"), text)
         assertTrue(text.contains("tenant_inflight{"), text)
         assertFalse(text.contains("splice_server_"), text)
-        assertTrue(mode.metrics.snapshot().families.all { it.name.startsWith("splice_server_") })
+        val families = mode.metrics.snapshot().families.map { it.name }
+        assertTrue("splice_server_requests_total" in families, families.toString())
+        assertTrue(families.all { it.startsWith("splice_server_") }, families.toString())
     }
 
     @Test
@@ -176,7 +170,7 @@ internal class ServerMetricsTest {
         assertEquals("0", sample(scrape(admin), listed))
 
         clock.pass(seconds = 6)
-        assertEquals(401, send(bo).get(WITHIN_MS, TimeUnit.MILLISECONDS).statusCode())
+        assertEquals(401, sendTurn(http, rig.port, bo).get(WITHIN_MS, TimeUnit.MILLISECONDS).statusCode())
         assertFalse(scrape(admin).contains("bo@team.example"), "a person no key admits has no series")
     }
 
@@ -185,7 +179,7 @@ internal class ServerMetricsTest {
         serve()
         val admin = rig.keyFor("ops@team.example")
         val ann = rig.keyFor("ann@team.example")
-        assertEquals(200, send(ann).get(WITHIN_MS, TimeUnit.MILLISECONDS).statusCode())
+        assertEquals(200, sendTurn(http, rig.port, ann).get(WITHIN_MS, TimeUnit.MILLISECONDS).statusCode())
 
         val who = """person="ann@team.example",team="core""""
         awaitSample(admin, """splice_server_requests_total{$who,command="claude-team",status_class="2xx"}""", "1")
@@ -209,7 +203,7 @@ internal class ServerMetricsTest {
         val admin = rig.keyFor("ops@team.example")
         val dan = rig.keyFor("dan@team.example")
         goOn = CountDownLatch(1)
-        val turn = send(dan)
+        val turn = sendTurn(http, rig.port, dan)
 
         awaitSample(admin, """splice_server_inflight{person="dan@team.example"}""", "1")
         assertEquals("+Inf", sample(scrape(admin), """splice_server_inflight_limit{person="dan@team.example"}"""))

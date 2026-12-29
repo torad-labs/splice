@@ -511,8 +511,6 @@ class HolderLink(
     var reading = true
     val pendingOutput: Boolean get() = writes.pending
 
-    fun hasPendingOutput(): Boolean = writes.pending
-
     override fun events(): Int = (if (reading) IN else 0) or (if (writes.pending) OUT else 0)
 
     override fun ready(revents: Int) {

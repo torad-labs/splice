@@ -37,7 +37,7 @@ internal class HolderLinkRecovery(
         loss::lost,
     )
     private val controls = HolderControlLinks(context.connections, context.relay.inbound, context.timers, context.clock)
-    private val generations = HolderGenerationReads(context.routes.attestations, context.timers, context.clock)
+    private val generations = HolderGenerationReads(context.routes.attest, context.timers, context.clock)
 
     var stopping: Boolean
         get() = loss.stopping

@@ -2,7 +2,9 @@
 package splice.sessions.command.seat
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.core.json.SpliceJson
+import splice.core.perf.OutcomeTag
 import splice.core.util.JsonScalars
 import splice.sessions.peerhost.SEATD_JSON_FLAG
 import java.nio.file.Path
@@ -10,7 +12,6 @@ import java.nio.file.Path
 internal enum class SeatStartMode {
     ATTACH,
     DETACHED_JSON,
-    DETACHED_TEXT,
 }
 
 internal data class SeatStartRequest(
@@ -64,7 +65,6 @@ internal class SeatdCli(
             when (request.mode) {
                 SeatStartMode.ATTACH -> add("--attach")
                 SeatStartMode.DETACHED_JSON -> add(SEATD_JSON_FLAG)
-                SeatStartMode.DETACHED_TEXT -> Unit
             }
             if (request.extraArgs.isNotEmpty()) {
                 add("--")
@@ -87,18 +87,7 @@ internal class SeatdCli(
     fun status(name: String): SeatdReply =
         invoke(listOf("status", name, SEATD_JSON_FLAG), inheritIo = false, expectJson = true)
 
-    fun readScreen(name: String, since: String? = null): SeatdReply {
-        val args = buildList {
-            add("read-screen")
-            add(name)
-            since?.let {
-                add("--since")
-                add(it)
-            }
-            add(SEATD_JSON_FLAG)
-        }
-        return invoke(args, inheritIo = false, expectJson = true)
-    }
+    fun readScreen(name: String, since: String? = null): SeatdReply = asked("read-screen", name, "--since", since)
 
     fun capture(name: String): SeatdReply =
         invoke(listOf("capture", name, SEATD_JSON_FLAG), inheritIo = false, expectJson = true)
@@ -106,17 +95,12 @@ internal class SeatdCli(
     fun stop(name: String): SeatdReply =
         invoke(listOf("stop", name, SEATD_JSON_FLAG), inheritIo = false, expectJson = true)
 
-    fun resume(name: String, sessionId: String? = null): SeatdReply {
-        val args = buildList {
-            add("resume")
-            add(name)
-            sessionId?.let {
-                add("--session")
-                add(it)
-            }
-            add(SEATD_JSON_FLAG)
-        }
-        return invoke(args, inheritIo = false, expectJson = true)
+    fun resume(name: String, sessionId: String? = null): SeatdReply = asked("resume", name, "--session", sessionId)
+
+    /** `<verb> <name> [<flag> <value>] --json`, the flag only with a [value]. */
+    private fun asked(verb: String, name: String, flag: String, value: String?): SeatdReply {
+        val option = value?.let { listOf(flag, it) }.orEmpty()
+        return invoke(listOf(verb, name) + option + SEATD_JSON_FLAG, inheritIo = false, expectJson = true)
     }
 
     private fun invoke(args: List<String>, inheritIo: Boolean, expectJson: Boolean): SeatdReply {
@@ -125,21 +109,31 @@ internal class SeatdCli(
         return parseReply(raw, expectJson)
     }
 
+    /** A `--json` command was done when seatd exits 0 and says so. Anything else, an answer that cannot be read
+     *  included, is a failure. */
     private fun parseReply(raw: SeatdCommandResult, expectJson: Boolean): SeatdReply {
         val parsed = if (expectJson) parseJsonLine(raw.stdout) else null
-        // seatd names the error in every reply it refuses, and in no other.
-        return if (raw.exitCode == 0 && parsed?.containsKey("error") != true) {
-            val result = parsed?.get("result") as? JsonObject
-            SeatdReply.Ok(result, raw)
-        } else {
-            val reason = JsonScalars.str(parsed, "reason")
-                ?: JsonScalars.str(parsed, "error")
-                ?: raw.stderr.trim().ifEmpty { raw.stdout.trim() }
-                    .ifEmpty { "seatd exited with code ${raw.exitCode}" }
-            val errorCode = JsonScalars.str(parsed, "error")
-            val code = if (raw.exitCode == 0) 1 else raw.exitCode
-            SeatdReply.Failed(code, reason, errorCode, parsed)
-        }
+        val done = raw.exitCode == 0 && (!expectJson || saysDone(parsed))
+        return if (done) SeatdReply.Ok(parsed?.get("result") as? JsonObject, raw) else failed(raw, parsed)
+    }
+
+    /** `{"ok": true}`, with an object under any `result`. */
+    private fun saysDone(parsed: JsonObject?): Boolean {
+        val result = parsed?.get("result")
+        return parsed?.get(OutcomeTag.OK.wire) == JsonPrimitive(true) && (result == null || result is JsonObject)
+    }
+
+    private fun failed(raw: SeatdCommandResult, parsed: JsonObject?): SeatdReply.Failed {
+        val errorCode = JsonScalars.str(parsed, "error")
+        val reason = JsonScalars.str(parsed, "reason") ?: errorCode ?: unexplained(raw)
+        return SeatdReply.Failed(if (raw.exitCode == 0) 1 else raw.exitCode, reason, errorCode, parsed)
+    }
+
+    /** Why a command failed, when its answer names no reason. */
+    private fun unexplained(raw: SeatdCommandResult): String = if (raw.exitCode == 0) {
+        "seatd ran the command, but its answer could not be read; `seatd list` shows what runs"
+    } else {
+        raw.stderr.trim().ifEmpty { raw.stdout.trim() }.ifEmpty { "seatd exited with code ${raw.exitCode}" }
     }
 
     private fun parseJsonLine(stdout: String): JsonObject? {

@@ -1,10 +1,6 @@
-// PORT-OF: PassthroughStreamTranslator.kt @ 71a203c — invariants unchanged: CX-18's usage alias
-// reads, on their own type with the four buckets they fill and the disjoint-usage projection that
-// reads them back, moved verbatim.
 package splice.dialect.anthropic
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import splice.core.turn.CacheWrite
 import splice.core.turn.Usage
 import splice.core.turn.UsageField
@@ -106,17 +102,24 @@ internal class PassthroughUsage {
      *  missing them understated the whole context-window percentage on cache-writing turns. */
     private fun cacheCreationTokens(u: JsonObject): Long? =
         JsonScalars.firstLong(u, "cache_creation_input_tokens")
-            ?: (u["cache_creation"] as? JsonObject)?.let { nested ->
-                // SCOPED to *_input_tokens, not every value in the object. Summing everything
-                // picks up a future non-additive sibling — a `total`, a `ttl` in seconds — and
-                // folds it into inputTokens and therefore used_percentage, i.e. premature
-                // auto-compaction: the same class CX-18 exists to prevent, in the other
-                // direction. Naming the two known TTL keys instead would miss a new
-                // ephemeral_1d_input_tokens bucket, so the suffix is the right seam.
-                val parts = nested.filterKeys { it.endsWith("_input_tokens") }
-                    .values.mapNotNull { (it as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong() }
-                parts.sum().takeIf { parts.isNotEmpty() }
-            }
+            ?: (u["cache_creation"] as? JsonObject)?.let(::bucketSum)
+
+    /** SCOPED to *_input_tokens, not every value in the object. Summing everything picks up a future non-additive
+     *  sibling — a `total`, a `ttl` in seconds — and folds it into inputTokens and therefore used_percentage, i.e.
+     *  premature auto-compaction: the same class CX-18 exists to prevent, in the other direction. Naming the two
+     *  known TTL keys instead would miss a new ephemeral_1d_input_tokens bucket, so the suffix is the right seam.
+     *
+     *  Null, which leaves the write unmeasured, when no bucket reports, when one is not a whole number of tokens, or
+     *  when the sum is past the largest count: a guess here would be billed and shown as a measurement. */
+    private fun bucketSum(nested: JsonObject): Long? {
+        val counts = nested.filterKeys { it.endsWith("_input_tokens") }.values.mapNotNull { JsonScalars.str(it) }
+        if (counts.isEmpty()) return null
+        return counts.fold(0L) { sum, count ->
+            val tokens = count.toLongOrNull()
+            if (tokens == null || tokens !in 0L..Long.MAX_VALUE - sum) return null
+            sum + tokens
+        }
+    }
 }
 
 // why: Anthropic's own name for the 1-hour cache-creation bucket, the one TTL splice carries a price for.

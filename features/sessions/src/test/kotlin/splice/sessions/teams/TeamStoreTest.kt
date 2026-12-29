@@ -113,8 +113,9 @@ class TeamStoreTest {
         s.instruct(second.id, "lead", "be terse")
         Files.writeString(file, Files.readString(file).replace("\"archived\": true", "\"archived\": false"))
         Files.setLastModifiedTime(file, FileTime.fromMillis(Files.getLastModifiedTime(file).toMillis() + 5000))
-        val edited = s.instruct(second.id, "lead", "be terse")
-        assertEquals("be terse", edited.slots.single { it.id == "lead" }.instructions)
+        s.instruct(second.id, "lead", "be thorough")
+        val reloaded = store().team(second.id)!!
+        assertEquals("be thorough", reloaded.slots.single { it.id == "lead" }.instructions)
         assertEquals(2, s.bindingsOf(S1).size, "both teams still hold it; the console draws it on both")
     }
 
@@ -190,7 +191,6 @@ class TeamStoreTest {
         assertEquals(1, store().teams().size, "the edited composition was not silently dropped into the old team")
         val printed = Regex("\"create_fingerprint\": \"[0-9a-f]+\"")
         Files.writeString(file, Files.readString(file).replace(printed, "\"create_fingerprint\": null"))
-        Files.setLastModifiedTime(file, FileTime.fromMillis(Files.getLastModifiedTime(file).toMillis() + 5000))
         assertEquals(made.id to false, store().create(team(lead, builder), "k-1").let { it.first.id to it.second })
     }
 

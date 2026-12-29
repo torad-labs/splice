@@ -1,5 +1,7 @@
 package splice.sessions.registry
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -21,13 +23,7 @@ class RecordedSessionsTest {
     private var window = HistoryWindow(7, ZoneOffset.UTC)
     private val now = 1_791_600_000_000L
     private val dir get() = state.resolve(SEEN_SESSIONS_DIR)
-    private val sessions get() = RecordedSessions(
-        object : SessionSource {
-            override fun read() = listed
-            override fun list() = SessionListing(listed)
-        },
-        SeenSessions(dir, KeptHistory { window }) { now },
-    )
+    private val sessions get() = recorded(source())
 
     @Test
     fun `a session Claude Code forgot is listed as ended with its name, folder and head, and nothing it said`() {
@@ -142,7 +138,7 @@ class RecordedSessionsTest {
         client = SessionClient("claude-code", "2.1.296"),
     )
 
-    private fun keysOf(json: String) = Regex("\"([a-z_]+)\":").findAll(json).map { it.groupValues[1] }.toSet()
+    private fun keysOf(json: String) = Json.parseToJsonElement(json).jsonObject.keys
 
     private companion object {
         const val HOUR = 3_600_000L

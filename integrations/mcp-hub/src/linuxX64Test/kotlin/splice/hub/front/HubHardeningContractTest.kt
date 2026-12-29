@@ -132,6 +132,9 @@ class HubHardeningContractTest {
             val paused = assertNotNull(harness.replacements.candidates.drain(SERVER_ALPHA, LAUNCH_1))
             assertEquals(ReplacementPhase.PAUSED, paused.phase)
             assertEquals(CLAIM_1, paused.ownerClaim)
+            assertTrue(harness.replacements.admissions.paused(harness.route))
+            val unresolved = Route(SERVER_BETA, "")
+            assertFalse(harness.replacements.admissions.paused(unresolved), "a route with no holder is not this one's")
 
             harness.nextOutcome = CheckpointOutcome.NOT_COMMITTED
             assertEquals(CheckpointOutcome.NOT_COMMITTED, harness.replacements.fence(paused))
@@ -332,7 +335,7 @@ class HubHardeningContractTest {
     }
 }
 
-private class ContractFixtureSupport {
+internal class ContractFixtureSupport {
     fun createHub(hubFiles: HubFiles): Hub {
         val clock = Clock()
         val sys = Sys()

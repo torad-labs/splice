@@ -2,6 +2,7 @@ import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { resolve, basename } from "node:path";
 import { homedir } from "node:os";
 import { candidateCommand, PROBE_MAIN_CLASS } from "./candidate-command";
+import { capturedCommand } from "./current-command";
 import type { Identity } from "./qualification";
 import { sha256 } from "./qualification";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
@@ -48,13 +49,18 @@ async function parent(pid: number): Promise<number> {
   if (!ppid || !/^\d+$/.test(ppid)) throw new Error(`cannot establish process ${pid} parent`);
   return Number(ppid);
 }
-async function execute(argv: string[], environment?: Record<string, string>): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...(environment ? { env: environment } : {}) });
-  const timeout = setTimeout(() => child.kill("SIGKILL"), 15_000);
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    return { stdout, stderr, exitCode };
-  } finally { clearTimeout(timeout); }
+const execute = (argv: string[], environment?: Record<string, string>) => capturedCommand(argv, process.cwd(), undefined, 15_000, environment);
+/** The control port [settingsCommand] resolves to in the environment process [pid] was started with. */
+async function boundControlPort(pid: number, settingsCommand: string[], nonce: string, supervisorUnit: string): Promise<number> {
+  const environment = Object.fromEntries((await readFile(`/proc/${pid}/environ`, "utf8")).split("\0").filter(Boolean).map(entry => {
+    const equals = entry.indexOf("="); if (equals < 1) throw new Error("malformed configured daemon environment"); return [entry.slice(0, equals), entry.slice(equals + 1)];
+  }));
+  const result = await execute(settingsCommand, environment);
+  if (result.exitCode !== 0) throw new Error("installed settings diagnostic is unsupported in the actual daemon environment");
+  let settings: any;
+  try { settings = JSON.parse(result.stdout.trim()); } catch (err) { throw new Error("daemon-bound settings diagnostic returned malformed JSON", { cause: err }); }
+  if (settings.nonce !== nonce || settings.supervisorUnit !== supervisorUnit || !Number.isSafeInteger(settings.controlPort)) throw new Error("daemon environment changed the configured service selection or returned unbound settings");
+  return settings.controlPort;
 }
 async function owners(inodes: string[]): Promise<number[]> {
   const sockets = new Set(inodes.map(inode => `socket:[${inode}]`)); const found: number[] = [];
@@ -101,15 +107,7 @@ export async function observeCurrentInstallation(java: string, candidateJarHash:
   if (!Number.isSafeInteger(servicePid) || servicePid <= 0) throw new Error("configured supervisor has no live MainPID; a separate daemon cannot establish installed service identity");
   const serviceBirth = await birth(servicePid);
   // The selected daemon's actual boot environment is the authority. It may differ from this agent's.
-  const daemonEnvironment = Object.fromEntries((await readFile(`/proc/${servicePid}/environ`, "utf8")).split("\0").filter(Boolean).map(entry => {
-    const equals = entry.indexOf("="); if (equals < 1) throw new Error("malformed configured daemon environment"); return [entry.slice(0, equals), entry.slice(equals + 1)];
-  }));
-  const boundSettings = await execute(settingsCommand, daemonEnvironment);
-  if (boundSettings.exitCode !== 0) throw new Error("installed settings diagnostic is unsupported in the actual daemon environment");
-  let actualSettings: any;
-  try { actualSettings = JSON.parse(boundSettings.stdout.trim()); } catch (err) { throw new Error("daemon-bound settings diagnostic returned malformed JSON", { cause: err }); }
-  if (actualSettings.nonce !== nonce || actualSettings.supervisorUnit !== settings.supervisorUnit || !Number.isSafeInteger(actualSettings.controlPort)) throw new Error("daemon environment changed the configured service selection or returned unbound settings");
-  settings = actualSettings;
+  settings.controlPort = await boundControlPort(servicePid, settingsCommand, nonce, settings.supervisorUnit);
   const tables = await Promise.all(["tcp", "tcp6"].map(protocol => readFile(`/proc/net/${protocol}`, "utf8")));
   const socketInodes = listeningInodes(tables, settings.controlPort);
   if (!socketInodes.length) throw new Error(`configured control listener :${settings.controlPort} is not listening`);
@@ -123,6 +121,8 @@ export async function observeCurrentInstallation(java: string, candidateJarHash:
   if ((pid !== servicePid && parentPid !== servicePid) || await birth(servicePid) !== serviceBirth) throw new Error("the configured service MainPID does not own the authoritative listener");
   const [startTicks, bootId, command] = await Promise.all([birth(pid), readFile("/proc/sys/kernel/random/boot_id", "utf8"), readFile(`/proc/${pid}/cmdline`, "utf8")]);
   if (basename(await readlink(`/proc/${pid}/exe`)) !== "java" || !command.split("\0").includes("daemon") || command.includes(PROBE_MAIN_CLASS)) throw new Error("configured listener is not the installed Splice daemon JVM");
+  // The launcher is the service's main process; the daemon it runs can have been given another environment.
+  if (pid !== servicePid && await boundControlPort(pid, settingsCommand, nonce, settings.supervisorUnit) !== settings.controlPort) throw new Error("the daemon's own environment configures another control port than its launcher's");
   let jarFd: string | undefined;
   for (const descriptor of await readdir(`/proc/${pid}/fd`)) {
     const path = `/proc/${pid}/fd/${descriptor}`;

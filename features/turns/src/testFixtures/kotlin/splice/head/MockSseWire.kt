@@ -22,10 +22,11 @@ internal class MockSseWire(val exchange: HttpExchange, private val pacer: (Long)
 
     fun pause(millis: Long) = pacer(millis)
 
-    /** A complete non-stream answer: the status, the body's length, then the body. */
+    /** A complete non-stream answer: the status, the body's length in bytes, then the body. */
     fun respond(status: Int, body: String) {
-        exchange.sendResponseHeaders(status, body.length.toLong())
-        exchange.responseBody.use { it.write(body.toByteArray()) }
+        val bytes = body.toByteArray()
+        exchange.sendResponseHeaders(status, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
     }
 }
 

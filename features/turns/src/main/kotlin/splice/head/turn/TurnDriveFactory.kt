@@ -10,6 +10,7 @@ package splice.head.turn
 import splice.core.auth.ClientAuthProvider
 import splice.core.perf.PerfKeys
 import splice.core.turn.WatchdogBudget
+import splice.core.util.JsonWire
 import splice.head.HeadDeps
 import splice.head.HeadHealthCounters
 import splice.head.admission.KeyNaming
@@ -57,7 +58,7 @@ internal class TurnDriveFactory(
         return when {
             !stream -> SessionWall(clock, minOf(session.capAtMs(), inputs.t0 + NON_STREAM_HOLD_MS), marginMs = 0L)
             inputs.built.meta.compact -> {
-                val timer = ClientWallHeader.compactionTimerMs(inputs.built.requestBody.toString().length.toLong())
+                val timer = ClientWallHeader.compactionTimerMs(JsonWire.byteSize(inputs.built.requestBody))
                 SessionWall(clock, inputs.t0 + minOf(inputs.clientWallMs, timer))
             }
             else -> session

@@ -41,7 +41,7 @@ internal class TurnEnding(
 
     /** One honest error frame per failure class; anything that is not a known turn failure and
      *  not an Exception (i.e. an Error) rethrows — never swallowed. Every Exception, checked ones included, ends here
-     *  since the turn boundary became total (TurnFailures, 2026-11-09): a URISyntaxException or an ExecutionException
+     *  since the turn boundary became total (SealedDrive, 2026-11-09): a URISyntaxException or an ExecutionException
      *  out of a drive is the same defect class as an IllegalStateException. */
     suspend fun emitFailure(drive: TurnDrive, e: Throwable) {
         if (connEnd.tryEmit(drive, e)) return

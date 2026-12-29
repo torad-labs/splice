@@ -77,9 +77,14 @@ internal object JsonlLocks {
 /** A line file read or replaced whole while no [JsonlSink.appendLine] of this or another process is inside its write.
  *  When the cross-process lock is not had in time each goes on without it, as an append then appends. */
 public object JsonlWhole {
-    /** [file]'s bytes. A reader beside a live writer can otherwise see the front of a line still being written, and
-     *  take it for a write cut short. */
-    public fun read(file: Path): ByteArray = JsonlLocks.holding(file) { Files.readAllBytes(file) }
+    /** [file]'s bytes judged by [judge] and, when it answers new contents, those put in the file's place in the same
+     *  hold. A reader beside a live writer can otherwise see the front of a line still being written, and take it for
+     *  a write cut short; and a line another process appends before the new contents land would be lost with the old. */
+    public fun <T> mend(file: Path, judge: JsonlMend<T>): T = JsonlLocks.holding(file) {
+        val mended = judge(Files.readAllBytes(file))
+        mended.contents?.let { SecureFile.writeAtomic0600(file, it) }
+        mended.value
+    }
 
     /** [contents] put in [file]'s place in one move. A line another process appends while the file is replaced would
      *  otherwise go to the file that is replaced, and be lost with it. */
@@ -87,3 +92,11 @@ public object JsonlWhole {
         JsonlLocks.holding(file) { SecureFile.writeAtomic0600(file, contents) }
     }
 }
+
+/** What a line file's bytes come to, and what is to stand in their place. */
+public fun interface JsonlMend<T> {
+    public operator fun invoke(bytes: ByteArray): JsonlMended<T>
+}
+
+/** [value] is the reader's; [contents] replaces the file, and null leaves it as it is. */
+public data class JsonlMended<T>(public val value: T, public val contents: String?)

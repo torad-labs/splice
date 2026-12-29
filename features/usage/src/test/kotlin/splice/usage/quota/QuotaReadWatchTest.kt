@@ -1,14 +1,22 @@
 package splice.usage.quota
 
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.java.Java
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.get
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
@@ -18,6 +26,8 @@ import splice.core.usage.QuotaReadReason
 import splice.core.util.Cancellables
 import splice.core.util.WallClock
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
 
 /** Oct 12, 2026: Accounts says why a login's limits are "Not read". Each real probe here answers or fails as a
  *  provider would, and the reason the console words is the one the read ends with; an answer clears it. */
@@ -54,6 +64,30 @@ class QuotaReadWatchTest {
         assertNull(last)
     }
 
+    @Test
+    fun `a read that ran out of its own time is not answering, and one its caller gave up on is no failure`() {
+        // Completes the handshake in the kernel's backlog and never answers.
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { silent ->
+            HttpClient(Java).use { client ->
+                var limitMs = SHORT_WAIT_MS
+                val mint = UsageFields {
+                    withTimeout(limitMs) { client.get("http://127.0.0.1:${silent.localPort}/mint") }
+                    JsonObject(emptyMap())
+                }
+                val probe = checkNotNull(QuotaProbes(client).forHead("muse-oauth", BASE, Fixed(null), mint))
+                val ended = mutableListOf<QuotaReadFailure?>()
+                val watch = QuotaReadWatch(probe, QuotaReadOutcome(ended::add), WallClock { nowMs })
+
+                assertThrows<TimeoutCancellationException> { runBlocking { watch.probe() } }
+                assertEquals(listOf(QuotaReadFailure(QuotaReadReason.NOT_ANSWERING, nowMs / 1_000)), ended)
+
+                limitMs = LONG_WAIT_MS
+                assertNull(runBlocking { withTimeoutOrNull(SHORT_WAIT_MS) { watch.probe() } })
+                assertEquals(1, ended.size, "a read its caller gave up on says nothing of the login: $ended")
+            }
+        }
+    }
+
     /** The failure one read through [engine] leaves, rethrown to the poller as before. */
     private suspend fun read(
         engine: MockEngine,
@@ -79,3 +113,7 @@ class QuotaReadWatchTest {
 }
 
 private const val BASE = "https://api.example.test/coding"
+
+// How long a read may take before its own limit, or its caller, ends it; and a limit no test here reaches.
+private const val SHORT_WAIT_MS = 250L
+private const val LONG_WAIT_MS = 60_000L

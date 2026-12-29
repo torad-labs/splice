@@ -111,6 +111,4 @@ public class ShadowClassifier(
 
 private const val RING_MAX = 500
 
-// Was ShadowClassifier's companion `DEFAULT_TAIL`. RENAMED because CompactStats' companion carried
-// a DIFFERENT value under the same name, and one file scope cannot hold two `DEFAULT_TAIL`s.
 private const val SHADOW_DEFAULT_TAIL = 100

@@ -24,14 +24,7 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.app.Daemon
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import splice.core.util.EnvReader
-import splice.head.awaitListening
-import splice.server.command.ServerCommand
-import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
@@ -49,9 +42,8 @@ open class ServerOpenAiDaemonTest {
     private val control = TestPorts.reserve()
     private val listen = TestPorts.reserve()
     private val http = HttpClient.newHttpClient()
-    private lateinit var daemon: Daemon
+    private lateinit var daemon: ServerModeDaemon
     private lateinit var key: String
-    private lateinit var vars: Map<String, String>
 
     /** One request as the provider's server got it. */
     private data class Asked(val path: String, val headers: Map<String, String>, val body: String)
@@ -149,18 +141,9 @@ open class ServerOpenAiDaemonTest {
     fun setUp(@TempDir tmp: Path) {
         val keyFile = Files.writeString(tmp.resolve("box.key"), BOX_KEY)
         val toml = topologyText(keyFile)
-        val config = Files.writeString(tmp.resolve("splice.toml"), toml)
-        val state = tmp.resolve("state")
-        daemon = Daemon(
-            topology = TopologyLoader.parse(toml),
-            statePaths = StatePaths(baseOverride = state),
-            log = {},
-            topologyPath = config,
-        )
+        daemon = ServerModeDaemon(tmp, toml, control, listen)
         runBlocking { daemon.start() }
-        awaitListening(control, listen)
-        vars = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$state", "HOME" to "$tmp")
-        key = serve("key", "create", "--person", "ola@example.com")
+        key = daemon.command("key", "create", "--person", "ola@example.com")
         if (route == Route.POOLED) {
             runBlocking {
                 val models = request("models", null)
@@ -173,18 +156,11 @@ open class ServerOpenAiDaemonTest {
         }
     }
 
-    private fun serve(vararg args: String): String {
-        val printed = StringBuilder()
-        val made = ServerCommand(TerminalOutput { printed.appendLine(it) }, TerminalOutput { }, EnvReader { vars[it] })
-            .run(args.toList())
-        assertEquals(0, made, printed.toString())
-        return printed.lines().first()
-    }
-
     @AfterAll
     fun tearDown() {
         if (::daemon.isInitialized) runBlocking { daemon.stop() }
         box.stop(0)
+        http.close()
     }
 
     private fun request(
@@ -244,35 +220,21 @@ open class ServerOpenAiDaemonTest {
             "Cookie" to "session=abc",
             "x-seat" to "7",
         )
-        for ((path, body) in listOf("chat/completions" to CHAT)) {
-            val before = asked.size
-            val answer = http.send(request(path, body, own = own), HttpResponse.BodyHandlers.ofString())
-            assertEquals(200, answer.statusCode(), answer.body())
-            val got = asked[before].headers
-            assertEquals("Bearer $BOX_KEY", got["authorization"], path)
-            assertEquals("research", got["x-team-tag"], path)
-            assertEquals("blue", got["x-box-team"], path)
-            val withheld = setOf("api-key", "cookie", "x-seat")
-            assertEquals(emptySet<String>(), got.keys intersect withheld, path)
-            assertFalse(got.values.any { key in it }, "the person's key stays on the server's machine ($path)")
-        }
+        val before = asked.size
+        val answer = http.send(request("chat/completions", CHAT, own = own), HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, answer.statusCode(), answer.body())
+        val got = asked[before].headers
+        assertEquals("Bearer $BOX_KEY", got["authorization"])
+        assertEquals("research", got["x-team-tag"])
+        assertEquals("blue", got["x-box-team"])
+        assertEquals(emptySet<String>(), got.keys intersect setOf("api-key", "cookie", "x-seat"))
+        assertFalse(got.values.any { key in it }, "the person's key stays on the server's machine")
     }
 
     /** The models list a key holder reads once the catalog the daemon publishes holds the provider's model: a pool's
      *  is published once a member's list has been checked. */
-    private fun listed(): JsonObject = runBlocking {
-        withTimeout(10_000) {
-            var listed: JsonObject? = null
-            while (listed == null) {
-                val answer = http.send(request("models", body = null), HttpResponse.BodyHandlers.ofString())
-                listed = answer.body().takeIf { answer.statusCode() == 200 }
-                    ?.let { Json.parseToJsonElement(it).jsonObject }
-                    ?.takeIf { it.getValue("data").jsonArray.isNotEmpty() }
-                if (listed == null) delay(50.milliseconds)
-            }
-            checkNotNull(listed)
-        }
-    }
+    private fun listed(): JsonObject =
+        runBlocking { ServerModeHttp.awaitModels(http, request("models", body = null)) }
 
     @Test
     fun `the models list is the door's catalog of the provider, by the ids a completion sends on, for a key holder`() {
@@ -333,8 +295,8 @@ open class ServerOpenAiDaemonTest {
     }
 
     protected fun assertGrantAndUsage() {
-        val limited = serve("key", "create", "--person", "limited@example.com")
-        serve("person", "set", "limited@example.com", "--commands", "other")
+        val limited = daemon.command("key", "create", "--person", "limited@example.com")
+        daemon.command("person", "set", "limited@example.com", "--commands", "other")
         val before = asked.size
         val outdated = mapOf("x-splice-client" to "1.0.0")
         for ((path, body) in listOf("models" to null, "models/team-model" to null, "chat/completions" to CHAT)) {
@@ -345,7 +307,7 @@ open class ServerOpenAiDaemonTest {
         }
         assertEquals(before, asked.size, "denied requests never reach the provider")
 
-        serve("person", "set", "limited@example.com", "--commands", "box", "--tpm", "7")
+        daemon.command("person", "set", "limited@example.com", "--commands", "box", "--tpm", "7")
         val oldClient = request("chat/completions", CHAT, limited, outdated)
         val notice = http.send(oldClient, HttpResponse.BodyHandlers.ofString())
         assertEquals(200, notice.statusCode(), notice.body())
@@ -375,8 +337,8 @@ open class ServerOpenAiDaemonTest {
     }
 
     protected fun assertProviderBudget() {
-        val billed = serve("key", "create", "--person", "billed@example.com")
-        serve("budget", "set", "--person", "billed@example.com", "--daily-usd", "1", "--action", "block")
+        val billed = daemon.command("key", "create", "--person", "billed@example.com")
+        daemon.command("budget", "set", "--person", "billed@example.com", "--daily-usd", "1", "--action", "block")
         val answer = http.send(request("chat/completions", CHAT, billed), HttpResponse.BodyHandlers.ofString())
         assertEquals(200, answer.statusCode(), answer.body())
         val next = http.send(request("chat/completions", CHAT, billed), HttpResponse.BodyHandlers.ofString())

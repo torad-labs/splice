@@ -17,8 +17,10 @@ use Time::HiRes qw(time);
 use constant CONNECT_FOR => 10;
 use constant CONNECT_AGAIN => 0.25;
 use constant PROBE_FOR => 5;
-# Only a short line can be an initialize or a notification worth ordering; a long one is a call with a payload.
-use constant ORDERED_BYTES => 65_536;
+# Reading a call's long payload here would hold up every other call, so a longer line is read only where it names a
+# method whose order counts.
+use constant PARSED_BYTES => 65_536;
+use constant ORDERED_METHOD => qr{"method"\s*:\s*"(?:initialize"|notifications/)};
 use constant READ_BYTES => 65_536;
 # select says a pipe takes at least this much without blocking.
 use constant WRITE_BYTES => 4_096;
@@ -88,6 +90,20 @@ sub receive_some {
 
 sub broken { my ($call, $why) = @_; close delete $call->{fh}; fail($call, $why); }
 
+# A chunked body put together, or nothing where a chunk, a line end or the last chunk is missing.
+sub unchunked {
+    my ($rest) = @_;
+    my $body = '';
+    while ($rest =~ s/\A([0-9A-Fa-f]+)[ \t]*(?:;[^\r\n]*)?\r\n//) {
+        my $size = hex $1;
+        if ($size == 0) { return $rest =~ /\A(?:[^\r\n]+\r\n)*\r\n\z/ ? $body : undef }
+        return undef if length $rest < $size + 2 || substr($rest, $size, 2) ne "\r\n";
+        $body .= substr $rest, 0, $size;
+        substr($rest, 0, $size + 2) = '';
+    }
+    return undef;
+}
+
 # The answer once it is whole: its status, its headers by lower-case name, and its body.
 sub answered {
     my ($call, $ended) = @_;
@@ -104,16 +120,10 @@ sub answered {
     my $whole = $head && defined $length ? length $call->{in} >= $length : $ended && $head;
     return unless $whole || $ended;
     close delete $call->{fh};
-    return fail($call, 'it closed the connection without a whole answer') unless $whole;
-    if (lc($head->{'transfer-encoding'} // '') eq 'chunked') {
-        my ($body, $rest) = ('', $call->{in});
-        while ($rest =~ s/\A([0-9A-Fa-f]+)[^\r\n]*\r\n//) {
-            my $size = hex $1 or last;
-            $body .= substr $rest, 0, $size, '';
-            $rest =~ s/\A\r\n//;
-        }
-        $call->{in} = $body;
-    }
+    my $chunked = $whole && lc($head->{'transfer-encoding'} // '') eq 'chunked';
+    my $body = $chunked ? unchunked($call->{in}) : $call->{in};
+    return fail($call, 'it closed the connection without a whole answer') unless $whole && defined $body;
+    $call->{in} = $body;
     $call->{done} = 1;
 }
 
@@ -146,7 +156,7 @@ sub parsed { my ($line) = @_; my $message = eval { $json->decode($line) }; retur
 
 sub start {
     my ($line) = @_;
-    my $message = length $line <= ORDERED_BYTES ? parsed($line) : undef;
+    my $message = length $line <= PARSED_BYTES || $line =~ ORDERED_METHOD ? parsed($line) : undef;
     my $call = { line => $line, message => $message, until => time + CONNECT_FOR };
     $ordered = $call if $message && !(defined $message->{method} && exists $message->{id}
         && $message->{method} ne 'initialize');

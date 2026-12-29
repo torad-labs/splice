@@ -56,6 +56,7 @@ internal class DoctorConfigChecks(
     private val traces = DoctorTraceChecks(TopologyStatePaths(env).current(), env)
     private val museCompatibility = DoctorMuseCompatibilityChecks()
     private val authPairings = DoctorAuthPairingChecks()
+    private val budgets = DoctorBudgetChecks(env)
 
     /** A topology that is not there yet or holds no head: INFO, with the one splice verb that fills it. */
     private fun unfinishedSetup(detail: String, command: String): DoctorCheck =
@@ -108,7 +109,7 @@ internal class DoctorConfigChecks(
                 stateDirChecks(topology, configPath) + headMoveChecks(topology) + systemPromptChecks(topology) +
                 projectPrompts.projectPromptChecks(topology) + wireTaps.wireTapChecks(topology) +
                 traces.traceChecks(topology, runningTrace) + localRuntime.localChecks(topology, live) +
-                localRuntime.servedWindowChecks(topology)
+                localRuntime.servedWindowChecks(topology) + budgets.budgetChecks(topology)
         }
     }
 

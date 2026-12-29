@@ -4,16 +4,12 @@
 package splice.server.web
 
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.plugins.origin
 import io.ktor.server.request.httpMethod
 import io.ktor.server.response.respondText
 import splice.core.server.SERVER_ROOT
 import splice.core.topology.ServerConfig
-import splice.core.wire.HTTPS_SCHEME
-import splice.core.wire.HTTP_SCHEME
 import splice.core.wire.HttpStatus
 import splice.http.RefusalVoice
 import splice.server.caller.ClientAddresses
@@ -35,7 +31,7 @@ internal class ClientInstallRoute(
         if (!base.startsWith("https://", ignoreCase = true)) {
             return voice.refuse(call, HttpStatus.CONFLICT, "set an HTTPS client download_url before installing")
         }
-        val origin = reachedAt(call)
+        val origin = addresses.reachedAt(call, secure)
         val header = """
             #!/bin/sh
             set -eu
@@ -60,7 +56,7 @@ internal class ClientInstallRoute(
             fi
             if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || { [ ! -t 1 ] && [ "${SPLICE_NONINTERACTIVE:-}" != 0 ]; }; then
               echo "Team sign-in pending. Run:"
-              printf '"%s" login %s\n"%s" remote add %s\n' "$cli" "$server" "$cli" "$server"
+              printf '"%s" login "%s"\n"%s" remote add "%s"\n' "$cli" "$server" "$cli" "$server"
               exit 0
             fi
             "$cli" login "$server"
@@ -69,21 +65,8 @@ internal class ClientInstallRoute(
         call.respondText("$header\n$script", ContentType.parse(SHELL_CONTENT_TYPE))
     }
 
-    private fun reachedAt(call: ApplicationCall): String {
-        val peer = call.request.origin.remoteAddress
-        val headers = call.request.headers
-        val scheme = addresses.proxied(peer, headers[HttpHeaders.XForwardedProto])?.lowercase()
-            ?.takeIf { it == HTTP_SCHEME || it == HTTPS_SCHEME }
-            ?: if (secure) HTTPS_SCHEME else HTTP_SCHEME
-        val host = (addresses.proxied(peer, headers[HttpHeaders.XForwardedHost]) ?: headers[HttpHeaders.Host])
-            ?.takeIf(INSTALL_AUTHORITY::matches)
-            ?: "${call.request.origin.localAddress}:${call.request.origin.localPort}"
-        return "$scheme://$host"
-    }
-
     private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
 }
 
 private const val INSTALL_SEGMENT = "install"
 private const val SHELL_CONTENT_TYPE = "text/x-shellscript; charset=utf-8"
-private val INSTALL_AUTHORITY = Regex("""^(\[[0-9A-Fa-f:.]+]|[A-Za-z0-9.-]+)(:\d{1,5})?$""")

@@ -23,7 +23,6 @@ import splice.core.turn.noRequestUsage
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.upstream.codemode.CodeModeCell
-import splice.upstream.codemode.CodeModePerfContext
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.upstream.codemode.availability.CodeModeAvailabilityPlan
@@ -41,12 +40,7 @@ internal class CodeModeRuntimeStarter(
     private val native = CodeModeNativeStartup(registry)
 
     suspend fun start(record: CodeModeRecord, context: CodeModeRunContext, stream: CodeModeLiveRound?): CodeModeCell =
-        withContext(
-            CodeModePerfContext(
-                context.link.post.perf?.observations,
-                context.link.post.perf?.upstream?.observations?.links,
-            ),
-        ) {
+        withContext(context.perfContext()) {
             try {
                 record.live.runtimeDispatching = true
                 if (stream == null) {

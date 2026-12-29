@@ -9,13 +9,16 @@ import java.nio.file.Path
 
 /** The helpers of the commands on the server at [origin], reading the key from [keyFile]. */
 public class KeyHelpers(private val origin: String, private val keyFile: Path) {
-    /** The apiKeyHelper: it prints the key file and nothing else. */
-    public fun apiKey(): String = "cat ${quoted(keyFile.toString())} 2>/dev/null || ${unsigned()}"
+    /** The apiKeyHelper: it prints the key and nothing else. */
+    public fun apiKey(): String = "${held()}; printf '%s\\n' \"\$k\""
 
     /** The otelHeadersHelper: it prints `{"Authorization":"Bearer <key>"}`. */
     public fun otelHeaders(): String =
-        "k=\$(cat ${quoted(keyFile.toString())} 2>/dev/null) && [ -n \"\$k\" ] || ${unsigned()}; " +
-            "printf '{\"Authorization\":\"Bearer %s\"}\\n' \"\$k\""
+        "${held()}; printf '{\"Authorization\":\"Bearer %s\"}\\n' \"\$k\""
+
+    /** Reads the key file as it is now into `k`; an empty file holds no key. */
+    private fun held(): String =
+        "k=\$(cat ${quoted(keyFile.toString())} 2>/dev/null) && [ -n \"\$k\" ] || ${unsigned()}"
 
     /** What a helper runs when it finds no key. */
     private fun unsigned(): String =

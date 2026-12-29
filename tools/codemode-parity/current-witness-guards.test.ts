@@ -47,12 +47,16 @@ test("generated protobuf resolution requires exact include/build/schema paths an
  const files=[
   {path:"codex-rs/protocol/src/grpc/mod.rs",source:'tonic::include_proto!("fixture.v1");'},
   {path:"codex-rs/protocol/build.rs",source:'glob::glob("src/grpc/*.proto"); tonic_prost_build::configure().compile_with_config();'},
-  {path:"codex-rs/protocol/src/grpc/wire.proto",source:"syntax=\"proto3\";package fixture.v1;message Request { string id=1; } enum ToolKind { TOOL_KIND_UNSPECIFIED=0; TOOL_KIND_FUNCTION=1; }"},
+  {path:"codex-rs/protocol/src/grpc/wire.proto",source:"// é\nsyntax=\"proto3\";package fixture.v1;message Request { string id=1; } enum ToolKind { TOOL_KIND_UNSPECIFIED=0; TOOL_KIND_FUNCTION=1; } service Echo { rpc Ping (Request) returns (Request); }"},
  ];
  const names=generatedProtoSymbols(files,()=> "fixture::grpc");
  expect(names.has("fixture::grpc::Request")).toBe(true);
  expect(names.has("fixture::grpc::ToolKind::Function")).toBe(true);
  expect(names.has("fixture::grpc::Request::invented_helper")).toBe(false);
+ const wire=files[2]!;
+ expect(names.get("fixture::grpc::Request")!.schema).toEqual([`${wire.path}#proto-message@${Buffer.from(wire.source).indexOf("message Request")}`]);
+ for(const member of ["new","with_origin","ping"])expect(names.has("fixture::grpc::echo_client::EchoClient::"+member)).toBe(true);
+ expect(["new","with_origin","ping"].filter(member=>names.has("fixture::grpc::echo_server::EchoServer::"+member))).toEqual(["new"]);
  expect(generatedProtoSymbols(files.filter(file=>!file.path.endsWith("build.rs")),()=> "fixture::grpc").size).toBe(0);
 });
 test("a second build system's import names the same generated messages only as the exact other half of the include",()=>{
@@ -95,6 +99,11 @@ test("constant peer errors cannot hide changed Execute source, caller id, option
  expect(()=>compareClientObservations(result,result,input,trace(request),trace({...request,session_id:"target-session",execution_id:"target-execution"}))).not.toThrow();
  for(const changed of [{source:"text('wrong');"},{tool_call_id:"WRONG-CALL"},{yield_time_ms:"9999999"},{max_output_tokens:"0"},{enabled_tools:[]},{enabled_tools:[{...tool,kind:2}]}])expect(()=>compareClientObservations(result,result,input,trace(request),trace({...request,...changed}))).toThrow();
  expect(()=>compareClientObservations(result,result,input,[],[])).toThrow("omitted its actual Execute");
+ const twice={fault_mode:"wait-session-not-found",manual_open:true,steps:[{op:"execute",source:"first"},{op:"execute",source:"second"}]},both={steps:[{op:"execute",result:{ok:{}}},{op:"execute",result:{ok:{}}}],events:[]};
+ const refused={...both,steps:[both.steps[0],{op:"execute",result:{error:"refused before it was sent"}}]},sent=(...sources:string[])=>sources.flatMap(source=>trace({source,tool_call_id:"witness-call"}));
+ expect(()=>compareClientObservations(both,both,twice,sent("first","second"),sent("first","second"))).not.toThrow();
+ expect(()=>compareClientObservations(both,both,twice,sent("first"),sent("first"))).toThrow("no Execute request in the peer trace");
+ expect(()=>compareClientObservations(refused,refused,twice,sent("first"),sent("first"))).not.toThrow();
 });
 
 test("the reference driver, the inventory and Splice pin one protobuf schema",async()=>{

@@ -21,7 +21,6 @@ import splice.core.util.LogSink
 import splice.server.relay.ChatServer
 import splice.server.relay.HeadUpstreams
 import java.net.Socket
-import java.net.http.HttpResponse
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -48,9 +47,6 @@ internal class ServerOpenAiRouteTest {
         box.stop()
     }
 
-    /** The error of [answer], which must be in OpenAI's shape: one `error` object and nothing beside it. */
-    private fun openAiError(answer: HttpResponse<String>): JsonObject = openAiError(answer.body())
-
     private fun text(error: JsonObject, field: String): String = error.getValue(field).jsonPrimitive.content
 
     @Test
@@ -60,7 +56,7 @@ internal class ServerOpenAiRouteTest {
         for (key in listOf(null, unknown)) {
             for (refused in listOf(rig.chat(key, CHAT), rig.models(key))) {
                 assertEquals(401, refused.statusCode())
-                val error = openAiError(refused)
+                val error = openAiError(refused.body())
                 assertEquals("invalid_request_error", text(error, "type"))
                 assertEquals("invalid_api_key", text(error, "code"))
                 assertFalse(unknown in refused.body(), "a refusal never repeats the key")
@@ -101,7 +97,7 @@ internal class ServerOpenAiRouteTest {
         for (refused in listOf(rig.models(key), rig.model(key, "team-model"))) {
             assertEquals(503, refused.statusCode(), refused.body())
             assertEquals("7", refused.headers().firstValue("retry-after").orElse(null), refused.body())
-            assertTrue("not published" in text(openAiError(refused), "message"), refused.body())
+            assertTrue("not published" in text(openAiError(refused.body()), "message"), refused.body())
         }
         assertTrue(box.asked.isEmpty())
     }
@@ -173,7 +169,7 @@ internal class ServerOpenAiRouteTest {
         val answered = rig.chat(rig.keyFor("ola@example.com"), CHAT)
         assertEquals(502, answered.statusCode())
         assertEquals("application/json", answered.headers().firstValue("content-type").get().substringBefore(';'))
-        val error = openAiError(answered)
+        val error = openAiError(answered.body())
         assertEquals("server_error", text(error, "type"))
         assertTrue("the model server behind claude-team broke off its answer" in text(error, "message"))
         assertTrue(logged.any { "broke off its answer" in it }, "the log says the answer broke off: $logged")
@@ -190,7 +186,7 @@ internal class ServerOpenAiRouteTest {
         val second = rig.chat(key, CHAT)
         assertEquals(429, second.statusCode())
         assertTrue(second.headers().firstValue("retry-after").get().toInt() >= 1)
-        val error = openAiError(second)
+        val error = openAiError(second.body())
         assertEquals("rate_limit_error", text(error, "type"))
         assertEquals("rate_limit_exceeded", text(error, "code"))
         assertEquals(JsonNull, error["param"])

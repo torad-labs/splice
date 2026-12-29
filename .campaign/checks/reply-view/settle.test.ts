@@ -8,7 +8,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { expect as pw, type Browser, type Page } from "@playwright/test";
 import {
-  addHistory, addLive, browser, CHAT, ev, host, mount, open, PHONE, readable, SESSION, SESSIONS, stub, turnEv, WORLD, type Msg, type Stub,
+  addHistory, addLive, browser, CHAT, count, end, ev, hello, host, mount, open, PHONE, readable, sel, SESSION, SESSIONS, stub, text, turnEl, turnEv,
+  WORLD, type Msg, type Stub,
 } from "./lib/rv.ts";
 
 let b: Browser;
@@ -23,12 +24,6 @@ afterAll(async () => {
 });
 
 const SOON = 1_500;
-const hello = (live: string[] = []) => ev("hello", { session: SESSION, live });
-const text = (turn: string, index: number, delta: string) => ev("text", { turn, index, delta });
-const end = (turn: string, stop: string | null = "end_turn") => ev("end", { turn, stop_reason: stop, error: null });
-const count = (hay: string, needle: string) => hay.split(needle).length - 1;
-const sel = (id: string) => `.rv .rv-turn[data-turn="${id}"]`;
-const turnEl = (page: Page, id: string) => page.locator(sel(id));
 const before = (page: Page, a: string, z: string) =>
   page.evaluate(([x, y]) => {
     const ax = document.querySelector(x!);
@@ -74,6 +69,7 @@ test("an ended reply settles into the transcript's form, drawn once, with its to
     await pw(o.page.locator('.rv [data-index="50"] .rv-md strong')).toHaveText("tabs");
     const now = await readable(o.page);
     expect(count(now, "The parser now splits on tabs and commas.")).toBe(1);
+    expect(now).toContain("Fix the tide table parser");
     expect(now.indexOf("Fix the tide table parser")).toBeLessThan(now.indexOf("The parser now splits"));
     for (const d of await o.page.locator(".rv details.rv-tool").all()) await d.locator("summary").first().click();
     expect(count(await readable(o.page), "3 pass")).toBe(1);

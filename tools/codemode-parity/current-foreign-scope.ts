@@ -37,7 +37,7 @@ export function rustUseImports(text: string, prefix = ""): Array<{ path: string;
     const brace = item.indexOf("{");
     if (brace >= 0) { result.push(...rustUseImports(item.slice(brace + 1, item.lastIndexOf("}")), prefix + item.slice(0, brace))); continue; }
     const [path, alias] = item.split(/\s+as\s+/), full = prefix + path;
-    result.push({ path: full.replace(/::self$/, ""), alias: alias ?? full.split("::").at(-1)! });
+    const target = full.replace(/::self$/, ""); result.push({ path: target, alias: alias ?? target.split("::").at(-1)! });
   }
   return result;
 }
@@ -123,7 +123,13 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
     if (item.owner && aggregates.has(item.owner.kind) || item.implType) continue; // Associated items bind through the resolved owner, never its lexical module or last name.
     else if (!item.owner || ["impl_item", "mod_item"].includes(item.owner.kind)) put(`${module}::${item.name}`, item);
   }
+  // A `use` in a function body binds names for that function alone, so its key is the function; every other one is the module's.
   const importMap = new Map<string, Map<string, string[]>>();
+  const importScope = (node: AstMatch, module: string | undefined): string => {
+    const enclosing = (byFile.get(node.file) ?? []).filter(item => ["function_item", "mod_item"].includes(item.kind) && item.start <= node.range.byteOffset.start && item.end >= node.range.byteOffset.end)
+      .sort((left, right) => left.end - left.start - (right.end - right.start))[0];
+    return enclosing?.kind === "function_item" ? enclosing.id : `${node.file}:${module}`;
+  };
   const absolute = (path: string, file: string, module = moduleFor(file)) => {
     const crate = crateFor(file); if (!module || !crate) return path;
     if (path.startsWith("crate::")) return crateNamespace(file) + path.slice(5);
@@ -134,7 +140,7 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
     return `${module}::${path}`;
   };
   for (const item of ast.filter(item => item.ruleId === "use_declaration")) {
-    const module = lexicalModule(item), scope = `${item.file}:${module}`;
+    const module = lexicalModule(item), scope = importScope(item, module);
     const map = importMap.get(scope) ?? new Map<string, string[]>();
     for (const entry of rustUseImports(item.text.replace(/^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+/, "").replace(/;\s*$/, ""))) {
       const values = map.get(entry.alias) ?? []; values.push(absolute(entry.path, item.file, module)); map.set(entry.alias, values);
@@ -174,21 +180,21 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
       const parts = path.split("::"), member = parts.pop()!, targetModule = parts.join("::");
       const moduleFile = moduleFiles.get(targetModule), targetImports = moduleFile && importMap.get(`${moduleFile.path}:${targetModule}`);
       if (moduleFile && (targetImports?.has(member) || targetImports?.has("*"))) {
-        results.push(...resolveName(member, moduleFile.path, undefined, undefined, targetModule));
+        results.push(...resolveName(member, moduleFile.path, undefined, targetModule));
       }
       if (!definitions.has(path) && parts.length > 1) {
         const ownerName = parts.pop()!, ownerModule = parts.join("::"), ownerFile = moduleFiles.get(ownerModule);
-        const owners = ownerFile ? resolveName(ownerName, ownerFile.path, undefined, undefined, ownerModule) : [];
+        const owners = ownerFile ? resolveName(ownerName, ownerFile.path, undefined, ownerModule) : [];
         for (const owner of owners) {
           if (owner.kind === "mod_item") {
-            results.push(...resolveName(`${owner.module}::${owner.name}::${member}`, owner.file, undefined, undefined, owner.module));
+            results.push(...resolveName(`${owner.module}::${owner.name}::${member}`, owner.file, undefined, owner.module));
           } else results.push(...memberTargets(owner, member));
         }
       }
     }
     return [...new Set(results)];
   };
-  const resolveName = (name: string, file: string, implType?: string, _seen?: Set<string>, module = moduleFor(file)): Declaration[] => {
+  const resolveName = (name: string, file: string, implType?: string, module = moduleFor(file)): Declaration[] => {
     const key = lookupKey(name,file,implType,module);
     let query = nameQueries.get(key);
     if (!query) {
@@ -257,20 +263,36 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
     for (let index = left; index < nodes.length && nodes[index]!.range.byteOffset.start <= end; index++) if (nodes[index]!.range.byteOffset.end <= end) selected.push(nodes[index]!);
     return selected;
   };
-  const localTargets = (name: string, context: Declaration): Declaration[] | undefined => {
+  /** The attributes written on this very item: after whatever its owner holds before it. */
+  const attributesOf = (item: Declaration): AstMatch[] => {
+    const previousEnd = Math.max(item.owner?.start ?? 0, ...(byFile.get(item.file) ?? []).filter(previous => previous !== item && previous.owner === item.owner && previous.end <= item.start).map(previous => previous.end));
+    return nodesWithin(item.file,previousEnd,item.start).filter(node => node.ruleId === "attribute_item");
+  };
+  const enclosingFunctions = (context: Declaration): Declaration[] => {
+    const found: Declaration[] = [];
+    for (let owner: Declaration | undefined=context; owner && owner.module===context.module; owner=owner.owner) if (owner.kind === "function_item") found.push(owner);
+    return found;
+  };
+  /** What a name means inside the functions around it: a declaration of theirs, or the paths their own `use` gives it. */
+  const localBinding = (name: string, context: Declaration): { targets: Declaration[]; imports?: string[] } | undefined => {
     const [head,...tail]=name.split("::");
-    for (let owner: Declaration | undefined=context; owner && owner.module===context.module; owner=owner.owner) {
-      if (owner.kind !== "function_item") continue;
-      const found=localDefinitions.get(`${owner.id}:${head}`); if (!found?.length) continue;
-      let targets=found;
-      for (const member of tail) targets=[...new Set(targets.flatMap(type=>memberTargets(type,member)))];
-      return targets;
+    for (const owner of enclosingFunctions(context)) {
+      const found=localDefinitions.get(`${owner.id}:${head}`);
+      if (found?.length) {
+        let targets=found;
+        for (const member of tail) targets=[...new Set(targets.flatMap(type=>memberTargets(type,member)))];
+        return {targets};
+      }
+      const imports=importMap.get(owner.id)?.get(head!)?.map(path=>[path,...tail].join("::"));
+      if (imports) return {imports,targets:[...new Set(imports.flatMap(path=>resolveName(path,context.file,undefined,context.module)))]};
     }
     return undefined;
   };
   const contextualName = (name: string, context: Declaration, implType?: string): Declaration[] => {
     if (implType && (name === "Self" || name.startsWith("Self::"))) name=implType+name.slice(4);
-    return localTargets(name,context) ?? resolveName(name,context.file,implType,undefined,context.module);
+    const local=localBinding(name,context); if (local) return local.targets;
+    const globs=enclosingFunctions(context).flatMap(owner=>importMap.get(owner.id)?.get("*") ?? []).map(path=>path.replace(/\*$/,name));
+    return [...new Set([...globs.flatMap(path=>resolveName(path,context.file,undefined,context.module)),...resolveName(name,context.file,implType,context.module)])];
   };
   const underlyingCache = new Map<string,Declaration[]>();
   const underlyingTypes = (type: Declaration, seen=new Set<string>()): Declaration[] => {
@@ -306,10 +328,7 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
       for (const target of contextualName(ref.text,type)) if (target !== type) members.push(...memberTargets(target, name, visited));
     }
     const derived = ({ default: "Default", serialize: "Serialize", deserialize: "Deserialize" } as Record<string, string>)[name];
-    if (!members.length && derived) {
-      const source = files.find(file => file.path === type.file)?.source ?? "", prefix = Buffer.from(source).subarray(Math.max(0, type.start - 1200), type.start).toString().split(/\n\s*\n/).at(-1) ?? "";
-      if (new RegExp(`#\\[derive\\([^\\]]*\\b${derived}\\b[^\\]]*\\)\\]`).test(prefix)) members.push(type);
-    }
+    if (!members.length && derived && attributesOf(type).some(node => new RegExp(`^#\\[\\s*derive\\s*\\([^\\]]*\\b${derived}\\b`).test(node.text))) members.push(type);
     const headers = type.kind === "trait_item" ? [type] :
       implementations(type).filter(item => item.kind === "impl_item" && /\sfor\s/.test(item.text.slice(0, item.text.indexOf("{"))));
     for (const owner of headers) {
@@ -330,8 +349,7 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
     for (const method of implementations(type)) if (method.kind === "function_item" && method.implTrait && traits.includes(method.implTrait)) mark(method, from, relation);
   };
   const serdeHelpers = (item: Declaration) => {
-    const previousEnd = Math.max(item.owner?.start ?? 0, ...(byFile.get(item.file) ?? []).filter(previous => previous !== item && previous.owner === item.owner && previous.end <= item.start).map(previous => previous.end));
-    const attributes = nodesWithin(item.file,previousEnd,item.start).filter(node => node.ruleId === "attribute_item" && /^#\[\s*serde\s*\(/.test(node.text));
+    const attributes = attributesOf(item).filter(node => /^#\[\s*serde\s*\(/.test(node.text));
     for (const attribute of attributes) for (const match of attribute.text.matchAll(/\b(deserialize_with|serialize_with|skip_serializing_if|default|with)\s*=\s*"([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)"/g)) {
       const names = match[1] === "with" ? [match[2] + "::serialize", match[2] + "::deserialize"] : [match[2]!];
       for (const name of names) {
@@ -344,13 +362,17 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
       }
     }
   };
-  const serializeType = (type: Declaration, from: string) => {
-    if (!["struct_item", "enum_item"].includes(type.kind)) return;
-    if (serialized.has(type.id)) return; serialized.add(type.id); mark(type, from, "complete typed serde schema");
-    implicitMethods(type, ["Serialize", "Deserialize"], from, "implicit handwritten serde dispatch for actual typed schema");
-    for (const member of byFile.get(type.file) ?? []) if (member.owner === type) {
-      mark(member, type.id, "member of serialized/deserialized typed schema");
-      for (const ref of nodesWithin(member.file,member.start,member.end).filter(node => ["type_identifier", "scoped_type_identifier"].includes(node.ruleId))) for (const nested of contextualName(ref.text,member)) if (aggregates.has(nested.kind)) serializeType(nested, member.id);
+  /** Every caller gets its own edge to the type and its handwritten methods; only the walk over the members happens once. */
+  const serializeType = (named: Declaration, from: string) => {
+    for (const type of underlyingTypes(named)) {
+      if (!["struct_item", "enum_item"].includes(type.kind)) continue;
+      mark(type, from, "complete typed serde schema");
+      implicitMethods(type, ["Serialize", "Deserialize"], from, "implicit handwritten serde dispatch for actual typed schema");
+      if (serialized.has(type.id)) continue; serialized.add(type.id);
+      for (const member of byFile.get(type.file) ?? []) if (member.owner === type) {
+        mark(member, type.id, "member of serialized/deserialized typed schema");
+        for (const ref of nodesWithin(member.file,member.start,member.end).filter(node => ["type_identifier", "scoped_type_identifier"].includes(node.ruleId))) for (const nested of contextualName(ref.text,member)) serializeType(nested, member.id);
+      }
     }
   };
   for (const item of declarations) {
@@ -389,9 +411,11 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
       }
     }
     const compilerTargets = (node: AstMatch): Declaration[] | undefined => {
+      // rustc can bind a whole source file, which is no declaration here: that site falls back to the AST and says so.
       const values = compiled.get(JSON.stringify([node.range.byteOffset.start, node.range.byteOffset.end]));
-      if (!values?.length || values.some(value => value.status !== "bound")) return;
-      return [...new Set(values.flatMap(value => value.status === "bound" ? [declarationsById.get(value.target.id)].filter((value): value is Declaration => value !== undefined) : []))];
+      if (!values) return;
+      const targets = values.flatMap(value => value.status === "bound" ? declarationsById.get(value.target.id) ?? [] : []);
+      return targets.length === values.length ? [...new Set(targets)] : undefined;
     };
     const fallback = (node: AstMatch, targets: Declaration[], paths: string[] = []) => {
       if (!compiler || !targets.length && !paths.length) return;
@@ -408,8 +432,9 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
       const name = ref.text.replace(/::<[^>]*>/g, "");
       if (!/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/.test(name)) continue;
       const exact = compilerTargets(ref), targets = exact ?? contextualName(name,item,ownerType);
-      const local=localTargets(name,item);
-      const paths = targets.length ? [] : local ? [`local:${item.id}::${name}`] : projectPaths(name, item.file, ownerType, item.module);
+      const local=localBinding(name,item);
+      const paths = targets.length ? [] : local?.imports ? [...new Set(local.imports.flatMap(path=>projectPaths(path,item.file,undefined,item.module)))] :
+        local ? [`local:${item.id}::${name}`] : projectPaths(name, item.file, ownerType, item.module);
       if (!exact) fallback(ref,targets,paths);
       if (paths.length && !refs.some(parent => parent !== ref && parent.ruleId.startsWith("scoped_") && parent.range.byteOffset.start <= ref.range.byteOffset.start && parent.range.byteOffset.end >= ref.range.byteOffset.end)) {
         const unknown: string[] = [];
@@ -423,7 +448,7 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
       for (const target of targets) {
         if (!exact && target.kind === "function_item" && !name.includes("::") && target.implType) continue;
         mark(target, item.id, `AST ${ref.ruleId}: ${name}`); if (aggregates.has(target.kind)) types.add(target);
-        if (target.kind === "enum_variant") for (const member of nodesWithin(target.file,target.start,target.end).filter(node => node.ruleId === "type_identifier")) for (const type of resolveName(member.text, target.file, undefined, undefined, target.module)) if (aggregates.has(type.kind)) types.add(type);
+        if (target.kind === "enum_variant") for (const member of nodesWithin(target.file,target.start,target.end).filter(node => node.ruleId === "type_identifier")) for (const type of resolveName(member.text, target.file, undefined, target.module)) if (aggregates.has(type.kind)) types.add(type);
       }
     }
     // Imported types in the selected signature/receiver scope are the conservative candidate set.
@@ -432,7 +457,7 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
     const signatureTypes = (source: string, file: string, module = item.module, context = item) => {
       const contextType=context.implType??(context.owner&&aggregates.has(context.owner.kind)?context.owner.name:context===item?ownerType:undefined);
       return [...new Set(identifiers(source).flatMap(name => context.file===file&&context.module===module ?
-        contextualName(name,context,contextType) : resolveName(name, file, contextType, undefined, module)).filter(type => aggregates.has(type.kind)))];
+        contextualName(name,context,contextType) : resolveName(name, file, contextType, module)).filter(type => aggregates.has(type.kind)))];
     };
     const bindings = new Map<string, Declaration[]>();
     if (ownerType) bindings.set("self", signatureTypes(ownerType, item.file));
@@ -483,12 +508,12 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
         for (const type of candidates) for (const target of memberTargets(type, member)) {
           if (["function_item", "function_signature_item"].includes(target.kind) && !/\([^)]*\bself\b/.test(target.text.slice(0, target.text.indexOf("{") < 0 ? undefined : target.text.indexOf("{")))) continue;
           mark(target, item.id, `AST receiver member ${type.name}.${member}`);
-          if (target.kind === "field_declaration") for (const nested of nodesWithin(target.file,target.start,target.end).filter(node => node.ruleId === "type_identifier")) for (const type of resolveName(nested.text, target.file, undefined, undefined, target.module)) if (aggregates.has(type.kind)) types.add(type);
+          if (target.kind === "field_declaration") for (const nested of nodesWithin(target.file,target.start,target.end).filter(node => node.ruleId === "type_identifier")) for (const type of resolveName(nested.text, target.file, undefined, target.module)) if (aggregates.has(type.kind)) types.add(type);
         }
       }
     }
-    for (const type of types) for (const method of byFile.get(type.file) ?? []) {
-      if (!implementsType(method, type) || method.owner?.kind !== "impl_item") continue;
+    for (const type of types) for (const method of implementations(type)) {
+      if (method.owner?.kind !== "impl_item") continue;
       const header = method.owner.text.slice(0, method.owner.text.indexOf("{"));
       if (method.name === "fmt" && /(?:Display|Debug)\s+for\b/.test(header) && /\b(?:format|format_args|write|writeln|println|debug|trace|warn|error)\s*!|\.to_string\s*\(/.test(item.text)) mark(method, item.id, "formatting dispatch of referenced receiver type");
       if (["clone", "cmp", "partial_cmp", "hash", "eq"].includes(method.name) && new RegExp(`\\.${method.name}\\s*\\(`).test(item.text)) mark(method, item.id, "explicit trait method of referenced receiver type");
@@ -503,7 +528,7 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
     for (const call of itemNodes.filter(node => node.ruleId === "call_expression")) {
       if (/\.\s*(?:into|try_into)\s*\(/.test(call.text)) {
         const name = call.text.match(/^\s*((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)\s*\(/)?.[1];
-        for (const target of name ? resolveName(name, item.file, ownerType, undefined, item.module) : []) if (target.kind === "function_item") {
+        for (const target of name ? contextualName(name, item, ownerType) : []) if (target.kind === "function_item") {
           for (const type of signatureTypes(target.text.slice(0,target.text.indexOf("{")), target.file, target.module,target)) implicitMethods(type, ["From", "Into", "TryFrom", "TryInto"], item.id, "implicit conversion of an actual called function's typed argument");
         }
       }
@@ -515,7 +540,7 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
       }
       if (/^[A-Za-z_]\w*$/.test(argument)) {
         for(const type of bindings.get(argument)??[])serializeType(type,item.id);
-        if (argument === "self" && ownerType) for (const type of resolveName(ownerType, item.file, undefined, undefined, item.module)) serializeType(type, item.id);
+        if (argument === "self" && ownerType) for (const type of contextualName(ownerType, item)) serializeType(type, item.id);
         const signature = item.text.slice(0, item.text.indexOf("{")), parameterType = signature.match(new RegExp(`\\b${argument}\\s*:\\s*([^,)]*)`))?.[1];
         if (parameterType) for (const name of identifiers(parameterType)) for (const type of contextualName(name,item,ownerType)) serializeType(type, item.id);
       }

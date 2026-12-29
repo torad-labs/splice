@@ -9,9 +9,12 @@
 //   during the drain  error:restarted turns that arrived after it began (refused at admission: the number 788223ea7 is to take to 0)
 //   cut at the budget error:restarted turns that were running when it began and were cut when the 45 s drain ran out
 //   empty_retries     the sum of the empty-answer retries the window's turns made
+// A turn that ended before the drain began was cut by an earlier restart and is not counted. One whose row has no
+// duration has no known arrival, so it is reported apart from the three counts.
 // The key is read from SPLICE_MGMT_KEY, else from the mgmt-key file in the state root, and is never printed.
-import { homedir } from "node:os";
-import { mgmtKey } from "../lib/state";
+import { mgmtKey as managementKey } from "../lib/state";
+
+export { managementKey };
 
 const RESTARTED = "error:restarted";
 // why: HeadDeps' DEFAULT_STOP_DRAIN_MS; a turn still running when the drain began and cut near it was cut by the budget.
@@ -23,16 +26,16 @@ const MAX_ROWS = 2_000;
 export type Row = { ts: number; outcome: string; total?: number; empty_retries?: number };
 export type TurnsAnswer = { heads: Array<{ key: string; count: number; returned: number; truncated: boolean; rows: Row[] }> };
 export type Fetcher = (path: string) => Promise<unknown>;
-export type Counts = { before: number; during: number; budget: number; emptyRetries: number; partial: boolean };
+export type Counts = { before: number; during: number; budget: number; unknown: number; emptyRetries: number; partial: boolean };
 
 /** One head's rows classified against the moment the drain began. A row's arrival is its end less its duration. */
 export function classify(rows: Row[], drainStart: number, partial: boolean): Counts {
-  const counts: Counts = { before: 0, during: 0, budget: 0, emptyRetries: 0, partial };
+  const counts: Counts = { before: 0, during: 0, budget: 0, unknown: 0, emptyRetries: 0, partial };
   for (const row of rows) {
     counts.emptyRetries += row.empty_retries ?? 0;
-    if (row.outcome !== RESTARTED) continue;
-    const arrived = row.ts - (row.total ?? 0);
-    if (arrived >= drainStart) counts.during += 1;
+    if (row.outcome !== RESTARTED || row.ts < drainStart) continue;
+    if (row.total === undefined) counts.unknown += 1;
+    else if (row.ts - row.total >= drainStart) counts.during += 1;
     else if (row.ts >= drainStart + DRAIN_BUDGET_MS - BUDGET_SLACK_MS) counts.budget += 1;
     else counts.before += 1;
   }
@@ -54,22 +57,22 @@ export async function readDrain(fetcher: Fetcher, drainStart: number, beforeMs: 
 
 const ct = (ms: number) => new Date(ms).toLocaleString("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit", second: "2-digit" }) + " CT";
 
-export function report(counts: Record<string, Counts>, drainStart: number): string {
-  const lines = [`restart at ${ct(drainStart)}; counts only`];
-  const total: Counts = { before: 0, during: 0, budget: 0, emptyRetries: 0, partial: false };
-  for (const [key, c] of Object.entries(counts)) {
-    total.before += c.before; total.during += c.during; total.budget += c.budget; total.emptyRetries += c.emptyRetries;
-    lines.push(`${key}: before the drain ${c.before}, during the drain ${c.during}, cut at the budget ${c.budget}, empty_retries ${c.emptyRetries}${c.partial ? " (window held more than 2,000 rows: counts are of the newest)" : ""}`);
-  }
-  lines.push(`all heads: before the drain ${total.before}, during the drain ${total.during}, cut at the budget ${total.budget}, empty_retries ${total.emptyRetries}`);
-  return lines.join("\n");
+function line(name: string, c: Counts): string {
+  const unknown = c.unknown ? `, arrival unknown ${c.unknown}` : "";
+  const partial = c.partial ? " (window held more than 2,000 rows: counts are of the newest)" : "";
+  return `${name}: before the drain ${c.before}, during the drain ${c.during}, cut at the budget ${c.budget}, empty_retries ${c.emptyRetries}${unknown}${partial}`;
 }
 
-export function managementKey(
-  env: Record<string, string | undefined> = process.env,
-  home: string = homedir(),
-): string {
-  return mgmtKey(env, home);
+export function report(counts: Record<string, Counts>, drainStart: number): string {
+  const lines = [`restart at ${ct(drainStart)}; counts only`];
+  const total: Counts = { before: 0, during: 0, budget: 0, unknown: 0, emptyRetries: 0, partial: false };
+  for (const [key, c] of Object.entries(counts)) {
+    total.before += c.before; total.during += c.during; total.budget += c.budget; total.unknown += c.unknown; total.emptyRetries += c.emptyRetries;
+    total.partial ||= c.partial;
+    lines.push(line(key, c));
+  }
+  lines.push(line("all heads", total));
+  return lines.join("\n");
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -84,9 +87,14 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
   const port = process.env.SPLICE_CONTROL_PORT?.trim() || "3096";
+  // The key goes to this address, so nothing but a port may follow the colon.
+  if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65_535) {
+    console.error(`SPLICE_CONTROL_PORT is ${JSON.stringify(port)}: set it to the control port, a number from 1 to 65535, or unset it for 3096`);
+    return 2;
+  }
   const key = managementKey();
   const fetcher: Fetcher = async (path) => {
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { Authorization: `Bearer ${key}` } });
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { Authorization: `Bearer ${key}` }, redirect: "error" });
     if (!response.ok) throw new Error(`${path} answered ${response.status}`);
     return response.json();
   };

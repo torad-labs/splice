@@ -7,44 +7,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import splice.core.topology.TopologyFinding
-import java.nio.file.Path
 
-class ServerRoutingConfigTest {
-    @TempDir lateinit var directory: Path
-
-    /** A head served as `claude-team`, on a provider signing with [auth]. */
-    private fun head(dialect: String = "openai-chat", auth: String = API_KEY): String =
-        """
-        [providers.box]
-        dialect = "$dialect"
-        base_url = "http://127.0.0.1:8080/v1"
-        auth = $auth
-
-        [[providers.box.models]]
-        id = "team-model"
-        label = "team-model"
-        context_window = 131072
-
-        [heads.box]
-        provider = "box"
-        port = 3190
-        discovery_prefix = "claude-box--"
-        pinned_model = "team-model"
-        [heads.box.claude]
-        command = "claude-team"
-        """.trimIndent() + "\n"
-
-    private fun server(lines: String = "", commands: String = "\"claude-team\""): String =
-        "[server]\nlisten = \"0.0.0.0:3443\"\ncommands = [$commands]\n$lines\n"
-
-    /** The findings under `server`, as `check-config` lists them. */
-    private fun refused(toml: String): List<TopologyFinding> {
-        val read = ConfigFindings.read(toml, directory, configDir = directory)
-        return assertInstanceOf(ConfigRead.Refused::class.java, read).findings.filter { it.path.startsWith("server") }
-    }
-
+class ServerRoutingConfigTest : TeamServerConfigFixture() {
     // #791: the client minimum read from a launcher's own header or a check-in, and what an older one is answered with.
     @Test
     fun `a client table with its own header, status, words and check-in boots, and a wrong header or status is not`() {
@@ -192,5 +156,3 @@ class ServerRoutingConfigTest {
         }
     }
 }
-
-private const val API_KEY = """{ kind = "api-key", env = "BOX_KEY" }"""

@@ -96,6 +96,13 @@ export class MetaBackend {
     return [...this.record];
   }
 
+  /** The request the Responses route was sent last. */
+  last(): Turn {
+    const t = this.record.at(-1);
+    if (!t) throw new Error("the backend was sent nothing");
+    return t;
+  }
+
   /** The requests that carried `marker` anywhere in their input: one conversation's own. */
   turnsWith(marker: string): Turn[] {
     return this.record.filter((t) => JSON.stringify(t.body.input ?? "").includes(marker));

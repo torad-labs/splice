@@ -169,7 +169,7 @@ internal class ServerRequests(
     private val commands = OrdinaryCommandRoutes(targets, parts, openAi, heads, teamDoor, voice)
     private val delegated = DelegatedTurnRoute(parts, targets, keyAdmission, drain, openAi, heads, teamDoor)
     private val profile = ProfileRoute(server, parts.heads, io, addresses, secure = secure)
-    private val telemetry = server.telemetry?.let { TelemetryRelay(it, voice, log, ServerCredentials(parts.keys)) }
+    private val telemetry = server.telemetry?.let { TelemetryRelay(it, voice, log, ServerCredentials(parts.keys), io) }
     private val mods =
         ModRoute(optional.mods, server.teams, parts.people, adminAccess, voice, io, ServerCredentials(parts.keys))
 

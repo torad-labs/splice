@@ -3,19 +3,14 @@ package splice.mcp.harness
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.client.mcp.HUB_FRONT_CONNECT_MS
 import splice.client.mcp.McpServiceRegistry
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpReply
-import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
 import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessDispatchers
-import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Socket
 
 /** Boot and live refresh use the same installation snapshot and sharing decision for each service. */
 public class McpServiceStartup(
@@ -29,7 +24,9 @@ public class McpServiceStartup(
         val services = McpServiceRegistry(paths.homeDir, paths.envReader, paths).read()
         if (services.isEmpty()) return reply(null, registered = false)
         val plan = host.sharing.plan(services.map { it.input() })
-        val front = withContext(ProcessDispatchers().io()) { frontPort?.takeIf(::frontAnswers) }
+        val front = withContext(ProcessDispatchers().io()) {
+            frontPort?.takeIf { McpFrontSocket().answers(it, "mcp_service_startup") }
+        }
         val failures = plan.hosted.keys.mapNotNull { start(host, it, front) }
         val clients = McpServiceClients(paths.homeDir).entries(services, plan, front)
         val nativeFailures = clients.mapNotNull { (target, entries) ->
@@ -49,15 +46,6 @@ public class McpServiceStartup(
             val started = host.probe.test(name)
             if (started.ok) null else "$label could not start through Splice's host (${started.kind})."
         }
-    }
-
-    /** Installed binaries alone do not mean the separately socket-activated front is listening. */
-    private fun frontAnswers(port: Int): Boolean = try {
-        Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), HUB_FRONT_CONNECT_MS) }
-        true
-    } catch (failure: IOException) {
-        HandledFailures.record("mcp_service_startup.probe_front", failure)
-        false
     }
 
     private fun reply(error: String?, registered: Boolean): McpReply = McpReply(

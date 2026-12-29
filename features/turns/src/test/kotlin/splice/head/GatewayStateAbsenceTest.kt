@@ -25,8 +25,12 @@ class GatewayStateAbsenceTest {
         val locked = Files.createDirectories(tmp.resolve("locked"))
         val file = locked.resolve(name)
         Files.writeString(file, content)
-        Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("---------"))
+        lock(locked)
         return file to locked
+    }
+
+    private fun lock(dir: Path) {
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("---------"))
     }
 
     private fun unlock(dir: Path) {
@@ -99,38 +103,36 @@ class GatewayStateAbsenceTest {
         val log = mutableListOf<String>()
         val (file, locked) = lockedFile(tmp, "p.jsonl", """{"total":1}""")
         val stats = PerfStats(file, log = LogSink { log += it })
-        try {
-            assertTrue(stats.tailNumeric().isEmpty())
-        } finally {
-            unlock(locked)
-        }
-        assertEquals(1, log.count { it.contains("unreadable") }, "perf episode one: $log")
-        Files.writeString(file, "") // recovered, but EMPTY — still a healthy read
-        assertTrue(stats.tailNumeric().isEmpty(), "healthy-empty read renders empty")
-        Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("---------"))
-        try {
-            assertTrue(stats.tailNumeric().isEmpty())
-        } finally {
-            unlock(locked)
-        }
-        assertEquals(2, log.count { it.contains("unreadable") }, "perf episode two must log: $log")
+        assertHealthyEmptyReadRearms(file, locked, log) { assertTrue(stats.tailNumeric().isEmpty()) }
 
         val clog = mutableListOf<String>()
         val (cfile, clocked) = lockedFile(tmp, "c.jsonl", """{"outcome":"ok"}""")
         val cstats = CompactStats(cfile, log = LogSink { clog += it })
+        assertHealthyEmptyReadRearms(cfile, clocked, clog) { assertEquals(0, cstats.read().total) }
+    }
+
+    /** Reads [file] unreadable, then recovered but EMPTY, then unreadable again: each read renders empty, and [log]
+     *  names both unreadable episodes. [locked] is the file's folder, unreadable when this starts. */
+    private fun assertHealthyEmptyReadRearms(
+        file: Path,
+        locked: Path,
+        log: List<String>,
+        assertReadsEmpty: () -> Unit,
+    ) {
         try {
-            assertEquals(0, cstats.read().total)
+            assertReadsEmpty()
         } finally {
-            unlock(clocked)
+            unlock(locked)
         }
-        Files.writeString(cfile, "")
-        assertEquals(0, cstats.read().total, "healthy-empty read renders empty")
-        Files.setPosixFilePermissions(clocked, PosixFilePermissions.fromString("---------"))
+        assertEquals(1, log.count { it.contains("unreadable") }, "${file.fileName} episode one: $log")
+        Files.writeString(file, "") // recovered, but EMPTY — still a healthy read
+        assertReadsEmpty()
+        lock(locked)
         try {
-            assertEquals(0, cstats.read().total)
+            assertReadsEmpty()
         } finally {
-            unlock(clocked)
+            unlock(locked)
         }
-        assertEquals(2, clog.count { it.contains("unreadable") }, "compact episode two must log: $clog")
+        assertEquals(2, log.count { it.contains("unreadable") }, "${file.fileName} episode two must log: $log")
     }
 }

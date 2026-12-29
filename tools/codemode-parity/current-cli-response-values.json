@@ -2,7 +2,7 @@
   "schema": 1,
   "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
   "sourceTree": "33f10a525b5fa7f740c5d3a99f8fa4cca1b2f65f",
-  "inventoryDenominator": "71603229d1a13e6bee3e5cf8dbe3745ab0c8a6ba661d0ba39614bfa42c6062e8",
+  "inventoryDenominator": "86ef9c7dc1b47f9a8fd3a9e1f0dabffc8796c33d38f91e592263b44668e86f9d",
   "status": "PROPOSED exact typed observation roots, not execution PASS",
   "roots": [
     {

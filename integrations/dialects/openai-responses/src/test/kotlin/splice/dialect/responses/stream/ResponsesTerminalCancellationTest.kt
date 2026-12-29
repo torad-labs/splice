@@ -24,6 +24,7 @@ import splice.upstream.retry.RetryEngine
 import splice.upstream.retry.RetryLedger
 import splice.upstream.retry.RetryStep
 import splice.upstream.retry.TurnFacts
+import splice.upstream.sse.CustomToolSource
 import splice.upstream.sse.WireSink
 import java.io.IOException
 import java.time.Instant
@@ -189,8 +190,11 @@ class ResponsesTerminalCancellationTest {
 
     @Test
     fun `cleanup cancellation cannot bypass validation of unswept malformed tool arguments`() = runTest {
+        var cancelled = false
         val sink = object : WireSink by RecordingSink() {
-            override suspend fun closeBlock(index: splice.core.index.WireBlockIndex) {
+            override suspend fun customToolSource(event: CustomToolSource) {
+                if (event != CustomToolSource.Terminal) return
+                cancelled = true
                 throw CancellationException("synthetic cleanup cancellation")
             }
         }
@@ -220,6 +224,7 @@ class ResponsesTerminalCancellationTest {
             emit(TERMINAL_WITH_USAGE)
         }
         val outcome = ResponsesStreamTranslator(ctx()).driveTurn(events, sink) as TurnOutcome.Failure
+        assertTrue(cancelled, "the cleanup was cancelled before the final sweep")
         assertEquals(PersistedCause.TOOL_TEAR, outcome.cause.persisted)
         assertEquals(100L, outcome.salvagedUsage.inputTokens)
     }

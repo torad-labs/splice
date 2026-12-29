@@ -8,7 +8,6 @@ import splice.core.turn.ActiveToolSurface
 import splice.core.turn.ToolSurfacePolicyCodec
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.util.LogSink
-import splice.modes.api.FoundMode
 import splice.modes.api.ModeCaller
 import splice.modes.api.ModeNativePrincipal
 import splice.modes.api.ModeSurfaceRequest
@@ -55,7 +54,7 @@ public class ModePolicyResolver(
         val modes = modesNow.held() ?: return null
         return modes.catalog.modes.firstNotNullOfOrNull { mode ->
             val provider = mode.handler as? ModeToolSurfaceProvider ?: return@firstNotNullOfOrNull null
-            if (!on(modes, mode, ask.head, ask.caller)) return@firstNotNullOfOrNull null
+            if (!modes.state(mode, ask.head, ask.caller).on) return@firstNotNullOfOrNull null
             val request = ModeSurfaceRequest(
                 ask.sessionId,
                 ask.launchOwner,
@@ -75,9 +74,6 @@ public class ModePolicyResolver(
             ActiveToolSurface(surface.policy, ToolSurfacePolicyCodec.digest(surface.policy), surface.events)
         }
     }
-
-    private fun on(modes: DaemonModes, mode: FoundMode, head: String?, caller: ModeCaller?): Boolean =
-        if (head != null) modes.state(mode, head, caller).on else modes.everyHead(mode, caller).on
 
     private data class Ask(
         val sessionId: String?,

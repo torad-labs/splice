@@ -3,6 +3,7 @@
 // effort of their own on the command line. Moved out of LaunchService (concentration, 2026-11-16).
 package splice.launch.recipe
 
+import splice.client.ClaudeArgv
 import splice.launch.LaunchSpec
 
 internal class LaunchEffort {
@@ -15,7 +16,7 @@ internal class LaunchEffort {
     /** [spec] as the person launches it: an effort of their own on the command line ([extraArgs], spaced or as
      *  `--effort=<level>`) is theirs, and splice names none beside it. */
     fun given(spec: LaunchSpec, extraArgs: List<String>): LaunchSpec =
-        if (extraArgs.any { it == EFFORT_FLAG || it.startsWith("$EFFORT_FLAG=") }) spec.copy(effort = null) else spec
+        if (ClaudeArgv.options(extraArgs).has(EFFORT_FLAG)) spec.copy(effort = null) else spec
 
     /** Oct 28: the session starts at its head's effort as Claude Code's own --effort, so it shows there and /effort
      *  changes it. Nothing for a word --effort does not take. */

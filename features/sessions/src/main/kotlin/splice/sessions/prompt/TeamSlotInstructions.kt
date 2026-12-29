@@ -36,7 +36,8 @@ public class TeamSlotInstructions(
     private val store: TeamStore,
     private val address: SessionAddress = SessionAddress { null },
 ) : SlotInstructions {
-    private val lastApplied = LinkedHashMap<String, Int>()
+    /** The text each session's last turn carried, empty for a turn without one. */
+    private val lastApplied = LinkedHashMap<String, String>()
     private val knownAddress = LinkedHashMap<String, String>()
 
     /** The text for [session]'s turn, or null when it is bound in no live (unarchived) team. */
@@ -53,7 +54,7 @@ public class TeamSlotInstructions(
      *  session is seen with a slot text counts as a change only if it previously ran without one,
      *  which the resolver cannot know across a restart, so a restart never marks a turn. */
     public override fun changed(session: String, prompt: SlotPrompt?): Boolean = synchronized(lastApplied) {
-        val now = prompt?.text?.hashCode() ?: 0
+        val now = prompt?.text.orEmpty()
         val before = lastApplied.remove(session)
         lastApplied[session] = now
         if (lastApplied.size > REMEMBERED_SESSIONS) lastApplied.remove(lastApplied.keys.first())

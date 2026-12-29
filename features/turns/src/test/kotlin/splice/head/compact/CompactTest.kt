@@ -17,11 +17,22 @@ private fun body(json: String) = AnthropicParse.parseAnthropicBody(json).typed
 
 private val classifier = CompactClassifier()
 
+/** What Claude Code writes when it asks for a summary, copied from the client and not from [compactMarkers]: a marker
+ *  changed there alone fails here. */
+private val clientInstructions = listOf(
+    "tasked with summarizing conversations",
+    "your task is to create a detailed summary of this conversation",
+    "your task is to create a detailed summary of the conversation",
+    "your task is to create a detailed summary of the recent portion",
+    "summarize this portion of a claude code session transcript",
+)
+
 class CompactTest {
 
     @Test
     fun `every marker detects in the system prompt and in the last user message`() {
-        for (marker in compactMarkers) {
+        assertEquals(clientInstructions, compactMarkers, "a new marker comes with the client sentence it was read from")
+        for (marker in clientInstructions) {
             assertTrue(
                 classifier.classifyCompact(
                     body("""{"model":"m","system":"You are $marker now.","messages":[]}"""),

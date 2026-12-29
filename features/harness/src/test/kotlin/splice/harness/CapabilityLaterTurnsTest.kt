@@ -35,9 +35,9 @@ class CapabilityLaterTurnsTest(@param:TempDir private val tmp: Path) {
         rig.send(restarted, Turn("s1", later("Fix the bug", "and test it")))
 
         assertEquals(1, rig.asked.size, "asked for the first turn alone")
-        rig.provider.forEach { body ->
-            assertEquals(listOf("Fix the bug", "src/main.ts:10-42 holds the entry point."), firstUserTexts(body))
-        }
+        val placed = listOf("Fix the bug", "src/main.ts:10-42 holds the entry point.")
+        assertEquals(List(3) { placed }, rig.provider.map(::firstUserTexts))
+        assertTrue("and test it" in rig.provider.last(), "the restarted head sent its turn: ${rig.provider.last()}")
         rig.awaitUntil("both turns' rows are written") { rig.perfRows(before).size == 2 }
         val heldOn = rig.perfRows(before).map { row ->
             (row["held_on"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content

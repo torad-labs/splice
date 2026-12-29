@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nativeInterruption } from "./native-events";
@@ -32,14 +32,22 @@ test("instruction text, primary output and an earlier abort cannot impersonate t
     const owned = fixture(rows);
     try { expect(nativeInterruption(owned.directory, "fixed-call", "ready")?.notified).toBe(false); } finally { owned.close(); }
   }
-  const earlier = fixture([metadata, aborted, call, notification]);
-  try { expect(nativeInterruption(earlier.directory, "fixed-call", "ready")?.aborted).toBe(false); } finally { earlier.close(); }
+  const event = (type: string) => ({ type: "event_msg", payload: { type } });
+  for (const rows of [[metadata, aborted, call, notification], [metadata, call, notification, event("task_complete"), event("task_started"), aborted]]) {
+    const elsewhere = fixture(rows);
+    try { expect(nativeInterruption(elsewhere.directory, "fixed-call", "ready")?.aborted).toBe(false); } finally { elsewhere.close(); }
+  }
 });
 
 test("ambiguous conversations and oversized capture files cannot drive the PTY", () => {
   const owned = fixture([metadata, call, notification]);
   try {
-    truncateSync(owned.path, 16 * 1024 * 1024 + 1); expect(nativeInterruption(owned.directory, "fixed-call", "ready")).toBeNull();
+    // A complete, valid transcript, so that only its size can be the reason.
+    const oversized = { ...metadata, payload: { ...metadata.payload, padding: "x".repeat(16 * 1024 * 1024) } };
+    writeFileSync(owned.path, [oversized, call, notification].map(row => JSON.stringify(row)).join("\n") + "\n"); expect(nativeInterruption(owned.directory, "fixed-call", "ready")).toBeNull();
+    const another = { type: "session_meta", payload: { id: "another-session" } };
+    writeFileSync(owned.path, [metadata, call, notification, another].map(row => JSON.stringify(row)).join("\n") + "\n");
+    expect(nativeInterruption(owned.directory, "fixed-call", "ready")).toBeNull();
     writeFileSync(owned.path, JSON.stringify(metadata) + "\n"); writeFileSync(join(owned.directory, "sessions/another.jsonl"), JSON.stringify(metadata) + "\n");
     expect(nativeInterruption(owned.directory, "fixed-call", "ready")).toBeNull();
   } finally { owned.close(); }

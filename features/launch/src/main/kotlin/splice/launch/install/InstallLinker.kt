@@ -98,9 +98,9 @@ internal class InstallLinker(
     }
 
     private fun results(all: List<CommandLink>): InstallResult.Linked {
-        val failures = all.filterIsInstance<CommandLink.Failed>()
-        failures.forEach { output.line("splice: ${it.reason}") }
-        return InstallResult.Linked(all.filterIsInstance<CommandLink.Taken>(), failures.isNotEmpty())
+        val failures = all.filterIsInstance<CommandLink.Failed>().map { it.reason }
+        failures.forEach { output.line("splice: $it") }
+        return InstallResult.Linked(all.filterIsInstance<CommandLink.Taken>(), failures)
     }
 
     internal fun settle(result: InstallResult.Linked, env: EnvReader, ask: ConfirmPrompt): Boolean {
@@ -114,7 +114,7 @@ internal class InstallLinker(
         settled.left.forEach {
             output.line("splice: ${it.reason}. To replace it and keep a copy: $command install --replace ${it.command}")
         }
-        return settled.left.isEmpty() && !settled.failed && !result.failed
+        return settled.left.isEmpty() && (settled.failed + result.failed).isEmpty()
     }
 
     internal fun runsShim(command: String, env: EnvReader): Boolean {
@@ -152,7 +152,7 @@ internal class InstallLinker(
 
     private fun shimRefusal(launchShim: Path): String? {
         val failure = Cancellables.runCatchingCancellable { Files.getLastModifiedTime(launchShim) }
-            .exceptionOrNull() ?: return null
+            .exceptionOrNull() ?: return unrunnable(launchShim)
         val noSuch = failure is java.nio.file.NoSuchFileException
         val entryPresent = Files.exists(launchShim, NOFOLLOW_LINKS)
         return when {
@@ -163,13 +163,18 @@ internal class InstallLinker(
                     "fix access to it and its parents, not reinstall"
         }
     }
+
+    /** A folder, or a file nobody may run, at the shim's path would leave every command linked to it dead. */
+    private fun unrunnable(launchShim: Path): String? =
+        "launch shim at $launchShim is not a program that can run; install.sh lays it afresh"
+            .takeUnless { Files.isRegularFile(launchShim) && Files.isExecutable(launchShim) }
 }
 
 /** What an install did. A refusal is a sentence splice composed from paths, command names and head keys, so the CLI
  *  boundary prints it verbatim instead of a JVM trace (the V4-212 real run: setup without the launch shim). */
 public sealed class InstallResult {
-    /** The wrappers are linked. */
-    public data class Linked(val left: List<CommandLink.Taken>, val failed: Boolean) : InstallResult()
+    /** The wrappers are linked, less those [left] to another program and those that [failed], each with its reason. */
+    public data class Linked(val left: List<CommandLink.Taken>, val failed: List<String>) : InstallResult()
 
     /** Nothing was installed and the reason is already printed (an unknown or ambiguous head). */
     public data object Declined : InstallResult()

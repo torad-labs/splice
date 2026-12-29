@@ -90,8 +90,10 @@ class ChatCompactionTailTest {
         val malformed = json.parseToJsonElement("""{"model":"wire"}""").jsonObject
         val nullContent = json.parseToJsonElement("""{"messages":[{"role":"user","content":null}]}""").jsonObject
 
-        assertSame(request, tail.append(request, ""))
-        assertEquals(request.toString(), tail.append(request, "").toString())
+        val written = request.toString()
+        val unchanged = tail.append(request, "")
+        assertSame(request, unchanged)
+        assertEquals(written, unchanged.toString())
         assertSame(malformed, tail.append(malformed, "custom"))
         assertSame(nullContent, tail.append(nullContent, "custom"))
     }

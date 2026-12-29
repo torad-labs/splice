@@ -6,8 +6,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.utils.io.readLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -38,27 +41,17 @@ import splice.codemode.WORKER_START_TIMEOUT_MS
 import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
-import splice.codemode.bridge.CodexCodeModeWiring
-import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.PerfKeys
-import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.WatchdogBudget
 import splice.core.util.HandledFailures
-import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.websocket.WsConnector
 import splice.dialect.responses.websocket.WsUpstream
 import splice.head.HeadServer
 import splice.head.headDeps
 import splice.provider.codex.CodexProvider
 import splice.upstream.Provider
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.WsRound
 import splice.upstream.WsRoundAbort
 import splice.upstream.WsRoundRunner
@@ -73,8 +66,6 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -292,7 +283,8 @@ class CodeModeFirstStepBillingTest {
             head.start()
             val url = "http://127.0.0.1:${head.port}/v1/messages"
             val history = listOf(message("user", JsonPrimitive("read the synthetic fixture")))
-            val first = async { send(client, url, history) }
+            val seen = StringBuffer()
+            val first = async { stream(client, url, history, seen) }
             withTimeout(TURN_BOUND_MS) { runtime.started.await() }
             if (reported) {
                 ws.endSource()
@@ -300,15 +292,13 @@ class CodeModeFirstStepBillingTest {
                 withTimeout(TURN_BOUND_MS) { runtime.sourceEnded() }
             }
             runtime.reject.complete(Unit)
-            val answer = if (failure is CancellationException) {
+            if (failure is CancellationException) {
                 first.cancelAndJoin()
-                ""
             } else {
-                withTimeout(TURN_BOUND_MS) { first.await() }.also {
-                    assertTrue(it.contains(INTERNAL_LINE), it)
-                }
+                withTimeout(TURN_BOUND_MS) { first.await() }
+                assertTrue(seen.contains(INTERNAL_LINE), "$seen")
             }
-            assertTrue(toolUses(answer).isEmpty(), "the failed first step never publishes a parked callback")
+            assertTrue(toolUses("$seen").isEmpty(), "the failed first step never publishes a parked callback: $seen")
             assertFirstStepBill(rows(tmp, 1).single(), reported)
             assertEquals(if (reported) 0 else 1, ws.aborts.get(), "only the unreported source is cancelled")
             assertEquals(1, ws.posts.get())
@@ -377,6 +367,22 @@ private suspend fun send(client: HttpClient, url: String, history: List<JsonObje
         setBody(body(JsonArray(history).toString()))
     }.bodyAsText()
 
+/** [send], with every line written to [seen] as the client reads it, so a turn cut short still shows what it sent. */
+private suspend fun stream(client: HttpClient, url: String, history: List<JsonObject>, seen: StringBuffer) {
+    client.preparePost(url) {
+        bearerAuth("test-inference-token")
+        headers.append("x-claude-code-session-id", "billing-session")
+        setBody(body(JsonArray(history).toString()))
+    }.execute { response ->
+        val channel = response.bodyAsChannel()
+        var line = channel.readLine()
+        while (line != null) {
+            seen.append(line).append('\n')
+            line = channel.readLine()
+        }
+    }
+}
+
 /** The head's perf rows once [count] have landed; the row is written as its turn finishes. */
 private suspend fun rows(tmp: Path, count: Int): List<JsonObject> {
     val file = tmp.resolve("perf.jsonl")
@@ -408,11 +414,6 @@ private fun result(call: JsonObject): JsonObject = buildJsonObject {
     put("content", "fixture contents")
 }
 
-private fun text(words: String): JsonObject = buildJsonObject {
-    put("type", "text")
-    put("text", words)
-}
-
 private fun toolUses(wire: String): List<JsonObject> = wire.lineSequence()
     .filter { it.startsWith("data: ") }
     .map { Json.parseToJsonElement(it.removePrefix("data: ")).jsonObject }
@@ -426,47 +427,19 @@ private fun body(messages: String): String =
     """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":64,"messages":$messages,
         "tools":[{"name":"Read","description":"Read a synthetic fixture","input_schema":{"type":"object"}}]}"""
 
-private fun withWs(
-    url: String,
-    bridge: CodexCodeModeBridge,
-    runner: WsRoundRunner?,
-    replayReasoning: Boolean = false,
-): Provider {
-    val delegate = provider(url, bridge, replayReasoning)
-    return if (runner == null) {
-        delegate
-    } else {
-        object : Provider by delegate {
-            override val wsRunner: WsRoundRunner = runner
-        }
+private fun withWs(url: String, bridge: CodexCodeModeBridge, runner: WsRoundRunner): Provider {
+    val delegate = provider(url, bridge)
+    return object : Provider by delegate {
+        override val wsRunner: WsRoundRunner = runner
     }
 }
 
-private fun provider(
-    url: String,
-    bridge: CodexCodeModeBridge,
-    replayReasoning: Boolean = false,
-): CodexProvider = CodexProvider(
-    tuning = ProviderTuning(
-        name = ProviderName(key = "codex", label = "billing-test"),
-        catalog = ModelCatalog(
-            discoveryPrefix = "claude-codex--",
-            models = listOf(ModelEntry("gpt-5.6-sol", "Stream", contextWindow = 272_000)),
-            defaultContextWindow = 272_000,
-        ),
-        pinnedModel = "gpt-5.6-sol",
-        auth = object : RefreshableAuthProvider {
-            override suspend fun credentials(): Credentials = Credentials.Bearer("test-token")
-            override suspend fun refresh(): Credentials = credentials()
-            override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-        },
-        locations = ProviderLocations(baseUrl = url),
-        // why: a ceiling, never a pace; a loaded machine still boots the real worker JVM inside it.
-        watchdog = WatchdogBudget(120.seconds, 120.seconds, 120.seconds),
-    ),
-    reasoning = ReasoningSettings(ReasoningDisplay.TEXT, replayReasoning, null, null),
-    codeMode = CodexCodeModeWiring(bridge = bridge, models = listOf("gpt-5.6-sol")),
-    log = {},
+// why: a ceiling, never a pace; a loaded machine still boots the real worker JVM inside it.
+private fun provider(url: String, bridge: CodexCodeModeBridge): CodexProvider = codexCodeModeProvider(
+    "billing-test",
+    url,
+    bridge,
+    watchdog = WatchdogBudget(120.seconds, 120.seconds, 120.seconds),
 )
 
 // why: the perf row lands as the turn finishes; a short poll keeps the test from racing it.
@@ -483,13 +456,10 @@ private const val COMPLETED_CONTENT_FRAMES = 58
 /** A loopback Responses backend. Its source round ends on its one statement, so the round's terminal, and its
  *  usage, arrive before the script's tool call can leave: the call is certified only at the end of the source. */
 private class BillingUpstream(
-    private val held: Boolean = false,
     private val firstReply: BillingReply = BillingReply.SOURCE,
-    private val prose: Boolean = false,
 ) {
     val posts = AtomicInteger()
     private val source = "await tools.Read({});\n"
-    private val ended = CountDownLatch(1)
     private val pool = Executors.newCachedThreadPool()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val url: String get() = "http://127.0.0.1:${server.address.port}"
@@ -514,53 +484,28 @@ private class BillingUpstream(
         }
     }
 
-    /** Lets a held source round reach its terminal. */
-    fun endSource() = ended.countDown()
-
-    /** A held round streams its first statement and the token that ends it (the parser holds a final statement
-     *  until a following token rules out a continuation, as a model's next statement does), then waits for
-     *  [endSource]. The rest of its second statement arrives only with the terminal, so that call leaves after the
-     *  round's usage is in. */
     private fun source(output: java.io.OutputStream) {
-        val streamed = if (held) "${source}await " else source
-        if (prose) {
-            val textItem = """{"type":"response.output_item.added","output_index":1,"item":{
-                "type":"message","id":"progress-item","role":"assistant","content":[]}}"""
-            val textDelta = """{"type":"response.output_text.delta","output_index":1,"content_index":0,
-                "item_id":"progress-item","delta":"synthetic progress"}"""
-            event(output, textItem)
-            event(output, textDelta)
-        }
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.output_item.added","output_index":0,"item":{
                 "type":"custom_tool_call","id":"source-item","call_id":"source-call","name":"exec","input":""}}""",
         )
-        event(
-            output,
-            """{"type":"response.custom_tool_call_input.delta","output_index":0,"delta":${JsonPrimitive(streamed)}}""",
-        )
-        if (held) check(ended.await(BILLING_TEST_SECONDS, TimeUnit.SECONDS)) { "the test never ended the source" }
-        val input = if (held) source + source else source
-        event(
-            output,
+        output.execDelta(source)
+        output.responsesEvent(
             """{"type":"response.completed","response":{"id":"source-response","status":"completed",
                 "usage":{"input_tokens":$SOURCE_INPUT,"output_tokens":$SOURCE_OUTPUT,
                 "input_tokens_details":{"cached_tokens":$SOURCE_CACHED}},"output":[{
                 "type":"custom_tool_call","id":"source-item","call_id":"source-call","name":"exec",
-                "input":${JsonPrimitive(input)}}]}}""",
+                "input":${JsonPrimitive(source)}}]}}""",
         )
     }
 
     private fun completedContent(output: java.io.OutputStream) {
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.output_item.added","output_index":0,"item":{
                 "type":"message","id":"content-item","role":"assistant","content":[]}}""",
         )
         repeat(COMPLETED_CONTENT_FRAMES) {
-            event(
-                output,
+            output.responsesEvent(
                 """{"type":"response.output_text.delta","output_index":0,"content_index":0,
                     "item_id":"content-item","delta":"fixture read"}""",
             )
@@ -572,8 +517,7 @@ private class BillingUpstream(
             ""
         }
         val text = JsonPrimitive("fixture read".repeat(COMPLETED_CONTENT_FRAMES))
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.completed","response":{"id":"content-response","status":"completed",
                 $usage"output":[{"type":"message","id":"content-item","role":"assistant",
                 "content":[{"type":"output_text","text":$text}]}]}}""",
@@ -581,18 +525,15 @@ private class BillingUpstream(
     }
 
     private fun answer(output: java.io.OutputStream) {
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.output_item.added","output_index":0,"item":{
                 "type":"message","id":"answer-item","role":"assistant","content":[]}}""",
         )
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.output_text.delta","output_index":0,"content_index":0,
                 "item_id":"answer-item","delta":"fixture read"}""",
         )
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.completed","response":{"id":"answer-response","status":"completed",
                 "usage":{"input_tokens":$ANSWER_INPUT,"output_tokens":$ANSWER_OUTPUT},"output":[{
                 "type":"message","id":"answer-item","role":"assistant",
@@ -600,66 +541,29 @@ private class BillingUpstream(
         )
     }
 
-    private fun event(output: java.io.OutputStream, json: String) {
-        output.write(("data: " + json.lineSequence().joinToString("") + "\n\n").toByteArray())
-        output.flush()
-    }
-
     fun close() {
-        endSource()
         server.stop(0)
         pool.shutdownNow()
     }
 }
 
-private const val PRELUDE_COMMENTARY =
-    "I will read the synthetic fixture first, preserve its returned values, and then continue the next script " +
-        "without changing the earlier commentary."
-
-private const val BILLING_REASONING = """{"type":"reasoning","id":"synthetic-reasoning",
-    "encrypted_content":"synthetic-encrypted-content","summary":[]}"""
-
 /** A scripted WS source parks after a dispatchable prefix, before any terminal or usage exists. */
-private class BillingWsRunner(
-    private val source: String = "await tools.Read({});\n",
-    private val prose: Boolean = false,
-    private val whole: Boolean = false,
-    private val reasoning: Boolean = false,
-    private val preludeCalls: Int = 0,
-) : WsRoundRunner {
+private class BillingWsRunner(private val source: String = "await tools.Read({});\n") : WsRoundRunner {
     val posts = AtomicInteger()
     val aborts = AtomicInteger()
     val cleanRounds = AtomicInteger()
-    val connections = AtomicInteger()
-    val requests = ConcurrentLinkedQueue<String>()
     private lateinit var active: WebSocket
     private lateinit var listener: WebSocket.Listener
-    private var secondStatement = false
     private val transport = WsUpstream(connector = WsConnector { _, _, receiver -> socket(receiver) })
 
     fun endSource() {
         if (!::active.isInitialized) return
-        val input = source + source + if (secondStatement) "text ('');\n" else ""
-        val native = if (reasoning) "$BILLING_REASONING," else ""
         val completed = """{"type":"response.completed","response":{"id":"source-response","status":"completed",
             "usage":{"input_tokens":$SOURCE_INPUT,"output_tokens":$SOURCE_OUTPUT,
-            "input_tokens_details":{"cached_tokens":$SOURCE_CACHED}},"output":[$native{
+            "input_tokens_details":{"cached_tokens":$SOURCE_CACHED}},"output":[{
             "type":"custom_tool_call","id":"source-item","call_id":"source-call","name":"exec",
-            "input":${JsonPrimitive(input)}}]}}"""
+            "input":${JsonPrimitive(source + source)}}]}}"""
         listener.emit(active, completed)
-    }
-
-    fun nextStatement() {
-        secondStatement = true
-        val item = """{"type":"response.output_item.added","output_index":2,"item":{
-            "type":"message","id":"follow-up-item","role":"assistant","content":[]}}"""
-        val text = """{"type":"response.output_text.delta","output_index":2,"content_index":0,
-            "item_id":"follow-up-item","delta":"synthetic follow-up"}"""
-        val code = """{"type":"response.custom_tool_call_input.delta","output_index":0,
-            "delta":${JsonPrimitive("tools.Read({});\ntext (")}}"""
-        listener.emit(active, item)
-        listener.emit(active, text)
-        listener.emit(active, code)
     }
 
     override suspend fun attempt(
@@ -668,7 +572,6 @@ private class BillingWsRunner(
         turnHeaders: Map<String, String>,
         creds: Credentials,
     ): WsRound? {
-        requests += bodyJson
         return transport.round(
             key = "synthetic-billing-socket",
             headers = emptyMap(),
@@ -690,69 +593,12 @@ private class BillingWsRunner(
 
     private fun source(socket: WebSocket) {
         listener.emit(socket, """{"type":"response.created","response":{"id":"source-response"}}""")
-        if (reasoning) {
-            listener.emit(
-                socket,
-                """{"type":"response.output_item.added","output_index":0,"item":$BILLING_REASONING}""",
-            )
-            listener.emit(socket, """{"type":"response.output_item.done","output_index":0,"item":$BILLING_REASONING}""")
-        }
-        if (prose) {
-            val textItem = """{"type":"response.output_item.added","output_index":1,"item":{
-                "type":"message","id":"progress-item","role":"assistant","content":[]}}"""
-            val textDelta = """{"type":"response.output_text.delta","output_index":1,"content_index":0,
-                "item_id":"progress-item","delta":"synthetic progress"}"""
-            listener.emit(socket, textItem)
-            listener.emit(socket, textDelta)
-        }
-        val execIndex = if (reasoning) 1 else 0
-        val added = """{"type":"response.output_item.added","output_index":$execIndex,"item":{
+        val added = """{"type":"response.output_item.added","output_index":0,"item":{
             "type":"custom_tool_call","id":"source-item","call_id":"source-call","name":"exec","input":""}}"""
-        val delta = """{"type":"response.custom_tool_call_input.delta","output_index":$execIndex,
+        val delta = """{"type":"response.custom_tool_call_input.delta","output_index":0,
             "delta":${JsonPrimitive("${source}await ")}}"""
         listener.emit(socket, added)
         listener.emit(socket, delta)
-        if (whole) {
-            nextStatement()
-            endSource()
-        }
-    }
-
-    private fun prelude(socket: WebSocket) {
-        val native = BILLING_REASONING.replace("synthetic-reasoning", "prelude-reasoning")
-        val code = "await Promise.all([" + List(preludeCalls) { "tools.Read({})" }.joinToString(",") + "]);\n"
-        listener.emit(socket, """{"type":"response.created","response":{"id":"prelude-response"}}""")
-        listener.emit(socket, """{"type":"response.output_item.added","output_index":0,"item":$native}""")
-        listener.emit(socket, """{"type":"response.output_item.done","output_index":0,"item":$native}""")
-        listener.emit(
-            socket,
-            """{"type":"response.output_item.added","output_index":1,"item":{
-                "type":"message","id":"prelude-prose","role":"assistant","content":[]}}""",
-        )
-        listener.emit(
-            socket,
-            """{"type":"response.output_text.delta","output_index":1,"content_index":0,
-                "item_id":"prelude-prose","delta":${JsonPrimitive(PRELUDE_COMMENTARY)}}""",
-        )
-        listener.emit(
-            socket,
-            """{"type":"response.output_item.added","output_index":2,"item":{
-                "type":"custom_tool_call","id":"prelude-item","call_id":"prelude-call","name":"exec","input":""}}""",
-        )
-        listener.emit(
-            socket,
-            """{"type":"response.custom_tool_call_input.delta","output_index":2,"delta":${JsonPrimitive(code)}}""",
-        )
-        listener.emit(
-            socket,
-            """{"type":"response.completed","response":{"id":"prelude-response","status":"completed",
-                "usage":{"input_tokens":$SOURCE_INPUT,"output_tokens":$SOURCE_OUTPUT,
-                "input_tokens_details":{"cached_tokens":$SOURCE_CACHED}},"output":[$native,
-                {"type":"message","id":"prelude-prose","role":"assistant","content":[
-                {"type":"output_text","text":${JsonPrimitive(PRELUDE_COMMENTARY)}}]},
-                {"type":"custom_tool_call","id":"prelude-item","call_id":"prelude-call","name":"exec",
-                "input":${JsonPrimitive(code)}}]}}""",
-        )
     }
 
     private fun answer(socket: WebSocket) {
@@ -775,16 +621,10 @@ private class BillingWsRunner(
     }
 
     private fun socket(receiver: WebSocket.Listener): WebSocket {
-        connections.incrementAndGet()
         listener = receiver
         return object : WebSocket {
             override fun sendText(data: CharSequence, last: Boolean): CompletableFuture<WebSocket> {
-                val attempt = posts.incrementAndGet()
-                when {
-                    preludeCalls > 0 && attempt == 1 -> prelude(this)
-                    attempt == (if (preludeCalls > 0) 2 else 1) -> source(this)
-                    else -> answer(this)
-                }
+                if (posts.incrementAndGet() == 1) source(this) else answer(this)
                 return CompletableFuture.completedFuture(this)
             }
             override fun sendBinary(

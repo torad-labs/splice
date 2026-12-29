@@ -14,10 +14,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.index.WireBlockIndex
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
@@ -39,12 +36,6 @@ import splice.upstream.sse.WireSink
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
-private object SparseOrderAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("fixture-token", "fixture-account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fixture")
-}
-
 private class SparseOrderProvider(state: Path, cache: Boolean = true, replay: Boolean = true) : ResponsesProvider(
     tuning = ProviderTuning(
         name = ProviderName(key = "fixture", label = "fixture"),
@@ -54,7 +45,7 @@ private class SparseOrderProvider(state: Path, cache: Boolean = true, replay: Bo
             defaultContextWindow = 400_000,
         ),
         pinnedModel = "gpt-5.6-sol",
-        auth = SparseOrderAuth,
+        auth = FixtureAuth,
         locations = ProviderLocations(baseUrl = "https://fixture.invalid", stateDir = state),
         watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
     ),
@@ -69,18 +60,9 @@ private class SparseOrderProvider(state: Path, cache: Boolean = true, replay: Bo
     override fun extraHeaders(creds: Credentials): Map<String, String> = emptyMap()
 }
 
-private class SparseOrderSink : WireSink {
-    private var next = 0
+private class SparseOrderSink : WireSink by NullSink() {
     val opaque = mutableListOf<String>()
-    override suspend fun openText(): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun openThinking(): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun openTool(id: String, name: String): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-    override suspend fun closeBlock(index: WireBlockIndex) = Unit
-    override suspend fun closeAll() = Unit
-    override suspend fun addTextBlock(text: String) = Unit
+
     override suspend fun addRedactedThinking(data: String) { opaque += data }
 }
 
@@ -154,22 +136,8 @@ class ReasoningSparseTerminalReplayTest(@param:TempDir private val state: Path) 
         body: AnthropicTurnBody = request(),
     ) {
         val built = provider.buildTurn(body, compact = false, sessionId = "fixture-session")
-        val frames = observed.mapIndexed { index, id ->
-            buildJsonObject {
-                put("type", "response.output_item.done")
-                put("output_index", index)
-                put("item", reasoning(id))
-            }
-        } + buildJsonObject {
-            put("type", "response.completed")
-            put(
-                "response",
-                buildJsonObject {
-                    put("status", "completed")
-                    put("output", JsonArray(terminal.map(::reasoning)))
-                },
-            )
-        }
+        val frames = observed.mapIndexed { index, id -> DeliveryFrames.done(reasoning(id), index) } +
+            DeliveryFrames.terminal(*terminal.map(::reasoning).toTypedArray())
         val sink = SparseOrderSink()
         val signals = TurnSignals(watchdogFired = { null }, clientGone = { false })
         val result = provider.streamTranslator(built.meta, signals).driveTurn(frames.asFlow(), sink)

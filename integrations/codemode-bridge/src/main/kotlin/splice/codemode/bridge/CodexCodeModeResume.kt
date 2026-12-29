@@ -4,13 +4,13 @@ package splice.codemode.bridge
 
 import kotlinx.coroutines.withContext
 import splice.codemode.bridge.branch.CodeModeClientOutputDigests
+import splice.codemode.bridge.callbacks.CodeModeResultBatch
 import splice.codemode.bridge.callbacks.CodeModeResumeResults
 import splice.codemode.bridge.callbacks.CodexCodeModeIncrementalOutcomes
 import splice.codemode.bridge.stream.CodeModeRejection
 import splice.codemode.bridge.stream.CodeModeSourceReset
 import splice.codemode.bridge.stream.reader.CodeModeReaderTermination
 import splice.core.turn.TurnOutcome
-import splice.upstream.codemode.CodeModePerfContext
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.sse.WireSink
@@ -56,7 +56,7 @@ internal class CodexCodeModeResume(
                 // the client's history as a reclaimed one does, never as splice's protocol failure.
                 source?.sourceLost == true -> lost(record, context, body)
                 CodeModeReaderTermination.ended(source) -> lost(record, context, body)
-                else -> failure(it)
+                else -> CodeModeRejection.state(it)
             }
         }
         val attached = context.copy(link = context.link.copy(sink = driver.streams.attach(record, context.link.sink)))
@@ -83,8 +83,19 @@ internal class CodexCodeModeResume(
         body: CodeModeBody,
     ): TurnOutcome {
         val detail = record.error ?: "code-mode process state was lost; source was not rerun"
-        val supplied = results.supplied(record, context.turn, mode = CodeModeResultMode.INTERRUPT)
-        supplied.error?.let { return failure(it) }
+        register(record, context, CodeModeResultMode.INTERRUPT).error?.let { return CodeModeRejection.state(it) }
+        machine.interrupt(record, detail)
+        return driver.finishGenerated(record, context, body)
+    }
+
+    /** The results this request supplies for [record], accepted onto it unless the batch has an error. */
+    private fun register(
+        record: CodeModeRecord,
+        context: CodeModeRunContext,
+        mode: CodeModeResultMode,
+    ): CodeModeResultBatch {
+        val supplied = results.supplied(record, context.turn, mode)
+        if (supplied.error != null) return supplied
         registry.acceptResults(
             record,
             context.digest,
@@ -92,12 +103,7 @@ internal class CodexCodeModeResume(
             context.turn.rendering.media,
             CodeModeClientOutputDigests.capture(context, supplied.results.keys),
         )
-        val interrupted = machine.interrupt(record, detail)
-        return if (interrupted is TurnOutcome.Failure) {
-            interrupted
-        } else {
-            driver.finishGenerated(record, context, body)
-        }
+        return supplied
     }
 
     private suspend fun fresh(
@@ -113,15 +119,8 @@ internal class CodexCodeModeResume(
         )
         val hasExtraContent = extra != CodeModeExtra.NONE
         val mode = if (hasExtraContent) CodeModeResultMode.INTERRUPT else CodeModeResultMode.RESUME
-        val supplied = results.supplied(record, context.turn, mode)
-        supplied.error?.let { return failure(it) }
-        registry.acceptResults(
-            record,
-            context.digest,
-            supplied.results,
-            context.turn.rendering.media,
-            CodeModeClientOutputDigests.capture(context, supplied.results.keys),
-        )
+        val supplied = register(record, context, mode)
+        supplied.error?.let { return CodeModeRejection.state(it) }
         record.progress.pending.firstOrNull {
             it.name !in context.turn.tools && it.clientId !in record.results
         }?.let { pending ->
@@ -186,12 +185,7 @@ internal class CodexCodeModeResume(
                     }
                 }
             }
-            withContext(
-                CodeModePerfContext(
-                    context.link.post.perf?.observations,
-                    context.link.post.perf?.upstream?.observations?.links,
-                ),
-            ) {
+            withContext(context.perfContext()) {
                 machine.advance(
                     CodeModeAdvanceRequest(
                         record,
@@ -217,12 +211,8 @@ internal class CodexCodeModeResume(
     ): TurnOutcome {
         val rejected = machine.poison(record, message)
         if (!hasExtraContent) return rejected
-        val interrupted = machine.interrupt(record, "additional client content arrived; $message")
-        return if (interrupted is TurnOutcome.Failure) {
-            interrupted
-        } else {
-            driver.finishGenerated(record, context, body)
-        }
+        machine.interrupt(record, "additional client content arrived; $message")
+        return driver.finishGenerated(record, context, body)
     }
 
     private suspend fun exposeNext(
@@ -244,8 +234,6 @@ internal class CodexCodeModeResume(
         }
         return machine.emit(record, pending, sink)
     }
-
-    private fun failure(message: String): TurnOutcome.Failure = CodeModeRejection.state(message)
 }
 
 /**

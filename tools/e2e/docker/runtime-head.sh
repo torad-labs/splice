@@ -102,8 +102,8 @@ step "install.sh from artifacts: claude-boreal linked" install_runtime
 
 runtime_cold_start() {
   splice restart </dev/null || return 1
-  wait_health 60 || return 1
-  ss -ltn | grep -E ":$RUNTIME_HEAD_PORT " || { echo "head port not listening"; return 1; }
+  wait_health 60 1 || return 1
+  listening "$CONTROL_PORT" "$RUNTIME_HEAD_PORT"
 }
 step "daemon cold start: the runtime head ready" runtime_cold_start
 

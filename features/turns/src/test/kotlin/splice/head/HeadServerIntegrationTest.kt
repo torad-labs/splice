@@ -1,7 +1,7 @@
 // PORT-OF: the end-to-end message tests from server/test/codex-proxy.test.mjs @ pre-public-port-baseline — a real
 // HeadServer (TestResponsesProvider + mock ChatGPT upstream) exercised over HTTP: SSE wire frames for
 // streamed turns, /health + /v1/models shapes, the honest-failure paths, count_tokens NOT
-// burning a turn, promote-to-text + mirror on a compact-shaped answer. This is the P3-HEAD gate
+// burning a turn, promote-to-text on a compact-shaped answer. This is the P3-HEAD gate
 // that arms the idle/prefill/refresh scenarios the reader+machine suite deferred.
 package splice.head
 
@@ -16,7 +16,11 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -25,15 +29,13 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.CatalogWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.WindowRule
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
+import splice.core.util.JsonScalars
 import splice.dialect.responses.ReasoningSettings
 import splice.head.compact.ShadowClassifier
 import splice.upstream.ProviderLocations
@@ -43,12 +45,6 @@ import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
 import java.security.MessageDigest
 import kotlin.time.Duration.Companion.seconds
-
-private class FakeAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class HeadServerIntegrationTest {
@@ -87,7 +83,7 @@ class HeadServerIntegrationTest {
                 name = ProviderName(key = "codex", label = "claudex"),
                 catalog = catalog,
                 pinnedModel = "gpt-5.6-sol",
-                auth = FakeAuth(),
+                auth = SignedInAuth(),
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
                 watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
                 loginCommand = "claudex login",
@@ -163,12 +159,17 @@ class HeadServerIntegrationTest {
     }
 
     @Test
-    fun `server tcp_nodelay is verified and logged on the accepted connection`() = runTest {
-        // G26: reuses the already-started head/port/client/logs from @BeforeAll (HeadServerLoadTest's
-        // ephemeral-port fix, commit 449772e, documents why a second server is not spun up here).
+    fun `server tcp_nodelay is verified and logged on the accepted connection`() = runBlocking<Unit> {
+        // The head reads the option off its first accepted connection and says so once per start, so the
+        // one head this class starts has one line, whichever connection came first.
         client.get("http://127.0.0.1:$port/health")
-        assertTrue(logs.any { it.contains("tcp_nodelay(server)=") })
+        assertTrue(pollUntil(NODELAY_LINE_MS) { nodelayValues().isNotEmpty() }, "no tcp_nodelay line was logged")
+        assertEquals(listOf("true"), nodelayValues())
     }
+
+    private fun nodelayValues(): List<String> = synchronized(logs) { logs.toList() }
+        .filter { NODELAY_LINE in it }
+        .map { it.substringAfter(NODELAY_LINE).trim() }
 
     // DR-168: nothing asserted the bytes splice actually puts on the upstream wire. codex-splice's
     // fourth finding, corrected by its own verifier — TurnDrive.bodyJson (assembled in
@@ -345,13 +346,19 @@ class HeadServerIntegrationTest {
     }
 
     @Test
-    fun `compactish turn promotes reasoning to text (mirror + promote)`() = runTest {
-        // a compact-shaped SCENARIO won't trigger classifyCompact (no marker), so this proves
-        // promote-to-text on a reasoning-only turn with an empty text channel.
+    fun `a reasoning-only turn reaches the client as text`() = runTest {
+        // compact-shaped words, but no summarizer marker: an ordinary turn whose text channel is empty
         val sse = messages("compactish")
-        assertTrue(sse.contains("Goal: port the proxy"))
+        assertEquals("Goal: port the proxy. Decisions: split modules. Next: tests.", textOf(sse), sse)
         assertTrue(sse.contains("\"stop_reason\":\"end_turn\""))
     }
+
+    /** What the client reads as answer text: the text deltas alone, never the thinking ones. */
+    private fun textOf(sse: String): String = sse.lineSequence()
+        .filter { it.startsWith("data: ") }
+        .mapNotNull { Json.parseToJsonElement(it.removePrefix("data: ")).jsonObject["delta"] as? JsonObject }
+        .filter { JsonScalars.str(it, "type") == "text_delta" }
+        .joinToString("") { JsonScalars.strOrEmpty(it["text"]) }
 
     @Test
     fun `count_tokens rejects malformed JSON and does not undercount unicode`() = runTest {
@@ -403,3 +410,9 @@ private const val CACHE_KEY_HEX = 32
 
 // The head's per-head login hint, as its line for a login the provider refused says it (failure-handling slice 2).
 private const val LOGIN_HINT = "Run claudex login, then send the message again."
+
+// What the head logs of the TCP_NODELAY its accepted connection carries, up to the value.
+private const val NODELAY_LINE = "tcp_nodelay(server)="
+
+// why 10s: the line is written while the connection is set up; this only bounds a head that never writes it.
+private const val NODELAY_LINE_MS = 10_000L

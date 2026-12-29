@@ -22,6 +22,9 @@ public data class ExecutableReads(
 )
 
 internal const val CHECK_DAEMON = "daemon"
+
+/** The installation section, and the row that stands for all of it when its checks crashed. */
+internal const val CHECK_INSTALL = "installation"
 internal const val FIX_RESTART = "splice restart"
 internal const val FIX_LOGS = "splice logs"
 

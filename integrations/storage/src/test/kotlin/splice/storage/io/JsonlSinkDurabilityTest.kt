@@ -100,7 +100,8 @@ class JsonlSinkDurabilityTest {
         assertFalse(Files.exists(rolled), "landing exactly ON the cap is not over it")
         assertEquals(listOf("1234567890", "abcdefghij"), JsonlSink.readTail(file, WHOLE_FILE_WINDOW))
 
-        JsonlSink.appendLine(file, "z", maxBytes = 22)
+        // Its row and newline end at 24 bytes.
+        JsonlSink.appendLine(file, "z", maxBytes = 23)
 
         assertTrue(Files.exists(rolled), "one byte past the cap must roll a generation")
         assertEquals(

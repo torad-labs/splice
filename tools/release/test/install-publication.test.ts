@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type Box, failNth, failOnce, flatInstall, install, intercept, jarBytes, releasedInstall, removeSandboxes, sandbox, shimBytes,
+  type Box, type Run, exe, failNth, failOnce, flatInstall, install, intercept, jarBytes, releasedInstall, removeSandboxes, sandbox, shimBytes,
   start, tree, until,
 } from "./install-fixture.ts";
 
@@ -15,6 +15,29 @@ afterAll(removeSandboxes);
 
 const slots = (box: Box) =>
   readdirSync(join(box.share, "releases")).filter((name) => !name.startsWith(".upgrade")).sort();
+
+// The MCP hub ships for Linux x86_64 only; install.sh looks for its pair nowhere else.
+const noHub = process.platform !== "linux" || process.arch !== "x64";
+const HUB = ["splice-mcp-holder", "splice-mcp-front"];
+
+/** The hub's two programs in [dir], as an install or a candidate holds them. */
+function hubPair(dir: string, label: string) {
+  for (const name of HUB) writeFileSync(join(dir, name), `${label} ${name}`);
+}
+
+/** A hub front that systemd says is running. Returns the file where each reload it is asked for writes the release
+ *  that `current` names at that moment. */
+function runningFront(box: Box): string {
+  const reloads = join(box.dir, "reloads");
+  exe(join(box.bin, "systemctl"), `#!/usr/bin/env bash
+case "$*" in
+  "--user is-active --quiet splice-mcp-front.service") exit 0 ;;
+  "--user reload splice-mcp-front.service")
+    { readlink "$SPLICE_SHARE_DIR/releases/current" 2>/dev/null || echo none; } >> ${JSON.stringify(reloads)} ;;
+esac
+`);
+  return reloads;
+}
 
 describe("install.sh puts the previous installation back whole when it cannot record the new one", () => {
   test("a launcher that cannot be copied into the new release's folder leaves a flat install exactly as it was", async () => {
@@ -110,6 +133,28 @@ describe("install.sh puts the previous installation back whole when it cannot re
     expect(tree(box.share)).toEqual(before);
   });
 
+  test("an install that is terminated while it puts a failed install back finishes the put-back", async () => {
+    const box = sandbox();
+    flatInstall(box, "9.8.0");
+    const before = tree(box.share);
+    failOnce(box, "ln", "*/releases/current");
+    // The put-back of the failed install is under way when the signal comes: the fake mv sends it as the previous jar,
+    // of which the backup is the only copy, is about to go back.
+    const once = JSON.stringify(join(box.dir, "terminated"));
+    intercept(
+      box,
+      "mv",
+      `case "$2" in */.splice.jar.backup.*) if [ ! -e ${once} ]; then : > ${once}; kill -TERM \$PPID; sleep 1; fi ;; esac`,
+    );
+
+    const r = await install(box);
+
+    expect(existsSync(join(box.dir, "terminated"))).toBe(true);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("could not select the new release; previous installation restored");
+    expect(tree(box.share)).toEqual(before);
+  });
+
   for (const signal of ["SIGTERM", "SIGHUP"] as const) {
     test(`an install that gets ${signal} right after it replaced the live jar puts the install back before it exits`, async () => {
       const box = sandbox();
@@ -118,14 +163,19 @@ describe("install.sh puts the previous installation back whole when it cannot re
       const started = join(box.dir, "init-started");
       const gate = join(box.dir, "init-gate");
       const run = start(box, { FAKE_INIT_STARTED: started, FAKE_INIT_GATE: gate });
-      await until(started);
-      expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "new"));
+      let r: Run;
+      try {
+        await until(started);
+        expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "new"));
 
-      run.proc.kill(signal);
-      // It exits on the signal, with its child (the fake jar, still waiting at the gate) not yet finished.
-      await run.proc.exited;
-      writeFileSync(gate, "");
-      const r = await run.done;
+        run.proc.kill(signal);
+        // It exits on the signal, with its child (the fake jar, still waiting at the gate) not yet finished.
+        await run.proc.exited;
+      } finally {
+        // Whatever failed above, the fake jar is let through its gate and the installer is gone before the sandbox is.
+        writeFileSync(gate, "");
+        r = await run.done;
+      }
 
       expect(r.code).not.toBe(0);
       expect(r.out).toContain("previous installation restored");
@@ -153,15 +203,13 @@ describe("install.sh puts the previous installation back whole when it cannot re
     expect(readFileSync(outside, "utf8")).toBe(jarBytes("9.8.0", "old"));
   });
 
-  test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
+  test.skipIf(noHub)(
     "a partial hub pair move failure followed by a later failure still restores both previous hub binaries",
     async () => {
       const box = sandbox();
       flatInstall(box, "9.8.0");
-      for (const name of ["splice-mcp-holder", "splice-mcp-front"]) {
-        writeFileSync(join(box.share, name), `previous ${name}`);
-        writeFileSync(join(box.candidate.dir, name), `new ${name}`);
-      }
+      hubPair(box.share, "previous");
+      hubPair(box.candidate.dir, "new");
       const before = tree(box.share);
       failOnce(box, "mv", "*/splice-mcp-front");
       failOnce(box, "ln", "*/releases/current");
@@ -173,6 +221,40 @@ describe("install.sh puts the previous installation back whole when it cannot re
       expect(tree(box.share)).toEqual(before);
     },
   );
+
+  test.skipIf(noHub)("a jar that ships no hub pair retires the installed pair, and a failed install gives it back", async () => {
+    const box = sandbox();
+    flatInstall(box, "9.8.0");
+    hubPair(box.share, "previous");
+    const before = tree(box.share);
+    failOnce(box, "ln", "*/releases/current");
+
+    const failed = await install(box);
+
+    expect(failed.code).toBe(1);
+    expect(failed.out).toContain("previous installation restored");
+    expect(tree(box.share)).toEqual(before);
+
+    const landed = await install(box);
+
+    expect(landed.code, landed.out).toBe(0);
+    expect(HUB.filter((name) => existsSync(join(box.share, name)))).toEqual([]);
+  });
+
+  test.skipIf(noHub)("a running hub front is not reloaded by an install that is then put back", async () => {
+    const box = sandbox();
+    releasedInstall(box, "9.8.0");
+    hubPair(box.share, "previous");
+    hubPair(box.candidate.dir, "new");
+    const reloads = runningFront(box);
+    failOnce(box, "ln", "*/releases/current");
+
+    const r = await install(box);
+
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("previous installation restored");
+    expect(existsSync(reloads)).toBe(false);
+  });
 
   test("a share path containing a pipe character never deletes a sibling matching its prefix during recut or rollback", async () => {
     const box = sandbox();
@@ -276,6 +358,31 @@ describe("install.sh records the release when nothing fails", () => {
     expect(readlinkSync(join(box.share, "releases", "current"))).toBe("9.9.9");
   });
 
+  test("a flat install with no launcher is no rollback target, and the install lands without a previous", async () => {
+    const box = sandbox();
+    flatInstall(box, "9.8.0");
+    rmSync(join(box.share, "splice-launch"));
+
+    const r = await install(box);
+
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("has no launcher, so it is no rollback target");
+    expect(slots(box)).toEqual(["9.9.9", "current"]);
+  });
+
+  test.skipIf(noHub)("a running hub front is reloaded once, after the new release is current", async () => {
+    const box = sandbox();
+    releasedInstall(box, "9.8.0");
+    hubPair(box.share, "previous");
+    hubPair(box.candidate.dir, "new");
+    const reloads = runningFront(box);
+
+    const r = await install(box);
+
+    expect(r.code, r.out).toBe(0);
+    expect(readFileSync(reloads, "utf8")).toBe("9.9.9\n");
+  });
+
   test("over a released install, the release that was current becomes previous and the older one is pruned", async () => {
     const box = sandbox();
     releasedInstall(box, "9.8.0", "9.7.0");
@@ -285,7 +392,7 @@ describe("install.sh records the release when nothing fails", () => {
     expect(r.code, r.out).toBe(0);
     expect(readlinkSync(join(box.share, "releases", "previous"))).toBe("9.8.0");
     expect(readlinkSync(join(box.share, "releases", "current"))).toBe("9.9.9");
-    expect(slots(box).sort()).toEqual(["9.8.0", "9.9.9", "current", "previous"]);
+    expect(slots(box)).toEqual(["9.8.0", "9.9.9", "current", "previous"]);
   });
 
   test("repeated rebuilt releases prune older rollback slots and keep only current and previous", async () => {

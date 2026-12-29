@@ -222,10 +222,7 @@ class StatusCommandTest {
             ca_file = "missing.pem"
 
             [capabilities.ledger]
-            heads = ["work"]
-            call = "agent"
             worker = { kind = "http", url = "http://127.0.0.1:8998/apply" }
-            tool = { name = "record", description = "Write an entry", input = { type = "object" } }
             """.trimIndent(),
         )
         val heads = HealthHeads(total = 0, ready = 0, failed = 0)
@@ -244,7 +241,7 @@ class StatusCommandTest {
 
         assertTrue(out.contains("missing.pem"), out)
         assertTrue(out.contains("accounts  not readable: the daemon did not answer"), out)
-        assertTrue(out.contains("capability  ledger  on work"), out)
+        assertTrue(out.contains("capability  ledger  off"), out)
         assertFalse(out.contains("\u001B"), "no colour was asked for: $out")
     }
 

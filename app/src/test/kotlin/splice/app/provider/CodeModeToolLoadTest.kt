@@ -22,6 +22,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -492,6 +493,8 @@ private class LoadSession(
     suspend fun answer(text: String = "synthetic answer"): ClientAnswer {
         val answer = rig.turn(talk, gpt.answer(text))
         assertEquals(emptyList<String>(), talk.answered(answer)) { answer.describe() }
+        assertNull(answer.error) { answer.describe() }
+        assertTrue(text in answer.text) { answer.describe() }
         return answer
     }
 
@@ -545,7 +548,11 @@ private class LoadSession(
     fun output(): String = lastRead().single(::isOutput).toString()
 
     /** What GPT last read right after its script's output: what the client loaded for it. */
-    fun told(): String = JsonScalars.str(lastRead()[lastRead().indexOfFirst(::isOutput) + 1], "content").orEmpty()
+    fun told(): String {
+        val read = lastRead()
+        val output = read.indices.single { isOutput(read[it]) }
+        return checkNotNull(JsonScalars.str(read[output + 1], "content")) { "no text after the script's output: $read" }
+    }
 
     private fun isOutput(item: JsonObject): Boolean = JsonScalars.str(item, "type") == "custom_tool_call_output"
 

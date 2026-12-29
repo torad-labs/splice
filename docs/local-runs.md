@@ -20,7 +20,8 @@ carry leading arguments, such as `ssh build-host --` or `my-runner --platform li
 its trailing arguments on that platform (`<command> sh -c …`); for platform-specific work the slot verifies both the
 remote OS and architecture. The runner copies the current
 tree, serializes runs in its remote checkout, and needs Bun, Node and JDK 21 there, with access to the package registry
-when the copied tree carries no `node_modules`. Pre-push sends the clean pushed
+when the copied tree carries no `node_modules`. `git config splice.gradleRunnerShort <command>` names the one for the legs a push sends, which take seconds, so a
+shared queue can start them beside long builds. Pre-push sends the clean pushed
 commit, not the live checkout. Do not put credentials in the tree you send to a build runner.
 
 A standalone fat-jar build can use either platform (using `splice.gradleRunnerPortable` when set, else preferring this

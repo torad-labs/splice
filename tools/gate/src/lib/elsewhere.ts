@@ -27,6 +27,8 @@ const SYSTEM = `${type()} ${type() === "Linux" && machine() === "aarch64" ? "arm
 const LINUX_RUNNER = "splice.gradleRunnerLinux";
 const MACOS_RUNNER = "splice.gradleRunnerMacos";
 const PORTABLE_RUNNER = "splice.gradleRunnerPortable";
+/** For a job of seconds (the legs a push sends): a queue can start it beside the builds it would otherwise wait behind. */
+const SHORT_RUNNER = "splice.gradleRunnerShort";
 const SYSTEM_RUNNER = type() === "Darwin" ? MACOS_RUNNER : LINUX_RUNNER;
 const OTHER_RUNNER = SYSTEM_RUNNER === LINUX_RUNNER ? MACOS_RUNNER : LINUX_RUNNER;
 const NO_RUNNER = `no runner for ${SYSTEM} (git config ${SYSTEM_RUNNER}, found on PATH)`;
@@ -126,6 +128,7 @@ function runnersFor({ buildRoot, env }: Location) {
     matching: resolveRunner(namedMatching, path),
     other: resolveRunner(namedOther, path),
     portable: resolveRunner(namedPortable, path),
+    short: resolveRunner(configured(buildRoot, env, SHORT_RUNNER), path),
   };
 }
 
@@ -308,7 +311,7 @@ process.stdout.write("\\n${LEGS_MARK}" + Buffer.from(JSON.stringify(results)).to
 export async function legsElsewhere(run: Location, commands: readonly (readonly string[])[]): Promise<LegsElsewhere> {
   const runners = runnersFor(run);
   if (runners === undefined) return { kind: "here" };
-  const runner = runners.portable ?? runners.matching ?? runners.other;
+  const runner = runners.short ?? runners.portable ?? runners.matching ?? runners.other;
   // A named runner that is not installed judges nothing. These legs block a push when they run here, so a push that
   // could not send them fails and names the runner; it is never let through as sent.
   if (runner === null) return { kind: "broken", why: NO_LEGS_RUNNER, output: "" };

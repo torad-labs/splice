@@ -8,13 +8,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.core.failure.Decline
 import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
 import splice.core.wire.ToolDefinition
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesToolChanges
 import splice.dialect.responses.ResponsesToolQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 import splice.dialect.responses.tools.ToolWireObjects
 
 class ResponsesStrictnessSerializationTest {
@@ -123,13 +121,6 @@ class ResponsesStrictnessSerializationTest {
 
     private fun build(body: String, profile: ResponsesQuirks = quirks): JsonObject {
         val parsed = AnthropicParse.parseAnthropicBody(body)
-        return ResponsesRequestBuilder(profile).build(parsed.typed, parsed.raw, options()).req
+        return ResponsesRequestBuilder(profile).build(parsed.typed, parsed.raw, openAiOptions()).req
     }
-
-    private fun options(): BuildOptions = BuildOptions(
-        compact = false,
-        models = ModelIds(original = "claude-openai--gpt-4.1", upstream = "gpt-4.1"),
-        reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-        handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
-    )
 }

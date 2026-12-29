@@ -52,7 +52,7 @@ internal class TranscriptBackPage(
             tryAt *= 2
             window = assemble(tail.bytes(), tail.start)
         } while (!tail.spent && from(window.messages, wanted) < 1)
-        val first = from(window.messages, wanted).coerceAtLeast(0)
+        val first = from(window.messages, wanted)
         val kept = window.messages.drop(first)
         val earlier = earlier(kept, first, tail.start)
         return TranscriptPage(sessionId, file.toString(), kept, null, window.skipped, earlier)
@@ -65,17 +65,21 @@ internal class TranscriptBackPage(
         return if (first > 0 || fileBefore) (kept.first().index / PER_RECORD).toString() else null
     }
 
-    /** Where the newest [wanted] messages begin, moved back to the start of the reply group it would split. */
+    /** Where the newest [wanted] messages begin, moved back to the start of the reply or record it would split. */
     private fun from(messages: List<TranscriptMessage>, wanted: Int): Int {
         var at = (messages.size - wanted).coerceAtLeast(0)
-        while (at > 0 && splitsReply(messages, at)) at -= 1
+        while (at > 0 && splits(messages, at)) at -= 1
         return at
     }
 
-    /** Whether the message at [at] continues the reply the one before it began: one message id, several lines. */
-    private fun splitsReply(messages: List<TranscriptMessage>, at: Int): Boolean {
-        val id = messages[at].messageId ?: return false
-        return messages[at - 1].messageId == id
+    /** Whether the message at [at] belongs with the one before it: both from one record, as a person's row of several
+     *  blocks makes, or both of one reply, whose message id several lines share. The page before ends at a record's
+     *  start, so a page that left either behind would lose it. */
+    private fun splits(messages: List<TranscriptMessage>, at: Int): Boolean {
+        val before = messages[at - 1]
+        val here = messages[at]
+        val sameReply = here.messageId != null && here.messageId == before.messageId
+        return sameReply || here.index / PER_RECORD == before.index / PER_RECORD
     }
 
     private fun assemble(bytes: ByteArray, windowStart: Long): Window {
@@ -103,21 +107,26 @@ internal class TranscriptBackPage(
 private class BackBuffer(private val opener: TranscriptOpener, private val file: Path, end: Long) {
     private val chunks = ArrayDeque<ByteArray>()
     private var read = 0L
+    private var truncated = false
 
     var start = end
         private set
 
-    /** Nothing more can be read: the file's start is buffered, or the byte budget is spent. */
-    val spent: Boolean get() = start == 0L || read >= MAX_BACK_BYTES
+    /** Nothing more can be read: the file's start is buffered, the byte budget is spent, or the file was cut short
+     *  under the read. */
+    val spent: Boolean get() = start == 0L || truncated || read >= MAX_BACK_BYTES
 
     /** Reads blocks backwards until at least [upTo] bytes are buffered, or nothing more can be read. */
     fun fill(upTo: Long) {
         while (!spent && read < upTo) {
             val count = minOf(start, BLOCK_BYTES.toLong(), MAX_BACK_BYTES - read).toInt()
-            start -= count
-            val block = opener.open(file, start).use { it.readNBytes(count) }
-            chunks.addFirst(block)
-            read += block.size
+            val block = opener.open(file, start - count).use { it.readNBytes(count) }
+            truncated = block.size < count
+            if (!truncated) {
+                start -= count
+                chunks.addFirst(block)
+                read += count
+            }
         }
     }
 

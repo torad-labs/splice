@@ -1,6 +1,7 @@
 package splice.usage.observability
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.util.EnvReader
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
+import java.nio.file.Files
 import java.nio.file.Path
 
 class PerfConfigurationAssemblyTest {
@@ -52,11 +54,13 @@ class PerfConfigurationAssemblyTest {
                 }.associate { it.head to it.revision },
             )
             history.persist(System.currentTimeMillis() + 1)
+            val saved = Files.readString(paths.perfConfigurationFile)
+            assertFalse("Authorization" in saved || "private" in saved, "no header reaches the file: $saved")
             PerfConfigHistory(paths.perfConfigurationFile).use { offline ->
                 val intervals = offline.intervals(0, Long.MAX_VALUE)
                 assertTrue(intervals.any { it.head == "a" && it.revision == before["a"] })
+                assertEquals(timed["a"], intervals.last { it.head == "a" }.revision, "the last policy is kept too")
                 assertTrue(intervals.all { it.untilMs != null && it.bootId == "test-boot" })
-                assertTrue(intervals.none { it.revision?.contains("private") == true })
             }
         } finally {
             tracking.close()

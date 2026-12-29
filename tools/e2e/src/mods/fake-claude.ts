@@ -67,7 +67,16 @@ async function turn(url: URL, headers: Headers, session: string, prompt: string)
   }
   raw += decoder.decode();
   const totalMs = performance.now() - started;
-  const frames = raw.split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)));
+  // A client dispatches on the event's name, so a name that differs from its data is an answer it would not read.
+  const frames = raw.split("\n\n").flatMap(frame => {
+    const lines = frame.split("\n");
+    const name = lines.find(line => line.startsWith("event: "))?.slice(7);
+    return lines.filter(line => line.startsWith("data: ")).map(line => {
+      const event = JSON.parse(line.slice(6));
+      assert.equal(name, event.type, "an SSE event's name differs from its data's type");
+      return event;
+    });
+  });
   assert.equal(frames.at(-1)?.type, "message_stop", "the answer did not finish");
   assert.ok(!frames.some(f => f.type === "error"), "the stream carried an error");
   assert.ok(frames.some(f => f.type === "message_delta" && f.delta?.stop_reason === "end_turn"));

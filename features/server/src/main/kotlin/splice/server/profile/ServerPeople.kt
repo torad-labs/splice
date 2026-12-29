@@ -102,8 +102,11 @@ public class ServerPeople(
 
     private suspend fun write(next: PeopleFile): Boolean {
         if (sealed) return false
-        withContext(io) { store.write(next) }
-        settings = next
+        // In force from where it is written: a caller cancelled on its way back leaves it to the next change.
+        withContext(io) {
+            store.write(next)
+            settings = next
+        }
         return true
     }
 }

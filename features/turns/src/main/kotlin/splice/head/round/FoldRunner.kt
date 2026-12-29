@@ -26,11 +26,9 @@ internal class FoldRunner(
     private val postRound: PostRoundToSink,
     private val foldRounds: FoldRounds,
 ) {
-    suspend fun run(initialBody: JsonObject, fold: FoldPolicy): UpstreamEnding? = run(initialBody, fold, null)
-
     /** Null when the turn finished; the ending of a round that had no outcome, which the turn's boundary writes, with
      *  the absorbed rounds' health and bill settled as [ReanchorRunner.run] says. */
-    suspend fun run(initialBody: JsonObject, fold: FoldPolicy, perf: TurnPerf?): UpstreamEnding? {
+    suspend fun run(initialBody: JsonObject, fold: FoldPolicy, perf: TurnPerf? = null): UpstreamEnding? {
         var body = initialBody
         var acc = RoundUsage()
         var roundIndex = 0
@@ -51,7 +49,7 @@ internal class FoldRunner(
             // search call next round, so this ordering is unchanged from before the extraction —
             // detekt 2026-07-24: inlined here the loop carried 2 `continue`s + CC 11 + 50 lines).
             val cursor = RoundCursor(body, roundIndex, searchIndex)
-            val nextRound = foldRounds.nextRoundBody(fold, outcome, buffer, salvaged, cursor)
+            val nextRound = foldRounds.continuations.nextRoundBody(fold, outcome, buffer, salvaged, cursor)
             if (nextRound != null) {
                 body = nextRound.body
                 roundIndex = nextRound.roundIndex
@@ -105,6 +103,6 @@ internal class FoldRunner(
         salvaged: List<TurnOutcome.PartialRound>,
     ) {
         if (outcome !is TurnOutcome.Failure) foldRounds.reportAbsorbed(absorbedFailures)
-        foldRounds.finalize(foldRounds.withFailureSalvage(outcome, acc), buffer, salvaged, acc.toUsage())
+        foldRounds.finalize(outcome, buffer, salvaged, acc)
     }
 }

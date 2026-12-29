@@ -111,22 +111,8 @@ window.DESKTOP_HARNESSES = (() => {
     body.append(fr);
   };
 
-  function note(cls, color, title, sub) {
-    const n = h('div', 'lr dp-note ' + cls), nm = h('div', 'lr-nm');
-    nm.append(Deck.lamp('next', color), ' ', title, h('small', '', sub));
-    n.append(nm); return n;
-  }
-  /** a row: name and its line, the state at its end (at rest: who chose it), the control under it */
-  function line(id, name, sub, rest) {
-    const r = h('div', 'lr'); r.dataset.item = 'dh:' + id;
-    const nm = h('div', 'lr-nm', name); if (sub) nm.append(h('small', '', sub));
-    const sv = Deck.saveState({ rest: () => rest || '' });
-    const t = told.get(id);
-    if (t && Date.now() - t.at < Deck.px('--dur') * 8) sv.set(t.state, t.word);
-    const ctl = h('div', 'lr-ctl');
-    r.append(nm, sv, ctl);
-    return { r, sv, ctl };
-  }
+  const note = Deck.noteRow;
+  const line = (id, name, sub, rest) => Deck.savedRow({ item: 'dh:' + id, name, sub, rest, last: told.get(id) });
 
   function row(f, kit) {
     const { r, sv, ctl } = line(f.family, f.title, f.description, SET_BY[f.set_by] || '');

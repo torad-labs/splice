@@ -168,6 +168,16 @@ const tab = node("scroll pane", "", [feed, entry, send], { "xml-roles": "tabpane
 const project = [thread, node("entry", "", [], { class: "ProseMirror" }), node("PUSH_BUTTON", "Send"), tab];
 const children = act?.kind === "card" && !uri.includes("/cowork/") ? [thread, card] :
   inThread ? project : wake ? [entry, send] : [entry, send, question];
+if (act?.kind === "stop") children.push({
+  ...node("PUSH_BUTTON", "Stop response"),
+  do_action() {
+    if (uri !== at) unsafe("stopped the wrong chat");
+    (screen.stopped ??= []).push(act.turn);
+    save();
+    appendFileSync(log.path, JSON.stringify({ type: "command_lifecycle", command_uuid: act.turn, state: "cancelled" }) + "\n");
+    return true;
+  },
+});
 const page = { ...node("document web", "", children), children };
 const app = { ...node("application", "", [page]), get_process_id: () => Number(ARGV[0]) };
 const flags = new Proxy({}, { get: (_, property) => property });

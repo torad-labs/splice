@@ -4,7 +4,7 @@ import GLib from "gi://GLib";
 import GioUnix from "gi://GioUnix";
 import Gio from "gi://Gio";
 import System from "system";
-import { ink, openRequests, over, rowsOf } from "./log.js";
+import { ink, openRequests, over, rowsOf, runningTurn } from "./log.js";
 
 const [pid, session, action, id, since, pause] = ARGV;
 // What this step is given on stdin. `text`: the words the box holds, or is to hold. `act`: what the request is tied to.
@@ -226,7 +226,8 @@ const isOver = () => Boolean(act) && over(act, logged());
  * The same right before a press or a send. A prompt is also over once its call has a result, and only the whole log says
  * which call that is: too much to read at every look.
  */
-const isOverNow = () => isOver() || (Boolean(act?.request) && openRequests(logged(0))[0]?.uuid !== act.request);
+const isOverNow = () => isOver() || (act?.kind === "stop" && runningTurn(logged(0)) !== act.turn) ||
+  (Boolean(act?.request) && openRequests(logged(0))[0]?.uuid !== act.request);
 
 let pieceStep = "menu";
 

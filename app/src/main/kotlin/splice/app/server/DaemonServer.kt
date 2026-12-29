@@ -18,6 +18,7 @@ import splice.core.topology.ServerAddress
 import splice.core.topology.ServerConfig
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.http.listen.AdoptedBootstrap
@@ -30,6 +31,9 @@ import splice.server.profile.ServerMode
 import splice.server.relay.TeamGateway
 import splice.storage.config.ConfigService
 import splice.storage.config.TurnKey
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.nio.file.Path
 
 internal class DaemonServer(
@@ -132,11 +136,7 @@ internal class DaemonServer(
                 reason = "restart splice to start team server mode",
             )
             else -> {
-                closeLocked(drain = true)
-                currentTopology = topology
-                pools.capEach(topology.server.limits.inflightPerUpstream)
-                val inherited = adoptedListener?.takeIf { it.address == topology.server.address }?.bootstrap
-                val failure = bind(topology, attached, adopted = inherited)
+                val failure = replace(topology, attached)
                 val stale = failure == null && atBootOnly(topology.server) != atBootOnly(booted)
                 ServerLifecycleOutcome(
                     started = failure == null,
@@ -146,6 +146,38 @@ internal class DaemonServer(
                 )
             }
         }
+    }
+
+    /** Serves [topology] in place of what is running, and answers why it could not. The running server closes first, as
+     *  the two share their keys and may share a port, so a port another program holds is looked for before that, and a
+     *  server that then fails to start gives its place back to the one that ran. */
+    private suspend fun replace(topology: Topology, attached: ServerAttachments): String? {
+        val serving = currentTopology.takeIf { running != null }
+        val moved = topology.server.address?.takeIf { serving != null && it.port != serving.server.address?.port }
+        moved?.let(::portTaken)?.let { why ->
+            return "server mode cannot listen on ${topology.server.listen}: $why; " +
+                "${serving?.server?.listen} goes on serving"
+        }
+        closeLocked(drain = true)
+        val failure = serve(topology, attached)
+        if (failure == null || serving == null) return failure
+        val back = serve(serving, attached)?.let { "and the server before it did not start again: $it" }
+        return "$failure; ${back ?: "${serving.server.listen} serves again as before"}"
+    }
+
+    private fun serve(topology: Topology, attached: ServerAttachments): String? {
+        currentTopology = topology
+        pools.capEach(topology.server.limits.inflightPerUpstream)
+        val inherited = adoptedListener?.takeIf { it.address == topology.server.address }?.bootstrap
+        return bind(topology, attached, adopted = inherited)
+    }
+
+    private fun portTaken(address: ServerAddress): String? = try {
+        ServerSocket().use { it.bind(InetSocketAddress(address.host, address.port)) }
+        null
+    } catch (failure: IOException) {
+        HandledFailures.record("server_mode.port_taken", failure, log)
+        SafeFailureText.render(failure)
     }
 
     /** What of [server] is read only as the daemon boots: the probe, and which providers a directory backs. */

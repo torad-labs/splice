@@ -51,6 +51,7 @@ import splice.harness.capabilities.WorkerKeys
 import splice.harness.capabilities.WorkerMcpServers
 import splice.harness.hook.ModeHookPort
 import splice.harness.hook.NoModeHooks
+import splice.harness.workers.GathererHeads
 import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.compact.SessionProjectLookup
@@ -99,13 +100,14 @@ public data class WorkerReply(val lines: List<String>, val status: Int = 200, va
 /** What a worker was posted: the capability it was asked for, the session, and the fields it was sent. */
 public data class Asked(val capability: String, val session: String, val fields: JsonObject = JsonObject(emptyMap()))
 
-/** What a rig head's turn reaches besides its capabilities: the MCP servers its sessions load, the modes' hooks, and
- *  mode-offered agent tools/prompts. */
+/** What a rig head's turn reaches besides its capabilities: the MCP servers its sessions load, the modes' hooks,
+ *  mode-offered agent tools/prompts, and the heads a gatherer can be started on. */
 public data class RigWorkers(
     public val mcpServers: WorkerMcpServers = WorkerMcpServers { _, _ -> emptyMap() },
     public val hooks: ModeHookPort = NoModeHooks,
     public val tools: AgentToolPort = NoAgentTools,
     public val policyResolver: ToolSurfacePolicyResolver? = null,
+    public val gatherers: GathererHeads = GathererHeads { null },
     /** The process the head's daemon is, where a test has a second one. */
     public val daemon: ProcessHandle = ProcessHandle.current(),
 )
@@ -191,6 +193,7 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
             capabilities,
             records,
             WorkerKeys { null },
+            gatherers = workers.gatherers,
             mcpServers = workers.mcpServers,
             tools = workers.tools,
             hooks = workers.hooks,

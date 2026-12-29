@@ -37,17 +37,19 @@ internal class HelperHooks(
         val binding = book.all().singleOrNull { it.main.session == event.session } ?: return null
         val file = chats.mainFile(binding.main) ?: return null
         if (!poll.owns(file, event.session)) return null
-        if (!binding.enabled) {
+        return if (binding.enabled) active(binding, event) else {
             binding.bell?.let { closing(it, event) }
-            return null
+            null
         }
-        return when (event.event) {
+    }
+
+    private fun active(binding: ProjectBinding, event: ProjectHook): HelperDispatch? =
+        when (event.event) {
             "start" -> begin(binding, event)
             "result" -> result(binding, event)
             "finish" -> forward(binding, event)
             else -> null
         }
-    }
 
     private fun closing(bell: HelperBell, event: ProjectHook) {
         when (event.event) {

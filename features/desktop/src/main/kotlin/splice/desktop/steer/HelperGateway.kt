@@ -81,12 +81,15 @@ public class HelperGateway(
 
     private fun select(binding: ProjectBinding, cli: String, last: String): Match? {
         val worker = binding.worker ?: return null
-        if (!binding.enabled) return closing(binding, cli, last)
-        if (worker.session == cli || starting(worker, last)) return Match(binding, true)
-        val bell = binding.bell ?: return null
-        if (cli == binding.main.session) return mainStep(binding, bell, last)
-        val forwarded = cli == bell.destination?.session && last.contains(PHONE_WAKE + bell.token)
-        return if (forwarded) Match(binding, false) else null
+        val bell = binding.bell
+        return when {
+            !binding.enabled -> closing(binding, cli, last)
+            worker.session == cli || starting(worker, last) -> Match(binding, true)
+            bell == null -> null
+            cli == binding.main.session -> mainStep(binding, bell, last)
+            cli == bell.destination?.session && last.contains(PHONE_WAKE + bell.token) -> Match(binding, false)
+            else -> null
+        }
     }
 
     private fun closing(binding: ProjectBinding, cli: String, last: String): Match? {

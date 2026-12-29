@@ -23,7 +23,6 @@ import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerSnapshot
 import splice.sessions.peerhost.owner.DesktopProjectChatLiveness
 import splice.sessions.peerhost.owner.PeerOwnerRetirement
-import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import java.util.concurrent.TimeUnit
 
@@ -230,12 +229,11 @@ public class PeerManagementRoutes(
         records: List<SessionRecord>,
     ): Triple<Long?, Boolean, String?> = if (name in snap.nativeInboxes) {
         val owner = snap.nativeOwners[name]
-        val record = owner?.let { o ->
-            records.firstOrNull { it.availability != SessionAvailability.GONE && it.process.pid == o.pid }
+        val live = owner?.takeIf(ownerProcesses::live)
+        val record = live?.let {
+            HarnessPeerDrivers.PeerSeatTargets.ownerRecordFor(records, it, legacy = name !in snap.harnesses)
         }
-        val ownerLive = owner != null && ownerProcesses.live(owner)
-        val alive = record != null || ownerLive
-        Triple(owner?.pid ?: seat?.pid, alive, record?.process?.messagingSocketPath)
+        Triple(owner?.pid ?: seat?.pid, live != null, record?.process?.messagingSocketPath)
     } else {
         val helper = parts.helpers?.running(name)
         Triple(helper?.pid, helper != null, helper?.socket)

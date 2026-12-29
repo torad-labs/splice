@@ -216,7 +216,7 @@ public class McpSharing(
     }
 
     /** A launch value and what a refusal may show of it: an argument itself, but only the name of a variable, whose
-     *  value may be a secret. */
+     *  value may be a secret. A value that is a folder on this machine is shown as that folder either way. */
     private data class LaunchValue(val text: String, val shown: String)
 
     private fun valueRejection(argv: List<String>, env: Map<String, String>): Rejected? {
@@ -233,7 +233,7 @@ public class McpSharing(
             }
         val relative = candidates.firstOrNull { looksRelative(it.text) }?.shown
         val located = locationFlag(argv, env)
-        val directory = candidates.firstOrNull { it.text.startsWith("/") && isDirectory(it.text) }?.shown
+        val directory = candidates.firstOrNull { it.text.startsWith("/") && isDirectory(it.text) }?.text
         val values = argv + env.values
         val variable = values.firstNotNullOfOrNull { VARIABLE.find(it)?.groupValues?.get(1) }
         return when {

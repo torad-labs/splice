@@ -27,6 +27,10 @@ import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import java.util.concurrent.TimeUnit
 
+private const val PRUNE_SHAPE =
+    "body must be {\"staleDays\": N, \"purge\": B, \"dryRun\": B}, each optional; " +
+        "purge and dryRun must be true or false"
+
 /** The management-key routes that make, list, prune, revoke and rotate peers (spec 3.2). */
 public class PeerManagementRoutes(
     private val parts: PeerParts,
@@ -79,14 +83,18 @@ public class PeerManagementRoutes(
 
     /** POST /api/peers/prune: retires dead/gone-seat owners and optionally prunes stale persistent registrations. */
     public suspend fun prune(call: ApplicationCall) {
-        val body = jsonBody.parse(call)
+        val body = jsonBody.parseOptional(call)
         val staleDays = JsonScalars.long(body, "staleDays")
         if (staleDays != null && staleDays < 1L) {
             PeerReplies.refuse(HttpStatusCode.BadRequest, "staleDays must be at least 1").send(call)
             return
         }
-        val purge = (body?.get("purge") as? JsonPrimitive)?.booleanOrNull == true
-        val dryRun = (body?.get("dryRun") as? JsonPrimitive)?.booleanOrNull == true
+        val purge = flag(body, "purge")
+        val dryRun = flag(body, "dryRun")
+        if (purge == null || dryRun == null) {
+            PeerReplies.refuse(HttpStatusCode.BadRequest, PRUNE_SHAPE).send(call)
+            return
+        }
         val retired = if (dryRun) {
             staleOwnerCandidates()
         } else {
@@ -97,6 +105,13 @@ public class PeerManagementRoutes(
             pruned.forEach { name -> if (store.revoke(name)) dropRuntime(name, purge) }
         }
         PeerReplies.ok(HttpStatusCode.OK, Describe.pruneResult(retired, pruned, dryRun, purge)).send(call)
+    }
+
+    /** The switch [key] of [body]: false when left out, null when it is not a JSON true or false or [body] is no
+     *  object, so a preview asked for in another shape never runs as the removal. */
+    private fun flag(body: JsonObject?, key: String): Boolean? {
+        val value = (body ?: return null)[key] ?: return false
+        return (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
     }
 
     /** DELETE /api/peers/{name}: drops the key first, then stops the helper; the journal stays unless purge=true. */

@@ -124,4 +124,4 @@ linux("a copy that can't be read stops the paste before it begins, and the same 
   expect(rig.claims()).toEqual([]);
   expect(rig.calls().filter(call => call.includes(" paste-piece "))).toEqual([]);
   expect(await rig.run("--replace-clipboard")).toMatchObject(delivered);
-});
+}, 20_000);

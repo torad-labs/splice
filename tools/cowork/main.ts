@@ -112,8 +112,9 @@ function borrowClipboard(replace: boolean): Lent {
   const answers = createInterface(child.stdout)[Symbol.asyncIterator]();
   const ask = async <T extends string>(request: object, ...known: T[]): Promise<T> => {
     child.stdin.write(JSON.stringify(request) + "\n");
-    const answer = (await answers.next()).value;
-    if (!known.includes(answer)) throw Error("Could not use the clipboard.");
+    const said = (await answers.next()).value;
+    const answer = known.find(word => word === said);
+    if (!answer) throw Error("Could not use the clipboard.");
     return answer;
   };
   return {
@@ -544,7 +545,7 @@ function resolveDesktopChat(config: string, target: string) {
 }
 
 /** How a step of composer.js ended, by its exit status. */
-const ENDINGS = { 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 16: "reference", 17: "pending", 75: "interrupted" } as const;
+const ENDINGS = new Map(Object.entries({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 16: "reference", 17: "pending", 75: "interrupted" } as const));
 
 async function main() {
   const [action, target, ...options] = Bun.argv.slice(2);
@@ -644,7 +645,7 @@ async function main() {
     // The accessibility library writes notes of its own there.
     const said = result.stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
     if (said) console.error(said);
-    const ended = ENDINGS[result.status!];
+    const ended = ENDINGS.get(String(result.status));
     if (!ended) throw Error("Desktop could not complete the " + step + " step.");
     return ended;
   };
@@ -676,7 +677,7 @@ async function main() {
         if (aborted || code === 75) return resolve(progress.trim() === "paste" ? "pending" : "interrupted");
         const said = stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
         if (said) console.error(said);
-        const ended = ENDINGS[code!];
+        const ended = ENDINGS.get(String(code));
         if (!ended) return reject(Error("Desktop could not complete the " + step + " step."));
         resolve(ended);
       });

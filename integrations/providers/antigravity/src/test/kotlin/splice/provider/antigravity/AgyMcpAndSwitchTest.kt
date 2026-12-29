@@ -289,11 +289,6 @@ private fun JsonObject.array(key: String): JsonArray = getValue(key).jsonArray
 
 private fun JsonElement.primitiveText(): String = (this as JsonPrimitive).content
 
-private const val FILES =
-    """"files":{"command":"/usr/local/bin/files-mcp","args":["--root","/w"],"env":{"T":"sekret-1"}}"""
-private const val FILES_ACP =
-    """{"name":"files","command":"/usr/local/bin/files-mcp","args":["--root","/w"],""" +
-        """"env":[{"name":"T","value":"sekret-1"}]}"""
 private const val DOCS =
     """"docs":{"type":"http","url":"https://mcp.example.test/docs",""" +
         """"headers":{"Authorization":"Bearer sekret-2"}}"""

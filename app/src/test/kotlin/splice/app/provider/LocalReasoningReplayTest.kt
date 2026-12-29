@@ -9,30 +9,19 @@ package splice.app.provider
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.core.topology.AuthConfig
-import splice.core.topology.Dialect
-import splice.core.topology.ProviderConfig
 import splice.core.topology.QuirksConfig
 
 class LocalReasoningReplayTest {
 
-    private val overlay = QuirksOverlay()
-
     private fun replays(
         baseUrl: String,
-        authKind: String = "api-key",
         local: Boolean? = null,
         replayReasoning: Boolean? = null,
-    ): Boolean = overlay.chatQuirks(
-        ProviderConfig(
-            dialect = Dialect.OPENAI_CHAT,
-            baseUrl = baseUrl,
-            auth = AuthConfig(authKind),
-            local = local,
-            quirks = QuirksConfig(replayReasoning = replayReasoning),
-        ),
-        key = "head",
-        label = "head",
+    ): Boolean = chatQuirksOf(
+        baseUrl,
+        "api-key",
+        local,
+        QuirksConfig(replayReasoning = replayReasoning),
     ).reasoning.replayReasoning
 
     @Test

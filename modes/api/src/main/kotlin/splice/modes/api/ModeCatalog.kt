@@ -87,10 +87,9 @@ public class ModeCatalogReader(
         }
     }
 
-    /** What two modes may not share: a name, a server, or an offered tool name. Each finding names the later mode. */
+    /** What two modes may not share: a server or an offered tool name. Each finding names the later mode. */
     private fun across(modes: List<FoundMode>): List<String> {
         val owned = mapOf(
-            "name" to modes.map { it.name to listOf(it.name) },
             "server" to modes.map { it.name to listOf(it.manifest.server) },
             "tool" to modes.map { mode -> mode.name to mode.tools.map { it.offeredAs } },
         )

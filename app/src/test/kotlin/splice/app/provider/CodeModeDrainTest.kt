@@ -113,14 +113,16 @@ internal class CodeModeDrainTest {
                 runtime.entered.onAwait { }
                 answer.asDeferred().onAwait { fail("the turn ended before its worker held it: ${it.body()}") }
             }
-            process.await()
+            val worker = process.await()
             assertFalse(provider.stopped)
+            assertTrue(worker.isAlive, "the worker holds the turn when the restart comes")
             // The worker is still held mid-turn: the restart must not wait for it.
             val stopping = async { head.stop() }
             val response = withTimeout(10_000) { answer.await() }
             withTimeout(10_000) { stopping.await() }
             assertTrue(response.body().contains(RESTART_SAID), response.body())
             assertFalse(response.body().contains("message_stop"), response.body())
+            withTimeout(10_000) { worker.onExit().await() }
             assertTrue(provider.stopped)
         } finally {
             runtime.release.complete(Unit)

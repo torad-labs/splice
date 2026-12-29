@@ -41,21 +41,6 @@
   --conv-drawer-bg: color-mix(in srgb, var(--fill) 85%, var(--ground));
   --conv-need-bg: color-mix(in srgb, var(--vermilion) 14%, transparent);
   --conv-work-pad: 0.45rem;
-  /* deterministic project/repo accent palette derived strictly from Night Deck kit pigments (never --vermilion) */
-  --proj-0: var(--prussian);
-  --proj-1: var(--verdigris);
-  --proj-2: var(--p-claude);
-  --proj-3: var(--p-grok);
-  --proj-4: var(--p-muse);
-  --proj-5: var(--p-chatgpt);
-  --proj-6: var(--p-deepseek);
-  --proj-7: var(--ormolu);
-  --proj-text-mix: 86%;
-  --proj-bg-mix: 14%;
-  --proj-border-mix: 34%;
-  --proj-rail-mix: 65%;
-  --proj-bar-w: 0.22rem;
-  --proj-dot-s: 0.5rem;
   --team-chev-s: 2.2rem;
   --team-chev-fold: -90deg;
   --conv-comp-w: min(var(--read-w), calc(100% - var(--edge) - var(--side-clear)));
@@ -68,12 +53,6 @@
   --conv-bar-h: 1.5rem;
   --conv-end-clear: calc(var(--comp-clear) + var(--sp-5));
   --conv-jump-bottom: calc(var(--comp-stack-h) + var(--sp-5));
-}
-:root[data-theme="day"] {
-  --proj-text-mix: 48%;
-  --proj-bg-mix: 12%;
-  --proj-border-mix: 38%;
-  --proj-rail-mix: 72%;
 }
 
 [hidden] { display: none !important; }
@@ -104,7 +83,7 @@
 .team-acts { flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); }
 .team-chev { flex: none; position: relative; overflow: hidden; display: grid; place-items: center; width: var(--team-chev-s); height: var(--team-chev-s); padding: 0; border: 0; border-radius: 50%; background: var(--fill); color: var(--ink-quiet); cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast); }
 .team-chev:hover { background: var(--fill-hover); color: var(--ink); }
-.team-chev .ico { width: var(--chev); height: var(--chev); transition: transform var(--dur-fast) var(--ease); }
+.team-chev .ico, .team-fold .ico, .srow-chev .ico { width: var(--chev); height: var(--chev); transition: transform var(--dur-fast) var(--ease); }
 .team.is-folded .team-chev .ico { transform: rotate(var(--team-chev-fold)); }
 .team.has-proj.is-folded .team-chev { background: var(--proj-accent-bg); color: var(--proj-accent-text); }
 .team-more { flex: none; }
@@ -118,7 +97,6 @@
 .team.has-needs .team-doing { color: var(--ink); }
 .team-fold { display: inline-flex; align-items: center; gap: var(--sp-1); justify-self: start; min-height: var(--btn-h); padding: 0 var(--sp-3); margin-left: calc(var(--sp-3) * -1); border: 0; border-radius: var(--r-btn); background: transparent; color: var(--ink-quiet); font: inherit; font-family: var(--font-data); font-size: var(--fs-small); cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast); }
 .team-fold:hover { background: var(--fill); color: var(--ink); }
-.team-fold .ico { width: var(--chev); height: var(--chev); transition: transform var(--dur-fast) var(--ease); }
 .team:not(.is-folded) .team-fold .ico { transform: rotate(var(--srow-chev-open)); }
 /* collapsed repo/project/team summary card: compact strip with accented name, live counts, and one-click expand */
 .team.is-folded { gap: 0; }
@@ -143,8 +121,7 @@
 .srow:hover, .srow:focus-visible { background: var(--fill); }
 .srow.is-expanded { background: var(--fill); border-color: var(--hairline); }
 .srow.is-open { background: var(--tab-on); }
-.srow.is-needs { box-shadow: inset var(--focus-w) 0 0 var(--vermilion); }
-.srow.is-stalled { box-shadow: inset var(--focus-w) 0 0 var(--vermilion); }
+.srow.is-needs, .srow.is-stalled { box-shadow: inset var(--focus-w) 0 0 var(--vermilion); }
 .srow.is-dim, .srow.is-dragsrc { opacity: var(--dim); }
 
 /* a narrow column whose name would be squeezed by what follows it puts that on a line of its own */
@@ -160,7 +137,6 @@
 .srow-age { flex: 0 1 auto; min-width: 0; font-size: var(--fs-micro); color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .srow-chev { flex: none; position: relative; overflow: hidden; display: grid; place-items: center; width: var(--srow-chev-s); height: var(--srow-chev-s); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink-faint); cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast); }
 .srow-chev:hover { background: var(--fill-hover); color: var(--ink); }
-.srow-chev .ico { width: var(--chev); height: var(--chev); transition: transform var(--dur-fast) var(--ease); }
 .srow.is-expanded .srow-chev { color: var(--ink); }
 .srow.is-expanded .srow-chev .ico { transform: rotate(var(--srow-chev-open)); }
 
@@ -175,7 +151,7 @@
 .srow-say { margin: 0; font-size: var(--fs-small); color: var(--ink-quiet); display: -webkit-box; -webkit-line-clamp: var(--say-lines-open); -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .srow-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); min-width: 0; }
 .srow-chip { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--srow-chip-h); padding: 0 var(--sp-2); border-radius: var(--r-item); background: var(--fill); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); max-width: 100%; overflow-wrap: anywhere; }
-.srow-chip.is-proj {
+.srow-chip.is-proj, .cv-comp-proj {
   --proj-accent-text: color-mix(in oklab, var(--proj-accent) var(--proj-text-mix), var(--ink));
   --proj-accent-bg: color-mix(in srgb, var(--proj-accent) var(--proj-bg-mix), transparent);
   --proj-accent-border: color-mix(in srgb, var(--proj-accent) var(--proj-border-mix), transparent);
@@ -183,8 +159,7 @@
   color: var(--proj-accent-text);
   box-shadow: inset 0 0 0 var(--hair) var(--proj-accent-border);
 }
-.srow-chip .srow-pdot { width: var(--pdot); height: var(--pdot); }
-.srow-chip .proj-dot { flex: none; width: var(--proj-dot-s); height: var(--proj-dot-s); border-radius: 50%; background: var(--proj-accent); }
+.srow-chip .proj-dot, .cv-comp-proj .proj-dot { flex: none; width: var(--proj-dot-s); height: var(--proj-dot-s); border-radius: 50%; background: var(--proj-accent); }
 .srow-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); padding-top: var(--sp-1); cursor: default; }
 .srow-act { min-height: var(--srow-act-h); padding: 0 var(--sp-3); font-size: var(--fs-small); }
 
@@ -308,14 +283,7 @@ body.is-conv .comp-wrap .comp {
   border-radius: var(--r-item);
   font-family: var(--font-data);
   font-size: var(--fs-micro);
-  --proj-accent-text: color-mix(in oklab, var(--proj-accent) var(--proj-text-mix), var(--ink));
-  --proj-accent-bg: color-mix(in srgb, var(--proj-accent) var(--proj-bg-mix), transparent);
-  --proj-accent-border: color-mix(in srgb, var(--proj-accent) var(--proj-border-mix), transparent);
-  background: var(--proj-accent-bg);
-  color: var(--proj-accent-text);
-  box-shadow: inset 0 0 0 var(--hair) var(--proj-accent-border);
 }
-.cv-comp-proj .proj-dot { flex: none; width: var(--proj-dot-s); height: var(--proj-dot-s); border-radius: 50%; background: var(--proj-accent); }
 
 /* a window wider than 1920 px: the conversation keeps its reading width and stands on the screen's middle, above the
    composer, with the open session's actions over it. */
@@ -360,16 +328,14 @@ body.is-conv .comp-wrap .comp {
 .rl-who { display: grid; gap: var(--sp-1); min-width: 0; }
 .rl-nm { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: var(--w-med); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .rl-nm:hover { text-decoration: underline; text-decoration-color: var(--ink-faint); text-underline-offset: var(--underline-off); }
-.rl-sub { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); overflow-wrap: anywhere; }
+.rl-sub, .rl-row .rl-r-sub { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); overflow-wrap: anywhere; }
 .rl-item .ask { gap: var(--sp-2); }
 .rl-item .opt { min-height: var(--btn-h); }
 .rl-row { display: grid; gap: 0; width: 100%; min-height: var(--rl-row-h); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--r-inner); background: transparent; color: var(--ink-quiet); font: inherit; font-size: var(--fs-small); text-align: left; cursor: pointer; }
 .rl-row:hover { background: var(--fill); color: var(--ink); }
 .rl-row .rl-r-nm { color: var(--ink); overflow-wrap: anywhere; }
-.rl-row .rl-r-sub { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); overflow-wrap: anywhere; }
 .rl-row.danger .rl-r-nm { color: var(--vermilion); }
-.rl-acts { display: grid; gap: var(--sp-1); }
-.rl-rows { display: grid; gap: var(--sp-1); }
+.rl-acts, .rl-rows { display: grid; gap: var(--sp-1); }
 .rl-prov { display: grid; gap: var(--sp-1); min-width: 0; }
 .rl-prov .ph { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
 .rl-prov .ph > span:first-child { min-width: 0; overflow-wrap: anywhere; }

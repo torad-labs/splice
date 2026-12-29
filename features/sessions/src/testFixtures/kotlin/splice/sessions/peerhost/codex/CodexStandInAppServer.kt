@@ -24,6 +24,8 @@ class CodexStandInAppServer(
     socket: Path,
     private val thread: String,
     private val status: String = "idle",
+    /** What the server does on the open WebSocket before it reads the first request. */
+    private val beforeReading: CodexStandInAppServer.(OutputStream) -> Unit = {},
 ) : AutoCloseable {
     /** The params of the turn/start the peer sent. */
     val turnStart = CompletableFuture<JsonObject>()
@@ -49,6 +51,7 @@ class CodexStandInAppServer(
             val input = DataInputStream(Channels.newInputStream(channel).buffered())
             val output = Channels.newOutputStream(channel)
             upgrade(input, output)
+            beforeReading(output)
             var message = read(input)
             while (message != null) {
                 answer(Json.parseToJsonElement(message).jsonObject, output)
@@ -110,7 +113,8 @@ class CodexStandInAppServer(
         return if (first and OPCODE_MASK == CLOSE_FRAME) null else text.toString(Charsets.UTF_8)
     }
 
-    private fun send(output: OutputStream, text: String) {
+    /** Sends [text] as one text frame. */
+    fun send(output: OutputStream, text: String) {
         val bytes = text.toByteArray(Charsets.UTF_8)
         val head = when {
             bytes.size < SHORT_LENGTH -> byteArrayOf(TEXT_FRAME.toByte(), bytes.size.toByte())

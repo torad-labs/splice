@@ -122,7 +122,7 @@ internal class CodexDesktopThread(
             "client-status-changed" -> {
                 val disconnected = JsonScalars.str(params, "status") == "disconnected"
                 if (JsonScalars.str(params, "clientId") == owner && disconnected) {
-                    events.send(CodexEvent("thread/closed", buildJsonObject { put(CODEX_THREAD_ID_FIELD, thread) }))
+                    events.send(CodexEvent(THREAD_CLOSED, buildJsonObject { put(CODEX_THREAD_ID_FIELD, thread) }))
                     firstStatus.complete(null)
                     close()
                 }
@@ -143,7 +143,7 @@ internal class CodexDesktopThread(
             lastStatus = status
             events.send(
                 CodexEvent(
-                    "thread/status/changed",
+                    THREAD_STATUS_CHANGED,
                     buildJsonObject {
                         put(CODEX_THREAD_ID_FIELD, thread)
                         put("status", buildJsonObject { put("type", status) })
@@ -194,7 +194,7 @@ internal class CodexDesktopThread(
                 val gone = answer is CodexIpcAnswer.Error && answer.reason == "no-client-found"
                 val changed = answer is CodexIpcAnswer.Result && actual != expected
                 if (gone || changed) {
-                    events.send(CodexEvent("thread/closed", buildJsonObject { put(CODEX_THREAD_ID_FIELD, thread) }))
+                    events.send(CodexEvent(THREAD_CLOSED, buildJsonObject { put(CODEX_THREAD_ID_FIELD, thread) }))
                     close()
                     true
                 } else {

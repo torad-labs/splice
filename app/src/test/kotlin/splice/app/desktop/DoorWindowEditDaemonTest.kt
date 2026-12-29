@@ -5,7 +5,6 @@
 // supports1m.
 package splice.app.desktop
 
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
@@ -38,35 +37,9 @@ import splice.head.awaitListening
 import splice.setup.testing.BesideDesktop
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
-import java.util.concurrent.Executors
-
-/** An Anthropic Messages provider whose list names one model, Claude Opus 5.5. */
-private class OpusProvider {
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    private val pool = Executors.newCachedThreadPool()
-    val baseUrl get() = "http://127.0.0.1:${server.address.port}"
-
-    init {
-        server.executor = pool
-        server.createContext("/") { exchange ->
-            val _ = exchange.requestBody.readBytes()
-            val body = """{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5"}]}""".toByteArray()
-            exchange.responseHeaders.add("Content-Type", "application/json")
-            exchange.sendResponseHeaders(OK, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
-        }
-        server.start()
-    }
-
-    fun stop() {
-        server.stop(0)
-        pool.shutdownNow()
-    }
-}
 
 class DoorWindowEditDaemonTest {
     private val client = HttpClient(CIO)
@@ -82,7 +55,7 @@ class DoorWindowEditDaemonTest {
             "SPLICE_STATE_DIR" to tmp.resolve("state").toString(),
         )
         val env = EnvReader { fixture[it] }
-        val provider = OpusProvider()
+        val provider = ModelListServer(OPUS_LISTING)
         val key = tmp.resolve("anthropic.json").also { Files.writeString(it, """{"api_key":"sk-fixture"}""") }
         val file = tmp.resolve("splice.toml")
         val boot = toml(provider.baseUrl, key, window = 200_000)
@@ -99,7 +72,7 @@ class DoorWindowEditDaemonTest {
                 }
             }
         } finally {
-            provider.stop()
+            provider.close()
             client.close()
         }
     }
@@ -116,15 +89,13 @@ class DoorWindowEditDaemonTest {
         daemon.start()
         try {
             awaitListening(controlPort)
+            awaitSupports1m(desktop, expected = false)
             assertEquals(Opus(supports1m = false, window = 200_000), opus(paths, desktop))
 
             Files.writeString(file, boot.replace("context_window = 200000", "context_window = 1000000"))
             Files.setLastModifiedTime(file, FileTime.fromMillis(2_000))
             // Nothing reads the door now: only the daemon's own beat can notice the edit.
-            var seen: Boolean? = null
-            withTimeoutOrNull(WAIT_MS) {
-                while (supports1m(desktop).also { seen = it } != true) delay(POLL_MS)
-            } ?: fail<Unit>("Desktop's model list never took the edited window within ${WAIT_MS}ms; supports1m $seen")
+            awaitSupports1m(desktop, expected = true)
             assertEquals(Opus(supports1m = true, window = 1_000_000), opus(paths, desktop))
         } finally {
             daemon.stop()
@@ -133,7 +104,7 @@ class DoorWindowEditDaemonTest {
 
     /** What Desktop's model list says of Claude Opus 5.5, and the window the door's GET /door/v1/models gives it
      *  when Desktop asks with its key (gateway discovery, the list a running Desktop reads). */
-    private data class Opus(val supports1m: Boolean, val window: Long)
+    private data class Opus(val supports1m: Boolean?, val window: Long)
 
     private suspend fun opus(paths: StatePaths, desktop: Path): Opus {
         val key = DesktopKey(paths.desktopKeyFile) {}.get()
@@ -144,7 +115,15 @@ class DoorWindowEditDaemonTest {
         // Read as discovery reads a model list (ListedRows, ListedWindows).
         val rows = ListedRows.of(json.parseToJsonElement(answer.bodyAsText())).orEmpty()
         val row = rows.single { ListedRows.id(it) == OPUS }
-        return Opus(supports1m(desktop) == true, checkNotNull(ListedWindows.context(row)) { "no window in $row" })
+        return Opus(supports1m(desktop), checkNotNull(ListedWindows.context(row)) { "no window in $row" })
+    }
+
+    /** Waits for Desktop's model list to name Claude Opus 5.5 with [expected] as its 1M variant. */
+    private suspend fun awaitSupports1m(desktop: Path, expected: Boolean) {
+        var seen: Boolean? = null
+        withTimeoutOrNull(WAIT_MS) {
+            while (supports1m(desktop).also { seen = it } != expected) delay(POLL_MS)
+        } ?: fail<Unit>("Desktop's model list never said supports1m $expected within ${WAIT_MS}ms; it said $seen")
     }
 
     /** Whether Desktop's model list gives Claude Opus 5.5 its 1M variant; null while the list does not name it. */
@@ -173,7 +152,6 @@ class DoorWindowEditDaemonTest {
 }
 
 private const val OPUS = "claude-opus-5-5"
-private const val OK = 200
 
 // How long the daemon's beat (every 2 s) may take to publish the edited window, and how often the test looks.
 private const val WAIT_MS = 20_000L

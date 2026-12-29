@@ -8,6 +8,7 @@ import java.time.LocalTime
 import java.time.Month
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.temporal.ChronoField
 import java.util.concurrent.TimeUnit
 
 /** A plan limit as a client wrote it into its conversation. */
@@ -25,16 +26,24 @@ private val OLD_REPLY = Regex("""^\W*Individual quota reached\.""")
 
 private val EPOCH = Regex("""limit reached\|(\d{10})\b""")
 private val RELATIVE = Regex("""(?:resets?|try again) in ((?:\d+\s*[a-z]+[\s,]*(?:and )?)+)""", RegexOption.IGNORE_CASE)
-private val SPAN = Regex("""(\d+)\s*(d|h|m|s)""", RegexOption.IGNORE_CASE)
+private val SPAN = Regex("""(\d+)\s*([a-z]+)""", RegexOption.IGNORE_CASE)
+private val UNIT_MS: Map<String, Long> = buildMap {
+    listOf("s", "sec", "secs", "second", "seconds").forEach { put(it, TimeUnit.SECONDS.toMillis(1)) }
+    listOf("m", "min", "mins", "minute", "minutes").forEach { put(it, TimeUnit.MINUTES.toMillis(1)) }
+    listOf("h", "hr", "hrs", "hour", "hours").forEach { put(it, TimeUnit.HOURS.toMillis(1)) }
+    listOf("d", "day", "days").forEach { put(it, TimeUnit.DAYS.toMillis(1)) }
+    listOf("w", "week", "weeks").forEach { put(it, TimeUnit.DAYS.toMillis(DAYS_A_WEEK)) }
+}
 private val CLOCK = Regex(
-    """(?:resets?|until|try again)(?: at| on)? """ +
+    """(?i:resets?|until|try again)(?: at| on)? """ +
         """(?:([A-Z][a-z]{2})[a-z]* (\d{1,2})(?:,? at|,)? )?(\d{1,2})(?::(\d{2}))? ?([AaPp])[Mm]""",
 )
-private val ZONE = Regex("""\(([A-Za-z]+/[A-Za-z_/]+)\)""")
+private val ZONE = Regex("""\((UTC|GMT|[A-Za-z]+(?:/[A-Za-z0-9_+-]+)+)\)""")
 
 // why: an ordinary reply that merely discusses a limit is longer than the client's own one or two sentences.
 private const val MAX_OLD_REPLY_CHARS = 400
 private const val HALF_DAY = 12
+private const val DAYS_A_WEEK = 7L
 
 /** The hour's place among the groups of [CLOCK], after the month and the day. */
 private const val HOUR_GROUP = 3
@@ -55,14 +64,19 @@ internal class LimitText(private val zone: ZoneId = ZoneId.systemDefault()) {
             ?: RELATIVE.find(text)?.let { relative(it.groupValues[1], atMs) }
             ?: CLOCK.find(text)?.let { clock(it, text, atMs) }
 
-    private fun relative(span: String, atMs: Long): Long = atMs + SPAN.findAll(span).sumOf { part ->
-        val count = part.groupValues[1].toLong()
-        when (part.groupValues[2].lowercase()) {
-            "d" -> TimeUnit.DAYS.toMillis(count)
-            "h" -> TimeUnit.HOURS.toMillis(count)
-            "m" -> TimeUnit.MINUTES.toMillis(count)
-            else -> TimeUnit.SECONDS.toMillis(count)
+    /** Null for a span in a unit of no fixed length, such as a month, or one too long to count. */
+    private fun relative(span: String, atMs: Long): Long? = try {
+        SPAN.findAll(span).fold(atMs) { sum, part ->
+            val (count, unit) = part.destructured
+            val unitMs = UNIT_MS[unit.lowercase()] ?: return null
+            Math.addExact(sum, Math.multiplyExact(count.toLong(), unitMs))
         }
+    } catch (failure: NumberFormatException) {
+        HandledFailures.record("session_wake.limit_span_digits", failure)
+        null
+    } catch (failure: ArithmeticException) {
+        HandledFailures.record("session_wake.limit_span_length", failure)
+        null
     }
 
     /** A clock time with no day is the next one after the limit; a day already past is next year's. */
@@ -86,13 +100,16 @@ internal class LimitText(private val zone: ZoneId = ZoneId.systemDefault()) {
 
     private fun day(match: MatchResult, at: ZonedDateTime): LocalDate? {
         val (month, day) = match.groupValues.drop(1)
-        val named = Month.entries.firstOrNull { month.isNotEmpty() && it.name.startsWith(month.uppercase()) }
-        return named?.let { LocalDate.of(at.year, it, day.toInt()) }
+        if (month.isEmpty()) return null
+        val named = Month.entries.firstOrNull { it.name.startsWith(month.uppercase()) }
+            ?: throw DateTimeException("no month is called $month")
+        return LocalDate.of(at.year, named, day.toInt())
     }
 
     private fun time(match: MatchResult): LocalTime {
         val (hour, minute, half) = match.groupValues.drop(HOUR_GROUP)
         val afternoon = if (half.lowercase() == "p") HALF_DAY else 0
-        return LocalTime.of(hour.toInt() % HALF_DAY + afternoon, minute.ifEmpty { "0" }.toInt())
+        val onClock = ChronoField.CLOCK_HOUR_OF_AMPM.checkValidIntValue(hour.toLong())
+        return LocalTime.of(onClock % HALF_DAY + afternoon, minute.ifEmpty { "0" }.toInt())
     }
 }

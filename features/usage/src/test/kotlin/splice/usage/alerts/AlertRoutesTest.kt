@@ -26,7 +26,7 @@ class AlertRoutesTest {
 
     @Test
     fun `a webhook that never answers is named a timeout without its path`(@TempDir tmp: Path) {
-        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { silent ->
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { silent ->
             val error = testSend(tmp, "http://127.0.0.1:${silent.localPort}/hook/$SECRET")
 
             assertFalse(SECRET in error || "/hook" in error, "no part of the path is answered: $error")

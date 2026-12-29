@@ -73,8 +73,9 @@ private class ProbeAuth : RefreshableAuthProvider {
 }
 
 /** Run in a second JVM by RequestHeapBudgetTest, at the heap the daemon runs with: a head on its default
- *  policy takes args[0] Messages requests of args[1] bytes AT ONCE, and the process exits 0 only when every
- *  one is answered with a completed turn. The sender streams its bodies and the upstream drains and
+ *  policy takes args[0] Messages requests of args[1] bytes AT ONCE, and the process exits 0 only when at least
+ *  one is answered with a completed turn and every other one is too, or is refused with a 529
+ *  overloaded_error. The sender streams its bodies and the upstream drains and
  *  discards them, so what this JVM's heap holds is the head's own footprint: the request bytes, the text
  *  decoded from them, the parsed tree and the translated request, per request in flight.
  *  args[2] is the scratch directory the head keeps its state in. */

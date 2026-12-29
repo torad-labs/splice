@@ -130,8 +130,9 @@ class AnotherTurnsRateLimitTest {
                 head.reachedProvider(),
                 "the provider answers each turn itself, so a lifted limit is never missed: $body",
             )
-            assertEquals(firstStatus, next.status.value, "its refusal reaches the client as the first one did: $body")
-            assertEquals(errorType(firstBody), errorType(body), "with the same error: $body")
+            val limited = 429 to "rate_limit_error"
+            assertEquals(limited, firstStatus to errorType(firstBody), "the first refusal: $firstBody")
+            assertEquals(limited, next.status.value to errorType(body), "and the next: $body")
             // The head's line for a usage limit (failure-handling slice 2), as the first turn's was.
             assertTrue("is at its usage limit" in body, "the client is told it is a rate limit: $body")
             assertTrue("holding" !in body, "never splice's own hold: $body")

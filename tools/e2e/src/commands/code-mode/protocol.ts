@@ -1,5 +1,5 @@
-import { isPyObj, type PyValue } from "../../compat/python-json.ts";
-import { get, iter, pyEq } from "../../compat/python-values.ts";
+import { dumps, isPyObj, obj, type PyValue } from "../../compat/python-json.ts";
+import { cpCompare, get, iter, pyEq } from "../../compat/python-values.ts";
 
 export const MAX_REQUESTS = 64;
 export const INPUT_BUDGET = 400_000;
@@ -26,3 +26,20 @@ export function execNamespaced(list: PyValue): boolean {
 export const int = (n: number | bigint): PyValue => ({ __pyNum: String(n), isFloat: false });
 export const isExactInt = (v: PyValue): v is { __pyNum: string; isFloat: false } =>
   typeof v === "object" && v !== null && "__pyNum" in v && !(v as { isFloat: boolean }).isFloat;
+
+/** A synthetic client tool's declaration: every property required, none beside them. */
+export function toolDefinition(name: string, description: string, properties: [string, PyValue][]): PyValue {
+  return obj([["name", name], ["description", description], ["input_schema", obj([
+    ["type", "object"], ["properties", obj(properties)], ["required", properties.map(([k]) => k)],
+    ["additionalProperties", false],
+  ])]]);
+}
+
+/** The value with every object's keys in code-point order, as json.dumps(sort_keys=True) writes them. */
+export function sortKeys(v: PyValue): PyValue {
+  if (Array.isArray(v)) return v.map(sortKeys);
+  if (isPyObj(v)) return obj([...v.__pyObj].sort(([a], [b]) => cpCompare(a, b)).map(([k, y]) => [k, sortKeys(y)]));
+  return v;
+}
+/** json.dumps(v, sort_keys=True) with the default separators: the call signatures and the fixture and catalog hashes. */
+export const sortKeysDump = (v: PyValue): string => dumps(sortKeys(v));

@@ -14,10 +14,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.index.WireBlockIndex
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
@@ -53,12 +50,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
-private object ReplayRequestAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("fixture-token", "fixture-account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fixture")
-}
-
 private class ReplayRequestProvider(state: Path, cache: Boolean) : ResponsesProvider(
     tuning = ProviderTuning(
         name = ProviderName(key = "claudex", label = "claudex"),
@@ -68,7 +59,7 @@ private class ReplayRequestProvider(state: Path, cache: Boolean) : ResponsesProv
             defaultContextWindow = 400_000,
         ),
         pinnedModel = "gpt-5.6-sol",
-        auth = ReplayRequestAuth,
+        auth = FixtureAuth,
         locations = ProviderLocations(baseUrl = "https://fixture.invalid", stateDir = state),
         watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
     ),
@@ -84,18 +75,9 @@ private class ReplayRequestProvider(state: Path, cache: Boolean) : ResponsesProv
 }
 
 /** Replays any legacy envelope the actual translator delivered, rather than manufacturing one for input. */
-private class ReplayRequestSink : WireSink {
+private class ReplayRequestSink : WireSink by NullSink() {
     val envelopes = mutableListOf<JsonObject>()
-    private var next = 0
-    override suspend fun openText(): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun openThinking(): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun openTool(id: String, name: String): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-    override suspend fun closeBlock(index: WireBlockIndex) = Unit
-    override suspend fun closeAll() = Unit
-    override suspend fun addTextBlock(text: String) = Unit
+
     override suspend fun addRedactedThinking(data: String) {
         envelopes += buildJsonObject {
             put("type", "redacted_thinking")

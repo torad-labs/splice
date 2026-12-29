@@ -31,9 +31,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.WatchdogBudget
@@ -94,21 +91,12 @@ private const val SESSION = "sess-paced-release"
 private const val REQUEST =
     """{"model":"claude-paced--paced-1","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"go"}]}"""
 
-private class PacedAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.ApiKey("held-secret", "x-api-key", "")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
-
 /** One answer of the upstream: [burst] in one write, then, once [gate] opens (at once when there is none), [rest]. */
 private data class PacedAnswer(
     val burst: List<String>,
     val rest: List<String> = emptyList(),
     val gate: CountDownLatch? = null,
 ) {
-    /** System.nanoTime() once the burst has left the upstream. */
-    val burstSent = CompletableFuture<Long>()
-
     /** System.nanoTime() once the answer's last byte has left the upstream. */
     val lastByte = CompletableFuture<Long>()
 }
@@ -178,7 +166,6 @@ private class PacedUpstream : AutoCloseable {
         val out = socket.getOutputStream()
         out.write((RESPONSE_HEAD + turn.burst.joinToString("")).toByteArray())
         out.flush()
-        turn.burstSent.complete(System.nanoTime())
         turn.gate?.await(GATE_SECONDS, TimeUnit.SECONDS)
         out.write(turn.rest.joinToString("").toByteArray())
         out.flush()
@@ -215,7 +202,7 @@ class HeadServerPacedReleaseTest {
                         defaultContextWindow = 200_000,
                     ),
                     pinnedModel = "paced-1",
-                    auth = PacedAuth(),
+                    auth = HeldKeyAuth(),
                     locations = ProviderLocations(baseUrl = upstream.url),
                     watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
                 ),
@@ -398,14 +385,16 @@ class HeadServerPacedReleaseTest {
         )
         val read = turn(answer) { line -> if (lastWord in line) readAll.countDown() }
 
-        val burstSent = answer.burstSent.get(GATE_SECONDS, TimeUnit.SECONDS)
         val deltas = read.filter { deltaText(it) != null }
         assertEquals(wordsText(), deltas.joinToString("") { deltaText(it).orEmpty() }, "every delta reached the client")
-        val spreadMs = msBetween(burstSent, deltas.last().atNanos)
+        // The end left the upstream only after the client read the last word, so the pacer let the burst go by itself.
+        val lastByte = answer.lastByte.get(GATE_SECONDS, TimeUnit.SECONDS)
+        assertTrue(deltas.last().atNanos < lastByte, "the burst waited for the frames behind it")
+        val spreadMs = msBetween(deltas.first().atNanos, deltas.last().atNanos)
         assertTrue(
             spreadMs >= WINDOW_MS / 2,
-            "the burst is spread, not dumped: its last delta reached the client $spreadMs ms after the upstream " +
-                "sent it, and the window is $WINDOW_MS ms",
+            "the burst is spread, not dumped: its last delta reached the client $spreadMs ms after its first, " +
+                "and the window is $WINDOW_MS ms",
         )
     }
 }

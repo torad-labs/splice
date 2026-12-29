@@ -28,9 +28,6 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.prompt.HeadSystemPrompt
@@ -59,20 +56,14 @@ private const val PROJECT_HEAD_RULES = "rules from the project's head"
 private const val CLIENT_SYSTEM = """[{"type":"text","text":"billing line"},""" +
     """{"type":"text","text":"client rules","cache_control":{"type":"ephemeral"}}]"""
 
-private val SSE_FRAMES = listOf(
+private val SSE_STREAM = listOf(
     "message_start" to """{"type":"message_start","message":{"usage":{"input_tokens":1}}}""",
     "content_block_start" to """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
     "content_block_delta" to """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}""",
     "content_block_stop" to """{"type":"content_block_stop","index":0}""",
     "message_delta" to """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}""",
     "message_stop" to """{"type":"message_stop"}""",
-)
-
-private class AnthropicProjectAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.ApiKey("held-secret", "x-api-key", "")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
+).joinToString("") { (event, data) -> "event: $event\ndata: $data\n\n" }
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class HeadServerProjectPromptAnthropicTest {
@@ -86,13 +77,7 @@ class HeadServerProjectPromptAnthropicTest {
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
-        upstream.createContext("/v1/messages") { ex ->
-            received += ex.requestBody.readAllBytes().decodeToString()
-            val body = SSE_FRAMES.joinToString("") { (event, data) -> "event: $event\ndata: $data\n\n" }.toByteArray()
-            ex.responseHeaders.add("Content-Type", "text/event-stream")
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
+        upstream.answerMessages(received, SSE_STREAM)
         upstream.start()
         project = Files.createDirectories(tmp.resolve("repo"))
         appending = headWith(tmp.resolve("append"), ProjectConfig(systemPrompt = PROJECT_RULES, heads = projectHead()))
@@ -128,7 +113,7 @@ class HeadServerProjectPromptAnthropicTest {
                     defaultContextWindow = 200_000,
                 ),
                 pinnedModel = "kimi-k3",
-                auth = AnthropicProjectAuth(),
+                auth = HeldKeyAuth(),
                 locations = ProviderLocations(baseUrl = "http://127.0.0.1:${upstream.address.port}"),
                 watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
             ),
@@ -157,7 +142,8 @@ class HeadServerProjectPromptAnthropicTest {
         return server
     }
 
-    private suspend fun turn(head: HeadServer, user: String): JsonObject {
+    /** One turn's request exactly as the upstream received it. */
+    private suspend fun wire(head: HeadServer, user: String): String {
         val before = received.size
         val reply = client.post("http://127.0.0.1:${head.port}/v1/messages") {
             header("Content-Type", "application/json")
@@ -169,8 +155,15 @@ class HeadServerProjectPromptAnthropicTest {
             )
         }.bodyAsText()
         assertTrue(reply.contains("message_stop"), "the turn completed: $reply")
-        return Json.parseToJsonElement(received.drop(before).single()).jsonObject
+        return received.drop(before).single()
     }
+
+    private suspend fun turn(head: HeadServer, user: String): JsonObject =
+        Json.parseToJsonElement(wire(head, user)).jsonObject
+
+    /** The system field as [wire] carries it, unparsed: reading it back as JSON would hide a changed escape. */
+    private fun systemBytes(wire: String): String =
+        wire.substringAfter("\"system\":").substringBefore(",\"messages\":")
 
     private fun JsonArray.texts() = map { it.jsonObject.getValue("text").jsonPrimitive.content }
 
@@ -196,9 +189,10 @@ class HeadServerProjectPromptAnthropicTest {
 
     @Test
     fun `the system field is byte-identical from one turn to the next so the cached prefix holds`() = runBlocking {
-        val first = turn(appending, "first").getValue("system").toString()
-        val second = turn(appending, "a different second message").getValue("system").toString()
+        val first = systemBytes(wire(appending, "first"))
+        val second = systemBytes(wire(appending, "a different second message"))
 
+        assertTrue(PROJECT_HEAD_RULES in first, "the slice holds the system field: $first")
         assertEquals(first, second)
     }
 

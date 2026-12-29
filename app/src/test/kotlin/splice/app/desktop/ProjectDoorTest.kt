@@ -173,9 +173,13 @@ private class ProjectFixture(private val home: Path, tmp: Path) {
      *  while its last process is still ending has two live ones. */
     private fun resumedRequests(key: String) {
         val ended = ProcessBuilder(executable.toString(), "-c", "read -r line").directory(root.toFile()).start()
-        val leftover = register(ended.pid(), stale = false)
-        assertEquals(OFFERED, ask(key), "another live process of the same session")
-        ended.destroyForcibly().waitFor()
+        val leftover = try {
+            register(ended.pid(), stale = false).also {
+                assertEquals(OFFERED, ask(key), "another live process of the same session")
+            }
+        } finally {
+            ended.destroyForcibly().waitFor()
+        }
         assertEquals(OFFERED, ask(key), "a dead process's leftover registration")
         Files.delete(leftover)
     }

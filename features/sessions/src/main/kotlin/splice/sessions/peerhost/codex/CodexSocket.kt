@@ -15,6 +15,7 @@ import java.nio.channels.SocketChannel
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.locks.ReentrantLock
 
 // why: the cap on one Codex message; a thread read with turns stays under it.
 private const val MAX_MESSAGE_BYTES = 8_388_608
@@ -46,39 +47,42 @@ private const val FIN = 0x80 // why: RFC 6455 5.2, the first byte's high bit mar
 private const val MASK_BIT = 0x80 // why: RFC 6455 5.2, the second byte's high bit marks a masked payload.
 private const val BYTE = 0xFF // why: one byte's bits, to take a length apart a byte at a time.
 private const val SHIFT_BYTE = 8 // why: the bits in a byte, the step between a length's bytes.
+private const val OP_CONTINUATION = 0x0 // why: RFC 6455 5.2, the opcode of a message's frames after its first.
 private const val OP_TEXT = 0x1 // why: RFC 6455 5.2, the opcode of a text frame.
 private const val OP_CLOSE = 0x8 // why: RFC 6455 5.2, the opcode of a close; it and above are control frames.
 private const val OP_PING = 0x9 // why: RFC 6455 5.2, the opcode of a ping.
 private const val OP_PONG = 0xA // why: RFC 6455 5.2, the opcode of a pong.
 private const val ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 private const val ACCEPT_HEADER = "Sec-WebSocket-Accept"
-private const val SWITCHING = "HTTP/1.1 101"
+private const val HEADERS_END = "\r\n\r\n"
+private val SWITCHING = listOf("HTTP/1.1", "101")
 
 /** One WebSocket over a connected Unix socket. [send] may be called from any thread; [receive] from one at a time. */
 internal class CodexSocket(private val channel: SocketChannel) : AutoCloseable {
     private val input = DataInputStream(Channels.newInputStream(channel).buffered())
     private val output: OutputStream = Channels.newOutputStream(channel)
     private val random = SecureRandom()
-    private val ioLock = Any()
+    private val writing = ReentrantLock()
 
     /** Asks for the upgrade and checks the answer: true once the WebSocket is open. */
     public fun handshake(): Boolean {
         val key = Base64.getEncoder().encodeToString(ByteArray(NONCE_BYTES).also(random::nextBytes))
         val request = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
             "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n\r\n"
-        synchronized(ioLock) {
-            output.write(request.toByteArray(Charsets.US_ASCII))
-            output.flush()
-        }
+        write(request.toByteArray(Charsets.US_ASCII))
         val lines = headers(input).split("\r\n")
-        val accept = lines.drop(1)
-            .firstOrNull { line -> line.substringBefore(':').trim().equals(ACCEPT_HEADER, ignoreCase = true) }
-            ?.substringAfter(':')?.trim()
         val expected = Base64.getEncoder().encodeToString(
             MessageDigest.getInstance("SHA-1").digest((key + ACCEPT_GUID).toByteArray(Charsets.US_ASCII)),
         )
-        return lines.first().startsWith(SWITCHING) && accept == expected
+        return lines.first().split(' ').take(SWITCHING.size) == SWITCHING &&
+            header(lines, "Upgrade").equals("websocket", ignoreCase = true) &&
+            header(lines, "Connection").orEmpty().split(',').any { it.trim().equals("upgrade", ignoreCase = true) } &&
+            header(lines, ACCEPT_HEADER) == expected
     }
+
+    private fun header(lines: List<String>, name: String): String? = lines.drop(1)
+        .firstOrNull { line -> line.substringBefore(':').trim().equals(name, ignoreCase = true) }
+        ?.substringAfter(':')?.trim()
 
     /** Sends [text] as one text frame. */
     public fun send(text: String) {
@@ -88,11 +92,16 @@ internal class CodexSocket(private val channel: SocketChannel) : AutoCloseable {
     /** The next whole text message, answering pings on the way; null once the server closed or the socket ended. */
     public fun receive(): String? {
         val message = ByteArrayOutputStream()
+        var expected = OP_TEXT
         while (true) {
             val frame = next() ?: return null
             if (frame.control()) {
                 if (!answered(frame)) return null
             } else {
+                if (frame.opcode != expected) {
+                    throw IOException("the Codex app-server sent a frame that is not the next of a text message")
+                }
+                expected = OP_CONTINUATION
                 message.write(frame.payload)
                 if (message.size() > MAX_MESSAGE_BYTES) throw IOException("a Codex message passed 8 MiB")
                 if (frame.fin) return message.toString(Charsets.UTF_8)
@@ -139,7 +148,7 @@ internal class CodexSocket(private val channel: SocketChannel) : AutoCloseable {
         return Frame(first and FIN != 0, first and OPCODE_MASK, payload)
     }
 
-    /** One masked frame, written whole under the lock so frames from two threads never interleave. */
+    /** One masked frame, written whole so frames from two threads never interleave. */
     private fun frame(opcode: Int, payload: ByteArray) {
         val head = ByteArrayOutputStream()
         head.write(FIN or opcode)
@@ -163,19 +172,33 @@ internal class CodexSocket(private val channel: SocketChannel) : AutoCloseable {
         val masked = ByteArray(payload.size) { index ->
             (payload[index].toInt() xor mask[index % MASK_BYTES].toInt()).toByte()
         }
-        synchronized(ioLock) {
-            output.write(head.toByteArray() + masked)
+        write(head.toByteArray() + masked)
+    }
+
+    /** Writes [bytes] whole. An interrupt ends the wait for another thread's frame as it ends the write itself. */
+    private fun write(bytes: ByteArray) {
+        writing.lockInterruptibly()
+        try {
+            output.write(bytes)
             output.flush()
+        } finally {
+            writing.unlock()
         }
     }
 
     /** The upgrade answer's status line and headers, up to the blank line that ends them. */
     private fun headers(stream: InputStream): String {
         val read = ByteArrayOutputStream()
-        while (!read.toString(Charsets.US_ASCII).endsWith("\r\n\r\n")) {
-            val byte = stream.read()
-            if (byte < 0 || read.size() > MAX_HANDSHAKE_BYTES) throw IOException("the Codex app-server did not upgrade")
+        var matched = 0
+        while (matched < HEADERS_END.length) {
+            val byte = if (read.size() < MAX_HANDSHAKE_BYTES) stream.read() else -1
+            if (byte < 0) throw IOException("the Codex app-server did not upgrade")
             read.write(byte)
+            matched = when (byte.toChar()) {
+                HEADERS_END[matched] -> matched + 1
+                HEADERS_END.first() -> 1
+                else -> 0
+            }
         }
         return read.toString(Charsets.US_ASCII).trimEnd()
     }

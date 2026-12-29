@@ -129,8 +129,12 @@ class ResponsesCallPairingPropertyTest {
 
     private fun output(kind: Kind, random: Random, marker: String): JsonObject = buildJsonObject {
         // A function call output may answer a function call or a shell call; the generator spells both ids.
-        val shellOwned = kind == Kind.SHELL || kind == Kind.FUNCTION && random.nextBoolean()
-        val owner = if (shellOwned) Kind.SHELL else kind
+        // At times the id is any kind's, so a result can name a call its own kind does not answer.
+        val owner = when {
+            random.nextInt(4) == 0 -> Kind.entries.random(random)
+            kind == Kind.FUNCTION && random.nextBoolean() -> Kind.SHELL
+            else -> kind
+        }
         put("type", kind.output)
         put("call_id", "${owner.name.lowercase()}_${random.nextInt(POOL)}")
         if (kind == Kind.SEARCH) {

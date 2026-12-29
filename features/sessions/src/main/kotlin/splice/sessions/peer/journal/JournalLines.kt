@@ -21,10 +21,11 @@ private const val PEER_KEY_OUTCOME = "outcome"
 
 internal object JournalLines {
 
-    fun parse(line: String): JsonObject? = try {
+    /** The record on [line], or null when it holds none; [reader] names whoever reads it in the failure it records. */
+    fun parse(line: String, reader: String = "journal_lines.parse"): JsonObject? = try {
         JournalRecords.codec.parseToJsonElement(line) as? JsonObject
     } catch (failure: SerializationException) {
-        HandledFailures.record("journal_lines.parse", failure)
+        HandledFailures.record(reader, failure)
         null
     }
 

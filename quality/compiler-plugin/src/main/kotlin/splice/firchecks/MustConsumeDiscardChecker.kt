@@ -156,18 +156,12 @@ internal class MustConsumeDiscardChecker : FirFunctionCallChecker(MppCheckerKind
      *  not guaranteed there, so [child] may be either the holder or its block. Everything else
      *  (a when subject, a branch condition, a `?.` receiver) genuinely consumes the value. */
     private fun carriesValue(parent: FirElement, child: FirElement): Boolean = when (parent) {
-        is FirWhenBranch, is FirWhenExpression -> whenCarriesValue(parent, child)
+        is FirWhenBranch -> yields(parent.result, child)
+        is FirWhenExpression -> parent.branches.any { it === child || yields(it.result, child) }
         is FirCatch -> parent.block === child
         is FirSafeCallExpression -> yields(parent.selector, child)
         is FirElvisExpression -> yields(parent.lhs, child) || yields(parent.rhs, child)
-        is FirTypeOperatorCall, is FirCheckNotNullCall -> wrapperCarriesValue(parent, child)
-        else -> false
-    }
-
-    private fun whenCarriesValue(parent: FirElement, child: FirElement): Boolean = when (parent) {
-        is FirWhenBranch -> yields(parent.result, child)
-        is FirWhenExpression -> parent.branches.any { it === child || yields(it.result, child) }
-        else -> false
+        else -> transparentOperand(parent) === child
     }
 
     /** DR-116, the load-bearing half: does [node]'s value reduce to [child]'s value through
@@ -175,31 +169,25 @@ internal class MustConsumeDiscardChecker : FirFunctionCallChecker(MppCheckerKind
      *  or `!!` (FirCheckNotNullCall) onto containingElements, so a value-position node may BE the
      *  wrapper while the walk's child is still the inner call — identity comparison alone read a
      *  bare `produce() as Int` statement as "not found in this block" and fell to the
-     *  conservative consumed verdict. `is`/`!is` stays non-transparent on purpose: the type test
-     *  consumes the value into a Boolean (pinned by the green bare-is fixture). */
+     *  conservative consumed verdict. */
     private fun yields(node: FirElement?, child: FirElement): Boolean {
         var cur = node
         while (cur !== child) {
-            cur = when {
-                cur is FirTypeOperatorCall && cur.operation in TRANSPARENT_CAST_OPS -> cur.argument
-                cur is FirCheckNotNullCall -> cur.argument
-                else -> return false
-            }
+            cur = transparentOperand(cur) ?: return false
         }
         return true
     }
 
-    /** DR-116: value-transparent wrapper CALLS. `as`/`as?` and `!!` yield exactly the wrapped
-     *  value, so a bare `produce() as Int` statement fell to carriesValue's `else -> false`
-     *  (= consumed) and escaped the wall behind a no-op cast. An `is`/`!is` test stays consuming
-     *  on purpose: it turns the value into a Boolean, and the discarded Boolean is not
-     *  @MustConsume (conservative, never a false positive — pinned by the green bare-is fixture). */
-    private fun wrapperCarriesValue(parent: FirElement, child: FirElement): Boolean = when (parent) {
-        is FirTypeOperatorCall -> parent.operation in TRANSPARENT_CAST_OPS && parent.argument === child
-        is FirCheckNotNullCall -> parent.argument === child
-        else -> false
+    /** DR-116: the operand of a value-transparent wrapper CALL, or null when [node] is not one. `as`/`as?` and `!!`
+     *  yield exactly the wrapped value. An `is`/`!is` test stays consuming on purpose: it turns the value into a
+     *  Boolean, and the discarded Boolean is not @MustConsume (conservative, never a false positive: pinned by the
+     *  green bare-is fixture). */
+    private fun transparentOperand(node: FirElement?): FirElement? = when {
+        node is FirTypeOperatorCall && node.operation in TRANSPARENT_CAST_OPS -> node.argument
+        node is FirCheckNotNullCall -> node.argument
+        else -> null
     }
 }
 
-// FILE SCOPE ON PURPOSE: one shared immutable set for the hot carriesValue dispatch.
+// FILE SCOPE ON PURPOSE: one shared immutable set for the hot transparentOperand dispatch.
 private val TRANSPARENT_CAST_OPS = setOf(FirOperation.AS, FirOperation.SAFE_AS)

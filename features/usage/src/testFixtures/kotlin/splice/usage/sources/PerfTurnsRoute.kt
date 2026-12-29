@@ -6,7 +6,6 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -30,14 +29,12 @@ class PerfTurnsRoute(private val head: UsageHead, clock: WallClock = WallClock {
     ): JsonObject {
         val query = (mapOf("head" to head.key, "since" to "$since", "n" to "$n", "time_zone" to zone) + filters)
             .entries.joinToString("&") { (key, value) -> "$key=$value" }
-        return runBlocking {
-            var body = ""
-            testApplication {
-                application { routing { get("/api/perf/turns") { routes.turns(call) } } }
-                body = client.get("/api/perf/turns?$query").bodyAsText()
-            }
-            Json.parseToJsonElement(body).jsonObject
+        var body = ""
+        testApplication {
+            application { routing { get("/api/perf/turns") { routes.turns(call) } } }
+            body = client.get("/api/perf/turns?$query").bodyAsText()
         }
+        return Json.parseToJsonElement(body).jsonObject
     }
 
     /** The one head's entry of [response]. */

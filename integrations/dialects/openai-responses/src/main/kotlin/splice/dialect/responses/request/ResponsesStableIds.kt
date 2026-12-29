@@ -1,7 +1,3 @@
-// NEW: the two sha256-hex-prefix id derivations. Split out of ResponsesRequestBuilder.kt
-// (2026-08-17, concentration campaign): it already has a real external consumer
-// (ResponsesProvider.kt:54) and is a self-contained derivation with its own constants. Every
-// member kept its identical name and argument list.
 package splice.dialect.responses.request
 
 import splice.core.util.Utf8Wire
@@ -13,11 +9,7 @@ import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 
-/**
- * The two sha256-hex-prefix id derivations. A type rather than the file-level functions they used to
- * be (Kotlin main sources carry no top-level functions); both members keep their old name and
- * argument list, so a call site only gained a receiver.
- */
+/** The ids a request derives from its own content: reasoning storage, prompt cache and tool search. */
 internal class ResponsesStableIds {
 
     /** Storage ignores text block seams and includes image-only openers. It never changes prompt_cache_key. */

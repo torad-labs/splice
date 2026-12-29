@@ -36,7 +36,12 @@ let daemon: ReturnType<typeof Bun.serve> | undefined;
 let home: string | undefined;
 
 afterAll(async () => {
-  for (const { child, signal } of owned) child.kill(signal);
+  // The desk goes only once both have exited: a front still running writes its state back into it.
+  await Promise.all(owned.map(({ child, signal }) => new Promise<void>((done) => {
+    if (child.exitCode !== null || child.signalCode !== null) return done();
+    child.once("exit", () => done());
+    child.kill(signal);
+  })));
   await daemon?.stop(true);
   if (home !== undefined) await rm(home, { recursive: true, force: true });
 });

@@ -651,7 +651,6 @@ integrations/storage/src/main/kotlin/splice/storage/memory/HeapText.kt::Reader
 integrations/tmux/src/main/kotlin/splice/tmux/ForegroundProcess.kt::ForegroundProcess
 integrations/tmux/src/main/kotlin/splice/tmux/TmuxTerminal.kt::TmuxKeys
 integrations/topology/src/main/kotlin/splice/topology/ConfigFindings.kt::ConfigFindings
-integrations/topology/src/main/kotlin/splice/topology/ModeTables.kt::ModeTables
 integrations/topology/src/main/kotlin/splice/topology/OperatorTelemetryFindings.kt::OperatorTelemetryFindings
 integrations/topology/src/main/kotlin/splice/topology/ScopedSettings.kt::ScopedSettings
 integrations/topology/src/main/kotlin/splice/topology/TomlStructurePreflight.kt::TomlStructurePreflight

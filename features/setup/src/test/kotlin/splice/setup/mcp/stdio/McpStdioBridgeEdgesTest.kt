@@ -41,13 +41,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class McpStdioBridgeEdgesTest {
+    private val workers = Executors.newCachedThreadPool()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        executor = Executors.newCachedThreadPool()
+        executor = workers
     }
 
     @AfterEach
     fun stop() {
         server.stop(0)
+        workers.shutdownNow()
     }
 
     @Test

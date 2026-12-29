@@ -186,13 +186,14 @@ object BenchmarkExecutionFixture {
             val initialized = host.post("fixture", null, INIT, entry = McpEntryNames(head = "bench"))
             check(initialized.status == 200)
             val session = checkNotNull(initialized.sessionId)
+            // Both calls answer from the child that was initialized: a respawned one would time a cold start as warm.
+            val pid = children.last().getValue("pid").toString().toLong()
             for (cache in listOf("cold", "warm")) {
                 val started = if (cache == "cold") initializedAt else System.nanoTime()
                 val reply = host.post("fixture", session, CALL, entry = McpEntryNames(head = "bench"))
                 check(reply.status == 200)
                 val result = Json.parseToJsonElement(checkNotNull(reply.body)).jsonObject.getValue("result").jsonObject
                 val text = JsonScalars.str(result.getValue("content").jsonArray.single().jsonObject, "text")
-                val pid = children.last().getValue("pid").toString().toLong()
                 check(text == "pid=$pid echo=fixture-ok")
                 check(ProcessHandle.of(pid).orElseThrow().isAlive)
                 rows.add(row("mcp", repetition, cache, started))

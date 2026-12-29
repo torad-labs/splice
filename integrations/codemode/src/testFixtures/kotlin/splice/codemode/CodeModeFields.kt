@@ -1,8 +1,5 @@
 // NEW: V4-156 — CodeModeFrames' strict field readers, moved verbatim out of CodeModeWire.kt (only
 // their visibility changed, private to internal-by-object, so CodeModeFrames can still call them).
-// DECOMPOSED FOR THE CONCENTRATION RATIO, NOT FOR A DEFECT: CodeModeWire.kt barely changed (own 15
-// percent of its movement, measured with --since 608f63b9) and was lifted into band HIGH by its
-// neighbours getting smaller. Nothing here was wrong where it was.
 package splice.codemode
 
 import kotlinx.serialization.json.JsonArray
@@ -31,7 +28,7 @@ internal object CodeModeFields {
             ?: throw IOException("Code-mode protocol field $name must be a string")
 
     fun requiredBoolean(frame: JsonObject, name: String): Boolean =
-        (frame[name] as? JsonPrimitive)?.booleanOrNull
+        (frame[name] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
             ?: throw IOException("Code-mode protocol field $name must be a boolean")
 
     fun requiredArray(frame: JsonObject, name: String): JsonArray =

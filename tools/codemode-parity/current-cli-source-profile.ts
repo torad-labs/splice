@@ -90,6 +90,7 @@ export function reconcileSourceCliLock(original: string, metadata: Metadata, off
     if (!block.startsWith("[[package]]")) return block;
     const pkg = (Bun.TOML.parse(block) as any).package[0]; if (pkg.source) return block;
     const declared = local.get(pkg.name); assert.ok(declared, `unrecognized local package ${pkg.name}`);
+    assert.ok(!changed.some(item => item.name === pkg.name), `repeated local package ${pkg.name}`);
     assert.ok(declared.manifest_path.startsWith(resolve(sourceDirectory) + "/"), "local manifest escaped immutable source");
     assert.equal(declared.version, officialVersions.get(pkg.name), "metadata version differs from official manifest");
     assert.equal(pkg.version, "0.0.0", "release reconciliation only replaces upstream placeholder versions");

@@ -5,10 +5,11 @@ import splice.core.topology.ServerUpstreamSource
 import java.nio.file.Path
 
 /** The texts the operator's own sources say of a provider's servers, each from a file, an HTTP(S) URL or a shell-free
- *  command. No caller credentials are forwarded, and neither stderr nor raw source text enters diagnostics. */
-internal object UpstreamTexts {
+ *  command, a relative file being under [configDir]. No caller credentials are forwarded, and neither stderr nor raw
+ *  source text enters diagnostics. */
+internal class UpstreamTexts(private val configDir: Path) {
     /** A provider's live upstream directory. */
-    fun directory(config: ServerUpstreamSource, configDir: Path) = BoundedTextSource(
+    fun directory(config: ServerUpstreamSource) = BoundedTextSource(
         BoundedTextSpec(
             file = config.file,
             url = config.url,
@@ -21,7 +22,7 @@ internal object UpstreamTexts {
     )
 
     /** The server's state. */
-    fun state(config: ServerState, configDir: Path) = BoundedTextSource(
+    fun state(config: ServerState) = BoundedTextSource(
         BoundedTextSpec(
             file = config.file,
             url = config.url,

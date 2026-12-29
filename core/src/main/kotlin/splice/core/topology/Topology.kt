@@ -357,7 +357,7 @@ public data class ProviderConfig(
                 "code_mode_models must list at least one non-blank model id",
             )
         }
-        ModelSlotRules.check(modelSlots)
+        ModelSlotRules(modelSlots).check()
     }
 
     /** gateway-no-heads: the tier-to-id map a headless gateway turn consumes, mirroring HeadConfig.tierModels(). */
@@ -622,7 +622,7 @@ private class ProviderWindowCaps(private val provider: ProviderConfig) {
     fun headWindow(entry: ModelEntry, window: Long, discovered: List<DiscoveredModel>): Long {
         val ceiling = when {
             provider.clientPicksModels -> entry.contextWindow.takeIf { it > 0 }
-            provider.isLocal -> ServedWindows.of(entry.id, discovered)
+            provider.isLocal -> ServedWindows(discovered).of(entry.id)
             provider.models.any { it.id == entry.id } -> null
             else -> publishedWindow(entry, discovered)
         }

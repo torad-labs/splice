@@ -122,8 +122,8 @@ public sealed class ServingSelection {
 }
 
 /** What a `model_slots` table must hold, on a head and on a provider alike: known tiers, each once, each naming a model. */
-internal object ModelSlotRules {
-    fun check(modelSlots: Map<String, String>) {
+internal class ModelSlotRules(private val modelSlots: Map<String, String>) {
+    fun check() {
         val slots = modelSlots.keys.map { it.trim('"', '\'').lowercase() }
         val problem = when {
             slots.any { it !in headModelSlots } -> TopologySlotsFailure.Problem.UNKNOWN
@@ -189,7 +189,7 @@ public data class HeadConfig(
     override val picker: Boolean? = null,
 ) : ServingSelection() {
     init {
-        ModelSlotRules.check(modelSlots)
+        ModelSlotRules(modelSlots).check()
         if (modelSlots.isNotEmpty() && models.orEmpty().any { it.slot != null }) {
             throw TopologySlotsFailure(TopologySlotsFailure.Problem.COMPETING)
         }

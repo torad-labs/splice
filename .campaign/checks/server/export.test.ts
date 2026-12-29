@@ -61,7 +61,7 @@ describe("to a folder", () => {
     rmSync(dir, { recursive: true, force: true });
   }, 60_000);
 
-  test("export --now writes each row once into its UTC hour's file; running it again changes nothing", async () => {
+  test("export --now writes each row once into its UTC hour's file, again changes nothing, and a later row joins without repeating them", async () => {
     const ann = srv.mint("ann@example.com");
     const bob = srv.mint("bob@example.com");
     for (const k of [ann, ann, bob]) expect((await srv.turn(k.key)).status).toBe(200);
@@ -78,17 +78,16 @@ describe("to a folder", () => {
     for (const [f, text] of Object.entries(first)) for (const r of lines(text)) expect(f).toBe(hourOf(r.at));
     expect(srv.cli(["server", "usage", "export", "--now"]).code).toBe(0);
     expect(walk(dir)).toEqual(first);
-  }, 120_000);
 
-  test("a later row joins its hour's file without repeating the earlier ones", async () => {
     const cy = srv.mint("cy@example.com");
     expect((await srv.turn(cy.key)).status).toBe(200);
     await until("4 rows", () => count(srv) >= 4, 20_000);
     expect(srv.cli(["server", "usage", "export", "--now"]).code).toBe(0);
-    const rows = Object.values(walk(dir)).flatMap(lines);
-    expect(rows.length).toBe(4);
-    expect(new Set(rows.map((r) => `${r.at}|${r.device}`)).size).toBe(4);
-  }, 120_000);
+    const later = Object.values(walk(dir)).flatMap(lines);
+    expect(later.length).toBe(4);
+    expect(new Set(later.map((r) => `${r.at}|${r.device}`)).size).toBe(4);
+    expect(later.filter((r) => r.person === "cy@example.com").length).toBe(1);
+  }, 240_000);
 });
 
 describe("to an S3-compatible bucket", () => {
@@ -115,9 +114,9 @@ every = "3s"
     s3?.stop();
   }, 60_000);
 
-  test("export --now puts signed hourly objects under the prefix", async () => {
-    const k = srv.mint("dee@example.com");
-    for (let i = 0; i < 2; i++) expect((await srv.turn(k.key)).status).toBe(200);
+  test("export --now puts signed hourly objects under the prefix, and the daemon's own export every `every` adds a new row once", async () => {
+    const dee = srv.mint("dee@example.com");
+    for (let i = 0; i < 2; i++) expect((await srv.turn(dee.key)).status).toBe(200);
     await until("2 rows", () => count(srv) >= 2, 20_000);
     expect(srv.cli(["server", "usage", "export", "--now"]).code).toBe(0);
     expect(s3.refused).toEqual([]);
@@ -125,13 +124,11 @@ every = "3s"
     const keys = Object.keys(objects);
     expect(keys.length).toBeGreaterThanOrEqual(1);
     for (const key of keys) expect(key.slice("gateway/".length)).toMatch(HOUR_FILE);
-    const rows = Object.values(objects).flatMap(lines);
-    expect(rows.filter((r) => r.person === "dee@example.com").length).toBe(2);
-  }, 120_000);
+    const signed = Object.values(objects).flatMap(lines);
+    expect(signed.filter((r) => r.person === "dee@example.com").length).toBe(2);
 
-  test("the daemon exports on its own every `every`, and a new row reaches the bucket once", async () => {
-    const k = srv.mint("eve@example.com");
-    expect((await srv.turn(k.key)).status).toBe(200);
+    const eve = srv.mint("eve@example.com");
+    expect((await srv.turn(eve.key)).status).toBe(200);
     await until(
       "eve's row in the bucket",
       () => Object.values(s3.texts("gateway/")).flatMap(lines).some((r) => r.person === "eve@example.com"),
@@ -140,7 +137,7 @@ every = "3s"
     const rows = Object.values(s3.texts("gateway/")).flatMap(lines);
     expect(rows.filter((r) => r.person === "eve@example.com").length).toBe(1);
     expect(rows.filter((r) => r.person === "dee@example.com").length).toBe(2);
-  }, 120_000);
+  }, 240_000);
 
   test("the bucket's secret is in no file of the server's home, its log included", () => {
     expect(srv.s.files().filter((f) => f.bytes.includes(SECRET)).map((f) => f.path)).toEqual([]);

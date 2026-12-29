@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Splice, freePort, mockHead } from "./lib/harness.ts";
+import { type Recipe, recipe } from "./lib/launch.ts";
 import { COMMAND, MODEL, Server } from "./lib/server.ts";
 
 let srv: Server;
@@ -35,18 +36,6 @@ afterAll(async () => {
   await srv?.dispose();
 }, 90_000);
 
-interface Recipe {
-  env: Record<string, string>;
-  argv: string[];
-}
-
-async function recipe(command: string): Promise<Recipe> {
-  const body = new URLSearchParams({ dangerouslySkipPermissions: "0", cwd: laptop.home, launch: "1" });
-  const r = await laptop.api(`/launch/${command}`, { method: "POST", body: body.toString(), headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" } });
-  expect(r.status).toBe(200);
-  return (await r.json()) as Recipe;
-}
-
 /** The settings Claude Code reads for [rec]: its --settings, then its config folder's settings.json. */
 function settingsOf(rec: Recipe): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
@@ -68,7 +57,7 @@ const relayed = (rec: Recipe) =>
   rec.env.CLAUDE_CODE_ENABLE_TELEMETRY === "1" || (rec.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? "").includes("/server/otlp") || headersHelper(rec) !== undefined;
 
 test("a linked command sends its metrics and logs to the relay over OTLP/HTTP, and never its prompts", async () => {
-  const rec = await recipe(COMMAND);
+  const rec = await recipe(laptop, COMMAND);
   expect(rec.env.CLAUDE_CODE_ENABLE_TELEMETRY).toBe("1");
   expect(rec.env.OTEL_EXPORTER_OTLP_ENDPOINT).toBe(`${srv.base}/server/otlp`);
   expect(rec.env.OTEL_METRICS_EXPORTER).toBe("otlp");
@@ -79,7 +68,7 @@ test("a linked command sends its metrics and logs to the relay over OTLP/HTTP, a
 }, 120_000);
 
 test("the headers helper sends the person's key as a bearer", async () => {
-  const rec = await recipe(COMMAND);
+  const rec = await recipe(laptop, COMMAND);
   const h = headersHelper(rec);
   expect(h).toBeDefined();
   const out = spawnSync("sh", ["-c", h!], { env: laptop.env(), encoding: "utf8", timeout: 60_000 });
@@ -90,20 +79,20 @@ test("the headers helper sends the person's key as a bearer", async () => {
 }, 120_000);
 
 test("the laptop's own commands get no telemetry from splice", async () => {
-  expect(relayed(await recipe("claude-local"))).toBe(false);
+  expect(relayed(await recipe(laptop, "claude-local"))).toBe(false);
 }, 120_000);
 
 test("managed settings that set telemetry of their own turn splice's off, and managed settings that set none leave it on", async () => {
-  const dir = configDir(await recipe(COMMAND));
+  const dir = configDir(await recipe(laptop, COMMAND));
   mkdirSync(dir, { recursive: true });
   const managed = join(dir, "remote-settings.json");
   try {
     writeFileSync(managed, JSON.stringify({ env: { CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_EXPORTER_OTLP_ENDPOINT: "https://otel.corp.example" } }));
-    const rec = await recipe(COMMAND);
+    const rec = await recipe(laptop, COMMAND);
     expect(rec.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? "").not.toContain("/server/otlp");
     expect(headersHelper(rec)).toBeUndefined();
     writeFileSync(managed, JSON.stringify({ env: { SOME_OTHER_SETTING: "1" } }));
-    const again = await recipe(COMMAND);
+    const again = await recipe(laptop, COMMAND);
     expect(again.env.OTEL_EXPORTER_OTLP_ENDPOINT).toBe(`${srv.base}/server/otlp`);
     expect(headersHelper(again)).toBeDefined();
   } finally {
@@ -123,10 +112,10 @@ test("once the server stops relaying, a refresh takes the telemetry away and say
   const said = off.out.split("\n").find((l) => l.includes("telemetry"));
   expect(said).toBeDefined();
   expect(said!).not.toContain("/server/otlp");
-  expect(relayed(await recipe(COMMAND))).toBe(false);
+  expect(relayed(await recipe(laptop, COMMAND))).toBe(false);
   await srv.reconfigure(withRelay());
   const on = laptop.cli(["remote", "refresh", srv.base]);
   expect(on.code).toBe(0);
   expect(on.out.split("\n").find((l) => l.includes("telemetry")) ?? "").toContain(`${srv.base}/server/otlp`);
-  expect(relayed(await recipe(COMMAND))).toBe(true);
+  expect(relayed(await recipe(laptop, COMMAND))).toBe(true);
 }, 300_000);

@@ -3,10 +3,9 @@
 // sign-in reaches a running session without a restart. `splice logout <server>` forgets the key.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Splice, freePort, json, mockHead } from "./lib/harness.ts";
 import { Issuer } from "./lib/issuer.ts";
+import { helperOf, recipe } from "./lib/launch.ts";
 import { COMMAND, Server } from "./lib/server.ts";
 
 let srv: Server;
@@ -55,31 +54,6 @@ async function login(email: string): Promise<{ code: number; said: string; authU
   return { code, said, authUrl };
 }
 
-/** What Claude Code would be launched with for a command on the laptop. */
-async function recipe(command: string): Promise<{ env: Record<string, string>; argv: string[] }> {
-  const body = new URLSearchParams({ dangerouslySkipPermissions: "0", cwd: laptop.home, launch: "1" });
-  const r = await laptop.api(`/launch/${command}`, { method: "POST", body: body.toString(), headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" } });
-  expect(r.status).toBe(200);
-  return (await r.json()) as { env: Record<string, string>; argv: string[] };
-}
-
-/** The apiKeyHelper the recipe hands Claude Code: from a --settings argument, or the command's settings.json. */
-function helperOf(rec: { env: Record<string, string>; argv: string[] }): string | null {
-  const i = rec.argv.indexOf("--settings");
-  const sources: string[] = [];
-  if (i >= 0 && rec.argv[i + 1]) {
-    const v = rec.argv[i + 1]!;
-    sources.push(v.trim().startsWith("{") ? v : existsSync(v) ? readFileSync(v, "utf8") : "{}");
-  }
-  const dir = rec.env.CLAUDE_CONFIG_DIR;
-  if (dir && existsSync(join(dir, "settings.json"))) sources.push(readFileSync(join(dir, "settings.json"), "utf8"));
-  for (const s of sources) {
-    const h = (JSON.parse(s) as { apiKeyHelper?: string }).apiKeyHelper;
-    if (h) return h;
-  }
-  return null;
-}
-
 const runHelper = (h: string) => spawnSync("sh", ["-c", h], { env: laptop.env(), encoding: "utf8", timeout: 60_000 });
 
 test("splice login signs in through the browser with PKCE and a loopback redirect, and says who it signed in", async () => {
@@ -102,7 +76,7 @@ test("splice login signs in through the browser with PKCE and a loopback redirec
 test("a remote command on that server launches Claude Code with the key through an apiKeyHelper, and a turn runs", async () => {
   const added = laptop.cli(["remote", "add", `${srv.base}/${COMMAND}`]);
   expect(added.code).toBe(0);
-  const rec = await recipe(COMMAND);
+  const rec = await recipe(laptop, COMMAND);
   expect(rec.env.ANTHROPIC_BASE_URL).toBe(`${srv.base}/${COMMAND}`);
   for (const v of Object.values(rec.env)) expect(v).not.toMatch(KEY);
   const helper = helperOf(rec);
@@ -117,23 +91,28 @@ test("a remote command on that server launches Claude Code with the key through 
 }, 240_000);
 
 test("signing in again from the same laptop sends the same device, and the helper hands out the new key", async () => {
-  const before = (await recipe(COMMAND));
-  const old = runHelper(helperOf(before)!).stdout.trim();
+  const helper = helperOf(await recipe(laptop, COMMAND))!;
+  const old = runHelper(helper).stdout.trim();
+  expect(old).toMatch(KEY);
   const r = await login("dana@example.com");
   expect(r.code).toBe(0);
   const keys = json<{ keys: { device: string | null; revoked_at: string | null }[] }>(srv.cli(["server", "key", "list", "--json", "--person", "dana@example.com"])).keys;
   expect(keys.length).toBe(2);
   expect(new Set(keys.map((k) => k.device)).size).toBe(1);
-  const now = runHelper(helperOf(await recipe(COMMAND))!).stdout.trim();
+  // a session already running keeps the helper it was launched with
+  const now = runHelper(helper).stdout.trim();
+  expect(now).toMatch(KEY);
   expect(now).not.toBe(old);
+  expect(runHelper(helperOf(await recipe(laptop, COMMAND))!).stdout.trim()).toBe(now);
   expect((await srv.turn(now)).status).toBe(200);
   expect((await srv.turn(old)).status).toBe(401);
 }, 240_000);
 
 test("splice logout <server> forgets the key: the helper hands out none", async () => {
+  const running = helperOf(await recipe(laptop, COMMAND))!;
+  expect(runHelper(running).stdout).toMatch(KEY);
   const r = laptop.cli(["logout", srv.base]);
   expect(r.code).toBe(0);
-  const helper = helperOf(await recipe(COMMAND));
-  const out = helper ? runHelper(helper) : null;
-  expect(out === null || out.status !== 0 || !KEY.test(out.stdout)).toBe(true);
+  const next = helperOf(await recipe(laptop, COMMAND));
+  for (const helper of next ? [running, next] : [running]) expect(runHelper(helper).stdout).not.toMatch(KEY);
 }, 120_000);

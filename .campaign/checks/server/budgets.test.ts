@@ -81,8 +81,13 @@ test("a team's budget counts every member's spend and blocks the whole team, and
 }, 120_000);
 
 test("spend survives a restart: a blocked person is still blocked after it", async () => {
+  set(["--person", "hal@example.com", "--daily-usd", "0.001", "--action", "block"]);
+  const hal = srv.mint("hal@example.com").key;
+  expect((await srv.turn(hal)).status).toBe(200);
+  blocked(await srv.turn(hal));
+  const spent = budgetOf("person", "hal@example.com").spent_today_usd;
+  expect(Math.abs(spent - TURN_USD)).toBeLessThan(1e-6);
   await srv.s.restart();
-  const amy = srv.mint("amy@example.com").key;
-  blocked(await srv.turn(amy));
-  expect(Math.abs(budgetOf("person", "amy@example.com").spent_today_usd - TURN_USD)).toBeLessThan(1e-6);
+  blocked(await srv.turn(hal));
+  expect(Math.abs(budgetOf("person", "hal@example.com").spent_today_usd - spent)).toBeLessThan(1e-6);
 }, 300_000);

@@ -142,3 +142,22 @@ export function readProto(body: Uint8Array): { attributes: Record<string, string
       return { attributes, text };
     });
 }
+
+/** Each point of the sum `metric` in a protobuf metrics request: its string attributes and its value. */
+export function sumPoints(body: Uint8Array, metric: string): { labels: Record<string, string>; value: number }[] {
+  const inside = (message: Uint8Array, no: number) => fields(message).filter((f) => f.no === no && f.wire === 2).map((f) => f.bytes);
+  const text = (message: Uint8Array, no: number) => new TextDecoder().decode(inside(message, no)[0]);
+  return inside(body, 1)
+    .flatMap((resource) => inside(resource, 2))
+    .flatMap((scope) => inside(scope, 2))
+    .filter((m) => text(m, 1) === metric)
+    .flatMap((m) => inside(m, 7))
+    .flatMap((sum) => inside(sum, 1))
+    .map((point) => {
+      const labels = Object.fromEntries(inside(point, 7).map((kv) => [text(kv, 1), text(inside(kv, 2)[0]!, 1)]));
+      // as_double is field 4, as_int field 6
+      const number = fields(point).find((f) => f.wire === 1 && (f.no === 4 || f.no === 6))!;
+      const view = new DataView(number.bytes.buffer, number.bytes.byteOffset, 8);
+      return { labels, value: number.no === 4 ? view.getFloat64(0, true) : Number(view.getBigInt64(0, true)) };
+    });
+}

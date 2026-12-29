@@ -39,6 +39,7 @@ import splice.head.perf.UsageObservation
 import splice.head.usage.RetiredTurns
 import splice.head.usage.ServedTurnReport
 import splice.head.usage.ServedWay
+import splice.head.usage.SnapshotEconomics
 import splice.head.usage.TurnCacheLine
 import splice.head.usage.TurnSpend
 import splice.head.wire.TurnTrace
@@ -82,7 +83,7 @@ internal class TurnTelemetry(
     val localAnswers = LocalAnswerRows(headKey, perfStats, log, clock)
 
     /** Drain the paced tail before the sole perf snapshot; publish even if cleanup throws cancellation.
-     *  [rateLimited] marks the one turn the upstream refused with a 429 — see [TurnSpend.economics]. [ending] is the
+     *  [rateLimited] marks the one turn the upstream refused with a 429 — see [SnapshotEconomics.of]. [ending] is the
      *  cause a row written ahead of its error frame ends on (DR-128), so its trace records the line the terminal is
      *  about to write; null where the terminal wrote its ending first, or the turn ends with no line. */
     suspend fun recordPerf(
@@ -203,7 +204,8 @@ internal class TurnTelemetry(
             // The hourly rollup counts this turn only once its request-log line is whole on disk, so a
             // stop or halt never leaves a rollup ahead of the log it is read against.
             whole = FileIoTask {
-                spend.economics(snap, drive.upstreamModel, ending.rateLimited, accountLabel, outcomeTag)
+                val turn = SnapshotEconomics().of(snap, drive.upstreamModel, ending.rateLimited)
+                spend.economics(ending.at, turn, accountLabel, outcomeTag)
             },
         )
         account?.headSwitch?.let { switched ->

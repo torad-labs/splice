@@ -94,12 +94,13 @@ class Fd(val fd: Int) {
         }
     }
 
-    /** Bytes written from the front of [buf], 0 when the peer cannot take any now, -1 when it is gone. */
-    fun writeFrom(buf: Bytes, limit: Int = buf.size): Int {
-        if (limit == 0) return 0
+    /** Bytes written of [buf] past its first [sent], 0 when the peer cannot take any now, -1 when it is gone. */
+    fun writeFrom(buf: Bytes, sent: Int = 0): Int {
+        val left = buf.size - sent
+        if (left == 0) return 0
         var n: Int
         do {
-            n = buf.data.usePinned { write(fd, it.addressOf(0), limit.convert()) }.toInt()
+            n = buf.data.usePinned { write(fd, it.addressOf(sent), left.convert()) }.toInt()
         } while (n < 0 && errno == EINTR)
         return classifyWrite(n)
     }

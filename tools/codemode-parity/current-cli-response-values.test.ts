@@ -31,7 +31,8 @@ test("CLI DTO observations bind exact present raw fields and keep the two respon
   expect(mapped.has(id("enum_variant", 49146))).toBe(false); // stripped output IDs never grant a whole item.
   expect(values.every(value => value.id.startsWith("codex-rs/protocol/src/models.rs#"))).toBe(true);
   expect(values.some(value => inventory.units.find(unit => unit.id === value.id)?.label === "success")).toBe(false);
-  expect(mapped.has(id("field_declaration", 44000))).toBe(false); // no same-name or nearest-span guessing.
+  const unrelated = inventory.units.find(unit => unit.kind === "field_declaration" && unit.file === "codex-rs/protocol/src/models.rs" && !reviewedCliResponseMember(unit, inventory))!;
+  expect(mapped.has(unrelated.id)).toBe(false); // no same-name or nearest-span guessing.
 });
 
 test("normalized wall time cannot certify a raw output field or its handwritten payload projection", () => {

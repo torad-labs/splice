@@ -50,7 +50,7 @@ export function nativeReviewCompletion(home: string, cwd: string, expectedReview
       !Array.isArray(item.meta.source) && (item.meta.source as ObjectValue).subagent === "review" && item.meta.thread_source === "subagent");
     if (parents.length !== 1 || children.length !== 1) return null;
     const parent = parents[0]!, child = children[0]!;
-    if (parent === child || parent.meta.id === child.meta.id || child.meta.parent_thread_id !== parent.meta.id ||
+    if (parent.meta.id === child.meta.id || child.meta.parent_thread_id !== parent.meta.id ||
       child.meta.cli_version !== parent.meta.cli_version) return null;
     const parentEnd = completed(parent), childEnd = completed(child);
     if (!parentEnd || !childEnd || typeof parentEnd.turn_id !== "string" || !uuid.test(parentEnd.turn_id) ||

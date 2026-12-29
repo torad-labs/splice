@@ -32,26 +32,22 @@ export function nativeInterruption(home: string, callId: string, notification: s
   // The turn that notified ends at its first boundary; an abort after that belongs to another turn.
   const boundary = file.rows.slice(notified + 1).find(row => row.type === "event_msg" && ["task_started", "task_complete", "turn_aborted"].includes(String(row.payload?.type)));
   const aborted = notified >= 0 && boundary?.payload?.type === "turn_aborted";
-  return { sessionId, sourceFile: file.sourceFile, notified: called >= 0 && notified >= 0, aborted };
+  return { sessionId, sourceFile: file.sourceFile, notified: notified >= 0, aborted };
 }
 
 /** Completion comes only from the single owned Codex conversation's persisted native event. */
 export function nativeCompletion(home: string): NativeCompletion | null {
   const file = ownedRows(home); if (!file) return null;
   let sessionId: string | undefined;
-  let finalText: string | undefined;
-  let complete = false;
+  let finalText: string | undefined; // set only while the latest turn is complete
   try {
     sessionId = owner(file.rows);
     for (const row of file.rows) {
       const payload = row.payload;
       if (row.type !== "event_msg") continue;
-      if (["task_started", "turn_aborted", "error"].includes(String(payload?.type))) complete = false;
-      if (payload?.type === "task_complete") {
-        complete = true;
-        finalText = typeof payload.last_agent_message === "string" ? payload.last_agent_message : "";
-      }
+      if (["task_started", "turn_aborted", "error"].includes(String(payload?.type))) finalText = undefined;
+      if (payload?.type === "task_complete") finalText = typeof payload.last_agent_message === "string" ? payload.last_agent_message : "";
     }
   } catch (err) { recordHandledError("parity.native-events.scan-completion", err); return null; }
-  return complete && sessionId ? { sessionId, finalText: finalText ?? "", sourceFile: file.sourceFile } : null;
+  return finalText !== undefined && sessionId ? { sessionId, finalText, sourceFile: file.sourceFile } : null;
 }

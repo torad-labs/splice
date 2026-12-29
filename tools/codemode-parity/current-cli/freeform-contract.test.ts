@@ -112,7 +112,8 @@ describe("builtin freeform effect evidence", () => {
     const f = fixture();
     try {
       const inventory = { sourceRevision: "0000000000000000000000000000000000000000", sourceTree: "tree" } as CurrentInventory;
-      await expect(assertApplyPatchBuild(f.tool, inventory)).rejects.toThrow();
+      await expect(assertApplyPatchBuild(f.tool, inventory)).rejects.toThrow("another source revision");
+      await expect(assertApplyPatchBuild(f.tool, { ...inventory, sourceRevision: revision })).rejects.toThrow();
     } finally { rmSync(f.directory, { recursive: true, force: true }); }
   });
 });

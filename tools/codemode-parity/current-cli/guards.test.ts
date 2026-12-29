@@ -141,7 +141,7 @@ describe("real-client evidence guards", () => {
     const wait = (cell: string): ObjectValue => ({ type: "function_call", name: "wait", call_id: "w", arguments: JSON.stringify({ cell_id: cell }) });
     const running = (cell: string): ObjectValue => ({ type: "custom_tool_call_output", call_id: "e", output: `Script running with cell ID ${cell}\nWall time 0.0 seconds\nOutput:\n` });
     expect(hostCellIds([running(binding + "3"), wait(binding + "3")])).toEqual([running("3"), wait("3")]);
-    expect(hostCellIds([wait(binding + "4")])).not.toEqual([wait("3")]);
+    expect(hostCellIds([wait(binding + "4")])).toEqual([wait("4")]);
     expect(() => hostCellIds([running(binding + "3"), wait(other + "3")])).toThrow("more than one session binding");
     for (const altered of [binding.replace("g1", "g2") + "3", binding + "x", binding.replace("-4223-", "-1223-") + "3"]) expect(hostCellIds([wait(altered)])).toEqual([wait(altered)]);
     expect(hostCellId(binding + "3")).toBe("3");

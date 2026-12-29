@@ -89,15 +89,7 @@ internal class CodeModeNativeRetirementTest : CodeModeBridgeTestSupport() {
     fun `unconsumed source billing survives retirement until its durable claim`() = runTest {
         val fixture = completedNative()
         try {
-            fixture.registry.changes.save(fixture.record) {
-                it.update {
-                    val nextSourceState = CodeModeSourceState(
-                        complete = true,
-                        usage = CodeModeSourceUsage(10, 2, 0, 0, 0),
-                    )
-                    copy(sourceState = nextSourceState)
-                }
-            }
+            fixture.registry.changes.save(fixture.record) { it.stageUnclaimedUsage() }
             val rejected = CodeModeOmission(
                 fixture.record,
                 CodeModeNativeBranch.PAYLOAD.reason(),
@@ -142,13 +134,7 @@ internal class CodeModeNativeRetirementTest : CodeModeBridgeTestSupport() {
         try {
             fixture.registry.changes.save(fixture.record) {
                 it.update { copy(error = CODE_MODE_ABANDONED) }
-                it.update {
-                    val nextSourceState = CodeModeSourceState(
-                        complete = true,
-                        usage = CodeModeSourceUsage(10, 2, 0, 0, 0),
-                    )
-                    copy(sourceState = nextSourceState)
-                }
+                it.stageUnclaimedUsage()
             }
             assertTrue(
                 fixture.record in fixture.registry.completed(fixture.record.key),
@@ -159,6 +145,11 @@ internal class CodeModeNativeRetirementTest : CodeModeBridgeTestSupport() {
         } finally {
             fixture.manager.onHeadStop()
         }
+    }
+
+    /** The finished source's usage arrived and nobody has claimed it yet. */
+    private fun CodeModeRecord.stageUnclaimedUsage() = update {
+        copy(sourceState = CodeModeSourceState(complete = true, usage = CodeModeSourceUsage(10, 2, 0, 0, 0)))
     }
 
     private data class CompletedNative(

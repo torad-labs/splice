@@ -211,24 +211,13 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
     private inner class LiveState(
         retention: CodeModeRetention = CodeModeRetention(),
         writer: CodeModeStateWrite? = null,
-        beforeEnd: Runnable? = null,
     ) {
         val dead = AtomicBoolean(false)
-        var onDeath = Runnable {}
         private val config = CodeModeBridgeConfig(
             { error("no runtime is needed") },
             stateLocation(),
             retention = retention,
-            cellLease = CodeModeCellLease(
-                sessionAlive = CodeModeSessionAlive {
-                    if (dead.get()) {
-                        onDeath.run()
-                        false
-                    } else {
-                        true
-                    }
-                },
-            ),
+            cellLease = CodeModeCellLease(sessionAlive = CodeModeSessionAlive { !dead.get() }),
         )
         val registry = CodexCodeModeRegistry(config, Json, 1.hours, writer)
         val machine = CodexCodeModeMachine(config, registry, CodexCodeModeValidation(config))
@@ -254,7 +243,7 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
             }
             val rounds = ConcurrentHashMap<String, CodeModeLiveRound>()
             rounds[record.id] = round
-            record.live.sourceEnd = CodeModeSourceLease(record.id, round, rounds, beforeEnd)
+            record.live.sourceEnd = CodeModeSourceLease(record.id, round, rounds)
         }
     }
 

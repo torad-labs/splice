@@ -288,13 +288,16 @@ abstract class CodeModeBridgeTestSupport {
         ).jsonObject,
     )
 
-    protected fun outerOutcome(callId: String = "outer-call", name: String = CODE_MODE_TOOL_NAME) =
-        TurnOutcome.Success(
-            false,
-            false,
-            Usage(),
-            handoffs = RoundHandoffs(customCalls = listOf(outer(callId, name = name))),
-        )
+    protected fun outerOutcome(callId: String = "outer-call", name: String = CODE_MODE_TOOL_NAME): TurnOutcome.Success =
+        outerOutcome(outer(callId, name = name))
+
+    /** A round that ended in [call] exactly as GPT wrote it, an exec or a wait. */
+    protected fun outerOutcome(call: GatewayCustomCall): TurnOutcome.Success = TurnOutcome.Success(
+        false,
+        false,
+        Usage(),
+        handoffs = RoundHandoffs(customCalls = listOf(call)),
+    )
 
     /** The model says [preface], then calls [call]. */
     protected fun prefacedOutcome(preface: String, call: GatewayCustomCall) = TurnOutcome.Success(

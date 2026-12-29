@@ -112,15 +112,18 @@ internal class NativeGrpcWaits(
             return false
         }
         claim.acquire()
+        // A yield asked for until now was only noted. One asked for from here on sees the wait and sends its own request.
+        var yieldNoted = false
         val observing = synchronized(run) {
             if (run.retiring || run.finished) {
                 false
             } else {
                 run.waiting = true
+                yieldNoted = run.yieldRequested
                 true
             }
         }
-        if (observing && run.yieldRequested) scope.launch { interrupts.yieldObservation(run.operation) }
+        if (yieldNoted) scope.launch { interrupts.yieldObservation(run.operation) }
         return observing
     }
 

@@ -61,11 +61,27 @@ function find(node, matches) {
 }
 const inPage = (app, matches) => find(app, node => matches(node) && showing(node) && isHere(documentUri(node)));
 
+const isComposer = node => node.get_role_name() === "entry" && node.get_attributes().class?.split(" ").includes("ProseMirror");
+
+/** A project and its thread share a URI and both have a composer. Only the thread tab contains this feed. */
+function threadTab(app) {
+  const feed = only(inPage(app, node => nameOf(node) === "Thread messages"));
+  for (let node = feed; node; node = node.get_parent()) {
+    if (node.get_attributes()["xml-roles"] === "tabpanel") return node;
+    if (node.get_role_name() === "document web") break;
+  }
+}
+
 /** The reply box, and its Send, which stands there only once the box holds words while Claude responds. */
 function composer(app) {
-  const entries = inPage(app, node => node.get_role_name() === "entry" && node.get_attributes().class?.split(" ").includes("ProseMirror"));
+  if (at.includes("?thread=")) {
+    app = threadTab(app);
+    if (!app) return null;
+  }
+  const entries = inPage(app, isComposer);
   if (entries.length !== 1) return null;
-  const send = inPage(app, node => isButton(node) && nameOf(node) === "Send message");
+  const label = at.includes("?thread=") ? "Send" : "Send message";
+  const send = inPage(app, node => isButton(node) && nameOf(node) === label);
   return send.length > 1 ? null : { entry: entries[0], send: send[0] };
 }
 
@@ -106,7 +122,8 @@ function blurEntry(entry) {
 function contextMenu(entry, focus) {
   if (focus && !entry.grab_focus()) throw Error("Could not focus the reply box");
   // The menu opens in the middle of its node, and the middle of long text is out of sight: this is the part in view.
-  const target = entry.get_parent().get_parent();
+  // In the separate thread tab that wrapper is outside the editable area.
+  const target = at.includes("?thread=") ? entry : entry.get_parent().get_parent();
   const menu = Array.from({ length: target.get_n_actions() }, (_, i) => i).find(i => target.get_action_name(i) === "showContextMenu");
   if (menu === undefined || !target.do_action(menu)) throw Error("Could not open the reply menu");
 }
@@ -185,31 +202,6 @@ function logged() {
 const isOver = () => Boolean(act) && over(act, logged());
 
 let pieceStep = "menu";
-let clearStep = "select";
-let clearMenuOpen = false;
-
-function clearBox(app, entry) {
-  if (isEmpty(entry)) { blurEntry(entry); return true; }
-  if (!clearMenuOpen) {
-    contextMenu(entry, true);
-    clearMenuOpen = true;
-    later(60);
-    return false;
-  }
-  const label = clearStep === "select" ? "Select" : "Cut";
-  const items = menuItem(app, label).filter(enabled);
-  if (items.length !== 1) return false;
-  click(items[0]);
-  clearMenuOpen = false;
-  if (clearStep === "select") {
-    clearStep = "cut";
-    later(60);
-    return false;
-  }
-  clearStep = "select";
-  later(80);
-  return false;
-}
 
 function perform(app, editor) {
   const { entry, send } = editor;
@@ -223,7 +215,7 @@ function perform(app, editor) {
     // A question is in the log before it is on screen, and words sent then would answer it.
     if (inTheWay(app) || activity() || (!act?.request && openRequests(logged()).length)) { outcome = INTERRUPTED; return true; }
     if (isOver()) { outcome = OVER; return true; }
-    if (!isHere(documentUri(entry)) || !isHere(documentUri(send)) || !holds(entry, text)) { outcome = EDITED; return true; }
+    if (!isHere(documentUri(entry)) || !isHere(documentUri(send)) || hasFile(app) || !holds(entry, text)) { outcome = EDITED; return true; }
     click(send);
     return true;
   }
@@ -250,6 +242,9 @@ function perform(app, editor) {
       return false;
     }
     if (!replacing) caretAtEnd(entry);
+    // The keyboard loan can end in click() or during its asynchronous verification.
+    // Tell the caller that an abort from here on is not proof of an empty box.
+    print("paste");
     click(choices[0]);
     pasted = true;
     later(80);
@@ -262,6 +257,12 @@ let pasted = false;
 
 function back(app) {
   if (dialogs(app) || activity()) return;
+  if (given.restoreDraft) {
+    // Back from a thread can land on its project index. Return by exact link instead,
+    // but only when the person hasn't already moved on to a different document.
+    if (only(inPage(app, node => node.get_role_name() === "document web"))) outcome = HERE;
+    return;
+  }
   const buttons = inPage(app, node => isButton(node) && nameOf(node) === "Back").filter(enabled);
   if (buttons[0] && !activity()) click(buttons[0]);
 }
@@ -402,7 +403,7 @@ function withdraw(app) {
   // Enter, deletion and edits are indistinguishable here. Reconcile the original audit offset instead of treating a
   // missing paste as undone.
   const now = lines(editor.entry).join("\n");
-  if (!ink(text).includes(ink(now)) && input()) { outcome = EDITED; return true; }
+  if (!text.startsWith(now) || hasFile(app) || input()) { outcome = EDITED; return true; }
   if (undo === "open") {
     if (!state(editor.entry, A.StateType.FOCUSED) || find(app, n => n.get_role() === A.Role.MENU_ITEM && showing(n)).length)
       return hold("Waiting for the pasted draft to regain focus");
@@ -493,11 +494,17 @@ function check() {
   if (!app) return false;
   if (action === "back") { back(app); return true; }
   if (action === "press") return press(app);
-  if (action === "withdraw") return withdraw(app);
-  if (action === "clear") {
+  if (action === "restored") {
     const editor = composer(app);
-    return editor ? clearBox(app, editor.entry) : false;
+    return !!editor && state(editor.entry, A.StateType.FOCUSED);
   }
+  if (action === "verify-paste") {
+    const editor = composer(app);
+    if (!editor || isEmpty(editor.entry)) return false;
+    if (hasFile(app) || lines(editor.entry).join("\n") !== draft) outcome = PENDING;
+    return true;
+  }
+  if (action === "withdraw") return withdraw(app);
   if (pasted) {
     const editor = composer(app);
     if (!editor) return false;
@@ -532,11 +539,22 @@ function check() {
       else children(node).forEach(collect);
     })(app);
     if (pages.length !== 1) return false;
-    if (isHere(documentUri(pages[0]))) outcome = HERE;
+    const page = pages[0], uri = documentUri(page);
+    if (action === "look" && /^app:\/\/localhost\/cowork\/local_[a-f0-9-]{36}$/.test(uri)) {
+      // This can be a different chat from the requested one. Keep its address, never its text.
+      const boxes = children(page).flatMap(child => find(child, node => isComposer(node) && showing(node)));
+      if (boxes.some(entry => !isEmpty(entry))) {
+        // A pause to think isn't the end of a burst. Do not navigate away as typing resumes.
+        if (idleMillis() < 2500) return hold("Desktop is in use");
+        print(JSON.stringify({ editing: uri }));
+      }
+    }
+    if (isHere(uri)) outcome = HERE;
     else if (!atOnce && halfAnswered(pages[0])) return hold("Desktop is asking a question");
     return true;
   }
   if (action === "ready" && isOver()) { outcome = OVER; return true; }
+  if (action === "ready" && at.includes("?thread=")) openThread(app);
   const reason = inTheWay(app);
   if (reason && action === "ready") return hold(reason);
   if (reason || activity()) { outcome = INTERRUPTED; return true; }
@@ -570,13 +588,14 @@ function later(ms) {
 /** Gives it another while to show: something it did moved the page on. */
 function extend() {
   if (expiry) GLib.source_remove(expiry);
-  const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste-piece", "wake-resume", "clear"].includes(action);
+  const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste-piece", "wake-resume"].includes(action);
   expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, lent ? 1500 : 8000, () => {
     expiry = 0;
-    if (background || action === "press") outcome = inserted || pressedAny ? PENDING : NOT_SHOWN;
+    if (action === "verify-paste") outcome = PENDING;
+    else if (background || action === "press") outcome = inserted || pressedAny ? PENDING : NOT_SHOWN;
     else if (own && (pasted || action === "submit")) outcome = PENDING;
     else if (lent) outcome = INTERRUPTED;
-    else failure = Error(["submit", "paste-piece", "wake-resume", "clear"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
+    else failure = Error(["submit", "paste-piece", "wake-resume"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
       "No matching reply box. Open Claude (Splice) with --force-renderer-accessibility and try again.");
     loop.quit();
     return GLib.SOURCE_REMOVE;

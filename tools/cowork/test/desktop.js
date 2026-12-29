@@ -17,9 +17,10 @@ function unsafe(action) {
 if (modulePath === "link.sh") {
   const uri = ARGV.at(-1).replace("claude://claude.ai/", "app://localhost/");
   // A cold project link opens the list, not the requested thread.
+  if (screen.uri) (screen.drafts ??= {})[screen.uri] = screen.draft;
   screen.uri = uri.split("?")[0];
   screen.thread = uri;
-  screen.draft = "";
+  screen.draft = screen.drafts?.[uri] ?? "";
   save();
   process.exit(0);
 }
@@ -68,11 +69,19 @@ const paste = {
     paragraphs.splice(0, paragraphs.length, node("paragraph", screen.draft));
     save();
     if (screen.interrupt === "enter") send.do_action();
+    if (screen.interrupt === "guard") process.exit(75);
+    if (screen.interrupt === "next-draft") {
+      send.do_action();
+      screen.draft = "next draft";
+      save();
+      process.exit(75);
+    }
     return true;
   },
 };
 const entry = {
   ...node("entry", "", paragraphs, { class: "ProseMirror" }),
+  ...context,
   get_parent: () => document,
   grab_focus: () => window || unsafe("grab_focus"),
   get_state_set: () => ({ contains: flag => flag === "SHOWING" || (flag === "FOCUSED" && screen.focused) }),
@@ -89,8 +98,9 @@ const entry = {
     },
   },
 };
+const inThread = screen.thread?.includes("?thread=");
 const send = {
-  ...node("PUSH_BUTTON", "Send message"),
+  ...node("PUSH_BUTTON", inThread ? "Send" : "Send message"),
   get_state_set: () => ({ contains: flag => flag === "SHOWING" || (flag === "ENABLED" && !!screen.draft) }),
   do_action() {
     screen.submitted = screen.draft;
@@ -127,7 +137,13 @@ const thread = {
   do_action() { screen.uri = uri = screen.thread; save(); changed({ source: app }); return true; },
 };
 const card = node("PANEL", "Choose", choices, { id: "decision-cmsg_1234" });
-const children = wake ? [entry, send] : act?.kind === "card" ? [thread, card] : [entry, send, question];
+// A project has two reply boxes under the same document. The first one belongs to the
+// main chat, even when the thread has focus. The thread has a separately named Send.
+const feed = { ...node("panel", "Thread messages"), get_parent: () => tab };
+const tab = node("scroll pane", "", [feed, entry, send], { "xml-roles": "tabpanel" });
+const project = [thread, node("entry", "", [], { class: "ProseMirror" }), node("PUSH_BUTTON", "Send"), tab];
+const children = act?.kind === "card" && !uri.includes("/cowork/") ? [thread, card] :
+  inThread ? project : wake ? [entry, send] : [entry, send, question];
 const page = { ...node("document web", "", children), children };
 const app = { ...node("application", "", [page]), get_process_id: () => Number(ARGV[0]) };
 const flags = new Proxy({}, { get: (_, property) => property });

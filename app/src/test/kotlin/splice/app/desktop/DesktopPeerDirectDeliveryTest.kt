@@ -460,6 +460,9 @@ class DesktopPeerDirectDeliveryTest {
             assertEquals(0L, cursor, "the receipt goes before the cursor moves")
             val status = JsonScalars.str(Json.parseToJsonElement(answer).jsonObject, "status")
             assertEquals("delivered", status, answer)
+            // The cursor moves after the receipt, and close does not wait for it: a test that ended between the two
+            // would have its folder deleted while the cursor is written.
+            withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) < 1L) yield() }
         }
     }
 

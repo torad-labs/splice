@@ -378,7 +378,7 @@ When there is a choice, Desktop offers a numbered menu on a terminal. Type a num
 | `splice desktop on`: a managed Desktop configuration blocks gateway mode (including side-by-side) | **Use terminal splice launch claude** (prints that command), **Show blocking path** (prints the managed file's path) |
 | `splice desktop on`: no provider is in the door | The command exits without enabling Desktop. For a missing provider, run `splice setup`; for a provider without models, check `splice status`. To use another machine's door instead, run `splice desktop on --door <address>` ([Claude (Splice) on another machine's door](door-and-launchers.md#claude-splice-on-another-machines-door)). |
 | `splice launch claude-desktop` when the runtime is missing | Opens directly and says what is off |
-| `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (prints `splice launch claude`), **Cancel** |
+| `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (runs `splice launch claude`), **Cancel** |
 | `splice launch claude-desktop`: Claude Desktop not found | **Retry / inspect doctor**, **Launch terminal claude instead**, **Cancel** |
 | `splice setup` if the runtime download fails | **Try again**, **Go on without seatd** or **Stop** |
 | `agy` installed but signed out | **Run 'agy acp --login' now & restart daemon**, **Skip for later** |

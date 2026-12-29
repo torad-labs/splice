@@ -64,14 +64,15 @@ describe("a launcher arm turns red on", () => {
   }, MINUTE);
 
   test.concurrent("chunked launches that happen to arrive one after another", async () => {
-    // A curl that sends the launch chunked and holds the next one back until it has its answer.
+    // A curl that sends the launch chunked and holds the next one back until it has its answer. The lock is a file the
+    // shell creates only when there is none: not every mkdir fails for the second of two that run at once.
     const curl = program("curl", `#!/bin/sh
 case "$*" in
   */launch/*)
-    while ! mkdir "$0.busy" 2>/dev/null; do sleep 0.05; done
+    until (set -C; : > "$0.busy") 2>/dev/null; do sleep 0.05; done
     "${Bun.which("curl")}" "$@" -H 'Transfer-Encoding: chunked'
     code=$?
-    rmdir "$0.busy"
+    rm "$0.busy"
     exit $code ;;
 esac
 exec "${Bun.which("curl")}" "$@"

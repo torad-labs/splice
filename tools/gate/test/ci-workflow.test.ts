@@ -124,10 +124,15 @@ test("the macOS job and gate require planned journeys even with no extra platfor
   expect(passes({ GITHUB_EVENT_NAME: "push", MACOS_MATRIX: JSON.stringify(macMatrix(["all"], [])), MACOS: "success" })).toBe(true);
 });
 test('verified main artifacts are retained only after receipt reconciliation',()=>{
- const steps=workflow.jobs.gate.steps as {name?:string;run?:string;uses?:string;with?:Record<string,string>}[];
- const collect=steps.findIndex(s=>s.run?.includes('ci collect'));
+ const steps=workflow.jobs.gate.steps as {name?:string;run?:string;uses?:string;if?:string;'continue-on-error'?:boolean;with?:Record<string,string>}[];
+ const collect=steps.findIndex(s=>s.run==='bun tools/gate ci collect .ci/receipts');
  const retained=steps.findIndex(s=>s.with?.name==='splice-jar');
  expect(collect).toBeGreaterThan(0);expect(retained).toBeGreaterThan(collect);
+ // A failed collection fails the job, and a step runs after a failure only when its condition asks for it by name.
+ expect(steps[collect]!.if).toBeUndefined();
+ expect(steps[collect]!['continue-on-error']).toBeUndefined();
+ expect(workflow.jobs.gate['continue-on-error']).toBeUndefined();
+ expect(steps[retained]!.if).toBe("${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}");
 });
 
 type Transfer = {

@@ -9,20 +9,43 @@
 // Task weights are the profile's task times, summed over the shards of a split suite. Class weights charge each JUnit
 // suite (nested classes included) to its top-level class. A class the run's shard manifests list without a result
 // is a helper and weighs zero; a class neither seen nor listed keeps the planner's fallback.
-import { readFileSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { durationSeconds } from "../lib/prepush-timing.ts";
 import { files, json } from "./files.ts";
-import { HEAVY, type TaskNode } from "./plan.ts";
+import { classShards, HEAVY, type TaskNode } from "./plan.ts";
+import type { WorkerReceipt } from "./runner.ts";
 
 export interface Calibration { tasks: Record<string, number>; classes: Record<string, number>; }
-interface CalibrationPlan { main: boolean; graph: (TaskNode & { reports?: string })[]; workers: { id: string; tasks: string[] }[]; }
+interface CalibrationPlan { main: boolean; graph: TaskNode[]; workers: { id: string; tasks: string[] }[]; }
 
-const UNIT: Record<string, number> = { h: 3600, m: 60, s: 1 };
-const seconds = (text: string) => [...text.matchAll(/([0-9.]+)([hms])/g)].reduce((sum, [, value, unit]) => sum + Number(value) * UNIT[unit!]!, 0);
-const RECEIPT = /\/ci-receipt-[^/]+-jvm-\d+\//;
-const RECEIPT_REPORT = /\/ci-receipt-[^/]+-jvm-\d+\/reports\/(.+\.xml)$/;
+const PROFILE = /\/gate-timings-[^/]+-(jvm-\d+)\/.*\.html$/;
+const RECEIPT = /\/ci-receipt-[^/]+-(jvm-\d+)\/receipt\.json$/;
 const round = (value: number) => Math.round(value * 1000) / 1000;
 const sorted = (record: Record<string, number>) => Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => [key, round(value)]));
+
+/** The file each planned JVM worker uploaded, in the plan's order. One worker's second copy never stands in for another's. */
+function ofEachWorker(what: string, workers: readonly { id: string }[], all: readonly string[], pattern: RegExp): string[] {
+  const found = all.flatMap((file) => {
+    const id = pattern.exec(file)?.[1];
+    return id === undefined ? [] : [{ id, file }];
+  });
+  const planned = workers.map(({ id }) => id);
+  if (found.map(({ id }) => id).sort().join() !== [...planned].sort().join()) {
+    throw new Error(`Expected one ${what} from each of ${planned.join(", ")}, found ${found.map(({ id }) => id).join(", ") || "none"}`);
+  }
+  return planned.map((id) => found.find((one) => one.id === id)!.file);
+}
+
+/** The folder of one worker's receipt and the reports it lists, all of them there: a class with no report is a helper only then. */
+function receiptOf(file: string): { folder: string; reports: string[] } {
+  const folder = dirname(file), { worker, ok, files: listed } = json(file) as WorkerReceipt;
+  if (!ok) throw new Error(`${worker} failed, so this run's times are not complete`);
+  const reports = listed.map(({ path }) => path);
+  const missing = reports.find((path) => !existsSync(join(folder, "reports", path)));
+  if (missing) throw new Error(`Missing JUnit report ${missing} of ${worker}`);
+  return { folder, reports };
+}
 
 export function calibrate(directory: string): Calibration {
   const all = files(directory);
@@ -31,13 +54,14 @@ export function calibrate(directory: string): Calibration {
   const plan = json(plans[0]!) as CalibrationPlan;
   if (!plan.main) throw new Error("Calibrate from a full main run, not a pull request's selection");
   const jvm = plan.workers.filter((worker) => worker.id.startsWith("jvm-"));
-  const profiles = all.filter((file) => /\/gate-timings-[^/]+-jvm-\d+\//.test(file) && file.endsWith(".html"));
-  if (profiles.length !== jvm.length) throw new Error(`Expected ${jvm.length} JVM profiles, found ${profiles.length}`);
   const tests = new Map(plan.graph.filter((task) => task.kind === "test").map((task) => [task.path, task]));
   const tasks: Record<string, number> = {};
-  for (const profile of profiles) {
+  for (const profile of ofEachWorker("profile", jvm, all, PROFILE)) {
     for (const [, path, time] of readFileSync(profile, "utf8").matchAll(/<td class="indentPath">(:[^<]+)<\/td>\s*<td class="numeric">([^<]+)<\/td>/g)) {
-      if (tests.has(path!)) tasks[path!] = (tasks[path!] ?? 0) + seconds(time!);
+      if (!tests.has(path!)) continue;
+      const seconds = durationSeconds(time!);
+      if (seconds === null) throw new Error(`Unreadable profile time "${time}" for ${path}`);
+      tasks[path!] = (tasks[path!] ?? 0) + seconds;
     }
   }
   const owned = [...new Set(jvm.flatMap((worker) => worker.tasks.filter((task) => tests.has(task))))];
@@ -45,24 +69,19 @@ export function calibrate(directory: string): Calibration {
   if (unmeasured.length) throw new Error(`No profile time for ${unmeasured.join(", ")}`);
 
   const classes: Record<string, number> = {};
-  const receipts = all.filter((file) => RECEIPT.test(file));
+  const receipts = ofEachWorker("receipt", jvm, all, RECEIPT).map(receiptOf);
   for (const task of HEAVY) {
     const reports = tests.get(task)?.reports;
     if (!reports) continue;
-    const manifests = receipts.filter((file) => file.endsWith(`/shards/${task.replaceAll(":", "_")}.json`));
-    for (const manifest of manifests) for (const name of (json(manifest) as { candidates: string[] }).candidates) classes[name] ??= 0;
-    const seen = new Set<string>();
-    for (const file of receipts.filter((path) => path.endsWith(".xml"))) {
-      const report = file.match(RECEIPT_REPORT)?.[1];
-      if (!report) continue;
-      if (dirname(report) !== reports || seen.has(report)) continue;
-      seen.add(report);
-      const suite = readFileSync(file, "utf8").match(/<testsuite name="([^"]+)"[^>]*\stime="([0-9.]+)"/);
+    for (const name of classShards(task, receipts.map(({ folder }) => folder))[0]!.candidates) classes[name] ??= 0;
+    const ran = receipts.flatMap(({ folder, reports: paths }) => paths.filter((path) => dirname(path) === reports).map((path) => ({ folder, report: path })));
+    for (const { folder, report } of ran) {
+      const suite = readFileSync(join(folder, "reports", report), "utf8").match(/<testsuite name="([^"]+)"[^>]*\stime="([0-9.]+)"/);
       if (!suite) throw new Error(`Unreadable JUnit report ${report}`);
       const owner = suite[1]!.split("$")[0]!;
       classes[owner] = (classes[owner] ?? 0) + Number(suite[2]);
     }
-    if (!seen.size) throw new Error(`No JUnit reports for ${task}`);
+    if (!ran.length) throw new Error(`No JUnit reports for ${task}`);
   }
   return { tasks: sorted(tasks), classes: sorted(classes) };
 }

@@ -188,6 +188,7 @@ internal fun providerBooks(
                 managed.statusline.catalog,
             ),
             accounts = managed.authSurface.accountPool,
+            clientWindows = managed.statusline.clientWindows,
         )
     }
 }

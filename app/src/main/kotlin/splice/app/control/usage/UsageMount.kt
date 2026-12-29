@@ -13,6 +13,7 @@ import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.app.ConsoleSessionWiring
 import splice.app.control.LiveBooks
 import splice.app.control.ManagedHead
+import splice.app.control.StatuslineHeads
 import splice.app.control.UsageHeadAdapter
 import splice.app.control.UsageMountPorts
 import splice.app.control.api.HeadResolver
@@ -69,7 +70,7 @@ internal class UsageMount(
     private val perfPayloads = PerfPayloads(usageHeads)
     private val performance = splice.app.control.perf.PerfMount(ports, guard)
 
-    private val statusline = StatuslineMount(UsageHeadAdapter.statuslineLookup(resolver), config, clientVersions, guard)
+    private val statusline = StatuslineMount(StatuslineHeads(resolver, ports), config, clientVersions, guard)
 
     /** What each session's status line last said, written by each post and read by the manager's state. */
     val lines get() = statusline.lines

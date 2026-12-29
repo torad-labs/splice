@@ -1,14 +1,10 @@
-# Issue lifecycle + AI classification.
+# Issue lifecycle + duplicate search.
 #
 # lifecycle: every new issue gets `needs-triage`; it drops off when a maintainer
-# acts (assign or close). Deterministic, no AI.
+# acts (assign or close).
 #
-# classify: .github/scripts/triage/triage-issue.sh asks an OpenRouter open-weights
-# model (default google/gemma-4-31b-it — the default lives in classify.sh; override
-# via the TRIAGE_MODEL repo variable) to propose labels. Hardening lives in the
-# scripts: allowlist intersection, numeric issue pin, add-label as the only verb.
-# A missing OPENROUTER_API_KEY or a provider failure is a logged skip, never a red
-# check. Manual backfill/testing: Actions → issue-triage → Run workflow → issue number.
+# duplicates: .github/scripts/triage/find-duplicates.sh compares a new issue with the open
+# ones by edit distance. Manual testing: Actions → issue-triage → Run workflow → issue number.
 name: issue-triage
 
 on:
@@ -17,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       issue_number:
-        description: 'Issue number to (re)classify'
+        description: 'Issue number to compare'
         required: true
         type: number
 
@@ -46,36 +42,22 @@ jobs:
               }).catch(e => { if (e.status !== 404) throw e; });
             }
 
-  classify:
+  duplicates:
     if: github.event_name == 'workflow_dispatch' || github.event.action == 'opened'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       issues: write
     concurrency:
-      group: issue-classify-${{ github.event.issue.number || inputs.issue_number }}
+      group: issue-duplicates-${{ github.event.issue.number || inputs.issue_number }}
       cancel-in-progress: true
     env:
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Classify and label
-        env:
-          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
-        run: |
-          if [ -z "$OPENROUTER_API_KEY" ]; then
-            echo "OPENROUTER_API_KEY not configured; skipping AI classification."
-            exit 0
-          fi
-          .github/scripts/triage/triage-issue.sh \
-            "$ISSUE_NUMBER" \
-            || echo "::warning::issue triage classification failed (non-blocking)"
-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2

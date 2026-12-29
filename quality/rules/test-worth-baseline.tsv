@@ -1911,7 +1911,6 @@ no-entrance	tools/gate/test/jdk.test.ts	8
 no-entrance	tools/gate/test/ladder-journeys.test.ts	6
 no-entrance	tools/gate/test/landing.test.ts	11
 no-entrance	tools/gate/test/lint-staged.test.ts	4
-no-entrance	tools/gate/test/live-probe-workflow.test.ts	2
 no-entrance	tools/gate/test/no-dead-ends.test.ts	5
 no-entrance	tools/gate/test/no-python.test.ts	1
 no-entrance	tools/gate/test/packaged-worker.test.ts	6
@@ -1932,6 +1931,7 @@ no-entrance	tools/gate/test/test-impact.test.ts	52
 no-entrance	tools/gate/test/test-select.test.ts	7
 no-entrance	tools/gate/test/title.test.ts	5
 no-entrance	tools/gate/test/typecheck.test.ts	1
+no-entrance	tools/gate/test/workflow-bun-setup.test.ts	1
 no-entrance	tools/instrumentation-bench/adapters.test.ts	6
 no-entrance	tools/instrumentation-bench/archive.test.ts	4
 no-entrance	tools/instrumentation-bench/compare.test.ts	3

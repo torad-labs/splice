@@ -98,7 +98,7 @@ internal class PoolRegistrationTest {
         val making = CountDownLatch(1)
         val goOn = CountDownLatch(1)
         val made = CompletableFuture<UpstreamPool>()
-        thread {
+        val _ = thread {
             made.complete(
                 pools.of("box", box, ready) {
                     making.countDown()

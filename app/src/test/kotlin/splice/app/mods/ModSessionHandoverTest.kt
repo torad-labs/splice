@@ -245,9 +245,15 @@ class ModSessionHandoverTest {
     }
 
     @Test
-    fun `a blocked stale mod record cannot delay the head or control listener`() = isolated {
+    fun `a mod blocked on its earlier run record delays neither the head nor the control`() = isolated {
         val events = ModEventsTestRig(root)
-        val record = events.runner.paths.modsDir.resolve("run/disabled.json")
+        val record = events.runner.paths.modsDir.resolve("run/recorder.json")
+        SessionDaemon(root, events).use { daemon ->
+            daemon.start()
+            daemon.install()
+            events.runner.eventually { Unit.takeIf { Files.exists(record) } }
+        }
+        Files.delete(record)
         val opened = root.resolve("opened")
         BlockedModRead(record, opened).use { read ->
             SessionDaemon(root, events).use { daemon ->

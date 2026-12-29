@@ -8,6 +8,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 
+/** A session that began at high and was changed to low by a later message. */
+private const val CHANGED_MID_SESSION = """{"model":"m","output_config":{"effort":"high"},"messages":[
+    {"role":"user","content":"hi"},{"role":"system","content":"x","output_config":{"effort":"low"}}]}"""
+
 /** [json] built as a head builds it: the typed body and the client's own raw JSON beside it. */
 private fun buildRaw(
     json: String,
@@ -39,9 +43,8 @@ class ChatClientEffortTest {
         assertEquals("xhigh", sent(buildRaw(asked("xhigh"), quirks = grok, model = "grok-4.6")))
         assertEquals("xhigh", sent(buildRaw(asked("max"), quirks = grok, model = "grok-4.6")))
         assertEquals("high", sent(buildRaw(asked("max"), quirks = grok, model = "grok-4.5")))
-        val changed = """{"model":"m","output_config":{"effort":"high"},"messages":[
-            {"role":"user","content":"hi"},{"role":"system","content":"x","output_config":{"effort":"low"}}]}"""
-        assertEquals("low", sent(buildRaw(changed)), "the latest message's output_config changes the turn's effort")
+        val changed = sent(buildRaw(CHANGED_MID_SESSION))
+        assertEquals("low", changed, "the latest message's output_config changes the turn's effort")
     }
 
     // A head with its own effort vocabulary reads the same pick: a mid-session /effort rides a later message's
@@ -54,9 +57,7 @@ class ChatClientEffortTest {
                 effortVocabulary = ChatEffortVocabulary(default = "on", levels = mapOf("low" to "off", "high" to "on")),
             ),
         )
-        val changed = """{"model":"m","output_config":{"effort":"high"},"messages":[
-            {"role":"user","content":"hi"},{"role":"system","content":"x","output_config":{"effort":"low"}}]}"""
-        val req = buildRaw(changed, quirks = vocabulary)
+        val req = buildRaw(CHANGED_MID_SESSION, quirks = vocabulary)
         assertEquals("off", req["reasoning_effort"]?.jsonPrimitive?.content)
     }
 }

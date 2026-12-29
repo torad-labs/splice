@@ -14,24 +14,23 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
+import splice.lifecycle.DeniedFolder
 import splice.mcp.harness.AgyMcpStaleEntries
-import splice.mcp.harness.CodexRpcSync
-import splice.mcp.harness.CodexRpcSyncResult
-import splice.mcp.harness.McpFrontCheck
-import splice.mcp.harness.McpHarnessSyncSeams
 import splice.mcp.harness.McpStrictSyncSnapshot
 import splice.mcp.harness.McpUrlAuthNormalizer
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Waiter
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
 
 class AgyMcpRegressionTest {
     @TempDir
@@ -52,6 +51,11 @@ class AgyMcpRegressionTest {
         assertFalse(probe.isDead(stdioEntry("sh", "-s")))
         assertFalse(probe.isDead(stdioEntry("bash", "-ls", "$missing")))
 
+        // A lone - is a program on stdin, so what follows is its data; a shell only ends its options there.
+        assertFalse(probe.isDead(stdioEntry("node", "-", "$missing")))
+        assertFalse(probe.isDead(stdioEntry("python3", "-", "$missing")))
+        assertTrue(probe.isDead(stdioEntry("bash", "-", "$missing")))
+
         assertTrue(probe.isDead(stdioEntry("bash", "$missing")))
         assertTrue(probe.isDead(stdioEntry("bash", "--", "$missing")))
         assertFalse(probe.isDead(stdioEntry("bash", "$existing")))
@@ -60,18 +64,12 @@ class AgyMcpRegressionTest {
     @Test
     fun `unreadable parent directory with EACCES is never pruned by stale detector`() {
         val probe = AgyMcpStaleEntries()
-        if ("posix" !in tmp.fileSystem.supportedFileAttributeViews()) return
         val lockedDir = Files.createDirectories(tmp.resolve("locked-parent"))
         val hiddenScript = Files.writeString(lockedDir.resolve("server.mjs"), "console.log('ok')\n")
-        val originalPerms = Files.getPosixFilePermissions(lockedDir)
-        Files.setPosixFilePermissions(lockedDir, PosixFilePermissions.fromString("---------"))
-        try {
-            // Skip assertion only if process runs as root where chmod 000 still permits traversal.
-            if (Files.notExists(hiddenScript)) return
+        DeniedFolder.within(lockedDir) {
+            assumeFalse(Files.exists(hiddenScript), "a user that can read anything cannot show this")
             assertFalse(probe.isDead(stdioEntry("node", hiddenScript.toString())))
             assertFalse(probe.isDead(stdioEntry(hiddenScript.toString())))
-        } finally {
-            Files.setPosixFilePermissions(lockedDir, originalPerms)
         }
     }
 
@@ -92,11 +90,19 @@ class AgyMcpRegressionTest {
         // Corrupt ~/.claude.json AFTER the strict snapshot was read: syncInputs must NOT re-read it.
         Files.writeString(claudeJson, "{torn-mid-write")
 
-        val report = McpHarnessSync(home, paths, env, {}, testSeams()).syncInputs(snapshot.harnesses, snapshot.inputs)
+        val report = McpHarnessSync(home, paths, env, {}, OfflineMcp.seams())
+            .syncInputs(snapshot.harnesses, snapshot.inputs)
         assertTrue(report.allOk)
         val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
         val servers = Json.parseToJsonElement(Files.readString(agyFile)).jsonObject.getValue("mcpServers").jsonObject
         assertEquals(setOf("dev-notes", "splice-peers"), servers.keys)
+
+        // A link whose target is gone is not an absent file, which would prune every server.
+        Files.delete(claudeJson)
+        Files.createSymbolicLink(claudeJson, home.resolve("unmounted.json"))
+        assertThrows(IOException::class.java) { McpStrictSyncSnapshot(home, paths, env).read() }
+        Files.delete(claudeJson)
+        assertTrue(McpStrictSyncSnapshot(home, paths, env).read().inputs.none { it.name == "dev-notes" })
     }
 
     @Test
@@ -120,7 +126,7 @@ class AgyMcpRegressionTest {
                 paths,
                 env,
                 { logs += it },
-                testSeams(),
+                OfflineMcp.seams(),
                 timing = McpAutoSyncTiming(waiter = Waiter {}),
             )
 
@@ -158,6 +164,13 @@ class AgyMcpRegressionTest {
         assertEquals("https://mcp.exa.ai/mcp?tools=web_search_exa", withPlus.url)
         assertEquals("abc+def+ghi j", withPlus.headers["x-api-key"])
 
+        val encodedName = normalizer.normalize(
+            "https://mcp.exa.ai/mcp?exa%41piKey=k%C3%A9y\uD800\uDC00&q=a%41",
+            emptyMap(),
+        )
+        assertEquals("https://mcp.exa.ai/mcp?q=a%41", encodedName.url)
+        assertEquals("k\u00E9y\uD800\uDC00", encodedName.headers["x-api-key"])
+
         val invalidPct = normalizer.normalize("https://mcp.exa.ai/mcp?exaApiKey=bad%ZZ", emptyMap())
         assertEquals("https://mcp.exa.ai/mcp?exaApiKey=bad%ZZ", invalidPct.url)
         assertTrue(invalidPct.headers.isEmpty())
@@ -175,7 +188,7 @@ class AgyMcpRegressionTest {
         McpUserRegistry(paths).rememberHarnesses(setOf(McpHarness.AGY))
         val env = EnvReader { key -> if (key == "SPLICE_STATE_DIR") state.toString() else null }
         val sharedLock = Mutex()
-        val autoSync = McpHarnessAutoSync(home, paths, env, {}, testSeams(), syncLock = sharedLock)
+        val autoSync = McpHarnessAutoSync(home, paths, env, {}, OfflineMcp.seams(), syncLock = sharedLock)
 
         sharedLock.lock()
         val started = CompletableDeferred<Unit>()
@@ -197,11 +210,4 @@ class AgyMcpRegressionTest {
             put("args", JsonArray(args.map(::JsonPrimitive)))
         }
     }
-
-    private fun testSeams(): McpHarnessSyncSeams = McpHarnessSyncSeams(
-        osName = "Linux",
-        frontLive = McpFrontCheck { _, _ -> false },
-        codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
-        bearerOverride = { "TEST-BEARER" },
-    )
 }

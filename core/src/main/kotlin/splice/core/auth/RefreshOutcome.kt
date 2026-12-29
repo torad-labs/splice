@@ -80,9 +80,6 @@ public sealed class RefreshOutcome {
      * The SINGLE sanctioned flatten to the `RefreshableAuthProvider.refresh(): Credentials?` SPI shape.
      * Exhaustive by construction — a new outcome branch fails compilation here, not silently at
      * runtime — and every non-success branch logs its own distinguishable line before nulling.
-     *
-     * A member since the 2026-08-16 style migration (HD-M8): it was a top-level extension on this
-     * very sealed class, so the receiver simply moved inside and every call site is unchanged.
      */
     public fun credentialsOrNull(
         tag: String,

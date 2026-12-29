@@ -42,9 +42,8 @@ if (!verb || verb === "--help" || verb === "-h" || verb === "help") {
   process.exit(verb ? 0 : 2);
 }
 
-const selected = VERBS[verb as keyof typeof VERBS];
-if (!selected) {
+if (!Object.hasOwn(VERBS, verb)) {
   console.error(`release: no such verb "${verb}" — expected one of ${Object.keys(VERBS).join(", ")}`);
   process.exit(2);
 }
-process.exit(await selected.exec(argv));
+process.exit(await VERBS[verb as keyof typeof VERBS].exec(argv));

@@ -119,7 +119,7 @@ private class CatalogReasoning(private val metadata: CatalogMetadata) {
         val presumed = source.reasoningEffort == true || listing.reasons || !metadata.nativeEffort(id)
         val fallbackLevels = DEFAULT_REASONING_LEVELS.takeIf { presumed }.orEmpty()
         val levels = listing.efforts
-            .ifEmpty { declared?.let { declaredLevels(it, id) }.orEmpty() }
+            .ifEmpty { declared?.let(::declaredLevels).orEmpty() }
             .ifEmpty { fallbackLevels }
         val defaultLevel = defaultLevel(listing, declared, levels, levels === fallbackLevels)
         return ResolvedReasoning(levels, defaultLevel, reasons = listing.reasons || levels.isNotEmpty())
@@ -139,11 +139,9 @@ private class CatalogReasoning(private val metadata: CatalogMetadata) {
     private fun declaredMatches(vocabulary: ChatEffortVocabularyConfig, id: String): Boolean =
         vocabulary.modelPattern?.let(::Regex)?.containsMatchIn(id) != false
 
-    /** The levels a provider-declared vocabulary names for [id]: the distinct words it maps to, which are what the
+    /** The levels a provider-declared vocabulary names: the distinct words it maps to, which are what the
      *  wire sends the model, in the effort ladder's order (a word the ladder doesn't rank keeps its place, last). */
-    private fun declaredLevels(vocabulary: ChatEffortVocabularyConfig, id: String): List<String> {
-        if (!declaredMatches(vocabulary, id)) return emptyList()
-        return vocabulary.normalizedLevels().values.distinct()
+    private fun declaredLevels(vocabulary: ChatEffortVocabularyConfig): List<String> =
+        vocabulary.normalizedLevels().values.distinct()
             .sortedBy { EFFORT_LADDER.indexOf(it).takeIf { rank -> rank >= 0 } ?: EFFORT_LADDER.size }
-    }
 }

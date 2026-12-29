@@ -14,10 +14,6 @@
 // COMPARISON, NOT JUST CONSTRUCTION: a reader that compares `row.outcome == "empty_model"` is the
 // same defect one hop later, which is why the rule matches bare literals as well as put() arguments.
 // PREFER THE CONSTANT for both directions.
-//
-// The `object` below is deliberate rather than a companion: the walls forbid companion objects, and
-// the parameterised tags (failure:<wire>, error:<kind>) cannot be enum constants because their
-// suffix is not known until the call site.
 package splice.core.perf
 
 import splice.core.failure.ClientWire

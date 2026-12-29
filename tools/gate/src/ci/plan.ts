@@ -12,9 +12,35 @@ export const HEAVY = new Set([":app:test", ":features-turns:test", ":features-se
 // Main run 51903750044 measured 3439 s of test tasks; ten workers bring the target share from 430 s at eight to 344 s.
 // Main had six until Dec 29, 2026, while each of its workers still compiled the commit for itself.
 export const JVM_SHARDS = 10;
+/** The measured test seconds one JVM worker takes: the share each has when all ten run everything. On Dec 29, 2026 a worker
+ *  spent 67 s beside its tests (checkout, tools, Gradle's start), and ten of them split 737 s of tests. */
+export const LANE_SECONDS = 240;
 const JOURNEYS = [":envE2eMatrix", ":e2eFullMatrix", ":accountJourneys", ":modClientJourney"];
 const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":loginRenewalPackaged", ...JOURNEYS, ":codeModePackagedMock", ":app:codeModePackagedTest"]);
 const TOOLING = new Set([":releaseTests", ":codeModeQualificationGuards", ":toolsLibTests"]);
+
+const durations: Record<string, number> = observedDurations;
+const seconds = (path: string) => durations[path] ?? 30;
+
+/** The worker a boundary runs on. `jvm` stands for whichever JVM worker the balance picks. */
+function group(path: string, kind: string): string {
+  if (path === ":consoleTests") return "browser";
+  if (TOOLING.has(path)) return "tooling";
+  // Alone since Dec 27, 2026: 291 s of a tooling worker whose other suites were done in 94.
+  if (path === ":gateTests") return "gate-tests";
+  if (path.startsWith(":quality-architecture:")) return "architecture";
+  if (path.startsWith(":integrations-mcp-hub:") || path === ":mcpHubBinaries") return "native";
+  if (PACKAGED.has(path) || path === ":app:shadowJar") return "packaged";
+  return kind === "test" ? "jvm" : "source";
+}
+
+/** How many JVM workers the selected tests fill, so a pull request that reaches few of them asks for few runners. A
+ *  suite in [narrowed] runs a few of its classes, so it counts as an unmeasured one. */
+export function jvmLanes(tasks: readonly TaskNode[], narrowed: ReadonlySet<string> = new Set()): number {
+  const load = tasks.filter((task) => task.actions && task.kind === "test" && group(task.path, task.kind) === "jvm")
+    .reduce((sum, task) => sum + (narrowed.has(task.path) ? 30 : seconds(task.path)), 0);
+  return Math.min(JVM_SHARDS, Math.max(1, Math.ceil(load / LANE_SECONDS)));
+}
 
 /** Partition the REAL selected task closure, retaining new/unrecognized terminal actions. */
 export function partitionGraph(
@@ -43,32 +69,24 @@ export function partitionGraph(
   const ids = ["source", "tooling", "gate-tests", "browser", "architecture", "native", "packaged", ...Array.from({ length: count }, (_, i) => `jvm-${i}`)];
   const workers: Worker[] = ids.map((id) => ({ id, tasks: [], direct: [] }));
   const owner = (id: string) => workers.find((worker) => worker.id === id)!;
-  const durations: Record<string, number> = observedDurations;
   const loads = Array.from({ length: count }, () => 0);
   const assignJvm = (path: string) => {
     const index = loads.indexOf(Math.min(...loads));
-    loads[index]! += durations[path] ?? 30;
+    loads[index]! += seconds(path);
     return `jvm-${index}`;
   };
   const sharded: string[] = [];
-  const group = (path: string, kind: string): string => {
-    if (path === ":consoleTests") return "browser";
-    if (TOOLING.has(path)) return "tooling";
-    // Alone since Dec 27, 2026: 291 s of a tooling worker whose other suites were done in 94.
-    if (path === ":gateTests") return "gate-tests";
-    if (path.startsWith(":quality-architecture:")) return "architecture";
-    if (path.startsWith(":integrations-mcp-hub:") || path === ":mcpHubBinaries") return "native";
-    if (PACKAGED.has(path) || path === ":app:shadowJar") return "packaged";
-    if (kind === "test") return assignJvm(path);
-    return "source";
+  const place = (path: string, kind: string): string => {
+    const id = group(path, kind);
+    return id === "jvm" ? assignJvm(path) : id;
   };
-  for (const task of obligations.sort((a,b) => (durations[b.path] ?? 30) - (durations[a.path] ?? 30) || a.path.localeCompare(b.path))) {
+  for (const task of obligations.sort((a,b) => seconds(b.path) - seconds(a.path) || a.path.localeCompare(b.path))) {
     if (task.kind === "test" && HEAVY.has(task.path) && !unsharded.has(task.path)) {
       sharded.push(task.path);
-      for (let i = 0; i < count; i++) { owner(`jvm-${i}`).tasks.push(task.path); loads[i]! += (durations[task.path] ?? 30) / count; }
-    } else owner(group(task.path, task.kind)).tasks.push(task.path);
+      for (let i = 0; i < count; i++) { owner(`jvm-${i}`).tasks.push(task.path); loads[i]! += seconds(task.path) / count; }
+    } else owner(place(task.path, task.kind)).tasks.push(task.path);
   }
-  for (const leg of direct) owner(group(`:${leg}`, "ladder")).direct.push(leg);
+  for (const leg of direct) owner(place(`:${leg}`, "ladder")).direct.push(leg);
   // Every selected executable task is either an obligation or an input of one.
   const covered = new Set(obligations.flatMap((task) => [task.path, ...dependencies(task.path)]));
   for (const task of actions) if (!covered.has(task.path)) throw new Error(`Unowned task ${task.path}`);

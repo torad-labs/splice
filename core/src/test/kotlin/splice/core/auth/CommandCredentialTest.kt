@@ -44,7 +44,6 @@ class CommandCredentialTest {
         assertEquals(COMMAND_STATE_HELD, fresh.fields["state"])
         assertEquals(Instant.ofEpochMilli(700_000L).toString(), fresh.fields[COMMAND_EXPIRES_FIELD])
 
-        // Advance past expiry: describe() must stay present so the next turn can renew instead of dropping out.
         nowMs = 800_000L
         assertTrue(cred.describe().canSupply)
         assertFalse(cred.describe().present)

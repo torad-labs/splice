@@ -282,7 +282,6 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
                 hold.close()
             }
         } finally {
-            refuseWrite = false
             registry.timed.finish { registry.onHeadStop() }
         }
     }
@@ -314,7 +313,6 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
             assertTrue(snapshots.all { it.error === saved })
             java.lang.ref.Reference.reachabilityFence(snapshots)
         } finally {
-            refuseWrite = false
             registry.timed.finish { registry.onHeadStop() }
         }
     }
@@ -322,47 +320,33 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
     @Test
     fun `refused loss error growth still closes the cell and records a terminal loss`() {
         val record = CodeModeRecords.of("synthetic", 1)
-        val registry = registry(record)
-        val cell = ClosingCell()
-        assertTrue(registry.attach(record, cell))
-        try {
-            val before = checkNotNull(record.live.heapLease).bytes
-            val hold = checkNotNull(heap.reserve(heap.available.value))
-            try {
-                capacityRefused { registry.lose(record, "lost".repeat(200_000)) }
-                assertEquals(CodeModePhase.LOST, record.phase)
-                assertEquals("", record.error, "a refused payload uses the already-counted empty error")
-                assertTrue(record.terminal())
-                assertTrue(cell.closed)
-                assertEquals(null, registry.cell(record))
-                assertEquals(before, checkNotNull(record.live.heapLease).bytes)
-            } finally {
-                hold.close()
-            }
-            registry.save()
-        } finally {
-            registry.timed.finish { registry.onHeadStop() }
-        }
+        refusedEnding(record) { lose(record, "lost".repeat(200_000)) }
     }
 
     @Test
     fun `refused head stop error growth still closes every cell without recording a use`() {
         val record = CodeModeRecords.of("synthetic", 1)
+        val lastUse = record.progress.updatedAt
+        refusedEnding(record) { onHeadStop() }
+        assertEquals(lastUse, record.progress.updatedAt)
+    }
+
+    /** [end] ends the script of [record] with no heap left for its error: the cell still closes, the loss is terminal,
+     *  nothing more is charged, and the record saves once there is room again. */
+    private fun refusedEnding(record: CodeModeRecord, end: CodexCodeModeRegistry.() -> Unit) {
         val registry = registry(record)
         val cell = ClosingCell()
         assertTrue(registry.attach(record, cell))
         try {
             val before = checkNotNull(record.live.heapLease).bytes
-            val lastUse = record.progress.updatedAt
             val hold = checkNotNull(heap.reserve(heap.available.value))
             try {
-                capacityRefused { registry.onHeadStop() }
+                capacityRefused { registry.end() }
                 assertEquals(CodeModePhase.LOST, record.phase)
                 assertEquals("", record.error, "a refused payload uses the already-counted empty error")
                 assertTrue(record.terminal())
                 assertTrue(cell.closed)
                 assertEquals(null, registry.cell(record))
-                assertEquals(lastUse, record.progress.updatedAt)
                 assertEquals(before, checkNotNull(record.live.heapLease).bytes)
             } finally {
                 hold.close()

@@ -53,7 +53,11 @@ export function call(name: string, input: Record<string, string>): string {
 export function pasted(tokens: number): string {
   const id = crypto.randomUUID();
   const lines: string[] = [];
-  for (let at = 0; lines.join("\n").length < tokens * 4; at++) lines.push(`${id} line ${at}: nothing here needs an answer.`);
+  for (let at = 0, length = 0; length < tokens * 4; at++) {
+    const line = `${id} line ${at}: nothing here needs an answer.`;
+    lines.push(line);
+    length += (at ? 1 : 0) + line.length;
+  }
   return lines.join("\n");
 }
 

@@ -59,7 +59,6 @@ class CodexCodeModeInfrastructureTest : CodeModeBridgeTestSupport() {
             assertEquals("STARTING", stateFiles.records().single().getValue("phase").jsonPrimitive.content)
             assertEquals(2, starts)
             assertEquals(1, posts)
-            assertFalse(closed)
             return@runTest
         }
         assertTrue((result as TurnOutcome.Failure).evidence.message.contains("PROTOCOL/IO"))

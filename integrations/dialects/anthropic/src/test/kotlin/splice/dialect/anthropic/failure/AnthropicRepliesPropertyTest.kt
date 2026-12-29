@@ -234,17 +234,17 @@ class AnthropicRepliesPropertyTest {
 
     @Test
     fun `model_context_window_exceeded reads as TooLong after content, and pause_turn keeps today's overload`() {
-        val random = Random(303)
-        repeat(RUNS) {
-            val owner = LoginOwner.entries.random(random)
-            val exceeded = buildJsonObject {
-                put("stop_reason", "model_context_window_exceeded")
-                if (random.nextBoolean()) putJsonObject("stop_details") { put("type", "context") }
+        for (owner in LoginOwner.entries) {
+            for (detailed in listOf(false, true)) {
+                val exceeded = buildJsonObject {
+                    put("stop_reason", "model_context_window_exceeded")
+                    if (detailed) putJsonObject("stop_details") { put("type", "context") }
+                }
+                assertEquals(
+                    FailureCause.Provider.TooLong(null, whileAnswering = true),
+                    AnthropicReplies.event(FailedEvent(AnthropicReplies.STOP_EVENT, exceeded, owner)),
+                )
             }
-            assertEquals(
-                FailureCause.Provider.TooLong(null, whileAnswering = true),
-                AnthropicReplies.event(FailedEvent(AnthropicReplies.STOP_EVENT, exceeded, owner)),
-            )
             val paused = buildJsonObject { put("stop_reason", "pause_turn") }
             // Slice 0b's record: Claude Code 2.1.310 does not continue a paused turn, so pause_turn keeps its reading.
             assertEquals(

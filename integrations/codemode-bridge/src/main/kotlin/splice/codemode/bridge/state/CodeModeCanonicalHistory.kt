@@ -84,7 +84,7 @@ internal class CodeModeCanonicalHistory(private val codec: CodexCodeModeHistoryC
         }
         val captured = capture?.takeUnless(CodeModeNativeChain::retired)?.takeIf { it.replayAnchors != null }
             ?.let { CodeModeCapturedOrder(it, index, codec) }
-        val order = captured?.takeIf { it.accepts(input) }
+        val order = captured?.takeIf { it.accepts(natives) }
         order?.support(inputOwners, placements)
         val refused = captured?.takeUnless { it === order }
         return CodeModeCanonicalResult(emitter.emit(input, placements, natives, order, refused), omitted)

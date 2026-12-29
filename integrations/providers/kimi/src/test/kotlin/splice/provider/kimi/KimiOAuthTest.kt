@@ -74,7 +74,6 @@ class KimiOAuthTest {
     @Test
     fun `device authorization form is client_id only with no scope`() {
         assertEquals("client_id=$cid", oauth.kimiDeviceAuthorizationForm())
-        assertFalse(oauth.kimiDeviceAuthorizationForm().contains("scope"))
     }
 
     @Test
@@ -146,6 +145,11 @@ class KimiOAuthTest {
             (5000L + SYNTHETIC_EXPIRY_TTL_MS) / 1000,
             expiresAt,
             "an unusable lifetime takes the synthesized ceiling, in this file's SECONDS",
+        )
+        assertEquals(
+            (SYNTHETIC_EXPIRY_TTL_MS / 1000).toString(),
+            obj["expires_in"]?.jsonPrimitive?.content,
+            "and the lifetime beside it: renewal starts at half of it, so the raw one would renew on every lookup",
         )
     }
 

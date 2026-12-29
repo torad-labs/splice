@@ -26,6 +26,8 @@ import kotlin.random.Random
 class CodeModeEarlyBlocksTest {
     @Test
     fun `every early block closes once, as the claimed call or refused, and never inside a round block`() {
+        var claims = 0
+        var refusals = 0
         repeat(RUNS) { seed ->
             val run = Run(Random(seed))
             runBlocking { run.play() }
@@ -41,8 +43,10 @@ class CodeModeEarlyBlocksTest {
                     "seed $seed: ${block.input} is neither refused nor the claimed call $claimed\n${run.log}",
                 )
                 assertTrue(!block.insideRound, "seed $seed: a Write block opened inside a round block\n${run.log}")
+                if (NOT_WRITTEN in input) refusals++ else claims++
             }
         }
+        assertTrue(claims > 0 && refusals > 0, "the runs ended $claims blocks as claimed and $refusals as refused")
     }
 
     /** One generated step: a script or two streaming, the round's own blocks, the runtime's calls, and the step's end. */
@@ -148,7 +152,7 @@ class CodeModeEarlyBlocksTest {
         private fun scripts(): ArrayDeque<CustomToolSource> {
             val events = ArrayDeque<CustomToolSource>()
             listOf("call-1", "call-2").take(random.nextInt(1, SCRIPTS + 1)).forEach { id ->
-                val pieces = pieces(SCRIPT)
+                val pieces = SCRIPT.pieces(MAX_PIECE, random)
                 events += CustomToolSource.Started(exec(id, pieces.first()))
                 pieces.drop(1).forEach { events += CustomToolSource.Delta(id, it) }
                 if (random.nextBoolean()) {
@@ -159,17 +163,6 @@ class CodeModeEarlyBlocksTest {
         }
 
         private fun exec(id: String, input: String) = GatewayCustomCall(id, "exec", input, JsonObject(emptyMap()))
-
-        private fun pieces(text: String): List<String> {
-            val parts = mutableListOf<String>()
-            var at = 0
-            while (at < text.length) {
-                val end = minOf(text.length, at + random.nextInt(1, MAX_PIECE))
-                parts += text.substring(at, end)
-                at = end
-            }
-            return parts
-        }
     }
 
     /** A client stream: the blocks opened on it, what each was written, how often it closed, and any frame that named

@@ -3,8 +3,14 @@ valid:
   - 'try { run(); } catch (error) { console.error(error); }'
   - 'try { run(); } catch (error: unknown) { if (isEnoent(error)) return; throw error; }'
   - 'try { run(); } catch (err) { problems.push(String(err)); }'
+  - 'try { run(); } catch (err) { report({ err }); }'
+  - 'try { run(); } catch ({ message }) { report(message); }'
 invalid:
   - 'try { run(); } catch { return; }'
+  # a name the body never reads
+  - 'try { run(); } catch (err) { return; }'
+  - 'try { run(); } catch (e) { return null; }'
+  - 'try { run(); } catch (err) { report(last.err); }'
   - 'try { run(); } catch { /* ignore */ }'
   - 'try { run(); } catch (_) { return; }'
   - 'try { run(); } catch (_err) { return; }'
@@ -12,7 +18,9 @@ invalid:
   - 'try { run(); } catch (expected) { return; }'
   - 'try { run(); } catch (e) {}'
   - 'try { run(); } catch (e) { /* comment only */ }'
-  - 'try { run(); } catch (e) { // comment only\n}'
+  - |
+    try { run(); } catch (e) { // comment only
+    }
   - 'try { run(); } catch (e) { void e; }'
   - 'try { run(); } catch (e) { const _ = e; }'
   - 'try { run(); } catch (e) { let _ = e; }'

@@ -253,27 +253,21 @@ internal class ServerKeysTest {
 
             override fun withZone(zone: ZoneId): Clock = this
         }
-        var defer = false
-        val pendingIo = ArrayDeque<Runnable>()
-        val io = object : CoroutineDispatcher() {
-            override fun dispatch(context: CoroutineContext, block: Runnable) {
-                if (defer) pendingIo.addLast(block) else block.run()
-            }
-        }
+        val io = HeldIo()
         val keys = ServerKeys(file, io, clock)
         runBlocking { keys.mint(KeyRequest("ada@team.example", source = SIGNIN_SOURCE, device = "laptop")) }
         nowMs = 6L
         val newer = runBlocking { keys.mint(KeyRequest("ada@team.example", source = SIGNIN_SOURCE, device = "laptop")) }
 
         nowMs = 10L
-        defer = true
+        io.defer = true
         runBlocking {
             val olderAdmission = launch { keys.admit(newer.reveal()) }
             yield()
-            assertEquals(1, pendingIo.size)
-            pendingIo.removeFirst().run()
+            assertEquals(1, io.pending.size)
+            io.pending.removeFirst().run()
             nowMs = 20L
-            defer = false
+            io.defer = false
             assertInstanceOf(KeyVerdict.Admitted::class.java, keys.admit(newer.reveal()))
             assertEquals(20L, keys.list().single { it.prefix == newer.row.prefix }.lastUsedAt)
             olderAdmission.join()
@@ -281,16 +275,20 @@ internal class ServerKeysTest {
         assertEquals(20L, keys.list().single { it.prefix == newer.row.prefix }.lastUsedAt)
 
         // Two admissions at the same timestamp before flush must not dirty a second redundant write.
-        defer = true
+        io.defer = true
         runBlocking {
             val flush = launch { keys.keepUse(olderThanMs = 0) }
             yield()
-            assertEquals(1, pendingIo.size)
+            assertEquals(1, io.pending.size)
             assertInstanceOf(KeyVerdict.Admitted::class.java, keys.admit(newer.reveal()))
-            pendingIo.removeFirst().run()
+            io.pending.removeFirst().run()
             flush.join()
-            keys.keepUse(olderThanMs = 0)
-            assertTrue(pendingIo.isEmpty(), "same-timestamp admission must not schedule a redundant write")
+            val again = launch { keys.keepUse(olderThanMs = 0) }
+            yield()
+            val redundant = io.pending.size
+            while (io.pending.isNotEmpty()) io.pending.removeFirst().run()
+            again.join()
+            assertEquals(0, redundant, "same-timestamp admission must not schedule a redundant write")
         }
         assertEquals(20L, ServerKeys(file, io, clock).list().single { it.prefix == newer.row.prefix }.lastUsedAt)
     }
@@ -298,21 +296,15 @@ internal class ServerKeysTest {
     @Test
     fun `cancelling a mutation after disk replacement still updates memory and failed writes change nothing`() {
         val file = folder.resolve("keys.json")
-        var defer = false
-        val pendingIo = ArrayDeque<Runnable>()
-        val io = object : CoroutineDispatcher() {
-            override fun dispatch(context: CoroutineContext, block: Runnable) {
-                if (defer) pendingIo.addLast(block) else block.run()
-            }
-        }
+        val io = HeldIo()
         val keys = ServerKeys(file, io)
         val minted = runBlocking { keys.mint(KeyRequest("ada@team.example")) }
-        defer = true
+        io.defer = true
         runBlocking {
             val revokeJob = launch { keys.revoke(minted.row.prefix) }
             yield()
-            assertEquals(1, pendingIo.size)
-            pendingIo.removeFirst().run()
+            assertEquals(1, io.pending.size)
+            io.pending.removeFirst().run()
             revokeJob.cancel()
             revokeJob.join()
             assertTrue(revokeJob.isCancelled)
@@ -321,7 +313,7 @@ internal class ServerKeysTest {
         assertNotNull(keys.list().single().revokedAt)
         assertInstanceOf(KeyVerdict.Revoked::class.java, runBlocking { keys.admit(minted.reveal()) })
 
-        defer = false
+        io.defer = false
         val snapshot = keys.list()
         Files.delete(file)
         Files.createDirectories(file.resolve("blocking-entry"))
@@ -331,4 +323,15 @@ internal class ServerKeysTest {
 
     private fun sha256(text: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
+}
+
+/** An IO dispatcher in a test's hands: it runs each block at once, or while [defer] is set keeps it in [pending] for
+ *  the test to run. */
+private class HeldIo : CoroutineDispatcher() {
+    var defer = false
+    val pending = ArrayDeque<Runnable>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (defer) pending.addLast(block) else block.run()
+    }
 }

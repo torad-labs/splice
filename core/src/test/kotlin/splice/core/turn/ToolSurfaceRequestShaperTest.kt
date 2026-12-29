@@ -69,8 +69,9 @@ class ToolSurfaceRequestShaperTest {
         val result = shaped(shaper.shapeOpenAiChatRequest(input, policy))
         assertEquals(4, result.declaredToolsCount)
         assertEquals(2, result.filteredToolsCount)
-        assertEquals(1, result.request.getValue("functions").jsonArray.size)
-        assertEquals(1, result.request.getValue("tools").jsonArray.size)
+        val survivors = """{"tools":[{"function":{"name":"Read"}}],"functions":[{"name":"Read"}],
+            "tool_choice":"required"}"""
+        assertEquals(obj(survivors), result.request)
         val keep = policy.copy(stripDisallowedFromRequest = false)
         assertEquals(input, shaped(shaper.shapeOpenAiChatRequest(input, keep)).request)
         val denied = keep.copy(allowTools = emptyList())

@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.codemode.bridge.CodeModeRecordFixtures.answered
+import splice.codemode.bridge.CodeModeRecordFixtures.callbacks
 import splice.codemode.bridge.history.CodexCodeModeHistory
 import splice.codemode.bridge.state.CodeModeNativeChain
 import splice.codemode.bridge.state.diagnostics.CodeModeNativeBranch
@@ -132,7 +134,12 @@ internal class CodeModeContinuityRetentionTest {
         val client = fixture.client.map { if (it == repeated) forged else it } + next + callbacks(ordinary)
         val rewrite = history.canonicalize(body(client), fixture.completed + ordinary, emptyMap(), fixture.target)
         val ordinaryDefault = history.canonicalize(body(listOf(next) + callbacks(ordinary)), listOf(ordinary))
-        val expected = input(checkNotNull(ordinaryDefault.body))
+        val expected = listOf(
+            next,
+            item("""{"type":"custom_tool_call","call_id":"ordinary","name":"exec","input":"return 1"}"""),
+            item("""{"type":"custom_tool_call_output","call_id":"ordinary","output":"synthetic result"}"""),
+        )
+        assertEquals(expected, input(checkNotNull(ordinaryDefault.body)))
         assertEquals(expected, input(checkNotNull(rewrite.body)).takeLast(expected.size))
         assertNotNull(history.restoreBaseline(checkNotNull(rewrite.body), fixture.target).error)
     }
@@ -191,13 +198,7 @@ internal class CodeModeContinuityRetentionTest {
                 ) as JsonObject,
                 outerCallId = id,
                 source = "return 1",
-                baseline = CodeModeBaseline(
-                    inputCount = boundary.fullCount,
-                    inputDigest = boundary.fullDigest,
-                    logicalCount = boundary.logicalCount,
-                    logicalDigest = boundary.logicalDigest,
-                    metadataVersion = CODE_MODE_METADATA_VERSION,
-                ),
+                baseline = CodeModeRecordFixtures.baseline(boundary),
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(
@@ -219,30 +220,8 @@ internal class CodeModeContinuityRetentionTest {
         }
     }
 
-    /** [callbacks] client calls this script made, each answered. */
-    private fun CodeModeRecord.answered(callbacks: Int): CodeModeRecord = apply {
-        repeat(callbacks) { at ->
-            val clientId = "callback-$id-$at"
-            update {
-                val pendingCall = CodeModePending("runtime-$id-$at", clientId, "Read", JsonObject(emptyMap()), true)
-                copy(progress = progress.copy(pending = progress.pending + pendingCall))
-            }
-            update {
-                val supplied = mapOf(clientId to CodeModeResult(clientId, "synthetic result"))
-                copy(accepted = accepted.accepting(supplied, emptyMap()))
-            }
-        }
-    }
-
     private fun emitted(record: CodeModeRecord): List<JsonElement> =
         listOf(CodeModeCallReplay.item(record), codec.customOutput(record))
-
-    private fun callbacks(record: CodeModeRecord): List<JsonElement> = record.progress.pending.flatMap { call ->
-        listOf(
-            item("""{"type":"function_call","call_id":"${call.clientId}","name":"Read","arguments":"{}"}"""),
-            item("""{"type":"function_call_output","call_id":"${call.clientId}","output":"synthetic result"}"""),
-        )
-    }
 
     private fun input(body: CodeModeBody): List<JsonElement> = checkNotNull(body.request).second.toList()
 

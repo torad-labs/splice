@@ -4,6 +4,7 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.io.FileTightening
 import splice.storage.io.JsonlSink
 import splice.storage.io.SecureFile
 import java.nio.file.Files
@@ -45,6 +46,16 @@ internal class DaemonLogFile(private val file: Path, private val rolled: Path, p
         return !recordLine.containsMatchIn(head) || tail.any { it.isNotBlank() && !recordLine.containsMatchIn(it) }
     }
 
+    /** A log that cannot be made owner-only is still written, and stderr says who can read it. */
+    private fun opened(): java.io.Writer {
+        val opened = Files.newBufferedWriter(file, CREATE, APPEND)
+        val held = SecureFile.ownerOnlyFile(file)
+        if (held is FileTightening.Open) {
+            System.err.print("[daemon-log] WARNING: $file stays open to other local users: ${held.why}\n")
+        }
+        return opened
+    }
+
     /** True when [line] reached daemon.log; a line it refused still goes to stderr, the one lane left for it. */
     fun append(line: String, echo: Boolean): Boolean {
         if (echo) System.err.print(line)
@@ -55,10 +66,7 @@ internal class DaemonLogFile(private val file: Path, private val rolled: Path, p
                 writer = null
                 written = 0L
             }
-            val w = writer ?: Files.newBufferedWriter(file, CREATE, APPEND).also {
-                writer = it
-                val _ = SecureFile.ownerOnlyFile(file)
-            }
+            val w = writer ?: opened().also { writer = it }
             w.write(line)
             w.flush()
             written += line.toByteArray(Charsets.UTF_8).size

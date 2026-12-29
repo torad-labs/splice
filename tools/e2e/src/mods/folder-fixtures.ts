@@ -165,7 +165,8 @@ export class FolderMcp {
     const listed = await this.rpc<{ resources: { uri: string }[] }>("resources/list", {});
     assert.ok(listed.resources.some(row => row.uri === uri), `${this.url} lists no ${uri}`);
     const read = await this.rpc<{ contents: { uri: string; text: string }[] }>("resources/read", { uri });
-    return read.contents[0]?.text ?? "";
+    assert.equal(read.contents[0]?.uri, uri, `${this.url} answered another resource`);
+    return read.contents[0]!.text;
   }
 
   async probe(expected: number, hold = false): Promise<void> {

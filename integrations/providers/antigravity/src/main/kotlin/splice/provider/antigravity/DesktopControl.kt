@@ -9,6 +9,9 @@ import splice.provider.antigravity.skills.SkillShelf
 /** Mutable session hooks exposed to [DesktopControl]. */
 internal interface SessionControlHost {
     val agy: AgySession?
+
+    /** Why there is no [agy], as the person is told it. */
+    val withoutAgy: String
     val commands: List<AgyCommand>
 
     /** The session's local skills, held from its start whether or not agy has opened. */
@@ -69,9 +72,15 @@ internal class DesktopControl(
             return null
         }
         val p = host.ensureOpen(emptyList())
-        val refusal = host.agy?.model(requested)
+        val refusal = onAgy { it.model(requested) }
         if (refusal == null) host.syncLook(model = requested)
         return refusal?.let { p.frames.controlError(id, it) } ?: p.frames.controlOk(id)
+    }
+
+    /** What [change] came to on the session's agy, null when agy took it; why there is no agy when there is none. */
+    private inline fun onAgy(change: (AgySession) -> String?): String? {
+        val agy = host.agy ?: return host.withoutAgy
+        return change(agy)
     }
 
     private suspend fun otherControl(id: String, subtype: String?, request: JsonObject): JsonObject {
@@ -99,11 +108,12 @@ internal class DesktopControl(
         val mode = JsonScalars.str(request, "mode")
         val refusal = if (mode != null) {
             val blocked = p.look.permissionMode == BYPASS_MODE && mode != BYPASS_MODE
-            val res = if (blocked) STARTED_BYPASSING_MSG else host.agy?.mode(mode)
+            val res = if (blocked) STARTED_BYPASSING_MSG else onAgy { it.mode(mode) }
             if (res == null) host.syncLook(mode = mode)
             res
         } else {
-            JsonScalars.str(request["settings"] as? JsonObject, "effortLevel")?.let { host.agy?.effort(it) }
+            JsonScalars.str(request["settings"] as? JsonObject, "effortLevel")
+                ?.let { level -> onAgy { it.effort(level) } }
         }
         return refusal?.let { p.frames.controlError(id, it) } ?: p.frames.controlOk(id)
     }

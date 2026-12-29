@@ -18,9 +18,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.ClientWire
 import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
@@ -28,7 +26,6 @@ import splice.core.failure.Lift
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.Stall
-import splice.core.index.WireBlockIndex
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
@@ -57,7 +54,6 @@ import splice.upstream.retry.RetryLedger
 import splice.upstream.retry.RetryStep
 import splice.upstream.retry.TurnFacts
 import splice.upstream.retry.WatchdogFired
-import splice.upstream.sse.WireSink
 import java.time.Instant
 import kotlin.time.Duration.Companion.seconds
 
@@ -83,12 +79,6 @@ private val controller = ResponsesReanchorPolicy(
     },
 )
 
-private object ReanchorProbeAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok", "acct")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "stub")
-}
-
 /** V4-339: a claudex-shaped provider on gpt-5.6-sol, served responses-lite when [lite]. */
 private class ReanchorProbe(lite: Boolean, state: java.nio.file.Path? = null) : ResponsesProvider(
     tuning = ProviderTuning(
@@ -99,7 +89,7 @@ private class ReanchorProbe(lite: Boolean, state: java.nio.file.Path? = null) : 
             defaultContextWindow = 400_000,
         ),
         pinnedModel = "gpt-5.6-sol",
-        auth = ReanchorProbeAuth,
+        auth = ProbeAuth,
         locations = ProviderLocations(baseUrl = "https://chatgpt.com/backend-api/codex", stateDir = state),
         watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
     ),
@@ -479,20 +469,6 @@ class ResponsesReanchorPolicyTest {
 }
 
 // ── translator salvage payload ──────────────────────────────────────────────────────────────
-
-private class NullSink : WireSink {
-    private var next = 0
-    override suspend fun openText(): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun openThinking(): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun openTool(id: String, name: String): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-    override suspend fun closeBlock(index: WireBlockIndex) = Unit
-    override suspend fun closeAll() = Unit
-    override suspend fun addTextBlock(text: String) = Unit
-    override suspend fun addRedactedThinking(data: String) = Unit
-}
 
 private fun reanchorCtx(fired: WatchdogFired? = null, collect: Boolean = true) = StreamTurnContext(
     compact = false,

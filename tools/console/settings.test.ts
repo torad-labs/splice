@@ -105,6 +105,32 @@ test("Projects shows how many splice found, and no count when splice did not say
   } finally { s.answers["/api/projects"] = found; }
 }, 30_000);
 
+test("When a budget runs out names each budget that is not in force, and an open panel follows the file", async () => {
+  s.answers["GET /api/config"] = { effective: { ...effective, budgetDefaultAction: "warn" }, knobs: { budgetDefaultAction: { scope: "default" } } };
+  const typo = "acme: The action must be warn or block, not 'blok'. This command has no cap until the row is fixed.";
+  s.answers["GET /api/budgets"] = { unreadable: null, budgets: [], wrong_rows: [{ command: "acme", reason: typo }] };
+  const page = await at();
+  const edited = async (budgets: unknown) => {
+    s.answers["GET /api/budgets"] = budgets;
+    await page.evaluate(() => window.dispatchEvent(new Event("splice:signed-in")));
+  };
+  try {
+    await page.locator('[data-part="limits"]').click();
+    const row = glass(page).locator('[data-item="budgetDefaultAction"]');
+    await expect(row).toContainText(`budgets.json, ${typo}`);
+
+    await edited({ unreadable: "/home/you/.splice/state/budgets.json could not be read", budgets: [], wrong_rows: [] });
+    await expect(row).toContainText("no budget applies until the file is fixed");
+    await expect(row).not.toContainText(typo);
+
+    await edited({ unreadable: null, budgets: [], wrong_rows: [] });
+    await expect(row).not.toContainText("no budget applies");
+  } finally {
+    await page.close();
+    delete s.answers["GET /api/budgets"];
+  }
+}, 30_000);
+
 test("every live daemon setting has an enabled control in a Settings panel", async () => {
   s.answers["GET /api/config"] = { effective: { ...effective, ...live, quotaPoll: "auto" }, knobs: { effort: { words: effortWords } } };
   const page = await at();
@@ -121,9 +147,11 @@ test("every live daemon setting has an enabled control in a Settings panel", asy
       const controls = glass(page).locator("[data-item]:has(button:enabled:visible, input:enabled:visible)");
       for (const id of await controls.evaluateAll(nodes => nodes.map(n => n.getAttribute("data-item")!))) seen.add(id);
       if (part === "reasoning") {
-        await expect(glass(page).locator('[data-item="reasoning"] [role="radiogroup"]:visible')).toHaveCount(2);
-        seen.add("summary");
-        seen.add("showReasoning");
+        for (const [key, name] of [["summary", "Detail"], ["showReasoning", "Show in"]] as const) {
+          const choices = glass(page).locator(`[data-item="reasoning"] .eyebrow:text-is("${name}") + [role="radiogroup"]`);
+          await expect(choices.locator('[role="radio"]:enabled:visible')).not.toHaveCount(0);
+          seen.add(key);
+        }
       }
       await page.keyboard.press("Escape");
     }
@@ -322,7 +350,7 @@ for (const { description, limit, beta, expected } of [
 ]) {
   test(`a provider edit and reset respect a sibling's ${description} when command reads fail`, async () => {
     commandConfig("provider");
-    s.answers["GET /api/topology"] = beta && { topology: {
+    s.answers["GET /api/topology"] = beta === null ? () => new Response(null, { status: 503 }) : { topology: {
       heads: { acme: { provider: "pool" }, beta: { provider: "pool", ...beta } },
       providers: { pool: { overrides: { maxInflight: "8" } } },
     } };

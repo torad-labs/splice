@@ -14,6 +14,8 @@ import java.math.BigInteger
 
 /** SearchToolCallParams is decoded before the handler rejects blank queries or a zero result limit. */
 internal object CodeModeSearchArguments {
+    private val strings = CodeModeStringField()
+
     fun read(source: String): JsonObject {
         val values = CodeModeStructArguments(
             "SearchToolCallParams",
@@ -44,9 +46,7 @@ internal object CodeModeSearchArguments {
     }
 
     private fun field(reader: CodeModeArgumentJson, field: String): Any? = if (field == SEARCH_QUERY) {
-        val value = reader.value("a string")
-        val string = (value as? JsonPrimitive)?.takeIf { it.isString }
-        string?.let(JsonScalars::str) ?: reader.invalid(value, "a string")
+        strings.read(reader)
     } else {
         val value = reader.value("usize")
         if (value == JsonNull) null else reader.unsigned(value, "usize")

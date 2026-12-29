@@ -35,14 +35,13 @@ internal class FoldContinuations(
         cursor: RoundCursor,
     ): RoundCursor? {
         val (body, roundIndex, searchIndex) = cursor
-        val success = outcome as? TurnOutcome.Success
+        val success = outcome as? TurnOutcome.Success ?: return null
         // DR-89: the same refusal the search branch (RoundSplice.searchContinuation) and the
         // trigger-B failed-round branch already apply — a gone client or a fired watchdog must
         // not buy more upstream fold rounds (quota burn + a pinned slot for a reader that left).
         val signalsClear = !signals.watchdogFired() && !signals.clientGone()
-        val cut = if (signalsClear) success else null
-        val foldNext = cut?.let { continuation(fold, body, it) }
-        if (foldNext != null && success != null) {
+        val foldNext = if (signalsClear) continuation(fold, body, success) else null
+        if (foldNext != null) {
             buffer.dropAll()
             // CX-09: a fold round whose reasoning reached the client must say so, or a turn whose
             // FINAL round comes back empty is graded "nothing reached the client" and errors after
@@ -63,17 +62,14 @@ internal class FoldContinuations(
         // the same rule this loop's own re-anchor branch below already applies).
         val searchNext = rounds.searchContinuation(
             toolSearch,
-            rounds.bufferedForSearch(outcome),
+            rounds.bufferedForSearch(success),
             body,
             searchIndex,
             signals,
         )
-        // V4-106: the type test joins the guard so the narrowing is a SMART CAST. searchContinuation
-        // only ever answers for a Success, so the added arm cannot fire in practice; if that guard is
-        // loosened, this declines the search rather than throwing a ClassCastException mid-turn.
-        if (searchNext != null && outcome is TurnOutcome.Success) {
+        if (searchNext != null) {
             buffer.dropAll() // the buffered final output never reached the client
-            salvaged.add(rounds.searchPartial(outcome, buffered = true))
+            salvaged.add(rounds.searchPartial(success, buffered = true))
             val nextSearchIndex = searchIndex + 1
             signals.onSearchRound(nextSearchIndex)
             log("[$key] tool search round $nextSearchIndex: answering locally, continuing\n")

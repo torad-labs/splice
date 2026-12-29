@@ -26,6 +26,8 @@ internal class CodeModeCellRetention(
     private val admissions: MutableMap<String, Long>,
     private val closeSession: CodeModeSessionEnd,
 ) {
+    private val cleanup = CodeModeCellCleanup(config.log)
+
     /** Resume holds this lease through validation and result application; the runtime may borrow again. */
     fun acquire(record: CodeModeRecord): CodeModeCell? = access.withKey(record.key) {
         cells[record.id]?.takeIf { record.phase == CodeModePhase.ACTIVE }?.also {
@@ -49,8 +51,8 @@ internal class CodeModeCellRetention(
 
     /** Source-only death cleanup remains valid. A request never ages out its own retained worker. */
     fun sweep(key: String?, protectedKey: String? = null): Boolean {
-        val idle = ranked(key, CELL_IDLE_MS).filter { (priority, record) ->
-            priority < 2 && (record.id !in cells || record.key != protectedKey)
+        val idle = ranked(key, CELL_IDLE_MS).filter { (_, record) ->
+            record.id !in cells || record.key != protectedKey
         }
         idle.forEach { (priority, record) -> park(record, reasons[priority], reclaim = true) }
         return idle.isNotEmpty()
@@ -127,21 +129,18 @@ internal class CodeModeCellRetention(
         val owner = record.ownerAlive(config.cellLease.sessionAlive)
         if (CodeModeNativeCellLifetime.retained(cells[record.id], owner)) return null
         val liveness = alive(record, owner)
-        return when {
-            liveness == false -> if (record.id in cells || record.live.sourceEnd != null) 0 else null
-            record.id !in cells -> null
-            else -> idleRank(record, liveness, bound)
+        return when (liveness) {
+            false -> if (record.id in cells || record.live.sourceEnd != null) 0 else null
+            // A session at work keeps its cell however long it is quiet.
+            true -> null
+            null -> unknownRank(record, bound)
         }
     }
 
-    private fun idleRank(record: CodeModeRecord, liveness: Boolean?, bound: Long): Int? {
-        val idle = record.live.cellIdleSince ?: return null
-        val since = if (liveness == null) maxOf(idle, record.live.cellLastAliveAt ?: idle) else idle
-        return when {
-            config.cellLease.clock() - since < bound -> null
-            liveness == null -> 1
-            else -> 2
-        }
+    private fun unknownRank(record: CodeModeRecord, bound: Long): Int? {
+        val idle = record.live.cellIdleSince?.takeIf { record.id in cells } ?: return null
+        val since = maxOf(idle, record.live.cellLastAliveAt ?: idle)
+        return if (config.cellLease.clock() - since < bound) null else 1
     }
 
     // why: a live session idle at its prompt is not running the calls its parked cell waits on (an interrupted turn
@@ -178,7 +177,7 @@ internal class CodeModeCellRetention(
             if (reclaim && lease.owed) lease.release() else CodeModeSourceEnds.defer(lease)
         }
         record.live.sourceEnd = null
-        cells.remove(record.id)?.close()
+        cleanup.dispose(cells.remove(record.id))
         record.live.cellIdleSince = null
         val live = CodeModeRecordKeys.of(records, record.key).any { it.phase == CodeModePhase.ACTIVE }
         if (!live) closeSession(record.key)

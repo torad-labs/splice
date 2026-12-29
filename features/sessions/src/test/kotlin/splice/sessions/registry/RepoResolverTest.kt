@@ -20,10 +20,7 @@ class RepoResolverTest {
     private fun layout(): Triple<Path, Path, Path> {
         val base = tmp.toRealPath()
         val main = Files.createDirectories(base.resolve("repo"))
-        Files.createDirectories(main.resolve(".git/worktrees/feature"))
-        Files.writeString(main.resolve(".git/worktrees/feature/commondir"), "../..\n")
-        val worktree = Files.createDirectories(main.resolve(".claude/worktrees/feature"))
-        Files.writeString(worktree.resolve(".git"), "gitdir: ${main.resolve(".git/worktrees/feature")}\n")
+        val worktree = GitLayouts.worktree(main, main.resolve(".claude/worktrees/feature"), "feature")
         val submodule = Files.createDirectories(main.resolve("vendor/lib"))
         Files.createDirectories(main.resolve(".git/modules/lib"))
         Files.writeString(submodule.resolve(".git"), "gitdir: ../../.git/modules/lib\n")

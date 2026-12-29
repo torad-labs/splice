@@ -32,9 +32,10 @@ export function historyReply() {
     if (prompt !== "Read the rehearsal record.") return;
     const wire = JSON.stringify(body);
     if (wire.includes(other) || wire.includes(neighbor)) return "H6A_INVALID";
-    if (!wire.includes(primary) && !wire.includes(seed) && !messages.some(m => m.role === "assistant")) {
-      return "H6A_EMPTY";
-    }
+    // Claude Code may send its own notes as user text beside the prompt, each wholly inside one tag. Any other
+    // text is history.
+    const notes = messages.every((m, i) => i === current || (m.role === "user" && /^<([a-z_-]+)>[^]*<\/\1>$/.test(m.text)));
+    if (!wire.includes(primary) && !wire.includes(seed) && notes) return "H6A_EMPTY";
     const start = messages.findIndex(m => m.role === "user" && m.text === seed);
     const prior = messages.findIndex(m => m.role === "assistant" && m.text === primary);
     return start >= 0 && start < prior && prior < current &&
@@ -52,6 +53,7 @@ function serve(dir: string, log: string, codexPort: string, authFile: string): v
     const headers = new Headers(req.headers);
     headers.delete("host");
     const body = req.method === "POST" ? await req.text() : undefined;
+    if (url.pathname === "/responses") appendFileSync(log, "codex-responses\n");
     const answer = body && url.pathname.endsWith("/responses") ? reply(JSON.parse(body)) : undefined;
     const upstream = await fetch("http://127.0.0.1:" + codexPort + url.pathname + url.search,
       { method: req.method, headers, body });
@@ -191,6 +193,12 @@ async function knob(base: string, key: string): Promise<void> {
   console.log("candidate applies the old saved maxQueued");
 }
 
+function savedKnob(file: string): void {
+  const saved = (JSON.parse(readFileSync(file, "utf8")) as { maxQueued?: unknown }).maxQueued;
+  check(String(saved) === "64", `${file} holds maxQueued ${JSON.stringify(saved)}, not the 64 that was set`);
+  console.log(`${file} holds maxQueued 64`);
+}
+
 function legacyAuth(file: string): void {
   const recipe = JSON.parse(readFileSync(file, "utf8")) as { env?: Record<string, string> };
   const config = recipe.env?.["CLAUDE_CONFIG_DIR"];
@@ -201,7 +209,7 @@ function legacyAuth(file: string): void {
 }
 
 const verbs: Record<string, (...args: string[]) => void | Promise<void>> = {
-  serve, turn, realinfer, fixed, knob, "legacy-auth": legacyAuth,
+  serve, turn, realinfer, fixed, knob, "saved-knob": savedKnob, "legacy-auth": legacyAuth,
 };
 if (import.meta.main) {
   const [verb = "", ...args] = process.argv.slice(2);

@@ -14,9 +14,6 @@ import splice.core.util.JsonScalars
 internal interface DoorSaid {
     /** What `GET /api/<area>` answered. */
     fun state(state: JsonObject)
-
-    /** What an act answered beyond what changed and where a session starts; nothing by default. */
-    fun acted(state: JsonObject) = Unit
 }
 
 /** `splice <area>`'s verbs on [client]: [opens] the one that takes `--model`, [plain] the ones that take nothing,
@@ -67,13 +64,12 @@ internal class DoorVerbs(
         return 0
     }
 
-    /** One act, said in words: what changed, where a session starts when it opened the door, and the rest. */
+    /** One act, said in words: what changed, and where a session starts when it opened the door. */
     private fun acted(verb: String, body: String): Int {
         val reply = client.posted(verb, body) ?: return 1
         val state = client.parsed(reply) ?: return client.refused(UNREADABLE)
         JsonScalars.str(state, "said")?.let { out.line("splice: $it.") }
         if (verb == opens) JsonScalars.str(state, "default_from")?.let { out.line("splice: a session starts on $it.") }
-        said.acted(state)
         return 0
     }
 

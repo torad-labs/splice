@@ -32,15 +32,18 @@ internal class ProviderDefinition(private val text: String) {
         val key = providerKey ?: return listOf(TopologyFinding(DEFINITION, "holds no [providers.<key>] table"))
         val loose = lines.takeWhile { HEADER.matchEntire(it.substringBefore('#').trim()) == null }
             .mapIndexedNotNull { i, raw ->
-                KEY.find(raw.substringBefore('#'))?.let { TopologyFinding(it.groupValues[1], only(key), i + 1) }
+                keyOf(raw)?.let { TopologyFinding(it, only(key), i + 1) }
             }
-        val foreign = tables.filterNot { allowed(it.path, key) }.map { table ->
+        val unnamed = tables.filter { it.path.isEmpty() }.map { table ->
+            TopologyFinding(lines[table.line - 1].trim(), "names no table; remove it", table.line)
+        }
+        val foreign = tables.filterNot { it.path.isEmpty() || allowed(it.path, key) }.map { table ->
             val other = table.path.getOrNull(1)?.takeIf { table.path.first() == DEFINITION_PROVIDERS }
             val path = if (other != null) "$DEFINITION_PROVIDERS.$other" else table.path.first()
             val why = if (other != null) "a provider definition holds one provider, $key" else only(key)
             TopologyFinding(path, why, table.line)
         }
-        return (loose + foreign).distinctBy { it.path }
+        return (loose + unnamed + foreign).distinctBy { it.path }
     }
 
     /** The definition's own findings once decoded: a head on another provider, a door command on a head it does not
@@ -62,10 +65,10 @@ internal class ProviderDefinition(private val text: String) {
         val out = lines.toMutableList()
         heads.reversed().forEach { head ->
             val (header, end) = span(head)
-            val body = out.subList(header + 1, end).map { it.substringBefore('#') }
+            val keys = out.subList(header + 1, end).mapNotNull(::keyOf)
             val added = buildList {
-                if (body.none { PORT.containsMatchIn(it) }) ports[head]?.let { add("port = $it") }
-                if (body.none { DISCOVERY.containsMatchIn(it) }) {
+                if (PORT !in keys) ports[head]?.let { add("port = $it") }
+                if (DISCOVERY !in keys) {
                     add("discovery_prefix = \"${prefixes[head] ?: "claude-$head--"}\"")
                 }
             }
@@ -75,10 +78,21 @@ internal class ProviderDefinition(private val text: String) {
     }
 
     /** The heads that name no port of their own, which splice chooses one for. */
-    fun portless(): List<String> = heads.filter { head ->
-        val (header, end) = span(head)
-        lines.subList(header + 1, end).none { PORT.containsMatchIn(it.substringBefore('#')) }
+    fun portless(): List<String> = heads.filter { portLine(it) == null }
+
+    /** The ports its heads name themselves. */
+    fun ports(): List<Int> = heads.mapNotNull { head ->
+        portLine(head)?.substringBefore('#')?.substringAfter('=')?.trim()?.toIntOrNull()
     }
+
+    private fun portLine(head: String): String? {
+        val (header, end) = span(head)
+        return lines.subList(header + 1, end).firstOrNull { keyOf(it) == PORT }
+    }
+
+    /** The key [line] sets, quotes removed; null when it sets none. */
+    private fun keyOf(line: String): String? =
+        KEY.find(line.substringBefore('#'))?.let { it.groupValues[1].trim('"', '\'') }
 
     /** Head [head]'s table in [lines]: the index of its header line and the index of the next table's header, or the
      *  end of the text. Filling only adds lines after a header, and heads are filled last to first, so the span read
@@ -109,9 +123,9 @@ private const val DEFINITION = "definition"
 
 private val HEADER = Regex("""^\[\[?\s*(.+?)\s*]]?$""")
 private val SEGMENT = Regex(""""[^"]*"|'[^']*'|[^.\s]+""")
-private val KEY = Regex("""^\s*([A-Za-z0-9_-]+)\s*=""")
-private val PORT = Regex("""^\s*port\s*=""")
-private val DISCOVERY = Regex("""^\s*discovery_prefix\s*=""")
+private val KEY = Regex("""^\s*("[^"]*"|'[^']*'|[A-Za-z0-9_-]+)\s*=""")
+private const val PORT = "port"
+private const val DISCOVERY = "discovery_prefix"
 
 // A door command's table is three names deep: door, commands, and the command's own.
 private const val DOOR_COMMAND_DEPTH = 3

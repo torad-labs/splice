@@ -23,7 +23,7 @@ public sealed class DoctorFixOutcome {
     public abstract val fix: DoctorFix
     public abstract val report: String
 
-    /** The run after the fix finds no row that still carries [fix]. */
+    /** The fix did all it was asked, and the run after it finds no row that still carries [fix]. */
     public data class Applied(override val fix: DoctorFix, override val report: String) : DoctorFixOutcome()
 
     /** The fix refused, or ran and left rows that still carry it; [text] is one sentence. */
@@ -51,8 +51,11 @@ public class DoctorFixes(private val doctor: DoctorCommand, private val env: Env
         val userEnv = DoctorShellPath().environment(env)
         val after = doctor.collect(userEnv, answers = answers)
         val report = doctor.reportJson(after, userEnv)
-        val remaining = after.sections.flatMap { it.second }.count { it.fixId == fix }
-        val refusal = refusalOf(ran.getOrNull(), ran.exceptionOrNull())
+        val rows = after.sections.flatMap { it.second }
+        val remaining = rows.count { it.fixId == fix }
+        val refusal = refusalOf(verb, ran.getOrNull(), ran.exceptionOrNull())
+            ?: rows.firstOrNull { it.name == CHECK_INSTALL }
+                ?.let { "$verb ran, but doctor could not check what it left: ${it.detail}" }
             ?: "$verb ran, but $remaining doctor row(s) still call for it".takeIf { remaining > 0 }
         return if (refusal == null) {
             DoctorFixOutcome.Applied(fix, report)
@@ -62,8 +65,10 @@ public class DoctorFixes(private val doctor: DoctorCommand, private val env: Env
     }
 
     /** The sentence the fix refused with: the linker's own, or a failure nobody composed a sentence for, withheld. */
-    private fun refusalOf(result: InstallResult?, failure: Throwable?): String? = when {
+    private fun refusalOf(verb: String, result: InstallResult?, failure: Throwable?): String? = when {
         result is InstallResult.Refused -> result.sentence
+        result is InstallResult.Linked && result.failed.isNotEmpty() ->
+            "$verb ran, but did not link every command: ${result.failed.joinToString("; ")}"
         failure != null -> SafeFailureText.render(failure)
         else -> null
     }

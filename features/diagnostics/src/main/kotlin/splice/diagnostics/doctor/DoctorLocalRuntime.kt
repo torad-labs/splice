@@ -112,7 +112,7 @@ internal class DoctorLocalRuntime(
             ?: return listOf(
                 DoctorCheck(name, CheckStatus.INFO, "no runtime answering at ${provider.baseUrl}", FIX_START),
             )
-        // The live probe runs only for rows the runtime LISTS (LM Studio answers a request for an
+        // The live probe runs only for rows the runtime LISTS, by the listed id (LM Studio answers a request for an
         // unknown id with whichever model is loaded — a green live row for a refused id would lie),
         // and BEFORE the verdicts: its one request loads the model, and a loaded model is the only
         // one whose served window the runtime reports, so the verdicts read the exact number.
@@ -133,15 +133,10 @@ internal class DoctorLocalRuntime(
                     FIX_START,
                 ),
             )
-        val listedIds = listed.map { it.id }.toSet()
-        val probed = if (live) rows.keys.filter { it in listedIds } else emptyList()
-        val probes = probed.map { id -> liveCheck(name, probe, id) }
+        val probes = if (live) liveChecks(name, probe, rows.keys, listed) else emptyList()
         // The probe loaded the model: read the list again so the verdicts see the window the runtime
         // actually allocated, not the pre-load snapshot (review 2026-09-14).
-        val current = if (probed.isEmpty()) listed else probe.models(runtime, null, inferred) ?: listed
-        // The type is bound on the SEAM, not on the mapped result: `map` yields DoctorChecks, and
-        // annotating that as List<LocalRowVerdict> was a compile error I hit and read. Binding the
-        // boundary type where it actually crosses is the same evidence with the types honest.
+        val current = if (probes.isEmpty()) listed else probe.models(runtime, null, inferred) ?: listed
         val thinks = provider.quirks.reasoningEffort == true
         val verdicts: List<LocalRowVerdict> = probe.validate(rows, current, kind, thinks)
         val checks = verdicts.map { v ->
@@ -160,15 +155,17 @@ internal class DoctorLocalRuntime(
     /** A provider set to make its rows think, on a runtime that does not say whether a listed row's model can (LM
      *  Studio before 0.4, vLLM): no refusal, since nothing says no, but doctor says the setting goes unchecked. */
     private fun unsaidThinking(name: String, ids: Set<String>, listed: List<LocalModel>): List<DoctorCheck> =
-        ids.filter { id ->
-            listed.firstOrNull { it.id == id || it.id == "$id:latest" }?.let { it.reasoning == null } == true
-        }.map { id ->
+        ids.filter { id -> listing(id, listed)?.let { it.reasoning == null } == true }.map { id ->
             DoctorCheck(
                 "$name/$id/thinking",
                 CheckStatus.INFO,
                 "the runtime does not say whether $id can think, so reasoning_effort = true goes unchecked",
             )
         }
+
+    /** What the runtime lists [id] as: Ollama lists `qwen3:latest` and serves it as `qwen3` too. */
+    private fun listing(id: String, listed: List<LocalModel>): LocalModel? =
+        listed.firstOrNull { it.id == id } ?: listed.firstOrNull { it.id == "$id:latest" }
 
     private fun summary(
         name: String,
@@ -182,9 +179,18 @@ internal class DoctorLocalRuntime(
         return DoctorCheck(name, CheckStatus.OK, detail)
     }
 
+    private fun liveChecks(
+        name: String,
+        probe: LocalRuntimeProbe,
+        ids: Set<String>,
+        listed: List<LocalModel>,
+    ): List<DoctorCheck> = ids.mapNotNull { id ->
+        listing(id, listed)?.let { liveCheck("$name/$id/live", probe, it.id) }
+    }
+
     private fun liveCheck(name: String, probe: LocalRuntimeProbe, model: String): DoctorCheck {
         val result: LocalLiveProbe = probe.live(model)
         val status = if (result.streams && result.toolCalls) CheckStatus.OK else CheckStatus.WARN
-        return DoctorCheck("$name/$model/live", status, result.detail, FIX_TOOLS.takeIf { !result.toolCalls })
+        return DoctorCheck(name, status, result.detail, FIX_TOOLS.takeIf { !result.toolCalls })
     }
 }

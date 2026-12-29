@@ -41,6 +41,7 @@ import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -115,6 +116,37 @@ internal class DaemonServerRestartTest {
             assertTrue(probe.started && probe.restartRequired, "${probe.reason}")
             assertTrue(probe.reason.orEmpty().contains("[server.probe]"), "${probe.reason}")
         } finally {
+            runBlocking { server.close(drain = false) }
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a live start that cannot serve leaves the server that was running serving`() {
+        val port = TestPorts.reserve()
+        val booted = ServerConfig(listen = "127.0.0.1:$port", commands = listOf("claude-team"))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val server = buildServer(Topology(server = booted), scope)
+        val http = HttpClient.newHttpClient()
+        try {
+            server.open(emptyMap(), ServedTurnBoard())
+            assertEquals(200, health(http, port).statusCode())
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { other ->
+                val taken = booted.copy(listen = "127.0.0.1:${other.localPort}")
+                val noPort = runBlocking { server.startLive(Topology(server = taken)) }
+                assertTrue(!noPort.started && noPort.running, "${noPort.reason}")
+                assertTrue(noPort.reason.orEmpty().contains("127.0.0.1:$port goes on serving"), "${noPort.reason}")
+                assertEquals(200, health(http, port).statusCode(), "the running server was not closed")
+            }
+
+            val noCert = booted.copy(tlsCert = "missing.pem", tlsKey = "missing.key")
+            val badTls = runBlocking { server.startLive(Topology(server = noCert)) }
+            assertTrue(!badTls.started && badTls.running, "${badTls.reason}")
+            assertTrue(badTls.reason.orEmpty().contains("serves again as before"), "${badTls.reason}")
+            assertEquals(200, health(http, port).statusCode(), "the server that ran is back on its port")
+            assertEquals(booted, server.configuredTopology().server)
+        } finally {
+            http.close()
             runBlocking { server.close(drain = false) }
             scope.cancel()
         }

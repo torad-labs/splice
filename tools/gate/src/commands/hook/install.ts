@@ -1,36 +1,44 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { gitText } from "./refs.ts";
 
 export const SHIM_BEGIN = "# >>> splice gate hook >>> written by `bun tools/gate hook install`; reinstall replaces it";
 export const SHIM_END = "# <<< splice gate hook <<<";
 export const HOOK_VERBS = ["pre-commit", "pre-push"] as const;
 
+/** A gate that has this file lints a push once and starts no JVM for a commit. One without it is older than that. */
+export const LINTS_AT_PUSH = "tools/gate/src/commands/hook/lint-leg.ts";
+
 function shellQuote(text: string): string {
   return `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
 /** One hook shim: an exec of this CLI, so the verdict and the exit code are the CLI's own. A tree is judged by the gate it
- *  carries: the shim runs the tools/gate of the tree git started it in, so a module that tree adds (a mode found by its
- *  folder listing) is known to the hook that judges it, as CI judges a PR head with that head's gate. [fallback], the
- *  main checkout's gate, judges a tree that carries none (one older than tools/gate, or a `rev-parse` that fails). */
-export function shimText(bun: string, fallback: string, verb: string): string {
+ *  carries, as CI judges a PR head with that head's gate. [shared] judges a tree that carries none (one older than tools/gate,
+ *  or a `rev-parse` that fails) and, in a checkout that names a runner (elsewhere.ts), a tree whose gate is older than
+ *  [LINTS_AT_PUSH]: that one would start two JVMs for each commit on a machine many sessions share. */
+export function shimText(bun: string, shared: string, verb: string): string {
   return [
     "#!/bin/sh",
     SHIM_BEGIN,
-    `gate="$(git rev-parse --show-toplevel 2>/dev/null)/tools/gate/index.ts"`,
-    `[ -f "$gate" ] || gate=${shellQuote(fallback)}`,
+    `root="$(git rev-parse --show-toplevel 2>/dev/null)"`,
+    `gate="$root/tools/gate/index.ts"`,
+    `if [ ! -f "$gate" ] || { [ ! -f "$root/${LINTS_AT_PUSH}" ] && git config --local --get-regexp '^splice\\.gradlerunner' >/dev/null 2>&1; }; then gate=${shellQuote(shared)}; fi`,
     `exec ${shellQuote(bun)} "$gate" hook ${verb} "$@"`,
     SHIM_END,
     "",
   ].join("\n");
 }
 
-/** The gate a shim falls back to: the main checkout's, the folder above git's common directory, wherever install runs, so
- *  removing the worktree it ran from never leaves the shim pointing at nothing. */
-export function fallbackGate(root: string): string {
-  const common = gitText(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  return join(dirname(common), "tools", "gate", "index.ts");
+/** The shared gate: the commit [root] stands on, checked out in a tree of its own under git's common directory. No session works
+ *  there, so the hooks never run a gate some session's branch switch brought, and removing the worktree install ran from
+ *  leaves it whole. Install again moves it to the commit install runs from. */
+export function sharedGate(root: string): string {
+  const tree = join(gitText(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), "splice-gate");
+  const commit = gitText(root, ["rev-parse", "HEAD"]);
+  if (existsSync(tree)) gitText(tree, ["checkout", "--quiet", "--force", "--detach", commit]);
+  else gitText(root, ["worktree", "add", "--quiet", "--lock", "--detach", tree, commit]);
+  return join(tree, "tools", "gate", "index.ts");
 }
 
 /** Writes both shims into [hooksDir]. Idempotent. Refuses to replace a hook that is not a splice shim, and leaves every

@@ -8,4 +8,10 @@ files:
   - app/src/main/resources/console/*.js
 rule:
   kind: string_fragment
-  regex: '^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'
+  any:
+    # the whole string is a colour
+    - regex: '^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'
+    # the value of a colour property, in a CSS declaration or an HTML attribute
+    - regex: '(?i)(?:^|[^\w-])(?:--[\w-]+|[\w-]*color|background|background-image|fill|stroke|border(?:-[a-z]+)*|outline|[a-z]+-shadow|text-decoration)\s*(?::|=\s*["'']?)[^;"''<>{}]*#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b'
+    # a border or gradient value set without its property's name
+    - regex: '(?i)\b(?:(?:solid|dashed|dotted|double)\s+|gradient\([^;]*)#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b'

@@ -1,6 +1,5 @@
 // PORT-OF: ResponsesStreamTranslator.kt @ f875801 — invariants unchanged: the ONE tool_search_call
-// parser (the v29 copies-drift law) — the only member of the old file with a real cross-file
-// production caller (Harvested.kt's harvestToolSearchCalls).
+// parser (the v29 copies-drift law).
 package splice.dialect.responses.tools
 
 import kotlinx.serialization.SerializationException

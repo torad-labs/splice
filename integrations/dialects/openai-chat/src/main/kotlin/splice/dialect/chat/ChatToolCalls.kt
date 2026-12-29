@@ -116,8 +116,9 @@ internal class ChatToolCalls(private val frame: ChatToolFrame, private val prose
         pendingTools.remove(index)
         pendingArgsCharCount -= pending.args.length.toLong()
         if (pending.args.isNotEmpty()) {
-            sink.inputJsonDelta(opened, pending.args.toString())
-            accumulateToolArgs(index, pending.args.toString())
+            val args = pending.args.toString()
+            sink.inputJsonDelta(opened, args)
+            accumulateToolArgs(index, args)
         }
     }
 

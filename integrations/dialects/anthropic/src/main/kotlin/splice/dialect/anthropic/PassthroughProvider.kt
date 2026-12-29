@@ -41,9 +41,8 @@ public class PassthroughProvider(
     private val identityHeaders: IdentityHeaders = IdentityHeaders { emptyMap() },
     /** PT-002/v27: the daemon's configured default effort ([daemon] effort / Knob.EFFORT) — the
      *  session-stable proxy the request builder falls back to on a turn with no `thinking` config
-     *  at all. See PassthroughThinking.effortLadder: this can only ever inform TurnMeta.effort
-     *  — a turn that sends `thinking` without a budget keeps the wire-frozen EFFORT_MAX regardless
-     *  (KIMI BYTE-IDENTITY). */
+     *  at all, where it only informs TurnMeta.effort. A turn that sends `thinking` but names neither an
+     *  effort nor a budget sends this on the vendor's rungs. See PassthroughThinking.effortLadder. */
     private val configEffort: String? = null,
     /** This head's reading of its own failures: the Anthropic standard, and a vendor's deviation where its arm
      *  declared one (Kimi's plan tier and its named 5-hour window). */

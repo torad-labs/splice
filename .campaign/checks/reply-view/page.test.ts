@@ -40,7 +40,10 @@ for (const size of [PHONE, DESK]) {
         await pw(o.page.locator("body")).toContainText("api-fixer");
         const text = await readable(o.page, "body");
         for (const never of ["system-reminder", "Made-up reminder", '{"', "command-name"]) expect(text, `shows ${never}`).not.toContain(never);
-        expect(await o.page.locator(".rv details.rv-tool").evaluateAll((els) => els.every((d) => !(d as HTMLDetailsElement).open))).toBe(true);
+        // the reader draws a tool call as a chip whose detail opens below it
+        const calls = o.page.locator(".rv button.rv-chip");
+        await pw(calls).toHaveCount(5);
+        expect(await calls.evaluateAll((els) => els.map((c) => c.getAttribute("aria-expanded")))).toEqual(Array(5).fill("false"));
         expect(await o.page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
         expect(await spills(o.page)).toEqual([]);
         bg[theme] = await o.page.evaluate(() => getComputedStyle(document.body).backgroundColor);

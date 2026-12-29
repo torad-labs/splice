@@ -3,28 +3,30 @@ package splice.core.memory
 
 /** Reservations and uncharged observations. Admission waiters require [HeapBudget], never a bounded read view. */
 public sealed class HeapReservations {
-    public abstract val limitBytes: Long
+    internal abstract val ledger: HeapLedger
+
+    public val limitBytes: Long get() = ledger.limitBytes
 
     /** Null refuses capacity without waiting. The weight is never clamped. */
-    public abstract fun reserve(bytes: Long): HeapLease?
+    public fun reserve(bytes: Long): HeapLease? = ledger.reserve(bytes)
 
     /** The same admission, annotated with closed category/state values for aggregate diagnostics. */
-    public abstract fun reserve(
+    public fun reserve(
         bytes: Long,
         category: HeapCategory,
         state: HeapOwnerState = HeapOwnerState.ACTIVE,
-    ): HeapLease?
+    ): HeapLease? = ledger.reserve(bytes, category, state)
 
     /**
      * Observe retained ownership without admission, including after a read view closes.
      * Estimates can overlap each other and reservations. They are not process-memory measurements.
      */
-    public abstract fun observe(
+    public fun observe(
         estimatedRetainedBytes: Long,
         category: HeapCategory,
         state: HeapOwnerState = HeapOwnerState.ACTIVE,
-    ): HeapObservation
+    ): HeapObservation = ledger.observe(estimatedRetainedBytes, category, state)
 
     /** A nested read inherits the same ceiling and atomically debits every ancestor. */
-    public abstract fun readShare(): HeapReadView
+    public fun readShare(): HeapReadView = HeapReadView(ledger.readShare())
 }

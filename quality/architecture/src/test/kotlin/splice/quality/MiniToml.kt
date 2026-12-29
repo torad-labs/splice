@@ -18,10 +18,12 @@ package splice.quality
 
 internal object MiniToml {
     private const val TRIPLE = "\"\"\""
+    private const val CLOSING_TRIPLE = "a closing \"\"\""
     private const val HEX = 16
     private const val SHORT_UNICODE = 4
     private const val LONG_UNICODE = 8
     private const val FOLD_CHARS = " \t\r\n"
+    private val HEX_DIGITS = Regex("[0-9A-Fa-f]+")
 
     private val SIMPLE_ESCAPES = mapOf(
         '"' to '"',
@@ -77,7 +79,7 @@ internal object MiniToml {
         val tables = linkedMapOf<String, Table>()
         val arrays = linkedMapOf<String, MutableList<Table>>()
         val lines = text.split("\n")
-        var current = mutableMapOf<String, Value>()
+        var current: MutableMap<String, Value>? = null
         var i = 0
         while (i < lines.size) {
             val line = lines[i].trim()
@@ -86,10 +88,14 @@ internal object MiniToml {
             i = when {
                 skip -> i + 1
                 header != null -> {
-                    current = open(header, tables, arrays)
+                    current = open(header, i, tables, arrays)
                     i + 1
                 }
-                else -> readPair(lines, i, current)
+                else -> readPair(
+                    lines,
+                    i,
+                    current ?: throw ParseError("line ${i + 1}: `$line` stands before the first table header"),
+                )
             }
         }
         return Document(tables, arrays)
@@ -107,9 +113,12 @@ internal object MiniToml {
 
     private fun open(
         header: Header,
+        at: Int,
         tables: MutableMap<String, Table>,
         arrays: MutableMap<String, MutableList<Table>>,
     ): MutableMap<String, Value> {
+        val taken = header.name in tables || (!header.ofArray && header.name in arrays)
+        if (taken) throw ParseError("line ${at + 1}: table `${header.name}` is already declared")
         val keys = mutableMapOf<String, Value>()
         if (header.ofArray) {
             arrays.getOrPut(header.name) { mutableListOf() } += Table(keys)
@@ -123,8 +132,10 @@ internal object MiniToml {
         val line = lines[at]
         val equals = line.indexOf('=')
         if (equals < 0) throw ParseError("line ${at + 1}: `${line.trim()}` is neither a header nor a key/value pair")
+        val key = line.substring(0, equals).trim()
+        if (key in into) throw ParseError("line ${at + 1}: `$key` is already set in this table")
         val scan = readValue(lines, at, line.substring(equals + 1).trim())
-        into[line.substring(0, equals).trim()] = scan.value
+        into[key] = scan.value
         return scan.next
     }
 
@@ -132,32 +143,40 @@ internal object MiniToml {
         raw.startsWith(TRIPLE) -> readMultiline(lines, at, raw)
         raw.startsWith("[") -> readArray(lines, at, raw)
         raw.startsWith("\"") -> Scan(Text(decode(quotedBody(raw, at), multiline = false)), at + 1)
-        raw.startsWith("true") -> Scan(Flag(true), at + 1)
-        raw.startsWith("false") -> Scan(Flag(false), at + 1)
+        raw.startsWith("true") -> readFlag(true, raw, at)
+        raw.startsWith("false") -> readFlag(false, raw, at)
         else -> throw ParseError("line ${at + 1}: `$raw` is not a shape this reader accepts")
     }
 
-    /** The body of the basic string starting at index 0 of [raw], escapes still in place.
-     *
-     *  THE REMAINDER IS CHECKED, and that is the whole of PR 6 review F5. Taking the first closing
-     *  quote and dropping whatever followed turns a malformed edit into a GREEN: a name added to an
-     *  array without its comma —
-     *      "ShutdownHookRemove"
-     *      "SelftestVanishedRole",
-     *  splits into ONE item, the second name vanishes from the denominator, and the law that grades
-     *  against it passes over a file it half-read. A real TOML parser threw there. Anything after
-     *  the closing quote but a `#` comment is that shape, and it fails BY NAME. */
+    private fun readFlag(value: Boolean, raw: String, at: Int): Scan {
+        refuseTail(raw.removePrefix("$value"), "`$value`", at)
+        return Scan(Flag(value), at + 1)
+    }
+
+    /** The body of the basic string starting at index 0 of [raw], escapes still in place. */
     private fun quotedBody(raw: String, at: Int): String {
         val end = quotedEnd(raw, 0)
         if (end < 0) throw ParseError("line ${at + 1}: unterminated string `$raw`")
-        val rest = raw.substring(end + 1).trim()
+        refuseTail(raw.substring(end + 1), "a closing quote", at)
+        return raw.substring(1, end)
+    }
+
+    /** Refuses anything but a `#` comment between the end of a value and the end of its line or element.
+     *
+     *  THE REMAINDER IS CHECKED after every value, and that is the whole of PR 6 review F5. Dropping whatever
+     *  followed a closing quote turns a malformed edit into a GREEN: a name added to an array without its comma —
+     *      "ShutdownHookRemove"
+     *      "SelftestVanishedRole",
+     *  splits into ONE item, the second name vanishes from the denominator, and the law that grades
+     *  against it passes over a file it half-read. */
+    private fun refuseTail(tail: String, after: String, at: Int) {
+        val rest = tail.trim()
         if (rest.isNotEmpty() && !rest.startsWith("#")) {
             throw ParseError(
-                "line ${at + 1}: `$rest` follows a closing quote — a missing comma or an unread value, " +
+                "line ${at + 1}: `$rest` follows $after — a missing comma or an unread value, " +
                     "never a silently dropped one",
             )
         }
-        return raw.substring(1, end)
     }
 
     /** The index of the quote closing the one at [from], or -1. */
@@ -175,28 +194,39 @@ internal object MiniToml {
     private fun readMultiline(lines: List<String>, at: Int, raw: String): Scan {
         val first = raw.substring(TRIPLE.length)
         val sameLine = first.indexOf(TRIPLE)
-        if (sameLine >= 0) return Scan(Text(decode(first.substring(0, sameLine), multiline = true)), at + 1)
+        if (sameLine >= 0) {
+            refuseTail(first.substring(sameLine + TRIPLE.length), CLOSING_TRIPLE, at)
+            return Scan(Text(decode(first.substring(0, sameLine), multiline = true)), at + 1)
+        }
         val parts = mutableListOf<String>()
         if (first.isNotEmpty()) parts += first
         var i = at + 1
         while (i < lines.size) {
             val close = lines[i].indexOf(TRIPLE)
-            val done = close >= 0
-            parts += if (done) lines[i].substring(0, close) else lines[i]
+            if (close >= 0) {
+                refuseTail(lines[i].substring(close + TRIPLE.length), CLOSING_TRIPLE, i)
+                parts += lines[i].substring(0, close)
+                return Scan(Text(decode(parts.joinToString("\n"), multiline = true)), i + 1)
+            }
+            parts += lines[i]
             i += 1
-            if (done) return Scan(Text(decode(parts.joinToString("\n"), multiline = true)), i)
         }
         throw ParseError("line ${at + 1}: unterminated multiline string")
     }
 
     private fun readArray(lines: List<String>, at: Int, raw: String): Scan {
-        val rest = (listOf(raw) + lines.subList(minOf(at + 1, lines.size), lines.size)).joinToString("\n")
+        val following = lines.subList(minOf(at + 1, lines.size), lines.size)
+        val rest = blankComments((listOf(raw) + following).joinToString("\n"))
         val code = codePositions(rest)
         val end = arrayEnd(rest, code)
         if (end < 0) throw ParseError("line ${at + 1}: unterminated array")
-        val consumed = rest.substring(0, end).count { it == '\n' }
-        val items = splitItems(rest.substring(1, end), code, 1).map { itemValue(it, at) }
-        return Scan(Items(items), at + consumed + 1)
+        val last = at + rest.substring(0, end).count { it == '\n' }
+        refuseTail(rest.substring(end + 1).substringBefore('\n'), "a closing bracket", last)
+        val parts = splitItems(rest.substring(1, end), code, 1)
+        // Only the last part may be blank: nothing after a trailing comma, or an empty array.
+        val items = if (parts.last().isBlank()) parts.dropLast(1) else parts
+        if (items.any { it.isBlank() }) throw ParseError("line ${at + 1}: an array element is missing before a comma")
+        return Scan(Items(items.map { itemValue(it, at) }), last + 1)
     }
 
     private fun itemValue(part: String, at: Int): Value {
@@ -209,35 +239,45 @@ internal object MiniToml {
         }
     }
 
-    /** True at every index that is NOT inside a basic string or a `#` comment. */
+    /** [text] with every `#` comment outside a basic string turned to spaces, newlines and offsets kept. */
+    private fun blankComments(text: String): String {
+        val out = StringBuilder(text)
+        var i = 0
+        while (i < text.length) {
+            i = when (text[i]) {
+                '"' -> stringEnd(text, i)
+                '#' -> blankComment(text, i, out)
+                else -> i + 1
+            }
+        }
+        return out.toString()
+    }
+
+    private fun blankComment(text: String, at: Int, out: StringBuilder): Int {
+        var i = at
+        while (i < text.length && text[i] != '\n') {
+            out[i] = ' '
+            i += 1
+        }
+        return i
+    }
+
+    /** The index after the basic string opening at [at], or the end when it is unterminated. */
+    private fun stringEnd(text: String, at: Int): Int {
+        val end = quotedEnd(text, at)
+        return if (end < 0) text.length else end + 1
+    }
+
+    /** True at every index of the comment-free [text] that is NOT inside a basic string. */
     private fun codePositions(text: String): BooleanArray {
         val code = BooleanArray(text.length) { true }
         var i = 0
         while (i < text.length) {
-            val ch = text[i]
-            i = when {
-                ch == '"' -> markString(text, i, code)
-                ch == '#' -> markComment(text, i, code)
-                else -> i + 1
-            }
+            val end = if (text[i] == '"') stringEnd(text, i) else i + 1
+            if (text[i] == '"') code.fill(false, i, end)
+            i = end
         }
         return code
-    }
-
-    private fun markString(text: String, at: Int, code: BooleanArray): Int {
-        val end = quotedEnd(text, at)
-        val last = if (end < 0) text.length - 1 else end
-        for (k in at..last) code[k] = false
-        return last + 1
-    }
-
-    private fun markComment(text: String, at: Int, code: BooleanArray): Int {
-        var i = at
-        while (i < text.length && text[i] != '\n') {
-            code[i] = false
-            i += 1
-        }
-        return i
     }
 
     /** The index of the `]` closing the `[` at index 0, or -1. */
@@ -275,7 +315,7 @@ internal object MiniToml {
             }
         }
         parts += buf.toString()
-        return parts.filter { it.isNotBlank() }
+        return parts
     }
 
     /** Decode a basic string's escapes. Multiline strings also fold a line-ending `\`. */
@@ -321,8 +361,12 @@ internal object MiniToml {
     private fun unicode(raw: String, at: Int, out: StringBuilder, width: Int): Int {
         val start = at + 2
         val hex = raw.substring(start, minOf(start + width, raw.length))
-        val code = hex.toIntOrNull(HEX) ?: throw ParseError("`\\${raw[at + 1]}$hex` is not a hex escape")
+        val code = hex.takeIf { it.length == width && HEX_DIGITS.matches(it) }?.toIntOrNull(HEX)
+        if (code == null || !isScalar(code)) throw ParseError("`\\${raw[at + 1]}$hex` is not a Unicode scalar value")
         out.appendCodePoint(code)
         return start + width
     }
+
+    private fun isScalar(code: Int): Boolean =
+        Character.isValidCodePoint(code) && code !in Character.MIN_SURROGATE.code..Character.MAX_SURROGATE.code
 }

@@ -12,12 +12,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
 import splice.core.auth.RefreshAttempt
 import splice.core.parse.AnthropicParse
-import splice.core.turn.WatchdogBudget
-import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
 import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
 
 class MuseToolSurfaceTest {
     @Test
@@ -63,36 +59,7 @@ class MuseToolSurfaceTest {
             refreshCall = TokenUrlRefreshCall { _, _ -> RefreshAttempt.Denied("synthetic") },
         )
         val extra = surface?.let { "[providers.muse.quirks.tool_surface]\n$it" }.orEmpty()
-        val topology = TopologyLoader.parse(
-            """
-            [providers.muse]
-            dialect = "openai-responses"
-            base_url = "https://api.meta.ai/v1"
-            auth = { kind = "muse-oauth", file = "${root.resolve("auth.json")}" }
-            [[providers.muse.models]]
-            id = "muse-spark-1.3"
-            context_window = 1000000
-            [heads.claude-muse]
-            provider = "muse"
-            port = 31393
-            discovery_prefix = "claude-muse--"
-            pinned_model = "muse-spark-1.3"
-            $extra
-            """.trimIndent(),
-        )
-        val head = topology.heads.getValue("claude-muse")
-        val provider = topology.providers.getValue("muse")
-        val ctx = ProviderBuild(
-            key = "claude-muse",
-            head = head,
-            providerCfg = provider,
-            catalog = provider.catalogFor(head),
-            faultPlan = UpstreamFaultPlan(
-                watchdog = WatchdogBudget(60.seconds, 60.seconds, 600.seconds),
-                loginCommand = "claude-muse login",
-            ),
-            cfg = ConfigService(paths).getConfig("claude-muse"),
-        )
+        val ctx = museBuild(root, paths, baseUrl = "https://api.meta.ai/v1", model = "muse-spark-1.3", extra = extra)
         val tools = (0 until 12).joinToString(",") { index ->
             """{"name":"mcp__synthetic_$index","description":"Synthetic","input_schema":{"type":"object"}}"""
         }

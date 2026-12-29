@@ -17,6 +17,15 @@ import splice.core.server.TurnPace
 import splice.core.server.TurnSpeed
 import splice.core.turn.TurnMeta
 
+/** The counters whose presence says a round of the turn named its tokens: the last round's, and an earlier one's when
+ *  the last named none. */
+private val BILLED_TOKENS = setOf(
+    PerfKeys.IN_TOKENS,
+    PerfKeys.OUT_TOKENS,
+    PerfKeys.ABSORBED_IN_TOKENS,
+    PerfKeys.ABSORBED_OUT_TOKENS,
+)
+
 internal class ServedTurnReport(private val served: ServedTurns, private val price: TurnPrice) {
 
     /** The head's reading of one row it wrote: [meta]'s turn ended on [outcome], with [snap] as its row carries it. */
@@ -25,7 +34,7 @@ internal class ServedTurnReport(private val served: ServedTurns, private val pri
         val model = meta.route.upstreamModel
         val row = snap.counters
         val total = TurnBill.total(row)
-        val billed = row.containsKey(PerfKeys.IN_TOKENS) || row.containsKey(PerfKeys.OUT_TOKENS)
+        val billed = BILLED_TOKENS.any(row::containsKey)
         val tokens = ServedTokens(total.input + total.cacheRead + total.cacheWrite, total.cacheRead, total.output)
         val firstWord = snap.marks[PerfKeys.FIRST_DELTA]
         val turn = ServedTurn(

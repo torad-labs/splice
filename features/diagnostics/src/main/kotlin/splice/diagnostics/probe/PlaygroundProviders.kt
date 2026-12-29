@@ -35,17 +35,18 @@ public data class PlaygroundTarget(
     public val observer: ProviderReplyObserver?,
     /** The head's budget and records, so a send is weighed and written like a request; null on a bare provider. */
     public val sends: CompareSends? = null,
+    /** Every login of the command's pool is signed out or refused, so no turn could go as one of them now. */
+    public val poolClosed: Boolean = false,
 )
 
 public class PlaygroundProviders {
     private val byKey = ConcurrentHashMap<String, Binding>()
 
-    private data class Pooled(val pool: AccountPool)
     private data class Binding(
         val provider: Provider,
         val auth: AuthProvider? = null,
         val observer: ProviderReplyObserver? = null,
-        val pooled: Pooled? = null,
+        val pool: AccountPool? = null,
         val sends: CompareSends? = null,
     )
 
@@ -67,26 +68,33 @@ public class PlaygroundProviders {
     /** Standalone provider fixtures may attach their pool after registration. Production uses [bind]. */
     public fun logins(key: String, pool: AccountPool?, accounts: List<WiredAccount>) {
         val current = byKey[key] ?: return
-        byKey[key] = current.copy(pooled = pooled(pool, accounts))
+        byKey[key] = current.copy(pool = pooled(pool, accounts))
     }
 
     public operator fun get(key: String): Provider? = byKey[key]?.provider
 
     public fun target(key: String): PlaygroundTarget? {
         val binding = byKey[key] ?: return null
-        return PlaygroundTarget(binding.provider, binding.auth, login(binding.pooled), binding.observer, binding.sends)
+        val pool = binding.pool?.takeIf { it.active }
+        val login = pool?.let(::login)
+        return PlaygroundTarget(
+            binding.provider,
+            binding.auth,
+            login,
+            binding.observer,
+            binding.sends,
+            poolClosed = pool != null && login == null,
+        )
     }
 
-    private fun pooled(pool: AccountPool?, accounts: List<WiredAccount>): Pooled? = pool?.let {
+    private fun pooled(pool: AccountPool?, accounts: List<WiredAccount>): AccountPool? = pool?.also {
         val labels = accounts.map(WiredAccount::label).toSet()
         require(accounts.isEmpty() || labels == it.members.map { member -> member.label }.toSet()) {
             "Playground binding and selector must start with the same accounts"
         }
-        Pooled(it)
     }
 
-    private fun login(pooled: Pooled?): PlaygroundLogin? {
-        val pool = pooled?.pool?.takeIf { it.active } ?: return null
+    private fun login(pool: AccountPool): PlaygroundLogin? {
         val account = pool.nextTargetLabel()?.let { label -> pool.members.singleOrNull { it.label == label } }
             ?: return null
         return PlaygroundLogin(account.label, account.auth, account.extraHeaders, account)

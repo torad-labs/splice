@@ -5,96 +5,32 @@
 // bytes it opened. The JVM reads each class from its open jar at the offset it recorded on opening it: a jar rewritten
 // in place under it fails every class it has not loaded yet.
 //
-// The sandbox is install-rollback.test.ts's: a PATH farm of the real tools the script needs, java faked, and SPLICE_JAR
-// mode, the path a checkout's build also takes once its jar is copied in. The script runs from a copy outside the repo
-// so it does not build. The daemon is this test, holding the jar open through the link and reading it at an offset.
+// The sandbox is install-fixture.ts's, in SPLICE_JAR mode, the path a checkout's build also takes once its jar is
+// copied in. The daemon is this test, holding the jar open through the link and reading it at an offset.
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { layout } from "../../gate/src/lib/repo.ts";
+import { type Box, install, jarBytes, releasedInstall, removeSandboxes, sandbox, shimBytes } from "./install-fixture.ts";
 
-const { repoRoot } = layout();
-const workspaces: string[] = [];
-afterAll(() => {
-  for (const dir of workspaces) rmSync(dir, { recursive: true, force: true });
-});
-
-const scriptDir = mkdtempSync(join(tmpdir(), "install-running-daemon-script-"));
-workspaces.push(scriptDir);
-const INSTALLER = join(scriptDir, "install.sh");
-writeFileSync(INSTALLER, readFileSync(join(repoRoot, "install.sh")));
-
-const TOOLS = [
-  "bash", "env", "sh", "uname", "curl", "grep", "sed", "awk", "mktemp", "cp", "mv", "rm", "ln", "readlink", "install",
-  "cmp", "chmod", "mkdir", "dirname", "cat", "head", "tr", "printf", "perl", "mkfifo",
-];
+afterAll(removeSandboxes);
 
 const RELEASE = "0.7.0";
-// Paired with the fake jar's `shim-version` and `version`; install.sh refuses a pair that does not match.
-const SHIM = `#!/usr/bin/env node\n// splice-launch\nconst SPLICE_SHIM_VERSION = "shim-test";\nconst SPLICE_GATEWAY_VERSION = "${RELEASE}";\n`;
-const OPENED = `the ${RELEASE} jar the running daemon opened\n`;
-const REBUILT = `the ${RELEASE} jar built again, other bytes\n`;
-
-function exe(path: string, body: string) {
-  writeFileSync(path, body);
-  chmodSync(path, 0o755);
-}
+const OPENED = jarBytes(RELEASE, "old");
+const REBUILT = jarBytes(RELEASE, "new");
+// The live launcher is a real file a host may have edited since the upgrade published it.
+const PUBLISHED = shimBytes(RELEASE, "old") + "// published\n";
+const HUB = ["splice-mcp-holder", "splice-mcp-front"];
 
 /** A sandbox whose share dir is the one `splice upgrade` leaves on RELEASE: the release's jar and launcher under
- *  releases/, `current` naming it, the live jar a link into it and the live launcher a real file (UpgradeLayout.kt). */
-function upgradedInstall() {
-  const dir = mkdtempSync(join(tmpdir(), "install-running-daemon-"));
-  workspaces.push(dir);
-  const bin = join(dir, "path");
-  mkdirSync(bin);
-  for (const tool of TOOLS) {
-    const real = Bun.which(tool);
-    if (!real) throw new Error(`the installer test needs ${tool} on PATH`);
-    symlinkSync(real, join(bin, tool));
-  }
-  exe(join(bin, "java"), `#!/usr/bin/env bash
-case "$*" in
-  -version) echo 'openjdk version "21.0.4" 2024-07-16' >&2 ;;
-  *" shim-version") echo shim-test ;;
-  *" version") echo "splice ${RELEASE}" ;;
-  *" install --all") mkdir -p "$SPLICE_BIN_DIR" && ln -sfn "$SPLICE_JAR" "$SPLICE_BIN_DIR/splice" ;;
-  *) : ;;
-esac
-`);
-  exe(join(bin, "claude"), "#!/usr/bin/env bash\nexit 0\n");
-  const share = join(dir, "share");
-  const release = join(share, "releases", RELEASE);
-  mkdirSync(release, { recursive: true });
-  writeFileSync(join(release, "splice.jar"), OPENED);
-  writeFileSync(join(release, "splice-launch"), SHIM);
-  symlinkSync(RELEASE, join(share, "releases", "current"));
-  symlinkSync(join("releases", RELEASE, "splice.jar"), join(share, "splice.jar"));
-  writeFileSync(join(share, "splice-launch"), SHIM + "// published\n");
-  for (const name of ["splice-mcp-holder", "splice-mcp-front"]) writeFileSync(join(share, name), name);
-  writeFileSync(join(share, "managed-install"), "splice upgrade\n");
-  const candidate = join(dir, "candidate");
-  mkdirSync(candidate);
-  writeFileSync(join(candidate, "splice.jar"), REBUILT);
-  writeFileSync(join(candidate, "splice-launch"), SHIM);
-  return { dir, bin, share, jar: join(candidate, "splice.jar") };
-}
-
-/** install.sh as a person runs it with a prebuilt jar, over the sandbox's install. */
-async function install(box: ReturnType<typeof upgradedInstall>) {
-  const proc = Bun.spawn(["bash", INSTALLER], {
-    cwd: box.dir,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { PATH: box.bin, HOME: box.dir, SPLICE_SHARE_DIR: box.share, SPLICE_BIN_DIR: join(box.dir, "bin"), SPLICE_JAR: box.jar },
-  });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { code, out: out + err };
+ *  releases/, `current` naming it, the live jar a link into it and the live launcher a real file (UpgradeLayout.kt).
+ *  The candidate is another build of RELEASE. */
+function upgradedInstall(): Box {
+  const box = sandbox(RELEASE);
+  releasedInstall(box, RELEASE);
+  writeFileSync(join(box.share, "splice-launch"), PUBLISHED);
+  for (const name of HUB) writeFileSync(join(box.share, name), name);
+  writeFileSync(join(box.share, "managed-install"), "splice upgrade\n");
+  return box;
 }
 
 /** What a reader of the open jar finds at offset 0, read by position as the JVM reads an entry. */
@@ -119,8 +55,8 @@ describe("install.sh over a release `splice upgrade` made current", () => {
       expect(repeat.code, repeat.out).toBe(0);
       const previous = join(box.share, "releases", "previous");
       expect(readFileSync(join(previous, "splice.jar"), "utf8")).toBe(OPENED);
-      expect(readFileSync(join(previous, "splice-launch"), "utf8")).toBe(SHIM + "// published\n");
-      for (const name of ["splice-mcp-holder", "splice-mcp-front"]) {
+      expect(readFileSync(join(previous, "splice-launch"), "utf8")).toBe(PUBLISHED);
+      for (const name of HUB) {
         expect(readFileSync(join(previous, name), "utf8")).toBe(name);
       }
     } finally {

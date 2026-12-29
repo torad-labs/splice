@@ -271,6 +271,14 @@ internal class GatewayMountTest {
         }
 
     @Test
+    fun `a custom choice that names no model serves none of the provider's`() = runBlocking {
+        val saved = patchModels("""{"provider":"codex","mode":"custom","enabled_ids":[" "],"disabled_ids":[]}""")
+
+        assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+        assertEquals(emptyList<String>(), doorModelIds().filter { it.startsWith("claude-oai--") })
+    }
+
+    @Test
     fun `antigravity catalog resolves wire descriptions and factual fallback descriptions without hardcoded models`() {
         val entries = listOf(
             agyEntry("gemini-4-carbon", "Gemini 4 Carbon", "Wire description from agy", listOf("low", "high")),
@@ -324,6 +332,30 @@ internal class GatewayMountTest {
         assertEquals("high", defaults.getValue("effort").jsonPrimitive.content)
         val restartRequired = body.getValue("restart_required").jsonArray.map { it.jsonPrimitive.content }
         assertTrue("effort" in restartRequired)
+    }
+
+    @Test
+    fun `a custom filter without its list is refused naming the list, not taken as serving nothing`() = runBlocking {
+        for (body in listOf(
+            """{"provider":"codex","mode":"custom","enabled_ids":null}""",
+            """{"provider":"codex","mode":"custom"}""",
+            """{"providers":{"codex":{"mode":"custom","enabled_ids":null}}}""",
+        )) {
+            val refused = patchModels(body)
+            assertEquals(HttpStatusCode.BadRequest, refused.status, body)
+            assertTrue("enabled_ids" in jsonObj(refused).getValue("error").jsonPrimitive.content, body)
+        }
+    }
+
+    @Test
+    fun `a refused starting model says which defaults of the same request were saved`() = runBlocking {
+        val refused = patchDefaults("""{"effort":"low","terminal_starting_model":"no-such-model"}""")
+
+        assertFalse(refused.status == HttpStatusCode.OK, refused.bodyAsText())
+        val saved = jsonObj(refused).getValue("saved").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("effort"), saved)
+        val now = jsonObj(getGateway()).getValue("defaults").jsonObject.getValue("effort").jsonPrimitive.content
+        assertEquals("low", now, "what the answer says was saved is what is served")
     }
 
     @Test

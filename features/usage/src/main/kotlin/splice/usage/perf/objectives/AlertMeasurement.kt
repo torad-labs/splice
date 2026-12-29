@@ -138,7 +138,7 @@ internal object AlertMeasurements {
 
 internal const val REQUEST_POPULATION = "request_scope_resolved_at_terminal_or_latest_checkpoint"
 
-// Refuse evaluation above eight identity cohorts instead of merging incomparable builds or configurations.
+// Keep eight identity cohorts in detached alert evidence; a reply with more is flagged identity_truncated.
 private const val MAX_ALERT_IDENTITIES = 8
 private const val OBSERVED_MS = "observed_ms"
 private const val POPULATION = "population"

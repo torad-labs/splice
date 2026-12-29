@@ -30,8 +30,6 @@ import splice.core.failure.LoginOwner
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.index.WireBlockIndex
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.turn.ReasoningDisplay
@@ -54,6 +52,7 @@ import splice.head.compact.CompactStats
 import splice.head.perf.PerfStats
 import splice.head.pipeline.TurnPipeline
 import splice.head.round.RunnerSignals
+import splice.head.solCatalog
 import splice.head.testVoice
 import splice.head.transport.TurnAccountHandoff
 import splice.head.usage.OutputClamp
@@ -681,11 +680,7 @@ class TurnFailurePermanenceTest {
 private fun accountingProvider(): Provider = TestResponsesProvider(
     tuning = ProviderTuning(
         name = ProviderName(key = "codex", label = "claudex"),
-        catalog = ModelCatalog(
-            discoveryPrefix = "claude-codex--",
-            models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-            defaultContextWindow = 272_000,
-        ),
+        catalog = solCatalog(),
         pinnedModel = "gpt-5.6-sol",
         auth = BranchlessFakeAuth(),
         locations = ProviderLocations(baseUrl = "http://127.0.0.1:1"),

@@ -14,7 +14,7 @@ import { Provider } from "../harness/lib/capability.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { CodexBackend, gptEnv, gptHead } from "../speed/lib/codex.ts";
 import { addClaudeAccount, claudeHeadToml, prefixedHead } from "./lib/heads.ts";
-import { type ModelRow, gatewayTurn, kept, launchOf, modelsOf } from "./lib/gateway.ts";
+import { type ModelRow, gatewayTurn, kept, launchOf, modelsOf, mustGateway } from "./lib/gateway.ts";
 
 // No test here is a claim about speed but the one that says so: a busy machine must not fail one on bun's five seconds.
 setDefaultTimeout(120_000);
@@ -46,6 +46,20 @@ function idOf(m: { model: string; head: string }): string {
 
 const ids = (rows: ModelRow[]) => rows.map((r) => r.id);
 
+/** The models the turn carrying `marker` was run as, each after the provider that ran it. */
+function ranOn(marker: string): string[] {
+  const asked = {
+    anthropic: anthropic.turns,
+    astra: astraBackend.turns(),
+    borealis: borealis.completions(),
+    zeta: zeta.completions(),
+    terra: terraBackend.turns(),
+  };
+  return Object.entries(asked).flatMap(([name, turns]) =>
+    turns.filter((t) => JSON.stringify(t.body).includes(marker)).map((t) => `${name} ${String(t.body?.model)}`),
+  );
+}
+
 beforeAll(async () => {
   astraBackend = CodexBackend.start([{ slug: "gpt-6-astra", tiers: [] }]);
   terraBackend = CodexBackend.start([{ slug: "gpt-6.1-terra", tiers: [] }]);
@@ -63,13 +77,8 @@ beforeAll(async () => {
   addClaudeAccount(s, "anthropic", "work", "sk-ant-oat01-added-work-account");
   await s.start();
   toDoor(s);
-  // the terminal's key and the gateway's address, as a launch of `claude` hands them to Claude Code (Mantle's names
-  // before gateway mode, gateway mode's after)
-  const x = await launchOf(s, "claude");
-  gw = {
-    base: x.sets.ANTHROPIC_BEDROCK_MANTLE_BASE_URL ?? x.sets.ANTHROPIC_BASE_URL ?? "",
-    key: x.sets.AWS_BEARER_TOKEN_BEDROCK ?? x.sets.ANTHROPIC_AUTH_TOKEN ?? "",
-  };
+  // the terminal's key and the gateway's address, as a launch of `claude` hands them to Claude Code
+  gw = mustGateway(await launchOf(s, "claude"));
   expect(gw.base).toBe(lane(s).door!);
   await until(
     "every head is in the gateway",
@@ -120,14 +129,19 @@ describe("gw-models", () => {
 
   test("each listed id runs when a turn names it, and a selector of today's form still does", async () => {
     const listed = ids((await modelsOf(gw.base, gw.key)).rows);
-    expect(listed).toContain(`claude-${ZETA}`);
-    const before = zeta.completions().length;
-    expect((await gatewayTurn(gw, `claude-${ZETA}`)).status).toBe(200);
-    expect((await gatewayTurn(gw, ZETA)).status).toBe(200);
-    expect(zeta.completions().length).toBe(before + 2);
-    const b = borealis.completions().length;
-    expect((await gatewayTurn(gw, BOREALIS)).status).toBe(200);
-    expect(borealis.completions().length).toBe(b + 1);
+    const upstream: Record<string, string> = {
+      "claude-opus-5-5": "anthropic claude-opus-5-5",
+      "claude-haiku-5-5": "anthropic claude-haiku-5-5",
+      "claude-astra--gpt-6-astra": "astra gpt-6-astra",
+      [BOREALIS]: "borealis borealis-large",
+      [`claude-${ZETA}`]: "zeta zeta-large",
+      [TERRA]: "terra gpt-6.1-terra",
+    };
+    expect([...listed].sort()).toEqual(Object.keys(upstream).sort());
+    for (const [id, runs] of [...Object.entries(upstream), [ZETA, "zeta zeta-large"] as const]) {
+      const marker = `gw-models-${crypto.randomUUID()}`;
+      expect([id, (await gatewayTurn(gw, id, { content: marker })).status, ranOn(marker)]).toEqual([id, 200, [runs]]);
+    }
   });
 
   test("a key the gateway does not hold is refused, and lists nothing", async () => {
@@ -138,7 +152,14 @@ describe("gw-models", () => {
 
   test("a sign-out and a sign-in reach the next listing, with no restart", async () => {
     rmSync(join(logins, "terra-auth.json"));
-    await until("the signed-out head leaves the list", async () => !ids((await modelsOf(gw.base, gw.key)).rows).includes(TERRA), 30_000);
+    await until(
+      "the signed-out head leaves a list that still has the others",
+      async () => {
+        const r = await modelsOf(gw.base, gw.key);
+        return r.status === 200 && ids(r.rows).includes(BOREALIS) && !ids(r.rows).includes(TERRA);
+      },
+      30_000,
+    );
     terra();
     await until("the signed-in head is listed again", async () => ids((await modelsOf(gw.base, gw.key)).rows).includes(TERRA), 30_000);
   }, 90_000);

@@ -6,15 +6,14 @@
 // with no list of splice's in it either.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { lane, toDoor } from "../door/lib/claude.ts";
-import { Provider } from "../harness/lib/capability.ts";
-import { Splice, freePort, json, mockHead, until } from "../server/lib/harness.ts";
-import { Upstream } from "../server/lib/upstream.ts";
-import { CodexBackend, gptEnv, gptHead } from "../speed/lib/codex.ts";
+import { type Splice, json, until } from "../server/lib/harness.ts";
+import type { Upstream } from "../server/lib/upstream.ts";
+import type { CodexBackend } from "../speed/lib/codex.ts";
+import { type Catalog, bootCatalog } from "./lib/boot.ts";
 import { carries, gatewayOf, gatewayTurn, launchOf, listsOf, modelsOf, mustGateway, register, stand } from "./lib/gateway.ts";
-import { claudeHeadToml } from "./lib/heads.ts";
 
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
@@ -22,34 +21,31 @@ setDefaultTimeout(120_000);
 const ASTRA = "claude-astra--gpt-6-astra";
 const BOREALIS = "claude-borealis--borealis-large";
 
-const logins = `/tmp/claude-1000/catalog-heads-${process.pid}`;
+let catalog: Catalog;
 let backend: CodexBackend;
 let borealis: Upstream;
-let anthropic: Provider;
 let s: Splice;
 const standing: { stop: () => void }[] = [];
 
 beforeAll(async () => {
-  backend = CodexBackend.start([{ slug: "gpt-6-astra", tiers: [] }]);
-  borealis = new Upstream("borealis", "borealis-large").start();
-  anthropic = new Provider("anthropic").start();
-  s = await Splice.create(
-    claudeHeadToml({ port: await freePort(), url: anthropic.url }) +
-      gptHead({ key: "astra", command: "claude-astra", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }) +
-      mockHead({ key: "borealis", command: "claude-borealis", port: await freePort(), url: borealis.url, model: "borealis-large" }),
-    gptEnv(backend.url),
-  );
-  await s.start();
+  catalog = await bootCatalog();
+  ({ s, backend, borealis } = catalog);
 }, 300_000);
 
 afterAll(async () => {
   for (const x of standing) x.stop();
-  await s?.dispose();
-  backend?.stop();
-  borealis?.stop();
-  anthropic?.stop();
-  rmSync(logins, { recursive: true, force: true });
+  await catalog?.dispose();
 });
+
+/** The file's text, or null when there is none. */
+function textOf(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    return null;
+  }
+}
 
 describe("gw-heads", () => {
   test("a head's command starts Claude Code through the gateway, in the head's own folder, on the head's own model", async () => {
@@ -69,14 +65,20 @@ describe("gw-heads", () => {
   });
 
   test("its /model is the gateway's list, the same one a session of claude on the gateway is given", async () => {
-    const head = mustGateway(await launchOf(s, "claude-astra"));
-    const fromHead = (await modelsOf(head.base, head.key)).rows.map((r) => r.id);
-    expect(fromHead).toContain(BOREALIS);
-    expect(fromHead).toContain(ASTRA);
-    toDoor(s);
-    const door = mustGateway(await launchOf(s, "claude"));
-    expect((await modelsOf(door.base, door.key)).rows.map((r) => r.id)).toEqual(fromHead);
-  });
+    // moving claude onto the gateway is kept in splice's state, and no command moves it back: on a splice of its own
+    const own = await bootCatalog();
+    try {
+      const head = mustGateway(await launchOf(own.s, "claude-astra"));
+      const fromHead = (await modelsOf(head.base, head.key)).rows.map((r) => r.id);
+      expect(fromHead).toContain(BOREALIS);
+      expect(fromHead).toContain(ASTRA);
+      toDoor(own.s);
+      const door = mustGateway(await launchOf(own.s, "claude"));
+      expect((await modelsOf(door.base, door.key)).rows.map((r) => r.id)).toEqual(fromHead);
+    } finally {
+      await own.dispose();
+    }
+  }, 300_000);
 
   test("another login's model, picked in a head's session, runs on that login alone", async () => {
     const g = mustGateway(await launchOf(s, "claude-astra"));
@@ -92,22 +94,9 @@ describe("gw-heads", () => {
 
   test("the person's own Claude folder is not written by a head's launch", async () => {
     const mine = join(s.home, ".claude", "settings.json");
-    const was = (() => {
-      try {
-        return readFileSync(mine, "utf8");
-      } catch {
-        return null;
-      }
-    })();
+    const was = textOf(mine);
     await launchOf(s, "claude-astra");
-    const now = (() => {
-      try {
-        return readFileSync(mine, "utf8");
-      } catch {
-        return null;
-      }
-    })();
-    expect(now).toBe(was);
+    expect(textOf(mine)).toBe(was);
   });
 
   // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).

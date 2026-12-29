@@ -4,15 +4,12 @@
 // Splice gateway). The head still works in this release. `claude` in the person's own folder says nothing of it.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { toDoor } from "../door/lib/claude.ts";
-import { Provider } from "../harness/lib/capability.ts";
-import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
-import { Upstream } from "../server/lib/upstream.ts";
-import { CodexBackend, gptEnv, gptHead } from "../speed/lib/codex.ts";
+import type { Splice } from "../server/lib/harness.ts";
+import type { CodexBackend } from "../speed/lib/codex.ts";
+import { type Catalog, bootCatalog } from "./lib/boot.ts";
 import { gatewayTurn, launchOf, mustGateway } from "./lib/gateway.ts";
-import { claudeHeadToml } from "./lib/heads.ts";
 
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
@@ -22,31 +19,17 @@ const BOREALIS = "claude-borealis--borealis-large";
 const DEPRECATED = /custom heads are deprecated and will be removed in a coming release/i;
 const MOVE = "splice claude door";
 
-const logins = `/tmp/claude-1000/catalog-deprecated-${process.pid}`;
+let catalog: Catalog;
 let backend: CodexBackend;
-let borealis: Upstream;
-let anthropic: Provider;
 let s: Splice;
 
 beforeAll(async () => {
-  backend = CodexBackend.start([{ slug: "gpt-6-astra", tiers: [] }]);
-  borealis = new Upstream("borealis", "borealis-large").start();
-  anthropic = new Provider("anthropic").start();
-  s = await Splice.create(
-    claudeHeadToml({ port: await freePort(), url: anthropic.url }) +
-      gptHead({ key: "astra", command: "claude-astra", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }) +
-      mockHead({ key: "borealis", command: "claude-borealis", port: await freePort(), url: borealis.url, model: "borealis-large" }),
-    gptEnv(backend.url),
-  );
-  await s.start();
+  catalog = await bootCatalog();
+  ({ s, backend } = catalog);
 }, 300_000);
 
 afterAll(async () => {
-  await s?.dispose();
-  backend?.stop();
-  borealis?.stop();
-  anthropic?.stop();
-  rmSync(logins, { recursive: true, force: true });
+  await catalog?.dispose();
 });
 
 /** The one line, as the shim prints it: a notice of more than one line is not one line. */

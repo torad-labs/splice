@@ -7,11 +7,8 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { existsSync, lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { toDoor } from "../door/lib/claude.ts";
-import { Provider } from "../harness/lib/capability.ts";
-import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
-import { Upstream } from "../server/lib/upstream.ts";
-import { CodexBackend, gptEnv, gptHead } from "../speed/lib/codex.ts";
-import { claudeHeadToml } from "./lib/heads.ts";
+import type { Splice } from "../server/lib/harness.ts";
+import { type Catalog, bootCatalog } from "./lib/boot.ts";
 
 setDefaultTimeout(240_000);
 
@@ -21,24 +18,13 @@ const HEADS = [
 ];
 const DEPRECATED = /deprecated and will be removed in a coming release/i;
 
-const logins = `/tmp/claude-1000/catalog-status-${process.pid}`;
-let backend: CodexBackend;
-let borealis: Upstream;
-let anthropic: Provider;
+let catalog: Catalog;
 let s: Splice;
 let bin: string;
 
 beforeAll(async () => {
-  backend = CodexBackend.start([{ slug: "gpt-6-astra", tiers: [] }]);
-  borealis = new Upstream("borealis", "borealis-large").start();
-  anthropic = new Provider("anthropic").start();
-  s = await Splice.create(
-    claudeHeadToml({ port: await freePort(), url: anthropic.url }) +
-      gptHead({ key: "astra", command: "claude-astra", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }) +
-      mockHead({ key: "borealis", command: "claude-borealis", port: await freePort(), url: borealis.url, model: "borealis-large" }),
-    gptEnv(backend.url),
-  );
-  await s.start();
+  catalog = await bootCatalog();
+  ({ s } = catalog);
   // A head the install still has: its command link splice laid in the install's bin folder. `splice install` lays
   // both heads' links in the home's .local/bin, as it does on a machine; no head is launched, so no head folder holds
   // a settings.json of splice's, and the link alone is what makes each head one the install still has.
@@ -48,11 +34,7 @@ beforeAll(async () => {
 }, 300_000);
 
 afterAll(async () => {
-  await s?.dispose();
-  backend?.stop();
-  borealis?.stop();
-  anthropic?.stop();
-  rmSync(logins, { recursive: true, force: true });
+  await catalog?.dispose();
 });
 
 /** The line of `verb`'s output that names `command`'s deprecation. */

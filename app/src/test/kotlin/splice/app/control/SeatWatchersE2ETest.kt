@@ -138,7 +138,7 @@ class SeatWatchersE2ETest {
                     assertFalse("cc-worker" in names(get("/api/peers")), "a peer whose seat ended is still listed")
                 }
             } finally {
-                runBlocking { scope.coroutineContext.job.cancelAndJoin() } // its writes end before the folder is deleted
+                runBlocking { scope.coroutineContext.job.cancelAndJoin() } // it writes in the folder
             }
         } finally {
             owner.destroyForcibly().waitFor()
@@ -166,7 +166,7 @@ class SeatWatchersE2ETest {
                 withTimeout(SEAT_EVENT_MS) { while (store.get("cc-worker") != null) delay(LOOK_MS) }
             }
         } finally {
-            runBlocking { scope.coroutineContext.job.cancelAndJoin() } // its writes end before the folder is deleted
+            runBlocking { scope.coroutineContext.job.cancelAndJoin() } // it writes in the folder
             owner.destroyForcibly().waitFor()
         }
     }

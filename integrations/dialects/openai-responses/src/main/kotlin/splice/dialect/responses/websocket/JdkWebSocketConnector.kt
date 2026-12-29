@@ -7,6 +7,7 @@ import splice.http.HttpClients
 import java.net.URI
 import java.net.http.WebSocket
 import java.time.Duration
+import java.util.concurrent.Executor
 
 /**
  * The real JDK handshake, behind a type because Kotlin main sources carry no `companion` blocks and
@@ -36,10 +37,26 @@ internal class JdkWebSocketConnector {
         // totalCap — a black-holed handshake burned the entire upstream timeout and failed the turn
         // instead of degrading in ten seconds. [connectTimeoutMs] was always the right budget; it
         // was going to the wrong builder.
-        val builder = HttpClients().jdk(Duration.ofMillis(connectTimeoutMs))
+        val callbacks = SocketCallbacks()
+        val builder = HttpClients().jdk(Duration.ofMillis(connectTimeoutMs), callbacks)
             .newWebSocketBuilder()
             .connectTimeout(Duration.ofMillis(connectTimeoutMs))
         headers.forEach { (k, v) -> builder.header(k, v) }
-        return builder.buildAsync(uri, listener).await()
+        return builder.buildAsync(uri, listener).await().also { callbacks.inPlace = true }
+    }
+}
+
+/**
+ * Runs an open socket's listener on the thread that read the frame, so the listener asks for the next frame before the
+ * JDK reads on. On another thread the end of the stream can be read first. The JDK then throws an InternalError nobody
+ * sees (TransportImpl.acknowledgeReception, still so on the JDK's master in December 2026) and calls neither onClose nor onError, and the round
+ * waits on a dead socket. The handshake resolves and connects, which can block, so it gets threads of its own.
+ */
+private class SocketCallbacks : Executor {
+    @Volatile
+    var inPlace = false
+
+    override fun execute(task: Runnable) {
+        if (inPlace) task.run() else Thread.startVirtualThread(task)
     }
 }

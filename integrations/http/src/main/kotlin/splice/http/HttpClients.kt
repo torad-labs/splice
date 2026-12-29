@@ -10,6 +10,7 @@ import io.ktor.client.plugins.HttpTimeout
 import java.net.ProxySelector
 import java.net.http.HttpClient
 import java.time.Duration
+import java.util.concurrent.Executor
 import javax.net.ssl.SSLContext
 
 // why: ten seconds bounds one outbound request/response round trip for small non-streaming clients (webhooks, probes)
@@ -41,6 +42,11 @@ public class HttpClients {
         if (sslContext != null) builder.sslContext(sslContext)
         return builder.build()
     }
+
+    /** For a caller that decides which thread runs the client's work and callbacks. */
+    public fun jdk(connectTimeout: Duration, executor: Executor): HttpClient =
+        HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(connectTimeout)
+            .executor(executor).build()
 
     /** Builds a Ktor Java-engine client bounded by connect, request, and socket timeouts. */
     public fun ktorJava(

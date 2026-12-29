@@ -49,9 +49,9 @@ internal class UpgradeHealth(
             null
         }
         val checks = root?.get("checks") as? JsonArray ?: return null
-        return checks.mapNotNull {
-            val row = it as? JsonObject ?: return null
-            if (JsonScalars.str(row, "status") != "fail") return@mapNotNull null
+        val rows = checks.mapNotNull { it as? JsonObject }.filter { JsonScalars.str(it, "status") != null }
+        if (rows.size != checks.size) return null
+        return rows.filter { JsonScalars.str(it, "status") == "fail" }.map { row ->
             RedRow(
                 JsonScalars.str(row, "id") ?: return null,
                 JsonScalars.str(row, "command"),

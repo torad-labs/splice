@@ -127,6 +127,8 @@ public object AsyncFileIo {
     @Volatile
     private var dropSink: DropSink? = null
     private val pathLock = Any()
+
+    /** The last accepted write of each path that still has one to run. */
     private val latestByPath = HashMap<Path, CompletableFuture<Boolean>>()
     private val pendingByPath = HashMap<Path, Int>()
 
@@ -264,17 +266,18 @@ public object AsyncFileIo {
                     if (!written) failedPaths[key] = System.currentTimeMillis()
                     val remaining = checkNotNull(pendingByPath[key]) - 1
                     if (remaining == 0) pendingByPath.remove(key) else pendingByPath[key] = remaining
+                    val _ = latestByPath.remove(key, settled)
                 }
                 settled.complete(written)
             }
         }
         if (accepted) {
             pendingByPath[key] = (pendingByPath[key] ?: 0) + 1
+            latestByPath[key] = settled
         } else {
+            // The writes accepted before this one are still to run, so what a reader waits for stays theirs.
             failedPaths[key] = System.currentTimeMillis()
-            settled.complete(false)
         }
-        latestByPath[key] = settled
         accepted
     }
 
@@ -301,13 +304,14 @@ public object AsyncFileIo {
         return FileSettle(ran, synchronized(pathLock) { failedPaths[key] })
     }
 
-    /** A directory inventory needs all already-submitted live-file writes before it lists files. */
+    /** A directory inventory needs all already-submitted live-file writes before it lists files: true once they have
+     *  run, within [timeoutMs] for all of them together, and none of the directory's files ever lost a write. */
     public fun awaitDirectory(dir: Path, timeoutMs: Long = DEFAULT_DRAIN_TIMEOUT_MS): Boolean {
         val root = dir.toAbsolutePath().normalize()
-        val captured = synchronized(pathLock) { latestByPath.filterKeys { it.parent == root }.toMap() }
-        return captured.all { (key, write) ->
-            awaitSettled(write, timeoutMs) && synchronized(pathLock) { key !in failedPaths }
-        }
+        val captured = synchronized(pathLock) { latestByPath.filterKeys { it.parent == root }.values.toList() }
+        val deadline = MonoClock.nowMs() + timeoutMs
+        return captured.all { write -> awaitSettled(write, (deadline - MonoClock.nowMs()).coerceAtLeast(0L)) } &&
+            synchronized(pathLock) { failedPaths.keys.none { it.parent == root } }
     }
 
     /** True once [write] has completed, written or not; false when the bounded wait expired or was interrupted. A

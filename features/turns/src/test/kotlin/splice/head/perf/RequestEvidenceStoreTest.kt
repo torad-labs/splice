@@ -2,6 +2,7 @@ package splice.head.perf
 
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -46,17 +47,21 @@ class RequestEvidenceStoreTest {
         val rows = observations(directory)
         val terminal = rows.single { it.kind == PerfEventKind.REQUEST_FINISHED }
         val usage = rows.single { it.kind == PerfEventKind.USAGE_RECORDED }
-        assertEquals(terminal.links.requestId, usage.links.requestId)
+        val requestId = rows.single { it.kind == PerfEventKind.REQUEST_ARRIVED }.links.requestId
+        assertFalse(requestId.isNullOrBlank(), "a missing id would join every row to every other")
+        assertEquals(requestId, terminal.links.requestId)
+        assertEquals(requestId, usage.links.requestId)
         assertEquals("session", terminal.links.sessionId)
-        assertTrue(
-            rows.any { it.kind == PerfEventKind.ATTEMPT_STARTED && it.links.requestId == terminal.links.requestId },
-        )
-        assertTrue(
-            rows.any { it.kind == PerfEventKind.ATTEMPT_FINISHED && it.links.attemptId == attempt.links.attemptId },
-        )
-        val toolTerminal = rows.single { it.kind == PerfEventKind.TOOL_FINISHED }
-        assertEquals(tool.links.toolId, toolTerminal.links.toolId)
-        assertEquals(terminal.links.requestId, toolTerminal.links.requestId)
+        assertFalse(attempt.links.attemptId.isNullOrBlank())
+        for (kind in listOf(PerfEventKind.ATTEMPT_STARTED, PerfEventKind.ATTEMPT_FINISHED)) {
+            val row = rows.single { it.kind == kind }
+            assertEquals(requestId to attempt.links.attemptId, row.links.requestId to row.links.attemptId, "$kind")
+        }
+        assertFalse(tool.links.toolId.isNullOrBlank())
+        for (kind in listOf(PerfEventKind.TOOL_STARTED, PerfEventKind.TOOL_PHASE, PerfEventKind.TOOL_FINISHED)) {
+            val row = rows.single { it.kind == kind }
+            assertEquals(requestId to tool.links.toolId, row.links.requestId to row.links.toolId, "$kind")
+        }
         assertEquals(512.0, rows.single { it.kind == PerfEventKind.TOOL_PHASE }.values["tool_buffered_bytes"])
         assertEquals(60_010L, terminal.stamp.wallMs)
         assertEquals(terminal.stamp.wallMs, usage.stamp.wallMs)
@@ -81,7 +86,6 @@ class RequestEvidenceStoreTest {
             request.finish(OutcomeTag.OK.wire)
             awaitEvidenceWrites(directory, store, "request=$index kind=REQUEST_FINISHED")
         }
-        awaitEvidenceWrites(directory, store)
         val status = store.sink.status()
         assertEquals(80L, status.observed)
         assertEquals(80L, status.enqueued)

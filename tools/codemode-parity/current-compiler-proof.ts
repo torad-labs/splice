@@ -6,13 +6,14 @@ import { StringDecoder } from "node:string_decoder";
 import { createGunzip } from "node:zlib";
 import { parseCompilerBindings } from "./current-compiler-bindings";
 import { loadCompilerDriverBindings } from "./current-compiler-driver";
-import { compilerArray as array, compilerArtifact as artifact, compilerHash as hash, compilerObject as object, compilerString as string, compilerStrings as strings, freezeCompilerFacts as freeze, verifyCompilerArtifact as verifyArtifact } from "./current-compiler-evidence";
+import { compilerArray as array, compilerArtifact as artifact, compilerExternPaths, compilerHash as hash, compilerObject as object, compilerString as string, compilerStrings as strings, freezeCompilerFacts as freeze, verifyCompilerArtifact as verifyArtifact } from "./current-compiler-evidence";
 import type { CompilerSpan } from "./current-compiler-format";
 import type { CompilerBindingIndex, CompilerExpectation, CompilerImmutableFile, CompilerIrArtifact, CompilerProof, CompilerRange } from "./current-compiler-types";
 
 const MAX_IR_BYTES = 128 * 1024 * 1024;
 const MAX_GZIP_BYTES = 512 * 1024 * 1024;
 const MAX_DECODED_BYTES = 2 * 1024 * 1024 * 1024;
+const bounded = (line: string): string => { if (line.length > 1024 * 1024) throw new Error("compiler IR line exceeds its bound"); return line; };
 function irArtifact(value: unknown): CompilerIrArtifact {
   const row = object(value), identity = artifact(value);
   if (row.encoding === undefined && row.decoded === undefined) return identity;
@@ -57,14 +58,14 @@ export async function* verifiedCompilerLines(file: CompilerIrArtifact): AsyncIte
       if (bytes > decoded.bytes) throw new Error("decoded compiler IR grew beyond its identity");
       digest.update(data); pending += decoder.write(data);
       let newline = pending.indexOf("\n");
-      while (newline >= 0) { yield pending.slice(0, newline).replace(/\r$/, ""); pending = pending.slice(newline + 1); newline = pending.indexOf("\n"); }
-      if (pending.length > 1024 * 1024) throw new Error("compiler IR line exceeds its bound");
+      while (newline >= 0) { yield bounded(pending.slice(0, newline)).replace(/\r$/, ""); pending = pending.slice(newline + 1); newline = pending.indexOf("\n"); }
+      bounded(pending);
     }
   } finally {
     input.destroy(); if (stream !== input) stream.destroy();
   }
   pending += decoder.end();
-  if (pending) yield pending;
+  if (pending) yield bounded(pending);
   if (bytes !== decoded.bytes || digest.digest("hex") !== decoded.sha256 || encodedBytes !== file.bytes || encodedDigest.digest("hex") !== file.sha256) throw new Error("compiler IR hash differs");
 }
 function validateArgs(args: string[], crate: CompilerProof["crates"][number], mode: string): void {
@@ -74,14 +75,13 @@ function validateArgs(args: string[], crate: CompilerProof["crates"][number], mo
   if (JSON.stringify([...cfgs].sort()) !== JSON.stringify([...crate.cfgs].sort())) throw new Error("compiler cfg identity differs");
   const features = cfgs.flatMap(cfg => /^feature="([^"]+)"$/.exec(cfg)?.[1] ? [/^feature="([^"]+)"$/.exec(cfg)![1]!] : []);
   if (JSON.stringify(features.sort()) !== JSON.stringify([...crate.features].sort())) throw new Error("compiler feature identity differs");
-  const externs = args.flatMap((arg, at) => arg === "--extern" ? [args[at + 1]!.slice(args[at + 1]!.indexOf("=") + 1)] : []);
-  if (JSON.stringify(externs.sort()) !== JSON.stringify(crate.externs.map(item => item.path).sort())) throw new Error("compiler extern argv differs");
+  if (JSON.stringify(compilerExternPaths(args).sort()) !== JSON.stringify(crate.externs.map(item => item.path).sort())) throw new Error("compiler extern argv differs");
 }
 
 type SourceLines = { lines: string[]; starts: number[]; columns: Map<number, number[]> };
 function range(span: CompilerSpan | undefined, cwd: string, prefix: string, files: ReadonlyMap<string, CompilerImmutableFile>, cache: Map<string, SourceLines>): CompilerRange | undefined {
   if (!span || span.context !== 0) return;
-  const path = isAbsolute(span.file) ? relative(cwd, span.file) : span.file;
+  const path = posix.normalize(isAbsolute(span.file) ? relative(cwd, span.file) : span.file);
   if (path.startsWith("../") || path.includes("\\")) return;
   const file = posix.normalize(`${prefix}/${path}`), input = files.get(file);
   if (!input) return;

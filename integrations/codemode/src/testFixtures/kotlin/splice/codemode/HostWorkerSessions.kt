@@ -21,9 +21,9 @@ internal class HostWorkerSessions(private val factory: HostEngineFactory = Nativ
         return slot.opened.thenApply { it != null }
     }
 
-    private fun populate(id: Long, slot: HostSessionSlot): Boolean {
+    private fun populate(id: Long, slot: HostSessionSlot) {
         var created: HostWorkerSession? = null
-        return try {
+        try {
             Cancellables.runCatchingBestEffort {
                 val installed = if (slot.closing) {
                     false
@@ -34,8 +34,7 @@ internal class HostWorkerSessions(private val factory: HostEngineFactory = Nativ
                     slots.publish(slot, session).also { if (!it) session.close() }
                 }
                 finishOpening(id, slot, created, installed)
-                installed
-            }.getOrElse { error ->
+            }.onFailure { error ->
                 failed(id, slot, created, error)
             }
         } catch (error: CancellationException) {

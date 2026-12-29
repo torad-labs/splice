@@ -482,6 +482,7 @@ public enum class Knob(
         listOf("CLAUDEX_STATUSLINE_GIT_ROOTS"),
         KnobDefault.Text(""),
         scope = KnobScope.ROUTE_LOCAL,
+        rule = TextRule.GIT_ROOTS,
     ),
 
     // Colon-separated absolute folders; a session's project is the folder under one that holds its cwd (ProjectResolver).

@@ -58,19 +58,21 @@ internal class HeadCompareSends(private val deps: HeadDeps) : CompareSends {
     }
 
     override fun answered(answer: CompareAnswer) {
-        val perf = TurnPerf(clock = clock)
-        perf.mark(PerfKeys.TOTAL)
-        perf.setCount(PerfKeys.ATTEMPTS, 1)
-        perf.setCount(PerfKeys.COMPARE, 1)
-        answer.usage?.let { TurnBill.counters(it).forEach { (key, value) -> perf.setCount(key, value) } }
-        write(answer, perf.snapshot(), spend = true)
+        val counters = buildMap {
+            put(PerfKeys.ATTEMPTS, 1L)
+            put(PerfKeys.COMPARE, 1L)
+            answer.usage?.let { putAll(TurnBill.counters(it)) }
+        }
+        write(answer, PerfSnapshot(mapOf(PerfKeys.TOTAL to answer.elapsedMs), counters), spend = true)
     }
 
     /** A refused send leaves its row only: no rollup entry and no spend, as a refused turn leaves none, so the live hour
      *  agrees with the hour EconomicsFromRows rebuilds from the rows, which skips a refusal. */
     private fun write(send: CompareAnswer, snap: PerfSnapshot, spend: Boolean) {
         val (model, account, outcome) = send
-        val ts = deps.stores.perfStats.record(
+        // The row, the hour and the day's spend are all dated by this one moment.
+        val ts = deps.stores.perfStats.clock()
+        val _ = deps.stores.perfStats.record(
             PerfRowMeta(
                 model,
                 outcome,
@@ -80,7 +82,8 @@ internal class HeadCompareSends(private val deps: HeadDeps) : CompareSends {
                 transcript = PerfTranscriptIds(turns = PerfTurnIds(trace = null, request = send.request)),
             ),
             snap,
-            whole = if (spend) FileIoTask { economics(snap, model, account, outcome) } else FileIoTask { },
+            at = ts,
+            whole = if (spend) FileIoTask { economics(ts, snap, send) } else FileIoTask { },
         )
         if (spend) {
             HandledFailures.recordResult(
@@ -92,11 +95,11 @@ internal class HeadCompareSends(private val deps: HeadDeps) : CompareSends {
         }
     }
 
-    private fun economics(snap: PerfSnapshot, model: String, account: String?, outcome: String) {
+    private fun economics(ts: Long, snap: PerfSnapshot, send: CompareAnswer) {
         val store = deps.stores.economicsStore ?: return
         HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
-                store.record(SnapshotEconomics().of(snap, model), account, outcome)
+                store.record(SnapshotEconomics().of(snap, send.model), send.account, send.outcome, ts)
             },
             "head_compare_sends.economics_record",
         )

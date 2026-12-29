@@ -138,6 +138,7 @@ class Provider {
     if (this.plan === "asked too often") return new Response("slow down", { status: 429, headers: { "retry-after": "600" } });
     if (this.plan === "ended") return Response.json({ is_subs_active: false, require_payment: true, action_url: `https://www.meta.ai/plan/${this.access}?account=${this.access}` });
     if (this.renewals === "are down") return new Response("bad gateway", { status: 502 });
+    if (this.renewals === "are refused") this.turnedDown.push(access);
     if (this.renewals === "are refused" || access !== this.access) return new Response(null, { status: 401 });
     this.made += 1;
     this.key = `muse-key-${this.made}`;
@@ -181,18 +182,19 @@ function messages(text: string, stream: boolean): Response {
   ]);
 }
 
-const providers = (): Provider[] => [
-  new Provider("codex", "chatgpt-oauth", "openai-responses", (url) => ({ CODEX_OAUTH_TOKEN_URL: `${url}/renew` }), (login, endsAt) => ({
+/** Each provider by its name. Its server listens from the moment it is made, so a scenario makes only its own. */
+const PROVIDERS: Readonly<Record<string, () => Provider>> = {
+  codex: () => new Provider("codex", "chatgpt-oauth", "openai-responses", (url) => ({ CODEX_OAUTH_TOKEN_URL: `${url}/renew` }), (login, endsAt) => ({
     auth_mode: "chatgpt",
     tokens: { id_token: jwt("id", endsAt), access_token: login.access || jwt("ended", endsAt), refresh_token: login.refresh, account_id: "account" },
     last_refresh: new Date(endsAt - HOUR_MS).toISOString(),
   })),
-  new Provider("grok", "grok-oauth", "openai-responses", (url) => ({ GROK_OAUTH_TOKEN_URL: `${url}/renew` }), (login, endsAt) => ({
+  grok: () => new Provider("grok", "grok-oauth", "openai-responses", (url) => ({ GROK_OAUTH_TOKEN_URL: `${url}/renew` }), (login, endsAt) => ({
     tokens: { access_token: login.access || "ended", refresh_token: login.refresh },
     expires: endsAt,
     last_refresh: new Date(endsAt - HOUR_MS).toISOString(),
   })),
-  new Provider("kimi", "kimi-oauth", "anthropic-passthrough", (url) => ({ KIMI_OAUTH_HOST: url }), (login, endsAt) => ({
+  kimi: () => new Provider("kimi", "kimi-oauth", "anthropic-passthrough", (url) => ({ KIMI_OAUTH_HOST: url }), (login, endsAt) => ({
     access_token: login.access || "ended",
     refresh_token: login.refresh,
     expires_at: Math.floor(endsAt / 1000),
@@ -200,14 +202,14 @@ const providers = (): Provider[] => [
     token_type: "Bearer",
   })),
   // An added Claude account: its login is a folder of splice's own, not a file the config names.
-  new Provider("claude", "client", "anthropic-passthrough", (url) => ({ CLAUDE_OAUTH_TOKEN_URL: `${url}/renew-json`, CLAUDE_OAUTH_PROFILE_URL: `${url}/whose` }), (login, endsAt) => ({
+  claude: () => new Provider("claude", "client", "anthropic-passthrough", (url) => ({ CLAUDE_OAUTH_TOKEN_URL: `${url}/renew-json`, CLAUDE_OAUTH_PROFILE_URL: `${url}/whose` }), (login, endsAt) => ({
     claudeAiOauth: { accessToken: login.access || "ended", refreshToken: login.refresh, expiresAt: endsAt, scopes: ["user:inference", "user:profile"], subscriptionType: "max" },
   })),
-  new Provider("muse", "muse-oauth", "openai-responses", (url) => ({ MUSE_OAUTH_KEY_URL: `${url}/key` }), (login) => ({
+  muse: () => new Provider("muse", "muse-oauth", "openai-responses", (url) => ({ MUSE_OAUTH_KEY_URL: `${url}/key` }), (login) => ({
     access_token: login.access,
     api_key: login.key || "ended",
   })),
-];
+};
 
 interface Answer {
   readonly status: number;
@@ -290,11 +292,13 @@ async function withDaemon(all: readonly Provider[], endsAt: number, use: (daemon
 /** One daemon for every provider at once, as a person runs it; each provider's test uses its own part of it. */
 function scenario(what: string, endsAt: () => number, before: (provider: Provider) => void, check: (provider: Provider, daemon: Running) => Promise<void>, only: readonly string[] = []): void {
   describe(what, () => {
-    const all = providers().filter(({ name }) => only.length === 0 || only.includes(name));
+    const names = Object.keys(PROVIDERS).filter((name) => only.length === 0 || only.includes(name));
+    const all: Provider[] = [];
     let daemon: Running;
     let done = (): void => {};
     let closed: Promise<void>;
     beforeAll(async () => {
+      for (const name of names) all.push(PROVIDERS[name]!());
       all.forEach(before);
       const ready = Promise.withResolvers<void>();
       closed = withDaemon(all, endsAt(), async (running) => {
@@ -308,10 +312,13 @@ function scenario(what: string, endsAt: () => number, before: (provider: Provide
     }, START_MS);
     afterAll(async () => {
       done();
-      await closed;
-      for (const provider of all) provider.stop();
+      try {
+        await closed;
+      } finally {
+        for (const provider of all) provider.stop();
+      }
     }, START_MS);
-    for (const provider of all) test(provider.name, () => check(provider, daemon), TURN_MS * 2);
+    for (const [at, name] of names.entries()) test(name, () => check(all[at]!, daemon), TURN_MS * 2);
   });
 }
 
@@ -334,8 +341,10 @@ scenario("a login that ran out overnight: every chat that starts at once is answ
 
 scenario("a token its provider ends early, twice: the chat goes on", later, () => {}, async (provider, daemon) => {
   await expectAnswered(provider, daemon);
-  provider.endToken();
-  await expectAnswered(provider, daemon, AT_ONCE);
+  for (let time = 0; time < 2; time++) {
+    provider.endToken();
+    await expectAnswered(provider, daemon, AT_ONCE);
+  }
 });
 
 scenario("the provider forgets the login: the chat says to sign in, and works as soon as that is done", past, (provider) => {
@@ -345,9 +354,9 @@ scenario("the provider forgets the login: the chat says to sign in, and works as
   const { status, text } = await daemon.turn(provider);
   expect(status).toBeGreaterThanOrEqual(400);
   expect(text).toMatch(/sign(?:ed)? in|login/i);
-  // A login that was turned down is not offered again with every chat.
+  // A login that was turned down is not offered again with every chat. Muse trades its access token for a key.
   for (let chat = 0; chat < AT_ONCE; chat++) await daemon.turn(provider);
-  expect(provider.turnedDown).toEqual([...new Set(provider.turnedDown)]);
+  expect(provider.turnedDown).toEqual([provider.name === "muse" ? provider.access : provider.refresh]);
   provider.renewals = "work";
   provider.signIn();
   await Bun.write(daemon.path(provider), provider.file(later()));
@@ -451,8 +460,7 @@ scenario("the usage page gives a date nobody can read: the bar is shown without 
   provider.usage = "answers a date nobody can read";
 }, async (provider, daemon) => {
   const [shown] = await openAtOnce(provider, daemon);
-  expect(shown).toMatchObject(shows({ used_pct: 37 }));
-  expect(JSON.stringify(shown)).not.toContain("resets_at\":4");
+  expect(shown).toMatchObject(shows({ used_pct: 37, resets_at: null }));
 }, METERED);
 
 scenario("many people open the console at once, again and again: the provider is asked once", later, () => {}, async (provider, daemon) => {

@@ -42,7 +42,6 @@ import splice.core.pool.PREFERRED_UPSTREAM_HEADER
 import splice.core.server.HeadTurn
 import splice.core.server.OutwardAsk
 import splice.core.server.OutwardWay
-import splice.core.server.WholeEdit
 import splice.core.topology.SHARE_NODE_TOKEN
 import splice.core.turn.ASKED_MODEL_HEADER
 import splice.core.turn.SERVED_NOTICE_HEADER
@@ -144,8 +143,8 @@ internal class ShareRelay(
     }
 
     /** [turn] on its head with [body], read already and perhaps rewritten by the listener, in place of what
-     *  the caller sent; an answer that is no stream is given as [whole] reads it (null: as it is). */
-    private suspend fun turn(call: ApplicationCall, turn: HeadTurn, body: ByteArray, whole: WholeEdit? = null) {
+     *  the caller sent. */
+    private suspend fun turn(call: ApplicationCall, turn: HeadTurn, body: ByteArray) {
         val head = turn.head
         val who = "${head.command} on $machine"
         // A head that takes the caller's own login refuses this machine's turn key as a credential to send upstream.
@@ -157,7 +156,7 @@ internal class ShareRelay(
         val target = URI.create("http://127.0.0.1:${head.port}${turn.path}")
         val request = request(call, target, body, signed) { it !in turn.held }
         val every = turn.keepalive?.takeIf { streamed.asks(body) }
-        forward(call, request, who, ClientWait(every, whole = whole, idleMs = turn.streamIdleMs))
+        forward(call, request, who, ClientWait(every, idleMs = turn.streamIdleMs))
     }
 
     /** [body] for [target], with the [signed] headers in place of whatever the other machine sent under those names:
@@ -168,7 +167,7 @@ internal class ShareRelay(
         target: URI,
         body: ByteArray,
         signed: Map<String, String>,
-        rides: RidingHeader = RidingHeader { true },
+        rides: RidingHeader,
     ): HttpRequest {
         val publisher = if (body.isEmpty()) {
             HttpRequest.BodyPublishers.noBody()
@@ -195,7 +194,7 @@ internal class ShareRelay(
         call: ApplicationCall,
         request: HttpRequest,
         who: String,
-        wait: ClientWait = ClientWait(),
+        wait: ClientWait,
     ) {
         answered(call, wait) { held ->
             send(request, held, who).fold({ Sent.Answered(it, who) }, { Sent.Silent(silent(who)) })

@@ -13,10 +13,18 @@
 // path is answered by the site's static files in ./site, and no site file ever answers for a /download path. Anything
 // but GET and HEAD is 405. The worker reads the bucket and never writes it.
 
-/** The part of an R2 bucket binding the worker uses. */
+/** What the bucket says of an object: `etag` bare, as a condition names it, and `httpEtag` in quotes, as a header does. */
+interface Stored {
+  size: number;
+  etag?: string;
+  httpEtag?: string;
+  httpMetadata?: { contentType?: string };
+}
+
+/** The part of an R2 bucket binding the worker uses. `get` answers without a body when the object isn't the one `onlyIf` names. */
 export interface Bucket {
-  get(key: string, options?: { range: { offset: number; length: number } }): Promise<{ body: ReadableStream; size: number; httpEtag?: string; httpMetadata?: { contentType?: string } } | null>;
-  head(key: string): Promise<{ size: number; httpEtag?: string; httpMetadata?: { contentType?: string } } | null>;
+  get(key: string, options?: { range: { offset: number; length: number }; onlyIf: { etagMatches?: string } }): Promise<(Stored & { body?: ReadableStream }) | null>;
+  head(key: string): Promise<Stored | null>;
 }
 
 /** The part of the static assets binding the worker uses: the website's files. */
@@ -82,6 +90,12 @@ function rangeOf(request: Request): RegExpExecArray | null {
   return request.method === "GET" ? RANGE.exec(request.headers.get("range")?.trim() ?? "") : null;
 }
 
+/** Whether the bytes [etag] names are the ones [request] goes on from: a client whose If-Range names others starts over. */
+function goesOn(request: Request, etag: string | null | undefined): boolean {
+  const from = request.headers.get("if-range");
+  return from === null || from === etag;
+}
+
 /** The first and last byte [asked] names in a file of [size], or null when it starts past the end. */
 function bytesOf(asked: RegExpExecArray, size: number): { first: number; last: number } | null {
   const [, from, to, suffix] = asked;
@@ -102,26 +116,35 @@ function pastEnd(size: number): Response {
 }
 
 /** One object from the bucket, with its cache policy. HEAD reads metadata only, and so does a request for a range first,
- *  since the object's size and etag decide what it gets: a client whose If-Range names other bytes starts over. */
+ *  since the object's size and etag decide what it gets. The range is then read only from that same object: when the list
+ *  is replaced in between, the client gets the new one whole. */
 async function object(request: Request, env: Env, key: string, cacheControl: string, contentType?: string): Promise<Response> {
+  const headersOf = (stored: Stored) => {
+    const headers = new Headers({
+      "content-type": contentType ?? stored.httpMetadata?.contentType ?? "application/octet-stream",
+      "content-length": String(stored.size),
+      "cache-control": cacheControl,
+      "accept-ranges": "bytes",
+    });
+    if (stored.httpEtag) headers.set("etag", stored.httpEtag);
+    return headers;
+  };
+  const missing = () => text(404, `not found: ${PREFIX}/${key}\n`);
   const asked = rangeOf(request);
-  const full = asked || request.method === "HEAD" ? null : await env.RELEASES.get(key);
-  const found = full ?? (await env.RELEASES.head(key));
-  if (!found) return text(404, `not found: ${PREFIX}/${key}\n`);
-  const headers = new Headers({
-    "content-type": contentType ?? found.httpMetadata?.contentType ?? "application/octet-stream",
-    "content-length": String(found.size),
-    "cache-control": cacheControl,
-    "accept-ranges": "bytes",
-  });
-  if (found.httpEtag) headers.set("etag", found.httpEtag);
-  if (!asked) return new Response(full?.body ?? null, { status: 200, headers });
-  const same = request.headers.get("if-range") ?? found.httpEtag;
-  if (same !== found.httpEtag) return new Response((await env.RELEASES.get(key))!.body, { status: 200, headers });
-  const part = bytesOf(asked, found.size);
-  if (!part) return pastEnd(found.size);
-  const range = { offset: part.first, length: part.last - part.first + 1 };
-  return new Response((await env.RELEASES.get(key, { range }))!.body, { status: 206, headers: partHeaders(headers, part, found.size) });
+  if (asked || request.method === "HEAD") {
+    const found = await env.RELEASES.head(key);
+    if (!found) return missing();
+    if (!asked) return new Response(null, { status: 200, headers: headersOf(found) });
+    if (goesOn(request, found.httpEtag)) {
+      const part = bytesOf(asked, found.size);
+      if (!part) return pastEnd(found.size);
+      const range = { offset: part.first, length: part.last - part.first + 1 };
+      const read = await env.RELEASES.get(key, { range, onlyIf: { etagMatches: found.etag } });
+      if (read?.body) return new Response(read.body, { status: 206, headers: partHeaders(headersOf(found), part, found.size) });
+    }
+  }
+  const whole = await env.RELEASES.get(key);
+  return whole ? new Response(whole.body, { status: 200, headers: headersOf(whole) }) : missing();
 }
 
 /** A file of the website. The assets binding answers the whole file, with no length the worker can read, and Safari
@@ -133,7 +156,7 @@ async function siteFile(request: Request, env: Env): Promise<Response> {
   const headers = new Headers(reply.headers);
   headers.set("accept-ranges", "bytes");
   const asked = rangeOf(request);
-  if (!asked) return new Response(reply.body, { status: 200, headers });
+  if (!asked || !goesOn(request, reply.headers.get("etag"))) return new Response(reply.body, { status: 200, headers });
   const bytes = new Uint8Array(await reply.arrayBuffer());
   const part = bytesOf(asked, bytes.length);
   if (!part) return pastEnd(bytes.length);

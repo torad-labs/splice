@@ -134,7 +134,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         val out = mutableListOf<String>()
         var loginCalls = 0
         var restartCalls = 0
-        val check = SetupAgyCheck(
+        fun check(restarts: Boolean) = SetupAgyCheck(
             env = env,
             out = TerminalOutput { out += it },
             recovery = ChoicePrompt(TerminalOutput { out += it }, { true }) { "1" },
@@ -142,7 +142,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             managed = managed,
             restart = DaemonRestart {
                 restartCalls++
-                true
+                restarts
             },
             probes = AgyProbes(
                 auth = AgyAuthProbe { AgyAuthStatus.SIGNED_OUT },
@@ -152,7 +152,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                 },
             ),
         )
-        val report = check.check(agy)
+        val report = check(restarts = true).check(agy)
         assertEquals(agy, report.agyBinary)
         assertFalse(report.seatdReady)
         assertFalse(report.managedPolicyReady)
@@ -161,6 +161,13 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         assertEquals(1, loginCalls)
         assertEquals(1, restartCalls)
         assertTrue(out.any { "agy acp --login" in it }, out.toString())
+
+        // Signed in, but the daemon still runs without it: the update has that left to say.
+        val quiet = TerminalOutput {}
+        val policy = SetupManagedPolicy(env, quiet, ChoicePrompt(quiet, { false }), managed)
+        val checks = UpdateChecks(policy, check(restarts = false))
+        val update = SetupUpdateDesktop(WizardFrame(out = StringBuilder()), DesktopOn { true }, checks)
+        assertEquals(SetupUpdate.Outcome(SetupOffer.DONE, open = 1), update.agyReadiness(agy))
     }
 
     @Test
@@ -387,11 +394,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             effects = SetupEffects(
                 TestHost.host,
                 env,
-                add = object : ProfileAdd {
-                    override suspend fun invoke(name: String): Boolean = error("unused")
-
-                    override fun checkup(env: EnvReader) = Unit
-                },
+                add = ProfileAdd { error("unused") },
                 seatd = installer,
                 desktop = DesktopEffects(on = DesktopOn { true }, managed = managed),
             ),

@@ -110,6 +110,28 @@ describe("install.sh puts the previous installation back whole when it cannot re
     expect(tree(box.share)).toEqual(before);
   });
 
+  test("an install that is terminated while it puts a failed install back finishes the put-back", async () => {
+    const box = sandbox();
+    flatInstall(box, "9.8.0");
+    const before = tree(box.share);
+    failOnce(box, "ln", "*/releases/current");
+    // The put-back of the failed install is under way when the signal comes: the fake mv sends it as the previous jar,
+    // of which the backup is the only copy, is about to go back.
+    const once = JSON.stringify(join(box.dir, "terminated"));
+    intercept(
+      box,
+      "mv",
+      `case "$2" in */.splice.jar.backup.*) if [ ! -e ${once} ]; then : > ${once}; kill -TERM \$PPID; sleep 1; fi ;; esac`,
+    );
+
+    const r = await install(box);
+
+    expect(existsSync(join(box.dir, "terminated"))).toBe(true);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("could not select the new release; previous installation restored");
+    expect(tree(box.share)).toEqual(before);
+  });
+
   for (const signal of ["SIGTERM", "SIGHUP"] as const) {
     test(`an install that gets ${signal} right after it replaced the live jar puts the install back before it exits`, async () => {
       const box = sandbox();

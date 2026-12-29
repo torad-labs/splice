@@ -1,7 +1,4 @@
 // NEW: the reasoning cache's policy seams + the RC-4 item walk.
-// Split from ReasoningCache.kt so the store is not billed for the
-// request-amend walk (concentration, 2026-08-19). Same-package —
-// callers keep splice.dialect.responses.reasoning.ReasoningCachePolicy.
 package splice.dialect.responses.reasoning
 
 import kotlinx.serialization.json.JsonArrayBuilder
@@ -18,12 +15,6 @@ import splice.dialect.responses.request.responsesRequestJson
 import java.security.MessageDigest
 import java.util.HexFormat
 
-/**
- * The reasoning cache's policy seams, as a type rather than the file-level functions they used
- * to be (Kotlin main sources carry no top-level functions). Stateless; the first two members keep
- * their old name and argument list, so a call site only gained a receiver. The third, the
- * conversation key, joined them in V4-334.
- */
 internal class ReasoningCachePolicy {
 
     /** The gate for the RESPONSE-side reasoning-cache touch points (capture, collect):

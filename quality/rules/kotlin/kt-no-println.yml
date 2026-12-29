@@ -1,24 +1,10 @@
 # Logging discipline — daemon output goes through the per-head logger (log tail
 # endpoints + files depend on the format); println is invisible to /mgmt/logs.
 #
-# WIDENED 2026-07-27 (audit §2.2, deferred there for an operator call — made since).
-# `pattern: println($$$A)` matches a BARE CALL only, so the shape that actually occurs in this
-# repo was invisible: `System.err.println(...)` is a navigation_expression, `System.err::println`
-# a different one (the last navigation_suffix uses `::`), and `::println` a callable_reference.
-# The wall reported 0 while 13 live sites bypassed the log endpoint.
-#
-# The invariant was VERIFIED before widening rather than assumed: Main.persistentLogger is a
-# (String) -> Unit that writes BOTH stderr and daemon.log, and /mgmt/logs serves daemon.log
-# (ControlServer.logsJson -> LogFileSource.tail, filtered by the `[key]` tag). A bare
-# System.err.println reaches stderr ONLY, so its line genuinely never appears in the endpoint —
-# the failure you most want to read is the one you cannot.
-#
-# All 13 sites were CONVERTED, not exempted: an injected `log: (String) -> Unit` now threads from
-# Daemon into the four auth providers, ConfigService, ResponsesProvider (+ its three subclasses)
-# and RefreshOutcome (whose `= System.err::println` default was itself a hit). The `= {}` default
-# keeps ~50 test construction sites untouched. The last carve-out, AsyncFileIo.recordDrop, is gone
-# (2026-10-09): the lane cannot log its own drops while it is saturated, because daemon.log is one of
-# its writes, so it counts an episode and reports it through the normal logger once it drains.
+# System.err.println reaches stderr ONLY, while the injected `log: (String) -> Unit` writes both
+# stderr and daemon.log, the file /mgmt/logs serves: a direct write never appears in the endpoint.
+# Each spelling below is a different node: a bare call, a call on a receiver, and the callable
+# references `System.err::println` and `::println`, which pass a stderr write as an injected default.
 id: kt-no-println
 language: kotlin
 severity: error
@@ -39,7 +25,7 @@ ignores:
 rule:
   any:
     - pattern: println($$$A)
-    # System.err.println(...) / any qualified receiver — the shape 12 of the 13 sites used.
+    # System.err.println(...) / any qualified receiver.
     - pattern: $RECV.println($$$A)
     # System.err::println as a DI default — a stderr write dressed as injection.
     - pattern: $RECV::println

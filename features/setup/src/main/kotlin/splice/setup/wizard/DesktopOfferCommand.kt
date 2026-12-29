@@ -18,6 +18,7 @@ import splice.setup.desktop.DESKTOP_REASSURANCE
 import splice.setup.desktop.SetupFallback
 import splice.topology.TopologyLoader
 import java.nio.file.Files
+import java.nio.file.Path
 
 /** Reads Claude Desktop installation and current Splice Desktop mode. */
 internal fun interface DesktopFactsProbe {
@@ -29,6 +30,21 @@ internal fun interface ProvidersConfiguredProbe {
     fun hasProviders(): Boolean
 }
 
+/** Whether a splice.toml names a provider, or a head an older release wrote. */
+internal class ConfiguredProviders {
+    fun any(path: Path): Boolean = Files.exists(path) &&
+        TopologyLoader.read(path).let { it.providers.isNotEmpty() || it.heads.isNotEmpty() }
+}
+
+/** The question that turns Claude (Splice) on, asked by `splice setup` and by an install. */
+internal class DesktopQuestion {
+    fun of(mode: DesktopMode): String = if (mode == DesktopMode.STANDARD) {
+        "Move Claude Desktop from the older Code-tab door to Claude (Splice) gateway mode now (`splice desktop on`)?"
+    } else {
+        "Turn on Claude (Splice) gateway mode now (`splice desktop on`)?"
+    }
+}
+
 internal class DesktopOfferCommand(
     private val host: SetupHost,
     private val env: EnvReader,
@@ -38,15 +54,7 @@ internal class DesktopOfferCommand(
         CapabilityLook(env, seatd = seatd).read().desktop
     },
     private val providersProbe: ProvidersConfiguredProbe = ProvidersConfiguredProbe {
-        Cancellables.runCatchingBestEffort {
-            val path = TopologyLoader.configPath(env)
-            if (!Files.exists(path)) {
-                false
-            } else {
-                val topology = TopologyLoader.read(path)
-                topology.providers.isNotEmpty() || topology.heads.isNotEmpty()
-            }
-        }
+        Cancellables.runCatchingBestEffort { ConfiguredProviders().any(TopologyLoader.configPath(env)) }
             .onFailure { HandledFailures.record("cli.desktop_offer.read_topology", it) }
             .getOrDefault(false)
     },
@@ -69,14 +77,7 @@ internal class DesktopOfferCommand(
     }
 
     private suspend fun offerEnableNow(mode: DesktopMode): Int {
-        val question = when (mode) {
-            DesktopMode.STANDARD ->
-                "Move Claude Desktop from the older Code-tab door to Claude (Splice) gateway mode now " +
-                    "(`splice desktop on`)?"
-            DesktopMode.OFF, DesktopMode.APP, DesktopMode.SIDE_BY_SIDE, DesktopMode.OTHER ->
-                "Turn on Claude (Splice) gateway mode now (`splice desktop on`)?"
-        }
-        if (!prompts.frame.confirm(question, true)) {
+        if (!prompts.frame.confirm(DesktopQuestion().of(mode), true)) {
             prompts.frame.step("Left Claude Desktop unchanged; run `splice desktop on` anytime.")
             return 0
         }

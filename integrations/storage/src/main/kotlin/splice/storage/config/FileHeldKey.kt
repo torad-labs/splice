@@ -41,14 +41,14 @@ public class FileHeldKey(
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val firstRun: FirstMintGate = FirstMintGate {},
 ) {
-    private val initial: String by lazy { ensure() }
+    private val initial: String by lazy { synchronized(ioLock) { replaced ?: ensure() } }
 
     /** The key [replace] minted, once one has: from then on the only key served and matched. */
     @Volatile
     private var replaced: String? = null
 
-    /** Serializes the write of a replacement with its publication, so the key on disk and the key served are the
-     *  same one whichever of two replacements lands last. */
+    /** Serializes each write of the key, the first mint's included, with its publication, so the key on disk and the
+     *  key served are the same one whichever write lands last. */
     private val ioLock = Any()
 
     /** SH-12: non-null only when THIS process minted. Doctor/status compare it to daemon uptime — a key minted

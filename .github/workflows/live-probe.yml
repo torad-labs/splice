@@ -95,7 +95,7 @@ jobs:
           java -jar "$HOME/.local/share/splice/splice.jar" daemon >/tmp/splice-daemon.log 2>&1 &
           echo "daemon_pid=$!" >> "$GITHUB_OUTPUT"
           for _ in $(seq 1 60); do
-            if curl -sS -m 2 http://127.0.0.1:3096/health >/dev/null 2>&1; then
+            if [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3096/health)" = 200 ]; then
               echo "splice daemon healthy"
               exit 0
             fi

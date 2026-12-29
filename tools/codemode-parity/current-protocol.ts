@@ -19,6 +19,8 @@ export function canonical(value: any, cells = new Map<string, string>()): any {
   if (Array.isArray(value)) return value.map(item => canonical(item, cells));
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value).filter(([key]) => !["code_mode_host_duration_ns", "result_buffered_for_ns"].includes(key)).map(([key, item]) => {
+    // What a script passed to a tool is the case's own data, whatever its keys are called.
+    if (key === "input" && "runtime_tool_call_id" in value) return [key, item];
     if (["cellId", "cell_id", "runtime_tool_call_id"].includes(key) && typeof item === "string") { if (!cells.has(item)) cells.set(item, `opaque-${cells.size}`); return [key, cells.get(item)]; }
     // Each session numbers its cells for itself: the host reuses "1", Splice does not.
     if (key === "sessions" && Array.isArray(item)) return [key, item.map(session => canonical(session))];

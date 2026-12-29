@@ -126,15 +126,7 @@ internal class PeerLifecycleIo(private val folder: PeerFolder, private val keys:
         val keyFile = folder.keyFile(name)
         return when (plan) {
             is CodexPlan.Refused -> null to CodexAttach.Refused(plan.why, plan.reason)
-            is CodexPlan.Same -> {
-                val config = snap.peers[name] ?: folder.config(plan.file)
-                val next = if (name in snap.peers) {
-                    null
-                } else {
-                    snap.withPeer(plan.file, config, codexPeers.binding(plan.file), snap.labels[name])
-                }
-                next to CodexAttach.Attached(config, keyFile, fresh = false)
-            }
+            CodexPlan.Same -> null to CodexAttach.Attached(snap.peers.getValue(name), keyFile, fresh = false)
             is CodexPlan.Update -> {
                 folder.write(plan.file)
                 val config = folder.config(plan.file)

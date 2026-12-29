@@ -7,9 +7,11 @@
 // no session can do for the shell or the service it runs under.
 package splice.app.cli
 
+import splice.core.capability.TomlValueRead
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.GatewayMove
 import splice.core.topology.TopologyFinding
+import splice.core.topology.toml.TomlKeys
 import splice.core.util.HandledFailures
 import splice.storage.config.SavedSettings
 import splice.storage.io.SecureFile
@@ -19,6 +21,8 @@ import java.nio.file.Path
 
 /** What the session says of a saved-settings file a running daemon wrote to between its read and the clear. */
 private const val NOT_CLEARED = "changed meanwhile; nothing was cleared, and its findings are read again"
+
+private val DECIMAL = Regex("[+-]?\\d+\\.\\d+")
 
 /** What a person at a terminal is asked, and the editor they can be handed the file in. */
 internal interface FixPrompter {
@@ -219,16 +223,18 @@ internal class ConfigFixSession(
 
     private fun setValue(line: Int): Boolean {
         val key = requireNotNull(assignmentAt(line))
-        val typed = prompter.secret("new value for $key (not shown as you type; a bare word is quoted for you)> ")
+        val typed = prompter.secret("new value for $key (not shown as you type; text is quoted for you)> ")
             ?.trim().orEmpty()
         if (typed.isEmpty()) return false
-        val literal = typed.first() in "\"[{-0123456789" || typed == "true" || typed == "false"
         output.line("setting $key on line $line to your value")
         backupOnce()
-        val written = if (literal) typed else "\"$typed\""
+        val written = if (tomlValue(typed)) typed else "\"${TomlKeys().escape(typed)}\""
         rewrite { lines -> lines.mapIndexed { index, text -> if (index == line - 1) "$key = $written" else text } }
         return true
     }
+
+    /** Whether [typed] is a whole TOML value as it stands, a decimal number included; anything else is text. */
+    private fun tomlValue(typed: String): Boolean = DECIMAL.matches(typed) || TomlValueRead(typed).read() != null
 
     private fun edit(line: Int?): Boolean {
         backupOnce()

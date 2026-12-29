@@ -166,9 +166,6 @@ internal class ReasoningCacheWrites(private val files: ReasoningCacheFiles?) {
     }
 }
 
-// MOVED 2026-11-12 (#525) from ReasoningCache.kt, whole, beside the lane it writes through: the cache gained the reload
-// of a conversation another daemon wrote (ReasoningCache.adopt), and its file had no room left for both.
-
 /** The first reasoning record makes pending proofs durable; later records append without rewriting history. */
 internal class ReasoningRoundPersistence(
     private val writes: ReasoningCacheWrites,

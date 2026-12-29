@@ -11,6 +11,7 @@ package splice.app.daemon
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -18,7 +19,6 @@ import splice.app.STOP_DEADLINE_MS
 import splice.app.TEARDOWN_TAIL_GRACE_MS
 import splice.core.testing.TestPorts
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 
 // THE CHILD'S OWN HALT FLOOR, not a stopwatch on this host. The child always ends itself: the ordered stop exits 0, or
 // the teardown watchdog prints "halting" and halts it at STOP_DEADLINE_MS + TEARDOWN_TAIL_GRACE_MS (57 s). A ceiling
@@ -47,11 +47,11 @@ class DaemonStartupExitTest {
         }
     }
 
-    private data class Run(val port: Int, val exited: Boolean, val code: Int?, val output: String)
+    private data class Run(val port: Int, val code: Int?, val output: String)
 
     private fun assertOrdered(run: Run) {
         assertTrue(run.output.contains(STARTUP_HELD)) { "the child never reached the held startup:\n${run.output}" }
-        assertTrue(run.exited) {
+        assertNotNull(run.code) {
             "the JVM was still alive ${EXIT_BOUND_S}s after System.exit during startup, past its own halt floor, so " +
                 "neither the ordered stop nor the teardown watchdog ended it:\n${run.output}"
         }
@@ -75,18 +75,9 @@ class DaemonStartupExitTest {
             tmp.resolve("state").toString(),
             port.toString(),
             holdAt,
-        ).redirectErrorStream(true).also { it.environment()["HOME"] = tmp.toString() }.start()
-        val output = StringBuffer()
-        val reader = Thread { child.inputStream.bufferedReader().forEachLine { output.append(it).append('\n') } }
-        reader.isDaemon = true
-        reader.start()
-        try {
-            val exited = child.waitFor(EXIT_BOUND_S, TimeUnit.SECONDS)
-            reader.join(TimeUnit.SECONDS.toMillis(2))
-            return Run(port, exited, if (exited) child.exitValue() else null, output.toString())
-        } finally {
-            child.destroyForcibly()
-        }
+        ).also { it.environment()["HOME"] = tmp.toString() }
+        val run = runToEnd(child, EXIT_BOUND_S)
+        return Run(port, run.code, run.output)
     }
 
     private fun portIsFree(port: Int): Boolean = !TestPorts.listening(port)

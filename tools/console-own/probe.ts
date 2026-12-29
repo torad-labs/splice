@@ -3,7 +3,7 @@
 // It talks only to the stand-in, so a write the console sends it (a message, a stop) is tried on it and never on a
 // session the person runs.
 import { spawnSync } from "node:child_process";
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, symlinkSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, openSync, readdirSync, readSync, realpathSync, symlinkSync } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
@@ -54,7 +54,6 @@ function realClaude(): string {
 function link(d: Daemon, command: string): void {
   const shim = join(d.h.root, ".local", "share", "splice", "splice-launch");
   if (!existsSync(shim)) {
-    mkdirSync(join(d.h.root, ".local", "share", "splice"), { recursive: true });
     copyFileSync(join(layout().repoRoot, "app/src/main/dist/bin/splice-launch"), shim);
     chmodSync(shim, 0o755);
   }

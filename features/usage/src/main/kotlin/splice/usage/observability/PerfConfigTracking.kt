@@ -6,7 +6,6 @@ import splice.core.util.Cancellables
 import splice.storage.config.ConfigService
 import splice.storage.io.PerfWorkBudget
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.atomic.AtomicLong
 
 /** Configuration publication only copies bounded scalar maps; hashing and persistence run on the owned worker. */
 internal class PerfConfigTracking(
@@ -28,7 +27,9 @@ internal class PerfConfigTracking(
         }
     }
     private val queue = ArrayBlockingQueue<Change>(MAX_CHANGES)
-    private val lostAt = AtomicLong()
+
+    /** Where the first change that could not be queued left the settings unknown; null while every change is queued. */
+    private var lostFromMs: Long? = null
     private var closed = false
     public var afterChange: PerfConfigSignal = PerfConfigSignal {}
 
@@ -43,7 +44,9 @@ internal class PerfConfigTracking(
         if (closed) return
         val bytes = heads.size.toLong() * CONFIG_CHANGE_HEAD_BYTES
         val lease = PerfWorkBudget.acquire(bytes, PerfWorkBudget.Kind.CONFIGURATION)
+        // After a loss nothing more is queued until the worker drains, so the queue is what came before it.
         if (listOf(
+                lostFromMs != null,
                 lease == null,
                 originalsLease == null,
                 queue.remainingCapacity() == 0,
@@ -53,7 +56,7 @@ internal class PerfConfigTracking(
             }
         ) {
             lease?.close()
-            lostAt.compareAndSet(0, observation.atMs)
+            lostFromMs = lostFromMs ?: observation.unknownFromMs ?: observation.atMs
         } else {
             val values = heads.associateWith { head ->
                 PerfConfigRevision.project(
@@ -63,24 +66,19 @@ internal class PerfConfigTracking(
                     ),
                 )
             }
-            if (!queue.offer(Change(observation.atMs, values, requireNotNull(lease), observation.unknownFromMs))) {
-                lease.close()
-                lostAt.compareAndSet(0, observation.atMs)
-            }
+            queue.add(Change(observation.atMs, values, requireNotNull(lease), observation.unknownFromMs))
         }
         afterChange.changed()
     }
 
     @Synchronized
     public fun drain() {
-        val lost = lostAt.getAndSet(0)
         while (true) {
             val change = queue.poll() ?: break
-            change.lease.use {
-                if (lost == 0L) apply(change)
-            }
+            change.lease.use { apply(change) }
         }
-        if (lost != 0L) heads.forEach { history.changed(it, lost, null, boot) }
+        lostFromMs?.let { lost -> heads.forEach { history.changed(it, lost, null, boot) } }
+        lostFromMs = null
     }
 
     private fun apply(change: Change) {

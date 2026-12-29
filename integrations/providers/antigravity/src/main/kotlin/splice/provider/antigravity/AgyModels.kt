@@ -111,7 +111,7 @@ public class AgyModels(
             else -> AgyRead.Failed("agy refused discovery (ACP code ${answer.code})")
         }
         AcpAnswer.Ended -> AgyRead.Failed("agy ended before it answered")
-        is AcpAnswer.Result -> AgyRead.Failed("agy answered out of turn")
+        is AcpAnswer.Result -> error("a result is no refusal")
     }
 }
 

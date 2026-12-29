@@ -253,9 +253,11 @@ class Relay(
     }
 
     private fun restoreCall(key: String, value: JsonElement, holder: (String) -> Holder) {
-        val body = value as? JsonObject ?: return
-        val socket = Rpc.str(body, SOCKET) ?: return
-        val generation = Rpc.str(body, GENERATION) ?: return
+        val body = requireNotNull(value as? JsonObject) { "a persisted forward call is not a JSON object" }
+        val socket = requireNotNull(Rpc.str(body, SOCKET)) { "a persisted forward call names no holder socket" }
+        val generation = requireNotNull(Rpc.str(body, GENERATION)) {
+            "a persisted forward call names no holder generation"
+        }
         wireOutstanding[key] = WireOutstanding(
             holder(socket),
             generation,
@@ -276,8 +278,8 @@ class Relay(
         wireOutstanding.values.any { it.session === session && it.clientId == id }
 }
 
-/** The notification path translates request ids. A forwarded cancel also settles the call it names: a server that keeps
- *  MCP's cancellation rule sends no response for it, so nothing else would release it. */
+/** The notification path translates request ids. A cancel the server has also settles the call it names: a server that
+ *  keeps MCP's cancellation rule sends no response for it, so nothing else would release it. */
 internal class RelayNotifications(
     private val calls: Map<String, WireOutstanding>,
     private val settlements: RelaySettlements,
@@ -294,11 +296,13 @@ internal class RelayNotifications(
         return sent
     }
 
-    /** Releases the cancelled call, and answers its POST once with no response in it: the client dropped that id. */
+    /** Lets the client of the cancelled call go, answering its POST once with no response in it: it dropped that id.
+     *  The cancel may still wait in this front's own queue. A holder that keeps receipts says when its server has it,
+     *  so only without one does the send itself settle the call. */
     private fun settle(key: String) {
         val call = calls[key] ?: return
         val conn = call.conn
-        call.backendSettled = true
+        if (!call.recorded) call.backendSettled = true
         settlements.detached(key, call)
         conn?.reply(ACCEPTED)
     }

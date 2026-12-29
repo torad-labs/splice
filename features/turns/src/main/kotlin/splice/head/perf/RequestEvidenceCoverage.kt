@@ -222,7 +222,7 @@ internal class RequestEvidenceCoverage(
             val bytes = Files.newInputStream(path).use { it.readNBytes(RequestEvidenceProofFormat.MAX_BYTES + 1) }
             if (bytes.size > RequestEvidenceProofFormat.MAX_BYTES) throw IOException("evidence proof size limit")
             val old = RequestEvidenceProofFormat.decode(bytes)
-            require(old.schemaVersion == 1 && old.intervals.size <= RequestEvidenceProofFormat.MAX_INTERVALS)
+            require(old.schemaVersion == 1)
             restore(old)
         }
         restored = true

@@ -22,6 +22,9 @@ internal class CodeModeBatchAdmissions(
     private val started = mutableListOf<CodeModeRecord>()
     private var captured: List<JsonObject> = emptyList()
 
+    /** The owner's record holds response items that no save has written yet. */
+    private var staged = false
+
     override fun admit(call: GatewayCustomCall): CodeModeRecord {
         check(started.none { it.origin.outerCallId == call.callId }) { "duplicate code-mode item identity" }
         return checkNotNull(admission) { "response admission already ended" }.admit(call).also { started += it }
@@ -43,6 +46,7 @@ internal class CodeModeBatchAdmissions(
         }
         records += record
         captured = items
+        staged = false
         CodeModeBatchLinks.link(records)
         return true
     }
@@ -51,8 +55,11 @@ internal class CodeModeBatchAdmissions(
         admission = null
         started.clear()
         records.clear()
+        staged = false
     }
 
+    /** Stages the response so far in memory, as its receipts are: a save writes every item again, so one per item
+     *  would grow the journal with the square of the response. [flush] writes it once, at a cutoff or the terminal. */
     fun capture(outcome: TurnOutcome.Success) {
         val items = modelItems(outcome)
         check(items.take(captured.size) == captured) { "model response batch changed its completed prefix" }
@@ -62,9 +69,16 @@ internal class CodeModeBatchAdmissions(
         if (items == before) return
         check(items.take(before.size) == before) { "model response batch changed its completed prefix" }
         val growth = items.drop(before.size).sumOf(CodeModeWeight.STORED::json)
-        registry.changes.save(owner, growthBytes = growth) {
+        registry.changes.edit(owner, growthBytes = growth) {
             it.update { copy(nativeBatch = checkNotNull(nativeBatch).copy(items = items)) }
         }
+        staged = true
+    }
+
+    fun flush() {
+        if (!staged) return
+        registry.changes.save(records.first()) {}
+        staged = false
     }
 
     private fun modelItems(outcome: TurnOutcome.Success): List<JsonObject> = CodeModeItemPrefix.items(outcome)

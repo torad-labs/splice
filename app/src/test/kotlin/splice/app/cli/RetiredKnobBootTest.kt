@@ -143,14 +143,16 @@ class RetiredKnobBootTest {
         }
         val logged = mutableListOf<String>()
         BootWarnings { logged += it }.say(started.loaded, started.statePaths)
+        val backups = Files.list(started.statePaths.configBackupsDir).use { it.toList() }
+            .filter { it.fileName.toString().startsWith("config.json.bak-") }
+        assertEquals(1, backups.size, "the saved settings are copied once before the clear: $backups")
+        // the copy's name holds the time and random hex, which can spell a planted value
         val shown = logged.joinToString("").replace(tmp.toString(), "<tmp>")
+            .replace(backups.single().fileName.toString(), "<copy>")
         PLANTED.forEach { value -> assertFalse(value in shown, "no value reaches the log: $value in $shown") }
         assertTrue(WARNED.all { it in shown }, "each one is said: $shown")
         val kept = Json.parseToJsonElement(Files.readString(state.resolve("config.json"))).jsonObject
         assertEquals(setOf("maxQueued"), kept.keys, "the retired saved setting is cleared and the live one kept")
-        val backups = Files.list(started.statePaths.configBackupsDir).use { it.toList() }
-            .filter { it.fileName.toString().startsWith("config.json.bak-") }
-        assertEquals(1, backups.size, "the saved settings are copied once before the clear: $backups")
         assertTrue("foldMarkerText" in Files.readString(backups.single()), "the copy holds what was cleared")
         val next = DaemonProcess().prepare(env(emptyMap()))
         assertEquals(emptyList<Any>(), next.loaded.warnings, "nothing is left to say once it is cleared")

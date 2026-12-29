@@ -150,12 +150,14 @@ public class PeerRegistryRecord(
         return heartbeat()
     }
 
-    /** Takes the peer off every session's list. Its key file and socket stay, so what is written there arrives. */
+    /** Takes the peer off every session's list; the reason when a record could not be removed, and the peer then counts
+     *  as [listed] until a later call removes it. Its key file and socket stay, so what is written there arrives. */
     public fun unlist(): String? {
         if (!listed) return null
-        listed = false
-        return Cancellables.runCatchingCancellable { files.unlist(identity.pid, peer.sessionId) }
-            .exceptionOrNull()?.let { "the registry record cannot be removed: ${SafeFailureText.render(it)}" }
+        val removed = Cancellables.runCatchingCancellable { files.unlist(identity.pid, peer.sessionId) }
+        listed = removed.isFailure
+        return removed.exceptionOrNull()
+            ?.let { "the registry record cannot be removed: ${SafeFailureText.render(it)}" }
     }
 
     /** Writes the key file holding [token], then the record, into each directory; the reason when one failed. */

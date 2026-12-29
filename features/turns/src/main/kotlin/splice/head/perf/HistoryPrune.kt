@@ -22,10 +22,7 @@
 // that, as they must: they read a line through the same RecordLine.
 package splice.head.perf
 
-import splice.core.perf.PerfFiles
-import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
-import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.SecureFile
@@ -33,12 +30,9 @@ import java.io.IOException
 import java.io.Writer
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicReference
 
 // why: a sibling of the file being rewritten, so the move is a rename within one directory and
 // therefore atomic. The suffix cannot parse as a record name, so a concurrent read never counts it.
@@ -47,35 +41,26 @@ private const val PRUNING_SUFFIX = ".tmp"
 /** Deletes the request records written before a moment, exactly and on the file lane. */
 internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)) {
     private val record = RecordLine()
+    private val folder = RecordFolder()
 
     /** Delete every dated record written before [momentMs] under [stateDir] and its [archiveDir]. */
     fun before(momentMs: Long, stateDir: Path, archiveDir: Path) {
-        if (!AsyncFileIo.awaitDirectory(stateDir)) stop("pending turn-statistics writes did not settle")
-        val ready = CountDownLatch(1)
-        val result = AtomicReference<Result<Unit>?>(null)
-        val queued = AsyncFileIo.submit(owner = stateDir) {
-            try {
-                result.set(Cancellables.runCatchingCancellable { sweep(momentMs, stateDir, archiveDir) })
-            } finally {
-                ready.countDown()
-            }
+        if (!AsyncFileIo.awaitDirectory(stateDir)) {
+            throw IOException("pending turn-statistics writes did not settle")
         }
-        if (!queued) stop("the file lane refused the history prune")
-        // The control route bounds each HTTP wait. The original operation follows the lane to completion.
-        ready.await()
-        checkNotNull(result.get()).getOrThrow()
+        TurnFileLane(stateDir).await("the file lane refused the history prune") {
+            sweep(momentMs, stateDir, archiveDir)
+        }
     }
-
-    /** Each of these is a different cause with the same answer: nothing was deleted, and the reason
-     *  reaches the person as the refusal the route writes. */
-    private fun stop(why: String): Nothing = throw IOException(why)
 
     private fun sweep(momentMs: Long, stateDir: Path, archiveDir: Path) {
         var turns = 0L
         var bytes = 0L
         var deleted = 0
         var rewritten = 0
-        for (file in records(stateDir) + records(archiveDir)) {
+        // A folder that cannot be read ends the sweep before it deletes anything: the count the person agreed to
+        // was not taken there.
+        for (file in folder.files(stateDir) + folder.files(archiveDir)) {
             val taken = take(file, momentMs)
             turns += taken.turns
             bytes += taken.bytes
@@ -111,7 +96,7 @@ internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)
                     kept += 1
                 } else {
                     turns += 1
-                    bytes += record.onDisk(line)
+                    bytes += lines.onDisk
                 }
             }
         }
@@ -150,22 +135,6 @@ internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)
     private fun keeps(line: String, momentMs: Long): Boolean {
         val stamp = record.stampOf(line)
         return stamp == null || stamp >= momentMs
-    }
-
-    /** The record files in [dir], under HistoryDays' own rule for a folder: only one proven absent holds nothing. A
-     *  link, or a folder that cannot be looked up or listed, ends the sweep before it deletes anything, because the
-     *  count the person agreed to was not taken there. */
-    private fun records(dir: Path): List<Path> {
-        if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) return emptyList()
-        if (Files.isSymbolicLink(dir)) throw IOException("the turn-statistics directory is a symlink")
-        return try {
-            Files.newDirectoryStream(dir).use { entries ->
-                entries.filter { PerfFiles.isRecord(it.fileName.toString()) }.toList()
-            }
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("history_prune.list_dir", failure, log)
-            emptyList()
-        }
     }
 
     private data class Weighed(val turns: Long, val bytes: Long, val kept: Long)

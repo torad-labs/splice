@@ -14,9 +14,6 @@ import splice.hub.lifecycle.HubFiles
 import splice.hub.lifecycle.Links
 import splice.hub.lifecycle.Timers
 import splice.hub.relay.Relay
-import splice.hub.replace.CANDIDATE_GENERATION
-import splice.hub.replace.CANDIDATE_SOCKET
-import splice.hub.replace.CANDIDATE_TUPLE
 import splice.hub.replace.GENERATION
 import splice.hub.replace.HolderReplacements
 import splice.hub.replace.LAUNCH
@@ -61,6 +58,8 @@ data class Holder(val socket: String) {
 
     fun resetGeneration(nextGeneration: String) {
         cancelReverseResponseRetry()
+        reverseResponseRetries = 0
+        listed = false
         generation = nextGeneration
         attestedGeneration = null
         ready = false
@@ -135,12 +134,7 @@ internal data class HolderDrain(
         put(Rpc.PROTOCOL, protocolVersion)
         put(CAPABILITIES, capabilities)
         put(PHASE, phase.wire)
-        candidate?.let {
-            put(CANDIDATE_SOCKET, it.socket)
-            put(CANDIDATE_TUPLE, it.tuple)
-            put(CANDIDATE_GENERATION, it.generation)
-            put(CANDIDATE_SHARED, it.shared)
-        }
+        candidate?.write(this)
         ownerClaim?.let { put(OWNER_CLAIM, it) }
         if (moved.isNotEmpty()) put(MOVED, JsonArray(moved.map { key -> JsonPrimitive(key.wire()) }))
         blocker?.let { put(BLOCKER, it) }

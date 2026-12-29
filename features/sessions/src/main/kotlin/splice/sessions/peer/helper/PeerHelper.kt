@@ -233,11 +233,10 @@ public class RunningHelper internal constructor(
             "peer_helper.close_server",
         )
         parts.record.withdraw()?.let { parts.log.note("withdraw failed", it) }
-        val removed = Cancellables.runCatchingCancellable {
-            Files.deleteIfExists(parts.socket)
-            Files.deleteIfExists(files.helperJson)
+        for (file in listOf(parts.socket, files.helperJson)) {
+            Cancellables.runCatchingCancellable { Files.deleteIfExists(file) }.exceptionOrNull()
+                ?.let { parts.log.error("cleanup", it) }
         }
-        removed.exceptionOrNull()?.let { parts.log.error("cleanup", it) }
         parts.log.note("stopped")
         parts.log.flush()
         lock.release()

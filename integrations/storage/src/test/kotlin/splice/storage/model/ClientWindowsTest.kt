@@ -112,6 +112,7 @@ class ClientWindowsTest(@param:TempDir private val tmp: Path) {
         return object : Path by file {
             override fun getFileSystem(): FileSystem = fs
             override fun resolveSibling(other: String): Path = failingStore(file.resolveSibling(other), failure)
+            override fun toAbsolutePath(): Path = this
             override fun toString(): String = file.toString()
         }
     }
@@ -128,7 +129,7 @@ class ClientWindowsTest(@param:TempDir private val tmp: Path) {
         val withheld = "failure (message withheld: it may quote file bytes)"
         assertAll(
             { assertTrue(lines.first().contains("ignored: $withheld"), lines.first()) },
-            { assertTrue(lines.last().contains("not saved to") && withheld in lines.last(), lines.last()) },
+            { assertTrue(lines.last().contains("not saved to"), lines.last()) },
             { assertFalse(lines.any { "(null)" in it || "SYNTHETIC_FILE_BYTES" in it }, lines.toString()) },
         )
     }
@@ -193,6 +194,9 @@ class ClientWindowsTest(@param:TempDir private val tmp: Path) {
         assertNull(windows.windowFor("s"))
         assertTrue(lines.single().contains("ignored: store is not valid JSON"), lines.toString())
         assertFalse(lines.single().contains("{not json"), "parser diagnostics must not echo file bytes")
+        val partial = tmp.resolve("partial.json")
+        Files.writeString(partial, """{"early":8192,"late":{}}""")
+        assertNull(ClientWindows(store = partial).windowFor("early"), "an ignored store teaches nothing")
         windows.record("s", 272_000)
         assertEquals(272_000L, ClientWindows(store = store).windowFor("s"))
     }

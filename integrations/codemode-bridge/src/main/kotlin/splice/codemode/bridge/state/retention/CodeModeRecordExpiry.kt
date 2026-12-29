@@ -14,7 +14,7 @@ internal class CodeModeRecordExpiry(
     private val config: CodeModeBridgeConfig,
     private val records: MutableList<CodeModeRecord>,
     private val cells: MutableMap<String, CodeModeCell>,
-    private val admissions: MutableMap<String, Long>,
+    private val admissions: Map<String, Long>,
     private val history: CodeModeExpiredHistory,
     private val closeSession: CodeModeSessionEnd,
     private val retainedCells: CodeModeCellRetention,
@@ -26,15 +26,15 @@ internal class CodeModeRecordExpiry(
         val candidates = if (key == null) records else CodeModeRecordKeys.of(records, key)
         val lastUse = candidates.groupBy(CodeModeRecord::key)
             .mapValues { (_, kept) -> kept.maxOf { it.progress.updatedAt } }
+        // A script still starting has no cell yet, and expiring its record would refuse the cell when it comes.
         val protected = candidates.filter {
-            retainedCells.running(it, splice.codemode.bridge.state.CodeModeCellProtection.SESSION_OWNED)
+            it.id in admissions || retainedCells.running(it, CodeModeCellProtection.SESSION_OWNED)
         }.map(CodeModeRecord::key).toSet()
         val stale = candidates.filter {
             it.key !in protected && lastUse.getValue(it.key) < cutoff
         }
         if (stale.isEmpty()) return false
         stale.forEach { record ->
-            admissions.remove(record.id)
             record.endSource()
             cells.remove(record.id)?.close()
             history.remember(record, config.clock.millis())

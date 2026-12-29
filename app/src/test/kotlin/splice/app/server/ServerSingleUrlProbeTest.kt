@@ -17,24 +17,15 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.Daemon
 import splice.app.desktop.Format
 import splice.app.desktop.FormatProvider
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import splice.core.util.EnvReader
-import splice.head.awaitListening
-import splice.server.command.ServerCommand
 import splice.storage.config.MgmtKey
-import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
-import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.Duration
 
 class ServerSingleUrlProbeTest {
     @TempDir
@@ -73,14 +64,11 @@ class ServerSingleUrlProbeTest {
         }
 }
 
-private class ProbedServer(private val dir: Path, base: String) {
+private class ProbedServer(dir: Path, base: String) {
     private val control = TestPorts.reserve()
     private val listen = TestPorts.reserve()
-    private val stateDir = dir.resolve("state")
-    private val paths = StatePaths(baseOverride = stateDir)
     private val http = HttpClient.newHttpClient()
-    private val config = dir.resolve("splice.toml")
-    private val daemon: Daemon
+    private val daemon: ServerModeDaemon
     private lateinit var key: String
 
     init {
@@ -114,22 +102,12 @@ private class ProbedServer(private val dir: Path, base: String) {
             [heads.box.claude]
             command = "claude-solo"
         """.trimIndent()
-        Files.writeString(config, toml)
-        daemon = Daemon(TopologyLoader.parse(toml), statePaths = paths, log = {}, topologyPath = config)
+        daemon = ServerModeDaemon(dir, toml, control, listen)
     }
 
     suspend fun start() {
         daemon.start()
-        awaitListening(control, listen)
-        val env = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$stateDir", "HOME" to "$dir")
-        val printed = StringBuilder()
-        val command = ServerCommand(
-            TerminalOutput { printed.appendLine(it) },
-            TerminalOutput { },
-            EnvReader { env[it] },
-        )
-        assertEquals(0, command.run(listOf("key", "create", "--person", "ola@example.com")), printed.toString())
-        key = printed.lines().first()
+        key = daemon.command("key", "create", "--person", "ola@example.com")
     }
 
     suspend fun close() {
@@ -139,7 +117,7 @@ private class ProbedServer(private val dir: Path, base: String) {
 
     /** Each upstream the operator's list shows, with whether it takes turns. */
     fun upstreams(): List<Pair<String, Boolean>> {
-        val ask = request(control, "/api/server/upstreams", MgmtKey(paths).get()).GET().build()
+        val ask = ServerModeHttp.request(control, "/api/server/upstreams", MgmtKey(daemon.paths).get()).GET().build()
         val reply = http.send(ask, HttpResponse.BodyHandlers.ofString())
         assertEquals(200, reply.statusCode(), reply.body())
         return Json.parseToJsonElement(reply.body()).jsonObject.getValue("upstreams").jsonArray.map { row ->
@@ -155,17 +133,12 @@ private class ProbedServer(private val dir: Path, base: String) {
     fun turn(route: TurnRoute): HttpResponse<String> {
         val said = """[{"role":"user","content":"$TURN_TEXT"}]"""
         val body = """{"model":"${route.model}","max_tokens":32,"messages":$said}"""
-        val ask = request(listen, route.path, key)
+        val ask = ServerModeHttp.request(listen, route.path, key)
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
         return http.send(ask, HttpResponse.BodyHandlers.ofString())
     }
-
-    private fun request(port: Int, path: String, bearer: String): HttpRequest.Builder =
-        HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
-            .timeout(Duration.ofSeconds(10))
-            .header("Authorization", "Bearer $bearer")
 }
 
 private data class TurnRoute(val path: String, val model: String)

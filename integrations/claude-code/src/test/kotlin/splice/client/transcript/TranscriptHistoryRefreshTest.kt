@@ -40,7 +40,11 @@ class TranscriptHistoryRefreshTest {
         return file
     }
 
-    private fun names(scan: SessionHistoryScan) = scan.sessions.associate { it.sessionId to it.name }
+    /** Each listed session's name; a session listed twice fails here, before a map could hide it. */
+    private fun names(scan: SessionHistoryScan): Map<String, String?> {
+        assertEquals(scan.sessions.distinctBy { it.sessionId }, scan.sessions, "each session is listed once")
+        return scan.sessions.associate { it.sessionId to it.name }
+    }
 
     @Test
     fun `a transcript added after a scan appears at the next refresh and the others stay`() {

@@ -115,14 +115,8 @@ class McpHarnessSyncTest {
                 else -> null
             }
         }
-        val seams = McpHarnessSyncSeams(
-            osName = "Linux",
-            frontLive = McpFrontCheck { _, _ -> false },
-            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
-            bearerOverride = { "TEST-BEARER" },
-        )
-        val report = McpHarnessSync(home, StatePaths(baseOverride = state, homeDir = home), env, {}, seams)
-            .sync(setOf(McpHarness.AGY))
+        val paths = StatePaths(baseOverride = state, homeDir = home)
+        val report = McpHarnessSync(home, paths, env, {}, OfflineMcp.seams()).sync(setOf(McpHarness.AGY))
         assertEquals(0, report.hostedCount)
         val agyDoc = Json.parseToJsonElement(
             Files.readString(home.resolve(".gemini").resolve("config").resolve("mcp_config.json")),

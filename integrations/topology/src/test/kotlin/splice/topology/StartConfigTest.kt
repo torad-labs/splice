@@ -212,6 +212,17 @@ class StartConfigTest {
         assertTrue(said.contains("splice.toml (line 8): the parser cannot read this line"), said)
         assertFalse(said.contains(SECRET), said)
         assertEquals(1, said.lines().count { "(line 8)" in it }, "it is said once: $said")
+
+        val file = config("$provider\n# caf")
+        Files.write(file, Files.readAllBytes(file).dropLast(1).toByteArray() + 0xE9.toByte())
+        val reads = listOf<(Path) -> Unit>(
+            { TopologyLoader.loadForBoot(it) },
+            { TopologyLoader.loadOrMaterializeWithDigest(it) },
+        )
+        for (read in reads) {
+            val refused = assertThrows(TopologyRefusal::class.java) { read(file) }
+            assertEquals(listOf(8), refused.findings.map { it.line }, "a byte that is no UTF-8 stops every read")
+        }
     }
 
     @Test

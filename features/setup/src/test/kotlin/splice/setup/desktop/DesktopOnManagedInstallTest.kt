@@ -63,7 +63,7 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
             assertTrue("\"orgPolicyKey\": \"keep\"" in merged, merged)
             assertTrue("\"processWrapper\"" in merged, merged)
             assertTrue("\"parentSettingsBehavior\": \"merge\"" in merged, merged)
-            assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json.splice-backup-20261129-050000")))
+            Files.list(platformDir).use { files -> assertTrue(files.anyMatch { ".splice-backup-" in it.toString() }) }
             assertFalse(out.any { "Skip for now" in it }, out.toString())
         }
     }

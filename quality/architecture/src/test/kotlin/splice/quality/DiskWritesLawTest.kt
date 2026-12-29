@@ -365,7 +365,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteer.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteerMod.kt" to mapOf("writeAtomic0600(" to 2),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
-    "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsInstaller.kt" to mapOf("writeAtomic(" to 1),
+    "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsWrite.kt" to mapOf("writeAtomic(" to 1),
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsPriorStore.kt" to mapOf(
         "writeAtomic0600(" to 1,
     ),

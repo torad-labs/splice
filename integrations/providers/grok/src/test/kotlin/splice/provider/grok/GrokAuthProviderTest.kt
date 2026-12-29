@@ -20,7 +20,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
 import java.nio.file.Files
 import java.nio.file.Path
@@ -48,28 +47,6 @@ class GrokAuthProviderTest {
     @Timeout(HANG_BACKSTOP_S)
     fun settlePrefetchBeforeTempDirCleanup(): Unit = runBlocking {
         prefetchJob.children.toList().forEach { it.join() }
-    }
-
-    private fun authFile(
-        dir: Path,
-        access: String = "grok-access",
-        refresh: String = "grok-refresh",
-        expiresAtMs: Long? = null,
-    ): Path {
-        val file = dir.resolve(".grok").resolve("auth.json")
-        Files.createDirectories(file.parent)
-        val expires = expiresAtMs?.let { """"expires":$it,""" }.orEmpty()
-        Files.writeString(
-            file,
-            """{"tokens":{"access_token":"$access","refresh_token":"$refresh"},
-                $expires"cli_field":"keep-me"}""",
-        )
-        return file
-    }
-
-    private fun bearerToken(creds: Credentials?): String {
-        assertTrue(creds is Credentials.Bearer)
-        return (creds as Credentials.Bearer).token
     }
 
     // G18: a file with no top-level `expires` (legacy shape, or a foreign CLI write that stripped
@@ -207,15 +184,3 @@ class GrokAuthProviderTest {
         assertNull(auth.credentials())
     }
 }
-
-// V4-152: GrokMergeDiagnosticsTest MOVED to its own file, GrokMergeDiagnosticsTest.kt. It was
-// already a separate class with its own JUnit report; only the file was wrong.
-
-// V4-152: GrokPeerRotationExpiryTest MOVED to its own file, GrokPeerRotationExpiryTest.kt.
-
-// V4-152: GrokBackoffExpiryTest MOVED to its own file, GrokBackoffExpiryTest.kt, carrying its two
-// private helpers with it.
-
-// V4-152: GrokTornReadCacheTest MOVED to its own file, GrokTornReadCacheTest.kt. That completes the
-// relocation half of this row: the six classes that were sharing this file each live in their own
-// file now, and GrokAuthProviderTest.kt holds only GrokAuthProviderTest.

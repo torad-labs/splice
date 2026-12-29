@@ -14,7 +14,8 @@ import splice.upstream.codemode.NativeCodeModeOutput
  * image to `image()` saved a data URL cut at 64 KiB with ` [truncated N chars]` on its end. No provider reads that
  * image, and the record replays the script's output on every later turn, so every later request in the conversation
  * failed. The result's media follow-up was saved whole, so the replay puts each such image back from it: the one data
- * URL that starts with the prefix admission kept and is longer than it by no more than the N chars it cut.
+ * URL that starts with the prefix admission kept and is longer than it by no more than the N chars it cut. When two
+ * different images fit, neither is put back: nothing tells which one the script passed.
  */
 internal object CodeModeSavedImages {
     /**
@@ -80,8 +81,8 @@ internal object CodeModeSavedImages {
 
     private fun restored(item: JsonElement, urls: List<String>): JsonElement {
         val cut = cut(item) ?: return item
-        val url = urls.firstOrNull { it.startsWith(cut.kept) && it.length - cut.kept.length in 1..cut.gone }
-            ?: return item
+        val url = urls.filter { it.startsWith(cut.kept) && it.length - cut.kept.length in 1..cut.gone }
+            .distinct().singleOrNull() ?: return item
         return JsonObject(cut.image + (FIELD_IMAGE_URL to JsonPrimitive(url)))
     }
 

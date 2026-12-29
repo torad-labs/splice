@@ -99,6 +99,7 @@ class BudgetSpendTest {
             ZoneOffset.UTC,
         )
         val head = owner.forHead("head", catalog)
+        assertEquals(BudgetSpend(null, 0), owner.spending("head"), "unreadable history alone withholds the amount")
         head.spent(SPEND_BOOT_MS, "unpriced", emptyMap())
         val spend = owner.spending("head")!!
         assertNull(spend.usedUsd)
@@ -197,18 +198,7 @@ class BudgetSpendTest {
         val at = 20_000L * SPEND_DAY_MS + 3_600_000L
         val route = BudgetRoutes(BudgetSource { store }, ConfigService(paths))
 
-        fun resetIn(zone: ZoneId): Long {
-            val owner = BudgetEnforcement(
-                store,
-                BudgetAlert { _, _ -> },
-                history,
-                {},
-                WallClock { at },
-                immediateSeed(),
-                zone,
-            )
-            return owner.dayResetsAtMs()
-        }
+        fun resetIn(zone: ZoneId): Long = owner(store, history, at, zone).dayResetsAtMs()
 
         val utc = resetIn(ZoneOffset.UTC)
         val chicago = resetIn(ZoneId.of("America/Chicago"))
@@ -220,7 +210,7 @@ class BudgetSpendTest {
         )
         assertTrue(
             route.read(owner(store, history, at, ZoneId.of("America/Chicago"))).body
-                .contains("\"day_resets_at_epoch_ms\":"),
+                .contains("\"day_resets_at_epoch_ms\":$chicago,"),
             "the reply carries the ledger's boundary, not the machine's",
         )
         assertTrue(route.read().body.contains("\"day_resets_at_epoch_ms\":null"), "nothing wired names no boundary")

@@ -13,6 +13,15 @@
 // header and the key never goes in an address. The key is the console key this browser holds (console/api.js).
 
 const KEY_STORE = "splice-console-access-key";
+/** The console key this browser holds, or "" when it holds none or will not say. */
+export function accessKey() {
+  try {
+    return localStorage.getItem(KEY_STORE) || "";
+  } catch (err) {
+    console.warn("[reply-view] read access key from localStorage failed", err);
+    return "";
+  }
+}
 /** After a turn starts or ends, the transcript read waits this long, so what the turn waited on or wrote is there. */
 const SOON_MS = 300;
 /** How often history is read while no feed is connected. */
@@ -43,8 +52,8 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
   let highest = -1;
   let feedOpen = false;
   let feedDelay = FEED_FIRST_MS;
-  let reading = null; // the history read running now
-  let again = false; // one more read was asked for while it ran
+  let turn = Promise.resolve(); // the last history read asked for, which the next one waits on
+  let waiting = false; // a read of what is new is asked for and has not started
   let pollTimer = null;
   let soonTimer = null;
 
@@ -60,15 +69,6 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
     if (t === null) return;
     clearTimeout(t);
     timers.delete(t);
-  };
-
-  const key = () => {
-    try {
-      return localStorage.getItem(KEY_STORE) || "";
-    } catch (err) {
-      console.warn("[reply-view] read access key from localStorage failed", err);
-      return "";
-    }
   };
 
   const lock = () => {
@@ -87,23 +87,21 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
     soonTimer = null;
   };
 
-  /** One request with the key; a 401 locks the connector. Resolves to the response, or null when it was refused. */
-  const get = async (path, accept, abort = new AbortController()) => {
+  /** One request with the key; a 401 locks the connector. Resolves to the response, or null when it was refused. The
+   *  caller drops [abort] once it has read the body, so closing stops a body still on its way. */
+  const get = async (path, accept, abort) => {
     aborts.add(abort);
-    try {
-      const headers = { Accept: accept };
-      const k = key();
-      if (k) headers.Authorization = `Bearer ${k}`;
-      const res = await fetch(path, { headers, signal: abort.signal, cache: "no-store" });
-      if (res.status === 401) {
-        lock();
-        return null;
-      }
-      return res;
-    } finally {
-      if (accept !== "text/event-stream") aborts.delete(abort);
+    const headers = { Accept: accept };
+    const k = accessKey();
+    if (k) headers.Authorization = `Bearer ${k}`;
+    const res = await fetch(path, { headers, signal: abort.signal, cache: "no-store" });
+    if (res.status === 401) {
+      lock();
+      return null;
     }
+    return res;
   };
+  const aborted = (err) => err instanceof DOMException && err.name === "AbortError";
 
   /** Hand the view the messages it has not been handed as they are now. */
   const hand = (messages) => {
@@ -121,13 +119,19 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
   };
 
   const transcript = async (query) => {
+    const abort = new AbortController();
+    try {
+      return await page(query, abort);
+    } finally {
+      aborts.delete(abort);
+    }
+  };
+  const page = async (query, abort) => {
     let res;
     try {
-      res = await get(`${base}/transcript?${query}`, "application/json");
+      res = await get(`${base}/transcript?${query}`, "application/json", abort);
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === "AbortError")) {
-        console.warn("[reply-view] transcript request failed", err);
-      }
+      if (!aborted(err)) console.warn("[reply-view] transcript request failed", err);
       tell("failed");
       return null;
     }
@@ -139,7 +143,7 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
         const body = await res.json();
         if (body && typeof body.error === "string") said = body.error;
       } catch (err) {
-        if (!(err instanceof SyntaxError)) {
+        if (!(err instanceof SyntaxError) && !aborted(err)) {
           console.warn("[reply-view] failed reading refusal body", err);
         }
       }
@@ -147,15 +151,15 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
       return null;
     }
     try {
-      const page = await res.json();
-      if (page && page.state === "off") {
+      const body = await res.json();
+      if (body && body.state === "off") {
         tell("off");
         return null;
       }
       tell("read");
-      return page;
+      return body;
     } catch (err) {
-      console.warn("[reply-view] transcript response JSON parse failed", err);
+      if (!aborted(err)) console.warn("[reply-view] transcript response JSON parse failed", err);
       tell("failed");
       return null;
     }
@@ -174,34 +178,34 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
     tellEarlier();
   };
 
-  /** What follows the highest index handed on; a page that says more is waiting reads the newest page instead. */
+  /** What follows the highest index handed on, page after page until none is left, so nothing between is skipped. */
   const follow = async () => {
     if (highest < 0) return newest();
-    const page = await transcript(`cursor=${encodeURIComponent(`after:${highest}`)}`);
-    if (!page || closed || locked) return;
-    if (page.more === true) return newest();
-    hand(page.messages);
+    for (;;) {
+      const from = highest;
+      const page = await transcript(`cursor=${encodeURIComponent(`after:${from}`)}`);
+      if (!page || closed || locked) return;
+      hand(page.messages);
+      if (page.more !== true) return;
+      // a record too long for one page is all the page holds: the newest page is read, and the ones before it from there
+      if (highest === from) return newest();
+    }
   };
 
-  /** Reads never overlap: one asked for while one runs is run once after it. */
+  /** Reads never overlap: each one waits for those asked for before it. */
+  const inTurn = (what) => {
+    const run = turn.then(() => (closed || locked ? undefined : what()));
+    turn = run.catch((err) => console.warn("[reply-view] history read failed", err));
+    return run;
+  };
+  /** Reads what is new; asked for again before it starts, it is still one read. */
   const read = (what) => {
-    if (closed || locked) return;
-    if (reading) {
-      again = true;
-      return;
-    }
-    reading = (async () => {
-      try {
-        await what();
-      } catch (err) {
-        console.warn("[reply-view] scheduled history read failed", err);
-      }
-      reading = null;
-      if (again && !closed && !locked) {
-        again = false;
-        read(follow);
-      }
-    })();
+    if (closed || locked || waiting) return;
+    waiting = true;
+    inTurn(() => {
+      waiting = false;
+      return what();
+    });
   };
 
   const readSoon = () => {
@@ -272,13 +276,15 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
       const decoder = new TextDecoder();
       let buffer = "";
       let lines = [];
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        // a line ends at CRLF, LF or CR; a CR at the very end may be half of a CRLF still on its way
+      let done = false;
+      while (!done) {
+        const next = await reader.read();
+        done = next.done;
+        if (!done) buffer += decoder.decode(next.value, { stream: true });
+        // a line ends at CRLF, LF or CR; a CR at the very end may be half of a CRLF still on its way, until the feed ends
+        const ends = done ? /\r\n|\n|\r/ : /\r\n|\n|\r(?!$)/;
         let at;
-        while ((at = buffer.search(/\r\n|\n|\r(?!$)/)) >= 0) {
+        while ((at = buffer.search(ends)) >= 0) {
           const line = buffer.slice(0, at);
           buffer = buffer.slice(at + (buffer.startsWith("\r\n", at) ? 2 : 1));
           if (line === "") {
@@ -291,9 +297,7 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
         }
       }
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === "AbortError")) {
-        console.warn("[reply-view] live SSE stream disconnected", err);
-      }
+      if (!aborted(err)) console.warn("[reply-view] live SSE stream disconnected", err);
     }
     aborts.delete(abort);
     if (closed || locked) return;
@@ -309,15 +313,15 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
 
   return {
     /** Read the page before the oldest one handed on, hand it on, and say whether older ones remain. */
-    async earlier() {
-      if (closed || locked || earliest === null) return;
-      if (reading) await reading;
-      if (closed || locked || earliest === null) return;
-      const page = await transcript(`before=${encodeURIComponent(earliest)}`);
-      if (!page || closed || locked) return;
-      hand(page.messages);
-      earliest = typeof page.earlier === "string" && page.earlier ? page.earlier : null;
-      tellEarlier();
+    earlier() {
+      return inTurn(async () => {
+        if (earliest === null) return;
+        const page = await transcript(`before=${encodeURIComponent(earliest)}`);
+        if (!page || closed || locked) return;
+        hand(page.messages);
+        earliest = typeof page.earlier === "string" && page.earlier ? page.earlier : null;
+        tellEarlier();
+      });
     },
     close() {
       closed = true;

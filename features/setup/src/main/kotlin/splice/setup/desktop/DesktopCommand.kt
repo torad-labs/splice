@@ -153,7 +153,6 @@ internal class DesktopCommand(
         val state = client.parsed(reply) ?: return client.refused(UNREADABLE)
         JsonScalars.str(state, "said")?.let { out.line("splice: $it.") }
         JsonScalars.str(state, "default_from")?.let { out.line("splice: a session starts on $it.") }
-        said.acted(state)
         val policyOutcome = hooks.afterEnabled(allowSudo = stdin.isTerminal())
         return if (policyOutcome == ManagedPolicyOutcome.FAILED) 1 else 0
     }

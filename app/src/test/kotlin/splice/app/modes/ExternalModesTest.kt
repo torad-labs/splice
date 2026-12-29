@@ -2,8 +2,10 @@ package splice.app.modes
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -43,12 +45,18 @@ import splice.modeshost.DaemonModes
 import splice.modeshost.ModeServerRoutes
 import splice.modeshost.ModeTools
 import splice.mods.sessions.InstalledModNames
+import splice.storage.config.MgmtKey
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.HexFormat
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -291,9 +299,27 @@ class ExternalModesTest {
         daemon.start()
         try {
             assertEquals(true, DaemonProbe.healthView(port)?.ok)
+            val key = MgmtKey(start.statePaths).get()
+            assertTrue("modes" in ownRoute(port, key, "GET", "/api/modes"), "the console's list of modes")
+            assertTrue("plans" in ownRoute(port, key, "GET", "/api/mcp"), "the MCP host's own status")
+            val prompt = """{"session_id":"sess-claimed","prompt":"fix the failing build"}"""
+            assertEquals(JsonObject(emptyMap()), ownRoute(port, key, "POST", "/hooks/speed/claude", prompt))
         } finally {
             daemon.stop()
         }
+    }
+
+    /** The JSON object the daemon on [port] answers at [path]. */
+    private fun ownRoute(port: Int, key: String, method: String, path: String, body: String = ""): JsonObject {
+        val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
+            .timeout(Duration.ofSeconds(10))
+            .header("Authorization", "Bearer $key")
+            .header("Content-Type", "application/json")
+            .method(method, HttpRequest.BodyPublishers.ofString(body))
+            .build()
+        val reply = HttpClient.newHttpClient().use { it.send(request, HttpResponse.BodyHandlers.ofString()) }
+        assertEquals(200, reply.statusCode(), "$path: ${reply.body()}")
+        return Json.parseToJsonElement(reply.body()).jsonObject
     }
 
     @Test

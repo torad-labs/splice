@@ -46,6 +46,9 @@ public fun interface PersonChange {
 @Serializable
 public data class TeamSettings(val commands: List<String>? = null)
 
+/** What decides the commands a person may use: their own [commands], the [team] they are on and [teamCommands]. */
+internal data class PersonStanding(val commands: CommandGrant?, val team: String?, val teamCommands: List<String>?)
+
 @Serializable
 internal data class PeopleFile(
     val people: Map<String, PersonSettings> = emptyMap(),
@@ -75,6 +78,15 @@ public class ServerPeople(
     /** The team [person] is on now: the one the operator set, else the one [teams] puts their domain on. */
     public fun team(person: String, teams: ServerTeams): String? = of(person).ownTeam ?: teams.ofDomain(person)
 
+    /** [person]'s own commands, the team they are on and its commands, all as they stood at one moment: a change that
+     *  moves a person to another team and sets their commands is read whole or not at all. */
+    internal fun standing(person: String, teams: ServerTeams): PersonStanding {
+        val now = settings
+        val own = now.people[person] ?: PersonSettings()
+        val team = own.ownTeam ?: teams.ofDomain(person)
+        return PersonStanding(own.commands, team, team?.let { now.teams[it] }?.commands)
+    }
+
     /** Makes [change] of [person]'s settings, or returns null when this worker has retired. */
     public suspend fun set(person: String, change: PersonChange): PersonSettings? = mutation.withLock {
         val now = change.to(of(person))
@@ -90,8 +102,11 @@ public class ServerPeople(
 
     private suspend fun write(next: PeopleFile): Boolean {
         if (sealed) return false
-        withContext(io) { store.write(next) }
-        settings = next
+        // In force from where it is written: a caller cancelled on its way back leaves it to the next change.
+        withContext(io) {
+            store.write(next)
+            settings = next
+        }
         return true
     }
 }

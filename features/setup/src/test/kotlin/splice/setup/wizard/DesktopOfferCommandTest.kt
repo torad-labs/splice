@@ -127,71 +127,50 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `no-ops silently when Claude Desktop is absent or already enabled in app mode`() = inHome {
-        val said = StringBuilder()
-        val absent = DesktopOfferCommand(
-            TestHost.host,
-            env = env,
-            prompts = prompts(said, console = true, answer = true),
-            seatd = SeatdRehearsal(env).installer(),
-            desktopProbe = DesktopFactsProbe { desktop(DesktopMode.OFF, program = null) },
-            providersProbe = ProvidersConfiguredProbe { true },
-            desktopOn = DesktopOn { error("not expected") },
-            setupRunner = SetupFallback { error("not expected") },
+    fun `no-ops silently when Claude Desktop is absent, already on, or runs beside as Claude (Splice)`() = inHome {
+        val nothingToOffer = listOf(
+            desktop(DesktopMode.OFF, program = null),
+            desktop(DesktopMode.APP),
+            desktop(DesktopMode.SIDE_BY_SIDE),
         )
-        assertEquals(0, absent.run(showOnly = false))
-        assertEquals("", said.toString())
-
-        val alreadyOn = DesktopOfferCommand(
-            TestHost.host,
-            env = env,
-            prompts = prompts(said, console = true, answer = true),
-            seatd = SeatdRehearsal(env).installer(),
-            desktopProbe = DesktopFactsProbe { desktop(DesktopMode.APP) },
-            providersProbe = ProvidersConfiguredProbe { true },
-            desktopOn = DesktopOn { error("not expected") },
-            setupRunner = SetupFallback { error("not expected") },
-        )
-        assertEquals(0, alreadyOn.run(showOnly = false))
-        assertEquals("", said.toString())
+        for (found in nothingToOffer) {
+            val said = StringBuilder()
+            val cmd = DesktopOfferCommand(
+                TestHost.host,
+                env = env,
+                prompts = prompts(said, console = true, answer = true),
+                seatd = SeatdRehearsal(env).installer(),
+                desktopProbe = DesktopFactsProbe { found },
+                providersProbe = ProvidersConfiguredProbe { true },
+                desktopOn = DesktopOn { error("not expected with $found") },
+                setupRunner = SetupFallback { error("not expected with $found") },
+            )
+            assertEquals(0, cmd.run(showOnly = false), "$found")
+            assertEquals("", said.toString(), "$found")
+        }
     }
 
     @Test
-    fun `no-ops silently when already in isolated SIDE_BY_SIDE gateway mode and offers upgrade for STANDARD`() =
-        inHome {
-            val said = StringBuilder()
-            val seatd = SeatdRehearsal(env).installer()
-            val alreadyIsolated = DesktopOfferCommand(
-                TestHost.host,
-                env = env,
-                prompts = prompts(said, console = true, answer = true),
-                seatd = seatd,
-                desktopProbe = DesktopFactsProbe { desktop(DesktopMode.SIDE_BY_SIDE) },
-                providersProbe = ProvidersConfiguredProbe { true },
-                desktopOn = DesktopOn { error("SIDE_BY_SIDE is already enabled") },
-                setupRunner = SetupFallback { error("not expected") },
-            )
-            assertEquals(0, alreadyIsolated.run(showOnly = false))
-            assertEquals("", said.toString())
-
-            var desktopEnabled = false
-            val legacyStandard = DesktopOfferCommand(
-                TestHost.host,
-                env = env,
-                prompts = prompts(said, console = true, answer = true),
-                seatd = seatd,
-                desktopProbe = DesktopFactsProbe { desktop(DesktopMode.STANDARD) },
-                providersProbe = ProvidersConfiguredProbe { true },
-                desktopOn = DesktopOn {
-                    desktopEnabled = true
-                    true
-                },
-                setupRunner = SetupFallback { error("providers already configured") },
-            )
-            assertEquals(0, legacyStandard.run(showOnly = false))
-            assertTrue("older Code-tab door to Claude (Splice) gateway mode" in said, said.toString())
-            assertTrue(desktopEnabled, said.toString())
-        }
+    fun `offers Claude (Splice) gateway mode to a Desktop on the older Code-tab door`() = inHome {
+        val said = StringBuilder()
+        var desktopEnabled = false
+        val legacyStandard = DesktopOfferCommand(
+            TestHost.host,
+            env = env,
+            prompts = prompts(said, console = true, answer = true),
+            seatd = SeatdRehearsal(env).installer(),
+            desktopProbe = DesktopFactsProbe { desktop(DesktopMode.STANDARD) },
+            providersProbe = ProvidersConfiguredProbe { true },
+            desktopOn = DesktopOn {
+                desktopEnabled = true
+                true
+            },
+            setupRunner = SetupFallback { error("providers already configured") },
+        )
+        assertEquals(0, legacyStandard.run(showOnly = false))
+        assertTrue("older Code-tab door to Claude (Splice) gateway mode" in said, said.toString())
+        assertTrue(desktopEnabled, said.toString())
+    }
 
     // Dec 9, 2026: Enter was No at both questions, so an install left Claude (Splice) gateway mode off unless the
     // person typed y. Mutant: default either question to No again.

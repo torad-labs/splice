@@ -251,11 +251,14 @@ internal class TranscriptRecords {
         StampRead.Valid(Instant.parse(raw).toEpochMilli())
     } catch (failure: DateTimeParseException) {
         StampRead.Unparseable(failure)
+    } catch (failure: ArithmeticException) {
+        // An instant hundreds of millions of years away parses, and its milliseconds do not fit a Long.
+        StampRead.Unparseable(failure)
     }
 
     private sealed class StampRead {
         data class Valid(val epochMs: Long) : StampRead()
 
-        data class Unparseable(val failure: DateTimeParseException) : StampRead()
+        data class Unparseable(val failure: RuntimeException) : StampRead()
     }
 }

@@ -75,6 +75,7 @@ export function assertPreDispatchFacts(facts: PreDispatchFacts): void {
   const sourceKinds = ["attested_inferior", "gate_wait_false_observed", "pty_interrupt_before_ready", "removed_before_ready_released", "pty_resume_after_abort", "pty_submit_resume"];
   const source = sourceKinds.map(kind => once(facts.sourceEvents, kind));
   assert.ok(source.every((event, index) => index === 0 || facts.sourceEvents.indexOf(event) > facts.sourceEvents.indexOf(source[index - 1]!)), "source controls were reordered");
+  assert.ok(source.every(event => Number.isFinite(event.at)), "a source control has no time");
   assert.deepEqual(source.map(event => event.at), [...source.map(event => event.at)].sort((a, b) => a! - b!));
   assert.equal(source[0]!.value.pid, facts.sourcePid); assert.equal(source[0]!.value.startTicks, facts.sourceStartTicks);
   assert.equal(Buffer.from(source[2]!.value.raw_base64, "base64").toString(), "\x03");
@@ -92,7 +93,7 @@ export function assertPreDispatchFacts(facts: PreDispatchFacts): void {
   const time = (event: PreDispatchEvent) => event.atMs!;
   assert.ok(time(pending) <= time(owned) && time(owned) < time(cancelled) && time(cancelled) < time(retired) &&
     time(retired) <= time(http) && time(http) < time(resumed) && time(resumed) <= time(late), "candidate cancellation/permit order differs");
-  assert.ok(facts.candidateEvents.some(event => event.kind === "native_observe_entry" && event.value.target &&
+  assert.ok(facts.candidateEvents.slice(0, facts.candidateEvents.indexOf(owned)).some(event => event.kind === "native_observe_entry" && event.value.target &&
     event.value.cellId === pending.value.cellId && time(event) <= time(owned)), "provider ownership was not observed");
   assert.equal(owned.value.cellId, pending.value.cellId); assert.equal(owned.value.callId, pending.value.callId);
   assert.equal(pending.value.callId, `pre-ready-exec-1-${facts.runId}`); assert.equal(pending.value.text, scenario.notice);

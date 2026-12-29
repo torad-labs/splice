@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.transcript.SentTexts
@@ -87,8 +88,14 @@ class LegacyHandoffsTest {
         )
     }
 
+    /** The [count] rows a test recorded are in the store, so a chat that shows none of them left them out itself. */
+    private fun assertStored(count: Int) {
+        assertTrue(AsyncFileIo.drain(), "the file lane drained")
+        assertEquals(count, stores.edges.edges().size, "every recorded row is stored")
+    }
+
     private fun chat(team: Team): List<JsonObject> {
-        AsyncFileIo.drain()
+        assertTrue(AsyncFileIo.drain(), "the file lane drained")
         val registry = SessionRegistry(
             sessionsDir = sessions,
             routeOf = { SessionRoute.Head("claude") },
@@ -147,6 +154,7 @@ class LegacyHandoffsTest {
     @Test
     fun `a name a registry session still carries is never guessed from the slot ids`() {
         legacy(LEGACY_LEAD, "gpt", 3, "a")
+        assertStored(3)
         register(11, LEGACY_OUTSIDER, "gpt", "/run/cc-socks/11.sock")
         assertEquals(0, chat(team()).size, "the one live holder is outside the team, so the name is that session's")
         register(12, "cccccccc-0000-4000-8000-000000000008", "gpt", "/run/cc-socks/12.sock")
@@ -156,12 +164,14 @@ class LegacyHandoffsTest {
     @Test
     fun `a sender outside the team does not reach a member by a name`() {
         legacy(LEGACY_OUTSIDER, "gpt", 3, "a")
+        assertStored(3)
         assertEquals(0, chat(team()).size)
     }
 
     @Test
     fun `an explicit no-holder is never recovered from the slot ids`() {
         stores.edges.record(MessageEdge(LEGACY_LEAD, "gpt", AT, "toolu_null", recipient = RecipientResolution.NoHolder))
+        assertStored(1)
         assertFalse(chat(team()).any { toSlot(it) == "gpt" })
     }
 }

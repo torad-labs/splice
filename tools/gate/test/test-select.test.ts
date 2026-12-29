@@ -1,6 +1,6 @@
 // File-level test selection: a changed source runs the test files that import it, and what the graph cannot place runs all.
-import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readLadder } from "../src/commands/hook.ts";
@@ -10,8 +10,14 @@ import { narrowBunTest } from "../src/lib/test-select.ts";
 
 const LEG: Leg = { task: "gateTests", command: ["bun", "test", "tools/gate"], inputs: ["tools/gate/**", "**/*.ts"] };
 
+const trees: string[] = [];
+afterEach(() => {
+  for (const root of trees.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
 function tree(): string {
   const root = mkdtempSync(join(tmpdir(), "splice-test-select-"));
+  trees.push(root);
   const put = (path: string, text: string): void => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
@@ -31,6 +37,10 @@ describe("narrowBunTest", () => {
     const root = tree();
     expect(narrowBunTest(root, LEG, ["tools/gate/src/lib/a.ts"])?.command).toEqual(["bun", "test", "tools/gate/test/a.test.ts", "tools/gate/test/b.test.ts"]);
     expect(narrowBunTest(root, LEG, ["tools/gate/src/lib/c.ts"])?.command).toEqual(["bun", "test", "tools/gate/test/c.test.ts"]);
+    // A deleted source still selects what imports it, with or without the extension: that is what the deletion breaks.
+    rmSync(join(root, "tools/gate/src/lib/a.ts"));
+    writeFileSync(join(root, "tools/gate/test/c.test.ts"), 'import { a } from "../src/lib/a";\n');
+    expect(narrowBunTest(root, LEG, ["tools/gate/src/lib/a.ts"])?.command).toEqual(["bun", "test", "tools/gate/test/a.test.ts", "tools/gate/test/b.test.ts", "tools/gate/test/c.test.ts"]);
   });
 
   test("a changed test file runs itself", () => {
@@ -41,6 +51,9 @@ describe("narrowBunTest", () => {
     // The allowlist's tests read the committed allowlist from the disk, so a change to it must run them.
     const leg: Leg = { ...LEG, inputs: ["tools/gate/src/**", ".github/secret-scan-allow.txt"] };
     expect(narrowBunTest(tree(), leg, [".github/secret-scan-allow.txt"])).toBe(leg);
+    // The graph holds .ts files alone, so a .tsx the leg names is no better known.
+    const viewer: Leg = { ...LEG, inputs: ["tools/gate/**", ".claude/**"] };
+    expect(narrowBunTest(tree(), viewer, [".claude/view.tsx"])).toBe(viewer);
     // A path that only a match-all pattern covers selects nothing, as it selects no leg.
     expect(narrowBunTest(tree(), { ...LEG, inputs: ["**"] }, ["docs/notes.md"])).toBeUndefined();
   });

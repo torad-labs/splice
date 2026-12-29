@@ -1,16 +1,6 @@
 package splice.provider.antigravity.hooks
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,14 +8,14 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.client.ForegroundToolCall
 import splice.core.client.ForegroundToolPhase
-import splice.core.util.EnvReader
-import splice.core.util.LogSink
-import splice.core.util.WallClock
-import splice.provider.antigravity.DesktopAcp
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
+import splice.provider.antigravity.AgyDriver
+import splice.provider.antigravity.AgyFrames.answer
+import splice.provider.antigravity.AgyFrames.update
+import splice.provider.antigravity.AgyRig
+import splice.provider.antigravity.JsonFields.array
+import splice.provider.antigravity.JsonFields.obj
+import splice.provider.antigravity.JsonFields.str
+import splice.provider.antigravity.ScriptedAgy
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -52,17 +42,24 @@ class DesktopAcpHooksTest {
                 "Opened Splice Console's Accounts page."
             },
         )
-        val script = "$opened\nread l && echo 'SHOULD_NOT_RECEIVE_PROMPT' >&2"
         val loginMsg = """{"type":"user","message":{"role":"user","content":"/login"},""" +
             """"parent_tool_use_id":null,"priority":"next","uuid":"u-login"}"""
-        val seen = rig(script, hooks) {
+        val rig = AgyRig(tmp)
+        var local = emptyList<JsonObject>()
+        rig.run(ScriptedAgy(), hooks = hooks) {
             send(loginMsg)
-            next { it.str("type") == "result" }
+            result()
+            local = seen.toList()
+            send(USER)
+            result()
         }
+        // agy reads its requests in order, so whatever /login had sent it would stand before the next prompt.
+        val prompts = rig.asked("session/prompt").flatMap { it.array("prompt") }.map { it.jsonObject.str("text") }
+        assertEquals(listOf("hi"), prompts)
         assertEquals(1, loginCount)
-        val reply = seen.single { it.str("type") == "assistant" }.obj("message").array("content").single().jsonObject
+        val reply = local.single { it.str("type") == "assistant" }.obj("message").array("content").single().jsonObject
         assertEquals("Opened Splice Console's Accounts page.", reply.str("text"))
-        assertEquals("false", seen.last()["is_error"]?.jsonPrimitive?.content)
+        assertEquals("false", local.last()["is_error"]?.jsonPrimitive?.content)
     }
 
     @Test
@@ -74,10 +71,11 @@ class DesktopAcpHooksTest {
                 "SHOULD_NOT_MIX"
             },
         )
+        val consumed = tmp.resolve("login-consumed")
         val prompt = listOf(
             "read l",
             update(CHUNK.replace("TEXT", "Working")),
-            "sleep 0.5",
+            "while [ ! -e '$consumed' ]; do sleep 0.02; done",
             answer(3, "end_turn"),
             "read l",
         ).joinToString("\n")
@@ -87,6 +85,8 @@ class DesktopAcpHooksTest {
             send(USER)
             next { it.str("type") == "stream_event" && it.obj("event").str("type") == "content_block_delta" }
             send(loginMsg)
+            next { it.str("type") == "user" && it.str("uuid") == "u-login-mid" }
+            Files.createFile(consumed)
             next { it.str("type") == "result" }
         }
         assertEquals(0, loginCount, "/login must be ignored while a turn is actively running")
@@ -156,87 +156,12 @@ class DesktopAcpHooksTest {
         script: String,
         hooks: AcpSessionHooks,
         extraArgs: List<String> = emptyList(),
-        drive: suspend Driver.() -> Unit,
-    ): List<JsonObject> {
-        val agent = tmp.resolve("agent.sh")
-        Files.writeString(agent, script)
-        Files.createDirectories(project())
-        val args = listOf(
-            "--output-format",
-            "stream-json",
-            "--model=claude-antigravity--gem-4-neon",
-            "--permission-mode=default",
-            "--stands-in-for=/home/me/.config/Claude/claude-code/2.1.328/10f24c9cfcbf/claude",
-        ) + extraArgs
-        val env = EnvReader { name -> if (name == "HOME") tmp.resolve("home").toString() else null }
-        val driver = Driver()
-        runBlocking {
-            withTimeout(TEST_DEADLINE_MS) {
-                val run = async(Dispatchers.IO) {
-                    val agy = listOf("sh", agent.toString())
-                    DesktopAcp(args, project(), env, Dispatchers.IO, LogSink {}, WallClock { CLOCK }, agy)
-                        .run(driver.stdin, driver.stdout, hooks)
-                }
-                driver.drive()
-                driver.close()
-                assertEquals(0, run.await())
-            }
-        }
-        return driver.seen
-    }
+        drive: suspend AgyDriver.() -> Unit,
+    ): List<JsonObject> = AgyRig(tmp).runScript(script, extraArgs, hooks, drive = drive)
 
     private fun project(): Path = tmp.resolve("work.dir")
-
-    private fun update(update: String): String =
-        """echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":$update}}'"""
-
-    private fun answer(id: Int, stop: String): String =
-        """echo '{"jsonrpc":"2.0","id":$id,"result":{"stopReason":"$stop"}}'"""
-
-    private class Driver {
-        private val toSession = PipedOutputStream()
-        val stdin = PipedInputStream(toSession, PIPE_BYTES)
-        private val received = Channel<JsonObject>(Channel.UNLIMITED)
-        val seen = mutableListOf<JsonObject>()
-        val stdout: OutputStream = object : OutputStream() {
-            private val line = ByteArrayOutputStream()
-            override fun write(b: Int) {
-                if (b != '\n'.code) {
-                    line.write(b)
-                    return
-                }
-                received.trySend(Json.parseToJsonElement(line.toString(Charsets.UTF_8)).jsonObject)
-                line.reset()
-            }
-        }
-
-        fun send(line: String) {
-            toSession.write((line + "\n").toByteArray())
-            toSession.flush()
-        }
-
-        suspend fun next(wanted: (JsonObject) -> Boolean): List<JsonObject> {
-            while (true) {
-                val line = received.receive()
-                seen += line
-                if (wanted(line)) return seen
-            }
-        }
-
-        fun close() = toSession.close()
-    }
-
-    private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)
-        ?.takeUnless { it is JsonNull }?.content
-
-    private fun JsonObject.obj(key: String): JsonObject = getValue(key).jsonObject
-
-    private fun JsonObject.array(key: String): JsonArray = getValue(key).jsonArray
 }
 
 private const val CHUNK = """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"TEXT"}}"""
 private const val USER = """{"type":"user","message":{"role":"user","content":"hi"},""" +
     """"parent_tool_use_id":null,"priority":"next","uuid":"u-1"}"""
-private const val TEST_DEADLINE_MS = 30_000L
-private const val PIPE_BYTES = 1 shl 16
-private const val CLOCK = 1_795_300_000_000L

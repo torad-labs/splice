@@ -37,6 +37,8 @@ public data class DaemonAnswers(
     public val accounts: String = """{"accounts":[]}""",
     /** The exact /api/gateway lineup, the providers the gateway serves and leaves out (Nov 30, 2026). */
     public val gateway: String? = null,
+    /** The exact /api/claude answer; null until the gateway is open. */
+    public val claude: String? = null,
 )
 
 /** The authoritative roster was read, or its exact read failure, shared by doctor and status. */

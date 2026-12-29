@@ -54,8 +54,16 @@ internal class ReanchorContinuation(
                 }
             }
 
-    fun searchContinuation(outcome: TurnOutcome, body: JsonObject, searchIndex: Int): JsonObject? =
-        rounds.searchContinuation(toolSearch, outcome, body, searchIndex, signals)
+    /** The next request of a search round this Success asks for, with the Success it answers; null when none. */
+    fun searchRound(
+        outcome: TurnOutcome,
+        body: JsonObject,
+        searchIndex: Int,
+    ): Pair<TurnOutcome.Success, JsonObject>? {
+        val searched = outcome as? TurnOutcome.Success ?: return null
+        val next = rounds.searchContinuation(toolSearch, searched, body, searchIndex, signals) ?: return null
+        return searched to next
+    }
 
     /** V4-76: THE TOOL-CUT SALVAGE — a stream cut AFTER a COMPLETED tool call ends the turn CLEAN.
      *
@@ -77,7 +85,7 @@ internal class ReanchorContinuation(
      *
      *  Usage: the final round's partial was never folded into [salvaged] (the loop folds a partial
      *  only after a continuation is found, and this path is the one where none was), so it is folded
-     *  here with acc.plusTerminal — the same idiom withFailureSalvage uses for a terminal round —
+     *  here with acc.plusRound — the same idiom withFailureSalvage uses for a terminal round —
      *  which is what keeps the absorbed rounds BILLED rather than silently dropped. */
     fun toolCutSalvage(
         failure: TurnOutcome.Failure,
@@ -86,7 +94,7 @@ internal class ReanchorContinuation(
     ): TurnOutcome.Success? {
         val cut = failure.partial ?: return null
         if (!cut.hasToolUse || cut.toolTearOpen) return null
-        val total = acc.plusTerminal(cut.usage)
+        val total = acc.plusRound(cut.usage)
         val clean = TurnOutcome.Success(
             hasToolUse = true,
             incomplete = false,

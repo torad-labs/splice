@@ -182,12 +182,7 @@ class HolderDrainControl(private val hub: Hub) {
 
     private fun replace(conn: HttpConn, target: HolderDrainTarget) {
         hub.replacements.replace(target.server, target.launch) { failure ->
-            val status = hub.replacements.status(target.server, target.launch)
-            when {
-                failure != null -> conn.reply(UNAVAILABLE, Rpc.error(JsonNull, failure))
-                status == null -> conn.reply(NOT_FOUND, Rpc.error(JsonNull, "no replacement drain for this target"))
-                else -> conn.reply(OK, Rpc.encode(status))
-            }
+            if (failure == null) status(conn, target) else conn.reply(UNAVAILABLE, Rpc.error(JsonNull, failure))
         }
     }
 
@@ -234,7 +229,6 @@ class Lifecycle(
         upgrade.exec(loop, listener, hub, upgrade.ownPath())
         upgradeAsked.value = 0
         upgradeAnnounced = false
-        hub.stopping = false
         loop.all().filterIsInstance<HttpConn>().forEach(HttpConn::parse)
     }
 
@@ -446,10 +440,14 @@ internal class HubStateWriter(
     private var sequence = 0L
 
     fun write(path: String, text: String): StateWriteOutcome {
+        val bytes = text.encodeToByteArray()
+        if (bytes.size > MAX_HUB_FILE_BYTES) {
+            return failedWrite("did not save $path: ${bytes.size} bytes is more than the front reads back")
+        }
         val temporary = "$path.${getpid()}.${sequence++}.tmp"
         val fd = open(temporary, O_WRONLY or O_CREAT or O_EXCL or O_NOFOLLOW, OWNER_RW)
         if (fd < 0) return failedWrite("could not write $temporary")
-        val renamed = flushAndRename(fd, temporary, path, text.encodeToByteArray())
+        val renamed = flushAndRename(fd, temporary, path, bytes)
         return if (!renamed) {
             unlink(temporary)
             failedWrite("could not save $path")

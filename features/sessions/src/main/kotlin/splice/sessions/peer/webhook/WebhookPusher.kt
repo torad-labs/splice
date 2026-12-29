@@ -1,7 +1,8 @@
 // NEW: Oct 19, 2026 (docs/specs/peer-messaging.md 4.4): pushes each journaled message to the peer's webhook, in seq
 // order and one at a time. A push that fails for a reason that may pass is tried again after 5 s, 30 s, 2 min, 10 min
 // and 30 min, which makes 6 attempts. Its end, pushed or failed, is journaled as a webhook record, and webhook.cursor
-// moves on. A failed push is never pushed again by itself.
+// moves on. A failed push is never pushed again by itself, also when the helper stops between that record and the
+// cursor: the next pusher goes on from the record.
 package splice.sessions.peer.webhook
 
 import kotlinx.coroutines.CoroutineScope
@@ -81,6 +82,7 @@ public class WebhookPusher(
     )
 
     private var completedOutcome: CompletedOutcome? = null
+    private var resumed: Boolean = false
 
     private val peer: String = config.name
     private val enabled: Boolean = config.webhook?.enabled == true
@@ -114,9 +116,19 @@ public class WebhookPusher(
 
     private suspend fun drain(live: WebhookSender) {
         saveCompletedOutcome()
-        val after = journal.cursors.webhook() ?: startCursor()
+        val after = journal.cursors.webhook()?.let { resume(it) } ?: startCursor()
         val page = journal.read(after, PEER_WEBHOOK_BATCH, setOf(PEER_KIND_MESSAGE))
         if (page.items.isEmpty()) journal.awaitMessage() else page.items.forEach { push(live, it) }
+    }
+
+    /** [cursor], moved once past a push the last pusher journaled as finished before it could move the cursor itself.
+     *  Pushes to an earlier webhook never count: a new webhook's cursor starts at the journal's end, past them all. */
+    private fun resume(cursor: Long): Long {
+        if (resumed) return cursor
+        val finished = journal.scanner.lastWebhookRef()?.takeIf { it > cursor }
+        if (finished != null) journal.cursors.advanceWebhook(finished)
+        resumed = true
+        return finished ?: cursor
     }
 
     private fun startCursor(): Long {

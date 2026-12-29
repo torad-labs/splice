@@ -444,7 +444,6 @@ names = [
     "LoginJoined",
     "SessionActed",
     "PerfLoss",
-    "Unlinks",
     "WorkerProgress",
     "ManifestFault",
 ]
@@ -454,7 +453,7 @@ DesktopAuditLine consumes one complete JSONL row from a Project chat's audit or 
 
 PerfLoss receives a head identifier when a live observation fanout rejects or fails an event. PerfTelemetry wires it to RequestEvidenceFiles.faultCoverage so the affected head's coverage cannot remain complete; an unknown head faults the broader coverage. This is a completeness invalidation on the observation path, not a log line, streamed text, session teardown or source-commit notification.
 
-Unlinks (added 2026-11-16, server-profile, RemoteRefresh.refresh) is handed the NAME of a command that splice.toml still lists and the team server no longer offers, and takes that command's link (its launch shim) off this laptop: RemoteCommand wires it to InstallCommand.uninstall. It is a removal on the person's machine, not a sink for text: a TerminalOutput or LogSink line routed into it would remove a command the person runs, and a command name routed into a log would leave its dead link in place. WorkerProgress (added 2026-11-18, the harness, HttpWorker.kt) carries one progress message a capability's worker sent to what the held turn says on the person's status line while it waits. It is text for the person, never a diagnostic and never wire bytes: wired where LogSink was meant, a worker's words would be shown to the person as splice's own; LogSink wired here would put the worker's progress in the daemon log while the status line stays still, and RawSseWrite wired here would write a worker's text into the client's stream as if the model said it."""
+WorkerProgress (added 2026-11-18, the harness, HttpWorker.kt) carries one progress message a capability's worker sent to what the held turn says on the person's status line while it waits. It is text for the person, never a diagnostic and never wire bytes: wired where LogSink was meant, a worker's words would be shown to the person as splice's own; LogSink wired here would put the worker's progress in the daemon log while the status line stays still, and RawSseWrite wired here would write a worker's text into the client's stream as if the model said it."""
 
 # ── 4 names, suspend () -> T ──────────────────────────────────────────────────────────────────────
 [[groups]]

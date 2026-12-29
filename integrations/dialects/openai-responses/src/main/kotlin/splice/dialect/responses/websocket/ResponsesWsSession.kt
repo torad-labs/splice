@@ -111,7 +111,11 @@ internal class ResponsesWsSession(
      *  re-opened exactly the ordering hole the epoch exists to close. */
     fun epochOf(key: String): Long = synchronized(lock) { epochs.getOrPut(key) { ++seq } }
 
-    fun hasChain(key: String): Boolean = synchronized(lock) { chains.containsKey(key) }
+    /** Whether [key] still holds a chain the next round could use; asking does not keep an idle one alive. */
+    fun hasChain(key: String): Boolean = synchronized(lock) {
+        trimLocked(clock())
+        chains.containsKey(key)
+    }
 
     /** Build the frame AND capture the commit epoch under ONE lock (F7) — the WS runner must use
      *  this, never frameFor + epochOf, or a concurrent clear between the two invalidates the chain
@@ -419,5 +423,4 @@ internal const val FIELD_INPUT = "input"
 private const val FIELD_GENERATE = "generate"
 internal const val WS_FIELD_TYPE = "type"
 internal const val FIELD_ROLE = "role"
-internal const val FIELD_CALL_ID = "call_id"
 internal const val MESSAGE = "message"

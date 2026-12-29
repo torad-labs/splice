@@ -3,9 +3,8 @@
 // newest message, follows new ones while the person is at the bottom, stops when they scroll up, and reads older pages
 // when they reach the top, keeping the line they were reading where it was.
 import { mount } from "/reply-view/reply-view.js";
-import { connect } from "/reply-view/connect.js";
+import { accessKey, connect } from "/reply-view/connect.js";
 
-const KEY_STORE = "splice-console-access-key";
 const THEME_STORE = "splice-console-theme";
 /** Within this many pixels of the bottom counts as at the bottom; of the top, as asking for older messages. */
 const NEAR_PX = 48;
@@ -23,15 +22,6 @@ try {
 const $ = (id) => document.getElementById(id);
 const session = new URLSearchParams(location.search).get("session");
 
-function key() {
-  try {
-    return localStorage.getItem(KEY_STORE) || "";
-  } catch (err) {
-    console.warn("[reply-view] read access key from localStorage failed", err);
-    return "";
-  }
-}
-
 /** The page says only how to sign in. */
 function lock() {
   if (document.body.dataset.locked) return;
@@ -47,8 +37,8 @@ function lock() {
 
 /** The sessions splice lists, or null when it refused (a refusal for want of a key locks the page). */
 async function sessions() {
-  const headers = { Accept: "application/json" };
-  if (key()) headers.Authorization = `Bearer ${key()}`;
+  const headers = { Accept: "application/json" }, key = accessKey();
+  if (key) headers.Authorization = `Bearer ${key}`;
   try {
     const res = await fetch("/api/sessions", { headers, cache: "no-store" });
     if (res.status === 401) {
@@ -132,31 +122,44 @@ async function reader(id) {
     if (opened && pinned) toBottom();
   }).observe($("column"));
 
+  // the way to older messages is a button too: a conversation that fits the window has no top to scroll to
+  const door = document.createElement("button");
+  door.type = "button";
+  door.className = "btn quiet press";
+  door.textContent = "Show earlier messages";
+  door.addEventListener("click", () => earlier());
+  const paintEdge = () => {
+    edge.hidden = false;
+    edge.replaceChildren(!more ? "Start of the conversation" : loading ? "Loading earlier messages…" : door);
+  };
+
   const earlier = async () => {
     if (!more || loading) return;
     loading = true;
     const before = scroller.scrollHeight;
     const top = scroller.scrollTop;
+    paintEdge();
     try {
       await conn.earlier();
     } finally {
+      loading = false;
+      paintEdge();
       // keep the line the person was reading where it was
       scroller.scrollTop = top + (scroller.scrollHeight - before);
       lastTop = scroller.scrollTop;
-      loading = false;
     }
   };
 
-  const conn = connect(view, {
+  const join = () => connect(view, {
     session: id,
     onLocked: lock,
     onEarlier: (left) => {
       more = left;
-      edge.hidden = false;
-      edge.textContent = left ? "Loading earlier messages…" : "Start of the conversation";
+      paintEdge();
       if (left && scroller.scrollTop <= NEAR_PX && opened && scroller.scrollHeight > scroller.clientHeight) earlier();
     },
   });
+  let conn = join();
 
   addEventListener(
     "scroll",
@@ -176,6 +179,10 @@ async function reader(id) {
     showJump();
   });
   addEventListener("pagehide", () => conn.close());
+  // Back can bring this page as it was left, with its reads closed: it joins the session again
+  addEventListener("pageshow", (e) => {
+    if (e.persisted && !document.body.dataset.locked) conn = join();
+  });
 
   // the header names the session
   const rows = await sessions();

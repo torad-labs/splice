@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig
+import splice.core.topology.DaemonConfig
 import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
@@ -24,9 +25,10 @@ import splice.core.topology.Topology
 import java.nio.file.Path
 
 class ConfigHonestyPinsTest {
-    /** One head at [port], no `control_port` declared — so the daemon's own port is the knob
+    /** One head at [port]. With no `control_port` declared the daemon's own port is the knob
      *  default, which is the case the old check could not see. */
-    private fun oneHeadOn(port: Int) = Topology(
+    private fun oneHeadOn(port: Int, controlPort: Int? = null) = Topology(
+        daemon = DaemonConfig(controlPort = controlPort),
         providers = mapOf(
             "openrouter" to ProviderConfig(
                 dialect = Dialect.OPENAI_CHAT,
@@ -63,6 +65,9 @@ class ConfigHonestyPinsTest {
     fun `a declared control port is the one folded in, and heads elsewhere stay clean - V4-109`() {
         val quiet = oneHeadOn(port = 3200)
         assertEquals(emptyMap<Int, List<String>>(), quiet.portCollisions())
+        val declared = oneHeadOn(port = 3200, controlPort = 3200)
+        assertEquals(mapOf(3200 to listOf("a", "daemon.controlPort")), declared.portCollisions())
+        assertEquals(emptyMap<Int, List<String>>(), oneHeadOn(port = 3096, controlPort = 3200).portCollisions())
     }
 
     @Test

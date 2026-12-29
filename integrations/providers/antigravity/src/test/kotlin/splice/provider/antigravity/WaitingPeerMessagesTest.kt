@@ -2,13 +2,8 @@
 // ends, never gets in front of what the person typed, and is lost only when no agy is left to take it.
 package splice.provider.antigravity
 
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -16,11 +11,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.provider.antigravity.peer.DesktopPeerInbox
-import splice.provider.antigravity.peer.DesktopPeerInboxFactory
+import splice.provider.antigravity.JsonFields.str
 import splice.provider.antigravity.peer.DesktopPeerMessage
 import splice.provider.antigravity.peer.DesktopPeerOutcome
-import splice.provider.antigravity.peer.DesktopPeerWiring
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -28,27 +21,16 @@ internal class WaitingPeerMessagesTest {
     @TempDir
     lateinit var tmp: Path
 
-    private val messages = Channel<DesktopPeerMessage>(Channel.UNLIMITED)
-    private val inbox = object : DesktopPeerInbox {
-        override val socketPath: String? = null
-        override val pidDomain: String? = null
-        override val procStart: String? = null
-        override val incoming: ReceiveChannel<DesktopPeerMessage> = messages
-
-        override fun close() {
-            messages.close()
-        }
-    }
-    private val peer = DesktopPeerWiring(inbox = DesktopPeerInboxFactory { _, _, _, _ -> inbox })
+    private val peer = MemoryPeer()
 
     @Test
     fun `what the person types during an answer joins it at once, ahead of a message that waits`() {
         val rig = AgyRig(tmp)
         val message = DesktopPeerMessage("peer one")
-        rig.run(ScriptedAgy(turns = listOf(UNTIL_TOLD)), peer = peer) {
+        rig.run(ScriptedAgy(turns = listOf(UNTIL_TOLD)), peer = peer.wiring) {
             send(typed("typed", "u-1"))
             working()
-            messages.send(message)
+            peer.messages.send(message)
             send(typed("typed later", "u-2"))
             next { it.str("type") == "user" && it.str("uuid") == "u-2" }
             assertFalse(message.outcome.isCompleted, "the message still waits")
@@ -63,10 +45,10 @@ internal class WaitingPeerMessagesTest {
     fun `a message that waits goes to agy after the person stops the answer`() {
         val rig = AgyRig(tmp)
         val message = DesktopPeerMessage("peer one")
-        rig.run(stoppable(), peer = peer) {
+        rig.run(stoppable(), peer = peer.wiring) {
             send(typed("typed", "u-1"))
             working()
-            messages.send(message)
+            peer.messages.send(message)
             control("stop-1", """{"subtype":"interrupt"}""")
             assertEquals("cancelled", result().str("stop_reason"))
             result()
@@ -80,10 +62,10 @@ internal class WaitingPeerMessagesTest {
         val rig = AgyRig(tmp)
         val nextOwner = mutableListOf<String>()
         val message = DesktopPeerMessage("peer one") { nextOwner.add("peer one") }
-        rig.run(stoppable(), peer = peer) {
+        rig.run(stoppable(), peer = peer.wiring) {
             send(typed("typed", "u-1"))
             working()
-            messages.send(message)
+            peer.messages.send(message)
             control("sm-1", """{"subtype":"set_model","model":"claude-opus-5-5"}""")
             assertEquals(0, withTimeoutOrNull(10_000L) { running.await() })
         }
@@ -96,10 +78,10 @@ internal class WaitingPeerMessagesTest {
     fun `agy ending during an answer tells the sender of a waiting message why it is lost`() {
         val rig = AgyRig(tmp)
         val message = DesktopPeerMessage("peer one")
-        rig.run(ScriptedAgy(turns = listOf("$UNTIL_ASKED\nexit 0")), peer = peer) {
+        rig.run(ScriptedAgy(turns = listOf("$UNTIL_ASKED\nexit 0")), peer = peer.wiring) {
             send(typed("typed", "u-1"))
             working()
-            messages.send(message)
+            peer.messages.send(message)
             endAnswer()
             result()
             message.outcome.await()
@@ -133,9 +115,6 @@ internal class WaitingPeerMessagesTest {
     private fun prompts(rig: AgyRig): List<String> = rig.asked("session/prompt").map { params ->
         params.getValue("prompt").jsonArray.single().jsonObject.str("text").orEmpty()
     }
-
-    private fun JsonObject.str(key: String): String? =
-        (this[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
 }
 
 private const val SAYS_WORKING =

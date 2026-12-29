@@ -149,21 +149,18 @@ internal class CodexCodeModeDriver(
         initialOutcome: TurnOutcome,
     ): TurnOutcome {
         val accumulated = CodeModeOutcomeAccumulator()
-        val state = CodeModeDriveState(initialBody, initialOutcome, initialOuter)
-        var terminal: TurnOutcome? = null
-        try {
-            while (terminal == null) terminal = advanceDrive(context, state, accumulated)
+        return try {
+            advanceDrive(context, CodeModeDriveState(initialBody, initialOutcome, initialOuter), accumulated)
         } catch (error: CodeModePersistenceException) {
-            return accumulated.finishLocal(error.outcome())
+            accumulated.finishLocal(error.outcome())
         }
-        return checkNotNull(terminal)
     }
 
     private suspend fun advanceDrive(
         context: CodeModeRunContext,
         state: CodeModeDriveState,
         accumulated: CodeModeOutcomeAccumulator,
-    ): TurnOutcome? {
+    ): TurnOutcome {
         val success = state.outcome as? TurnOutcome.Success ?: return accumulated.finish(state.outcome)
         val calls = success.handoffs.customCalls
         if (calls.size > 1) {
@@ -195,7 +192,7 @@ internal class CodexCodeModeDriver(
         accumulated: CodeModeOutcomeAccumulator,
         success: TurnOutcome.Success,
         outer: GatewayCustomCall,
-    ): TurnOutcome? {
+    ): TurnOutcome {
         accumulated.absorb(success)
         context.scripts++
         val (record, advanced) = begin(context, outer, state.body, success)

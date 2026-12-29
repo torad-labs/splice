@@ -76,14 +76,12 @@ public class LaunchOwners(
         require(d.kind in setOf("session", "login") && d.origin in setOf("hook", "other"))
         require(d.terminal?.valid != false) { "not a tmux pane and socket" }
         val startedAt = requireNotNull(processes.inspect(pid)?.startedAt) { "launch process birth is unavailable" }
+        val owner = LaunchOwner(pid, startedAt.toString(), d.head, d.baseUrl, d.kind, d.origin, d.terminal)
+        val text = json.encodeToString(owner)
+        require(text.toByteArray().size <= RECORD_LIMIT) { "launch declaration is over $RECORD_LIMIT bytes" }
         require(SecureFile.ownerOnlyDirectory(directory) == null) { "launch owner directory is not owner-only" }
         reap()
-        SecureFile.writeAtomic0600(
-            directory.resolve("$pid.json"),
-            json.encodeToString(
-                LaunchOwner(pid, startedAt.toString(), d.head, d.baseUrl, d.kind, d.origin, d.terminal),
-            ),
-        )
+        SecureFile.writeAtomic0600(directory.resolve("$pid.json"), text)
     }
 
     private fun record(file: Path): LaunchOwner? {

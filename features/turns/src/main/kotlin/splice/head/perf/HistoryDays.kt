@@ -50,8 +50,6 @@ private const val LOCAL_STEP_KEY = "\"${PerfKeys.LOCAL_STEP}\":1"
 // why: one read of a record file, so a scan of hundreds of megabytes does not ask the disk for a line at a time.
 private const val RECORD_CHUNK_BYTES = 64 * 1024
 
-private const val LINE_FEED: Byte = 10
-
 // why: a record is charged to the minute it was written in; the header says why not the day.
 private val RECORD_MINUTE_MS = 1.minutes.inWholeMilliseconds
 
@@ -222,7 +220,7 @@ internal class RecordLines(file: Path) : Closeable {
         held.reset()
         while (filled()) {
             val from = at
-            while (at < end && chunk[at] != LINE_FEED) at += 1
+            while (at < end && chunk[at] != '\n'.code.toByte()) at += 1
             held.write(chunk, from, at - from)
             if (at < end) {
                 at += 1

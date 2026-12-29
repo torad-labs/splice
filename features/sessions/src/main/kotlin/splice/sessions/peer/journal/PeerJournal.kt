@@ -85,8 +85,8 @@ public class PeerJournal(
     /** The seq of the message with [id], or null when not journaled. */
     public fun seqOfMessage(id: String): Long? = scan.seqOfMessage(id)
 
-    /** Advances the read cursor through the seq of [id], or returns null when [id] is not in the journal. */
-    public fun ackMessage(id: String): Long? = scan.seqOfMessage(id)?.let(::ackThrough)
+    /** A Desktop command settles the sequence it took, even if its ID has since been reused. */
+    public fun ackMessage(seq: Long): Long = ackThrough(seq)
 
     /** Moves the read cursor to [through], at most the newest seq and never backwards; the cursor as it then stands. */
     public fun ackThrough(through: Long): Long {

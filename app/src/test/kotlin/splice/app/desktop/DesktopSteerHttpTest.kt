@@ -18,6 +18,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
@@ -67,10 +68,18 @@ import splice.desktop.steer.SignedSteerPaths
 import splice.head.GatewayTurn
 import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.DesktopPeerReceipt
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerSelfRoutes
+import splice.sessions.peercontrol.PeerServiceSource
+import splice.sessions.peercontrol.PeerServices
 import splice.sessions.peerhost.PeerMailbox
+import splice.sessions.registry.RouteOfPid
+import splice.sessions.registry.SessionRegistry
+import splice.sessions.registry.SessionRoute
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
@@ -81,6 +90,7 @@ import java.nio.file.Path
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
+import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -441,10 +451,15 @@ internal class DesktopSteerHttpTest {
             timing = DesktopDeliveryTiming(receiptWaitMs = 50L, steerStatusPollMs = 20L, unknownAuditWaitMs = 250L),
         )
 
-        fun input(text: String, from: String = main) = buildJsonObject {
+        fun input(
+            text: String,
+            from: String = main,
+            uuid: String = "in-thread",
+            time: String = "2026-12-20T01:01:01Z",
+        ) = buildJsonObject {
             put("type", "user")
-            put("uuid", "in-thread")
-            put("timestamp", "2026-12-20T01:01:01Z")
+            put("uuid", uuid)
+            put("timestamp", time)
             put("origin", buildJsonObject { put("kind", "peer"); put("from", from) })
             val content = "<cross-session-message from=\"$from\">\n$text\n</cross-session-message>"
             put("message", buildJsonObject { put("content", content) })
@@ -616,6 +631,66 @@ internal class DesktopSteerHttpTest {
                     assertEquals(old["text"], fresh["text"])
                     assertTrue(old.getValue("id") != fresh.getValue("id"))
                     assertEquals(0L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
+                }
+            }
+        }
+
+    @Test
+    fun `a late thread start cannot read or confirm a new send under the same id`() =
+        UserHome.within(tempDir.resolve("thread-late")) {
+            testApplication {
+                val fx = threadFixture()
+                val dir = Files.createDirectories(fx.peer.stateDir.resolve("peers/eli"))
+                val registration = fx.store.register(
+                    PeerRequest("eli", dir.toString(), listOf("*")),
+                    emptySet(),
+                ) as PeerRegistration.Registered
+                val key = Files.readString(registration.keyFile).trim()
+                val principal = checkNotNull(fx.store.principal("Bearer $key"))
+                val sessions = SessionRegistry(dir, RouteOfPid { SessionRoute.Unknown })
+                val services = PeerServiceSource { PeerServices(mail = fx.peer.mailbox) }
+                fx.delivery().use { delivery ->
+                    val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
+                    val parts = PeerParts(fx.store, sessions, null, services, LogSink {}, desktopDelivery = delivery)
+                    val self = PeerSelfRoutes(parts)
+                    routing {
+                        rig.routes.register(this)
+                        get("/api/peers/self/sent/{msgId}") { self.sent(call, principal) }
+                    }
+                    delivery.deliver(fx.peer.dpPeer, "msg-busy", "eli", "Please review PR #42", null)
+                    val dispatch = client.post("/hooks/steer/thread") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"session":"${fx.mainCli}","turn":"sent","timeout_ms":1000}""")
+                    }
+                    assertEquals(HttpStatusCode.OK, dispatch.status)
+                    val payload = Json.parseToJsonElement(dispatch.bodyAsText()).jsonObject
+                    val text = payload.getValue("text").jsonPrimitive.content
+                    val at = Instant.parse("2026-12-20T01:02:00Z").toEpochMilli()
+                    val replacement = Files.readAllLines(fx.journal).first()
+                        .replace(""""seq":1""", """"seq":101""").replace(""""at":1""", """"at":$at""")
+                    Files.writeString(fx.journal, "$replacement\n")
+                    val target = """{"name":"${fx.peer.dpPeer}"}"""
+                    val sent = """{"at":$at,"id":"msg-busy","to":$target,"bytes":20,"outcome":"submitted"}"""
+                    Files.writeString(dir.resolve("outbox.jsonl"), "$sent\n")
+
+                    fun start(uuid: String, time: String): String {
+                        val row = """{"type":"command_lifecycle","command_uuid":"$uuid","state":"started",""" +
+                            """"timestamp":"$time"}"""
+                        return fx.input(text, uuid = uuid, time = time) + row + "\n"
+                    }
+                    val old = start("old", "2026-12-20T01:01:01Z")
+                    Files.writeString(fx.audit, old)
+                    withTimeout(5_000L) { while (fx.peer.mailbox.readCursor(fx.peer.dpPeer) == 0L) yield() }
+                    assertEquals(1L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
+                    val path = "/api/peers/self/sent/msg-busy"
+                    suspend fun status() = Json.parseToJsonElement(client.get(path).bodyAsText()).jsonObject
+                    assertEquals("accepted", status().getValue("status").jsonPrimitive.content)
+                    Files.writeString(fx.audit, old + start("new", "2026-12-20T01:02:01Z"))
+                    val current = status()
+                    assertEquals("delivered", current.getValue("status").jsonPrimitive.content)
+                    val receipt = current.getValue("receipt").jsonObject
+                    assertEquals((at + 1_000).toString(), receipt.getValue("at").jsonPrimitive.content)
                 }
             }
         }

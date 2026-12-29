@@ -98,7 +98,7 @@ public class PeerMailbox(
 
     override fun seqOfMessage(name: String, msgId: String): Long? = journal(name).seqOfMessage(msgId)
 
-    override fun ackMessage(name: String, msgId: String): Long? = journal(name).ackMessage(msgId)
+    override fun ackMessage(name: String, seq: Long): Long = journal(name).ackMessage(seq)
 
     override fun sent(name: String, msgId: String): JsonObject? {
         val record = PeerOutboxLog(dir(name)).find(msgId) ?: return null

@@ -156,9 +156,11 @@ public class DesktopPeerDirectDelivery(
         val peerMail = mail() ?: return null
         val seq = peerMail.seqOfMessage(peer, id) ?: return null
         val row = peerMail.inbox(peer, seq - 1L, 1, messageKinds).items.singleOrNull() ?: return null
-        val message = journalMail.read(peer, row)?.takeIf { it.id == id && it.sender == sender } ?: return null
-        return steer()?.acceptedPeer(message)?.enteredAt
-            ?: DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, 0L).confirmedAt()
+        val message = journalMail.read(peer, row)?.takeIf { it.seq == seq && it.id == id && it.sender == sender }
+            ?: return null
+        val journaledAt = JsonScalars.long(row, "at") ?: return null
+        return steer()?.acceptedPeer(message)?.enteredAt?.takeIf { it >= journaledAt }
+            ?: DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, journaledAt).confirmedAt()
     }
 
     override suspend fun acknowledge(peer: String, after: Long, through: Long) {
@@ -367,7 +369,7 @@ public class DesktopPeerDirectDelivery(
 
     private suspend fun finish(task: DeliveryTask, status: DeliveryStatus, detail: String? = null) {
         task.receipt?.send(status, detail)
-        markRead(task.peer, task.msgId)
+        markRead(task.message)
         threads.remove(task.message)
     }
 
@@ -377,12 +379,10 @@ public class DesktopPeerDirectDelivery(
         return seq <= peerMail.readCursor(peer)
     }
 
-    private suspend fun markRead(peer: String, msgId: String) {
-        val peerMail = mail() ?: return
-        repeat(JOURNAL_WAIT_ATTEMPTS) {
-            if (peerMail.ackMessage(peer, msgId) != null) return
-            waiter.wait(JOURNAL_WAIT_STEP_MS)
-        }
+    private suspend fun markRead(message: DesktopProjectMail) {
+        // A late command may finish after both journal files roll and a different send reuses the ID.
+        val seq = message.seq ?: waitForJournal(message.peer, message.id) ?: return
+        mail()?.ackMessage(message.peer, seq)
     }
 
     private suspend fun waitForJournal(peer: String, msgId: String): Long? {

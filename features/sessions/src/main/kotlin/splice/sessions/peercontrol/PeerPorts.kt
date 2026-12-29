@@ -93,8 +93,8 @@ public interface PeerMail {
     /** The seq of [msgId] in [name]'s journal, or null when not journaled yet. */
     public fun seqOfMessage(name: String, msgId: String): Long? = null
 
-    /** Advances [name]'s read cursor through the seq of [msgId], or null when [msgId] is not journaled yet. */
-    public fun ackMessage(name: String, msgId: String): Long? = null
+    /** A Desktop command settled the original [seq], not an explicit inbox acknowledgement. */
+    public fun ackMessage(name: String, seq: Long): Long
 
     /** The `sent/{msgId}` answer: `{msgId, to, at, outcome, receipt}`, or null when this peer sent no such id. */
     public fun sent(name: String, msgId: String): JsonObject?

@@ -51,21 +51,23 @@ internal class DesktopChatAuditCheck(
     private fun nativeStart(): Long? {
         if (main == null) return null
         check(null)
-        return nativeCommands.firstNotNullOfOrNull { started[it] }
+        return nativeCommands.firstNotNullOfOrNull { id -> started[id]?.takeIf { it >= minTimestampMs } }
     }
 
     /** Read-only reconciliation of receipts left by older versions. Never submit a command. */
     fun deliveredWakeAt(): Long? = try {
         wakeFile()?.let { file ->
+            val writtenAt = Files.getLastModifiedTime(file, NOFOLLOW_LINKS).toMillis()
+            if (writtenAt < minTimestampMs) return@let null
             val row = JsonScalars.strictObjectOrNull(Json, Files.readString(file))
             val uuid = JsonScalars.str(row, "uuid")?.takeIf(String::isNotBlank) ?: return@let null
             if (mail.formats.none { Utf8Digest().of(it) == JsonScalars.str(row, "hash") }) return@let null
             when (JsonScalars.str(row, "status")) {
-                "delivered" -> Files.getLastModifiedTime(file, NOFOLLOW_LINKS).toMillis()
+                "delivered" -> writtenAt
                 "submitted" -> {
                     commands += uuid
                     check(null)
-                    started[uuid]
+                    started[uuid]?.takeIf { it >= minTimestampMs }
                 }
                 else -> null
             }

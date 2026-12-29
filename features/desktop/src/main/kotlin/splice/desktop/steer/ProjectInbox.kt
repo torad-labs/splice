@@ -138,8 +138,7 @@ public class ProjectInbox internal constructor(
     /** Bind the waiter and a fresh receipt capability together, under the same lock as cancellation and restart. */
     internal inline fun take(session: String, poll: ProjectPoll, claim: () -> Boolean): DeliveredSteer? {
         if (!journal.hasWork() || coordinator.needsComputer(session)) return null
-        val candidates = journal.edit { rows -> rows.filter { it.message.session == session && it.ticket == null } }
-        val row = candidates.firstOrNull { eligible(it, poll) } ?: return null
+        val row = candidate(session, poll) ?: return null
         if (row.turn == poll.turn) return null
         return journal.edit { rows ->
             val now = clock()
@@ -152,6 +151,11 @@ public class ProjectInbox internal constructor(
             val confirmation = coordinator.confirmation(message, poll.turn)
             DeliveredSteer(ticket, message.text, confirmation = confirmation)
         }
+    }
+
+    private fun candidate(session: String, poll: ProjectPoll): PendingMessage? {
+        val candidates = journal.edit { rows -> rows.filter { it.message.session == session && it.ticket == null } }
+        return candidates.firstOrNull { eligible(it, poll) }
     }
 
     private fun taken(rows: List<PendingMessage>, session: String, now: Long): Boolean =

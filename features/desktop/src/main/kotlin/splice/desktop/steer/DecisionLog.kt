@@ -134,7 +134,8 @@ internal class DecisionFacts(private val target: String) {
         return false
     }
 
-    private fun decisionTool(line: String): Boolean = ASK_DECISION in line || REQUEST_DECISION in line || CLOSE_DECISION in line
+    private fun decisionTool(line: String): Boolean =
+        ASK_DECISION in line || REQUEST_DECISION in line || CLOSE_DECISION in line
 
     private fun empty(): Boolean = buttons.isEmpty() && closes.isEmpty()
 

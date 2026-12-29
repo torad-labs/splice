@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { candidateCommand } from "./candidate-command";
 import { sha256, type Artifact } from "./qualification";
 import type { CurrentInventory, SourceUnit } from "./current-inventory";
 import type { ClientCaseWitness } from "./current-client-profile";
@@ -53,6 +54,19 @@ export function coreCaseIdentity(input: Record<string, any>): { caseId: string; 
       : body.operation === "model_metadata" ? "splice.models.discovery.ModelMetadataProbe.evaluate"
       : "splice.upstream.codemode.diagnostics.CodeModeCoreProbe.evaluate" };
 }
+/** The index of the `{` that opens a Rust function's body: the first one outside the signature's (), [] and <>. */
+function rustBodyStart(text: string): number {
+  // Comments, strings, chars (a lifetime has no closing quote) and arrows hold no bracket of the signature.
+  const token = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|r(#*)"[\s\S]*?"\1|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[^'][^']*|\\')'|->|=>|[(){}[\]<>]/g;
+  let depth = 0, block = 0;
+  for (const { 0: found, index } of text.matchAll(token)) {
+    if (block) { if (found === "{") block++; if (found === "}") block--; }
+    else if (found === "{") { if (!depth) return index; block++; }
+    else if (/^[([<]$/.test(found)) depth++;
+    else if (/^[)\]>]$/.test(found)) depth--;
+  }
+  return -1;
+}
 /** Insert only a function-entry counter. Original Git bytes and every insertion are retained and checked. */
 export function instrumentRust(source: Uint8Array, file: string, inventory: CurrentInventory, sourceStart = 0): {
   bytes: Buffer; insertions: InstrumentedSource["insertions"];
@@ -61,11 +75,9 @@ export function instrumentRust(source: Uint8Array, file: string, inventory: Curr
   for (const unit of inventory.units.filter(item => item.file === file && item.kind === "function_item" && item.start >= sourceStart && item.end <= sourceStart + bytes.length)) {
     const text = bytes.subarray(unit.start - sourceStart, unit.end - sourceStart).toString();
     assert.equal(sha256(text), unit.sha256, `instrumentation source unit changed: ${unit.id}`);
+    const body = rustBodyStart(text); assert.ok(body >= 0, `function body unavailable: ${unit.id}`);
     // Const functions cannot emit run-time counters. They stay unlinked until a separate witness exists.
-    if (/\bconst\s+(?:unsafe\s+)?fn\b/.test(text.slice(0, text.indexOf("{")))) continue;
-    const body = text.indexOf("{"); assert.ok(body >= 0, `function body unavailable: ${unit.id}`);
-    // The selected source has no const-generic block in a signature. Fail closed if that stops being true.
-    assert.ok(!/[<{][^>]*\{/.test(text.slice(0, body)), `ambiguous Rust signature: ${unit.id}`);
+    if (/\bconst\s+(?:unsafe\s+)?fn\b/.test(text.slice(0, body))) continue;
     const offset = unit.start - sourceStart + Buffer.byteLength(text.slice(0, body + 1));
     insertions.push({ offset, text: `crate::source_witness::enter(${JSON.stringify(unit.id)},${JSON.stringify(unit.sha256)});`, unitId: unit.id, unitSha256: unit.sha256 });
   }
@@ -90,7 +102,7 @@ pub fn take() -> Vec<serde_json::Value> { SEEN.with(|seen| std::mem::take(&mut *
 `;
 
 /** Reconstruct witnesses from raw executions; copying a named-case label into a receipt cannot satisfy this. */
-export async function executedCaseWitnessFindings(cases: CoreCaseWitness[], inventory: CurrentInventory, runId: string): Promise<string[]> {
+export async function executedCaseWitnessFindings(cases: CoreCaseWitness[], inventory: CurrentInventory, runId: string, candidateJar: Pick<Artifact, "path">, probeRunner: Pick<Artifact, "path">): Promise<string[]> {
   const findings: string[] = [], sourceUnits = new Map(inventory.units.map(unit => [unit.id, unit]));
   const cache = new Map<string, Promise<any>>();
   const json = (proof: Artifact) => {
@@ -113,24 +125,24 @@ export async function executedCaseWitnessFindings(cases: CoreCaseWitness[], inve
     })());
     return lines.get(key)!;
   };
-  const checkedManifests = new Set<string>(), seen = new Set<string>();
+  const checkedManifests = new Map<string, Map<string, Buffer>>(), seen = new Set<string>();
   for (const witness of cases ?? []) try {
     assert.ok(!seen.has(witness.caseId), "duplicate executed named case"); seen.add(witness.caseId);
     const [inputs, reference, candidate, manifest] = await Promise.all([rows(witness.input, false), rows(witness.reference, true), rows(witness.candidate, true), json(witness.sourceManifest)]);
-    if (!checkedManifests.has(witness.sourceManifest.path)) {
+    const manifestIdentity = `${witness.sourceManifest.path}/${witness.sourceManifest.sha256}`;
+    if (!checkedManifests.has(manifestIdentity)) {
       assert.equal(manifest.sourceRevision, inventory.sourceRevision); assert.equal(manifest.instrumentation, "function-entry-insertions-v1");
       for (const entry of manifest.sources as InstrumentedSource[]) {
         const original = await readFile(entry.original.path), instrumented = await readFile(entry.instrumented.path);
         assert.equal(sha256(original), entry.original.sha256); assert.equal(sha256(instrumented), entry.instrumented.sha256);
         assert.equal(entry.sourceFileSha256, inventory.files.find(file => file.path === entry.sourceFile)?.sha256);
         assert.ok(entry.sourceStart === 0 && sha256(original) === entry.sourceFileSha256 || inventory.units.some(unit => unit.file === entry.sourceFile && unit.start === entry.sourceStart && unit.end === entry.sourceStart + original.length && unit.sha256 === sha256(original)), "instrumented original is not an exact pinned Git file/declaration");
-        assert.ok(removeWitnessInsertions(instrumented, entry.insertions).equals(original), "source algorithm bytes changed beyond declared counters");
-        for (const insertion of entry.insertions) {
-          const unit = sourceUnits.get(insertion.unitId); assert.ok(unit && unit.kind === "function_item" && unit.sha256 === insertion.unitSha256);
-          assert.equal(insertion.text, `crate::source_witness::enter(${JSON.stringify(unit.id)},${JSON.stringify(unit.sha256)});`);
-        }
+        // A counter proves the function it stands in, so its place comes from the pinned source and not from the manifest.
+        const derived = instrumentRust(original, entry.sourceFile, inventory, entry.sourceStart);
+        assert.deepEqual(entry.insertions, derived.insertions, "a source counter is not at the entry of the function it names");
+        assert.ok(derived.bytes.equals(instrumented), "source algorithm bytes changed beyond declared counters");
       }
-      checkedManifests.add(witness.sourceManifest.path);
+      checkedManifests.set(manifestIdentity, await originalCoreSources(manifest, inventory));
     }
     const input = inputs.get(witness.caseId), expected = reference.get(witness.caseId), actual = candidate.get(witness.caseId);
     assert.ok(input && expected && actual, "named case was not actually run on both reference and production");
@@ -139,9 +151,10 @@ export async function executedCaseWitnessFindings(cases: CoreCaseWitness[], inve
     assert.equal(actual.nonce, runId); assert.deepEqual(actual.result, expected.result);
     if (input.operation === "tool_output") assertObservableJsonKeyOrder(actual.result.value, expected.result.value);
     const command = await json(witness.candidate);
-    assert.ok(command.argv.includes("--current-core-fixture") && command.argv.at(-1) === runId, "named source case did not invoke the production fixture entrypoint");
+    assert.deepEqual(command.argv.slice(1), candidateCommand("java", candidateJar.path, probeRunner.path, "--current-core-fixture", runId).slice(1), "named source case did not run the candidate jar and the pinned probe runner");
+    assert.deepEqual(command.stdin, { sha256: witness.input.sha256, bytes: witness.input.bytes }, "named source case did not read the recorded input");
     assert.deepEqual(witness.referenceFunctions, expected.source_witnesses);
-    assert.deepEqual(witness.referenceValues ?? [], coreValueWitnesses(input, expected.result, expected.source_witnesses, inventory, await originalCoreSources(manifest, inventory)), "claimed source member was not observed in the actual typed/rendered result");
+    assert.deepEqual(witness.referenceValues ?? [], coreValueWitnesses(input, expected.result, expected.source_witnesses, inventory, checkedManifests.get(manifestIdentity)!), "claimed source member was not observed in the actual typed/rendered result");
     for (const function_ of witness.referenceFunctions) {
       const unit = sourceUnits.get(function_.id); assert.ok(unit && unit.sha256 === function_.sha256 && unit.kind === "function_item", "unknown/mismatched source function counter");
       assert.ok(manifest.sources.some((entry: InstrumentedSource) => entry.insertions.some(item => item.unitId === function_.id && item.unitSha256 === function_.sha256)), "unlinked source function counter");

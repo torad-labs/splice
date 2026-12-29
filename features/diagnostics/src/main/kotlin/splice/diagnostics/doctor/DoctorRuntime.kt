@@ -39,29 +39,32 @@ internal class DoctorRuntime {
         // raced key rotation), and a key never minted is not a key that could not be read (DR-174).
         val heads = reads.heads(snapshot.port, envReader)
         val lineup = (snapshot.gateway as? GatewayRead.Read)?.lineup
-        if (lineup == null && heads !is DaemonRead.Answered) return listOf(skipped(unread(heads)))
-        val headRuntimes = if (heads is DaemonRead.Answered) heads.value else emptyList()
-        return ProviderRuntimeReads(lineup, topology).of(headRuntimes).flatMap { read ->
-            providerRuntimeRows(read.runtime, statePaths, providerName(read.runtime.key, topology), read.perfKeys)
+        val missed = heads.missed("/api/heads")
+        if (lineup == null && missed != null) return listOf(skipped(missed))
+        val headRuntimes = (heads as? DaemonRead.Answered)?.value.orEmpty()
+        val clean = if (missed == null) "none since last restart" else "none on the gateway since last restart"
+        return partial(missed) + ProviderRuntimeReads(lineup, topology).of(headRuntimes).flatMap { read ->
+            val name = providerName(read.runtime.key, topology)
+            providerRuntimeRows(read.runtime, statePaths, name, read.perfKeys, clean)
         }
     }
 
-    private fun unread(heads: DaemonRead<*>): String = when (heads) {
-        is DaemonRead.KeyUnreadable -> "mgmt-key unreadable: ${heads.reason}"
-        DaemonRead.KeyAbsent -> "mgmt-key not minted yet"
-        DaemonRead.Unreadable -> "/api/heads answered with a body doctor cannot read"
-        DaemonRead.Unreachable, is DaemonRead.Answered -> "/api/heads unreachable"
+    /** That the heads' own counters are missing from the figures below, and why. */
+    private fun partial(missed: String?): List<DoctorCheck> = listOfNotNull(missed).map {
+        val said = "the errors below are the gateway's alone; a head's own are not read ($it)"
+        DoctorCheck("runtime", CheckStatus.INFO, said)
     }
 
     private fun skipped(why: String) = DoctorCheck("runtime", CheckStatus.INFO, "skipped ($why)")
 
-    /** A provider's rows: [h] is its counters, keyed by the provider, and [perfKeys] every key its turns are filed
-     *  under. */
+    /** A provider's rows: [h] is its counters, keyed by the provider, [perfKeys] every key its turns are filed under,
+     *  and [clean] what a provider with no error reads. */
     internal fun providerRuntimeRows(
         h: HeadRuntime,
         statePaths: StatePaths,
         providerName: String = "the provider",
         perfKeys: List<String> = listOf(h.key),
+        clean: String = "none since last restart",
     ): List<DoctorCheck> {
         val rates = h.rateLimit
         val limited = rates != null && (rates.providerTurns > 0 || rates.heldTurns > 0)
@@ -86,7 +89,7 @@ internal class DoctorRuntime {
                 ),
             )
         } else {
-            DoctorCheck("provider ${h.key} errors", CheckStatus.OK, "none since last restart")
+            DoctorCheck("provider ${h.key} errors", CheckStatus.OK, clean)
         }
         val perf = perfKeys.map(statePaths::perfStatsFile)
         return listOf(counters, DoctorProbeWrite().perfTailRow(h.key, perf.first(), perf.drop(1)))

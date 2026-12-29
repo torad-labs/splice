@@ -303,7 +303,8 @@ stream_idle_seconds = 120   # separate: end a streamed answer that goes silent m
 
 When the daemon starts to stop, from its first moment:
 
-- every request a key makes, on every route, is a 503 with `Retry-After` set to `[server.limits] busy_retry_after` (5 seconds by default), in the shape its client reads;
+- every new turn, and every other request a key makes except the read-only checks below, is a 503 with `Retry-After` set to `[server.limits] busy_retry_after` (5 seconds by default), in the shape its client reads;
+- [`GET /server/people/{person}/status`](#check-key-status-and-watch-revocations) and the [forward-auth check](#forward-auth-for-your-dashboards) keep answering while the listener drains. A worker that is handing over to its successor (a restart or an upgrade) refuses them with the same 503;
 - `GET /health` answers `503 {"status":"draining"}`, so a load balancer sends the server no more;
 - every answer the listener has already begun, a turn's or any other (a download, a mode's long poll, the drain's own 503s), gets up to `drain_seconds` to reach its client, and at least one second; then the listener closes.
 

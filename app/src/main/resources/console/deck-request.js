@@ -106,14 +106,25 @@ window.DeckRequest = (() => {
       [row.out != null ? n0(row.out) : '—', 'Output tokens'], [row.retries ? String(row.retries) : '0', 'Retries']]
       .forEach(([v, w]) => { const d = h('div'); d.append(h('b', '', v), h('span', '', w)); top.append(d); });
     body.append(top);
-    const rec = h('div', 'rq-rec'), state = h('div', 'faint small', 'Reading the record');
+    const rec = h('div', 'rq-rec');
     body.append(rec);
-    rec.append(state);
+    readRecord(rec, row);
+  }
+  function readRecord(rec, row) {
+    const state = h('div', 'faint small', 'Reading the record');
+    rec.replaceChildren(state);
     if (!row.head || !row.turn) { state.textContent = 'No records'; return; }
     Promise.all([
       API.get(`/api/heads/${enc(row.head)}/trace?turn=${enc(row.turn)}&view=outline`),
       API.get(`/api/heads/${enc(row.head)}/capture`),
     ]).then(([res, cap]) => {
+      // splice answers 400 where it keeps nothing under this turn; anything else unanswered says nothing about it
+      if (!res.ok && res.status !== 400) {
+        const again = h('button', 'btn quiet press', 'Retry'); again.type = 'button';
+        again.addEventListener('click', () => readRecord(rec, row));
+        state.replaceChildren('Could not read the record: ' + Deck.why(res) + ' ', again);
+        return;
+      }
       const records = (res.ok && res.body && res.body.records) || [];
       if (!records.length) {
         const kept = cap.ok && cap.body ? cap.body : null;
@@ -133,9 +144,9 @@ window.DeckRequest = (() => {
     const attempts = records.filter(x => x.kind === 'attempt').map((a, i) => ({
       url: a.url ?? null, start: Math.max(0, (a.ts ?? started) - (a.durationMs ?? 0) - started), ms: a.durationMs ?? 0,
       status: a.response?.status ?? null, failure: a.failure ?? null, headers: a.request?.headers ?? {}, resHeaders: a.response?.headers ?? null,
-      body: bodyOf(row, a.request, `attempt:${i}`, 'request'), response: bodyOf(row, a.response, `attempt:${i}`, 'response', a.response && a.response.body_deferred ? 'body' : 'text'),
+      body: bodyOf(row, a.request, `attempt:${i}`, 'request'), response: bodyOf(row, a.response, `attempt:${i}`, 'response', 'text'),
     }));
-    const cut = Boolean(turn.client?.truncated || turn.answer?.truncated);
+    const cutNote = () => h('div', 'faint small', 'Cut at 16M characters');
     const panes = {
       sent: () => {
         const box = h('div', 'rq-pane');
@@ -144,7 +155,7 @@ window.DeckRequest = (() => {
         box.append(line);
         const b = bodyFold('Body', bodyOf(row, turn.client, 'turn', 'client'));
         box.append(b || h('div', 'faint small', 'Not reported'));
-        if (cut) box.append(h('div', 'faint small', 'Cut at 16M characters'));
+        if (turn.client?.truncated) box.append(cutNote());
         return box;
       },
       attempts: () => {
@@ -168,11 +179,12 @@ window.DeckRequest = (() => {
       returned: () => {
         const box = h('div', 'rq-pane'), an = turn.answer || {};
         const st = h('div', 'rq-line'); st.append(h('span', 'rq-status', an.status != null ? String(an.status) : '—'));
-        const back = an.body_deferred ? { url: `/api/heads/${enc(row.head)}/trace/document?${new URLSearchParams({ turn: row.turn, record: 'turn', section: 'answer' })}` } : an.body != null ? { value: jsonOf(an.body) } : null;
+        const back = bodyOf(row, an, 'turn', 'answer');
         const stop = back && back.value && typeof back.value === 'object' ? back.value.stop_reason || back.value.status : null;
         if (stop) st.append(h('span', 'faint', STOP_WORD[stop] || stop));
         box.append(st);
         box.append(bodyFold('Response', back) || h('div', 'faint small', 'Not reported'));
+        if (an.truncated) box.append(cutNote());
         return box;
       },
     };

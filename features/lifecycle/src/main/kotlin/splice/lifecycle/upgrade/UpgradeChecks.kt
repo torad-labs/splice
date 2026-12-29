@@ -81,20 +81,22 @@ public class UpgradeChecks(
     }
 
     private fun read(startedAt: Long, beta: Boolean): UpgradeSnapshot {
-        val staging = Files.createTempDirectory(CHECK_STAGING_PREFIX)
-        val answer = Cancellables.runCatchingCancellable {
-            if (beta) {
-                channel.newest(beta = true)
-            } else {
-                release.latest(ReleaseUrls.base(null, env("SPLICE_RELEASE_BASE_URL"), env), staging)
-            }
-        }
-        discard(staging)
+        val answer = Cancellables.runCatchingCancellable { if (beta) channel.newest(beta = true) else stable() }
         val failure = answer.exceptionOrNull()
         return when (val read = answer.getOrNull()) {
             is Upgraded.Ok -> UpgradeSnapshot(UpgradeReadState.READ, read.value, startedAt, null)
             is Upgraded.Refused -> notRead(read.reason)
             null -> notRead(failure?.let { SafeFailureText.render(it) } ?: "the read did not finish")
+        }
+    }
+
+    /** The stable channel's newest, off the published launcher, which needs a folder to be checked in. */
+    private fun stable(): Upgraded<String> {
+        val staging = Files.createTempDirectory(CHECK_STAGING_PREFIX)
+        try {
+            return release.latest(ReleaseUrls.base(null, env("SPLICE_RELEASE_BASE_URL"), env), staging)
+        } finally {
+            discard(staging)
         }
     }
 

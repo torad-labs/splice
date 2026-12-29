@@ -59,6 +59,7 @@ describe("source-scored MCP search comparison", () => {
       (value: ObjectValue) => { (value.value as ObjectValue).tools = [declarations[0]!, declarations[1]!]; },
       (value: ObjectValue) => { ((value.value as ObjectValue).tools as ObjectValue[])[0] = { name: "mcp__foreign__echo", description: "foreign" }; },
       (value: ObjectValue) => { ((value.value as ObjectValue).tools as ObjectValue[])[0] = { ...declarations[0]!, description: "fabricated" }; },
+      (value: ObjectValue) => { ((value.value as ObjectValue).tools as ObjectValue[])[0] = { description: declarations[0]!.description, name: declarations[0]!.name }; },
     ];
     for (const mutation of mutations) {
       const candidate = packets(); changeResult(candidate, 0, mutation);

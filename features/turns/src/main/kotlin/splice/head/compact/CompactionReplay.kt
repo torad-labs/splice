@@ -39,19 +39,16 @@ internal class CompactionReplay(
     private val lock = Any()
     private val entries = LinkedHashMap<String, Entry>()
 
-    /** Null without a session: a retry cannot be tied to its first attempt. The hash is the body
-     *  BEFORE the compaction tail when the preparation recorded one (TurnMeta.compactionRequestHash):
-     *  a project resolved late or an instructions file edited between attempts changes the tail,
-     *  never the client's bytes, and the client is retrying THIS compaction (review 2026-09-14). */
-    fun key(meta: TurnMeta, upstreamBody: String): String? =
-        key(meta.scope.sessionId, upstreamBody, meta.compaction.requestHash)
-
     fun key(sessionId: String?, upstreamBody: String, bodyHash: String? = null): String? {
         val session = sessionId?.takeIf { it.isNotBlank() } ?: return null
         return "$session:${bodyHash ?: sha256Hex(upstreamBody)}"
     }
 
-    /** A recorded reply carries the first request's usage units; only replay it to a request using the same units. */
+    /** Null without a session: a retry cannot be tied to its first attempt. The hash is the body
+     *  BEFORE the compaction tail when the preparation recorded one (TurnMeta.compaction):
+     *  a project resolved late or an instructions file edited between attempts changes the tail,
+     *  never the client's bytes, and the client is retrying THIS compaction (review 2026-09-14).
+     *  A recorded reply carries the first request's usage units; only replay it to a request using the same units. */
     fun key(meta: TurnMeta, upstreamBody: JsonObject, usage: UsageSizing, policyDigest: String? = null): String? =
         key(meta.scope.sessionId, upstreamBody, meta.compaction.requestHash)?.let {
             "$it:${usage.contextWindow}:${usage.factor}" + (policyDigest?.let { digest -> ":$digest" } ?: "")
@@ -62,10 +59,8 @@ internal class CompactionReplay(
         return "$session:${bodyHash ?: this.bodyHash(upstreamBody)}"
     }
 
-    /** The hash [key] uses for a body: exposed so the preparation can record it before tailing. */
-    fun bodyHash(body: String): String = sha256Hex(body)
-
-    /** Hashes the borrowed wire tree without creating a body string or UTF-8 array. */
+    /** The hash [key] uses for a body, exposed so the preparation can record it before tailing. Hashes the borrowed
+     *  wire tree without creating a body string or UTF-8 array. */
     fun bodyHash(body: JsonObject): String {
         val digest = MessageDigest.getInstance("SHA-256")
         DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(body, it) }

@@ -35,27 +35,15 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
-import splice.app.control.HeadSources
-import splice.app.control.ManagedHead
-import splice.app.control.UsageWarning
-import splice.app.control.UsageWarningSource
+import splice.app.control.StandInHead
+import splice.app.control.awaitPort
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
-import splice.core.testing.TestPorts
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
+import splice.app.control.managedStandIn
 import splice.lifecycle.restart.DaemonSupervised
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -87,7 +75,7 @@ class DrainingRestartTest {
         key = mgmt.get()
         control = controlServerFor(
             port = 0,
-            heads = mapOf(HEAD_KEY to managedHead()),
+            heads = mapOf(HEAD_KEY to managedStandIn(StandInHead(HEAD_KEY))),
             config = ConfigService(paths),
             runtime = ControlRuntime(shutdownDaemon = { drains.incrementAndGet() }),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
@@ -105,7 +93,7 @@ class DrainingRestartTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a supervised daemon takes the drain and answers 202 draining`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         supervised = true
         drains.set(0)
         val response = post()
@@ -123,7 +111,7 @@ class DrainingRestartTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a daemon with no successor wired refuses and takes no drain`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         supervised = false
         drains.set(0)
         val response = post()
@@ -146,7 +134,7 @@ class DrainingRestartTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an unwired supervision probe is refused by NAME, differently from no successor`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         drains.set(0)
         control.fixture.lifecycle.supervised = null
         val response = post()
@@ -164,43 +152,8 @@ class DrainingRestartTest {
         client.post("$url/api/daemon/restart") { header("Authorization", "Bearer $key") }
     }
 
-    private fun managedHead(): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = HEAD_KEY
-            override val label: String = key
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = object : AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = AuthDescription(false, "test", emptyMap())
-        },
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-    )
-
     private suspend fun awaitDrains(expected: Int) {
         val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
         while (drains.get() < expected && System.nanoTime() < deadline) delay(POLL_MS)
-    }
-
-    private suspend fun awaitPort() {
-        val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (TestPorts.listening(port)) return
-            delay(POLL_MS)
-        }
-        error("the control server never bound :$port")
     }
 }

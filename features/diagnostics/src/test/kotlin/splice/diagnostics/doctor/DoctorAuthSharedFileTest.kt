@@ -55,6 +55,14 @@ class DoctorAuthSharedFileTest {
             "remove `file` from [providers.codex] auth in splice.toml, then: splice login head-codex",
             shared.single().fix,
         )
+        // The gateway serves a provider no head runs, and that provider shares the app's file all the same.
+        val headless = authChecks(topology("codex" to "~/.codex/auth.json").copy(heads = emptyMap()))
+            .single { it.detail.contains("Codex CLI / ChatGPT app") }
+        assertTrue(headless.detail.startsWith("codex signs in with"), headless.detail)
+        assertEquals(
+            "remove `file` from [providers.codex] auth in splice.toml, then: splice login codex",
+            headless.fix,
+        )
     }
 
     @Test

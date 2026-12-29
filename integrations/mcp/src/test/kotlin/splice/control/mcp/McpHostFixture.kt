@@ -105,6 +105,7 @@ abstract class McpHostFixture {
         initializeTimeout: Duration = 1.minutes,
         shutdownDirectory: Path? = null,
         inProcess: InProcessMcp? = null,
+        heldInitialize: Path? = null,
     ): McpHost {
         requestBudget = requestTimeout
         idleBudget = idleTimeout
@@ -116,6 +117,9 @@ abstract class McpHostFixture {
             put("alias", FakeMcpServer.entry())
             put("fake2", FakeMcpServer.entry(mapOf("FAKE2" to "1") + shutdownEnv))
             put("fake3", FakeMcpServer.entry(mapOf("FAKE2" to "2") + shutdownEnv))
+            heldInitialize?.let {
+                put("held", FakeMcpServer.entry(mapOf(FakeMcpServer.HELD_INITIALIZE to it.toString())))
+            }
             put("remote", json.parseToJsonElement("""{"type":"http","url":"https://x/mcp"}"""))
         }
         val sharing = McpSharing(true, emptySet(), "http://127.0.0.1:1/mcp/", { "k" }, DirectoryProbe { false })

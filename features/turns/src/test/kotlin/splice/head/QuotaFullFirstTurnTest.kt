@@ -21,9 +21,6 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.QuotaSnapshot
@@ -40,12 +37,6 @@ private const val SIX_DAYS_S = 6L * 24 * 3_600
 private const val SEVEN_DAY_S = 7L * 24 * 3_600
 private const val MESSAGES_BODY =
     """{"model":"gpt-5.6-sol","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hello"}]}"""
-
-private class QuotaFullAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class QuotaFullFirstTurnTest {
@@ -70,7 +61,7 @@ class QuotaFullFirstTurnTest {
                     name = ProviderName(key = "codex", label = "claudex"),
                     catalog = solCatalog(),
                     pinnedModel = "gpt-5.6-sol",
-                    auth = QuotaFullAuth(),
+                    auth = FixedBearerAuth(),
                     locations = ProviderLocations(baseUrl = mock.baseUrl),
                     watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
                 ),

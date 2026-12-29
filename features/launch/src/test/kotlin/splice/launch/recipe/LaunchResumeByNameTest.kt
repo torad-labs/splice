@@ -90,12 +90,16 @@ class LaunchResumeByNameTest(@param:TempDir private val tmp: Path) {
 
     @Test
     fun `an id resumes the session as a copy on this command's model`() {
-        session(NIGHT_RUN, "night-run", model = "k3-256k")
+        val original = session(NIGHT_RUN, "night-run", model = "k3-256k")
 
         val recipe = (launch("-r", NIGHT_RUN) as? LaunchOutcome.Ready)?.recipe ?: error("the id was refused")
 
         assertTrue(recipe.warning.orEmpty().contains("goes on here as its copy"), "said in words: ${recipe.warning}")
-        assertTrue(NIGHT_RUN !in recipe.argv, "the client resumes the copy, not the session itself: ${recipe.argv}")
+        val (flag, copy) = recipe.argv.takeLast(2)
+        assertEquals("-r", flag)
+        assertTrue(copy != NIGHT_RUN, "the client resumes the copy, not the session itself: ${recipe.argv}")
+        assertTrue("\"model\":\"gpt-5.6-sol\"" in Files.readString(folder.resolve("$copy.jsonl")))
+        assertTrue("\"model\":\"k3-256k\"" in Files.readString(original), "the session itself keeps its model")
     }
 
     @Test

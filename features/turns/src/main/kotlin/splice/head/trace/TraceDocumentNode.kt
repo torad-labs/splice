@@ -141,7 +141,11 @@ internal class TraceDocumentNode(private val input: TraceDocumentText) {
             if (next == null) ended = true else result.append(next)
         }
         // Keep UTF-16 pairs together across independently encoded response pages.
-        if (!ended && result.lastOrNull()?.isHighSurrogate() == true) nextText(quoted)?.let { result.append(it) }
-        return result.toString() to ended
+        if (!ended && result.lastOrNull()?.isHighSurrogate() == true) {
+            val low = nextText(quoted)
+            if (low == null) ended = true else result.append(low)
+        }
+        // A page that stopped at its limit is the last one when only the text's end follows.
+        return result.toString() to (ended || input.peek() == (if (quoted) '"' else null))
     }
 }

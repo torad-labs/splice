@@ -410,7 +410,6 @@ class IndependentSourceRoundTest {
             ProcessDispatchers().io() + CoroutineExceptionHandler { _, failure -> completionFailures.add(failure) },
         )
         private val first = CompletableDeferred<Unit>()
-        val entered = CompletableDeferred<Unit>()
         val observed: CompletableDeferred<Unit> get() = first
         var reading: Deferred<RoundResult>? = null
         override fun resumesSource(): Boolean = first.isCompleted && reading?.isActive == true
@@ -431,7 +430,6 @@ class IndependentSourceRoundTest {
                     ),
                 )
             }
-            entered.complete(Unit)
             val redirected = postRound as RedirectableRoundPost
             val reader = Reader(first)
             reading = scope.async {

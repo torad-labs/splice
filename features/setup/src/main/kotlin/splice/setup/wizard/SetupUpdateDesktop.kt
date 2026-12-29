@@ -94,6 +94,7 @@ internal class SetupUpdateDesktop(
         if (agy == null) return SetupUpdate.Outcome(SetupOffer.NOTHING)
         val report = checks.agyCheck.check(agy)
         return when {
+            report.login == AgyLogin.RESTART_FAILED -> SetupUpdate.Outcome(SetupOffer.DONE, open = 1)
             report.loginRan -> SetupUpdate.Outcome(SetupOffer.DONE)
             report.authStatus == AgyAuthStatus.SIGNED_OUT -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
             else -> SetupUpdate.Outcome(SetupOffer.NOTHING)

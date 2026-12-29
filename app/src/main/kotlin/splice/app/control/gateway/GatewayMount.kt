@@ -102,9 +102,14 @@ internal class GatewayMount(
             if (writeError != null) {
                 NoStoreReply(HttpStatusCode.InternalServerError, errorJson(writeError))
             } else {
-                daemon.publishAgain()
+                val unwritten = daemon.publishAgain()
                 val fresh = snapshot.build(daemon, opened, config)
-                NoStoreReply(HttpStatusCode.OK, JsonObject(fresh + ("applied" to JsonPrimitive(true))))
+                val extras = buildJsonObject {
+                    put("applied", true)
+                    // the choice is saved; these Desktop folders still hold the list from before it, each with why
+                    if (unwritten.isNotEmpty()) put("not_published", JsonArray(unwritten.map(::JsonPrimitive)))
+                }
+                NoStoreReply(HttpStatusCode.OK, JsonObject(fresh + extras))
             }
         }
     }
@@ -149,7 +154,8 @@ internal class GatewayMount(
         valid: DefaultsParse.Valid,
     ): NoStoreReply {
         val knobPatch = applyKnobs(valid.knobs)
-        val rejection = rejectedAnswer(knobPatch) ?: applyStartingModels(opened, valid)
+        val changed = knobPatch?.applied?.keys.orEmpty().toList()
+        val rejection = rejectedAnswer(knobPatch) ?: applyStartingModels(opened, valid, changed)
         if (rejection != null) return rejection
         val fresh = snapshot.build(daemon, opened, config)
         val extras = mutableMapOf<String, JsonElement>(
@@ -167,7 +173,12 @@ internal class GatewayMount(
         return NoStoreReply(HttpStatusCode.BadRequest, payload)
     }
 
-    private suspend fun applyStartingModels(opened: DesktopService, valid: DefaultsParse.Valid): NoStoreReply? {
+    /** The starting models set, or the answer when one is refused, which names what this request changed before it. */
+    private suspend fun applyStartingModels(
+        opened: DesktopService,
+        valid: DefaultsParse.Valid,
+        knobs: List<String>,
+    ): NoStoreReply? {
         val terminalRefusal = if (valid.hasTerminalModel) {
             opened.claude.setDefaultModel(valid.terminalModel) as? DesktopAct.Refused
         } else {
@@ -178,8 +189,12 @@ internal class GatewayMount(
         } else {
             null
         }
-        val refused = terminalRefusal ?: desktopRefusal
-        return refused?.let { NoStoreReply(HttpStatusCode.fromValue(it.status), errorJson(it.why)) }
+        val refused = terminalRefusal ?: desktopRefusal ?: return null
+        val terminalSet = terminalRefusal == null && valid.hasTerminalModel
+        val saved = if (terminalSet) knobs + "terminal_starting_model" else knobs
+        val said = if (saved.isEmpty()) refused.why else "${refused.why} (saved before this: ${saved.joinToString()})"
+        val body = JsonObject(errorJson(said) + ("saved" to JsonArray(saved.map(::JsonPrimitive))))
+        return NoStoreReply(HttpStatusCode.fromValue(refused.status), body)
     }
 
     private fun applyKnobs(knobs: Map<String, KnobInput>): PatchResult? =

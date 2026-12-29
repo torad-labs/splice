@@ -12,6 +12,7 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
@@ -27,33 +28,24 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.budget.BudgetBlock
 import splice.core.budget.HeadBudget
 import splice.core.budget.NoHeadBudget
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.turn.WatchdogBudget
-import splice.dialect.anthropic.PassthroughProvider
-import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.HeadServer
+import splice.head.HeldKeyAuth
+import splice.head.fableCatalog
+import splice.head.fableProvider
 import splice.head.headDeps
 import splice.head.headStores
 import splice.head.quotaFor
 import splice.storage.ActivityDays
 import splice.storage.io.AsyncFileIo
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
-import kotlin.time.Duration.Companion.seconds
 
 private const val TOKEN = "test-inference-token"
 
@@ -72,12 +64,6 @@ private val ANSWER = listOf(
     """{"type":"message_stop"}""",
 ).joinToString("") { "data: $it\n\n" }
 
-private class ApiKeyAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.ApiKey("upstream-key", "x-api-key", "")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
-
 private object Refusing : HeadBudget {
     override fun admit(): BudgetBlock =
         BudgetBlock("the day's budget is spent", "spent=1 limit=1", "\$1.00", Instant.EPOCH)
@@ -92,11 +78,7 @@ class PerfRowTraceTurnTest {
     private val heads = mutableListOf<HeadServer>()
     private lateinit var tmp: Path
 
-    private val catalog = ModelCatalog(
-        discoveryPrefix = "claude-splice--",
-        models = listOf(ModelEntry("claude-fable-5", "Claude Fable 5", contextWindow = 200_000)),
-        defaultContextWindow = 200_000,
-    )
+    private val catalog = fableCatalog()
 
     @BeforeAll
     fun setUp(@TempDir tempDir: Path) {
@@ -124,17 +106,7 @@ class PerfRowTraceTurnTest {
     private fun start(traced: Boolean, budget: HeadBudget = NoHeadBudget): Head {
         val id = heads.size
         val traceDir = tmp.resolve("trace-$id")
-        val provider = PassthroughProvider(
-            tuning = ProviderTuning(
-                name = ProviderName(key = "anthropic", label = "claude-splice"),
-                catalog = catalog,
-                pinnedModel = "claude-fable-5",
-                auth = ApiKeyAuth(),
-                locations = ProviderLocations(baseUrl = "http://127.0.0.1:${upstream.address.port}"),
-                watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-            ),
-            quirks = PassthroughQuirks(providerTag = "claude-splice"),
-        )
+        val provider = fableProvider(catalog, HeldKeyAuth("upstream-key"), "http://127.0.0.1:${upstream.address.port}")
         val days = ActivityDays(traceDir, "anthropic", 7, ownerOnly = true)
         val trace = if (traced) splice.head.syntheticTraceStore(days, "anthropic", BODY_CAP) else null
         val server = HeadServer(
@@ -153,14 +125,15 @@ class PerfRowTraceTurnTest {
         return Head(server, tmp.resolve("perf-$id.jsonl"), traceDir)
     }
 
-    private fun turn(head: Head): HttpStatusCode = runBlocking {
+    private suspend fun post(head: Head): HttpResponse =
         client.post("http://127.0.0.1:${head.server.port}/v1/messages") {
             header("Authorization", "Bearer $TOKEN")
             header("Content-Type", "application/json")
             header("x-claude-code-session-id", "sess-v4345")
             setBody(REQUEST)
-        }.status
-    }
+        }
+
+    private fun turn(head: Head): HttpStatusCode = runBlocking { post(head).status }
 
     private fun lines(file: Path): List<JsonObject> =
         Files.readAllLines(file).map { json.parseToJsonElement(it).jsonObject }
@@ -177,15 +150,10 @@ class PerfRowTraceTurnTest {
     }
 
     @Test
-    fun `an untraced turn's perf row names the response the client saw and its full session`() {
+    fun `an untraced turn's perf row names the response the client saw and its full session, and no trace turn`() {
         val head = start(traced = false)
         val reply = runBlocking {
-            val response = client.post("http://127.0.0.1:${head.server.port}/v1/messages") {
-                header("Authorization", "Bearer $TOKEN")
-                header("Content-Type", "application/json")
-                header("x-claude-code-session-id", "sess-v4345")
-                setBody(REQUEST)
-            }
+            val response = post(head)
             response.status to response.bodyAsText()
         }
         assertEquals(HttpStatusCode.OK, reply.first)
@@ -198,6 +166,7 @@ class PerfRowTraceTurnTest {
         assertEquals(responseId, row.text("response_message_id"), "the exact id Claude Code recorded")
         assertEquals("sess-v4345", row.text("session_id"), "the lookup needs the full session id")
         assertEquals("1", row.text("attempts"), "upstream attempts are measured even without trace")
+        assertNull(row["turn"], "no trace, no turn")
     }
 
     @Test
@@ -222,15 +191,5 @@ class PerfRowTraceTurnTest {
         assertEquals("error:budget-blocked", row.text("outcome"))
         assertEquals("0", row.text("attempts"), "a local refusal made no upstream send")
         assertEquals(traced, row.text("turn"), "the refusal's row names its trace turn")
-    }
-
-    @Test
-    fun `a head that keeps no trace writes a row with no turn`() {
-        val head = start(traced = false)
-
-        assertEquals(HttpStatusCode.OK, turn(head))
-
-        assertTrue(AsyncFileIo.drain(), "the file lane drained")
-        assertNull(lines(head.perf).single()["turn"], "no trace, no turn")
     }
 }

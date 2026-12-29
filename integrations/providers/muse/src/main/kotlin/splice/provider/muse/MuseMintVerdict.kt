@@ -29,9 +29,7 @@ internal class MuseMintVerdict(
                 log("[muse-auth] subscription inactive; the next message asks again$action")
             }
             is MuseMintAttempt.RateLimited -> {
-                val holdMs = (attempt.retryAfterMs ?: DEFAULT_RATE_HOLD_MS)
-                    .coerceIn(DEFAULT_RATE_HOLD_MS, MAX_MINT_HOLD_MS)
-                holds.recordRetry(snapshot, holdMs)
+                holds.recordRetry(snapshot, attempt.holdMs)
                 log("[muse-auth] key mint rate limited; retry held")
             }
             is MuseMintAttempt.Denied -> {

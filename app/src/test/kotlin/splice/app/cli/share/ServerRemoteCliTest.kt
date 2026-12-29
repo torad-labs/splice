@@ -79,7 +79,7 @@ class ServerRemoteCliTest {
     /** A laptop with a command of its own, `plain`, and splice's launch shim, whose daemon is down. */
     private fun laptop() {
         Files.createDirectories(dir.resolve("share"))
-        Files.writeString(dir.resolve("share/splice-launch"), "#!/bin/sh\n")
+        Files.writeString(dir.resolve("share/splice-launch"), "#!/bin/sh\n").toFile().setExecutable(true)
         val toml = """
             [daemon]
             control_port = ${TestPorts.reserve()}

@@ -3,41 +3,34 @@
 // finding names it as `providers.<p>.models[<id>]`, with `.<key>` after it for one setting of that row.
 package splice.topology
 
+import kotlinx.serialization.json.JsonPrimitive
+import splice.core.capability.TomlValueRead
+import splice.core.topology.toml.TomlEntry
+import splice.core.topology.toml.TomlKind
+import splice.core.topology.toml.TomlScan
+
 internal class ModelRowLine {
     private val path = Regex("""^providers\.([^.\[]+)\.models\[(.+)]((?:\.\w+)?)$""")
-    private val quoted = Regex("^\"([^\"]*)\"")
 
     /** The line of [findingPath]'s key inside its row, else the row's header line; null when [findingPath] names no
      *  row or the file holds no such row. */
     fun of(text: String, findingPath: String): Int? {
         val (provider, id, key) = path.matchEntire(findingPath)?.destructured ?: return null
-        val header = "[[providers.$provider.models]]"
-        var row: Row? = null
-        for ((index, raw) in text.lines().withIndex()) {
-            val line = raw.trim()
-            if (line.startsWith("[")) {
-                val done = row?.takeIf { it.id == id }
-                if (done != null) return done.lineOf(key)
-                row = if (line.replace(" ", "").replace("\"", "") == header) Row(index + 1) else null
-            } else {
-                row?.read(line, index + 1)
-            }
-        }
-        return row?.takeIf { it.id == id }?.lineOf(key)
+        val table = listOf("providers", provider, "models")
+        val entries = TomlScan(text).entries()
+        return entries.withIndex()
+            .filter { (_, entry) -> entry.kind == TomlKind.ARRAY_TABLE && entry.path == table }
+            .map { (at, header) -> Row(text, header, entries.drop(at + 1).takeWhile { it.kind == TomlKind.KEY }) }
+            .firstOrNull { it.id == id }?.lineOf(key.removePrefix("."))
     }
 
-    /** One `[[providers.<p>.models]]` entry as it is read: its header line, its id, and the line of each key. */
-    private inner class Row(private val header: Int) {
-        var id: String? = null
-        private val keys = mutableMapOf<String, Int>()
+    /** One `[[providers.<p>.models]]` entry of [text]: its header and its own keys. */
+    private class Row(private val text: String, private val header: TomlEntry, private val keys: List<TomlEntry>) {
+        val id: String? = stated("id")
+            ?.let { TomlValueRead(text.substring(it.valueStart, it.valueEnd)).read() as? JsonPrimitive }?.content
 
-        fun read(line: String, at: Int) {
-            if (line.startsWith("#") || !line.contains('=')) return
-            val key = line.substringBefore('=').trim()
-            keys[key] = at
-            if (key == "id") id = quoted.find(line.substringAfter('=').trim())?.groupValues?.get(1)
-        }
+        fun lineOf(key: String): Int = text.substring(0, (stated(key) ?: header).start).count { it == '\n' } + 1
 
-        fun lineOf(key: String): Int = keys[key.removePrefix(".")] ?: header
+        private fun stated(key: String): TomlEntry? = keys.lastOrNull { it.path == header.path + key }
     }
 }

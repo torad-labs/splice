@@ -21,7 +21,7 @@ internal class McpBridgeWire(
         val errorStatus = when {
             !exchange.requestMethod.equals("POST", ignoreCase = true) -> METHOD_NOT_ALLOWED_CODE
             !MessageDigest.isEqual(auth, expectedAuth) -> HttpStatus.UNAUTHORIZED
-            !isKnownServer(name) -> HttpStatus.NOT_FOUND
+            name !in servers -> HttpStatus.NOT_FOUND
             else -> null
         }
         if (errorStatus != null) send(exchange, errorStatus, "")
@@ -60,8 +60,6 @@ internal class McpBridgeWire(
             exchange.sendResponseHeaders(status, -1)
         }
     }
-
-    private fun isKnownServer(name: String): Boolean = name.isNotEmpty() && '/' !in name && name in servers
 }
 
 internal const val MCP_WIRE_PREFIX: String = "/mcp/"

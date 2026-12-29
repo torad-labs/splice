@@ -845,7 +845,6 @@ no-entrance	features/turns/src/test/kotlin/splice/head/ActivityLabelTest.kt	11
 no-entrance	features/turns/src/test/kotlin/splice/head/ClientKeepaliveFailureTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/GatewayStateAbsenceTest.kt	4
 no-entrance	features/turns/src/test/kotlin/splice/head/HeadFileWriteCleanupTest.kt	1
-no-entrance	features/turns/src/test/kotlin/splice/head/MessageEdgesTest.kt	3
 no-entrance	features/turns/src/test/kotlin/splice/head/PacedBurstTest.kt	15
 no-entrance	features/turns/src/test/kotlin/splice/head/PlanLimitSentenceTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/PolledStoreReadTest.kt	4

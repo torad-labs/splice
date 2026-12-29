@@ -87,7 +87,11 @@ public class TailnetPeerInbox(
         val key: String get() = peer?.key ?: address
     }
 
-    override suspend fun send(machine: String, body: JsonObject?): SharePeerAnswer = shared(received(machine, body))
+    /** A message that its sender may have sent before is under `unconfirmed`, and otherwise as any other. */
+    override suspend fun send(machine: String, body: JsonObject?): SharePeerAnswer {
+        val repeat = body?.get(REPEAT_FIELD) as? JsonObject ?: return shared(received(machine, body))
+        return shared(received(machine, JsonObject(repeat + body)))
+    }
 
     /** Only what a caller may address a session by, and whether it is up: never a socket, key, pid or webhook. The
      *  peers and seats, then each plain Claude Code session none of them stands for, by its name and session id. */
@@ -181,7 +185,7 @@ public class TailnetPeerInbox(
     }
 
     private fun turn(kept: Answered?, body: JsonObject): IdTurn =
-        if (kept != null || body["unconfirmed"] == JsonPrimitive(true)) IdTurn.Unconfirmed else IdTurn.Fresh
+        if (kept != null || body[REPEAT_FIELD] is JsonObject) IdTurn.Unconfirmed else IdTurn.Fresh
 
     private fun keep(key: String, sent: Answered) {
         if (!sent.went && !sent.mayHaveArrived) return
@@ -257,6 +261,8 @@ public class TailnetPeerInbox(
     private fun shared(answer: PeerAnswer): SharePeerAnswer =
         SharePeerAnswer(answer.status.value, answer.body, answer.retryAfter)
 }
+
+private const val REPEAT_FIELD = "unconfirmed"
 
 // why: the sender a session sees for a message from a machine's shell, with no registered peer behind it.
 private const val SHELL_SENDER = "shell"

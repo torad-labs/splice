@@ -6,8 +6,6 @@ import splice.usage.perf.history.PerfEvidenceQuery
 import splice.usage.perf.history.PerfObservationConsumer
 import splice.usage.perf.history.PerfPartitionedObservationConsumer
 import splice.usage.perf.history.PerfRequestPartitions
-import splice.usage.sources.PerfLineReader
-import splice.usage.sources.observability.cursor.PERF_CURSOR_MAX_LINE_BYTES
 import splice.usage.sources.observability.cursor.PerfReadIssue
 import splice.usage.sources.observability.cursor.PerfReadRefusal
 
@@ -30,13 +28,7 @@ internal class PerfEvidenceStreamScan(
     }
 
     private fun read(segment: PerfEvidenceSegment, seen: PerfEvidenceDedup) {
-        val reader = PerfLineReader(segment.channel, 0L, segment.end, PERF_CURSOR_MAX_LINE_BYTES)
-        var raw = reader.next()
-        while (raw != null) {
-            population.work.charge(raw.toByteArray(Charsets.UTF_8).size.toLong())
-            if (reader.terminated) record(raw, segment.head, seen) else issue("evidence_uncommitted_tail")
-            raw = reader.next()
-        }
+        population.lines(segment, ::issue) { record(it, segment.head, seen) }
     }
 
     private fun record(raw: String, head: String, seen: PerfEvidenceDedup) {

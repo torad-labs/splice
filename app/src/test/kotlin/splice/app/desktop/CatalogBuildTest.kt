@@ -73,11 +73,24 @@ internal class CatalogBuildTest {
 
     @Test
     fun `one of Claude's own models keeps the levels its list names and is given no others`() {
-        val entry = ModelEntry(id = "claude-opus-5-5", contextWindow = 200_000)
+        // Neither splice's own low, medium and high nor its high default, so what comes back is the list's.
+        val listed = ModelEntry(
+            id = "claude-opus-5-5",
+            contextWindow = 200_000,
+            listed = DiscoveredModel(
+                id = "claude-opus-5-5",
+                runtimeMetadata = ModelRuntimeMetadata(
+                    listing = ModelListing(efforts = listOf("medium", "max"), defaultEffort = "medium"),
+                ),
+            ),
+        )
+        val named = build.of(listOf(CatalogSource("claude", catalogOf(listed)))).models.single()
+        assertEquals(listOf("medium", "max"), named.reasoningLevels)
+        assertEquals("medium", named.defaultReasoningLevel)
 
-        val model = build.of(listOf(CatalogSource("claude", catalogOf(entry)))).models.single()
-
-        assertEquals(emptyList<String>(), model.reasoningLevels)
+        val bare = listed.copy(listed = null)
+        val unnamed = build.of(listOf(CatalogSource("claude", catalogOf(bare)))).models.single()
+        assertEquals(emptyList<String>(), unnamed.reasoningLevels)
     }
 
     @Test
@@ -269,7 +282,10 @@ internal class CatalogBuildTest {
                 CatalogSource("work", refreshed),
                 CatalogSource("other", refreshed.copy(vendorBaseUrl = "https://$host.example/v1")),
             )
-            assertTrue(build.of(sources).models.all { it.description.isEmpty() }, host)
+            val served = build.of(sources).models
+            val expected = listOf("work", "other").flatMap { provider -> bare.map { provider to it.id }.distinct() }
+            assertEquals(expected, served.map { it.provider to it.id }, host)
+            assertTrue(served.all { it.description.isEmpty() }, host)
         }
     }
 

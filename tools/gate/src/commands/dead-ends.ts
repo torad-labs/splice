@@ -15,6 +15,10 @@ export function deadEnds(argv: readonly string[]): number {
     console.error(`gate dead-ends: unknown argument ${option}`);
     return 2;
   }
+  if (argv.length > 1) {
+    console.error(`gate dead-ends: takes one option at a time, not ${argv.join(" ")}`);
+    return 2;
+  }
   const { repoRoot } = layout();
   const hits = handBacks(repoRoot);
   if (option === "--list") {

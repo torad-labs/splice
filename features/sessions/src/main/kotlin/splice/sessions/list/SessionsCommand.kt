@@ -70,7 +70,7 @@ public class SessionsCommand(
         val name = shownName(s) ?: s.process.pid?.let { "pid $it" } ?: "?"
         val head = headLabel(s.route) + accountText(account)
         val model = account?.model?.let { "  ${clean(it)}" }.orEmpty()
-        val cwd = shortCwd(clean(s.process.cwd.orEmpty()).replaceFirst(home, "~"))
+        val cwd = shortCwd(fromHome(clean(s.process.cwd.orEmpty()), home))
         val age = listOfNotNull(ago("started", now, s.process.startedAt), ago("updated", now, s.process.updatedAt))
             .joinToString(", ").ifEmpty { "never updated" }
         val availability = s.availability.name.lowercase()
@@ -116,6 +116,10 @@ public class SessionsCommand(
     private fun clean(text: String): String = local.shown(text)
 
     private fun quoted(name: String): String = name.replace("\\", "\\\\").replace("\"", "\\\"")
+
+    /** [cwd] with the home folder it starts in written as `~`. */
+    private fun fromHome(cwd: String, home: String): String =
+        if (cwd == home || cwd.startsWith("$home/")) "~" + cwd.removePrefix(home) else cwd
 
     private fun shortCwd(cwd: String): String = if (cwd.length > CWD_MAX) "…" + cwd.takeLast(CWD_MAX) else cwd
 

@@ -17,8 +17,6 @@ import splice.core.turn.TurnMeta
 import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.util.WallClock
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.head.trace.TraceRoute
 import splice.head.wire.ClientInbound
 import splice.head.wire.TurnIdMint
@@ -58,10 +56,7 @@ class TraceFailureSentenceTest {
         trace.failureSentence(FAILURE)
         trace.finish("error:conn-reset", PerfSnapshot(emptyMap(), emptyMap()))
         assertTrue(AsyncFileIo.drain())
-        val compact = object : HeadCompactSource {
-            override fun summary(tailN: Int) = CompactView(0, emptyMap(), emptyList())
-        }
-        val heads = TurnsHeadLookup { if (it == "codex") listOf(TurnsHead("codex", compact)) else emptyList() }
+        val heads = TurnsHeadLookup { if (it == "codex") listOf(TurnsHead("codex", NoCompaction)) else emptyList() }
         val route = TraceRoute(heads, { root }, Dispatchers.Unconfined)
         val response = route.read("codex", "turn-1")
         assertEquals(HttpStatusCode.OK, response.status)

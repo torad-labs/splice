@@ -97,6 +97,6 @@ export async function attestCurrentInstallation(options: Map<string, string>): P
   receipt.qualified = findings.length === 0; receipt.seal = sealCurrentReceipt(receipt, key);
   await writeFile(resolve(evidence, "receipt-current.json"), JSON.stringify(receipt, null, 2) + "\n");
   await writeCurrentProgress(receipt, findings, evidence, inputs);
-  console.log(`${receipt.qualified ? "CURRENT_COMPLETE" : "UNQUALIFIED"}: current installation verified against the unchanged complete candidate execution.`);
+  console.log(receipt.qualified ? "CURRENT_COMPLETE: current installation verified against the unchanged complete candidate execution." : "UNQUALIFIED: the current installation does not match the complete candidate execution.");
   if (findings.length) console.log(findings.join("\n")); process.exitCode = findings.length ? 1 : 0;
 }

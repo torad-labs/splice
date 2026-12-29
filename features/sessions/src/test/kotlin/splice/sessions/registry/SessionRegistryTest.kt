@@ -217,9 +217,14 @@ class SessionRegistryTest {
         write(dir, 42, """{"pid":42,"name":"real","updatedAt":$now}""")
         val rows = SessionRegistry(sessionsDir = dir, routeOf = { SessionRoute.Unknown }, clock = { now }).read()
         assertEquals(3, rows.size, "the default liveness probe tolerates every row")
-        rows.filter { (it.process.pid ?: 0L) <= 0L }.forEach {
-            assertEquals(SessionAvailability.GONE, it.availability, it.name)
+        val byName = rows.associateBy { it.name }
+        assertEquals(setOf("zero", "neg", "real"), byName.keys)
+        for ((name, pid) in mapOf("zero" to 0L, "neg" to -5L)) {
+            val row = byName.getValue(name)
+            assertEquals(pid, row.process.pid, "$name is listed with the pid its file holds")
+            assertEquals(SessionAvailability.GONE, row.availability, name)
         }
+        assertEquals(42L, byName.getValue("real").process.pid)
     }
 
     @Test

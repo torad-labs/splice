@@ -6,10 +6,8 @@ package splice.server.ledger
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
@@ -25,13 +23,8 @@ import splice.server.ServerRig
 import splice.server.StandInHead
 import splice.server.profile.ServerMode
 import java.net.InetSocketAddress
-import java.net.URI
 import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -74,24 +67,11 @@ internal class LateRowsTest {
 
     private fun serve(): ServerMode = rig.open(state, listOf(StandInHead(head.address.port)))
 
-    private fun send(key: String): CompletableFuture<HttpResponse<String>> {
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:${rig.port}/claude-team/v1/messages"))
-            .header("Content-Type", "application/json")
-            .header("x-api-key", key)
-            .POST(HttpRequest.BodyPublishers.ofString("""{"model":"m","messages":[]}"""))
-        return http.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString())
-    }
-
     /** The id of the turn the head was just asked. */
     private fun turnAtHead(): String =
         checkNotNull(named.poll(WITHIN_MS, TimeUnit.MILLISECONDS)) { "the turn never reached the head" }
 
-    /** Every row the ledger file holds, oldest first. */
-    private fun rows(): List<JsonObject> {
-        val file = state.resolve("server").resolve("ledger.jsonl")
-        if (!Files.exists(file)) return emptyList()
-        return Files.readAllLines(file).filter(String::isNotBlank).map { Json.parseToJsonElement(it).jsonObject }
-    }
+    private fun rows(): List<JsonObject> = ledgerFileRows(state)
 
     private fun awaitRow(): JsonObject {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WITHIN_MS)
@@ -120,7 +100,7 @@ internal class LateRowsTest {
         serve()
         val key = rig.keyFor("mia@team.example")
 
-        assertEquals(200, send(key).get(WITHIN_MS, TimeUnit.MILLISECONDS).statusCode())
+        assertEquals(200, sendTurn(http, rig.port, key).get(WITHIN_MS, TimeUnit.MILLISECONDS).statusCode())
         val turn = turnAtHead()
         rig.board.held(turn)
 
@@ -141,7 +121,7 @@ internal class LateRowsTest {
         serve()
         val key = rig.keyFor("mia@team.example")
 
-        assertEquals(200, send(key).get(WITHIN_MS, TimeUnit.MILLISECONDS).statusCode())
+        assertEquals(200, sendTurn(http, rig.port, key).get(WITHIN_MS, TimeUnit.MILLISECONDS).statusCode())
         rig.board.held(turnAtHead())
         LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(PAST_A_MOMENT_MS))
         rig.close()
@@ -159,7 +139,7 @@ internal class LateRowsTest {
         runBlocking { mode.personApi.set(person, buildJsonObject { put("team", "alpha") }) }
         goOn = CountDownLatch(1)
 
-        val sent = send(key)
+        val sent = sendTurn(http, rig.port, key)
         val turn = turnAtHead()
         runBlocking { mode.personApi.set(person, buildJsonObject { put("team", "beta") }) }
         goOn.countDown()

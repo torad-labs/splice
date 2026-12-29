@@ -25,7 +25,7 @@ internal class PerfCachedSelection(
             if (current == null || current.start >= end) {
                 raw(end)
             } else if (current.start > position) {
-                raw(minOf(current.start, end))
+                raw(current.start)
             } else {
                 val next = minOf(current.end, end)
                 val wholeRange = position == current.start && next == current.end

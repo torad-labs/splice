@@ -28,32 +28,25 @@ internal class PerfSkippedRange(
         get() = RANGE_OVERHEAD_BYTES + latest.sumOf { it.retainedBytes } + counters.sumOf { it.retainedBytes }
 
     fun add(raw: String, hint: Long, nextEnd: Long) {
-        minimum = minOf(minimum, hint)
-        maximum = maxOf(maximum, hint)
-        end = nextEnd
-        val at = latest.indexOfFirst { it.hint > hint }.takeIf { it >= 0 } ?: latest.size
         decoded = false
-        val candidate = Candidate(hint, nextEnd, raw = raw)
-        latest.add(at, candidate)
-        if (latest.size > RANGE_ANCHORS) latest.removeAt(0)
-        if (raw.contains("\"${PerfKeys.ASYNC_IO_DROPS}\"")) {
-            if (counters.size == RANGE_ANCHORS) counters.removeFirst()
-            counters.addLast(candidate)
-        }
+        add(Candidate(hint, nextEnd, raw = raw), raw.contains("\"${PerfKeys.ASYNC_IO_DROPS}\""))
     }
 
     /** Evicted validated rows retain only bounded evidence; their timestamps need no second parse. */
     fun add(line: PerfCachedLine, nextEnd: Long) {
-        val hint = requireNotNull(line.row).ts
         if (latest.isEmpty()) decoded = true
-        minimum = minOf(minimum, hint)
-        maximum = maxOf(maximum, hint)
-        end = nextEnd
-        val at = latest.indexOfFirst { it.hint > hint }.takeIf { it >= 0 } ?: latest.size
-        val candidate = Candidate(hint, nextEnd, line = line)
+        add(Candidate(requireNotNull(line.row).ts, nextEnd, line = line), line.drops.candidate)
+    }
+
+    /** Extends the range to [candidate], keeping the newest of its anchors and, when it [counts] drops, of its counters. */
+    private fun add(candidate: Candidate, counts: Boolean) {
+        minimum = minOf(minimum, candidate.hint)
+        maximum = maxOf(maximum, candidate.hint)
+        end = candidate.end
+        val at = latest.indexOfFirst { it.hint > candidate.hint }.takeIf { it >= 0 } ?: latest.size
         latest.add(at, candidate)
         if (latest.size > RANGE_ANCHORS) latest.removeAt(0)
-        if (line.drops.candidate) {
+        if (counts) {
             if (counters.size == RANGE_ANCHORS) counters.removeFirst()
             counters.addLast(candidate)
         }

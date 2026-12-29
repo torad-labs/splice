@@ -11,7 +11,6 @@ import { basename, dirname, join } from "node:path";
 import {
   checksFor,
   commitGate,
-  fallbackGate,
   type GateRunner,
   type HookDeps,
   failureLines,
@@ -26,8 +25,10 @@ import {
   prePush,
   printableRemote,
   rerunTasks,
+  LINTS_AT_PUSH,
   SHIM_BEGIN,
   scanMirror,
+  sharedGate,
   shimText,
 } from "../src/commands/hook.ts";
 import type { LintVerdict } from "../src/lib/lint-staged.ts";
@@ -1238,6 +1239,55 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
     expect((await judge(root, pushOf(root, head(root)), ssh, { legs: [allowlist] })).result).toBe(1);
   });
 
+  /** Runs [work] on a machine whose checkout at [root] names a runner and a checks group; both answer with [answer], a shell body. */
+  const withRunner = async <T,>(root: string, answer: string, work: () => Promise<T>): Promise<T> => {
+    const bin = dir("splice-lint-runner-");
+    writeFileSync(join(bin, "job-runner"), `#!/bin/sh\n${answer}\n`, { mode: 0o755 });
+    const names = ["splice.gradleRunnerPortable", "splice.checksGroup"];
+    for (const name of names) git(root, ["config", "--local", name, "job-runner"]);
+    const before = { PATH: Bun.env.PATH, CI: Bun.env.CI, SPLICE_GRADLE_HERE: Bun.env.SPLICE_GRADLE_HERE, SPLICE_PLACED: Bun.env.SPLICE_PLACED };
+    try {
+      Bun.env.PATH = `${bin}:${before.PATH ?? ""}`;
+      delete Bun.env.CI;
+      delete Bun.env.SPLICE_GRADLE_HERE;
+      delete Bun.env.SPLICE_PLACED;
+      return await work();
+    } finally {
+      for (const name of names) git(root, ["config", "--local", "--unset", name]);
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete Bun.env[key];
+        else Bun.env[key] = value;
+      }
+    }
+  };
+
+  test("where a runner is named, a commit starts no linter and the push runs them over its changed Kotlin in the checks group", async () => {
+    const { root } = moneyPush();
+    change(root, "tools/gate/index.ts", "");
+    const tip = head(root);
+    writeFile(root, MONEY, "package splice.core\n\nclass Money(val cents: Long)\n");
+    git(root, ["add", MONEY]);
+    // This scratch checkout holds no version catalog, so linters started by the commit could not judge, and would refuse it.
+    const committed = await withRunner(root, "exit 1", () => captured(() => commitGate(lay(root), { legs: NO_LEGS })));
+    expect(committed.text).toContain("they judge the push");
+    expect(committed.result).toBe(0);
+    expect((await captured(() => commitGate(lay(root), { legs: NO_LEGS }))).result).toBe(1);
+
+    const list = join(dir("splice-lint-list-"), "files.json");
+    const pushed = (runner: string) => withRunner(root, runner, () => judge(root, pushOf(root, tip), ssh));
+    const finding = "ktlint  core/src/main/kotlin/splice/core/Money.kt:3:10: Missing spacing";
+    const red = await pushed(`for last; do :; done; cp "$last" "${list}"; echo '${finding}'; exit 1`);
+    expect(red.result).toBe(1);
+    expect(red.text).toContain(finding);
+    expect(red.lines[0]?.verdict).toBe("fail:ktlint, detekt");
+    expect(JSON.parse(readFileSync(list, "utf8"))).toEqual([MONEY]);
+    expect((await pushed("exit 0")).result).toBe(0);
+    // A group that starts what it is given runs the linters themselves, and a tree they cannot judge does not pass.
+    const real = await pushed('exec "$@"');
+    expect(real.result).toBe(1);
+    expect(real.text).toContain("ktlint/detekt could not judge");
+  });
+
   test("a changed class filters each checked module's test task to the classes that reach it, and the mode line names them", async () => {
     const root = testsRepo();
     change(root, MONEY, "package splice.core\n\nclass Money(val cents: Long, val label: String)\n");
@@ -1823,14 +1873,38 @@ describe("hook install", () => {
     expect(ran(shimText(bun, "/main/tools/gate/index.ts", "pre-push"), dir("splice-bare-"))).toBe("/main/tools/gate/index.ts hook pre-push");
   });
 
-  test("install falls back to the main checkout's gate, even when it runs in a worktree", () => {
+  test("in a checkout that names a runner, only a tree whose gate would lint each commit is judged by the shared gate", () => {
+    const tree = dir("splice-tree-");
+    git(tree, ["init", "-q"]);
+    writeFile(tree, "tools/gate/index.ts", "");
+    git(tree, ["config", "--local", "splice.gradleRunnerPortable", "job-runner --"]);
+    const shim = shimText(sayer(), "/shared/tools/gate/index.ts", "pre-commit");
+    expect(ran(shim, tree)).toBe("/shared/tools/gate/index.ts hook pre-commit");
+    // The gate under test carries the file the shim looks for, so a tree that holds this gate is judged by it.
+    writeFile(tree, LINTS_AT_PUSH, readFileSync(join(repoRoot, LINTS_AT_PUSH), "utf8"));
+    const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd: tree, stdout: "pipe" }).stdout.toString().trim();
+    expect(ran(shim, tree)).toBe(`${join(top, "tools", "gate", "index.ts")} hook pre-commit`);
+  });
+
+  test("install checks the shared gate out beside the repository, from a worktree too, and moves it to the commit it runs from", () => {
     const main = dir("splice-main-");
     git(main, ["init", "-q"]);
-    git(main, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    const gateAt = (text: string) => {
+      mkdirSync(join(main, "tools", "gate"), { recursive: true });
+      writeFileSync(join(main, "tools", "gate", "index.ts"), text);
+      git(main, ["add", "-A"]);
+      git(main, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", text]);
+    };
+    gateAt("old");
     const worktree = join(dir("splice-wt-"), "wt");
     git(main, ["worktree", "add", "-q", worktree]);
     const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd: main, stdout: "pipe" }).stdout.toString().trim();
-    expect(fallbackGate(worktree)).toBe(join(top, "tools", "gate", "index.ts"));
-    expect(fallbackGate(main)).toBe(join(top, "tools", "gate", "index.ts"));
+    const shared = join(top, ".git", "splice-gate", "tools", "gate", "index.ts");
+    expect(sharedGate(worktree)).toBe(shared);
+    expect(readFileSync(shared, "utf8")).toBe("old");
+    gateAt("new");
+    expect(readFileSync(shared, "utf8")).toBe("old");
+    expect(sharedGate(main)).toBe(shared);
+    expect(readFileSync(shared, "utf8")).toBe("new");
   });
 });

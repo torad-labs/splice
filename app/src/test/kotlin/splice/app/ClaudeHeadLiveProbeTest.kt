@@ -2,8 +2,9 @@
 //
 // Every other test in this campaign runs against a mock upstream, which can only prove splice does
 // what splice intended. This one boots a REAL daemon against the REAL api.anthropic.com and asks
-// the questions a mock cannot answer: does the base URL resolve, does TLS work, does Anthropic
-// accept the request SHAPE this dialect builds, and does splice add nothing of its own to the auth?
+// the questions a mock cannot answer: does the base URL resolve, does TLS work, and is it Anthropic,
+// not splice, that refuses a credential it does not know? The request shape and the caller's own bearer
+// are read off a recording upstream in ClaudeHeadDaemonE2ETest.
 //
 // It is OPT-IN and skipped by default (SPLICE_LIVE_PROBE=1), because the gate must never depend on
 // a third party being reachable — the repo's own law that externally-dependent checks degrade to a
@@ -12,9 +13,8 @@
 // IT SPENDS NO QUOTA AND USES NO CREDENTIAL. It sends a deliberately INVALID bearer, so the turn is
 // rejected at authentication, before any inference. That is what makes it safe to run unattended —
 // and it still discriminates the failures that matter:
-//   · 401 from Anthropic  -> the request reached the vendor and was well-formed enough to
-//                            authenticate; host, path, version header and body shape are all right,
-//                            and splice injected no credential of its own.
+//   · 401 from Anthropic  -> the request reached the vendor, which refused the credential. It may do that
+//                            before it reads the version header or the body, so this says nothing of either.
 //   · 400                 -> the vendor parsed it and REJECTED THE SHAPE — a real defect here.
 //   · connect/TLS failure -> wiring or environment, not auth.
 //
@@ -69,7 +69,7 @@ private fun topologyToml(controlPort: Int, headPort: Int): String = """
 class ClaudeHeadLiveProbeTest {
 
     @Test
-    fun `the claude head reaches the real anthropic endpoint and adds no credential of its own`(@TempDir tmp: Path) =
+    fun `the claude head reaches the real anthropic endpoint, which refuses an unknown credential`(@TempDir tmp: Path) =
         runBlocking {
             val controlPort = TestPorts.reserve()
             val headPort = TestPorts.reserve()
@@ -122,8 +122,7 @@ class ClaudeHeadLiveProbeTest {
             body.contains("invalid local gateway credentials"),
             "rejected by the head's own auth wall, never forwarded to Anthropic: $body",
         )
-        // Anthropic authenticated the request and rejected the credential — which means the host,
-        // path, version header and body SHAPE all satisfied it.
+        // Anthropic itself rejected the credential.
         assertTrue(
             body.contains("authentication_error") || body.contains("invalid x-api-key"),
             "expected an upstream authentication rejection, got: $body",

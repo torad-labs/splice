@@ -35,21 +35,13 @@ class PacedBurstTest {
         val clock = ElapsedClock { nowMs }
     }
 
-    /** Advances the shared clock one tick per await, then lets the writer run. */
-    private class FrameTicker(private val time: Time) : Ticker {
-        override suspend fun awaitTick(intervalMs: Long): Boolean {
-            time.nowMs += intervalMs
-            yield()
-            return true
-        }
-    }
-
-    /** A ticker whose tick [lateByMs] runs past its schedule, as a CPU-starved daemon's would. */
-    private class LateTicker(private val time: Time, private val lateByMs: Long) : Ticker {
+    /** Advances the shared clock one tick per await, then lets the writer run. The first tick runs [firstLateByMs] past
+     *  its schedule, as a CPU-starved daemon's would. */
+    private class FrameTicker(private val time: Time, private val firstLateByMs: Long = 0L) : Ticker {
         private var ticks = 0
 
         override suspend fun awaitTick(intervalMs: Long): Boolean {
-            time.nowMs += intervalMs + if (ticks++ == 0) lateByMs else 0L
+            time.nowMs += intervalMs + if (ticks++ == 0) firstLateByMs else 0L
             yield()
             return true
         }
@@ -181,7 +173,8 @@ class PacedBurstTest {
 
     @Test
     fun `a release tick that runs late is counted on the turn whose held frames it released`() = runBlocking {
-        val pacing = channel.launchPacer(this, Job(), LateTicker(time, lateByMs = 37), time.clock, LostClient("t", {}))
+        val late = FrameTicker(time, firstLateByMs = 37)
+        val pacing = channel.launchPacer(this, Job(), late, time.clock, LostClient("t", {}))
         write(delta(0))
         assertNull(perf.snapshot().counters[PerfKeys.OUT_TICK_LATE_MAX_MS], "a frame written at once waits for no tick")
         write(delta(1))
@@ -205,11 +198,11 @@ class PacedBurstTest {
         assertTrue(!pacer.hold(delta(0), measured, true, 5_000))
         assertTrue(pacer.hold(delta(1), measured, true, 5_001))
         assertTrue(pacer.hold(structural("content_block_stop"), measured, false, 5_002))
-        pacer.due(5_042)
+        assertEquals(2, pacer.due(5_042).size)
         assertEquals(41L, measured.snapshot().counters[PerfKeys.OUT_HOLD_MAX_MS])
         assertEquals(1_000_001L, measured.snapshot().counters["out_hold_max_start_epoch_ms"])
         assertTrue(pacer.hold(delta(2), measured, true, 5_043))
-        pacer.takeAll(5_116)
+        assertEquals(1, pacer.takeAll(5_116).size)
         assertEquals(73L, measured.snapshot().counters[PerfKeys.OUT_HOLD_MAX_MS])
         assertEquals(1_000_043L, measured.snapshot().counters["out_hold_max_start_epoch_ms"])
     }

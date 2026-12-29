@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { liveStateDir, mgmtKey, readMgmtKey } from "./state.ts";
@@ -9,12 +9,6 @@ function withTempDir(run: (root: string) => void): void {
   try {
     run(root);
   } finally {
-    // Restore permissions in case a test tightened them before cleanup.
-    try {
-      chmodSync(join(root, "home", ".splice"), 0o700);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
     rmSync(root, { recursive: true, force: true });
   }
 }
@@ -135,6 +129,25 @@ describe("mgmtKey", () => {
 
       rmSync(join(legacy, "mgmt-key"));
       expect(() => mgmtKey({}, home)).toThrow("no management key");
+    });
+  });
+
+  test("a command given a state directory whose name ends in a space reads that directory's key", () => {
+    withTempDir((root) => {
+      const spaced = join(root, "state ");
+      const plain = join(root, "state");
+      for (const [dir, key] of [[spaced, "spaced-token"], [plain, "plain-token"]] as const) {
+        mkdirSync(dir);
+        writeFileSync(join(dir, "mgmt-key"), key);
+      }
+      for (const name of ["SPLICE_STATE_DIR", "CLAUDEX_STATE_DIR"]) {
+        const run = Bun.spawnSync(
+          [process.execPath, "-e", 'import { mgmtKey } from "./state.ts"; console.log(mgmtKey());'],
+          { cwd: import.meta.dir, env: { PATH: process.env.PATH, HOME: root, [name]: spaced } },
+        );
+        expect(run.stderr.toString()).toBe("");
+        expect(run.stdout.toString()).toBe("spaced-token\n");
+      }
     });
   });
 });

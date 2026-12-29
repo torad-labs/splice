@@ -27,12 +27,12 @@ import splice.sessions.peer.helper.PeerHelper
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
-import splice.sessions.peer.journal.SilentOutbox
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.store.SenderCheck
+import splice.sessions.peer.store.SilentOutbox
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture

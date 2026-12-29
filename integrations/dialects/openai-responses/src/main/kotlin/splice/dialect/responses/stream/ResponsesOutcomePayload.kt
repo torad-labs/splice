@@ -7,6 +7,7 @@ import splice.core.turn.NativeDeliverySnapshot
 import splice.core.turn.ResponseShape
 import splice.core.turn.RoundHandoffs
 import splice.core.turn.RoundText
+import splice.core.turn.ToolSearchCall
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
 import splice.core.turn.UsageOrigin
@@ -39,14 +40,7 @@ internal class ResponsesOutcomePayload(ctx: StreamTurnContext) {
         hasToolUse = state.hasToolUse && !state.callCut,
         // An answer cut at a stop string ended there, whatever cap the upstream reached after it.
         incomplete = state.incomplete && stop == null,
-        usage = Usage(
-            state.inputTokens,
-            state.outputTokens,
-            state.cachedTokens,
-            state.reasoningTokens,
-            reported = state.reportedUsage.toSet(),
-            origin = UsageOrigin(serving = UsageServing(tier = state.servedTier)),
-        ),
+        usage = usageOf(state),
         text = RoundText(
             thinkingText = state.thinkingBuf.toString(),
             bodyText = body,
@@ -65,10 +59,7 @@ internal class ResponsesOutcomePayload(ctx: StreamTurnContext) {
 
     private fun handoffs(state: ResponsesTurnState) = RoundHandoffs(
         reasoningEnvelopes = state.reasoningEnvelopes.toList(),
-        // The harvest fallback runs ONLY when the streamed list is empty (needs no dedup): a round
-        // that emitted only a search call and was missed by the live capture would otherwise
-        // produce a client-visible empty turn through the honesty gate — the worst available failure.
-        toolSearches = state.toolSearches.ifEmpty { harvest.harvestToolSearchCalls(state.finalResponse) },
+        toolSearches = toolSearches(state),
         customCalls = customCalls.merge(state.customCalls, state.finalResponse),
         nativePrefix = state.nativePrefix?.takeIf {
             state.customCalls.isNotEmpty() || customCalls.merge(emptyList(), state.finalResponse).isNotEmpty()
@@ -79,6 +70,14 @@ internal class ResponsesOutcomePayload(ctx: StreamTurnContext) {
             NativeDeliverySnapshot(deliveredPrefix = it.delivered.recovery())
         },
     )
+
+    /** The searches the stream delivered, then those only the terminal names. One the live capture missed is still
+     *  answered: left out, a search alone ends as an empty turn, and one beside others is a call with no answer. */
+    private fun toolSearches(state: ResponsesTurnState): List<ToolSearchCall> {
+        val streamed = state.toolSearches.mapTo(HashSet()) { it.callId }
+        return state.toolSearches +
+            harvest.harvestToolSearchCalls(state.finalResponse).filterNot { it.callId in streamed }
+    }
 
     /** A round the output cap cut inside a call hands on no search and no script: nothing may follow the half call the
      *  client holds. Its output is no finished history either, since nobody answers that call. Only a script the
@@ -120,14 +119,16 @@ internal class ResponsesOutcomePayload(ctx: StreamTurnContext) {
         ),
     )
 
-    /** The round's harvested burn. One reader for both payload shapes (DR-130) so the compact
-     *  carve-out above cannot drift from the full one. */
+    /** The round's harvested burn, one reader for both payload shapes (DR-130). */
     internal fun usageOf(state: ResponsesTurnState): Usage = Usage(
         inputTokens = state.inputTokens,
         outputTokens = state.outputTokens,
         cachedTokens = state.cachedTokens,
         reasoningTokens = state.reasoningTokens,
         reported = state.reportedUsage.toSet(),
-        origin = UsageOrigin(serving = UsageServing(tier = state.servedTier)),
+        origin = UsageOrigin(
+            measured = state.measuredUsage.toSet(),
+            serving = UsageServing(tier = state.servedTier),
+        ),
     )
 }

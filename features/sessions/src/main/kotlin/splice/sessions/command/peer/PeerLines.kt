@@ -37,6 +37,14 @@ internal class PeerLines(private val out: TerminalOutput) {
         peers.forEach { peer -> out.line(peer(peer)) }
     }
 
+    /** The peer a register or an attach made, [done] saying which, with its session id, key file and socket. */
+    public fun registration(done: String, reply: JsonObject) {
+        out.line("$done ${JsonScalars.str(reply, "name")}")
+        out.line("  session id  ${JsonScalars.str(reply, "sessionId")}")
+        out.line("  key file    ${JsonScalars.str(reply, "keyFile")}")
+        out.line("  socket      ${JsonScalars.str(reply, "socket") ?: "not yet: the peer is still starting"}")
+    }
+
     public fun record(record: JsonObject) {
         val seq = JsonScalars.long(record, "seq")
         val at = JsonScalars.long(record, "at")?.let { time.format(Instant.ofEpochMilli(it)) } ?: "?"

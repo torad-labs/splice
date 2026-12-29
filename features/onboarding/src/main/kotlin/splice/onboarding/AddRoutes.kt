@@ -113,6 +113,7 @@ public class AddRoutes(
                 HttpStatusCode.Conflict,
             )
             AddSignInOutcome.AlreadySaved -> refuse(call, "'$key' is already saved.", HttpStatusCode.Conflict)
+            AddSignInOutcome.Closed -> refuse(call, NO_SUCH_ADD, HttpStatusCode.NotFound)
         }
     }
 
@@ -143,6 +144,7 @@ public class AddRoutes(
                 refuse(call, text, HttpStatusCode.Conflict)
             }
             AddSaveOutcome.AlreadySaved -> refuse(call, "'$key' is already saved.", HttpStatusCode.Conflict)
+            AddSaveOutcome.Closed -> refuse(call, NO_SUCH_ADD, HttpStatusCode.NotFound)
         }
     }
 
@@ -211,12 +213,14 @@ internal class AddRequestReader {
      *  served window is adopted instead of failing against the assumed 128000 default. */
     fun parse(body: JsonObject?): AddRequest {
         val profile = JsonScalars.str(body, "profile")
-        val rows = (body?.get("models") as? JsonArray).orEmpty().map { it as? JsonObject }
+        val models = body?.get("models")
+        val rows = (models as? JsonArray).orEmpty().map { it as? JsonObject }
         val undeclared = mutableSetOf<String>()
         val specs = rows.map { row -> row?.let { spec(it, undeclared) } }
         return when {
             body == null -> AddRequest.Invalid("The body must be a JSON object naming a profile.")
             profile.isNullOrBlank() -> AddRequest.Invalid("Name the profile to add.")
+            models != null && models !is JsonArray -> AddRequest.Invalid("models must be a list, each with an id.")
             specs.any { it == null } ->
                 AddRequest.Invalid("Each model needs an id, and a context_window in whole tokens.")
             else -> AddRequest.Args(

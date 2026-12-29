@@ -47,6 +47,9 @@ public class SpeedHookRoute(
     private val log: LogSink,
 ) {
     private val json = SpliceJson.ignoreUnknown
+
+    /** Held from reading a session's speed to setting it, so of two toggles sent together the second undoes the first. */
+    private val switching = Any()
     private val doorResolve = DoorSpeedResolve(heads, speeds)
 
     public suspend fun speed(call: ApplicationCall) {
@@ -71,7 +74,7 @@ public class SpeedHookRoute(
         val command = hook?.let { JsonScalars.str(it, "prompt") }?.let(SpeedCommands::parse)
             ?: return JsonObject(emptyMap())
         val session = JsonScalars.str(hook, "session_id").orEmpty()
-        return applyCommand(key, session, command, read != null)
+        return synchronized(switching) { applyCommand(key, session, command, read != null) }
     }
 
     private fun applyCommand(key: String, session: String, command: SpeedCommand, reading: Boolean): JsonObject {

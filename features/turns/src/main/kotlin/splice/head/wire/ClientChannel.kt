@@ -91,7 +91,8 @@ internal data class LostClient(
     val pingMs: Long = NATIVE_CLIENT_PING_MS,
 )
 
-/** Model accounting for a frame committed to the client: written, or held by the pacer. */
+/** Model accounting for a frame committed to the client: written, held by the pacer, or recorded for the retry that
+ *  reads a detached turn's answer. */
 private object ModelAccounting {
     fun count(frame: String, perf: TurnPerf) {
         if (carriesContent(frame)) perf.add(PerfKeys.CONTENT_FRAMES_OUT, 1)
@@ -174,9 +175,13 @@ internal class ClientChannel(
         write(frame, perf, clock, modelOutput = false)
     }
 
-    /** V4-456: a frame the [pacer] holds is COMMITTED — it leaves before anything written after it — so
-     *  its model accounting happens here, at the hold. CONTENT_FRAMES_OUT is what forbids a pre-content
-     *  reissue (SseRoundDriver), and a reissue behind a held delta would put two answers on one wire. */
+    /** A model frame is accounted once it is COMMITTED, which is every way this returns: the socket took it, the
+     *  [pacer] holds it (V4-456: it leaves before anything written after it), or the [recording] alone has it, on a
+     *  channel already detached or one that detached on this very write. CONTENT_FRAMES_OUT is what forbids a
+     *  pre-content reissue (SseRoundDriver). A reissue behind a held delta would put two answers on one wire, and one
+     *  behind a recorded delta would give the retry that follows the recording the same words twice. The socket's own
+     *  counters (frames, bytes, write time) stay with [socketWrite]. An ordinary turn's lost client throws out of
+     *  here, uncounted. */
     private fun write(
         frame: String,
         perf: TurnPerf,
@@ -188,23 +193,28 @@ internal class ClientChannel(
         trace?.clientFrame(frame)
         live?.frame(frame)
         perf.observed?.let { TurnObserverFrames.frame(it, frame) }
-        if (detached.get()) return
+        if (!detached.get()) deliver(frame, perf, clock, modelOutput, facts)
+        if (modelOutput) ModelAccounting.count(frame, perf)
+    }
+
+    /** [frame] toward the socket: held by the [pacer], or written behind everything it still held. */
+    private fun deliver(
+        frame: String,
+        perf: TurnPerf,
+        clock: ElapsedClock,
+        modelOutput: Boolean,
+        facts: DeltaFacts?,
+    ) {
         // Read once, from the writer's own [facts] when it handed them over: burst accounting, pacing,
         // splitting and delivery observation share the same facts without decoding the frame again.
         val read = pacer.factsOf(frame, modelOutput, facts)
         if (read.shape == DeltaShape.ARRIVING) bursts.arrived(perf, clock())
-        if (pacer.hold(frame, perf, modelOutput, clock(), read)) {
-            if (modelOutput) ModelAccounting.count(frame, perf)
-            return
-        }
+        if (pacer.hold(frame, perf, modelOutput, clock(), read)) return
         // Frames still held go first, so the wire order stays the order they were written in: everything a
         // burst held when this frame starts a tool call or ends the message, or what a release loop that
         // stopped (a cancelled turn, a ticker that ended) left behind.
         pacer.takeAll(clock()).forEach { socketWrite(it.frame, it.perf, clock, it.modelOutput, it.facts) }
-        if (socketWrite(frame, perf, clock, modelOutput, read)) {
-            perf.maxCount(PerfKeys.OUT_HOLD_MAX_MS, 0)
-            if (modelOutput) ModelAccounting.count(frame, perf)
-        }
+        if (socketWrite(frame, perf, clock, modelOutput, read)) perf.maxCount(PerfKeys.OUT_HOLD_MAX_MS, 0)
     }
 
     /** One frame onto the socket, counted as transport: true when it got there, false when the channel

@@ -19,8 +19,9 @@ the sole-property JSON schema.
 by a healthy cell, notifications, two outer calls in one response, and silent
 output. `gatewayInputBytes(scenario)` supplies those same scripts/operations to
 the packaged application's existing `runtime.current-scenario` diagnostic.
-`compareGatewayScenario` binds the source nonce and exact input bytes, uses only
-the candidate JAR on its classpath, requires a verified native launch and actual
+`compareGatewayScenario` binds the source nonce and exact input bytes and puts two
+hash-checked files on the classpath: the candidate JAR, for the production classes, and
+the separate probe runner, for `CodeModeProbeMainKt` and the probes. It requires a verified native launch and actual
 successful gateway rounds, and compares the call/result sequence. It omits only
 generated output-item IDs and binds only the exact first status-header wall-time
 measurement; output types, caller bytes, results and order remain material.

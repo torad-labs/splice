@@ -132,6 +132,18 @@ class ReasoningCacheTest {
         // Frozen is admission-only and per-conversation: a small neighbor still caches.
         c.put("conv-other", listOf("call_9"), listOf("e"))
         assertEquals(listOf("e"), c.lookup("conv-other", "call_9"))
+
+        // A conversation's own share binds its result proofs as it binds its rounds, though the head has room; a
+        // full one still marks a result the client changed as ambiguous.
+        val shared = ReasoningCache(clock = { 0L }, conversationBound = ReasoningConversationBound(bytes = 400))
+        shared.updateHistory(CONV, ReasoningHistoryUpdate(emptyMap(), mapOf("call_1" to "seen")))
+        shared.put(CONV, listOf("call_1"), listOf("e".repeat(200)))
+        shared.updateHistory(CONV, ReasoningHistoryUpdate(emptyMap(), mapOf("call_2" to "s".repeat(400))))
+        assertEquals(mapOf("call_1" to "seen"), shared.view(CONV).proofs, "a proof past the share was kept")
+        shared.updateHistory(CONV, ReasoningHistoryUpdate(emptyMap(), mapOf("call_1" to "changed")))
+        assertEquals(mapOf("call_1" to null), shared.view(CONV).proofs)
+        shared.updateHistory("conv-other", ReasoningHistoryUpdate(emptyMap(), mapOf("call_2" to "s".repeat(200))))
+        assertEquals(setOf("call_2"), shared.view("conv-other").proofs.keys)
     }
 
     @Test

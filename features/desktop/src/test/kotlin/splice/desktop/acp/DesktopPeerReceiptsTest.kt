@@ -110,9 +110,9 @@ class DesktopPeerReceiptsTest {
         val journalFile = PeerStateFiles(stateDir, peerName).dir.resolve("journal.jsonl")
         val lines = Files.readAllLines(journalFile).filter(String::isNotBlank)
         assertEquals(count, lines.size, "every concurrent first receipt must be journaled")
-        val seqs = lines.map { line ->
-            checkNotNull(JsonScalars.long(Json.parseToJsonElement(line).jsonObject, "seq"))
-        }
+        val written = lines.map { Json.parseToJsonElement(it).jsonObject }
+        assertEquals((1..count).map { "m-conc-$it" }.toSet(), written.map { JsonScalars.str(it, "origMsgId") }.toSet())
+        val seqs = written.map { checkNotNull(JsonScalars.long(it, "seq")) }
         assertEquals((1L..count.toLong()).toList(), seqs, "sequence numbers must be strictly unique and monotonic")
     }
 

@@ -120,7 +120,7 @@ class PlaygroundProviderAnswerTest {
             UpstreamPlaygroundProbe(first.second, client).run(playgroundHead("claudex"), "synthetic prompt", null)
         }
         first.first.head.stop()
-        val replacement = login("replacement").toMutableMap()
+        val replacement = heads.login("replacement").toMutableMap()
         val tokens = replacement.getValue("tokens").jsonObject.toMutableMap()
         tokens["access_token"] = kotlinx.serialization.json.JsonPrimitive(
             tokens.getValue("access_token").jsonPrimitive.content + "-replacement",
@@ -259,8 +259,8 @@ class PlaygroundProviderAnswerTest {
     @Test
     fun `a pooled send holds only its captured login and the head is limited only when both are held`() = runTest {
         val primary = root.resolve("absent-auth.json")
-        SecureFile.writeAtomic0600(primary, login("primary").toString())
-        OAuthAccountFiles().writeLabeled(AuthKind.ChatgptOAuth, primary, "backup", login("backup"))
+        SecureFile.writeAtomic0600(primary, heads.login("primary").toString())
+        OAuthAccountFiles().writeLabeled(AuthKind.ChatgptOAuth, primary, "backup", heads.login("backup"))
         val fixture = fixture(backgroundScope)
         val engine = MockEngine {
             respond(
@@ -337,8 +337,6 @@ class PlaygroundProviderAnswerTest {
     }
 
     private val heads get() = PlaygroundHeadFixture(root)
-
-    private fun login(account: String) = heads.login(account)
 
     private fun fixture(
         scope: CoroutineScope,

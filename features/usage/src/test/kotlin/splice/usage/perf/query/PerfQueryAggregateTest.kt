@@ -26,14 +26,18 @@ class PerfQueryAggregateTest {
 
     @Test
     fun `cumulative minute replacements do not add repeated checkpoints and wall interval controls rates`() {
-        val result = service(listOf(snapshot(2), snapshot(3))).summary(PerfQuery(0, 120_000, source = "history"))
+        val result = service(listOf(snapshot(2), snapshot(3))).use {
+            it.summary(PerfQuery(0, 120_000, source = "history"))
+        }
         assertEquals("0.025", JsonScalars.str(result.getValue("rates").jsonObject, "completions_per_s"))
         PerfWorkBudget.release(result)
     }
 
     @Test
     fun `ordinary relative window excludes partial bucket edges rather than leaking outside observations`() {
-        val result = service(listOf(snapshot(3))).summary(PerfQuery(1_000, 61_000, source = "history"))
+        val result = service(listOf(snapshot(3))).use {
+            it.summary(PerfQuery(1_000, 61_000, source = "history"))
+        }
         assertNull(JsonScalars.str(result.getValue("rates").jsonObject, "completions_per_s"))
         assertEquals("60000", JsonScalars.str(result, "requested_duration_ms"))
         assertTrue(result["coverage"].toString().contains("partial_bucket_edges_excluded"))
@@ -42,9 +46,9 @@ class PerfQueryAggregateTest {
 
     @Test
     fun `raw filter cannot silently become an all project aggregate`() {
-        val result = service(
-            listOf(snapshot(3)),
-        ).summary(PerfQuery(0, 120_000, mapOf("session" to "one"), source = "history"))
+        val result = service(listOf(snapshot(3))).use {
+            it.summary(PerfQuery(0, 120_000, mapOf("session" to "one"), source = "history"))
+        }
         assertNull(JsonScalars.str(result.getValue("rates").jsonObject, "completions_per_s"))
         assertTrue(result.toString().contains("aggregate_filter_unsupported"))
         PerfWorkBudget.release(result)
@@ -58,16 +62,18 @@ class PerfQueryAggregateTest {
             override fun rows(head: String): PerfRowsSource? = null
             override fun live(): PerfAggregateSnapshot = live
         })
-        val result = service.summary(PerfQuery(0, 120_000, source = "live"))
-        assertEquals("120000", JsonScalars.str(result, "observed_duration_ms"))
-        assertEquals("true", JsonScalars.str(result.getValue("coverage").jsonObject, "complete"))
-        assertEquals("ok", JsonScalars.str(result, "status"))
-        PerfWorkBudget.release(result)
-        val edge = service.summary(PerfQuery(1_000, 61_000, source = "live"))
-        assertEquals("60000", JsonScalars.str(edge, "observed_duration_ms"))
-        assertEquals("false", JsonScalars.str(edge.getValue("coverage").jsonObject, "complete"))
-        assertTrue(edge.toString().contains("partial_bucket_edges_excluded"))
-        PerfWorkBudget.release(edge)
+        service.use {
+            val result = it.summary(PerfQuery(0, 120_000, source = "live"))
+            assertEquals("120000", JsonScalars.str(result, "observed_duration_ms"))
+            assertEquals("true", JsonScalars.str(result.getValue("coverage").jsonObject, "complete"))
+            assertEquals("ok", JsonScalars.str(result, "status"))
+            PerfWorkBudget.release(result)
+            val edge = it.summary(PerfQuery(1_000, 61_000, source = "live"))
+            assertEquals("60000", JsonScalars.str(edge, "observed_duration_ms"))
+            assertEquals("false", JsonScalars.str(edge.getValue("coverage").jsonObject, "complete"))
+            assertTrue(edge.toString().contains("partial_bucket_edges_excluded"))
+            PerfWorkBudget.release(edge)
+        }
     }
 
     @Test
@@ -95,7 +101,7 @@ class PerfQueryAggregateTest {
             }
         })
 
-        val result = service.summary(PerfQuery(0, 120_000, source = "auto"))
+        val result = service.use { it.summary(PerfQuery(0, 120_000, source = "auto")) }
 
         assertEquals("0.05", JsonScalars.str(result.getValue("rates").jsonObject, "completions_per_s"))
         assertEquals("120000", JsonScalars.str(result, "observed_duration_ms"))
@@ -113,22 +119,8 @@ class PerfQueryAggregateTest {
             snapshot(2, fromMs = 60_000, by = before),
             snapshot(1, fromMs = 60_000),
         )
-        val service = PerfQueryService(object : PerfQuerySources {
-            override fun heads(): Set<String> = setOf("h")
-            override fun rows(head: String): PerfRowsSource? = null
-            override fun live(): PerfAggregateSnapshot = live
-            override fun history(): PerfHistory = object : PerfHistory {
-                override fun append(snapshot: PerfAggregateSnapshot): Boolean = false
-                override fun read(fromMs: Long, untilMs: Long): PerfHistoryRead = PerfHistoryRead(
-                    files.filter { it.fromMs >= fromMs && it.fromMs < untilMs },
-                    PerfCoverage(fromMs, untilMs, untilMs - fromMs),
-                    60_000,
-                )
-                override fun status(): PerfSinkStatus = PerfSinkStatus("test", 0, 0, 0, 0, 0, 0, null, null)
-            }
-        })
 
-        val result = service.summary(PerfQuery(0, 120_000, source = "auto"))
+        val result = recorded(live, files).use { it.summary(PerfQuery(0, 120_000, source = "auto")) }
 
         // 1 and 2 by the earlier boot and 3 by this one, whose file checkpoint of that minute is not counted again:
         // 6 in 120 s
@@ -154,19 +146,22 @@ class PerfQueryAggregateTest {
             override fun live(): PerfAggregateSnapshot = live
         })
 
-        val result = service.series(PerfQuery(0, until, source = "live"))
+        val result = service.use { it.series(PerfQuery(0, until, source = "live")) }
 
-        val series = result.getValue("series").jsonArray
-        assertEquals("120000", JsonScalars.str(result, "resolution_ms"))
-        assertEquals(2_000, series.size)
-        assertEquals(
-            4_000L,
-            series.sumOf {
-                val finished = it.jsonObject.getValue("metrics").jsonObject.getValue("requests_finished")
-                checkNotNull(JsonScalars.str(finished.jsonObject, "count")).toLong()
-            },
-        )
-        PerfWorkBudget.release(result)
+        try {
+            val series = result.getValue("series").jsonArray
+            assertEquals("120000", JsonScalars.str(result, "resolution_ms"))
+            assertEquals(2_000, series.size)
+            assertEquals(
+                4_000L,
+                series.sumOf {
+                    val finished = it.jsonObject.getValue("metrics").jsonObject.getValue("requests_finished")
+                    checkNotNull(JsonScalars.str(finished.jsonObject, "count")).toLong()
+                },
+            )
+        } finally {
+            PerfWorkBudget.release(result)
+        }
     }
 
     @Test
@@ -183,15 +178,17 @@ class PerfQueryAggregateTest {
             coverageIssues = listOf(retention),
         )
 
-        val current = source.summary(PerfQuery(60_000, 120_000, source = "history"))
-        assertEquals("ok", JsonScalars.str(current, "status"))
-        assertFalse(current.toString().contains("retention_expired"))
-        PerfWorkBudget.release(current)
+        source.use {
+            val current = it.summary(PerfQuery(60_000, 120_000, source = "history"))
+            assertEquals("ok", JsonScalars.str(current, "status"))
+            assertFalse(current.toString().contains("retention_expired"))
+            PerfWorkBudget.release(current)
 
-        val overlapping = source.summary(PerfQuery(0, 60_000, source = "history"))
-        assertEquals("partial", JsonScalars.str(overlapping, "status"))
-        assertTrue(overlapping.toString().contains("retention_expired"))
-        PerfWorkBudget.release(overlapping)
+            val overlapping = it.summary(PerfQuery(0, 60_000, source = "history"))
+            assertEquals("partial", JsonScalars.str(overlapping, "status"))
+            assertTrue(overlapping.toString().contains("retention_expired"))
+            PerfWorkBudget.release(overlapping)
+        }
     }
 
     @Test
@@ -211,21 +208,7 @@ class PerfQueryAggregateTest {
      *  [issue], holds the second. */
     private fun completeBesideFiles(issue: PerfIssue, query: PerfQuery): String? {
         val live = snapshot(3, fromMs = 60_000, issue = issue)
-        val service = PerfQueryService(object : PerfQuerySources {
-            override fun heads(): Set<String> = setOf("h")
-            override fun rows(head: String): PerfRowsSource? = null
-            override fun live(): PerfAggregateSnapshot = live
-            override fun history(): PerfHistory = object : PerfHistory {
-                override fun append(snapshot: PerfAggregateSnapshot): Boolean = false
-                override fun read(fromMs: Long, untilMs: Long): PerfHistoryRead = PerfHistoryRead(
-                    listOf(snapshot(2)).filter { it.fromMs in fromMs until untilMs },
-                    PerfCoverage(fromMs, untilMs, untilMs - fromMs),
-                    60_000,
-                )
-                override fun status(): PerfSinkStatus = PerfSinkStatus("test", 0, 0, 0, 0, 0, 0, null, null)
-            }
-        })
-        val result = service.summary(query)
+        val result = recorded(live, listOf(snapshot(2))).use { it.summary(query) }
         try {
             val populations = result.getValue("population_coverage").jsonObject
             return JsonScalars.str(populations.getValue("aggregate_event_time_scope").jsonObject, "complete")
@@ -233,6 +216,23 @@ class PerfQueryAggregateTest {
             PerfWorkBudget.release(result)
         }
     }
+
+    /** A query beside a [live] recorder over [files], which answer for the minutes that start in the period read. */
+    private fun recorded(live: PerfAggregateSnapshot, files: List<PerfAggregateSnapshot>): PerfQueryService =
+        PerfQueryService(object : PerfQuerySources {
+            override fun heads(): Set<String> = setOf("h")
+            override fun rows(head: String): PerfRowsSource? = null
+            override fun live(): PerfAggregateSnapshot = live
+            override fun history(): PerfHistory = object : PerfHistory {
+                override fun append(snapshot: PerfAggregateSnapshot): Boolean = false
+                override fun read(fromMs: Long, untilMs: Long): PerfHistoryRead = PerfHistoryRead(
+                    files.filter { it.fromMs in fromMs until untilMs },
+                    PerfCoverage(fromMs, untilMs, untilMs - fromMs),
+                    60_000,
+                )
+                override fun status(): PerfSinkStatus = PerfSinkStatus("test", 0, 0, 0, 0, 0, 0, null, null)
+            }
+        })
 
     private fun snapshot(
         count: Long,

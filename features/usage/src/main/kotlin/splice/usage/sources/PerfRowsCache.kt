@@ -150,8 +150,7 @@ internal class PerfRowsCache(
         // that held the most of its bytes: one that rotated twice between two reads was last read while live, so only
         // part of it is held. A stamp of the old file proves nothing about the new one, so only readState's
         // complete-prefix hash keeps a taken entry's rows, and any other bytes reset it. Re-pathing the entry also
-        // re-points its PerfGenerationRef, so whole rows read by spot follow the archive, as they follow a rename. No
-        // function is added here: the class has 14, and TooManyFunctions reports at 15.
+        // re-points its PerfGenerationRef, so whole rows read by spot follow the archive, as they follow a rename.
         val held = generations[key] ?: generations.entries
             .filter { (old, entry) -> entry.copiedTo(attributes.version.size, old) }
             .maxByOrNull { it.value.complete }

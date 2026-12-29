@@ -20,11 +20,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.pool.UpstreamPool
-import splice.core.topology.UpstreamConfig
-import splice.core.util.LogSink
 import splice.server.profile.ServerMode
-import splice.server.relay.HeadUpstreams
 import splice.server.routes.ServerAnswer
 import java.net.InetSocketAddress
 import java.net.URI
@@ -54,23 +50,10 @@ internal class ServerUpstreamsTest {
         start()
     }
 
-    private val pool = UpstreamPool(
-        "box",
-        listOf(
-            UpstreamConfig("gpu-1", "http://10.0.0.21:8080/v1"),
-            UpstreamConfig("gpu-2", "http://10.0.0.22:8080/v1"),
-        ),
-        LogSink { },
-    )
+    private val pool = twoServerPool()
 
     /** The server's providers as the daemon would describe them: the head `team`'s is [pool]'s two servers. */
-    private val rig = ServerRig(
-        upstreams = object : HeadUpstreams {
-            override fun all(): List<UpstreamPool> = listOf(pool)
-
-            override fun of(head: String): UpstreamPool? = pool.takeIf { head == "team" }
-        },
-    )
+    private val rig = ServerRig(upstreams = PoolUpstreams(pool))
 
     /** Server mode as the daemon opens it, over one head whose provider is [pool]'s two servers. */
     private fun serve(): ServerMode = rig.open(state, listOf(StandInHead(head.address.port)))

@@ -80,16 +80,16 @@ public class HelperGateway(
     private data class Bound(val binding: ProjectBinding, val helper: Boolean, val file: Path)
 
     private fun select(binding: ProjectBinding, cli: String, last: String): Match? {
+        if (!binding.enabled) return closing(binding, cli, last)
         val worker = binding.worker ?: return null
-        val bell = binding.bell
-        return when {
-            !binding.enabled -> closing(binding, cli, last)
-            worker.session == cli || starting(worker, last) -> Match(binding, true)
-            bell == null -> null
-            cli == binding.main.session -> mainStep(binding, bell, last)
-            cli == bell.destination?.session && last.contains(PHONE_WAKE + bell.token) -> Match(binding, false)
-            else -> null
-        }
+        if (worker.session == cli || starting(worker, last)) return Match(binding, true)
+        val bell = binding.bell ?: return null
+        return if (cli == binding.main.session) mainStep(binding, bell, last) else forwarded(binding, bell, cli, last)
+    }
+
+    private fun forwarded(binding: ProjectBinding, bell: HelperBell, cli: String, last: String): Match? {
+        val recipient = cli == bell.destination?.session && last.contains(PHONE_WAKE + bell.token)
+        return if (recipient) Match(binding, false) else null
     }
 
     private fun closing(binding: ProjectBinding, cli: String, last: String): Match? {

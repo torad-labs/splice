@@ -37,7 +37,9 @@ internal class HelperHooks(
         val binding = book.all().singleOrNull { it.main.session == event.session } ?: return null
         val file = chats.mainFile(binding.main) ?: return null
         if (!poll.owns(file, event.session)) return null
-        return if (binding.enabled) active(binding, event) else {
+        return if (binding.enabled) {
+            active(binding, event)
+        } else {
             binding.bell?.let { closing(it, event) }
             null
         }

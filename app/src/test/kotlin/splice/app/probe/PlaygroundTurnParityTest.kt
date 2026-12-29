@@ -150,7 +150,11 @@ class PlaygroundTurnParityTest {
             captured = request
             respond(content = "{}", status = HttpStatusCode.OK)
         }
-        UpstreamPlaygroundProbe(registered(root), HttpClient(engine)).run(playgroundHead(key), PROMPT, null)
+        engine.use {
+            HttpClient(engine).use { client ->
+                UpstreamPlaygroundProbe(registered(root), client).run(playgroundHead(key), PROMPT, null)
+            }
+        }
         return requireNotNull(captured) { "the probe never posted for $key" }
     }
 

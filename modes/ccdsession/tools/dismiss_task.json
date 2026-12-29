@@ -7,7 +7,7 @@
     },
     "reason": {
       "type": "string",
-      "description": "Optional brief explanation of why the suggestion is being withdrawn."
+      "description": "Optional brief explanation of why the suggestion is being withdrawn. Accepted but not kept or shown."
     }
   },
   "required": ["task_id"]

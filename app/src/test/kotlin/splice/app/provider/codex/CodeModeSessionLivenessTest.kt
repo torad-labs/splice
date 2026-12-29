@@ -36,6 +36,9 @@ class CodeModeSessionLivenessTest {
                     record("gone", SessionAvailability.GONE),
                     record("resumed", SessionAvailability.GONE),
                     record("resumed", SessionAvailability.LIVE),
+                    record("at its prompt", SessionAvailability.LIVE).copy(status = SessionStatus("idle")),
+                    record("one of two", SessionAvailability.LIVE).copy(status = SessionStatus("idle")),
+                    record("one of two", SessionAvailability.STALE).copy(status = SessionStatus("busy")),
                 ),
             ),
         )
@@ -50,6 +53,8 @@ class CodeModeSessionLivenessTest {
         assertTrue(probe("stale") == true)
         assertFalse(checkNotNull(probe("gone")))
         assertTrue(probe("resumed") == true)
+        assertTrue(probe.idle("at its prompt"))
+        assertFalse(probe.idle("one of two"), "its other client was last heard busy")
         assertNull(probe("headless"))
     }
 

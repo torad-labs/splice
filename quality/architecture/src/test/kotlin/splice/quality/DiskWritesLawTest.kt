@@ -325,7 +325,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The per-session fallback models, in the session-fallbacks.json disk page row.
     "app/src/main/kotlin/splice/app/retire/HeadBackup.kt" to mapOf(
         "Files.copy(" to 3,
-        "Files.move(" to 1,
+        "Files.move(" to 2,
         "Files.createSymbolicLink(" to 2,
         "writeAtomic0600(" to 2,
     ),
@@ -617,7 +617,11 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.write(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRuns.kt" to mapOf("Files.writeString(" to 1),
+    // A run's record, written beside its name and renamed in, so a reader never meets half of it.
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRuns.kt" to mapOf(
+        "Files.move(" to 1,
+        "Files.writeString(" to 1,
+    ),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeWrapper.kt" to mapOf("Files.copy(" to 1),
     "features/models/src/main/kotlin/splice/models/discovery/RosterCache.kt" to mapOf("writeAtomic0600(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/activity/ActivityStores.kt" to mapOf("ActivityDays(" to 2),

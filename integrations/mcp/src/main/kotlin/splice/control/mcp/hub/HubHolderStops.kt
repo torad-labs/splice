@@ -38,11 +38,19 @@ internal class HubHolderStops(
         lifecycle.serial(records.files.socketOf(record.path).toString()) { stopLocked(record, reason) }
 
     private fun stopLocked(record: HubHolderRecord, reason: String): McpResult<Unit> {
-        val current = liveness.attest(record) ?: liveness.latest(record) ?: return McpResult.Served(Unit)
+        val current = liveness.attest(record) ?: liveness.latest(record) ?: return unrecorded(record)
         if (confirmed(current)) return confirmedStop(current, reason)
         return records.ownership.owner(current)?.let { owner -> retire(current, owner, reason) }
             ?: retireIncomplete(current, reason)
     }
+
+    /** The file no longer reads as this generation: only its own exit receipt says it stopped. */
+    private fun unrecorded(record: HubHolderRecord): McpResult<Unit> =
+        if (records.exits.confirmed(record)) {
+            McpResult.Served(Unit)
+        } else {
+            McpResult.Refused("the holder's record no longer reads as its generation, and no receipt proves its exit")
+        }
 
     private fun confirmedStop(record: HubHolderRecord, reason: String): McpResult<Unit> =
         records.ownership.owner(record)?.let { owner -> stopped(record, owner, reason) }

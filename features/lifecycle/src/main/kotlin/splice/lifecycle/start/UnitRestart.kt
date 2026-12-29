@@ -9,8 +9,8 @@ import splice.daemonclient.DaemonHealth
 import splice.daemonclient.HealthView
 import java.time.Duration
 
-/** Runs before a unit is restarted whole because the next daemon did not take over from process [from]: what that
- *  restart would cut and the hand-over would have kept is waited for here. */
+/** Runs before a unit is restarted whole, whether the next daemon did not take over from process [from] or could not
+ *  have: what that restart would cut and a hand-over would have kept is waited for here. */
 internal fun interface BeforeWholeRestart {
     operator fun invoke(from: Long?)
 }
@@ -40,7 +40,10 @@ internal class UnitRestart(
         if (stalePid != null) staleVerdict(unit, port, expectedVersion, stalePid, view)?.let { return it }
         val serving = view?.process
         return when {
-            serving?.launcher != SHIM_VERSION -> restartWhole(unit, port, expectedVersion)
+            serving?.launcher != SHIM_VERSION -> {
+                beforeWhole(serving?.pid)
+                restartWhole(unit, port, expectedVersion)
+            }
             rolled(unit, port, expectedVersion, serving.pid) -> true
             // After the handover wait the stale generation may no longer be the one serving.
             stalePid != null -> {

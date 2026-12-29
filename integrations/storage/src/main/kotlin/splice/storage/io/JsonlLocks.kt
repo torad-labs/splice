@@ -14,6 +14,7 @@ import java.nio.file.OpenOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /** The hold every writer of one line file takes while it writes: this JVM's monitor for the file, and the advisory
  *  lock on its `.lock` sibling that other processes take (IO-001 and DR-178, told at [JsonlSink.appendLine]). */
@@ -50,7 +51,7 @@ internal object JsonlLocks {
     /** tryLock poll to [LOCK_WAIT_MS]; null means the budget is spent. A same-JVM overlap throws instead of queueing,
      *  so held-is-held either way — KeyStore.acquireBounded says the same thing about the same primitive. */
     fun acquire(channel: FileChannel): FileLock? {
-        val deadline = System.currentTimeMillis() + LOCK_WAIT_MS
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LOCK_WAIT_MS)
         while (true) {
             val lock = try {
                 channel.tryLock()
@@ -59,7 +60,7 @@ internal object JsonlLocks {
                 null // held by this JVM via another channel — same contention, same poll
             }
             if (lock != null) return lock
-            if (System.currentTimeMillis() >= deadline) return null
+            if (System.nanoTime() >= deadline) return null
             Thread.sleep(LOCK_POLL_MS)
         }
     }

@@ -31,7 +31,7 @@ class UnconfirmedAnswerTest {
     /** The environment of a command whose daemon answers every request with 200 and [body]. */
     private fun answering(body: String): EnvReader {
         daemon.createContext("/") { exchange ->
-            exchange.requestBody.readBytes()
+            val _ = exchange.requestBody.readBytes()
             exchange.sendResponseHeaders(200, body.length.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }

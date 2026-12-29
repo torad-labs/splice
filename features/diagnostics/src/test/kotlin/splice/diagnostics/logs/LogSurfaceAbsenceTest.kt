@@ -9,8 +9,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -26,41 +24,38 @@ class LogSurfaceAbsenceTest {
         val dir = Files.createDirectories(tmp.resolve("logs"))
         val log = dir.resolve("daemon.log")
         Files.writeString(log, "x")
-        val warned = java.util.concurrent.atomic.AtomicBoolean(false)
-        val cmd = LogsCommand(TerminalOutput(::println), TerminalOutput(System.err::println))
-        val deny = PosixFilePermissions.fromString("---------")
-        val allow = PosixFilePermissions.fromString("rwx------")
+        val said = mutableListOf<String>()
+        val follow = LogFollow(log, LogFileSource(log), TerminalOutput { said += it })
+        follow.start(1)
+        assertEquals(listOf("x"), said)
 
-        Files.setPosixFilePermissions(dir, deny)
-        val firstEpisode = try {
-            capturingStdout { cmd.polledSize(log, warned) } to capturingStdout { cmd.polledSize(log, warned) }
-        } finally {
-            Files.setPosixFilePermissions(dir, allow)
+        val firstEpisode = denied(dir) {
+            follow.poll()
+            follow.poll()
+            said.drain()
         }
-        assertTrue(firstEpisode.first.contains("unreadable"), "episode 1 warns: ${firstEpisode.first}")
-        assertEquals("", firstEpisode.second, "the episode stays latched")
+        assertTrue(firstEpisode.last().contains("unreadable"), "episode 1 warns: $firstEpisode")
+        assertEquals(2, firstEpisode.size, "the episode stays latched: $firstEpisode")
 
         Files.writeString(log, "")
-        assertEquals("", capturingStdout { assertEquals(0L, cmd.polledSize(log, warned)) })
+        follow.poll()
+        assertEquals(emptyList<String>(), said.drain())
 
-        Files.setPosixFilePermissions(dir, deny)
-        val secondEpisode = try {
-            capturingStdout { cmd.polledSize(log, warned) }
-        } finally {
-            Files.setPosixFilePermissions(dir, allow)
+        val secondEpisode = denied(dir) {
+            follow.poll()
+            said.drain()
         }
-        assertTrue(secondEpisode.contains("unreadable"), "a fresh episode after a healthy empty stat warns again")
+        assertTrue(secondEpisode.single().contains("unreadable"), "a healthy empty log warns again: $secondEpisode")
     }
 
-    private fun capturingStdout(block: () -> Unit): String {
-        val savedOut = System.out
-        val out = ByteArrayOutputStream()
-        try {
-            System.setOut(PrintStream(out, true))
+    private fun MutableList<String>.drain(): List<String> = toList().also { clear() }
+
+    private fun <T> denied(dir: Path, block: () -> T): T {
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("---------"))
+        return try {
             block()
         } finally {
-            System.setOut(savedOut)
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
         }
-        return out.toString()
     }
 }

@@ -30,10 +30,12 @@ import io.ktor.client.request.headers
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.discard
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
@@ -81,7 +83,7 @@ private const val REQUEST_TIMEOUT_MS = 60_000L
 
 // why: a playground reply is a debugging echo of ONE turn, not a served conversation — capped well
 // under a real turn's budget so one slow or huge vendor response cannot hold the route open forever.
-private const val MAX_RESPONSE_CHARS = 200_000
+private const val MAX_RESPONSE_BYTES = 200_000
 
 public class UpstreamPlaygroundProbe(
     private val providers: PlaygroundProviders,
@@ -102,6 +104,12 @@ public class UpstreamPlaygroundProbe(
                 "head '${head.key}' has no running provider to send through",
                 PlaygroundFailureKind.NO_PROVIDER,
             )
+        if (target.poolClosed) {
+            return PlaygroundFailure(
+                "no login of '${head.key}' can serve now; Accounts says when the first comes back",
+                PlaygroundFailureKind.NO_CREDENTIAL,
+            )
+        }
         val selected = PlaygroundTurn.model(target.provider, model)
             ?: return PlaygroundFailure(LaunchModelSelection.PINNED_MODEL_UNAVAILABLE)
         return withCredentials(head, target, prompt, selected)
@@ -212,12 +220,15 @@ public class UpstreamPlaygroundProbe(
         val at = clock()
         sender.observer?.observed(ProviderReply(sent.status.value, at), replySender)
         (sender.auth as? RefreshableAuthProvider)?.upstreamAnswered(sent.status.value, sent.status.isSuccess())
-        val whole = sent.bodyAsText()
-        val bodyText = whole.take(MAX_RESPONSE_CHARS)
-        if (!sent.status.isSuccess()) {
-            sender.observer?.observed(refusal(provider, sender, sent, bodyText, at), replySender)
+        val preview = ReplyPreview(MAX_RESPONSE_BYTES)
+        val read = coroutineScope {
+            val body = preview.copy(this, sent.bodyAsChannel())
+            // What the usage reader leaves unread is still part of what the page shows.
+            usage.of(provider, turn, sent.status.value, sent.status.isSuccess(), body).also { body.discard() }
         }
-        val read = usage.of(provider, turn, sent.status.value, sent.status.isSuccess(), whole)
+        if (!sent.status.isSuccess()) {
+            sender.observer?.observed(refusal(provider, sender, sent, preview.text(), at), replySender)
+        }
         posted.row.write(read.outcome, read.usage)
         val requestJson = buildJsonObject {
             sender.login?.let { put("account", it.label) }
@@ -229,7 +240,7 @@ public class UpstreamPlaygroundProbe(
         }
         val responseJson = buildJsonObject {
             put("status", sent.status.value)
-            put("body", parseOrRaw(bodyText))
+            put("body", parseOrRaw(preview.shown()))
         }
         return PlaygroundResult(requestJson, responseJson)
     }

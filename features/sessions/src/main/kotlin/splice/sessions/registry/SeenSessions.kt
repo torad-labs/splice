@@ -29,7 +29,6 @@ import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 
@@ -225,9 +224,6 @@ public class SeenSessions(
             Files.newDirectoryStream(dir, "*.json").use { stream ->
                 stream.filterNot { it.fileName.toString().startsWith(".") }
             }
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("seen_sessions.list_dir", failure)
-            emptyList()
         } catch (failure: IOException) {
             HandledFailures.record("seen_sessions.list_dir", failure)
             emptyList()

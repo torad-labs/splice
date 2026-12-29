@@ -124,8 +124,14 @@ public data class SessionRecord(
     /** A live session no head is known for yet: the only kind a head is joined to from what its requests showed. A door
      *  session is placed already: its turns run on whichever head their model names, so its last turn's head is not
      *  its own. */
-    internal fun wantsHead(): Boolean = availability != SessionAvailability.GONE &&
+    private fun wantsHead(): Boolean = availability != SessionAvailability.GONE &&
         route !is SessionRoute.Head && route !is SessionRoute.Door
+
+    /** This session on the head [headOf] names for it, when it wants one and [headOf] knows one. */
+    internal fun joined(headOf: HeadOfSession): SessionRecord {
+        val head = sessionId?.takeIf { wantsHead() }?.let(headOf::invoke) ?: return this
+        return copy(route = SessionRoute.Head(head))
+    }
 }
 
 /** The registry view consumed by session queries. Implementations read on every call so callers never

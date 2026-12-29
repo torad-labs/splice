@@ -8,6 +8,7 @@ import splice.core.config.UserHome
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.Utf8Digest
+import splice.sessions.peerhost.owner.DesktopProjectChatLiveness
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -40,19 +41,25 @@ internal class DesktopChatAuditCheck(
     private val invisible = Regex("[\\s\\p{C}]+")
     private val link = Regex("""\[([^\]\s]+)]\((?:https?://|mailto:)\1/?\)""")
     private val expected = normalize(mail.formatted)
+    private val nativeCommands = mutableSetOf<String>()
+    private val main by lazy { DesktopProjectChatLiveness().thread(mail.peer, cwd)?.main }
+
+    val hasNativeCommand: Boolean get() = nativeCommands.isNotEmpty()
 
     /** Read-only reconciliation of receipts left by older versions. Never submit a command. */
     fun deliveredWakeAt(): Long? = try {
         wakeFile()?.let { file ->
+            val writtenAt = Files.getLastModifiedTime(file, NOFOLLOW_LINKS).toMillis()
+            if (writtenAt < minTimestampMs) return@let null
             val row = JsonScalars.strictObjectOrNull(Json, Files.readString(file))
             val uuid = JsonScalars.str(row, "uuid")?.takeIf(String::isNotBlank) ?: return@let null
             if (mail.formats.none { Utf8Digest().of(it) == JsonScalars.str(row, "hash") }) return@let null
             when (JsonScalars.str(row, "status")) {
-                "delivered" -> Files.getLastModifiedTime(file, NOFOLLOW_LINKS).toMillis()
+                "delivered" -> writtenAt
                 "submitted" -> {
                     commands += uuid
                     check(null)
-                    started[uuid]
+                    started[uuid]?.takeIf { it >= minTimestampMs }
                 }
                 else -> null
             }
@@ -102,7 +109,8 @@ internal class DesktopChatAuditCheck(
     /** When the newest command that carried the message started, or null while the chat's own files show no start. */
     fun startedAt(handoff: ProjectSteerHandoff?): Long? {
         check(handoff)
-        return commands.mapNotNull { started[it] }.maxOrNull()
+        // A verified native command is independent of the prior prompts counted for an untagged legacy steer.
+        return (commands + nativeCommands).mapNotNull { started[it] }.maxOrNull()
     }
 
     private fun commandState(): MailCommand {
@@ -173,7 +181,30 @@ internal class DesktopChatAuditCheck(
                 JsonScalars.str(prompt, "text") == acceptedText.trim()
         }
         if (row["isReplay"] == JsonPrimitive(true)) return false
-        return extractContent(row)?.let(::normalize) == expected
+        return matchesBody(row)
+    }
+
+    private fun matchesBody(row: JsonObject): Boolean {
+        val content = extractContent(row) ?: return false
+        val origin = row["origin"] as? JsonObject
+        if (JsonScalars.str(origin, "kind") == "peer") {
+            if (!nativeMail(origin, content) || !withinTimestamp(row)) return false
+            JsonScalars.str(row, "uuid")?.let(nativeCommands::add)
+            return true
+        }
+        return normalize(content) == expected
+    }
+
+    private fun nativeMail(origin: JsonObject?, content: String): Boolean {
+        val sender = main ?: return false
+        if (JsonScalars.str(origin, "from") != sender) return false
+        val prefix = "<cross-session-message from=\"$sender\">\n${mail.formatted}"
+        if (!content.startsWith(prefix)) return false
+        val rest = content.substring(prefix.length)
+        // The host can append missing words or decisions from the main chat after the peer body.
+        val suffix = "\n</cross-session-message>"
+        if (!rest.endsWith(suffix)) return false
+        return rest == suffix || rest.startsWith("\n\n<users_message ") || rest.startsWith("\n\n<users_choice ")
     }
 
     private fun withinTimestamp(row: JsonObject): Boolean =

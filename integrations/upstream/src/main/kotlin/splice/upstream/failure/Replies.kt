@@ -33,7 +33,7 @@ public class Replies(
     public fun recording(key: String): Replies = Replies(standard, deviation, whole, key)
 
     public fun http(reply: FailedReply): FailureCause.Provider {
-        val rawMessage = ErrorMessage.of(reply.body)
+        val rawMessage = reply.providerMessage
         val maskedMessage = rawMessage?.let(reply.sent::mask)
         val fallback = maskedMessage ?: reply.sent.mask(reply.body)
         val rawCause = foreignKey(reply) ?: deviation?.http(reply) ?: standard.http(reply)
@@ -92,7 +92,7 @@ public class Replies(
         if (reply.status != HttpStatus.UNAUTHORIZED || reply.owner == LoginOwner.CLIENT) return null
         val masked = MASKED.findAll(reply.body).map { it.groupValues[1] to it.groupValues[2] }.toList()
         if (masked.isEmpty() || masked.any { (head, tail) -> reply.sent.couldBe(head, tail) }) return null
-        return FailureCause.Provider.ServerError(ServerFault.FOREIGN_KEY, ErrorMessage.said(reply.body))
+        return FailureCause.Provider.ServerError(ServerFault.FOREIGN_KEY, ProviderWordsFilter.of(reply.providerMessage))
     }
 }
 

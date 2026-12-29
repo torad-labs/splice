@@ -44,9 +44,9 @@ import java.util.concurrent.atomic.AtomicReference
  * upstream has not acknowledged, and it acknowledges none of them for [boundMs], the call is cut and
  * named [RequestWriteStalled], and this client's idle connections are evicted so the retry dials a new
  * one. A request the upstream keeps taking is never cut, however slowly, and one it has taken whole
- * waits for its headers as long as the read timeout allows (a long prefill is not a stall). Where the
- * kernel's queue cannot be read (macOS) the watch bounds the write call alone: a write waiting in the
- * kernel with no byte accepted for [boundMs] is cut the same way, and a request that fits in the
+ * waits for its headers as long as the read timeout allows (a long prefill is not a stall). Where the kernel's
+ * send queue cannot be read ([SendQueues] answers null) the watch bounds the write call alone: a write waiting in
+ * the kernel with no byte accepted for [boundMs] is cut the same way, and a request that fits in the
  * buffers waits for the turn cap, as it did before this row.
  *
  * A NETWORK interceptor, because only there is the connection known; [untimedWrite] is its application

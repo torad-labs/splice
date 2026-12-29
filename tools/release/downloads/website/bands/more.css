@@ -6,7 +6,6 @@
 .mo-fig { margin-top: var(--pg-sp-5); padding: var(--pg-sp-4); color: var(--ink-faint); background: var(--control-fill); border: 1px solid var(--rule); border-radius: var(--corner-panel); }
 .mo-fig svg { max-inline-size: 40rem; margin-inline: auto; }
 .mo-fig .pg-tag { color: var(--ink-quiet); }
-.mo-lead .pg-line code { font-family: var(--font-mono); font-size: 0.86em; color: var(--ink-strong); padding: 0.1em 0.38em; background: var(--terminal-fill); border-radius: var(--corner-mark); }
 .mo-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
 .mo-list li { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); gap: var(--pg-sp-3); padding-block: var(--pg-sp-4); border-bottom: 1px solid var(--rule); }
 .mo-ic { display: grid; place-items: center; inline-size: 2.5rem; block-size: 2.5rem; color: var(--cta-fill); background: var(--control-fill); border: 1px solid var(--rule); border-radius: var(--corner-control); transition: background var(--time-answer) var(--ease-settle), border-color var(--time-answer) var(--ease-settle); }

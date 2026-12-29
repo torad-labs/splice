@@ -118,6 +118,7 @@ public class AntigravityDoorAdapter(
     }
 
     private fun classifyFailure(res: DoorAgyTurnResult.Failed): FailureCause.Provider = when {
+        res.invalidRequest -> FailureCause.Provider.Rejected(false, ProviderWordsFilter.of(res.message))
         res.signedOut -> FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)
         // Google named no window and no reset. The same request meets the same limit, so it is not sent again.
         res.limited -> FailureCause.Provider.Limited(Lift.Unstated, LimitWindow.OTHER)

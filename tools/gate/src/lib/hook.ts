@@ -26,9 +26,8 @@
 // in 14 days were findings in files the blocked session had not touched (another session's move in
 // progress). It was the third of three instruments; this wall and the gate + CI are the two left.
 //
-// Deliberate rule exceptions go inline, as ast-grep's ignore comment naming the rule id plus a
-// justification; ast-grep honors these in both the hook and the gate. (Not spelled out here: this
-// comment would itself parse as a directive that suppresses nothing.)
+// NO SUPPRESSIONS. The repository forbids ast-grep's inline ignore comment (CLAUDE.md), so a block says to
+// fix the content and names no way around the rule. A case a rule gets wrong is fixed in the rule.
 //
 // SPLICE_HOOK_ROOT exists for the hermetic test harness only (test/hook.test.ts). Redirecting it
 // to dodge policy is visible, auditable, and caught by the gate re-running the same rules on the
@@ -40,18 +39,14 @@ import { dirname, join, resolve as pathResolve } from "node:path";
 import { astGrepBin, FEW_FILES_THREADS } from "./astgrep.ts";
 import { isErrno, recordHandledError } from "./handled-error.ts";
 import { findRepoRoot } from "./repo.ts";
+import { type Finding, parseScan } from "./scan-verdict.ts";
 import {
   CANONICAL_MIRROR_FILE,
   MIRROR_DEFINITION_RULE,
   mirrorDefinitionsOf,
 } from "./single-source.ts";
-import {
-  DUPLICATE_TYPE_RULE,
-  HTTP_CLIENT_RULE,
-  JSON_BUILDER_RULE,
-  newHygieneViolationsInWrite,
-} from "./hygiene-ratchets.ts";
-import { deadEndsAllowed, handBacksInFile, newHandBacks, NO_DEAD_ENDS_RULE, scanNoDeadEndsInFile } from "./no-dead-ends.ts";
+import { newHygieneViolationsInWrite } from "./hygiene-ratchets.ts";
+import { deadEndsAllowed, handBacksInFile, newHandBacks, scanNoDeadEndsInFile } from "./no-dead-ends.ts";
 import { STATIC_OBJECT_RULE, newStaticObjectsInWrite } from "./static-objects.ts";
 
 export const LIFECYCLES = ["pretooluse"] as const;
@@ -60,15 +55,6 @@ export const isLifecycle = (s: string | undefined): s is Lifecycle => (LIFECYCLE
 
 const WRITE_TOOLS = ["Write", "Edit", "MultiEdit"];
 const SCAN_TIMEOUT = 20;
-
-interface Match {
-  severity?: string;
-  ruleId?: string;
-  file?: string;
-  message?: string;
-  note?: string;
-  range?: { start?: { line?: number } };
-}
 
 interface Roots {
   /** the tree whose sgconfig.yml, rules and ast-grep bind — the repository, or SPLICE_HOOK_ROOT under test */
@@ -114,7 +100,7 @@ function resolveProposed(p: string): string {
 }
 
 /** Any failure to RUN the scanner throws, which is what routes pretooluse to its fail-closed branch. */
-function scanAstGrep(r: Roots, targets: string[], cwd: string): Match[] {
+function scanAstGrep(r: Roots, targets: string[], cwd: string): Finding[] {
   const proc = spawnSync(astGrepBin(r.root), ["scan", ...FEW_FILES_THREADS, "--config", r.sgconfig, "--json=compact", ...targets], {
     cwd,
     encoding: "utf8",
@@ -122,15 +108,12 @@ function scanAstGrep(r: Roots, targets: string[], cwd: string): Match[] {
     maxBuffer: 256 * 1024 * 1024,
   });
   if (proc.error) throw new Error(String(proc.error));
-  const code = proc.status;
-  // ast-grep exits 0 = clean, 1 = findings reported; anything else is infra failure.
-  if (code !== 0 && code !== 1) {
-    throw new Error(`ast-grep exit ${code}: ${(proc.stderr || "").trim().slice(0, 400)}`);
-  }
-  const out = (proc.stdout || "").trim();
-  if (!out) return [];
-  const matches = JSON.parse(out) as unknown;
-  return Array.isArray(matches) ? (matches as Match[]) : [];
+  return parseScan(proc.status ?? -1, proc.stdout, proc.stderr);
+}
+
+/** What a ratchet found, as a finding that blocks. A ratchet counts lines from 1, ast-grep from 0. */
+function blocking(hit: { readonly ruleId: string; readonly file: string; readonly line: number; readonly message: string }): Finding {
+  return { severity: "error", ruleId: hit.ruleId, file: hit.file, message: hit.message, range: { start: { line: hit.line - 1 } } };
 }
 
 function proposedContent(tool: string, toolInput: Record<string, unknown>, path: string): string | null {
@@ -157,14 +140,14 @@ function proposedContent(tool: string, toolInput: Record<string, unknown>, path:
     const newS = String(e.new_string ?? "");
     if (!oldS) continue;
     // String.replace with a string pattern replaces the FIRST occurrence — an Edit's contract;
-    // replace_all replaces every one.
-    content = e.replace_all ? content.split(oldS).join(newS) : content.replace(oldS, newS);
+    // replace_all replaces every one. The callback keeps a `$&` or `$$` in the new text as it is written.
+    content = e.replace_all ? content.split(oldS).join(newS) : content.replace(oldS, () => newS);
   }
   return content;
 }
 
 /** Scan proposed content at its repo-relative path so files:/ignores: bind. */
-function scanMirrored(r: Roots, rel: string, content: string): Match[] {
+function scanMirrored(r: Roots, rel: string, content: string): Finding[] {
   if (!existsSync(r.sgconfig)) throw new Error(`missing ${r.sgconfig}`);
   const tmp = mkdtempSync(join(tmpdir(), "splice-walls-"));
   try {
@@ -173,49 +156,34 @@ function scanMirrored(r: Roots, rel: string, content: string): Match[] {
     writeFileSync(target, content, "utf8");
     const matches = scanAstGrep(r, [rel], tmp);
     const handBacks = newHandBacks(handBacksInFile(rel, content), deadEndsAllowed(r.root));
-    const deadEndErrors = [...scanNoDeadEndsInFile(rel, content), ...handBacks].map((hit): Match => ({
-      severity: "error",
-      ruleId: hit.ruleId,
-      file: hit.file,
-      message: hit.message,
-      range: { start: { line: hit.line - 1 } },
-    }));
+    const deadEndErrors = [...scanNoDeadEndsInFile(rel, content), ...handBacks].map(blocking);
     if (!rel.endsWith(".kt") && !rel.endsWith(".kts")) return [...matches, ...deadEndErrors];
     const definitions = mirrorDefinitionsOf(r.root, tmp, [rel]);
     const invalid = definitions.length > 1
       ? definitions
       : definitions.filter((definition) => definition.file !== CANONICAL_MIRROR_FILE);
-    const mirrorErrors = invalid.map((definition): Match => ({
-      severity: "error",
-      ruleId: MIRROR_DEFINITION_RULE,
-      file: definition.file,
-      message: `mirrorInto must be the sole declaration in ${CANONICAL_MIRROR_FILE}`,
-      range: { start: { line: definition.line - 1 } },
-    }));
-    const staticObjectErrors = newStaticObjectsInWrite(r.root, rel, content).map((hit): Match => ({
-      severity: "error",
-      ruleId: STATIC_OBJECT_RULE,
-      file: hit.file,
-      message:
-        `Bare static-method/stateful object '${hit.name}' is forbidden in production Kotlin. ` +
-        "Put behaviour on the owning type or an injectable class (class " +
-        `${hit.name}), never a static object singleton.`,
-      range: { start: { line: hit.line - 1 } },
-    }));
-    const hygieneErrors = newHygieneViolationsInWrite(r.root, rel, content).map((hit): Match => ({
-      severity: "error",
-      ruleId: hit.ruleId,
-      file: hit.file,
-      message: hit.message,
-      range: { start: { line: hit.line - 1 } },
-    }));
+    const mirrorErrors = invalid.map(({ file, line }) =>
+      blocking({ ruleId: MIRROR_DEFINITION_RULE, file, line, message: `mirrorInto must be the sole declaration in ${CANONICAL_MIRROR_FILE}` }),
+    );
+    const staticObjectErrors = newStaticObjectsInWrite(r.root, rel, content).map(({ name, file, line }) =>
+      blocking({
+        ruleId: STATIC_OBJECT_RULE,
+        file,
+        line,
+        message:
+          `Bare static-method/stateful object '${name}' is forbidden in production Kotlin. ` +
+          "Put behaviour on the owning type or an injectable class (class " +
+          `${name}), never a static object singleton.`,
+      }),
+    );
+    const hygieneErrors = newHygieneViolationsInWrite(r.root, rel, content).map(blocking);
     return [...matches, ...deadEndErrors, ...mirrorErrors, ...staticObjectErrors, ...hygieneErrors];
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-function formatFindings(header: string, matches: Match[], cap = 15): string {
+function formatFindings(header: string, matches: Finding[], cap = 15): string {
   const lines = [`${header}: ${matches.length} finding(s)`, ""];
   for (const match of matches.slice(0, cap)) {
     const line = (match.range?.start?.line ?? 0) + 1;
@@ -291,23 +259,10 @@ function pretooluse(r: Roots, data: Record<string, unknown>): number {
     process.stderr.write(formatFindings("splice walls (advisory)", advisories) + "\n");
   }
   if (errors.length > 0) {
-    const nonAstGrep = new Set([
-      MIRROR_DEFINITION_RULE,
-      STATIC_OBJECT_RULE,
-      JSON_BUILDER_RULE,
-      HTTP_CLIENT_RULE,
-      DUPLICATE_TYPE_RULE,
-      NO_DEAD_ENDS_RULE,
-    ]);
-    const hasRatchetHit = errors.some((e) => e.ruleId !== undefined && nonAstGrep.has(e.ruleId));
-    const suffix = hasRatchetHit
-      ? "\n\nFix the content (ratchet rules do not accept `// ast-grep-ignore:` suppressions).\n" +
-        "Rules: quality/rules/ (tests in quality/rules/rule-tests/). The gate re-runs\n" +
-        "the same rules: bun tools/gate rules."
-      : "\n\nFix the content. For a deliberate, justified exception add\n" +
-        "`// ast-grep-ignore: <rule-id>` with a reason on the line above.\n" +
-        "Rules: quality/rules/ (tests in quality/rules/rule-tests/). The gate re-runs\n" +
-        "the same rules: bun tools/gate rules.";
+    const suffix =
+      "\n\nFix the content. This repository allows no suppression comments, and every ratchet only shrinks.\n" +
+      "Rules: quality/rules/ (tests in quality/rules/rule-tests/). The gate re-runs\n" +
+      "the same rules: bun tools/gate rules.";
     emitBlock(formatFindings(`SPLICE WALLS: write to ${rel} blocked`, errors) + suffix);
   }
   return 0;

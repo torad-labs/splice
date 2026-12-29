@@ -264,8 +264,8 @@ function laneDir(repoRoot: string): string | undefined {
   }
 }
 
-/** The commit [ref] points at, or undefined when it does not resolve. */
-function commitOf(root: string, ref: string): string | undefined {
+/** The commit [ref], a ref or a sha, points at now, peeled through an annotated tag, or undefined when it does not resolve. */
+export function commitOf(root: string, ref: string): string | undefined {
   const read = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd: root, encoding: "utf8" });
   const sha = read.stdout?.trim() ?? "";
   return read.status === 0 && sha !== "" ? sha : undefined;

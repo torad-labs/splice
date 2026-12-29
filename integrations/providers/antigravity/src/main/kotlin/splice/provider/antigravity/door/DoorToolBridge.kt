@@ -121,8 +121,9 @@ internal class DoorToolBridge(
         systemHook.install(folder, port, tokenHex)
     }
 
-    fun armSystemInstructions(system: String?) {
-        systemSteps.set(system?.takeIf { it.isNotBlank() }?.let(systemHook::payload))
+    fun armOpeningContext(system: String?, history: String? = null) {
+        val body = systemHook.payload(system, history)
+        systemSteps.set(body.takeUnless { it == "{}" })
     }
 
     /** Exact tool names currently registered on this virtual loopback bridge for the active session. */

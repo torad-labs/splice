@@ -202,7 +202,7 @@ main, .fr-foot { position: relative; z-index: 1; }
 .pg-band[data-theme="temple"] { background: var(--ground); }
 .pg-h2 { margin: 0; font: var(--weight-strong) var(--pg-t-5)/var(--leading-headline) var(--font-sans); letter-spacing: var(--track-display); color: var(--ink-strong); text-wrap: balance; }
 .pg-line { margin: var(--pg-sp-2) 0 0; max-width: 40em; font: var(--weight-book) var(--pg-t-3)/var(--leading-copy) var(--font-sans); color: var(--ink-quiet); text-wrap: pretty; }
-.pg-line code, .pg-note code, .pg-rows code { font-family: var(--font-mono); font-size: 0.86em; font-weight: var(--weight-medium); color: var(--ink-strong); padding: 0.1em 0.38em; background: var(--terminal-fill); border-radius: var(--corner-mark); overflow-wrap: anywhere; }
+.pg-line code, .pg-note code { font-family: var(--font-mono); font-size: 0.86em; font-weight: var(--weight-medium); color: var(--ink-strong); padding: 0.1em 0.38em; background: var(--terminal-fill); border-radius: var(--corner-mark); overflow-wrap: anywhere; }
 .pg-note { margin: var(--pg-sp-4) 0 0; max-width: 52em; font: var(--weight-book) var(--pg-t-2)/var(--leading-copy) var(--font-sans); color: var(--ink-quiet); text-wrap: pretty; }
 .pg-note a, .pg-line a { color: var(--ink-strong); text-underline-offset: 0.2em; }
 
@@ -218,7 +218,7 @@ main, .fr-foot { position: relative; z-index: 1; }
    reduced motion. The sprite's symbols hold the static line; what moves is drawn in the scene. A band's own drawing is a .pg-fig;
    the .pg-art drawings inside the console's bands stay out of sight (the product stands there instead). ===== */
 .pg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
-.pg-art, .fr-close-art { display: none !important; }
+.pg-art { display: none !important; }
 .pg-fig { position: relative; color: var(--ink-faint); }
 .pg-fig > svg { display: block; width: 100%; height: auto; overflow: visible; }
 .pg-fig svg *, .pg-sprite * { fill: none; stroke: currentColor; stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }

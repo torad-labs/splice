@@ -1774,7 +1774,7 @@ no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/Head
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/PooledLimitRecoveryTest.kt	3
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/ProcSocketRowsTest.kt	3
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/RequestBodyBytesTest.kt	1
-no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/SendQueuesTest.kt	2
+no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/SendQueuesTest.kt	1
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TearLineTest.kt	4
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TransientRetryAfterTest.kt	1
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TransportFaultLineTest.kt	9
@@ -1912,11 +1912,9 @@ no-entrance	tools/gate/test/lint-staged.test.ts	4
 no-entrance	tools/gate/test/no-dead-ends.test.ts	5
 no-entrance	tools/gate/test/no-python.test.ts	1
 no-entrance	tools/gate/test/packaged-worker.test.ts	6
-no-entrance	tools/gate/test/pre-push-e2e.test.ts	1
 no-entrance	tools/gate/test/prepush-scope.test.ts	17
 no-entrance	tools/gate/test/raw-nul.test.ts	1
 no-entrance	tools/gate/test/routing.test.ts	6
-no-entrance	tools/gate/test/rules.test.ts	1
 no-entrance	tools/gate/test/run.test.ts	1
 no-entrance	tools/gate/test/selector.test.ts	3
 no-entrance	tools/gate/test/sentinel.test.ts	5

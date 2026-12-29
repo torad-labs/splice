@@ -294,10 +294,12 @@ public data class ModelCatalog(
             source.copy().apply { inheritedNames = ReadableNames(this, previous) }
 
         fun current(): ModelCatalog? {
-            val source = windows.current()
-            published?.takeIf { it.source === source }?.let { return it.catalog }
-            if (source == null) return null
+            val seen = windows.current()
+            published?.takeIf { it.source === seen }?.let { return it.catalog }
+            if (seen == null) return null
             return synchronized(this) {
+                // Read again: while this reader waited, another may have published a newer source than the one it saw.
+                val source = windows.current() ?: return null
                 val previous = published
                 if (previous != null && previous.source === source) {
                     previous.catalog

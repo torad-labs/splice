@@ -3,6 +3,7 @@
 // (0600) in an owner-only (0700) folder, and nothing else in the package writes a file.
 package splice.sessions.peer.journal
 
+import kotlinx.serialization.Serializable
 import splice.core.util.HandledFailures
 import splice.storage.io.JsonlSink
 import splice.storage.io.SecureFile
@@ -13,7 +14,29 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
+/** One outstanding native handoff per FIFO inbox. The authenticated message itself stays in the journal. */
+@Serializable
+public data class PeerThreadTicket(
+    val message: String,
+    val seq: Long,
+    val session: String,
+    val turn: String,
+    val id: String,
+    val refused: Boolean? = null,
+)
+
 internal class PeerJournalFiles(private val dir: Path) {
+    private val ticket = dir.resolve("thread-dispatch.json")
+
+    fun threadTicket(): PeerThreadTicket? {
+        if (Files.notExists(ticket, LinkOption.NOFOLLOW_LINKS)) return null
+        rejectSymlinkFile(ticket)
+        return JournalRecords.codec.decodeFromString(PeerThreadTicket.serializer(), Files.readString(ticket))
+    }
+
+    fun recordThreadTicket(value: PeerThreadTicket) {
+        replace(ticket, JournalRecords.codec.encodeToString(PeerThreadTicket.serializer(), value))
+    }
 
     /** The peer's state folder, owner-only and made if it is not there; it refuses a symlink or a folder it cannot
      *  close. */

@@ -1,4 +1,3 @@
-// NEW: moved from splice.app.provider.local with the probe it pins (V4-103).
 package splice.upstream.local
 
 import org.junit.jupiter.api.Assertions.assertEquals

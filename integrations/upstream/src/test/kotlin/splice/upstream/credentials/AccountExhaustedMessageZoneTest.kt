@@ -17,6 +17,7 @@ import splice.core.failure.LiftSource
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.VoiceFacts
+import splice.upstream.clientStopPhrases
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -25,16 +26,6 @@ import java.time.ZoneOffset
 private val MUSE_RESET = Instant.parse("2026-09-16T20:02:52Z").epochSecond
 private val ISO_INSTANT = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}""")
 private val CLOCK_TIME = Regex("""\d{1,2}:\d{2}""")
-
-// Claude Code 2.1.257's stop phrases.
-private val CLIENT_STOP_PHRASES = listOf(
-    "service_spend_limit_reached",
-    "exceeded_limit",
-    "credits_required",
-    "usage credits are required",
-    "extra usage is required",
-    "out_of_credits",
-)
 
 class AccountExhaustedMessageZoneTest {
     /** The head's voice, its times read in [zone], at the moment the pool's reset names. */
@@ -78,7 +69,7 @@ class AccountExhaustedMessageZoneTest {
             val line = said(reset, "Asia/Kolkata")
 
             assertFalse('—' in line, "no em dash in text the client shows: $line")
-            CLIENT_STOP_PHRASES.forEach { phrase ->
+            clientStopPhrases.forEach { phrase ->
                 assertFalse(phrase in line.lowercase(), "'$phrase' would end a persistent client's wait: $line")
             }
         }

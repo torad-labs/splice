@@ -37,15 +37,13 @@
 // couples this to a layout we do not control.
 import { closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+// flock.ts's loader, not a dlopen of `libc.so.6` here: that name exists only on glibc, so the gate could not start on
+// macOS at all (a macOS clone once pushed with no gate).
 import { libcFlock } from "./flock.ts";
 import { isErrno, recordHandledError } from "./handled-error.ts";
 
 const LOCK_EX = 2;
 const LOCK_NB = 4;
-
-// flock.ts's loader, not a dlopen of `libc.so.6` here: that name exists only on glibc, so the gate could not start on
-// macOS at all (a macOS clone once pushed with no gate).
-const libc = { flock: (fd: number, op: number): number => libcFlock()(fd, op) };
 
 const UNKNOWN_RUN: OpenRun = { headAtStart: "unknown", start: "unknown", pid: 0 };
 
@@ -83,7 +81,7 @@ export function acquireRunSentinel(headAtStart: string, tree?: string): OpenRun 
   const path = sentinelPath(tree);
   mkdirSync(dirname(path), { recursive: true });
   const fd = openSync(path, "a+");
-  if (libc.flock(fd, LOCK_EX | LOCK_NB) !== 0) {
+  if (libcFlock()(fd, LOCK_EX | LOCK_NB) !== 0) {
     const open = readOpenRun(path);
     closeSync(fd);
     return open ?? UNKNOWN_RUN;
@@ -107,7 +105,7 @@ export function probeRunSentinel(tree?: string): OpenRun | null {
   const path = sentinelPath(tree);
   mkdirSync(dirname(path), { recursive: true });
   const fd = openSync(path, "a+");
-  const free = libc.flock(fd, LOCK_EX | LOCK_NB) === 0;
+  const free = libcFlock()(fd, LOCK_EX | LOCK_NB) === 0;
   // LIVENESS IS THE LOCK, NEVER THE CONTENTS. With readOpenRun now able to return null, a bare
   // `free ? null : readOpenRun(path)` would return null while the file is HELD-but-unreadable, and a
   // caller reads null as FREE — turning a metadata lie into a liveness lie, which is the one thing

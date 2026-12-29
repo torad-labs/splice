@@ -69,17 +69,6 @@ public class PathLiveness(
         return probeAgrees(probeDispatcher)
     }
 
-    /**
-     * V4-125: does the out-of-band probe agree that the path is alive?
-     *
-     * A probe that is ABSENT agrees, which is what keeps the WebSocket path — whose server pings are
-     * real, dated evidence — byte-for-byte as it was. A probe that is present is asked, and the ONE
-     * failure mode that must not reap a round is the probe failing to run: a DNS hiccup, a timeout in
-     * the probe itself, a provider that rate-limits the probe but not the stream. Those are
-     * INCONCLUSIVE, not evidence of death, so they read as agreement. Only a definite refusal — the
-     * probe ran and the provider said no — ends the round, because only then is it true that no
-     * amount of waiting produces a token.
-     */
     private suspend fun probeAgrees(probeDispatcher: CoroutineDispatcher): Boolean {
         if (probe == null) return true
         // No catch here ON PURPOSE, and the reason is a pair of walls pulling opposite ways: the

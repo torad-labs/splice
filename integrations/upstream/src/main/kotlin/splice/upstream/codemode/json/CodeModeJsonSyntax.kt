@@ -4,14 +4,14 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 
-internal enum class CodeModeNumberUse { VALUE, UNSIGNED, IGNORED }
+internal enum class CodeModeNumberUse { VALUE, UNSIGNED }
 
 /** Lexical JSON grammar is shared by Value, typed numeric and allocation-free ignored visitors. */
 internal class CodeModeJsonSyntax(private val cursor: CodeModeJsonCursor) {
     private val source get() = cursor.source
 
     fun string(use: CodeModeStringUse = CodeModeStringUse.VALUE): String {
-        val (value, end) = CodeModeJsonString.read(source, cursor.position, use)
+        val (value, end) = CodeModeJsonString(source, cursor.position, use).read()
         cursor.position = end
         return value
     }
@@ -39,28 +39,18 @@ internal class CodeModeJsonSyntax(private val cursor: CodeModeJsonCursor) {
     }
 
     fun ignoredScalar() {
-        when (cursor.peek()) {
-            '-', in '0'..'9' -> number(CodeModeNumberUse.IGNORED)
-            't' -> literal("true", JsonPrimitive(true))
-            'f' -> literal("false", JsonPrimitive(false))
-            'n' -> literal("null", JsonNull)
+        when (val next = cursor.peek()) {
             null -> cursor.fail(JSON_EOF_VALUE)
-            else -> cursor.fail("expected value", cursor.position + 1)
+            '-', in '0'..'9' -> scanNumber()
+            else -> scalar(next)
         }
     }
 
     fun number(use: CodeModeNumberUse): JsonPrimitive {
         val start = cursor.position
-        if (source[cursor.position] == '-') cursor.position++
-        integer()
-        if (source.getOrNull(cursor.position) == '.') {
-            cursor.position++
-            digits()
-        }
-        exponent()
+        scanNumber()
         val text = source.substring(start, cursor.position)
         return when (use) {
-            CodeModeNumberUse.IGNORED -> JsonPrimitive(0)
             CodeModeNumberUse.UNSIGNED -> CodeModeJsonNumber(text, start).value()
             CodeModeNumberUse.VALUE -> CodeModeJsonLexemes.value(text)
         }
@@ -72,6 +62,17 @@ internal class CodeModeJsonSyntax(private val cursor: CodeModeJsonCursor) {
         return number(CodeModeNumberUse.VALUE).also {
             if (cursor.position != source.length) cursor.fail(JSON_INVALID_NUMBER, cursor.position + 1)
         }
+    }
+
+    /** Moves the cursor past one number, keeping none of it. */
+    private fun scanNumber() {
+        if (source[cursor.position] == '-') cursor.position++
+        integer()
+        if (source.getOrNull(cursor.position) == '.') {
+            cursor.position++
+            digits()
+        }
+        exponent()
     }
 
     private fun integer() {

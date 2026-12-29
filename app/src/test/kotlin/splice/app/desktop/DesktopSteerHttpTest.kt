@@ -471,10 +471,10 @@ internal class DesktopSteerHttpTest {
     @Test
     fun `only the recorded main can dispatch verified mail and only the target command start delivers it`() =
         UserHome.within(tempDir.resolve("thread-home")) {
-            val fx = threadFixture()
-            fx.delivery().use { delivery ->
-                val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
-                testApplication {
+            testApplication {
+                val fx = threadFixture()
+                fx.delivery().use { delivery ->
+                    val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
                     routing { rig.routes.register(this) }
                     suspend fun poll(session: String, extra: String = "") = client.post("/hooks/steer/thread") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
@@ -515,10 +515,10 @@ internal class DesktopSteerHttpTest {
     @Test
     fun `recovered thread mail survives refusal without retry on the same turn or bypassing an unverified row`() =
         UserHome.within(tempDir.resolve("thread-recovery")) {
-            val fx = threadFixture()
-            fx.delivery().use { delivery ->
-                val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
-                testApplication {
+            testApplication {
+                val fx = threadFixture()
+                fx.delivery().use { delivery ->
+                    val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
                     routing { rig.routes.register(this) }
                     suspend fun request(turn: String, extra: String = "") = client.post("/hooks/steer/thread") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
@@ -544,11 +544,12 @@ internal class DesktopSteerHttpTest {
     @Test
     fun `restart before the first audit row never reissues a lost handoff and still sees the late start`() =
         UserHome.within(tempDir.resolve("thread-in-flight")) {
-            val fx = threadFixture()
+            lateinit var fx: ProjectThreadFixture
             lateinit var text: String
-            fx.delivery().use { first ->
-                val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = first.threads)
-                testApplication {
+            testApplication {
+                fx = threadFixture()
+                fx.delivery().use { first ->
+                    val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = first.threads)
                     routing { rig.routes.register(this) }
                     first.startRecovery()
                     val sent = client.post("/hooks/steer/thread") {
@@ -562,10 +563,10 @@ internal class DesktopSteerHttpTest {
                     // The main chat got its ticket. Neither its callback nor Desktop's audit reached Splice.
                 }
             }
-            val reopened = PeerMailbox(fx.store, fx.peer.stateDir, LogSink {})
-            fx.delivery(reopened).use { restarted ->
-                val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = restarted.threads)
-                testApplication {
+            testApplication {
+                val reopened = PeerMailbox(fx.store, fx.peer.stateDir, LogSink {})
+                fx.delivery(reopened).use { restarted ->
+                    val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = restarted.threads)
                     routing { rig.routes.register(this) }
                     suspend fun request() = client.post("/hooks/steer/thread") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
@@ -587,13 +588,13 @@ internal class DesktopSteerHttpTest {
     @Test
     fun `restart after a native enqueue waits for that command and then releases the next mail`() =
         UserHome.within(tempDir.resolve("thread-enqueued")) {
-            val fx = threadFixture()
-            val first = "Message from the session eli (mail msg-busy):\n\nPlease review PR #42"
-            val queued = """{"type":"command_lifecycle","command_uuid":"in-thread","state":"queued"}"""
-            Files.writeString(fx.audit, fx.input(first) + queued + "\n")
-            fx.delivery().use { delivery ->
-                val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
-                testApplication {
+            testApplication {
+                val fx = threadFixture()
+                val first = "Message from the session eli (mail msg-busy):\n\nPlease review PR #42"
+                val queued = """{"type":"command_lifecycle","command_uuid":"in-thread","state":"queued"}"""
+                Files.writeString(fx.audit, fx.input(first) + queued + "\n")
+                fx.delivery().use { delivery ->
+                    val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
                     routing { rig.routes.register(this) }
                     suspend fun request() = client.post("/hooks/steer/thread") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")

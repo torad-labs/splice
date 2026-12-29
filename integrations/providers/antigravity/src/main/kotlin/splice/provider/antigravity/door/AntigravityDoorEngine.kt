@@ -173,7 +173,9 @@ public class AntigravityDoorEngine(
     /** Titles, reviews and compaction have no claim on the chat's mailbox, workspace or resume record. */
     private suspend fun <T> serveAuxiliary(ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
         if (synchronized(poolLock) { closed }) return respond(failed("antigravity door engine is closed"))
-        return DoorAgySession(agy, scope, io, log, ask.tools, clock, keyring = keyring, limitWaits = limitWaits).use {
+        return DoorAgySession(
+            agy, scope, io, log, ask.tools, clock, keyring = keyring, started = started, limitWaits = limitWaits,
+        ).use {
             respond(it.dispatch(ask))
         }
     }

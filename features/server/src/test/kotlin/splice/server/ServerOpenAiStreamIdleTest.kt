@@ -9,44 +9,32 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.topology.ServerConfig
-import splice.server.relay.ChatServer
-import splice.server.relay.HeadUpstreams
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
 
 internal class ServerOpenAiStreamIdleTest {
     @TempDir lateinit var state: Path
 
-    private val clock = SteppedClock()
-    private val box = ScriptedBox("box")
-    private val workers = Executors.newCachedThreadPool()
-    private var opened: OpenAiRig? = null
-
-    /** A provider that is the one server [box]. */
-    private val alone = object : HeadUpstreams {
-        override fun chat(head: String): ChatServer? = BoxServer(box.base).takeIf { head == "team" }
-    }
+    private val fixture = SteppedBoxFixture()
+    private val clock = fixture.clock
+    private val box = fixture.box
+    private val workers = fixture.workers
 
     @AfterEach
     fun stop() {
-        opened?.close()
-        box.stop()
-        workers.shutdownNow()
+        fixture.stop()
     }
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a first chunk that only names the role is no word, so the prefill behind it is never timed`() {
-        val idle: (ServerConfig) -> ServerConfig = { it.copy(streamIdleSeconds = 30) }
-        val rig = OpenAiRig(state, alone, waiter = clock, configured = idle).also { opened = it }
+        val (rig, key) = fixture.serve(state) { it.copy(streamIdleSeconds = 30) }
         box.events = listOf(ROLE_EVENT, WORD_EVENT, USAGE_EVENT, DONE_EVENT)
         val prefill = CountDownLatch(1).also { box.afterFirst = it }
         // Every wait the relay asks for ends at once, as if the prefill had lasted any length of time.
         clock.flies = true
 
-        val heard = hearing(rig.chatHeard(rig.keyFor("ola@example.com"), STREAMED_CHAT), workers)
+        val heard = hearing(rig.chatHeard(key, STREAMED_CHAT), workers)
         assertEquals(200, heard.status)
         assertEquals("$ROLE_EVENT\n\n", heard.block("the chunk that names the role"))
         prefill.countDown()

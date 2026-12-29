@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
@@ -173,6 +174,10 @@ class GrokProviderTest {
         assertEquals("grok-oauth", desc.kind)
         // no token material in the introspection
         assertTrue(desc.fields.values.none { it.contains("access") })
+        for (unusable in listOf("null", "{}", "[]")) {
+            Files.writeString(dir.resolve(".grok").resolve("auth.json"), """{"tokens":{"access_token":$unusable}}""")
+            assertFalse(auth.describe().present, "an access_token of $unusable signs nothing in")
+        }
         val missingFileAuth = GrokAuthProvider(
             authPath = dir.resolve("missing.json"),
             authCacheMs = 30_000L,

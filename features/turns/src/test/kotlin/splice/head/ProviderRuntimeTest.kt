@@ -237,26 +237,18 @@ class ProviderRuntimeTest {
     @Test
     fun `a provider holding its own login sends that login and never the key the gateway's door took`(
         @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(reply { chatAnswer("answered") })
-            val runtime = headless.chat().runtime
-
-            val answer = post(runtime, chatTurn("desktop"))
-
-            assertEquals(200, answer.status, answer.text)
-            assertSawNoGatewayKey(provider.requests)
-            assertEquals("Bearer ${ScriptedLogin.FIRST}", provider.requests.single().headers["authorization"])
-        }
-    }
+    ) = assertSendsItsOwnLogin(tmp, ForwardHeaders(emptyList()))
 
     @Test
     fun `naming the credential in forward_headers does not carry the gateway's key upstream either`(
         @TempDir tmp: Path,
-    ) = runTest {
+    ) = assertSendsItsOwnLogin(tmp, ForwardHeaders(listOf("Authorization", "x-api-key")))
+
+    /** A turn on a provider holding its own login, whose forward_headers names [forwarded], is signed with that login. */
+    private fun assertSendsItsOwnLogin(tmp: Path, forwarded: ForwardHeaders) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { chatAnswer("answered") })
-            val runtime = headless.chat(forwarded = ForwardHeaders(listOf("Authorization", "x-api-key"))).runtime
+            val runtime = headless.chat(forwarded = forwarded).runtime
 
             val answer = post(runtime, chatTurn("desktop"))
 

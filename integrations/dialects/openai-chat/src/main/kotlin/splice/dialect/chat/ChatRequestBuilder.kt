@@ -57,24 +57,36 @@ public class ChatRequestBuilder(
         // that doesn't belong can't be added without a field.
         val cacheKey = quirks.sessionCacheKeyPrefix?.let { prefix -> sessionId?.let { "$prefix:$it" } }
         val lease = affinity?.let { it.lease(it.conversationOf(sessionId, messages)) }
-        val knobs = ChatKnobs(effort, cacheKey, lease?.slot, raw)
-        val req = assembler.chatRequestObject(upstreamModel, messages, emitTools, listed, knobs)
-        val meta = TurnMeta(
-            compact = compact,
-            reasoning = TurnReasoning(
-                showReasoning = showReasoning(),
-                effort = effort,
-                summary = "detailed",
-                budgetTokens = body.thinking?.budgetTokens,
-            ),
-            route = TurnRoute(
-                stream = body.stream,
-                originalModel = body.model,
-                upstreamModel = upstreamModel,
-                clientMaxTokens = body.maxTokens?.takeIf { it > 0 },
-                stopSequences = RequestedStops().of(raw),
-            ),
-        )
-        return BuiltChatRequest(req, meta, lease)
+        return endingOnFailure(lease) {
+            val knobs = ChatKnobs(effort, cacheKey, lease?.slot, raw)
+            val req = assembler.chatRequestObject(upstreamModel, messages, emitTools, listed, knobs)
+            val meta = TurnMeta(
+                compact = compact,
+                reasoning = TurnReasoning(
+                    showReasoning = showReasoning(),
+                    effort = effort,
+                    summary = "detailed",
+                    budgetTokens = body.thinking?.budgetTokens,
+                ),
+                route = TurnRoute(
+                    stream = body.stream,
+                    originalModel = body.model,
+                    upstreamModel = upstreamModel,
+                    clientMaxTokens = body.maxTokens?.takeIf { it > 0 },
+                    stopSequences = RequestedStops().of(raw),
+                ),
+            )
+            BuiltChatRequest(req, meta, lease)
+        }
+    }
+
+    /** [lease] ends here unless [build] returns: only a built turn has an end that releases it (BuiltTurn.onEnd). */
+    private inline fun endingOnFailure(lease: SlotLease?, build: () -> BuiltChatRequest): BuiltChatRequest {
+        var built = false
+        try {
+            return build().also { built = true }
+        } finally {
+            if (!built) lease?.end()
+        }
     }
 }

@@ -32,6 +32,7 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -49,7 +50,7 @@ public class RememberedPanes(stateDir: Path) : SessionPanes {
     private val json = SpliceJson.ignoreUnknown
     private val lock = Any()
 
-    private var panes: MutableMap<String, String> = mutableMapOf()
+    private var panes: Map<String, String> = emptyMap()
     private var readAt: Long? = null
     private var parsed = true
 
@@ -61,14 +62,13 @@ public class RememberedPanes(stateDir: Path) : SessionPanes {
     override fun remember(sessionId: String, pane: SessionPane): Unit = synchronized(lock) {
         refresh()
         if (panes[sessionId] == pane.id) return
-        panes[sessionId] = pane.id
-        write()
+        publish(panes + (sessionId to pane.id))
     }
 
     override fun forget(sessionId: String): Unit = synchronized(lock) {
         refresh()
-        if (panes.remove(sessionId) == null) return
-        write()
+        if (sessionId !in panes) return
+        publish(panes - sessionId)
     }
 
     /** Re-reads the file when it has moved since the last read, so a hand edit needs no restart. */
@@ -77,7 +77,7 @@ public class RememberedPanes(stateDir: Path) : SessionPanes {
         if (modified == readAt && readAt != null) return
         readAt = modified
         if (modified == null) {
-            panes = mutableMapOf()
+            panes = emptyMap()
             parsed = true
             return
         }
@@ -85,13 +85,18 @@ public class RememberedPanes(stateDir: Path) : SessionPanes {
             json.decodeFromString<Map<String, String>>(Files.readString(file))
         }.onFailure { HandledFailures.record("remembered_panes.refresh", it) }
         parsed = read.isSuccess
-        panes = read.getOrNull()?.toMutableMap() ?: mutableMapOf()
+        panes = read.getOrNull().orEmpty()
     }
 
-    /** A document that did not parse is never overwritten: every session it still names could be driven. */
-    private fun write() {
-        require(parsed) { "$SESSION_PANES_FILE does not parse, so the panes it holds are not replaced" }
-        SecureFile.writeAtomic0600(file, json.encodeToString(panes.toMap()))
+    /** Writes [next] and answers from it once it is on disk: a write that failed leaves the record as the file has it,
+     *  so the same call made again writes it. A document that did not parse is never overwritten: every session it still
+     *  names could be driven. */
+    private fun publish(next: Map<String, String>) {
+        if (!parsed) {
+            throw FileSystemException("$file", null, "it does not parse, so the panes it holds are not replaced")
+        }
+        SecureFile.writeAtomic0600(file, json.encodeToString(next))
+        panes = next
         readAt = PathProbe.modified(file)?.toMillis()
     }
 }

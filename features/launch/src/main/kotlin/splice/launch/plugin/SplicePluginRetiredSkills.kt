@@ -6,27 +6,26 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal class SplicePluginRetiredSkills(private val resources: SplicePluginResources) {
-    public fun anyExistsUnder(skillsRoot: Path): Boolean =
-        resources.retiredSkillFiles().keys.any { name -> isManagedSkillDir(skillsRoot.resolve(name)) }
+    private val folders = SplicePluginFolders()
 
-    public fun removeAllUnder(skillsRoot: Path): Boolean {
-        var removedAny = false
-        resources.retiredSkillFiles().forEach { (name, relPaths) ->
-            if (removeDir(skillsRoot.resolve(name), relPaths)) removedAny = true
-        }
-        return removedAny
-    }
+    public fun anyExistsUnder(skillsRoot: Path): Boolean = dirsUnder(skillsRoot).any(::isManagedSkillDir)
 
-    private fun removeDir(dir: Path, relPaths: List<String>): Boolean {
+    /** Where each retired skill would be under [skillsRoot], there or not. */
+    public fun dirsUnder(skillsRoot: Path): List<Path> = resources.retiredSkillFiles().keys.map(skillsRoot::resolve)
+
+    /** Removes the retired skill at [dir] when it is Splice's own; true when a file went. */
+    public fun remove(dir: Path): Boolean {
         if (!isManagedSkillDir(dir)) return false
-        val removed = relPaths.count { rel -> deleteRegularFile(dir.resolve(rel)) } > 0
+        val removed = relPaths(dir).count { rel -> deleteRegularFile(dir.resolve(rel)) } > 0
         deleteIfEmpty(dir.resolve(PLUGIN_REFERENCES_DIR))
         deleteIfEmpty(dir)
         return removed
     }
 
+    private fun relPaths(dir: Path): List<String> = resources.retiredSkillFiles().getValue(dir.fileName.toString())
+
     private fun isManagedSkillDir(dir: Path): Boolean {
-        if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return false
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) || !folders.stayInside(dir, relPaths(dir))) return false
         val skillFile = dir.resolve(PLUGIN_SKILL_MD)
         return Files.isRegularFile(skillFile, LinkOption.NOFOLLOW_LINKS) &&
             SPLICE_PLUGIN_SENTINEL in Files.readString(skillFile)

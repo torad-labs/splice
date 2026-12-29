@@ -134,7 +134,7 @@ internal class CodexAppThread(private val rpc: CodexRpc, private val thread: Str
     override val notifications: ReceiveChannel<CodexEvent> get() = rpc.notifications
 
     /** Reads every message until the connection ends; why it ended. Runs alongside everything else. */
-    override suspend fun read(): String = rpc.read()
+    override suspend fun read(): String = rpc.read(thread)
 
     /** Initializes the dialog and reads the thread: its status type, or why it cannot be a peer. */
     override suspend fun greet(): CodexGreeting {

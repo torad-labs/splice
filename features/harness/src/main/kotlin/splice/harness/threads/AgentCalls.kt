@@ -90,7 +90,8 @@ internal class AgentCalls(
         // The schema and handler must have the same owner. Configured capabilities reserve their names.
         val reserved = agents.mapNotNullTo(clients.toMutableSet()) { name(it.second) }
         val ports = ported.tools.filterNot { it.name in reserved }.distinctBy { it.name }
-        val carried = (offering.map { it.second } + ports.map { it.tool } + kept.flatMap { it.call.tools })
+        val keptTools = kept.flatMap { it.call.tools }.filterNot { name(it) in clients }
+        val carried = (offering.map { it.second } + ports.map { it.tool } + keptTools)
             .filter { tool -> turn.toolPolicy?.isToolAllowed(name(tool).orEmpty()) != false }
             .distinctBy(::name)
         val body = system.placed(wire.withTools(history.restored(sent, kept), carried), ported.prompts)

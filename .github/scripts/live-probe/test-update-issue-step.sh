@@ -261,8 +261,6 @@ if grep '^gh issue create .*\[0\]$' "$GH_STUB_LOG" | grep -q -- '--label'; then
   fail scen5 "expected successful unlabeled fallback create"
 fi
 
-echo "PASS: all 5 live-probe issue scenarios (using $yaml)"
-
 # Scenario 6 (CX-A): success path, one close hits a transient API error — the step stays
 # green, BOTH closes are attempted, and the failed close warns instead of aborting.
 exit6="$(run_scenario scen6 scen6_success_close_fails_step_stays_green)"

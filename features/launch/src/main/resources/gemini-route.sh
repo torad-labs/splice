@@ -14,14 +14,25 @@ if [ "${CLAUDE_CODE_ENTRYPOINT:-}" != local-agent ]; then
 
   # seatd's program selector reads argv, not ANTHROPIC_MODEL. Only materialize
   # a Gemini default if the caller hasn't picked a model explicitly.
+  # An option that needs a value takes the next word whatever it is (ClaudeArgv's
+  # table), so a --model there is that option's text.
   model=""
-  next_model=0
+  takes=""
   for word in "$@"; do
-    if [ "$next_model" = 1 ]; then model=$word; next_model=0; continue; fi
+    case "$takes" in
+      model) model=$word; takes=""; continue ;;
+      other) takes=""; continue ;;
+    esac
     case "$word" in
       --) break ;;
-      --model) next_model=1 ;;
+      --model) takes=model ;;
       --model=*) model=${word#--model=} ;;
+      --add-dir | --agent | --agents | --allowedTools | --allowed-tools | --append-system-prompt | --autocompact | \
+        --betas | --debug-file | --disallowedTools | --disallowed-tools | --effort | --environment | \
+        --fallback-model | --file | --input-format | --json-schema | --max-budget-usd | --mcp-config | -n | --name | \
+        --output-format | --permission-mode | --permission-prompts | --plugin-dir | --plugin-url | \
+        --remote-control-session-name-prefix | --session-id | --setting-sources | --settings | --system-prompt | \
+        --system-prompt-snapshot | --tools) takes=other ;;
     esac
   done
   case "${model:-${ANTHROPIC_MODEL:-}}" in

@@ -321,6 +321,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          # As in ci-setup: the clean-up drops files every job then downloads again.
+          cache-cleanup: never
       # The same classes the Linux workers take, beside what setup-gradle restored from main.
       - name: Take the commit's compiled classes
         if: needs.classes.result == 'success'

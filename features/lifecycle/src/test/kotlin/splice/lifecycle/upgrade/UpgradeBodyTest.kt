@@ -5,13 +5,12 @@
 // answers "you are up to date" when nothing ever checked, and the surest way to produce it is to fill
 // `latest` from `installed`. That is exactly the mutation the red proof uses.
 //
-// Nothing here pins a filesystem: the release layout is read from the real one, so the installed
-// version and the presence of a previous release differ between hosts, and asserting their values
-// would pin this machine. What is host-independent is the SHAPE and the honesty.
+// The release layout is an empty temp folder, never this machine's own.
 package splice.lifecycle.upgrade
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -27,7 +26,13 @@ class UpgradeBodyTest {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    private fun payload() = json.parseToJsonElement(ConsoleUpgradeStatus(EnvReader(System::getenv)).json()).jsonObject
+    @TempDir
+    lateinit var emptyShare: Path
+
+    private fun payload(): JsonObject {
+        val env = EnvReader { if (it == "SPLICE_SHARE_DIR") emptyShare.toString() else null }
+        return json.parseToJsonElement(ConsoleUpgradeStatus(env).json()).jsonObject
+    }
 
     @Test
     fun `the console running version ignores a stale current release after a jar-copy install`(@TempDir home: Path) {
@@ -62,9 +67,8 @@ class UpgradeBodyTest {
     @Test
     fun `a null rollback target is MEASURED, which is not the same as unable to look`() {
         val report = payload()
-        // The layout read succeeds here, so the target is measured whatever the value: a null target then means
-        // "no previous release exists", a real answer, and carries no reason. Giving it one would turn a fact into a
-        // shrug.
+        // An empty share has no previous release: a real answer, which carries no reason.
+        assertEquals(JsonNull, report["rollback_target"])
         assertEquals(
             JsonNull,
             report["rollback_unavailable_reason"],

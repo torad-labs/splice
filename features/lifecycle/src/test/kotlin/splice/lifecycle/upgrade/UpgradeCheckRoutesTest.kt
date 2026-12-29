@@ -111,6 +111,16 @@ class UpgradeCheckRoutesTest {
         assertTrue(tap.getValue("reason").jsonPrimitive.content.contains("sha256 verification FAILED"))
     }
 
+    /** RED before: a version line that is not a version was published as the newest release. */
+    @Test
+    fun `a shim whose version line is no version is not read`() = testApplication {
+        mount()
+        shim = launchShim("1.2.3bad")
+        val tap = client.post("/api/upgrade/check").state()
+        assertEquals("not_read", tap.getValue("state").jsonPrimitive.content)
+        assertEquals(JsonNull, tap.getValue("latest"))
+    }
+
     @Test
     fun `a beta tap names the newest release even when its tag carries build metadata`() {
         val list = """

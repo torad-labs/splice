@@ -115,7 +115,11 @@ class UpgradeRunsTest {
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start()
         }
         val scope = SystemdScope("java", Path.of("/j"), noBus)
-        assertEquals("systemd-run exited 1 (Failed to connect to bus)", scope.launch(dir, listOf("upgrade")))
+        assertEquals(
+            "systemd-run exited 1 (Failed to connect to bus); " +
+                "run without it, /bin/sh exited 1 (Failed to connect to bus)",
+            scope.launch(dir, listOf("upgrade")),
+        )
     }
 
     /** No user bus (a Mac, a container, a session without one): the console's upgrade starts all the same, the same
@@ -148,12 +152,14 @@ class UpgradeRunsTest {
         assertTrue(said.none { "bus" in it }, "the bus complaint reached the run: $said")
     }
 
-    /** Neither a scope nor a detached shell: the sentence is the scope's, the host's own reason. */
+    /** Neither a scope nor a detached shell: the sentence gives both reasons, the scope's first. */
     @Test
     fun `a run no launch could start says why the scope would not`(@TempDir dir: Path) {
         val none = DetachedSpawn { _, _ -> throw java.io.IOException("no such program") }
         val scope = SystemdScope("java", Path.of("/j"), none)
-        assertTrue(scope.launch(dir, listOf("upgrade"))!!.startsWith("systemd-run could not start"))
+        val why = scope.launch(dir, listOf("upgrade")).orEmpty()
+        assertTrue(why.startsWith("systemd-run could not start"), why)
+        assertTrue("run without it, /bin/sh could not start" in why, why)
     }
 
     @Test

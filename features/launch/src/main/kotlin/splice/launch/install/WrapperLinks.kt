@@ -9,7 +9,6 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.storage.config.InstallPaths
 import splice.storage.config.LauncherLinks
-import java.nio.file.Files
 import java.nio.file.Path
 
 /** Where the wrapper links live; null reads the install's own bin dir. */
@@ -23,21 +22,28 @@ public fun interface WrapperBinSource {
 public class WrapperLinks(
     private val wrapperBin: WrapperBinSource,
     private val log: LogSink,
-    private val preIsolate: UninstallPreIsolate = NoOpUninstallPreIsolate,
+    preIsolate: UninstallPreIsolate = NoOpUninstallPreIsolate,
 ) {
+    private val removal = OwnedLinkRemoval(preIsolate)
+    private val shim: Path get() = InstallPaths().shareDir.resolve("splice-launch")
+
     /** A link that is not splice's own, or that will not go, stays; the second is said in the log. */
     public fun unlink(command: String) {
         val bin = wrapperBin() ?: InstallPaths().binDir
         val link = bin.resolve(command)
         if (!isOwnLink(bin, link, command)) return
-        preIsolate(command, link)
-        if (Cancellables.runCatchingCancellable { Files.delete(link) }.isFailure) {
-            log(
-                "[models] the ${LogSafe.str(
-                    command,
-                )} wrapper link at ${LogSafe.str(link.toString())} could not be removed; it stays",
-            )
-        }
+        val at = link.toString()
+        Cancellables.runCatchingCancellable { removal.remove(command, link, shim) }.fold(
+            onSuccess = { removed ->
+                if (removed is LinkRemoved.Stranded) {
+                    log("[models] ${LogSafe.str(command)} at ${LogSafe.str(at)} changed while its link was removed")
+                    log("[models] what was there is kept at ${LogSafe.str(removed.at.toString())}")
+                }
+            },
+            onFailure = {
+                log("[models] the ${LogSafe.str(command)} link at ${LogSafe.str(at)} could not be removed; it stays")
+            },
+        )
     }
 
     /** [command]'s link in the bin dir when it is splice's own there, which retiring a head moves into its backup and
@@ -49,5 +55,5 @@ public class WrapperLinks(
 
     private fun isOwnLink(bin: Path, link: Path, command: String): Boolean =
         command.isNotEmpty() && command != CLAUDE_COMMAND && link.normalize().parent == bin.normalize() &&
-            LauncherLinks().owns(link, InstallPaths().shareDir.resolve("splice-launch"))
+            LauncherLinks().owns(link, shim)
 }

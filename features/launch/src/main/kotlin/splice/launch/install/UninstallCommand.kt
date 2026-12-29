@@ -13,29 +13,18 @@ import splice.storage.config.LauncherLinks
 import splice.topology.TopologyLoader
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.util.UUID
 import kotlin.io.path.isSymbolicLink
-
-/** Test seam invoked immediately before atomic isolation of an owned wrapper symlink during uninstall. */
-public fun interface UninstallPreIsolate {
-    public operator fun invoke(command: String, link: Path)
-}
-
-internal object NoOpUninstallPreIsolate : UninstallPreIsolate {
-    override fun invoke(command: String, link: Path) = Unit
-}
 
 internal class UninstallCommand(
     private val output: TerminalOutput,
     private val errors: TerminalOutput,
     private val layout: InstallLayout = InstallLayout(),
     private val heads: InstallHeads = InstallHeads(output),
-    private val preIsolate: UninstallPreIsolate = NoOpUninstallPreIsolate,
+    preIsolate: UninstallPreIsolate = NoOpUninstallPreIsolate,
 ) {
     private val launcherLinks = LauncherLinks()
+    private val removal = OwnedLinkRemoval(preIsolate)
 
     internal fun uninstall(headArg: String?, env: EnvReader, keepClaude: Boolean = false): Boolean {
         val bin = layout.localBin(env)
@@ -69,11 +58,19 @@ internal class UninstallCommand(
             when {
                 !link.isSymbolicLink() -> Unit
                 !launcherLinks.owns(link, launchShim) -> reportForeign(command, link)
-                else -> isolateAndDelete(command, link, launchShim)
+                else -> report(command, link, removal.remove(command, link, launchShim))
             }
         }
         outcome.onFailure { e -> output.line("splice: failed to remove $command: ${SafeFailureText.render(e)}") }
         return outcome.isSuccess
+    }
+
+    private fun report(command: String, link: Path, removed: LinkRemoved) = when (removed) {
+        LinkRemoved.Removed -> output.line("splice: removed '$command'")
+        LinkRemoved.Gone -> Unit
+        LinkRemoved.Foreign -> reportForeign(command, link)
+        is LinkRemoved.Stranded ->
+            output.line("splice: warning: '$command' changed during uninstall; preserved at ${removed.at}")
     }
 
     private fun reportForeign(command: String, link: Path) {
@@ -82,50 +79,6 @@ internal class UninstallCommand(
             .getOrNull()
         val pointing = target?.let { " -> $it" }.orEmpty()
         output.line("splice: left foreign '$command' alone ($link$pointing)")
-    }
-
-    /** Atomically moves [link] to a unique sibling in the same directory before verifying ownership again and
-     *  deleting, so a concurrent external replacement between precheck and delete can never be unlinked. */
-    private fun isolateAndDelete(command: String, link: Path, launchShim: Path) {
-        preIsolate(command, link)
-        val staged = link.parent.resolve(".splice-uninstall-$command-${UUID.randomUUID()}")
-        try {
-            Files.move(link, staged, StandardCopyOption.ATOMIC_MOVE)
-        } catch (e: java.nio.file.NoSuchFileException) {
-            HandledFailures.record("uninstall_command.vanished", e)
-            return
-        }
-        if (launcherLinks.owns(staged, launchShim)) {
-            Files.delete(staged)
-            output.line("splice: removed '$command'")
-        } else {
-            restoreIsolated(staged, link, command)
-        }
-    }
-
-    /** Restores an isolated non-Splice entry using kernel-atomic no-replace creation (`symlink(2)` / `link(2)`),
-     *  never calling ordinary `Files.move` which could overwrite a new occupant; preserves [staged] on failure. */
-    private fun restoreIsolated(staged: Path, link: Path, command: String) {
-        val restored = Cancellables.runCatchingBestEffort {
-            when {
-                staged.isSymbolicLink() -> {
-                    Files.createSymbolicLink(link, Files.readSymbolicLink(staged))
-                    true
-                }
-                Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS) -> {
-                    Files.createLink(link, staged)
-                    true
-                }
-                else -> false
-            }
-        }.onFailure { HandledFailures.record("uninstall_command.restore_foreign", it) }.getOrDefault(false)
-        if (restored) {
-            Cancellables.runCatchingBestEffort { Files.deleteIfExists(staged) }
-                .onFailure { HandledFailures.record("uninstall_command.cleanup_restored", it) }
-            reportForeign(command, link)
-        } else {
-            output.line("splice: warning: '$command' changed during uninstall; preserved at $staged")
-        }
     }
 
     private fun uninstallTargets(headArg: String, env: EnvReader): List<String>? {
@@ -141,6 +94,8 @@ internal class UninstallCommand(
         return when {
             // A remote `claude`'s link is Claude Code's own, which no remote command removes (Topology.remoteLinks).
             headArg in topology.remote -> listOf(headArg).filter { it in topology.remoteLinks }
+            // A door command is linked by its own name (InstallLinker.selected).
+            headArg in topology.door.commands -> listOf(headArg)
             topology.resolveHeadKeys(headArg).isEmpty() && off != null -> off.names.toList()
             else -> heads.resolveSpecificHead(topology, headArg)?.let { key ->
                 listOf(topology.heads.getValue(key).claude.command ?: key)

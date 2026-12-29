@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
@@ -49,8 +48,6 @@ import splice.core.perf.UpstreamGapEnd
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
@@ -58,26 +55,17 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
 import splice.head.MockChatGptUpstream
+import splice.head.NoopTerminal
 import splice.head.RecordingSink2
 import splice.head.TestResponsesProvider
 import splice.head.admission.TurnQuota
-import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
 import splice.head.perf.PerfStats
-import splice.head.pipeline.TurnPipeline
-import splice.head.round.RunnerSignals
 import splice.head.solCatalog
-import splice.head.testVoice
+import splice.head.solDrive
 import splice.head.turn.TurnDrive
-import splice.head.turn.TurnInputs
-import splice.head.turn.TurnSlot
 import splice.head.turn.TurnTelemetry
-import splice.head.usage.OutputClamp
 import splice.head.usage.UsageStore
-import splice.head.wire.ClientChannel
-import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.TurnTerminal
-import splice.upstream.BuiltTurn
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
@@ -89,8 +77,6 @@ import splice.upstream.RoundResult
 import splice.upstream.StreamRead
 import splice.upstream.StreamTranslator
 import splice.upstream.TurnSignals
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.LiveLimit
 import splice.upstream.retry.TurnWatchdog
 import splice.upstream.sse.WireSink
 import splice.upstream.transport.BodyChannelSource
@@ -105,7 +91,6 @@ import java.net.SocketException
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
@@ -114,16 +99,6 @@ private class ConsumeFakeAuth : RefreshableAuthProvider {
     override suspend fun credentials(): Credentials = Credentials.Bearer("tok-consume", "acct-consume")
     override suspend fun refresh(): Credentials = credentials()
     override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
-
-/** consume() opens the turn and may emit; none of it is under test — the classify verdict is. */
-private class NoopTerminal : TurnTerminal, WireSink by RecordingSink2() {
-    override val hasEnded: Boolean = false
-
-    override suspend fun ensureStarted() = Unit
-    override suspend fun emitTerminal(hasToolUse: Boolean, incomplete: Boolean, usage: Usage) = Unit
-    override suspend fun emitError(cause: FailureCause) = Unit
-    override fun abandon() = Unit
 }
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -161,47 +136,11 @@ class SseRoundConsumeTest {
         budget: WatchdogBudget = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
         perf: TurnPerf = TurnPerf(),
         emitter: TurnTerminal = NoopTerminal(),
-    ): TurnDrive = TurnDrive(
-        inputs = TurnInputs(
-            built = BuiltTurn(
-                requestBody = buildJsonObject { },
-                meta = TurnMeta(
-                    compact = false,
-                    reasoning = TurnReasoning(
-                        showReasoning = ReasoningDisplay.TEXT,
-                        effort = "high",
-                        summary = "detailed",
-                        budgetTokens = null,
-                    ),
-                    route = TurnRoute(
-                        stream = true,
-                        originalModel = "claude-codex--gpt-5.6-sol",
-                        upstreamModel = "gpt-5.6-sol",
-                        clientMaxTokens = 100,
-                    ),
-                ),
-                extraHeaders = emptyMap(),
-                toolSearch = null,
-            ),
-            slot = TurnSlot(InflightGate(LiveLimit { 1 }).admittedSlot()) {},
-            t0 = 0,
-            perf = perf,
-            trace = null,
-            voice = testVoice,
-        ),
-        emitter = emitter,
+    ): TurnDrive = solDrive(
+        emitter,
+        tmp.resolve("compact-dr90.jsonl"),
+        perf = perf,
         watchdog = TurnWatchdog(budget),
-        pipeline = TurnPipeline(
-            CompactStats(tmp.resolve("compact-dr90.jsonl")),
-            log = {},
-            clampOutput = OutputClamp { it },
-        ),
-        signals = RunnerSignals(),
-        channel = ClientChannel(
-            ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-            Mutex(),
-            AtomicBoolean(false),
-        ),
     )
 
     /** One consume's outcome: these arms read the round's answer, so an early ending fails them loudly. */
@@ -286,19 +225,7 @@ class SseRoundConsumeTest {
             }
         }
         val upstream = UpstreamClient(totalTimeoutMs = 30_000, client = client)
-        val post = SseRoundPost(
-            timedProvider,
-            upstream,
-            UsageStore(tmp.resolve("continuation-usage.json"), tmp.resolve("continuation-rate.json")),
-            TurnQuota(null, emptyMap(), null),
-            SseRoundConsume(
-                timedProvider,
-                ZeroEventFailure(timedProvider, {}),
-                TurnTelemetry("synthetic", PerfStats(tmp.resolve("continuation-perf.jsonl")), {}, ElapsedClock { now }),
-                TearAwareEvents(timedProvider, {}),
-            ),
-            RetryNotice {},
-        )
+        val post = postOf(timedProvider, upstream, "continuation", ElapsedClock { now })
         val drive = drive(
             perf = perf,
             emitter = object : TurnTerminal by NoopTerminal() {
@@ -358,19 +285,7 @@ class SseRoundConsumeTest {
             client = client,
             clock = ElapsedClock { now },
         )
-        val post = SseRoundPost(
-            timedProvider,
-            upstream,
-            UsageStore(tmp.resolve("reissue-usage.json"), tmp.resolve("reissue-rate.json")),
-            TurnQuota(null, emptyMap(), null),
-            SseRoundConsume(
-                timedProvider,
-                ZeroEventFailure(timedProvider, {}),
-                TurnTelemetry("synthetic", PerfStats(tmp.resolve("reissue-perf.jsonl")), {}, ElapsedClock { now }),
-                TearAwareEvents(timedProvider, {}),
-            ),
-            RetryNotice {},
-        )
+        val post = postOf(timedProvider, upstream, "reissue", ElapsedClock { now })
         val drive = drive(perf = perf)
         val inputs = WsRoundInputs(
             drive,
@@ -406,61 +321,67 @@ class SseRoundConsumeTest {
         val stream = client.post("${mock.baseUrl}/v1/responses") {
             setBody("""{"instructions":"SCENARIO:hello"}""")
         }.bodyAsText()
-        HeldTailUpstream(stream).use { upstream ->
-            val post = postOver(upstream)
-            val rounds = 3
-            val outcomes = List(rounds) {
-                val drive = drive()
-                val recording = RecordingSink2()
-                val sink = object : WireSink by recording {
-                    override suspend fun closeAll() {
-                        upstream.releaseTail()
-                        recording.closeAll()
+        UpstreamTransport().defaultClient(30_000).use { transport ->
+            HeldTailUpstream(stream).use { upstream ->
+                val post = postOf(
+                    provider(upstream.baseUrl),
+                    UpstreamClient(totalTimeoutMs = 30_000, client = transport),
+                    "held",
+                    ElapsedClock { 0L },
+                )
+                val rounds = 3
+                val outcomes = List(rounds) {
+                    val drive = drive()
+                    val recording = RecordingSink2()
+                    val sink = object : WireSink by recording {
+                        override suspend fun closeAll() {
+                            upstream.releaseTail()
+                            recording.closeAll()
+                        }
+                    }
+                    val inputs = WsRoundInputs(
+                        drive,
+                        RoundBody.Text("""{"instructions":"SCENARIO:hello"}"""),
+                        sink,
+                        this,
+                        Job(),
+                        ClientFrameEmitted { true },
+                        0,
+                    )
+                    try {
+                        (post.post(inputs) as RoundResult.Outcome).outcome
+                    } finally {
+                        inputs.turnJob.cancel()
+                        drive.slot.release()
                     }
                 }
-                val inputs = WsRoundInputs(
-                    drive,
-                    RoundBody.Text("""{"instructions":"SCENARIO:hello"}"""),
-                    sink,
-                    this,
-                    Job(),
-                    ClientFrameEmitted { true },
-                    0,
-                )
-                try {
-                    (post.post(inputs) as RoundResult.Outcome).outcome
-                } finally {
-                    inputs.turnJob.cancel()
-                    drive.slot.release()
-                }
-            }
 
-            assertTrue(outcomes.all { it is TurnOutcome.Success }, "every round completed: $outcomes")
-            assertEquals(2 * rounds, upstream.requests.get(), "each round was refused once and sent again")
-            assertEquals(1, upstream.accepted.get(), "the retries and the rounds after them rode one connection")
+                assertTrue(outcomes.all { it is TurnOutcome.Success }, "every round completed: $outcomes")
+                assertEquals(2 * rounds, upstream.requests.get(), "each round was refused once and sent again")
+                assertEquals(1, upstream.accepted.get(), "the retries and the rounds after them rode one connection")
+            }
         }
     }
 
-    /** The production post and consume of a Responses head, on the production transport, aimed at [upstream]. */
-    private fun postOver(upstream: HeldTailUpstream): SseRoundPost {
-        val timed = provider(upstream.baseUrl)
-        return SseRoundPost(
-            timed,
-            UpstreamClient(
-                totalTimeoutMs = 30_000,
-                client = UpstreamTransport().defaultClient(30_000),
-            ),
-            UsageStore(tmp.resolve("held-usage.json"), tmp.resolve("held-rate.json")),
-            TurnQuota(null, emptyMap(), null),
-            SseRoundConsume(
-                timed,
-                ZeroEventFailure(timed, {}),
-                TurnTelemetry("synthetic", PerfStats(tmp.resolve("held-perf.jsonl")), {}, ElapsedClock { 0L }),
-                TearAwareEvents(timed, {}),
-            ),
-            RetryNotice {},
-        )
-    }
+    /** The production post and consume of [provider]'s head through [upstream], whose files are named for [stores]. */
+    private fun postOf(
+        provider: Provider,
+        upstream: UpstreamClient,
+        stores: String,
+        clock: ElapsedClock,
+    ): SseRoundPost = SseRoundPost(
+        provider,
+        upstream,
+        UsageStore(tmp.resolve("$stores-usage.json"), tmp.resolve("$stores-rate.json")),
+        TurnQuota(null, emptyMap(), null),
+        SseRoundConsume(
+            provider,
+            ZeroEventFailure(provider, {}),
+            TurnTelemetry("synthetic", PerfStats(tmp.resolve("$stores-perf.jsonl")), {}, clock),
+            TearAwareEvents(provider, {}),
+        ),
+        RetryNotice {},
+    )
 
     /** A body that sends its [tail] and closes only when something waits on it for more, which a reader that stopped at
      *  the stream's last word does only if it goes on to read the stream's end. Nothing sent before that is read. */
@@ -594,7 +515,7 @@ class SseRoundConsumeTest {
  *  end: the chunked terminator is held until [releaseTail]. A thread per connection, so a second connection is accepted
  *  at once and [accepted] counts every one a client dials. */
 private class HeldTailUpstream(private val stream: String) : AutoCloseable {
-    private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+    private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
     private val connections = CopyOnWriteArrayList<Socket>()
     private val tail = Semaphore(0)
 

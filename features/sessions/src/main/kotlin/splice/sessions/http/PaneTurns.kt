@@ -4,6 +4,7 @@ package splice.sessions.http
 
 import io.ktor.http.HttpStatusCode
 import splice.core.session.SessionPane
+import splice.core.util.LruSizing
 import splice.http.JsonReply
 import splice.sessions.registry.PidAlive
 import splice.sessions.registry.PidIdentity
@@ -17,6 +18,10 @@ import java.util.concurrent.ConcurrentHashMap
  *  but that session's own End or move is typed there until its client is seen gone. */
 // why: how many monitors the panes share, so two acts in one pane never interleave.
 private const val PANE_TURNS = 64
+
+// why: an End or a move compares a session's act numbers within the seconds it takes, or the turn a page is showing;
+// this many other sessions are not acted on meanwhile, so the ones forgotten are sessions nobody is deciding on.
+private const val ACTED_SESSIONS_KEPT = 256
 private const val PANE_LEAVING = "it is ending, so nothing more is typed into its terminal"
 private const val PANE_CHANGED = "its terminal changed while this waited its turn, so nothing was typed into it"
 
@@ -38,8 +43,17 @@ internal class PaneTurns(
      *  reached again (fifth review). A mark with no process known stays until an End or a move sees it leave. */
     private val leaving = ConcurrentHashMap<String, Leaver>()
 
-    /** How many acts each session has been given, so an End or a move decided on an earlier look sees one land. */
-    private val acts = ConcurrentHashMap<String, Long>()
+    /** The number of the last act each session was given, so an End or a move decided on an earlier look sees one land:
+     *  the [ACTED_SESSIONS_KEPT] sessions acted on or asked about most recently. Read and changed holding itself. */
+    private val acts =
+        object : LinkedHashMap<String, Long>(LruSizing.INITIAL_CAPACITY, LruSizing.LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+                size > ACTED_SESSIONS_KEPT
+        }
+
+    /** The acts given to every session together. Each act takes the next number and none is used twice, so a session
+     *  forgotten and acted on again never reads as it did before. Changed holding [acts]. */
+    private var given = 0L
 
     /** What a say, answer or stop gets in a pane being left. */
     private val refusedLeaving = InTurn { Refusals.reply(HttpStatusCode.Conflict, PANE_LEAVING, Refusal.ENDED) }
@@ -47,15 +61,15 @@ internal class PaneTurns(
     /** What an End's or a move's Escape gets there: nothing typed, nothing refused. */
     private val nothing = InTurn { null }
 
-    /** How many acts [session] has been given: End and Continue on read it as the request arrives, before anything
-     *  reads the session, and again in their turn. */
-    fun acts(session: String): Long = acts[session] ?: 0L
+    /** The number of the last act [session] was given, 0 for none: End and Continue on read it as the request arrives,
+     *  before anything reads the session, and again in their turn, where another number is another act. */
+    fun acts(session: String): Long = synchronized(acts) { acts[session] ?: 0L }
 
-    /** Count an act on [session], in its pane's turn once nothing refused it and before its first key: a terminal
+    /** Number an act on [session], in its pane's turn once nothing refused it and before its first key: a terminal
      *  call that fails may still have taken effect, as a send whose Enter tmux took before its reply was lost, so the
      *  attempt counts, not only a success (PR #247's sixth review). */
     fun acting(session: String) {
-        acts.merge(session, 1L, Long::plus)
+        synchronized(acts) { acts[session] = ++given }
     }
 
     /** [act] for [session] in [pane] holding its turn, once [again] (the session located anew inside the turn) still

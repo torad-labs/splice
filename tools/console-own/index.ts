@@ -67,7 +67,7 @@ function consolePage(d: Daemon): string {
   return fileURLToPath(page);
 }
 
-/** Only a console-own home is ever removed: a folder directly under /tmp with the console-own prefix. */
+/** Only a console-own home is ever removed: a folder makeHome made, directly under /tmp with the console-own prefix. */
 function ownHome(path: string): Home {
   const root = resolve(path);
   if (!isOwnHome(root)) throw new Error(`${path} is not a console-own home`);

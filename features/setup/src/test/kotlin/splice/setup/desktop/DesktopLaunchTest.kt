@@ -15,6 +15,8 @@ import splice.desktop.record.DesktopKey
 import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class DesktopLaunchTest(@param:TempDir private val tmp: Path) {
     private val door = "http://127.0.0.1:$PORT/door"
@@ -101,6 +103,8 @@ class DesktopLaunchTest(@param:TempDir private val tmp: Path) {
         for (vars in listOf(
             mapOf(MANTLE to "https://mantle.example.invalid/v1"),
             mapOf(MANTLE to "http://127.0.0.1:${PORT + 1}/door"),
+            mapOf(MANTLE to "ftp://127.0.0.1:$PORT/door"),
+            mapOf(MANTLE to "//127.0.0.1:$PORT/door"),
             mapOf(GATEWAY to "http://127.0.0.1:$PORT/v1"),
             emptyMap(),
         )) {
@@ -116,6 +120,24 @@ class DesktopLaunchTest(@param:TempDir private val tmp: Path) {
         val script = "printf '%s|%s' \"\$1\" \"\$2\" > '$out'; exit 7"
         assertEquals(7, launch(mapOf(MANTLE to door), "sh", "-c", script, "wrapper", "two words", "--flag"))
         assertEquals("two words|--flag", Files.readString(out))
+    }
+
+    @Test
+    fun `a launch interrupted while its command runs stops the command`() {
+        val started = tmp.resolve("started")
+        assertEquals(0, ProcessBuilder("mkfifo", started.toString()).start().waitFor())
+        val launching = Executors.newSingleThreadExecutor()
+        val script = "echo \$\$ > '$started'; exec sleep 600"
+        val _ = launching.submit { launch(emptyMap(), "sh", "-c", script) }
+        // the pipe opens once the command writes its pid, so the launch is waiting on it by then
+        val child = ProcessHandle.of(Files.readString(started).trim().toLong())
+        try {
+            val _ = launching.shutdownNow()
+            assertTrue(launching.awaitTermination(30, TimeUnit.SECONDS), "the launch ended")
+            child.ifPresent { val _ = it.onExit().get(30, TimeUnit.SECONDS) }
+        } finally {
+            child.ifPresent { val _ = it.destroyForcibly() }
+        }
     }
 
     @Test

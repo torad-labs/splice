@@ -62,6 +62,11 @@ window.PROVIDER_COMPARE = (() => {
     if (code === 'call_failed') return 'Connection reset';
     return 'Failed';
   }
+  /** the words of a message's content, which a provider sends as one text or as blocks */
+  const textOf = content => (typeof content === 'string' ? content : Array.isArray(content) ? content.map(b => (b && b.text) || '').join('') : '');
+  /** the answer of a body that came whole: Chat Completions, Messages, or Responses */
+  const wholeText = body => textOf(body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content)
+    || textOf(body.content) || (Array.isArray(body.output) ? body.output.map(o => textOf(o && o.content)).join('') : '');
   const cut = s => (s.length > 400 ? `${s.slice(0, 399).trimEnd()}…` : s);
 
   /* ---------- sending ---------- */
@@ -86,7 +91,7 @@ window.PROVIDER_COMPARE = (() => {
     if (!res.ok || !reply || !reply.response) {
       if (res.status === 0) { Object.assign(a, { st: 'failed', fail: { word: 'splice is not answering', said: '' } }); return; }
       const said = reply && typeof reply.error === 'string' ? cut(reply.error) : `splice answered ${res.status}`;
-      Object.assign(a, { st: 'failed', fail: { word: failWord(0, '', reply && reply.code), said } });
+      Object.assign(a, { st: 'failed', fail: { word: failWord(res.status, '', reply && reply.code), said } });
       return;
     }
     a.turn = (reply.request && reply.request.turn_id) || null;
@@ -100,8 +105,7 @@ window.PROVIDER_COMPARE = (() => {
       Object.assign(a, { st: 'failed', fail: { word: failWord(got.error ? 0 : status, String(type), null), said: typeof told === 'string' ? cut(told) : `the provider answered ${status}` } });
       return;
     }
-    const plain = !frames && body ? ((body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content) || (body.content && body.content[0] && body.content[0].text) || '') : '';
-    const text = got.text || plain;
+    const text = got.text || (!frames && body ? wholeText(body) : '');
     if (!text.trim()) { Object.assign(a, { st: 'failed', fail: { word: 'Empty response', said: '' } }); return; }
     Object.assign(a, { st: 'done', text, order: ++finished });
     if (a.tin != null && a.tout != null) {
@@ -156,7 +160,8 @@ window.PROVIDER_COMPARE = (() => {
       cols.forEach(c => { const x = h('span', 'cmp-ans-h'), d = h('i'); d.style.setProperty('--pc', c.p.color); x.append(d, c.name); grid.append(x); });
       const line = (label, f) => { grid.append(h('span', '', label)); cols.forEach(c => { const a = answers.get(c.key); const [v, cls] = a ? f(a) : ['', '']; grid.append(h('b', cls || '', v)); }); };
       line('Time', a => [a.st === 'sending' ? secs(Date.now() - a.t0) : secs(a.ms), a.st === 'done' && a.ms === bt ? 'best' : a.st === 'sending' ? 'none' : '']);
-      line('Cost', a => [a.cost ? usd(a.cost.usd ?? a.cost.plan) : '—', a.cost && a.cost.usd === bc ? 'best' : '']);
+      // on a plan the request cost nothing more: its price is what it would have cost, and is never the best cost
+      line('Cost', a => (!a.cost ? ['—', ''] : a.cost.usd != null ? [usd(a.cost.usd), a.cost.usd === bc ? 'best' : ''] : [a.cost.plan != null ? usd(a.cost.plan) + ' · plan' : '—', '']));
       line('Tokens in', a => [n(a.tin), '']);
       line('Tokens out', a => [n(a.tout), '']);
       out.append(grid);

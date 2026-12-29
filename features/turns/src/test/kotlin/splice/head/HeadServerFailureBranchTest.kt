@@ -300,8 +300,8 @@ class HeadServerFailureBranchTest {
     // BUG SOURCE, which is the runtime class, not the base class the boundary happens to convert.
     // A `when` over IllegalArgumentException/IllegalStateException is total but it is a COARSENING:
     // it turns "URLParserException Fail to parse url" into "IllegalStateException Fail to parse
-    // url" and erases the only token that says where to look. Red against that `when`, green once
-    // the throwable renders itself.
+    // url" and erases the only token that says where to look. The message itself is withheld, since it
+    // may quote a header or a body; the line it was thrown from takes its place.
     @Test
     fun `the unexpected turn line names the throwing class, not the base the boundary converts`() = runBlocking {
         val head = buildHead(BranchFakeAuth(), wrap = { SubclassThrowingProvider(it) })
@@ -318,8 +318,8 @@ class HeadServerFailureBranchTest {
                 "the subclass that identifies the bug source must survive, was: $errLines",
             )
             assertTrue(
-                errLines.contains("synthetic bad base_url"),
-                "the message must survive alongside it, was: $errLines",
+                errLines.contains("HeadServerFailureBranchTest.kt:"),
+                "the place it was thrown must stand beside it, was: $errLines",
             )
         } finally {
             head.stop()

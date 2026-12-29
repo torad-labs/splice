@@ -17,6 +17,7 @@ import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.http.HttpClients
 import splice.share.server.SHARE_ERROR_PREFIX
+import java.math.BigDecimal
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketException
@@ -53,14 +54,13 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
     )
     private val json = SpliceJson.ignoreUnknown
     private val connectSeconds = Duration.ofMillis(SHARE_CONNECT_MS).toSeconds()
-    private val answerSeconds = Duration.ofMillis(SHARE_ANSWER_MS).toSeconds()
 
     /** [uri]'s answer; with [key], a key a server issued this laptop (server mode, F2), sent as its bearer. A read of
      *  another machine's sessions for the directory waits [answerMs], shorter than a read's default. */
     suspend fun get(uri: URI, key: String? = null, answerMs: Long = SHARE_ANSWER_MS): ShareAnswer {
         val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(answerMs)).GET()
         if (key != null) builder.header("authorization", "Bearer $key")
-        return sent(uri, builder.build())
+        return sent(uri, builder.build(), answerMs)
     }
 
     /** [uri]'s answer to [body] posted as JSON, waited for [answerMs]. A server-mode sign-in's trade (F2) waits on
@@ -70,10 +70,10 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
             .header("content-type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
-        return sent(uri, request)
+        return sent(uri, request, answerMs)
     }
 
-    private suspend fun sent(uri: URI, request: HttpRequest): ShareAnswer {
+    private suspend fun sent(uri: URI, request: HttpRequest, answerMs: Long): ShareAnswer {
         val sent = withContext(io) {
             Cancellables.runCatchingCancellable { http.send(request, HttpResponse.BodyHandlers.ofString()) }
         }
@@ -82,21 +82,25 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
             // java.net.http throws these two for a connection that was never made, and for nothing else.
             onFailure = { failure ->
                 val unsent = failure is ConnectException || failure is HttpConnectTimeoutException
-                ShareAnswer.Unreachable(why(uri, failure), sent = !unsent)
+                ShareAnswer.Unreachable(why(uri, failure, answerMs), sent = !unsent)
             },
         )
     }
 
-    /** Why [uri] gave no answer, in words the person can act on. java.net.http says a refused port and a name that
-     *  doesn't resolve both as a bare ConnectException, told apart only by its causes, and each timeout by its
-     *  class. Any other refusal the OS gave (a network or a host that is down) sits at the end of the chain as a plain
-     *  SocketException carrying the OS's own words, which are said as they are. */
-    internal fun why(uri: URI, failure: Throwable): String = when (failure) {
+    /** Why [uri] gave no answer in [answerMs], in words the person can act on. java.net.http says a refused port and a
+     *  name that doesn't resolve both as a bare ConnectException, told apart only by its causes, and each timeout by
+     *  its class. Any other refusal the OS gave (a network or a host that is down) sits at the end of the chain as a
+     *  plain SocketException carrying the OS's own words, which are said as they are. */
+    internal fun why(uri: URI, failure: Throwable, answerMs: Long = SHARE_ANSWER_MS): String = when (failure) {
         is HttpConnectTimeoutException ->
             "nothing answered within $connectSeconds s; is it on, and on this network?"
-        is HttpTimeoutException -> "it took the connection but sent no answer within $answerSeconds s"
+        is HttpTimeoutException -> "it took the connection but sent no answer within ${seconds(answerMs)} s"
         else -> refused(uri, failure)
     }
+
+    /** [ms] in seconds, with the part of one it has: 30, or 1.5. */
+    private fun seconds(ms: Long): String =
+        BigDecimal.valueOf(ms).movePointLeft(MILLIS_DIGITS).stripTrailingZeros().toPlainString()
 
     /** Why the connection to [uri] was refused, read from [failure]'s causes. */
     private fun refused(uri: URI, failure: Throwable): String {
@@ -176,3 +180,6 @@ private const val SHARE_TRADE_MS = 30_000L
 // why: java.net.http wraps a connect failure twice over its cause; a few more links than that still end a chain that
 // loops back on itself.
 private const val UNREACHABLE_CAUSE_DEPTH = 8
+
+// why: a second is a thousand milliseconds, three decimal places.
+private const val MILLIS_DIGITS = 3

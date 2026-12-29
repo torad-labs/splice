@@ -190,7 +190,11 @@ class CollectCompactionRetryTest {
                 "the re-send must be prepared while the turn still runs: ${held.lines.joinToString("")}",
             )
             assertEquals(1, held.mock.upstreamBodies.size, "the re-send must not start the turn again")
-            assertEquals(1, held.gate.snapshot().inflight, "the re-send waits on the turn's slot, not one of its own")
+            // The head names the match a moment before it gives back the slot the re-send came in on.
+            assertTrue(
+                waitFor(20_000) { held.gate.snapshot().inflight == 1 },
+                "the re-send waits on the turn's slot, not one of its own",
+            )
 
             held.mock.releaseHold()
             val answer = readAnswer(resend)

@@ -156,9 +156,10 @@ public class PeerRegisterRoute(private val parts: PeerParts) {
     }
 
     private fun ownerSocket(owner: NativeProcess?): String? {
-        val pid = owner?.pid ?: return null
+        if (owner == null) return null
         return parts.registry.read().firstOrNull {
-            it.availability != SessionAvailability.GONE && it.process.pid == pid
+            it.availability != SessionAvailability.GONE &&
+                it.process.pid == owner.pid && it.process.procStart == owner.procStart
         }?.process?.messagingSocketPath
     }
 

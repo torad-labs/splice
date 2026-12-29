@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.wire.ToolDefinition
+import splice.dialect.responses.request.FIELD_CALL_ID
 import splice.upstream.ToolNameShortener
 
 /**
@@ -51,7 +52,6 @@ internal class ToolSearchOutput(names: ToolNameShortener = ToolNameShortener()) 
 }
 
 private const val FIELD_TYPE = "type"
-private const val FIELD_CALL_ID = "call_id"
 private const val FIELD_STATUS = "status"
 private const val FIELD_TOOLS = "tools"
 private const val TYPE_TOOL_SEARCH_OUTPUT = "tool_search_output"

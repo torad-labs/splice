@@ -3,14 +3,10 @@ package splice.provider.antigravity
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -20,9 +16,10 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.provider.antigravity.JsonFields.array
+import splice.provider.antigravity.JsonFields.obj
+import splice.provider.antigravity.JsonFields.str
 import splice.provider.antigravity.skills.ClaudeSkillCatalog
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.nio.file.Files
@@ -151,23 +148,10 @@ internal class AcpSkillsTest {
         env: EnvReader,
     ): List<JsonObject> {
         val toSession = PipedOutputStream()
-        val stdin = PipedInputStream(toSession, ACP_SKILLS_PIPE_BYTES)
-        val received = Channel<JsonObject>(Channel.UNLIMITED)
-        val seen = mutableListOf<JsonObject>()
-        val stdout = object : OutputStream() {
-            private val buf = ByteArrayOutputStream()
-
-            override fun write(b: Int) {
-                if (b != '\n'.code) {
-                    buf.write(b)
-                    return
-                }
-                received.trySend(Json.parseToJsonElement(buf.toString(Charsets.UTF_8)).jsonObject)
-                buf.reset()
-            }
-        }
+        val stdin = PipedInputStream(toSession, RIG_PIPE_BYTES)
+        val driver = AgyDriver(toSession)
         runBlocking {
-            withTimeout(ACP_SKILLS_TIMEOUT_MS) {
+            withTimeout(RIG_DEADLINE_MS) {
                 val job = async(Dispatchers.IO) {
                     DesktopAcp(
                         args,
@@ -175,40 +159,22 @@ internal class AcpSkillsTest {
                         env,
                         Dispatchers.IO,
                         LogSink {},
-                        WallClock { ACP_SKILLS_CLOCK },
+                        WallClock { RIG_CLOCK },
                         listOf("sh", agent.toString()),
-                    ).run(stdin, stdout)
+                    ).run(stdin, driver.stdout)
                 }
-                val initReq =
-                    """{"type":"control_request","request_id":"i-1","request":{"subtype":"initialize"}}"""
-                sendLine(toSession, initReq)
-                awaitUntil(received, seen) { it.str("type") == "control_response" }
-                val userReq = """{"type":"user","message":{"role":"user","content":"hi"},""" +
-                    """"parent_tool_use_id":null,"uuid":"u-1"}"""
-                sendLine(toSession, userReq)
-                awaitUntil(received, seen) { it.str("type") == "result" }
-                toSession.close()
+                driver.control("i-1", """{"subtype":"initialize"}""")
+                driver.next { it.str("type") == "control_response" }
+                driver.send(
+                    """{"type":"user","message":{"role":"user","content":"hi"},""" +
+                        """"parent_tool_use_id":null,"uuid":"u-1"}""",
+                )
+                driver.next { it.str("type") == "result" }
+                driver.close()
                 assertEquals(0, job.await())
             }
         }
-        return seen
-    }
-
-    private fun sendLine(out: OutputStream, line: String) {
-        out.write((line + "\n").toByteArray())
-        out.flush()
-    }
-
-    private suspend fun awaitUntil(
-        received: Channel<JsonObject>,
-        seen: MutableList<JsonObject>,
-        done: (JsonObject) -> Boolean,
-    ) {
-        while (true) {
-            val line = received.receive()
-            seen += line
-            if (done(line)) return
-        }
+        return driver.seen
     }
 
     private fun writeSkill(dir: Path, content: String) {
@@ -220,15 +186,4 @@ internal class AcpSkillsTest {
         Files.createDirectories(file.parent)
         Files.writeString(file, content)
     }
-
-    private fun JsonObject.str(key: String): String? =
-        (this[key] as? JsonPrimitive)?.takeUnless { it is kotlinx.serialization.json.JsonNull }?.content
-
-    private fun JsonObject.obj(key: String): JsonObject = getValue(key).jsonObject
-
-    private fun JsonObject.array(key: String): JsonArray = getValue(key).jsonArray
 }
-
-private const val ACP_SKILLS_TIMEOUT_MS = 30_000L
-private const val ACP_SKILLS_PIPE_BYTES = 1 shl 16
-private const val ACP_SKILLS_CLOCK = 1_795_300_000_000L

@@ -27,15 +27,20 @@ internal class UninstallCommand(
     private val removal = OwnedLinkRemoval(preIsolate)
 
     internal fun uninstall(headArg: String?, env: EnvReader, keepClaude: Boolean = false): Boolean {
-        val bin = layout.localBin(env)
-        val launchShim = layout.launchShimPath(env)
         val commands = if (headArg == null || headArg == "--all") {
-            val owned = ownedCommands(bin, launchShim) ?: return false
+            val owned = ownedCommands(layout.localBin(env), layout.launchShimPath(env)) ?: return false
             ClaudeOffSplice(env, output).restore(keepClaude)
             owned
         } else {
             uninstallTargets(headArg, env)?.minus(CLAUDE_COMMAND) ?: return false
         }
+        return unlink(commands, env)
+    }
+
+    /** Removes the link of each of [commands] that is splice's own; false when one could not be. */
+    internal fun unlink(commands: Collection<String>, env: EnvReader): Boolean {
+        val bin = layout.localBin(env)
+        val launchShim = layout.launchShimPath(env)
         var ok = true
         for (command in commands) {
             // DR-169: refuse before touching anything. This loop DELETES, and its specific-arg

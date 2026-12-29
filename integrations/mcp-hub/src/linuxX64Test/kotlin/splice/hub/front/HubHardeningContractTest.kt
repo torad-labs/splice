@@ -259,11 +259,73 @@ class HubHardeningContractTest {
             assertRestoredSampleState(hub)
 
             assertTrue(hub.save())
-            assertResavedSampleState(assertNotNull(hubFiles.loadState()), fieldsObj)
+            val resaved = assertNotNull(hubFiles.loadState())
+            assertResavedSampleState(resaved, fieldsObj)
+            assertResavedExchanges(sampleState.getValue(RELAY).jsonObject, resaved.getValue(RELAY).jsonObject)
             unlink(frontPath)
         } finally {
             rmdir(hubDir)
             rmdir(dir)
+        }
+    }
+
+    @Test
+    fun aRetainedExchangeThatNamesNoGenerationStopsTheRestoreAndStaysOnDisk() {
+        val dir = support.tempDir()
+        val hubFiles = HubFiles(dir)
+        try {
+            val sample = support.loadContract().getValue("sample_front_state").jsonObject
+            for (ledger in listOf("calls", "server_requests")) {
+                val broken = withoutGeneration(sample, ledger)
+                assertEquals(CheckpointOutcome.COMMITTED, hubFiles.writeState(Rpc.encode(broken)))
+                assertFailsWith<IllegalArgumentException>(ledger) { support.createHub(hubFiles).restore() }
+                assertEquals(broken, hubFiles.loadState())
+            }
+        } finally {
+            unlink("$dir/front.json")
+            rmdir(dir)
+        }
+    }
+
+    @Test
+    fun aCandidateOnAnEarlierHoldersSocketStartsWithNothingOfThatHolder() {
+        val harness = ReplacementHarness(support)
+        val earlier = Holder(NEW_SOCK).apply {
+            generation = GEN_OLD
+            listed = true
+            reverseResponseRetries = 1
+        }
+        harness.known[NEW_SOCK] = earlier
+        try {
+            val candidate = ReplacementCandidate(NEW_SOCK, "tuple-new", GEN_NEW, true)
+            assertNull(harness.replacements.candidates.pause(harness.route, harness.oldHolder, CLAIM_1))
+            assertNull(harness.replacements.candidates.startCandidate(harness.route, candidate) {})
+
+            assertEquals(GEN_NEW, earlier.generation)
+            assertFalse(earlier.listed, "the new server's tool list was never handed to the daemon")
+            assertEquals(0, earlier.reverseResponseRetries, "the new holder has tried no reply yet")
+        } finally {
+            harness.close()
+        }
+    }
+
+    private fun withoutGeneration(state: JsonObject, ledger: String): JsonObject {
+        val relay = state.getValue(RELAY).jsonObject
+        val exchanges = relay.getValue(ledger).jsonObject.mapValues { JsonObject(it.value.jsonObject - "generation") }
+        return JsonObject(state + (RELAY to JsonObject(relay + (ledger to JsonObject(exchanges)))))
+    }
+
+    /** Each exchange still names who asked, under which id, and the exact holder generation that owes the answer. */
+    private fun assertResavedExchanges(sample: JsonObject, resaved: JsonObject) {
+        for ((ledger, id) in listOf("calls" to "client_id", "server_requests" to "response_id")) {
+            val kept = resaved.getValue(ledger).jsonObject
+            val expected = sample.getValue(ledger).jsonObject
+            assertEquals(expected.keys, kept.keys)
+            expected.forEach { (key, exchange) ->
+                for (field in listOf("socket", "generation", "session", id)) {
+                    assertEquals(exchange.jsonObject[field], kept.getValue(key).jsonObject[field], "$key $field")
+                }
+            }
         }
     }
 
@@ -301,6 +363,10 @@ class HubHardeningContractTest {
             val client = sys.connectUnix(sockPath)
             assertTrue(client >= 0)
             close(client)
+
+            val waiting = generateSequence { sys.connectUnix(sockPath).takeIf { it >= 0 } }.take(BUSY).toList()
+            waiting.forEach { close(it) }
+            assertTrue(waiting.size < BUSY, "a listener that takes no more connections must refuse, not block")
         } finally {
             close(listener)
             unlink(sockPath)
@@ -412,6 +478,7 @@ private class ReplacementHarness(support: ContractFixtureSupport) {
 }
 
 private const val MODE_DIR_PRIVATE = 0x1C0u // 0700
+private const val RELAY = "relay"
 private const val SERVER_ALPHA = "alpha"
 private const val SERVER_BETA = "beta"
 private const val LAUNCH_1 = "launch-1"
@@ -422,3 +489,6 @@ private const val GEN_OLD = "gen-old"
 private const val GEN_NEW = "gen-new"
 private const val CLAIM_1 = "claim-1"
 private const val PROTOCOL_2025 = "2025-11-25"
+
+/** More connections than a listener with a backlog of two keeps waiting. */
+private const val BUSY = 8

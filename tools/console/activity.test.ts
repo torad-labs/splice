@@ -8,7 +8,7 @@
 // requests-cut, requests-group-doors, requests-login-names and unsent-figures pinned its own drawing and went with it.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Answer, type Stub } from "./deck-stub.ts";
 
 const NOW = Date.now(), MIN = 60_000;
 const row = (turn: string, agoMin: number, over: Record<string, unknown> = {}) => ({
@@ -162,5 +162,117 @@ test("a model in the address narrows every figure and list: the daemon is asked 
     bunExpect(asked("/api/perf/turns").filter((q) => q.get("n") === "1").every((q) => q.get("model") === "made-up-1")).toBe(true);
   } finally {
     await page.close();
+  }
+}, 30_000);
+
+/** Activity on a stub of its own: one provider, Claude, with [over] in place of the answers it names. */
+function own(over: Record<string, Answer>): Stub {
+  return stub({ ...s.answers, "/api/perf/turns": turnsOf([row("t-one", 2)]), ...over });
+}
+const turnsOf = (rows: { ts: number; project?: unknown }[], down: () => boolean = () => false) => (url: URL) => {
+  if (url.searchParams.get("n") === "60" && down()) return Response.json({ error: "busy" }, { status: 503 });
+  return { heads: [{ key: "acme", rows, truncated: false, usage: { totals: { requests: rows.length }, accounts: [], models: [], sessions: [{ key: "s1aaaaaa", requests: rows.length }] } }] };
+};
+async function opened(on: Stub, address = ""): Promise<Page> {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await page.goto(`${on.url}/activity.html${address}`);
+  return page;
+}
+
+test("the last 5 hours draw every request they count, over the strip's whole width", async () => {
+  const on = own({ "/api/perf/turns": (url: URL) => turnsOf([row("t-new", 1), row("t-old", 0, { ts: Date.now() - 298 * MIN })])(url) });
+  const page = await opened(on, "?win=5h");
+  try {
+    await expect(page.locator('[data-fig="requests"] .pt-fig')).toHaveText("2");
+    const drawn = await page.locator(".ac-col").evaluateAll((cols) => cols.reduce((n, c) => n + Number(/: (\d+) request/.exec(c.getAttribute("aria-label")!)![1]), 0));
+    bunExpect(drawn).toBe(2);
+    const strip = (await page.locator("#cols").boundingBox())!, last = (await page.locator(".ac-col").last().boundingBox())!;
+    bunExpect(Math.abs(strip.x + strip.width - last.x - last.width)).toBeLessThan(2);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("a window the address misspells reads the last 7 days", async () => {
+  const page = await at("?win=constructor");
+  try {
+    await expect(page.locator("#acRange")).toContainText("Last 7 days");
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("requests that could not be read are named with a way to read them again, never drawn as none", async () => {
+  let down = true;
+  const on = own({ "/api/perf/turns": turnsOf([row("t-one", 2)], () => down) });
+  const page = await opened(on);
+  try {
+    await expect(page.locator("#rows")).toContainText("Could not read Claude");
+    await expect(page.locator("#rows")).not.toContainText("None");
+    down = false;
+    await page.getByRole("button", { name: "Read again" }).click();
+    await expect(page.locator(".rw")).toHaveCount(1);
+    await expect(page.locator("#rows")).not.toContainText("Could not read");
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("a search keeps the highest price first, and says when a provider could not be searched", async () => {
+  const hit = (turn: string, days: number, cost: number) => ({ turn, ts: NOW - days * 86_400_000, model: "made-up-1", outcome: "ok", text: `${turn} tide`, cost_usd: cost });
+  let down = false;
+  const on = own({ "/api/heads/acme/trace/search": () => (down ? Response.json({ error: "busy" }, { status: 503 }) : { hits: [hit("cheap", 1, 1), hit("dear", 3, 9)] }) });
+  let page = await opened(on, "?order=price&q=tide");
+  try {
+    await expect(page.locator(".rw")).toHaveCount(2);
+    await expect(page.locator(".rw").first()).toContainText("$9.00");
+    await expect(page.locator("#count")).toHaveText("2 found");
+    await page.close();
+    down = true;
+    page = await opened(on, "?q=tide");
+    await expect(page.locator("#rows")).toContainText("Could not read Claude");
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 40_000);
+
+test("choosing a project after a model reads every model's requests again", async () => {
+  const one = row("t-one", 2), two = row("t-two", 3, { model: "made-up-2" });
+  const on = own({ "/api/perf/turns": (url: URL) => turnsOf(url.searchParams.get("model") ? [one] : [one, two])(url) });
+  const page = await opened(on, "?model=made-up-1");
+  try {
+    await expect(page.locator(".rw")).toHaveCount(1);
+    await page.keyboard.press("/");
+    await page.locator(".find input").fill("harbor");
+    await page.locator(".find-list button", { hasText: "Project" }).click();
+    await expect(page.locator(".ac-filter")).toContainText("harbor");
+    await expect(page.locator(".rw")).toHaveCount(2);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("a record that could not be read offers Retry, and only the side that was cut says so", async () => {
+  let down = true;
+  const cut = { kind: "turn", ts: NOW, client: { headers: {}, body: '{"prompt":"made-up prompt"}' }, answer: { status: 200, body: '{"output":"made-up answer"}', truncated: true } };
+  const on = own({ "/api/heads/acme/trace": () => (down ? Response.json({ error: "busy" }, { status: 503 }) : { records: [cut] }) });
+  const page = await opened(on, "#request=t-one");
+  try {
+    await glass(page).getByRole("button", { name: "Full request" }).click();
+    await expect(glass(page)).toContainText("Could not read the record");
+    await expect(glass(page)).not.toContainText("No records");
+    down = false;
+    await glass(page).getByRole("button", { name: "Retry" }).click();
+    await expect(glass(page).getByText("Body", { exact: true })).toBeVisible();
+    await expect(glass(page)).not.toContainText("Cut at 16M characters");
+    await glass(page).getByRole("radio", { name: "Returned" }).click();
+    await expect(glass(page)).toContainText("Cut at 16M characters");
+  } finally {
+    await page.close();
+    on.stop();
   }
 }, 30_000);

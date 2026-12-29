@@ -23,6 +23,7 @@ import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
+import splice.head.perf.StatsTail
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.JsonlSink
 import java.nio.file.Files
@@ -97,7 +98,7 @@ public class CompactStats(
     private val log: LogSink = LogSink(DaemonLog::write),
 ) {
 
-    private val unreadableLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val committed = StatsTail(file, READ_TAIL_BYTES, "compact", log)
 
     // V4-151: a skipped row is said ONCE per instance — PerfStats.noteSkippedRow's trade. readTail
     // already drops the partial head and the trailing tear, so a line that still fails to parse is
@@ -141,32 +142,14 @@ public class CompactStats(
     // full history (acceptable for a drift instrument — the file itself is still append-only).
     public fun read(tailN: Int = STATS_DEFAULT_TAIL): CompactStatsSummary {
         // Poll the last committed tail; pending telemetry must never hold a control read on the write lane.
-        // DR-60 (class law): only PROVEN absence — NoSuch with no NOFOLLOW entry — is the quiet
-        // zero-stats empty; an inaccessible file degrades the same but leaves a trace (the old
-        // exists() pre-gate blanked the drift instrument silently through a denied parent).
-        val rows = Cancellables.runCatchingCancellable {
-            JsonlSink.readTail(file, READ_TAIL_BYTES).mapNotNull { line ->
-                Cancellables.runCatchingCancellable { json.parseToJsonElement(line).jsonObject }
-                    .onFailure { failure ->
-                        HandledFailures.record("compact_stats.parse_row", failure, LogSink {})
-                        if (skippedLogged.compareAndSet(false, true)) {
-                            log("[compact] $file has unreadable rows; stats totals are LOW by those rows\n")
-                        }
-                    }.getOrNull()
-            }
-        }.onSuccess {
-            // ANY healthy read — an empty or all-skipped tail included — closes the unreadable
-            // episode so the next one logs again; guarded on isNotEmpty, a recovered-but-empty
-            // file kept the latch armed and the second episode silent (sweep 2026-08-31).
-            unreadableLogged.set(false)
-        }.getOrElse { failure ->
-            val genuinelyAbsent = failure is java.nio.file.NoSuchFileException &&
-                !Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-            if (!genuinelyAbsent && unreadableLogged.compareAndSet(false, true)) {
-                log("[compact] $file unreadable (${SafeFailureText.render(failure)}); stats rendered empty\n")
-            }
-            if (genuinelyAbsent) unreadableLogged.set(false)
-            emptyList()
+        val rows = committed.lines().mapNotNull { line ->
+            Cancellables.runCatchingCancellable { json.parseToJsonElement(line).jsonObject }
+                .onFailure { failure ->
+                    HandledFailures.record("compact_stats.parse_row", failure, LogSink {})
+                    if (skippedLogged.compareAndSet(false, true)) {
+                        log("[compact] $file has unreadable rows; stats totals are LOW by those rows\n")
+                    }
+                }.getOrNull()
         }
         val byOutcome = rows.groupingBy(::outcomeOf).eachCount()
         return CompactStatsSummary(rows.size, byOutcome, rows.takeLast(tailN), span(rows))

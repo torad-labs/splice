@@ -13,7 +13,7 @@
   kept there only through that pin. A JRE 21 is not enough: the build and the gate need `bin/javac` beside `bin/java`.
   Your default `java` may be newer: the build compiles and tests on the 21 (`jvmToolchain(21)`), and the gate, the hooks'
   linters and the release launcher resolve the same 21 by themselves; `bun tools/gate run --java-home-only` prints which one.
-- Bun 1.4.2 (the `packageManager` pin in package.json; the gate's Bun legs and the arch tests spawn it)
+- Bun 1.4.3 (the `packageManager` pin in package.json; the gate's Bun legs and the arch tests spawn it)
 
 ## The gates
 

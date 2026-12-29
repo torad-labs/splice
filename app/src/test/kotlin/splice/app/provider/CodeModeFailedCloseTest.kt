@@ -69,9 +69,12 @@ class CodeModeFailedCloseTest {
 private class BlockableFolder(private val dir: Path) {
     private val aside = dir.resolveSibling("records-aside")
 
+    /** Puts the file in the folder's place. A save already under way can make the folder again first, so that one goes
+     *  aside too. */
     fun block() {
         Files.move(dir, aside)
-        Files.writeString(dir, "in the way")
+        var remade = 0
+        while (!dir.toFile().createNewFile()) Files.move(dir, dir.resolveSibling("records-remade-${remade++}"))
     }
 
     fun free() {
